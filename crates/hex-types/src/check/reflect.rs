@@ -74,7 +74,9 @@ impl Checker<'_> {
     /// that code above the type, or in a file checked before its uses are,
     /// finds it (as for an `impl` written by hand, T100).
     pub(super) fn derived_impl_heads(&mut self, items: &[Item]) {
-        for item in items {
+        // Each type of a `type rec` with its own derives (R25, D368).
+        for view in items.iter().flat_map(Item::type_views) {
+            let item = view.as_ref();
             let ItemKind::Type(type_item) = &item.kind else {
                 continue;
             };
@@ -407,10 +409,7 @@ impl Checker<'_> {
         // The innermost module: a nested one, or the file's.
         let module = match self.res.enclosing.get(&id).copied().flatten() {
             Some(module) => self.res.def(module).name.clone(),
-            None => (self.res.file_modules.get(self.res.def(id).file as usize))
-                .and_then(|m| m.rsplit('.').next())
-                .unwrap_or_default()
-                .to_string(),
+            None => (self.res.own_module(self.res.def(id).file)).to_string(),
         };
         Some(Shape {
             name: decl.name.clone(),

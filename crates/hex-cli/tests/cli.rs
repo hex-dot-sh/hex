@@ -100,7 +100,6 @@ fn a_build_outside_git_says_unknown() {
 }
 
 /// `scripts/release-check.sh` on `binary`: its status and what it wrote.
-#[cfg(target_os = "macos")]
 fn release_check(binary: &Path) -> (Option<i32>, String) {
     let output = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -121,7 +120,8 @@ fn hex_needs_only_the_libraries_of_macos() {
     assert_eq!(status, Some(0), "{text}");
 }
 
-#[cfg(target_os = "macos")]
+/// On Linux too, where `hex` of a checkout is not checked: it needs the
+/// libraries of the machine that built it (REL3).
 #[test]
 fn the_release_check_refuses_other_libraries() {
     let dir = std::env::temp_dir().join(format!("hex-release-check-{}", std::process::id()));
@@ -137,13 +137,25 @@ fn the_release_check_refuses_other_libraries() {
         "int own(void);\nint main(void) { return own(); }\n",
     )
     .unwrap();
-    let name = "-Wl,-install_name,/opt/other/libown.dylib";
-    cc(&["-dynamiclib", name, "-o", "libown.dylib", "own.c"]);
-    cc(&["-o", "main", "main.c", "libown.dylib"]);
+    let (library, needed) = if cfg!(target_os = "macos") {
+        ("libown.dylib", "/opt/other/libown.dylib")
+    } else {
+        ("libown.so", "libown.so.1")
+    };
+    let name = if cfg!(target_os = "macos") {
+        format!("-Wl,-install_name,{needed}")
+    } else {
+        format!("-Wl,-soname,{needed}")
+    };
+    cc(&["-shared", "-fPIC", &name, "-o", library, "own.c"]);
+    cc(&["-o", "main", "main.c", library]);
     let (status, text) = release_check(&dir.join("main"));
     assert_eq!(status, Some(1), "{text}");
-    assert!(text.contains("\n  /opt/other/libown.dylib\n"), "{text}");
-    assert!(!text.contains("libSystem"), "{text}");
+    assert!(text.contains(&format!("\n  {needed}\n")), "{text}");
+    assert!(
+        !text.contains("libSystem") && !text.contains("libc.so"),
+        "{text}"
+    );
     let (status, text) = release_check(&dir.join("own.c"));
     assert_eq!(status, Some(2), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();

@@ -20,7 +20,8 @@ adanya ke arsip milestone-nya di `docs/decisions/`, menurut nomor:
 | `docs/decisions/m2.md` | D38–D59 |
 | `docs/decisions/m3.md` | D60–D69 |
 | `docs/decisions/m4.md` | D70–D82 |
-| `docs/decisions/m5.md` | D83 dan seterusnya |
+| `docs/decisions/m5.md` | D83–D310 |
+| `docs/decisions/m7.md` | D311 dan seterusnya |
 
 Nomor tidak pernah berubah, jadi rujukan seperti "D47" tetap berlaku;
 cari nomornya di file ini dulu, lalu di arsip.
@@ -47,7 +48,6 @@ Masih di sini (2026-11-14):
 | D108 | diputuskan | M6: T155, T157, T161 |
 | D109 | diputuskan | M6: T172 (menggantikan U3 di D105); tiga pertanyaan masih terbuka |
 | D110 | diputuskan | M6: T187–T189 |
-| D112 | diputuskan | M6: lapisan internal (T172 dan T179 selesai); M7: API pengguna |
 | D113 | diputuskan | M5: T142–T144 ditunda; M6: `Path`, `Process`, zona waktu tanpa Windows |
 | D114 | terbuka | M6: sebelum T192 |
 | D115 | diputuskan | T131–T132 (`Sql`, `@deriving(sql)`) |
@@ -61,13 +61,10 @@ Masih di sini (2026-11-14):
 | D136 | diputuskan; poin 2 dan sebagian rinciannya digantikan D138 | M6: F0b (T219–T227) |
 | D137 | diputuskan | M6: T180–T183 (`Query` di compiler, terpisah; T179 selesai: `hex-types/src/query` dan antarmuka dialek) |
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
-| D150 | diputuskan | lima syarat lapisan refleksi (T172 dan T179 selesai); derive buatan pengguna di M7 |
 | D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 (`Query.Table`) lahir dengan ejaan baru |
 | D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179; poin 5 dilonggarkan D329 untuk membaca atribut derive lain |
 | D153 | diputuskan | `@deriving(Query.Table)` berdiri sendiri (T179 selesai) |
-| D154 | diputuskan | Damaera 2026-12-04; `hex/validate`: aturan sebagai atribut (`@min`, `@with`), `Validate.check`, semua error dikumpulkan; bersarang ditulis terang dengan `@nested`; `Http.Request.formAs`; 422 tetap di aplikasi (M7, T416, T419) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
-| D156 | diputuskan | Damaera 2026-12-04; `Env.all` dan `Env.load` lewat `@deriving(Json, Validate)`: teks dibaca ketat, variabel kosong dianggap tidak ada, error baca yang pertama saja lalu semua error aturan (M7, T417, T418) |
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
 | D159 | diputuskan | `hex.toml` tetap dibaca parser compiler sampai T187 (T158 selesai) |
@@ -120,7 +117,7 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
-| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 021a9d6, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
+| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 4fa8926, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 | D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
@@ -166,54 +163,42 @@ Masih di sini (2026-11-14):
 | D302 | diputuskan | `hex cache clean`: `HEX_CACHE`, penjaga jalur, cetakan, cache yang tidak ada (T189) |
 | D303 | diputuskan | build tanpa jaringan dengan paket yang belum terunduh: kapan dan bagaimana error yang menyarankan `hex fetch` (T189) |
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
-| D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
-| D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah). Dibuka lagi D352 (2026-12-13): playground ada |
-| D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
+| D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex`; belum: T439 dan pengajuan T441, pindah ke rencana rilis saat repo dibuka (D369) |
 | D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); nama dan domain dijawab D353; belum: pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
-| D322 | diputuskan | tambahan pada draf M7 sebelum dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (Damaera, 2026-12-04); bentuknya di D323–D327, dijawab 2026-12-04 (T443) |
-| D324 | diputuskan | (a), Damaera 2026-12-04; membaca `Html.t` dari luar stdlib: pandangan baca publik, pertanyaan sempit, penjalan pohon, atau tetap tertutup (M7, T420 dan T445) |
-| D325 | diputuskan | (a), Damaera 2026-12-04; string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
-| D326 | diputuskan | (a), Damaera 2026-12-04; isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
-| D327 | diputuskan | (c), Damaera 2026-12-04; `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile: bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis sebagai pengganti port compiler ke mobile; syarat penjaga pintu di plan-m8 (M8) |
-| D329 | diputuskan | Damaera 2026-12-04; bentuk deriving buatan pengguna (T401): `derive X for record where 'field: X` dan `for variant`, intrinsik `Fields` dan `Constructors` (juga tanpa nilai, dengan saksi tipe), atribut sebagai fungsi di blok derive, derive boleh membaca atribut derive lain yang `pub`, izin lewat `@deriving`; fungsi bernama dihapus, diganti `Json.toJson` dan `Json.fromJson`; generator OpenAPI ditulis dalam Hex (M7, T406–T413) |
-| D330 | diputuskan | Damaera 2026-12-04; kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya; tipe jawaban boleh `result` (200 dan 422); `Http.callError`; skema lewat `@deriving(Http.Schema)`; `hex api openapi` dan `hex api ts` (M7, T425–T428) |
-| D331 | diputuskan | Damaera 2026-12-04; konstruktor (T404): `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (`Search({})`), mengubah D260 (A); konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; nama dari `open` bukan definisi modul; `Html.Css` dibiarkan (M7, T429, T430) |
 | D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
-| D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
-| D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
-| D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
-| D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
-| D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
-| D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 | D342 | diputuskan | Damaera 2026-12-12, semua sesuai usulan; model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`): `models/<nama>/`, gerbang e2e di `cargo test`, kepala file runtime menyebut modelnya, bug dari model menjadi tugas `MD`, model replikasi (MD4) sebelum T432 |
 | D343 | diputuskan | Damaera 2026-12-12; `a[i]` mengembalikan `option`; `Array.unsafeGet` dan `a[i] = v` panic |
 | D344 | diputuskan | Damaera 2026-12-12; `String.slice` dan `Array.with` mengembalikan `option`, yang panic adalah `unsafeSlice` dan `unsafeWith`; `Bytes.unsafeGet` panic; `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight` |
-| D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
-| D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
-| D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
-| D348 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432 |
-| D349 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433 |
-| D350 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434 |
 | D351 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
 | D352 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
 | D353 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
 | D354 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
 | D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
+| D357 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
+| D358 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
+| D359 | diputuskan | Damaera 2026-12-11, (C); run yang diberi `~expect` tidak memeriksa aksi yang tidak pernah diterima (FV35, FV36, D357 (b1)) |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
+| D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
-| D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D371 | diputuskan dan dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-replica`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 | D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 | D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
 | D377 | diputuskan, 2026-12-24 | pemegang hak cipta di berkas lisensi "The Hex Authors"; pratinjau pertama bernama `0.1.0-pre.1` (REL6, D361 (g)) |
+| D379 | diputuskan dan dibuat | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
+| D380 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; stdout yang bukan terminal ditulis paling lama 100 ms sesudah `Console.log`, supaya log server terlihat dan tidak hilang saat program dihentikan |
+| D381 | diputuskan, 2026-12-24 | replica Turso di mesin yang di-suspend: replica yang tertinggal melewati simpanan writer mengambil salinan baru sendiri, tanpa restart (mengubah D334 (e)); `ready` ditanyakan ke writer setiap kali, karena jam replica ikut berhenti saat suspend (mengubah D363) |
+| D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
+| D384 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
+| D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 
 ---
 
@@ -1618,47 +1603,6 @@ Masih di sini (2026-11-14):
   dengan `-p`). Spec belum diperbarui (T154).
 - **Status:** diputuskan (Damaera, 2026-11-14)
 
-## [2026-11-14] D112. Deriving buatan pengguna: M7, dengan lapisan refleksi internal di M6
-- **Konteks:** reference §8 ("Custom deriving") dan §14 menunda deriving
-  buatan pengguna sampai setelah v0.1. Bentuk yang dibayangkan spec:
-  derive adalah kode Hex biasa yang membaca field sebuah tipe saat compile
-  (`Type.fields<'a>()`, `where 'a: Record`), lalu monomorphization
-  menjadikannya kode khusus. Makro yang menulis ulang kode sumber sengaja
-  dihindari. Roadmap menaruhnya di "Setelahnya". Pertanyaannya: perlu di
-  M6 atau M7.
-  - M6 sudah memuat 37 tugas, dengan risiko terbesar di backend wasm
-    (T166–T167) dan penerjemahan `Query` (T180).
-  - Deriving buatan pengguna sendiri butuh evaluasi saat compile, API
-    refleksi, aturan monomorphization untuk kode itu, pesan error yang
-    menunjuk kode derive pengguna, dan dukungan LSP.
-  - Dua derive bawaan baru di M6 tidak bisa ditulis dengan refleksi
-    field saja. `@deriving(route)` (D109) mengurai literal path saat
-    compile, dan `@deriving(table)` dengan `Query` (D102) menerjemahkan
-    ekspresi lambda ke SQL. API refleksi yang dibuat sebelum keduanya jadi
-    kemungkinan besar harus diubah lagi.
-- **Opsi:**
-  - (a) **M7.** Di M6, derive bawaan baru ditulis di atas satu lapisan
-    refleksi internal di compiler, yang nanti dibuka untuk pengguna di
-    M7.
-  - (b) M6, sebagai fase tambahan.
-  - (c) Tetap setelah v0.1, seperti spec.
-- **Keputusan:** (a).
-  - **M6:** `@deriving(route)` (T172) dan `@deriving(table)` (T179)
-    ditulis di atas satu lapisan refleksi internal di `hex-types`. Lapisan
-    itu memberi field, atribut (`@json.*`, `@table.*`, `@route.*`), varian,
-    dan tipe payload. Derive bawaan lama (`json`, `from`, `flags`,
-    `sql`) tidak wajib dipindah ke lapisan ini di M6. Tidak ada API baru
-    untuk pengguna.
-  - **M7:** lapisan itu dibuka untuk pengguna sebagai deriving buatan
-    pengguna, sesuai bentuk di reference §8. Rinciannya dirancang dari
-    pengalaman derive bawaan M6, termasuk apakah ada cara aman untuk
-    membaca ekspresi seperti yang dibutuhkan `Query`.
-- **Yang harus diubah:** roadmap (M7, dan "Setelahnya"). Reference §8 dan
-  §14 menyebut "after v0.1". Apakah M7 jatuh sebelum atau sesudah v0.1
-  ditentukan saat rencana M7 ditulis; kalau sebelum, kedua bagian itu
-  diubah.
-- **Status:** diputuskan (Damaera, 2026-11-14)
-
 ## [2026-11-14] D113. Windows ditunda di semua milestone
 - **Konteks:** overview menargetkan Linux, macOS dan Windows untuk v1, dan
   D88 memasukkan Windows x86-64 (mingw, diuji dengan Wine) ke M5
@@ -2271,10 +2215,10 @@ Masih di sini (2026-11-14):
   never stalls". `hex/sqlite` memakainya untuk setiap query, dan query
   sqlite lokal hanya beberapa mikrodetik: tiap query pindah ke pool dan
   kembali. Di `docs/bench/m5.md` sqlite Hex 0,28× Go.
-  - Commit 271d0f2 membawa prototipe yang belum diuji waktu itu: antrean
+  - Commit 3f25563 membawa prototipe yang belum diuji waktu itu: antrean
     pool tanpa kunci, dan worker serta thread pool yang berputar mencari
     kerja 50 µs sebelum tidur (`blocking.rs`, `sched.rs`). Overflow
-    penghitungnya diperbaiki di 6ec3130, dan cek penuh lolos.
+    penghitungnya diperbaiki di c09c3e7, dan cek penuh lolos.
   - Angka (macOS arm64, 11 inti, 8 worker, 3 detik, mesin sedang sibuk
     oleh container lain, jadi kasar; tiap pasangan diukur bergantian):
 
@@ -3568,97 +3512,6 @@ Masih di sini (2026-11-14):
   tanpa `Cmd`, karena efeknya (database) langsung di handler dan satu
   round trip per `msg`; `Ui` M8 jalan di client dan butuh `Cmd`.
 
-## [2026-11-21] D150. Bentuk deriving buatan pengguna, dan yang dijaga di lapisan refleksi M6 (rincian D112)
-- **Konteks:** D112 menaruh deriving buatan pengguna di M7 dan lapisan
-  refleksi internal di M6 (T172, T179), tetapi belum menentukan bentuk
-  yang nanti dibuka. Lapisan itu belum ada di kode, jadi bentuknya masih
-  bisa diarahkan supaya M7 tinggal membukanya.
-  - Sketsa reference §8 tidak bisa diberi tipe apa adanya:
-    `Type.fields<'a>()->Array.map(field => ... field.get(value))`
-    mengandaikan satu tipe hasil untuk `field.get(value)`, padahal setiap
-    field punya tipe sendiri.
-  - Derive bawaan sekarang (`json`, `sql`) menulis fungsi bernama
-    (`toJson`, `createToJson`, `userToSql`). Kode Hex biasa tidak bisa
-    membuat nama baru tanpa makro, yang ditolak spec.
-  - D149 sudah terbentur hal yang sama: fungsi generik komponen butuh
-    `toJson` dan `fromJson` sebagai trait, bukan fungsi biasa.
-- **Opsi** (cara kode derive menyentuh field yang tipenya berbeda-beda):
-  - (a) **Trait dengan `impl` atas bentuk tipe.** Tipe field abstrak dan
-    hanya boleh dipakai lewat trait yang disebut di `where`. Kode derive
-    dicek sekali di tempat ia ditulis; error untuk pemakai menunjuk
-    field-nya. Saat monomorphization, operasi atas field dibuka menjadi
-    kode per field, lalu di-inline (T200).
-  - (b) Loop saat compile bergaya Zig (`inline for`), tanpa constraint.
-    Lentur, tetapi error baru muncul sesudah monomorphization dan
-    menunjuk ke dalam kode derive: persis yang dihindari §8.
-  - (c) Representasi generik (GHC.Generics, `Mirror` di Scala 3): `impl`
-    lewat induksi atas daftar field di level tipe. Butuh daftar di level
-    tipe, terlalu berat untuk trait Hex yang kecil.
-  - (d) Refleksi saat jalan (Go, `Mirror` di Swift). Lambat dan butuh
-    nilai dinamis; bertentangan dengan "as fast as hand-written".
-- **Usulan:** (a). Sketsa, sintaksnya belum diputuskan:
-  ```rescript
-  pub trait Encode = { let encode: self => Json.t }
-
-  derive Encode for 'a where 'a: Record, fields<'a>: Encode = {
-    let encode = value =>
-      Json.object(
-        Type.fields(value)->Fields.map(f => (f.name, encode(f.value)))
-      )
-  }
-
-  @deriving(Encode)
-  type user = {id: int, name: string}
-  ```
-  1. **Hasil derive adalah `impl` trait,** bukan fungsi bernama. Derive
-     dinamai dengan trait-nya (ejaan: D151).
-  2. **Tetap opt-in:** `impl` itu hanya berlaku untuk tipe yang menulis
-     `@deriving(...)`. Field privat dan tipe `opaque` hanya terbaca atas
-     izin pemilik tipe.
-  3. **Operasi dasar** adalah intrinsik compiler yang sedikit: membaca
-     field sebuah nilai (`Fields.map`, `Fields.fold`), membangun nilai
-     dari fungsi per field (juga yang bisa gagal, untuk decode), dan
-     padanannya untuk varian (konstruktor mana, payload-nya, membangun
-     dari nama konstruktor).
-  4. **Empat tingkat kemampuan,** dibuka terpisah:
-
-     | Tingkat | Butuh | Derive bawaan |
-     | --- | --- | --- |
-     | 1. baca dan bangun per field/varian, atribut, error | refleksi saja | `json`, `sql`, `flags`, `from` |
-     | 2. hitung dan validasi saat compile | evaluasi fungsi Hex saat compile | `route` (mengurai path) |
-     | 3. membuat tipe baru | associated types (overview: masih terbuka) | `table` (tipe insert) |
-     | 4. membaca ekspresi | lambda sebagai pohon | `Query` |
-
-     M7 membuka tingkat 1. Buktinya: `@deriving(json)` ditulis ulang
-     dalam Hex di `lib/core/json.hex` dengan angka benchmark yang sama.
-     Tingkat 2–4 diputuskan sendiri-sendiri sesudahnya.
-  5. **Yang dijaga dari sekarang di lapisan refleksi (T172, T179):**
-     - model bentuk sebagai data polos: record, varian, payload, field
-       (nama, tipe, opsional, atribut), tanpa `DefId` atau AST yang
-       bocor keluar;
-     - atribut lewat skema per derive (nama, tempat, tipe argumen),
-       bukan dicek ad hoc;
-     - error dilaporkan lewat lapisan itu ("di field, konstruktor atau
-       atribut ini, dengan saran"), bukan lewat span langsung;
-     - hasil derive berupa `impl` trait. T172 sudah condong ke sini;
-       jalan cadangannya (fungsi lepas di modul) menyulitkan M7;
-     - tingkat 2–4 menjadi kemampuan terpisah di lapisan itu.
-- **Yang belum terbukti:**
-  - `impl` untuk variabel tipe polos (`for 'a`): tidak ada contohnya di
-    `lib/`, `examples/` maupun test (dicari 2026-11-21). Yang ada hanya
-    `impl Describe for t<'a> where 'a: Describe`.
-  - Constraint atas tipe field (`fields<'a>: Encode`) adalah sintaks
-    baru.
-  - Fungsi trait tanpa `self` di argumen sudah ada (`From.from: 'a =>
-    self`), jadi arah decode (`Json.t => result<self, 'e>`) bisa
-    dideklarasikan. T172 tetap memeriksa trait di dalam modul.
-- **Yang harus diubah kalau diputuskan:** `docs/plan-m6.md` T172 dan
-  T179 (lima syarat di poin 5); sketsa di reference §8; rencana M7.
-- **Status:** diputuskan (Damaera, 2026-11-24): arah (a). Hasil derive
-  adalah `impl` trait, dan lapisan refleksi T172 dan T179 menjaga lima
-  syarat di poin 5. Sintaks `derive ... for` dan pembukaannya ke pengguna
-  tetap di M7. Sketsa reference §8 diganti di T236.
-
 ## [2026-11-21] D151. Derive dinamai dengan nama yang di-resolve: `@deriving(Json)`
 - **Konteks:** dengan D150, derive buatan pengguna ditulis
   `@deriving(Encode)`: nama trait, huruf besar. Derive bawaan ditulis
@@ -3791,137 +3644,6 @@ Masih di sini (2026-11-14):
   `docs/plan-m6.md` T179 dan tabel keputusannya.
 - **Status:** diputuskan (Damaera, 2026-11-21); dikerjakan di T179
 
-## [2026-11-21] D154. Validasi lewat `@deriving(Validate)`, dengan aturan sebagai atribut
-- **Konteks:** spec, rencana dan keputusan tidak memuat validasi isi
-  nilai. Yang ada sekarang:
-  - validasi ditulis tangan sebagai fungsi biasa
-    (`examples/todo-api/src/todo.hex`: `validTitle` dengan tipe
-    `invalid`), dan tipe `opaque` untuk nilai yang sudah lolos;
-  - `@deriving(json)` memeriksa bentuk (field ada, tipenya benar), bukan
-    isi;
-  - `@table.maxLength` dan `@table.unique` adalah batasan kolom, bukan
-    validasi input;
-  - rencana M6 hanya menyebut `Regex` "untuk validasi" di T186, sebagai
-    alat.
-
-  Bayangan Damaera (2026-11-21): seperti zod, lewat `@deriving`, mirip
-  class-validator di TypeScript. Dua pustaka itu berbeda bentuk: zod
-  membuat skema sebagai nilai dan menurunkan tipenya dari skema;
-  class-validator menaruh aturan sebagai dekorator pada field sebuah
-  kelas, dan `validate(obj)` mengembalikan daftar error per properti.
-- **Opsi:**
-  - (a) **Cara class-validator:** tipe adalah skemanya, aturan adalah
-    atribut field, dan `@deriving(Validate)` menulis pemeriksaannya.
-  - (b) Cara zod: skema sebagai nilai (`Schema.object({title:
-    Schema.string->Schema.max(200)})`). Hex tidak bisa menurunkan tipe
-    record dari sebuah nilai, jadi tipe dan skema ditulis dua kali dan
-    bisa berselisih.
-  - (c) Tanpa fitur: tetap fungsi biasa dan tipe `opaque`.
-  - (d) Tipe dengan syarat di bahasanya (refinement types). Di luar
-    spec, dan jauh lebih besar dari yang dibutuhkan.
-- **Usulan:** (a), sebagai pustaka `hex/validate` yang ditulis dalam Hex
-  di atas deriving buatan pengguna (D150 tingkat 1), jadi di M7 dan
-  tanpa pengetahuan validasi di compiler. Sketsa, ejaannya mengikuti
-  D151:
-  ```rescript
-  @deriving(Json, Validate)
-  pub type create = {
-    @validate.minLength(1) @validate.maxLength(200) title: string,
-    @validate.min(0) @validate.max(5) priority: int,
-    @validate.email contact?: string,
-    @validate.with(Slug.check) slug: string,
-    tags: array<tag>,              // diperiksa ke dalam kalau `tag` punya Validate
-  }
-
-  // Slug.check: string => result<unit, string>
-
-  let input = req->Http.Request.json?->Todo.createFromJson?->Validate.check?
-  ```
-  1. **Hasilnya `impl` trait `Validate`,** dan satu fungsi generik
-     `Validate.check: 'a => result<'a, Validate.errors> where 'a:
-     Validate`. Nilainya tidak berubah; hanya diperiksa.
-  2. **Semua error dikumpulkan,** bukan berhenti di yang pertama, supaya
-     form bisa menandai setiap field. `Validate.errors` adalah daftar
-     `{path, rule, message}`, dengan `path` berbentuk seperti di
-     `Json.decodeError` (`$.tags[2].name`), dan punya `@deriving(json)`
-     supaya bisa langsung menjadi jawaban 422.
-  3. **Aturan bawaan pustaka:** `min`, `max`, `minLength`, `maxLength`,
-     `nonEmpty`, `pattern` (lewat `Regex`), `email`, `url`, `oneOf`.
-     Pesannya punya bawaan dan bisa diganti (`~message=`).
-  4. **Aturan buatan sendiri** (`.refine` di zod, dekorator buatan di
-     class-validator): `@validate.with(f)` pada field, dengan `f: 'f =>
-     result<unit, string>`, dan pada tipenya untuk aturan antar-field
-     (`password` sama dengan `confirm`), dengan `f` menerima seluruh
-     record.
-  5. **Bersarang:** field yang tipenya punya `Validate` diperiksa ke
-     dalam, juga di dalam `array` dan `option`. Field tanpa atribut dan
-     tanpa `Validate` dilewati.
-  6. **Mengubah nilai (trim, koersi) bukan bagian ini.** Bagian "parse,
-     don't validate" dari zod dipenuhi tipe `opaque`: field bertipe
-     `Email.t` yang hanya lahir dari `Email.parse`. `Validate` hanya
-     memeriksa.
-  7. **Tidak berbagi atribut dengan `table`:** `@validate.maxLength` dan
-     `@table.maxLength` ditulis masing-masing (D152 poin 5: tiap derive
-     hanya membaca namespace-nya). Ditinjau lagi kalau terasa berulang.
-- **Yang dituntut dari D150** (validasi adalah kasus uji yang berbeda
-  dari `json`):
-  - **Syarat trait per atribut, bukan per field.** `@validate.maxLength`
-    hanya sah pada tipe yang punya panjang (`string`, `array`), dan
-    `@validate.min` pada tipe yang terurut. `fields<'a>: Encode` di D150
-    memberi satu syarat untuk semua field; di sini syaratnya bergantung
-    pada atribut yang ada di field itu, dan salah pasang
-    (`@validate.min(1)` pada `string`) harus error saat compile yang
-    menunjuk atributnya.
-  - **Argumen atribut yang menyebut fungsi** (`@validate.with(f)`),
-    dicek tipenya terhadap tipe field. Sekarang sudah ada atribut yang
-    menyebut tipe (`@table.references(type)`) dan nilai
-    (`@table.default(value)`).
-  - **Field yang boleh tidak memenuhi trait-nya** (poin 5: dilewati,
-    bukan error), jadi derive perlu bertanya "apakah tipe field ini
-    punya `Validate`" saat compile.
-  - **Jalur field** (nama, indeks array) tersedia untuk kode derive.
-- **Pertanyaan yang tersisa:**
-  - apakah `Form` perlu dibaca langsung ke record (sekarang
-    `Form.get("title")`), supaya validasi form sama jalurnya dengan
-    JSON;
-  - apakah `Http` memberi jawaban 422 bawaan untuk `Validate.errors`,
-    atau itu tetap di `toResponse` aplikasi;
-  - apakah poin 5 sebaiknya terang (`@validate.nested`) daripada
-    otomatis.
-- **Yang harus diubah kalau diputuskan:** stdlib (modul `Validate`,
-  `hex/validate`), `docs/roadmap.md` (M7), dan D150 (tiga tuntutan di
-  atas masuk ke rancangan tingkat 1).
-- **Dibaca ulang terhadap D329 (T402, 2026-12-04):**
-  - Ejaan mengikuti D151 dan D177: `@Validate.min(0)`, atau `@min(0)`
-    pada tipe yang menulis `@deriving(Validate)`. Sketsa di atas ditulis
-    sebelum itu.
-  - Tiap aturan adalah atribut D329 butir 4: fungsi di blok derive yang
-    dicek sebagai panggilan di tempat ia ditulis, jadi syarat trait per
-    atribut (`@min` butuh `Ord`, `@maxLength` butuh panjang) dan
-    `@with(f)` tidak butuh aturan khusus. Aturan pada field opsional
-    berlaku untuk nilainya kalau ada.
-  - Trait-nya `Validate.Rules`; `Validate.check: 'a => result<'a,
-    Validate.errors> where 'a: Validate.Rules`. `@deriving(Validate)`
-    menunjuk derive modul itu (D329 butir 6).
-  - Urutan error: urutan field, lalu urutan aturan di pustaka, bukan
-    urutan tulis atributnya.
-- **Keputusan (Damaera, 2026-12-04):** usulan (a) dengan poin 1–4, 6
-  dan 7, dan untuk tiga pertanyaan yang tersisa:
-  - **Bersarang ditulis terang** (mengubah poin 5): `@nested` pada field,
-    yang menuntut tipe field itu (atau isi `array` dan `option`-nya)
-    punya `Validate.Rules`; tanpa `@nested` field tidak dimasuki. Jadi
-    deriving tidak perlu bertanya apakah sebuah tipe punya trait.
-  - **Form dibaca ke record:** `Http.Request.formAs(req): result<'a,
-    httpError> where 'a: Json.Codec`, seperti `jsonAs`, dengan aturan teks
-    yang sama dengan `Env.load` (D156 poin 3). Field file tidak didukung
-    di jalur ini.
-  - **422 tetap di aplikasi:** `Validate.errors` punya `Json.Codec` dan
-    `Http.Schema`, jadi ditulis `Http.json(errors, ~status=422)` di
-    `toResponse`, atau dipakai sebagai tipe error sebuah route berkontrak
-    (D330), yang mengirimnya sebagai 422.
-- **Status:** diputuskan (Damaera, 2026-12-04); T402 selesai. Dibangun
-  di T416 dan T419
-
 ## [2026-11-22] D155. `Path.resolve` dan `Path.relative`: dari mana direktori kerjanya
 - **Konteks:** stdlib §4 menyebut `Path` "pure" dan memuat `resolve` dan
   `relative`. Di Node keduanya memanggil `process.cwd()` kalau hasilnya
@@ -3948,83 +3670,6 @@ Masih di sini (2026-11-14):
   `lib/hex/Env.hex` (dan runtime) untuk (b) atau (c); `docs/plan-m6.md`
   T155.
 - **Status:** diputuskan (Damaera, 2026-11-22): opsi (b); dikerjakan di T155
-
-## [2026-11-22] D156. Konfigurasi dari environment: `Env.all` dan `Env.load` di atas `Json` dan `Validate`
-- **Konteks:** `Env.get` hanya memberi `option<string>`. Damaera
-  (2026-11-22): tanpa `@deriving(Env)`; pakai `@validate` (D154), dengan
-  nilai yang otomatis diubah dari teks, dan program gagal jalan kalau
-  variabelnya tidak ada atau tidak cocok. `Env.all` ikut M7.
-- **Usulan:**
-  ```rescript
-  @deriving(Json, Validate)
-  type config = {
-    @validate.min(1) @validate.max(65535) port: int,
-    @validate.url databaseUrl: string,
-    debug?: bool,
-  }
-
-  let config = Env.load<config>()?   // result<config, Env.errors>
-  ```
-  1. **`Env.all(): Map.t<string, string>`** berisi semua variabel (nilai
-     bukan UTF-8 dibaca dengan U+FFFD, seperti `Env.get`).
-  2. **`Env.load<'a>()`** (`'a: Json, Validate`): ambil `Env.all`, ubah
-     nama `DATABASE_URL` menjadi kunci `databaseUrl`, decode dengan
-     decoder `@deriving(Json)` dalam mode sumber-teks (`~fromText`),
-     lalu `Validate.check`. Semua error dikumpulkan, dengan `path` nama
-     variabelnya, jadi pesannya `PORT: not an int, DATABASE_URL:
-     missing`.
-  3. **Konversi ada di decoder Json, bukan di `Validate`** (D154 poin 6
-     tetap: `Validate` hanya memeriksa). Mode teks ketat:
-     - `int`: hanya desimal polos (`"8080"`, `"-1"`). `"08080"`,
-       `"1e3"`, `"8080 "` ditolak. **Di luar jangkauan tipenya
-       ditolak** (`"99999999999999999999"` untuk `int`, `"300"` untuk
-       `u8`), tidak dipotong dan tidak jadi float; tipe lebar (`i128`,
-       `u64`) memakai jangkauannya sendiri.
-     - `float`: sintaks angka JSON. **`NaN`, `Infinity`, `-Infinity`
-       ditolak**, begitu juga angka yang meluap jadi tak hingga
-       (`"1e999"`): konfigurasi dengan NaN hampir pasti salah ketik,
-       walau `NaN == NaN` di Hex (D-float). `"-0"` sah.
-     - `bool`: hanya `"true"` atau `"false"`.
-     - `string`: apa adanya.
-     - field `?` yang tidak ada menjadi `None`; field wajib yang tidak
-       ada adalah error `Missing`.
-     - array, record bersarang dan varian: error "tidak didukung dari
-       env" (pemisah koma atau prefix `DB_` kalau nanti perlu, keputusan
-       lain).
-  4. **Gagal jalan:** `Env.load` mengembalikan `result`; dengan `?` di
-     `main` program keluar dengan status bukan nol sebelum melayani apa
-     pun. `panic` (101) tetap untuk bug, bukan konfigurasi yang salah.
-- **Pertanyaan yang tersisa:**
-  - variabel kosong (`PORT=`): dianggap tidak ada (usulan, seperti
-    kebanyakan pustaka konfigurasi) atau nilai kosong;
-  - mode `~fromText` sebagai argumen decoder yang ditulis `@deriving(
-    Json)`: itu mengubah kode turunan, jadi masuk rancangan D150 dan
-    D154;
-  - `Env.load` membaca `Env.withVars` (T162) supaya test bisa
-    mengatur variabelnya (usulan: ya, lewat `Env.all`).
-- **Yang harus diubah kalau diputuskan:** stdlib §4 (baris `Env`),
-  `lib/hex/Env.hex` (`all`, `load`), decoder Json (mode teks),
-  `docs/roadmap.md` (M7).
-- **Dibaca ulang terhadap D329 (T402, 2026-12-04):**
-  - Hex tidak punya argumen tipe di panggilan, jadi sketsa di atas
-    ditulis `let config: config = Env.load()?`.
-  - Mode teks (poin 3) bukan argumen decoder: `Env.load` dan `formAs`
-    memberi pembaca sebuah nilai `Json.t` khusus yang berisi teks yang
-    belum dibaca, dan `impl Json.Codec` tipe dasar (D323) membacanya
-    dengan aturan ketat poin 3. `Json.Codec` dan kode derive tidak
-    berubah; array, record bersarang dan varian dari nilai seperti itu
-    adalah error "tidak didukung".
-- **Keputusan (Damaera, 2026-12-04):** usulan disetujui, dengan:
-  - **Variabel kosong** (`PORT=`) dianggap tidak ada.
-  - **Error baca: yang pertama saja** (mengubah poin 2). Pembaca berhenti
-    di variabel pertama yang hilang atau salah bentuk, seperti `fromJson`
-    sekarang; sesudah semuanya terbaca, semua error `Validate`
-    dilaporkan, masing-masing dengan nama variabelnya. Mengumpulkan
-    semua error baca butuh intrinsik ketujuh dan arah baca kedua di
-    `Json.Codec`: dicatat di "Belum di M7".
-  - `Env.load` membaca `Env.withVars` lewat `Env.all`.
-- **Status:** diputuskan (Damaera, 2026-12-04); T402 selesai. Dibangun
-  di T417 dan T418
 
 ## [2026-11-22] D157. Bentuk `Iter`: state di closure, dan `zip`
 - **Konteks:** T156 meminta `Iter` malas dan difusi menjadi satu loop,
@@ -8471,7 +8116,7 @@ Masih di sini (2026-11-14):
   stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
 - **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
   dikerjakan di T217 (rinciannya D239); (a) selesai di DOC14
-  (021a9d6, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
+  (4fa8926, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
   ditulis lewat `Http.notFound` dan `Http.prerender(~notFound=...)`,
   bukan dengan `Fs` sendiri
 
@@ -8758,7 +8403,7 @@ Masih di sini (2026-11-14):
   0.13.6 tidak memberi tanda rapat (`Tag::List(Option<u64>)`, dengan TODO
   di sumbernya); yang terlihat hanya bahwa paragraf item daftar rapat
   dibuang. Jadi DOC3 (`crates/hex-runtime/src/markdown.rs`, commit
-  `6143ea5`) menghitung `tight` sebagai "tidak ada item yang memegang
+  `35001dd`) menghitung `tight` sebagai "tidak ada item yang memegang
   `Paragraph` langsung". Itu sama dengan CommonMark untuk setiap daftar
   yang itemnya punya teks. Bedanya hanya pada daftar yang semua itemnya
   berisi quote, blok kode, daftar lain atau kosong, dan dipisah baris
@@ -9045,7 +8690,7 @@ Masih di sini (2026-11-14):
 - **Konteks:** stdlib §6 ("Markdown") berkata `toHtml` menulis apa yang
   ditulis renderer rujukan CommonMark dan GFM, ditambah beberapa hal (id
   judul, kelas bahasa, footnote cara GitHub, HTML mentah dan tujuan
-  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `e89dbb4`) menemukan
+  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `eda6d3e`) menemukan
   tujuh hal yang tidak dijawab kalimat itu, memilih yang terdekat dengan
   renderer rujukan, dan menanyakannya. HTML-nya cocok dengan 691 dari 692
   contoh suite pulldown-cmark, termasuk semua 652 contoh CommonMark.
@@ -9094,7 +8739,7 @@ Masih di sini (2026-11-14):
   `Attr.href`, yang menggantikan "`href` kosong" di D212 (i); (g)(A).
 - **Status:** diputuskan (Damaera, 2026-11-30); (f) dibuat di DOC18
   (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17;
-  (f) selesai di c37c2e5, dan daftar skemanya yang masih berbeda dari
+  (f) selesai di 67bfe10, dan daftar skemanya yang masih berbeda dari
   `Attr.safeUrl` ditanyakan di D250
 
 ## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
@@ -9173,7 +8818,7 @@ Masih di sini (2026-11-14):
   dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
 - **Keputusan (Damaera, 2026-11-30):** (a)(A) dan (b)(A), sesuai usulan.
 - **Dikoreksi (2026-11-30):** premis (a) keliru. DOC17 menemukan, dan
-  sesi perencana mencobanya dengan `hex` dari `e89dbb4`: di file test,
+  sesi perencana mencobanya dengan `hex` dari `eda6d3e`: di file test,
   `Cleanup.run("logs")`, `run("logs")`, item privat, `Cleanup.Keyword` dan
   `Cleanup.kind` semuanya diterima (sengaja, T77: "as a test in Go's
   `_test` package names the package it tests", `resolve.rs`); hanya
@@ -9344,7 +8989,7 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
 
 ## [2026-12-01] D251. Host dan deploy situs dokumentasi (D210 (e), DOC15)
-- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (021a9d6)
+- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (4fa8926)
   `scripts/docs.sh` menulis `docs/site/dist/`: 104 file statis, 2,5 MB,
   dengan `404.html`. Yang diketahui hari ini:
   - Repo ini tidak punya remote git dan tidak punya CI, jadi tidak ada
@@ -11358,106 +11003,6 @@ Masih di sini (2026-11-14):
   bawah beberapa puluh milidetik, dan (c1) tidak menambah penulisan.
 - **Status:** diputuskan: sesuai usulan, (a1), (b1) 32 MiB, (c1), (d1) dan (e) (Damaera, 2026-12-02). Dibuat di T262.
 
-## [2026-12-02] D311. Cakupan, urutan dan penerimaan M7, dan letaknya terhadap v0.1
-- **Konteks:** `docs/plan-m8.md` sudah ada sebagai draf, sedangkan M7
-  belum pernah punya rencana (Damaera, 2026-12-02). Yang sudah dijanjikan
-  untuk M7, dikumpulkan dari roadmap, keputusan dan rencana lain:
-  - **Deriving buatan pengguna** (D112, D150): tingkat 1 dibuka (baca dan
-    bangun per field dan varian, atribut, error), hasilnya `impl` trait,
-    dengan bukti `@deriving(Json)` ditulis ulang dalam Hex dengan angka
-    benchmark yang sama. Sintaks `derive ... for` belum diputuskan.
-    Lapisan refleksi internal sudah ada (T172, T179) dan memenuhi lima
-    syarat D150 poin 5; tingkat 2–4 sudah ada di dalamnya sebagai
-    kemampuan terpisah (`Compute`, `NewTypes`, `ReadLambdas`). Derive
-    lama (`Json`, `Sql`, `Flag`, `From`) belum di atas lapisan itu.
-  - **`Validate`** (D154, terbuka) dan **`Env.all` serta `Env.load`**
-    (D156, terbuka): pustaka di atas deriving buatan pengguna.
-  - **Kontrak route** (D143): tipe body dan jawaban per route, klien
-    bertipe, dan generator OpenAPI dan TypeScript (`hex api openapi`,
-    `hex api ts`, D109); route tetap terpisah dari kontrak.
-  - **Pustaka test tingkat halaman untuk web** (D188, "sementara di
-    M7"). T305a di rencana M8 mengikuti kosakatanya.
-  - **Ditinjau di M7:** penerjemah `Query` pindah ke `hex/query` dan
-    dialek dari pustaka (D137, D140); butuh tingkat 4.
-  - **Dicatat "untuk M7":** konstruktor tanpa record (D260 (C)),
-    konstruktor dikenali dari tipe yang diharapkan (D276 (C)), tipe
-    insert sebagai associated type (D179 poin 3; butuh tingkat 3 dan
-    associated types, yang di overview masih terbuka), dan
-    `Formal.values` (FV8, boleh menunggu M7).
-  - **v0.1:** D112 menunda jawabannya sampai rencana M7 ditulis.
-    Reference §8 menulis "Custom deriving comes after v0.1" dan §14
-    "compile-time reflection later". Belum ada rilis publik (D251).
-- **Pertanyaan dan opsi:**
-  - (a) **Cakupan.** Deriving tingkat 1 adalah inti M7. Yang ikut:
-    (a1) `Validate` dan `Env.load`; (a2) kontrak route, klien bertipe
-    dan generator; (a3) pustaka test halaman; (a4) perubahan bahasa
-    kecil (D260 (C), D276 (C)). Tingkat 2–4, D137 dan D179 poin 3 masuk
-    "Belum di M7" di semua opsi.
-  - (b) **Urutan.** (b1) spec dan keputusan, deriving, derive lama pindah
-    ke Hex, `Validate` dan `Env`, kontrak route, dengan pustaka test
-    halaman sejajar sejak awal (hanya menyentuh `lib/`); (b2) pustaka
-    test halaman dulu, supaya M8 tidak menunggu; (b3) kontrak route
-    sebelum `Validate`.
-  - (c) **v0.1.** (c1) M7 sebelum v0.1: deriving buatan pengguna bagian
-    dari v0.1, reference §8 dan §14 diubah di tugas spec M7; (c2) v0.1
-    dipotong di akhir M6, M7 adalah pekerjaan sesudahnya dan spec-nya
-    ditulis sebagai tambahan sesudah v0.1.
-  - (d) **Penerimaan.** (d1) `examples/m7/`: satu layanan dan satu
-    klien yang memakai derive buatan sendiri, `Validate`, `Env.load`,
-    kontrak route dengan klien bertipe dan berkas OpenAPI, dan test
-    halaman, jalan persis seperti ditulis dengan kedua backend di macOS
-    dan Linux; (d2) tanpa contoh baru: `examples/m6/` ditulis ulang
-    memakai fitur M7.
-- **Usulan:** (a1), (a2) dan (a3) masuk, (a4) tidak (perubahan bahasa
-  yang tidak dibutuhkan deriving); (b1); (c1), karena belum ada rilis
-  dan spec adalah sumber kebenaran, jadi fitur yang dibuat harus ada di
-  spec; (d1).
-- **Keputusan (Damaera, 2026-12-02):**
-  - (a) semuanya masuk: (a1), (a2), (a3) dan juga (a4), berbeda dari
-    usulan. D260 (C) dan D276 (C) adalah perubahan bahasa, jadi
-    masing-masing dimulai dengan spec dan keputusan rinciannya di
-    tugasnya.
-  - (b1): deriving dulu, pustaka test halaman sejajar.
-  - (c1): M7 sebelum v0.1. Reference §8 dan §14 diubah di tugas spec M7,
-    seperti yang D112 minta.
-  - (d1): `examples/m7/` baru.
-  - Replikasi di atas Turso juga masuk M7 (D312), jadi penerimaannya
-    ikut memuatnya.
-  - D154 dan D156 tetap terbuka: yang diputuskan di sini hanya bahwa
-    keduanya dikerjakan di M7; bentuknya dijawab di fase F0 rencananya.
-  - D188 tidak lagi "sementara": pustaka test halaman di M7.
-- **Yang harus diubah:** `docs/plan-m7.md` (draf, ditulis bersama
-  keputusan ini), `docs/roadmap.md` (M7).
-- **Status:** diputuskan (Damaera, 2026-12-02); rencananya
-  `docs/plan-m7.md`, draf yang belum disetujui
-
-## [2026-12-02] D312. Replikasi di atas Turso: milestone mana
-- **Konteks:** D198 dan `docs/plan-m6.md` ("Belum di M6") mencatat
-  replikasi di atas Turso (satu penulis, banyak replica baca, cara
-  LiteFS) sebagai "diarahkan ke M8" (2026-11-28). Catatan itu ditulis
-  tanpa memeriksa bahwa M8 sudah punya draf dengan isi lain (UI
-  lintas-target, `docs/plan-m8.md`, 2026-11-24). Keduanya dibetulkan
-  menjadi "sesudah M7, milestone belum ditentukan". Replikasi menyentuh
-  `hex-runtime` (io Turso lewat `with_io_impl`, jaringan antar-node),
-  bukan `hex-types`.
-- **Opsi:**
-  - (a) Rencana terpisah di luar milestone, seperti `docs/plan-docs.md`,
-    dengan awalan tugas sendiri, dimulai sesudah M7.
-  - (b) Milestone sendiri sesudah M8 (M9).
-  - (c) Fase di M7.
-- **Usulan:** (a). Isinya tidak bergantung pada deriving maupun `Ui`,
-  dan dimulai dengan percobaan (letak replikasi, `turso::sync` lawan log
-  `.db-log`) yang hasilnya menentukan besarnya; rencana terpisah tidak
-  menahan milestone mana pun.
-- **Keputusan (Damaera, 2026-12-02):** (c), berbeda dari usulan:
-  replikasi menjadi fase di M7. Fase itu dimulai dengan percobaan dan
-  keputusan bentuknya (letak replikasi, tulis dari replica, "baca
-  tulisanku sendiri", siapa penulis), memakai catatan T246 di D198.
-- **Yang harus diubah:** D198 dan `docs/plan-m6.md` ("Belum di M6",
-  T246) tidak lagi menyebut M8; `docs/plan-m7.md` (fase replikasi);
-  `docs/roadmap.md` (M7).
-- **Status:** diputuskan (Damaera, 2026-12-02)
-
 ## [2026-12-02] D313. WASM untuk playground: apa yang dibutuhkan dan di mana dikerjakan
 - **Konteks:** D306 memutuskan playground menunggu WASM, dan satu-satunya
   tempat WASM ada adalah T311 di draf M8, yang bersyarat pada D172 butir
@@ -11720,159 +11265,6 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-12-02); rencananya
   `docs/plan-release.md` (draf, belum disetujui)
 
-## [2026-12-04] D322. Tambahan pada draf M7 sebelum dimulai
-- **Konteks:** M6 diterima 2026-12-04 (T186). Damaera bertanya hari itu
-  apa yang sebaiknya ditambahkan ke M7 sebelum dimulai; draf M7 berisi
-  42 tugas, M6 berakhir dengan 91. Karena v0.1 jatuh tepat sesudah M7
-  (D311, D315), M7 adalah tempat terakhir untuk membereskan yang akan
-  ditemui orang luar. Yang disisir: "Belum di M6", temuan dogfooding di
-  `docs/plan-web.md` dan `docs/plan-docs.md` yang berstatus "belum ada
-  tugas", dan catatan penerimaan M6.
-- **Usulan yang diajukan:**
-  1. `array<t>` dan tipe bawaan lain langsung menjadi JSON (DOC12; di
-     T186 `/api/notes` terpaksa menjawab `{notes: [...]}`);
-  2. `Html.t` bisa dibaca dari luar stdlib (DOC11);
-  3. konstruktor modul lain di `switch` saat tipenya sudah diketahui
-     (DOC4), sebagai test di T430, dan konstruktor yang datang lewat
-     `open` (WEB7) sebagai pertanyaan di T404;
-  4. string beberapa baris (WEB9, DOC8; mengubah D23);
-  5. isi file saat compile (WEB11);
-  6. `hex new` (ditemukan saat menulis `docs/plan-release.md`);
-  7. pesan error di sekitar `open` (WEB7, WEB12).
-
-  Dan tiga perbaikan cara kerja, tanpa fitur baru: bentuk deriving diuji
-  tiga klien sebelum diputuskan (T401), anggaran waktu compile untuk
-  derive yang ditulis dalam Hex (T410, T413), dan satu sapuan kebenaran
-  sebelum v0.1 seperti yang menemukan R18.
-- **Tidak diusulkan masuk:** sisa `Html.Css` (variabel bertipe, properti
-  yang masih `unsafe`, elemen `svg`, `html-to-hex` untuk pseudo-class;
-  WEB4, WEB7, WEB10), memecah `hex-runtime` per modul supaya binary
-  mengecil, dan usulan stdlib D135 (email, job, cache, CSV, `Decimal`).
-  Hashing password sudah ada (`Crypto.pbkdf2Sha256`).
-- **Keputusan (Damaera, 2026-12-04):** ketujuhnya ditulis ke draf M7
-  sebagai keputusan terbuka. Yang butuh bentuk mendapat entri sendiri:
-  D323 (JSON untuk tipe bawaan), D324 (membaca `Html.t`), D325 (string
-  beberapa baris), D326 (isi file saat compile) dan D327 (`hex new`).
-  Butir 3 dan 7 tidak butuh keputusan sendiri. Ketiga perbaikan cara
-  kerja ikut ditulis ke tugasnya; kalau tidak dikehendaki, dibuang saat
-  rencana ditinjau.
-- **Status:** diputuskan (masuk draf); D323–D327 dijawab 2026-12-04
-  (T443), kelimanya sesuai usulan
-
-## [2026-12-04] D324. Membaca `Html.t` dari luar stdlib
-- **Konteks:** `Html.t` adalah `pub opaque type rec t` dengan lima
-  konstruktor (`Element`, `Void`, `Text`, `Raw`, `Fragment`); dari luar
-  hanya bisa dirender (`Html.toString`). Pengecek tautan situs merender
-  lalu memindai teks (DOC11). Pustaka test halaman (F4) harus mencari
-  elemen menurut peran, label dan teks, dan T420 sudah bertanya "pohon
-  `Html.t` langsung, atau teks HTML yang diurai"; tetapi pustaka itu
-  modul lain, jadi sama tertutupnya dengan kode pengguna. `Attr.t`
-  dibaca dengan cara yang sama atau tidak sama sekali.
-- **Pertanyaan dan opsi:**
-  - (a) pandangan baca: `t` tetap `opaque` (dibuat hanya lewat fungsi
-    `Html`), dan satu fungsi memberi bentuk publik sebuah simpul (tag,
-    atribut sebagai pasangan nama dan nilai, anak; teks; isi mentah),
-    yang dipakai pustaka test dan kode pengguna;
-  - (b) pertanyaan sempit saja: `Html.links`, `Html.text`, pencarian
-    menurut tag;
-  - (c) penjalan pohon dengan fungsi panggil balik, tanpa tipe publik;
-  - (d) tetap tertutup: pustaka test mengurai teks HTML hasil render.
-  - Untuk (a) dan (c): isi `Raw` tidak diurai; atribut htmx dan
-    komponen (D149) terbaca sebagai nama dan nilai.
-- **Usulan:** (a), diputuskan bersama T420 karena pustaka test halaman
-  adalah pemakai pertamanya; pengecek tautan situs pindah ke sana
-  sebagai pemakai kedua.
-- **Keputusan (Damaera, 2026-12-04):** (a), seperti usulan: `t` tetap
-  `opaque`, dan satu fungsi memberi bentuk publik sebuah simpul (tag,
-  atribut sebagai pasangan nama dan nilai, anak; teks; isi mentah yang
-  tidak diurai). Nama dan bentuknya ditulis bersama API test halaman
-  (T420), pemakai pertamanya; pengecek tautan situs pemakai kedua.
-- **Status:** diputuskan; dibangun di T445, sesudah T420 (M7)
-
-## [2026-12-04] D325. String beberapa baris (mengubah D23)
-- **Konteks:** D23 (2026-10-28) melarang baris baru mentah di `"..."`
-  dan di template string, dengan catatan "bisa dilonggarkan nanti tanpa
-  merusak program yang sudah ada". Akibatnya di situs: contoh kode dan
-  Markdown ditulis sebagai array baris yang digabung (WEB9), dan
-  pesannya jelas tetapi jalan keluarnya canggung (DOC8). Alasan D23:
-  string yang lupa ditutup dilaporkan di barisnya, tidak menelan sisa
-  file.
-- **Pertanyaan dan opsi:**
-  - (a) template string (backtick) boleh melintasi baris, isinya apa
-    adanya, seperti ReScript dan JS; `"..."` tetap satu baris;
-  - (b) seperti (a), tetapi indentasi bersama dibuang;
-  - (c) bentuk literal baru untuk teks panjang;
-  - (d) tetap D23.
-  - Untuk (a) sampai (c): pesan untuk backtick yang lupa ditutup
-    (menunjuk baris pembukanya, bukan akhir file), `hex fmt` tidak
-    menyentuh isinya, dan apakah kode di dalam `${ }` juga boleh
-    melintasi baris.
-- **Usulan:** (a): tidak ada aturan baru di luar yang sudah dikenal dari
-  ReScript dan JS, dan `"..."` yang tetap satu baris menjaga pesan D23
-  untuk kasus yang paling sering. `${ }` tetap satu baris.
-- **Keputusan (Damaera, 2026-12-04):** (a), seperti usulan: template
-  string (backtick) boleh melintasi baris dan isinya apa adanya; `"..."`
-  dan kode di dalam `${ }` tetap satu baris; backtick yang lupa ditutup
-  dilaporkan di baris pembukanya; `hex fmt` tidak menyentuh isinya. D23
-  berubah untuk template string saja.
-- **Status:** diputuskan; dibangun di T446 (M7)
-
-## [2026-12-04] D326. Isi file saat compile
-- **Konteks:** tidak ada cara memasukkan isi sebuah file ke program saat
-  build. Landing page menyalin program dari `samples/` ke kode dan
-  menjaganya dengan test (WEB11). `Http.static` melayani file sebuah
-  folder (stdlib §5), jadi aplikasi web dengan CSS atau gambar bukan
-  satu binary saja. Di dalam compiler hal serupa sudah ada untuk dua
-  kasus: migration (`migrations::embed`) dan tzdata.
-- **Pertanyaan dan opsi:**
-  - (a) fungsi dengan jalur literal yang dibaca saat build, satu file
-    per panggilan, sebagai `string` atau `Bytes`: jalur dari folder
-    paket, file yang tidak ada adalah error compile yang menunjuk
-    panggilannya, isi file ikut kunci cache, dan `hex publish`
-    membawanya;
-  - (b) seluruh folder ikut di binary, dan `Http.static` bisa
-    melayaninya;
-  - (c) keduanya;
-  - (d) tidak ada.
-  - Untuk (a) sampai (c): nama dan modulnya (`Fs`, atau lain; JS tidak
-    punya padanan, D92), jalur di luar folder paket ditolak, dan batas
-    ukuran.
-- **Usulan:** (a) di M7; (b) dicatat untuk sesudahnya, karena mengubah
-  `Http.static` dan cara `hex dev` memuat ulang file.
-- **Keputusan (Damaera, 2026-12-04):** (a) di M7, seperti usulan:
-  fungsi dengan jalur literal yang dibaca saat build, satu file per
-  panggilan, sebagai `string` atau `Bytes`; jalur dari folder paket
-  (di luar ditolak), file yang tidak ada adalah error compile di
-  panggilannya, isi file ikut kunci cache, dan `hex publish` membawanya.
-  (b), seluruh folder untuk `Http.static`, dicatat untuk sesudah M7.
-  Nama, modul dan batas ukuran belum dijawab: ditanyakan sebelum T447
-  mulai.
-- **Status:** diputuskan; dibangun di T447 (M7)
-
-## [2026-12-04] D327. `hex new`
-- **Konteks:** tidak ada perintah yang membuat paket baru, dan tabel
-  perintah di overview tidak menyebutnya. `/install` menunjukkan
-  `hex.toml` dan `src/` yang ditulis tangan, dan uji asap rilis (REL5)
-  menulis paketnya sendiri. Ini langkah pertama setiap orang sesudah
-  memasang `hex`.
-- **Pertanyaan dan opsi:**
-  - (a) `hex new <nama>`: folder baru;
-  - (b) `hex init`: folder yang sedang dibuka;
-  - (c) keduanya.
-  - Isi: `hex.toml` (`name`, `version`, `hex`), `src/main.hex` dengan
-    `pub let main`, satu file `.test.hex`, dan `.gitignore`; `--lib`
-    untuk pustaka tanpa `main`; templat lain (web) atau tidak; nama
-    yang bukan nama paket yang sah, dan folder yang sudah berisi.
-- **Usulan:** (c), dengan `--lib` saja; tanpa templat web dan tanpa
-  `git init`. Paket yang dihasilkan lolos `hex build` dan `hex test`.
-- **Keputusan (Damaera, 2026-12-04):** (c), seperti usulan: `hex new
-  <nama>` membuat folder baru dan `hex init` memakai folder yang sedang
-  dibuka; isinya `hex.toml` (`name`, `version`, `hex`), `src/main.hex`
-  dengan `pub let main`, satu file `.test.hex` dan `.gitignore`; `--lib`
-  untuk pustaka tanpa `main`. Tanpa templat web dan tanpa `git init`.
-  Paket yang dihasilkan lolos `hex build` dan `hex test`.
-- **Status:** diputuskan; dibangun di T448 (M7)
-
 ## [2026-12-04] D328. `Ui` yang digerakkan server di desktop dan mobile
 - **Konteks:** `Htmx.Component` (D149, T232, selesai 2026-12-01) sudah
   UI yang digerakkan server untuk web: `update` jalan di server, `model`
@@ -11943,451 +11335,6 @@ Masih di sini (2026-11-14):
   mobile lewat klien tipis.
 - **Status:** terbuka (2026-12-04).
 
-## [2026-12-04] D329. Bentuk deriving buatan pengguna: `derive`, intrinsik, atribut dan nama (T401, rincian D150)
-- **Konteks:** D150 memutuskan arah (a): derive adalah `impl` trait yang
-  ditulis atas bentuk tipe, dengan tipe field abstrak. Sintaks, intrinsik,
-  atribut, visibilitas dan nasib fungsi bernama (`toJson`, `userToJson`)
-  belum diputuskan. T401 dimulai dengan percobaan untuk dua hal yang D150
-  catat belum terbukti, dan menulis bentuknya untuk tiga klien (D322).
-- **Hasil percobaan** (di luar repo, `hex` hasil build 2026-12-04;
-  angkanya di catatan T401 `docs/plan-m7.md`):
-  - `impl Describe for 'a where 'a: Named` sudah diterima compiler
-    sekarang: badannya dicek sekali, pemakai tanpa `Named` mendapat error
-    di argumennya, dan `impl` kedua untuk `int` ditolak. Tetapi derive
-    tidak membutuhkannya: derive tetap opt-in, jadi ia cetakan `impl` per
-    tipe yang menulis `@deriving`, bukan `impl` untuk semua tipe.
-  - `impl Codec for int`, `array<'a> where 'a: Codec`, `option<'a>` dan
-    `Map.t<string, 'a>` di modul trait-nya jalan, juga bersarang dan
-    untuk arah baca yang tipenya datang dari anotasi (D323).
-  - Langkah per field yang ditulis sebagai fungsi generik (`(name,
-    value: 'f) where 'f: Codec`), juga sebagai closure lokal yang
-    menangkap variabel, dicek sekali dengan `'f` abstrak; error pemakai
-    menunjuk field-nya ("`secret` does not implement `Codec`"). Jadi yang
-    baru bagi checker hanya memberi variabel tipe kaku kepada lambda
-    sebuah intrinsik; tidak ada aturan tipe baru.
-  - Bentuk hasil bukaan (satu langkah generik per field, lewat trait)
-    lawan tulisan tangan, record 9 field dengan array, record bersarang,
-    varian dan `option`: alokasi sama persis di kedua backend; waktu sama
-    di LLVM (212 lawan 214 ms encode, 307 lawan 306 ms decode) dan dalam
-    4% di Cranelift. Lawan `@deriving(Json)` bawaan: keluaran sama, alokasi
-    sama, sedikit lebih cepat. Satu selisih: decode lewat `impl Codec for
-    array<'a>` memberi satu `inc`/`dec` lebih per elemen (sebabnya belum
-    ditelusuri; T410 dan T444).
-- **Usulan,** dengan pilihan lain di tiap butir yang punya:
-  1. **Deklarasi.** Satu blok per bentuk, di modul trait-nya:
-     ```rescript
-     pub trait Encode = { let encode: self => Json.t }
-
-     pub derive Encode for record where 'field: Encode = {
-       let encode = value =>
-         Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
-     }
-
-     pub derive Encode for variant where 'field: Encode = {
-       let encode = value =>
-         Constructors.match(value, c =>
-           Json.object([
-             ("tag", Json.string(c.name)),
-             ("value", Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x)),
-           ]))
-     }
-
-     @deriving(Encode)
-     type user = {id: int, name: string}
-     ```
-     - (a) seperti di atas: `record` dan `variant` sesudah `for`, `self`
-       adalah tipe pemakai (seperti di trait), dan `'field` adalah tipe
-       field yang sedang dikerjakan, dengan syarat dari `where`. Blok
-       tanpa `where` tidak menuntut apa pun dari field.
-     - (b) sketsa D150: `derive Encode for 'a where 'a: Record,
-       fields<'a>: Encode`. `Record` tampak seperti trait padahal bukan,
-       `fields<'a>` tampak seperti tipe, dan tipe field tidak punya nama
-       untuk dipakai di tanda tangan atribut (butir 4).
-     - Usulan: (a). Derive yang hanya punya blok `record` menolak varian
-       dengan error di `@deriving`-nya.
-  2. **Badan dicek sekali.** Di dalam blok, `self` dan `'field` abstrak:
-     `value.id` adalah error ("a derive is written for every record, so it
-     cannot name a field"). Lambda sebuah intrinsik generik atas `'field`,
-     dibuka per field saat tipe pemakai dijadikan konkret, dan selalu
-     jalan di tempat, jadi boleh menangkap dan mengubah `let mut`
-     (reference §14).
-  3. **Intrinsik** (modul inti `Fields` dan `Constructors`):
-
-     | Intrinsik | Arti |
-     | --- | --- |
-     | `Fields.map(v, f => x)` | array hasil per field |
-     | `Fields.fold(v, init, (acc, f) => acc)` | lipat field berurutan |
-     | `Fields.build(f => x)` | bangun nilai; lambda memberi `'field` |
-     | `Fields.tryBuild(f => r)` | sama, lambda memberi `result<'field, 'e>`; berhenti di error pertama |
-     | `Constructors.match(v, c => x)` | konstruktor mana; `c` dibaca dengan `Fields.map` dan `Fields.fold` |
-     | `Constructors.find(name, c => x)` | `option`: konstruktor bernama itu; di dalamnya `Fields.build(c, ...)` dan `Fields.tryBuild(c, ...)` membangun nilainya |
-
-     - `f.name`, `f.index`, `f.optional`, `f.value` (tidak ada di
-       `build`), `f.attrs` (butir 4); `c.name`, `c.index`, `c.payload`
-       (`None`, `Tuple` atau `Record`), `c.attrs`; `self.attrs` dan nama
-       tipe untuk pesan. Semuanya literal sesudah dibuka, dan cabang atas
-       literal itu dibuang, jadi tidak ada sisa refleksi saat jalan.
-     - Payload konstruktor dibaca sebagai field: bernama untuk payload
-       record, `"0"`, `"1"` untuk yang berposisi.
-     - **Field opsional** (`age?: int`): keempat intrinsik field menerima
-       `~optional=`, lambda kedua yang melihat `f.value: option<'field>`
-       (di `build`: memberi `option<'field>`), dengan `'field` tipe yang
-       ditulis. Tanpa `~optional`, field itu masuk lambda biasa sebagai
-       `option<...>`.
-     - Tipe generik (`page<'a>`) mendapat syarat `where` yang sama untuk
-       tiap parameternya (D152 poin 8). Alias `opaque` belum diputuskan
-       di sini: diperiksa terhadap perilaku `Json` sekarang di T407.
-  4. **Atribut.** D154 menuntut syarat trait per atribut, argumen yang
-     menyebut fungsi, dan nilai bertipe field.
-     - (a) **Atribut adalah fungsi biasa di blok derive,** ditandai
-       tempatnya, dan dicek sebagai panggilan di tempat ia ditulis:
-       ```rescript
-       pub derive Validate for record = {
-         @attribute(Field)
-         let min = (limit: 'field, ~message: string="too small"): rule<'field>
-           where 'field: Ord => ...
-         @attribute(Field)
-         let with = (check: 'field => result<unit, string>): rule<'field> => ...
-         @attribute(Type)
-         let with = (check: self => result<unit, string>): rule<self> => ...
-       }
-       ```
-       `@min(0)` pada `priority: int` adalah panggilan `min(0)` dengan
-       `'field` = `int`; `@maxLength(1)` pada `int` adalah error trait
-       biasa yang menunjuk atributnya. Derive membacanya dengan nama:
-       `f.attrs.min` bertipe `option<rule<'field>>`, `Some(...)` atau
-       `None` yang sudah diketahui saat dibuka. Tempat: `Type`,
-       `Constructor`, `Field`, `OptionalField`. Atribut tanpa argumen
-       adalah `let skip = ()`. Bentuk pendek (D177), nama dekorator bahasa
-       (D178, ditambah `attribute` dan `named`) dan "atribut ditulis dua
-       kali" berlaku seperti untuk derive bawaan.
-     - (b) Skema berupa daftar slot bertipe (`key?: string`, `skip:
-       bool`), tanpa kode. Lebih sempit: `@min` butuh `Ord` atas `'field`
-       di dalam badan derive, dan syarat itu hanya berlaku kalau
-       atributnya ada, yang tidak bisa dinyatakan tanpa aturan tipe baru.
-     - Usulan: (a). Argumen yang menyebut tipe (`@references(user)`)
-       tetap kemampuan internal `Query.Table`, tidak dibuka.
-     - **Bertanya apakah tipe field punya trait** (D154 poin 5) tidak
-       dibuat kalau pemeriksaan bersarang ditulis terang (`@nested`, syarat
-       trait per atribut): dijawab di T402.
-     - **Jalur field** disusun kode derive dari `f.name` dan indeks array
-       yang dipegangnya sendiri, seperti `Json` sekarang.
-  5. **Fungsi bernama.** `@deriving(Json)` sekarang juga memberi `toJson`
-     dan `userToJson` (43 pemakaian di `examples/`, `site/` dan `lib/`),
-     dan kode Hex tidak bisa membuat nama.
-     - (a) Fungsi trait di blok derive boleh ditandai `@named`: ia juga
-       mendapat nama di samping tipe, dengan aturan yang sekarang
-       (`toJson` untuk `t`, `userToJson` untuk `user`). Bentroknya tetap
-       D171 poin 6.
-     - (b) Nama dihapus: `Json.Codec.toJson(user)`, dan seluruh contoh
-       M1–M6 diubah.
-     - (c) Hanya derive bawaan yang punya nama, lewat aturan khusus di
-       compiler.
-     - Usulan: (a), supaya T413 lolos tanpa mengubah test.
-  6. **Nama dan visibilitas.**
-     - `derive` adalah item: privat, `pub(package)` atau `pub`, dan
-       ditulis di modul trait-nya, satu blok per bentuk. Jadi dua derive
-       tidak pernah memberi `impl` trait yang sama, dan `@deriving(X)`
-       bersama `impl X` tangan tetap error (D152 poin 4).
-     - `@deriving(Nama)` (D151): nama trait, atau nama modul yang
-       mendeklarasikan tepat satu derive (`Json` adalah `Json.Codec`).
-       Modul dengan beberapa derive disebut per trait. Dari paket lain:
-       `@deriving(Slugify.Encode)`, atau lewat `[modules]`.
-     - **Izin:** `@deriving` hanya bisa ditulis di deklarasi tipe, oleh
-       pemiliknya, dan itulah izinnya: derive membaca semua field tipe
-       itu, juga kalau tipenya `opaque`. Derive tidak pernah menyebut
-       field dengan nama, dan tidak ada cara memberi derive kepada tipe
-       milik modul lain.
-  7. **Error untuk pemakai** menunjuk field ("field `s` of `user` is a
-     `secret`, which has no `Encode`", dengan saran `@deriving(Encode)`
-     pada `secret` kalau trait itu punya derive), konstruktor atau
-     atributnya. Error buatan kode derive saat compile (selain tipe)
-     adalah tingkat 2 dan tidak dibuka.
-- **Tiga klien di atas kertas** (D322):
-  - **`Json` (T413):** bisa. `@key`, `@default(value)` (bertipe `'field`),
-    `@skip` (`OptionalField`) dan `@string` (`where 'field: Number`,
-    memberi fungsi tulis dan baca untuk tipe itu) adalah atribut (a);
-    field opsional lewat `~optional`; kursor baca T255 adalah `let mut`
-    yang diubah lambda `tryBuild`. Satu risiko: `@case` sekarang mengganti
-    nama saat compile; di tingkat 1 itu panggilan murni atas literal, yang
-    dihitung sekali di `--release` (T261) tetapi tiap panggilan di build
-    debug. Diukur di T413; kalau terasa, jalan keluarnya nama field dalam
-    tiga ejaan sebagai properti `f`.
-  - **`Validate` (T416):** bisa, dengan atribut (a) dan `@nested`
-    (T402). Urutan error mengikuti urutan aturan di pustaka, bukan urutan
-    tulis.
-  - **Skema OpenAPI dari sebuah tipe (T427):** tidak bisa apa adanya. Ia
-    butuh dua hal lagi: menjalani field tanpa nilai dengan saksi tipe
-    (`Fields.list`, `f.type`), dan membaca atribut derive lain (`@key`
-    milik `Json`, aturan `Validate`), yang dilarang D152 poin 5.
-    - (a) Generator tinggal di compiler: `hex api` membaca bentuk tipe
-      dan atributnya lewat lapisan refleksi, seperti `hex doc`, dan
-      mengenal nama aturan `Validate` hanya di perintah itu. Aturan JSON
-      tertulis dua kali (derive di Hex, generator di Rust), dijaga test
-      yang mencocokkan keluaran `toJson` dengan skemanya.
-    - (b) Dua intrinsik itu ditambah dan D152 poin 5 dilonggarkan untuk
-      membaca; `hex api` mem-build dan menjalankan program.
-    - Usulan: (a).
-- **Yang harus diubah kalau diputuskan:** reference §8 dan §14 (T405),
-  `docs/plan-m7.md` (T406–T410, T413, T416, T427), D154 (tuntutannya
-  terjawab di butir 4).
-- **Keputusan (Damaera, 2026-12-04):**
-  - Butir 1: (a), `derive X for record` dan `for variant`.
-  - Butir 5: (b), berbeda dari usulan. Fungsi bernama dihapus, jadi
-    `@named` tidak dibuat. Penggantinya dua fungsi generik di `Json`:
-    `Json.toJson(user)` dan `let todo: Todo.create = Json.fromJson(json)?`
-    (arah baca mengambil tipenya dari anotasi), di samping
-    `Json.Codec.toJson`. Akibatnya: 43 pemakaian di `examples/`, `site/`
-    dan `lib/` diubah di T413, test `Json` ikut diubah, dan ejaan lama
-    menjadi error yang menyebut ejaan baru sampai v0.1, seperti D171
-    poin 4.
-  - Skema OpenAPI: (b), berbeda dari usulan. Generator ditulis dalam
-    Hex, jadi tingkat 1 mendapat tiga tambahan:
-    - `Fields.list(f => x)` dan `Constructors.list(c => x)`: menjalani
-      field dan konstruktor tanpa nilai;
-    - `f.type`, saksi tipe field (`Type.t<'field>`), supaya fungsi trait
-      yang tidak menerima nilai (`let schema: Type.t<self> => ...`) bisa
-      dipanggil untuk tipe sebuah field;
-    - D152 poin 5 dilonggarkan untuk membaca: derive membaca atributnya
-      sendiri dengan `f.attrs.key`, dan atribut derive lain yang `pub`
-      dengan namanya, `f.attrs.Json.key`; hasilnya `None` kalau tipe itu
-      tidak menulis derive tersebut. Aturan menulis atribut tidak
-      berubah.
-
-    `hex api` mem-build dan menjalankan program; bentuknya di D330.
-  - Butir 2–4, 6 dan 7: sesuai usulan, sesudah dijelaskan.
-- **Status:** diputuskan (Damaera, 2026-12-04); T401 selesai. Dibangun
-  di T406–T412, dipakai T413, T416 dan T427
-
-## [2026-12-04] D330. Bentuk kontrak route: tabel bertipe di samping route (T403, D143)
-- **Konteks:** D143 memisahkan route (method, path, parameter) dari
-  kontrak (tipe body dan jawaban), dengan syarat dari Damaera: terpisah,
-  tetapi tetap aman. Keadaan sekarang:
-  - trait `Http.Route` punya `parse`, `method` dan `href`; handler adalah
-    satu `switch` bertipe `(request, 'r) => result<response, 'e>`;
-  - tabel route hasil derive tidak terbaca dari kode Hex, dan tidak
-    memuat tipe;
-  - `examples/m6/` membaca jawaban `/api/notes` dengan `Json.parse` lalu
-    `Json.Codec.fromJson` beranotasi; tidak ada `Response.jsonAs`;
-  - tipe jawaban bergantung pada konstruktor mana, dan Hex tidak punya
-    tipe yang bergantung pada nilai maupun associated types. Dari situ
-    datang `Reply.t<'res>` di D109 dan semua yang D143 buang.
-- **(1) Di mana kontrak ditulis.**
-  - (a) **Tipe record sebagai tabel,** dengan derive bawaan
-    `Http.Contract` (tingkat 3, di compiler seperti `Query.Table`):
-    ```rescript
-    // contract/src/Api.hex
-    @deriving(Http.Contract)
-    @routes(Routes.t)
-    pub type t = {
-      user: Note.user,                // GET /users/:id menjawab Note.user
-      apiNotes: array<Note.summary>,
-      addTodo: Todo.create => Todo.t, // body, lalu jawaban
-    }
-    ```
-    Nama field adalah nama konstruktor route dengan huruf pertama kecil.
-    Tipe field adalah jawabannya; tipe fungsi berarti route itu membawa
-    body. Derive mengecek: field tanpa konstruktor ("no route `Usr` in
-    `Routes.t`", dengan nama terdekat), body pada `GET`, dan setiap tipe
-    punya `Json.Codec`. Konstruktor tanpa field adalah route tanpa
-    kontrak, seperti di M6. Derive menambah dua nama di samping tipe
-    (seperti `userInsert`, D179):
-    ```rescript
-    // api: field yang hilang atau bertipe lain adalah error tipe biasa
-    let handlers: Api.handlers<appError> = {
-      user: (_req, {id}) => Users.find(db, id),
-      apiNotes: (_req, {q}) => Feed.notes(db, q),
-      addTodo: (_req, todo) => Todos.add(db, todo),
-    }
-    Http.router()->Http.contract(handlers)->Http.routes(pages)
-
-    // web
-    let api: Api.client = Http.client("http://api:8080")
-    let user = api.user({id: 3})?          // result<Note.user, Http.callError>
-    let todo = api.addTodo({title: "Milk"})?
-    ```
-    `handlers<'e>` berisi satu fungsi per field: `(request, parameter)`,
-    ditambah body kalau ada, mengembalikan `result<jawaban, 'e>`.
-    `client` berisi satu fungsi per field di atas `Http.fetch`. Variant
-    route tidak disentuh.
-  - (b) Nilai endpoint: `pub let user: Http.endpoint<{id: int}, unit,
-    Note.user> = Http.endpoint(Routes.User)`, `Http.call(client, Api.user,
-    {id: 3})`, dan di cabang `switch` `Api.user->Http.answer(req, ...)`.
-    Tanpa compiler, tetapi tidak ada yang mengecek bahwa cabang memakai
-    endpoint route-nya sendiri, bahwa route berkontrak dijawab lewat
-    kontraknya, atau bahwa daftar untuk generator lengkap.
-  - (c) Atribut di konstruktor route (`@body(Todo.create)
-    @answers(Todo.t)`): kontrak masuk lagi ke tipe route, dan handler
-    serta klien butuh aturan tipe baru per konstruktor.
-  - Usulan: (a).
-- **(2) Route berkontrak di `switch` halaman.** `Http.contract` dipasang
-  sebelum `Http.routes`, jadi request-nya tidak sampai ke `switch`, tetapi
-  `switch` atas tipe route yang sama tetap harus lengkap.
-  - (a) Route API ditulis di variant sendiri (`Api.route`), dan kontrak
-    menunjuk variant itu; untuk variant campuran, cabangnya meneruskan:
-    `| Routes.User(_) | Routes.AddTodo as route =>
-    Http.Contract.handle(handlers, req, route)`.
-  - (b) `Http.routes` menerima `~contract=handlers` dan compiler
-    membebaskan cabang route berkontrak: aturan baru di pemeriksa
-    `switch`.
-  - Usulan: (a).
-- **(3) Error.**
-  - Klien: `Http.callError = Transport(httpError) | Status({status: int,
-    body: string}) | Decode(Json.decodeError)`; status di luar 2xx adalah
-    `Status`.
-  - Server: body yang tidak terbaca dijawab 400 atau 415 seperti `jsonAs`
-    (D207), dan `'e` handler lewat `toResponse` aplikasi seperti sekarang.
-  - (a) Tanpa tipe error per route di M7. (b) Tipe ketiga per route
-    (`Todo.create => result<Todo.t, Todo.rejected>`), dengan status dan
-    bentuk JSON yang harus diputuskan lagi.
-  - Usulan: (a); (b) dicatat di "Belum di M7".
-- **(4) Generator.** Menurut D329 (dijawab (b)): ditulis dalam Hex.
-  - **Skema sebuah tipe** adalah trait `Http.Schema` dengan satu fungsi
-    tanpa nilai (`let schema: Type.t<self> => Http.Schema.t`), diisi
-    derive tingkat 1 di `lib/hex/Http.hex` yang membaca `f.attrs.Json.key`
-    dan aturan `Validate` yang punya padanan (`min`, `max`, `minLength`,
-    `maxLength`, `pattern`, `email`, `url`, `oneOf`), dan memakai fungsi
-    nama kunci yang sama dengan `Json`. `impl` untuk tipe bawaan ditulis
-    di samping trait-nya, seperti D323.
-    - (a) Tipe di kontrak menulisnya terang: `@deriving(Json,
-      Http.Schema)`. Tipe kontrak tanpa `Http.Schema` adalah error di
-      field tabelnya, dengan saran menambahkannya (D152 poin 7: derive
-      tidak menyalakan derive lain).
-    - (b) `@deriving(Json)` sendiri memberi skema: `Json.Codec` mendapat
-      fungsi ketiga, dan setiap `impl Json.Codec` tangan harus
-      menulisnya. Batasan `Validate` tidak terbaca dari `lib/core`.
-    - Usulan: (a).
-  - `hex api openapi [-p <member>] [-o <file>]` mem-build paketnya dengan
-    `main` buatan yang mencetak dokumen, lalu menjalankannya: OpenAPI 3.1
-    dalam JSON ke stdout; path dan parameter dari route, `requestBody`
-    dan jawaban 200 dari kontrak, skema di `components` dengan nama
-    tipe.
-  - `hex api ts [-p <member>] [-o <file>]`: dari skema yang sama, satu
-    file `.ts` dengan tipe dan `createClient(baseUrl, fetch?)` yang punya
-    satu fungsi per field.
-  - Paket dengan lebih dari satu kontrak memilih dengan `--contract
-    <Modul>`. Route tanpa kontrak tidak masuk dokumen.
-- **Yang harus diubah kalau diputuskan:** stdlib §5 dan overview
-  (T405), reference §8 (tabel trait dan derive), `docs/plan-m7.md`
-  (T425–T428).
-- **Keputusan (Damaera, 2026-12-04):**
-  - (1): (a), tipe record sebagai tabel dengan `@deriving(Http.Contract)`.
-  - (2): (a), sesuai usulan.
-  - (3): (b), berbeda dari usulan: kontrak membawa tipe error. Bentuknya:
-    tipe jawaban boleh `result<'a, 'e>` (`addTodo: Todo.create =>
-    result<Todo.t, Todo.rejected>`). `Ok` dikirim 200 dan `Error` 422,
-    keduanya JSON, dan klien menerima `result` yang sama di dalam
-    `Ok(...)`; 422 yang tidak terbaca sebagai tipe errornya adalah
-    `Status`. Handler mengembalikan `Ok(Error(TitleEmpty))`, dan error
-    aplikasinya (`'e`) tetap lewat `toResponse`. `Http.callError` tidak
-    generik. Tipe error butuh `Json.Codec` dan `Http.Schema`, dan OpenAPI
-    mencantumkan jawaban 422 dengan skemanya. Status per tipe error
-    (`@status(404)`) tidak dibuat.
-  - (4): skema (a), ditulis terang: `@deriving(Json, Http.Schema)`.
-    Perintah `hex api` sesuai usulan.
-- **Status:** diputuskan (Damaera, 2026-12-04); T403 selesai. Dibangun
-  di T425–T428
-
-## [2026-12-04] D331. Rincian dua perubahan konstruktor (T404, D260 (C), D276 (C))
-- **Konteks:** D311 memasukkan keduanya ke M7. Keadaan sekarang di
-  compiler:
-  - resolver memberi setiap pemakaian konstruktor tepat satu definisi
-    sebelum tipe dicek, dan menolak nama kembar dalam satu scope
-    ("constructor `Center` is defined twice"); nama yang datang lewat
-    `open` ikut dihitung, jadi modul yang menulis `open
-    Html.Css.Selector` tidak bisa punya `Small` sendiri (WEB7);
-  - checker membawa tipe yang diharapkan sebagai petunjuk (`hint`):
-    literal record memakainya, konstruktor tidak;
-  - `Search` tanpa payload sekarang adalah nilai fungsi
-    (`{q?: string} => t`), dan di pattern error "`Search` needs its
-    payload";
-  - `Html.Css` punya 27 submodul per tipe tertutup (D276 (A)); `None`
-    berulang sekitar 18 kali di antaranya.
-- **(1) Konstruktor tanpa record** (D260 (C)). Berlaku hanya untuk
-  konstruktor yang payload-nya record dengan semua field opsional.
-  - **Ekspresi:** `Search` adalah `Search({q: ?None})`. Kalau tipe yang
-    diharapkan di tempat itu fungsi (`queries->Array.map(Search)`), ia
-    tetap fungsi seperti sekarang. `Search()` tidak ditulis; errornya
-    menyarankan `Search`.
-  - **Pattern,** pilihannya:
-    - (a) `| Search =>` cocok hanya dengan nilai yang semua field-nya
-      `None`, sama dengan ekspresinya; `Search(_)` untuk payload apa pun.
-      `| Search => a | Search({q: Some(text)}) => b` lengkap.
-    - (b) `| Search =>` cocok dengan payload apa pun, seperti
-      `Search(_)`.
-    - (c) Tidak ada bentuk pendek di pattern.
-    - Usulan: (a): pattern sebuah nilai mencocokkan nilai itu, seperti
-      konstruktor tanpa payload.
-  - Konstruktor yang memang tanpa payload tidak berubah. `{}` tetap blok
-    (D260 (A)), dan record di luar konstruktor tidak ikut. `Show`, JSON
-    dan `hex fmt` tidak berubah.
-- **(2) Konstruktor dari tipe yang diharapkan** (D276 (C)).
-  - **Aturan baru:** nama konstruktor unik per tipe, bukan per modul.
-    Sebuah nama konstruktor tanpa awalan dipilih begini:
-    1. kalau tipe yang diharapkan di tempat itu sudah diketahui dan
-       sebuah variant, konstruktor tipe itu;
-    2. kalau tidak, konstruktor bernama itu yang terlihat, kalau hanya
-       satu;
-    3. kalau lebih dari satu: error yang menyebut calonnya
-       ("`Center` is a constructor of `align` and of `textAlign`") dan
-       menyarankan anotasi (`let x: align = Center`).
-
-    Dengan awalan modul (`Display.None`) seperti sekarang.
-  - **Kapan tipe diketahui:** anotasi, parameter fungsi yang dipanggil,
-    field record yang tipenya diketahui, tipe hasil fungsi, sisi lain
-    perbandingan, dan pattern `switch` atas nilai yang tipenya sudah
-    diketahui, dibaca dari atas ke bawah. `let x = Center` dan parameter
-    tanpa anotasi yang langsung di-`switch` tidak memberi tipe: aturan 2
-    dan 3.
-  - **(i) Konstruktor yang tidak terlihat** (DOC4): `switch route { |
-    Home => ... }` dengan `route: Routes.t`, tanpa `open` dan tanpa
-    awalan.
-    - (a) aturan 1 berlaku juga kalau konstruktornya tidak terlihat, di
-      pattern dan di ekspresi (`let r: Routes.t = Home`);
-    - (b) hanya di pattern;
-    - (c) tidak: tetap harus terlihat atau berawalan.
-    - Usulan: (a), satu aturan untuk dua tempat.
-  - **(ii) `open` dan nama lokal** (WEB7): nama yang datang lewat `open`
-    bukan definisi modul itu, jadi modul boleh mendefinisikan `Small`
-    sendiri. Tanpa tipe yang diharapkan, definisi lokal menang atas yang
-    dari `open`, dan `open` yang belakangan atas yang lebih dulu, seperti
-    nama lain; dengan tipe yang diharapkan, aturan 1. Pesan T449
-    menyebut keduanya.
-  - **(iii) `Html.Css`:**
-    - (a) dibiarkan. Submodul tetap rumah tiap tipe, `Display.Flex`
-      tetap sah, dan dengan (i)(a) `Html.css({display: Flex, alignItems:
-      Center, padding: Px(8)})` jalan tanpa `open`, karena tipe tiap
-      field diketahui. Contoh di spec dan dokumen memakai bentuk pendek.
-    - (b) submodul diratakan ke `Html.Css`: mengubah nama publik, dan
-      `None` milik `Html.Css` kembali menutupi `None` milik `option`
-      bagi yang membuka modulnya.
-    - Usulan: (a).
-  - **Pesan:** `switch` yang tidak lengkap menyebut tipenya di samping
-    konstruktor yang hilang kalau nama itu milik lebih dari satu tipe
-    yang terlihat. Completion LSP menyaring konstruktor menurut tipe yang
-    diharapkan.
-  - **Risiko** (T430): resolver harus menyimpan calon dan menyerahkan
-    pilihannya ke checker, dan petunjuk tipe belum sampai ke semua
-    tempat yang disebut di atas. Tempat yang belum dijangkau dicatat di
-    tugasnya, bukan diam-diam menjadi aturan 3.
-- **Yang harus diubah kalau diputuskan:** reference §6, §7 dan §9
-  (T405), `docs/plan-m7.md` (T429, T430, T449).
-- **Keputusan (Damaera, 2026-12-04):**
-  - (1), berbeda dari usulan: tidak ada `Search` polos. Yang berubah
-    adalah `{}`: di tempat yang mengharapkan record dengan semua field
-    opsional, `{}` adalah record itu, jadi `Search({})` sama dengan
-    `Search({q: ?None})`, juga `let o: opts = {}` dan `render({})`. Di
-    tempat lain `{}` tetap blok kosong bertipe `unit` (`let u = {}`,
-    `Some({})`). Ini mengubah D260 (A) dan memilih D260 (B); D248 tidak
-    berubah (`{name}` tetap blok). Di pattern tidak ada yang berubah:
-    `Search({})` sudah cocok dengan payload apa pun, karena pattern
-    record boleh menyebut sebagian field. `Search` polos tetap nilai
-    fungsi di ekspresi dan tetap error di pattern.
-  - (2): sesuai usulan; (i) (a), konstruktor yang tidak terlihat boleh
-    tanpa awalan di pattern dan di ekspresi; (ii) dan (iii) (a).
-- **Status:** diputuskan (Damaera, 2026-12-04); T404 selesai. Dibangun
-  di T429 dan T430
-
 ## [2026-12-04] D332. Alokasi yang lebih besar dari memori mesin (sisa B6)
 - **Konteks:** D214 (A): ukuran yang bisa dihitung tetapi tidak bisa
   dialokasikan mengakhiri program dengan `panic: out of memory` (status
@@ -12419,864 +11366,6 @@ Masih di sini (2026-11-14):
   Itu butuh batas panjang array (JS: 2^32 − 1), keputusan sendiri yang
   belum dibuat (catatan B6 di `docs/plan-m6.md`).
 - **Status:** menunggu konfirmasi (2026-12-04); (a) sudah dibuat di R23.
-
-## [2026-12-04] D333. Bentuk API pustaka test halaman: `PageTest` (T420, D188; bentuk baca D324)
-- **Konteks:** D188 memutuskan arahnya (satu nilai sesi yang dialirkan
-  dengan `->`, tanpa browser, aksi htmx membaca atributnya dan memanggil
-  `Http.test`) dan menyerahkan nama dan bentuk ke tugasnya. D324 (a)
-  memutuskan `Html.t` mendapat satu fungsi baca, dengan nama dan bentuk
-  ditulis di sini. T305a (M8) mengikuti kosakata yang diputuskan di sini.
-- **Percobaan (2026-12-04, di luar repo):** test `examples/m6/web`
-  ditulis ulang dengan API usulan: masuk dan keluar, catatan (cari,
-  buka, tambah, ditolak), komponen poll dengan counter di dalamnya, dan
-  unggah. Yang ditemukan:
-  - `app.test.hex` sekarang membawa enam fungsi bantu tulisan tangan
-    (`cookies`, `tokenOf`, `signIn`, `headersOf`, `models`, `click`)
-    yang memotong string HTML; semuanya hilang.
-  - Test harus bertipe `() => unit` atau `() => result<unit, 'e>` (dicoba
-    dengan `hex test`: test yang mengembalikan nilai lain adalah error),
-    jadi rantai yang berakhir di pemeriksaan yang mengembalikan sesi
-    tidak bisa menjadi badan test. Lihat (c).
-  - Halaman m6 punya tempat tanpa peran dan tanpa nama (`ul#results`,
-    `article#detail`, `input[name=file]`): peran, label dan teks saja
-    tidak cukup. Lihat (d).
-  - `Htmx.Component` mengirim `model` lewat JavaScript di
-    `hx-on:htmx:before:request` (D272), dan tombol `Htmx.Live.toggle`
-    hanya menjalankan JavaScript. Lihat (g).
-  - `hx-target`, `hx-select` dan `hx-status` di halaman adalah teks
-    selector, jadi pustaka ini harus membaca kembali bagian CSS yang
-    ditulis `Html.Css.Selector`. Lihat (d) dan (h).
-  - `site/aurelle/src/page.hex` sudah ada. Lihat (a).
-- **Bentuk yang diusulkan,** dari percobaan itu (konstruktor tanpa
-  awalan menunggu T430, D331; sebelum itu `PageTest.Role` atau `open`):
-  ```rescript
-  let signIn = (app: Http.router<appError>, name: string): PageTest.t =>
-    PageTest.visit(app, "/")
-    ->PageTest.fill(Label("Your name"), name)
-    ->PageTest.click(Role(Button, "Sign in"))
-
-  let testSignInAndOut = () => {
-    let room = signIn(app(), "ann")       // POST /login, 303, GET /
-    Test.equal(room->PageTest.path, "/")
-    room->PageTest.expect(Role(Heading, "Room"))
-    room->PageTest.expect(Text("Signed in as ann"))
-    let out = room->PageTest.click(Role(Button, "Sign out"))
-    out->PageTest.expect(Role(Heading, "Sign in"))
-    Test.equal(out->PageTest.cookies->Map.has("session"), false)
-  }
-
-  let testSearchOpenAndAddANote = () => {
-    let room = signIn(app(), "ann")
-    // hx-get dengan hx-trigger="input": jawabannya masuk ke #results
-    let found = room->PageTest.fill(Any(Searchbox), "SOCKET")
-    let list = found->PageTest.within(Css(Id("results")))
-    list->PageTest.expect(Role(Link, "WebSockets"))
-    Test.equal(list->PageTest.count(Any(ListItem)), 1)
-    // link dengan hx-get dan hx-target: potongannya masuk ke #detail
-    let opened = found->PageTest.click(Role(Link, "WebSockets"))
-    opened
-    ->PageTest.within(Css(Id("detail")))
-    ->PageTest.expect(Role(Heading, "WebSockets"))
-    // hx-post; jawaban 400 ditukar ke tempat yang disebut hx-status
-    let refused =
-      room
-      ->PageTest.fill(Label("Title"), " ")
-      ->PageTest.click(Role(Button, "Add a note"))
-    Test.equal(refused->PageTest.status, 400)
-    Test.equal(
-      refused->PageTest.text(Css(Id("note-error"))),
-      "give a title of 1 to 80 characters",
-    )
-  }
-
-  let testThePollCountsEachClick = () => {
-    let twice =
-      PageTest.visit(app(), "/poll")
-      ->PageTest.click(Role(Button, "yes 0"))
-      ->PageTest.click(Role(Button, "yes 1"))
-    twice->PageTest.expect(Role(Button, "yes 2"))
-  }
-  ```
-  Fungsinya: `visit(app, path)` dan `goto(s, path)`; aksi `click`,
-  `fill`, `check`, `uncheck`, `select`, `attach`, `submit`, `trigger`,
-  yang mengembalikan sesi berikutnya; `within(s, locator)` yang
-  menyempitkan sesi; pemeriksaan `expect` dan `expectNone`; pembacaan
-  `path`, `status`, `response`, `html`, `text`, `count`, `find`,
-  `cookies`, `setCookie`; dan `fetch(s, request)`.
-- **Pertanyaan, opsi dan usulan:**
-  - **(a) Nama dan letak modul.**
-    - (1) `PageTest`, modul test di `lib/hex/PageTest.hex`, hanya ada di
-      file test seperti `Test`, `Bench`, `Fuzz` dan `Formal` (satu nama
-      di `TEST_MODULES`).
-    - (2) `Page`: lebih pendek, tetapi modul paket sendiri menutupi
-      modul bawaan (D144) dan `site/aurelle` sudah punya `page.hex`;
-      modul test tidak punya path, jadi `[modules]` tidak bisa memberi
-      nama lain.
-    - (3) `Http.Test` (sketsa D188): di dalam `Http.hex` (5.245 baris),
-      `Test` di dalam `Http` menutupi modul `Test` bagi yang menulis
-      `open Http`, dan `Http` tidak boleh mengenal `Htmx`.
-    - Usulan: (1).
-  - **(b) Nilai sesi.** `PageTest.t` adalah nilai biasa yang tidak
-    berubah: halaman sebagai pohon, cookie, alamat, jawaban terakhir dan
-    jejak langkahnya. Setiap aksi mengembalikan sesi baru, jadi sesi
-    lama tetap bisa dipakai (`room` di atas dipakai tiga kali); yang
-    berubah bersama hanya keadaan server. Sesi tidak generik: ia
-    menyimpan fungsi yang memanggil `Http.test(app, _)`.
-    - (1) `visit(app, path)` adalah pengunjung baru tanpa cookie, dan
-      `goto(s, path)` pengunjung yang sama mengetik alamat lain
-      (`page.goto` di Playwright).
-    - (2) `make(app)` membuat sesi kosong, lalu satu kata `visit(s,
-      path)` untuk keduanya; satu panggilan lebih di setiap test.
-    - Usulan: (1), bentuk sketsa D188.
-  - **(c) Pemeriksaan dan kegagalan.**
-    - (1) `expect(s, locator)` (ada, satu atau lebih) dan
-      `expectNone(s, locator)` mengembalikan `unit`; pemeriksaan lain
-      memakai `Test.equal` atas pembacaan (`path`, `status`, `text`,
-      `count`). Aksi mengalir, pemeriksaan mengakhiri; pemeriksaan di
-      tengah rantai ditulis dengan menamai sesinya.
-    - (2) Pemeriksaan mengembalikan sesi supaya bisa dirantai, dan
-      setiap test diakhiri `->PageTest.done`, karena test harus
-      mengembalikan `unit`.
-    - Usulan: (1). Semua kegagalan `PageTest` (elemen tidak ditemukan,
-      dua yang cocok, pemeriksaan gagal) menghentikan test seperti
-      `Test.equal`; tidak ada `result` di rantai. Pesannya menyebut yang
-      dicari, yang ada di halaman dengan peran itu, jejak langkah sesi
-      dan jawaban terakhir (`no button named "Sign up"; buttons here:
-      "Sign in"; steps: visit / > fill Label("Your name") > click ...;
-      GET / answered 200`).
-  - **(d) Pencarian.** Satu tipe `locator`:
-    `Role(role, name)`, `Any(role)`, `Label(name)`, `Text(text)` dan
-    `Css(Html.Css.Selector.t)`.
-    - `role` memakai nama ARIA (`Button`, `Link`, `Heading`, `Textbox`,
-      `Searchbox`, `Checkbox`, `Radio`, `Combobox`, `Option`, `List`,
-      `ListItem`, `Table`, `Row`, `Cell`, `Form`, `Navigation`, `Main`,
-      `Region`, `Article`, `Dialog`, `Alert`, `Status`, `Img`,
-      `Progressbar` dan sisanya dari tabel T421, serta `Other(string)`).
-      Peran datang dari atribut `role`, kalau tidak ada dari tag dan
-      atributnya (`a[href]` adalah `Link`, `input[type=search]` adalah
-      `Searchbox`, `output` adalah `Status`).
-    - Nama sebuah elemen: `aria-label`, `aria-labelledby`, untuk field
-      form `label`-nya lalu `placeholder` lalu `title`, untuk gambar
-      `alt`, selebihnya teksnya. Nama dicocokkan utuh sesudah spasi
-      dirapikan, peka huruf besar; `Text` cocok dengan elemen terdalam
-      yang teksnya memuat teks itu. `Label(name)` adalah field form
-      dengan nama itu, apa pun perannya.
-    - `head`, `script`, `style`, `template`, `input[type=hidden]` dan
-      elemen ber-`hidden` tidak dicari.
-    - Aksi, `text` dan `within` butuh tepat satu elemen: nol atau dua
-      adalah kegagalan yang menyebut semuanya (T421).
-    - Selector CSS: (1) tidak ada; (2) `Css` dengan selector bertipe
-      yang sudah dipakai `Htmx` (`Css(Id("results"))`,
-      `Css(AttributeIs("name", "file"))`), tanpa string; (3) juga string
-      bebas. Usulan: (2). Percobaan membuktikan perlunya, pencocokannya
-      toh harus ada untuk `hx-target`, dan `data-testid` tidak butuh
-      konstruktor sendiri.
-  - **(e) Cara membaca halaman, dan bentuk baca D324.** Pohon, bukan
-    teks: sesi membaca `Body.Html(page)` lewat fungsi baca D324, dan
-    tidak ada pengurai HTML. Isi `Html.raw` tidak dicari (pesan
-    "tidak ditemukan" menyebut kalau halaman punya bagian mentah), dan
-    jawaban yang bukan `Body.Html` (teks, JSON, file statis) bukan
-    halaman: `status` dan `response` tetap terbaca, pencarian gagal
-    dengan pesan yang berkata begitu. Bentuk bacanya:
-    ```rescript
-    // Html
-    pub module Node = {
-      pub type rec t =
-        | Element({tag: string, attributes: array<(string, string)>, children: array<t>})
-        | Text(string)
-        | Raw(string)
-    }
-    pub let nodes: Html.t => array<Html.Node.t>
-    ```
-    Fragment dilebur ke induknya (karena itu hasilnya array), elemen
-    kosong (`br`, `input`) punya `children` kosong, atribut boolean
-    bernilai `""` seperti `getAttribute`, dan atribut yang tidak ditulis
-    (`Attr.Absent`) tidak ada. `Attr.t` tidak mendapat fungsi baca
-    sendiri. Opsi lain: tipe tanpa modul (`Html.node`), yang
-    konstruktornya bernama sama dengan milik `Html.t` di file yang sama.
-    Usulan: `Html.Node.t` dan `Html.nodes`.
-  - **(f) Cookie, redirect dan CSRF: sesi berlaku seperti browser,
-    tanpa fungsi khusus.**
-    - Cookie dari `set-cookie` disimpan dan dikirim lagi menurut
-      `Path`-nya sampai `Max-Age` atau `Expires` lewat, menurut jam
-      task (`Time.withFixed`); `Domain`, `Secure` dan `SameSite` tidak
-      dilihat, karena sesi adalah satu situs.
-    - Redirect 301, 302, 303, 307 dan 308 diikuti seperti browser
-      (paling banyak 20), juga pada request htmx; alamat di luar
-      aplikasi menghentikan sesi di sana, dengan `path` berisi alamat
-      itu.
-    - CSRF tidak punya fungsi: field tersembunyi ikut terkirim bersama
-      form-nya dan `hx-headers` (juga yang diwarisi) ikut terkirim
-      bersama request htmx, jadi token dari `Http.Request.csrfToken`
-      sampai dengan sendirinya. `Origin` tidak dikirim.
-    - Yang tidak bisa dilakukan lewat halaman ditulis dengan
-      `fetch(s, request)`: request buatan tangan dengan cookie sesi,
-      yang mengembalikan `Http.response` dan tidak mengubah halaman
-      (form tanpa token yang harus dijawab 403, event `Http.Sse.events`
-      dengan cookie sesi). `cookies(s)` dan `setCookie(s, name, value)`
-      membaca dan mengubah cookie.
-    - Opsi lain: fungsi khusus (`csrfToken(s)`, `followRedirect`) cara
-      `Phoenix.ConnTest`. Usulan: seperti di atas, tanpa fungsi khusus.
-  - **(g) Aksi, dan apa yang memicu request htmx.**
-    - `click` pada link membukanya, pada tombol kirim mengirim form-nya,
-      pada checkbox dan radio mencentangnya; `fill` mengisi `input` dan
-      `textarea`; `select` memilih `option` menurut teksnya; `attach(s,
-      locator, bytes, ~filename, ~contentType)` mengisi field file;
-      `submit` mengirim form tanpa tombol. Form dikirim seperti browser
-      mengirimnya (urlencoded, atau multipart kalau `enctype`-nya
-      begitu atau ada file). Isian disimpan di pohon sesi.
-    - Aksi menghasilkan peristiwa seperti di browser (`click`,
-      `submit`, `input` dan `change`), dan elemen yang `hx-trigger`-nya
-      (atau pemicu bawaan tag-nya) menunggu peristiwa itu, pada dirinya
-      atau dari dalamnya, mengirim request-nya. `load` dipicu saat
-      elemennya masuk ke halaman (paling banyak 20 request berantai).
-      `delay` dan `throttle` tidak ditunggu. `Every`, `Revealed`,
-      `Intersect`, `Event(...)` dan pemicu dengan `from:` tidak pernah
-      terjadi sendiri: `trigger(s, locator, Htmx.trigger)` memicunya.
-    - Request-nya seperti yang dikirim htmx 4: method dan path dari
-      `hx-get` sampai `hx-query` (atau `hx-action` dan `hx-method`),
-      nilai form di sekitarnya menurut aturan htmx 4, `hx-include`,
-      `hx-vals`, `hx-headers`, pewarisan `:inherited` dan `:append`, dan
-      header `HX-Request`, `HX-Request-Type`, `HX-Source`, `HX-Target`,
-      `HX-Current-URL`. `hx-boost` diikuti. `hx-confirm` dianggap
-      dijawab ya.
-    - Komponen D149: sesi mengisi `model` dari `data-model` akar
-      komponen terdekat, yang di browser dikerjakan JavaScript halaman
-      (D272). Ini satu-satunya pengetahuan khusus tentang
-      `Htmx.Component` di pustaka ini.
-    - Klik yang tidak melakukan apa pun yang terlihat pustaka ini
-      (tombol yang hanya punya `hx-on:` atau `hx-live`) adalah
-      kegagalan yang berkata bahwa JavaScript tidak dijalankan, bukan
-      lolos diam-diam. Validasi browser (`required`, `pattern`) tidak
-      dijalankan: form terkirim apa pun isinya.
-    - Opsi lain: (2) tidak ada pemicu otomatis; setiap request htmx
-      dipicu dengan `trigger` atau `click`, dan `fill` hanya mengisi.
-      Usulan: seperti di atas, supaya test terbaca seperti yang
-      dilakukan pengunjung.
-  - **(h) Swap dan header jawaban htmx 4.**
-    - Swap: semua nilai `Htmx.swap` kecuali `Download`: `innerHTML`,
-      `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`,
-      `textContent`, `delete`, `none`, `upsert`, dan morph
-      (`innerMorph`, `outerMorph`, `outerSync`) yang berakhir seperti
-      `innerHTML` atau `outerHTML`, kecuali elemen ber-`hx-morph-skip`
-      yang tetap seperti di halaman (D273). Pengubah di `hx-swap`
-      (`swap:`, `settle:`, `scroll:`, `transition:`) diabaikan.
-    - Ke mana: `hx-target` (`this`, `#id`, `closest`, `find`, `next`,
-      `previous`, selector), `hx-select`, `hx-status:<pola>` dengan pola
-      paling tepat menang, `<hx-partial>` dan `hx-swap-oob`. Jawaban 204
-      dan 304 tidak ditukar; 4xx dan 5xx ditukar. Selector dibaca
-      kembali sejauh yang ditulis `Html.Css.Selector`; selector tulisan
-      tangan (`Attr.custom`) yang tidak terbaca adalah kegagalan yang
-      menyebutnya.
-    - Header jawaban: `HX-Retarget`, `HX-Reswap`, `HX-Reselect` (yang
-      ditulis `Htmx.Response`), `HX-Redirect` dan `HX-Location` (dibuka
-      sebagai halaman), `HX-Refresh` (halaman dibuka lagi), dan
-      `HX-Push-Url`, `HX-Replace-Url`, `hx-push-url`, `hx-replace-url`
-      (mengubah `path`).
-    - Tidak tertangkap, dan ditulis begitu di dokumennya: JavaScript
-      htmx dan halaman (`hx-on:`, `hx-live` dan state-nya, `HX-Trigger`
-      dan peristiwa buatan), CSS, `hx-sync`, `hx-indicator`,
-      `hx-preload`, riwayat browser, `hx-sse:connect`, `hx-ws` dan
-      jawaban multipart (stream tetap diuji dengan `Http.Sse.events`,
-      `Http.WebSocket.talk` dan `Http.Multipart.parts`), dan swap
-      `Download`.
-    - Opsi lain: (2) hanya swap dasar tanpa morph, `hx-status` dan
-      `hx-select`; tetapi komponen D149 memakai `innerMorph` dan m6
-      memakai `hx-status`, jadi test T423 dan T424 tidak bisa ditulis.
-      Usulan: seperti di atas.
-  - **(i) Tempat kegagalan.** `Test.equal` dan `Test.fatal` mendapat
-    baris panggilannya dari compiler (`intrinsics.rs`); fungsi Hex biasa
-    tidak tahu siapa yang memanggilnya.
-    - (1) Compiler memberi tempat panggilan kepada fungsi `PageTest`
-      yang bisa gagal, dengan cara yang sama (daftar nama di
-      `hex-codegen`), dan pesannya menunjuk baris test di samping jejak
-      langkah. F4 lalu menyentuh `hex-codegen` di T421, berlawanan
-      dengan "F4 hanya menyentuh `lib/`".
-    - (2) Tanpa perubahan compiler: pesan menyebut nama test dan jejak
-      langkah, tanpa baris.
-    - (3) Mekanisme umum (fungsi mana pun boleh meminta tempat
-      pemanggilnya, juga fungsi bantu test milik pengguna): fitur
-      bahasa di luar spec, keputusan sendiri.
-    - Usulan: (1), karena pesan error harus menunjuk baris; (3) dicatat
-      sebagai kemungkinan nanti, tidak dibuat.
-  - **(j) Kosakata bersama dengan `Ui` (T305a).**
-    - (1) Dua modul, satu kosakata: T305a memakai nama dan arti yang
-      sama untuk `click`, `fill`, `check`, `uncheck`, `select`,
-      `within`, `expect`, `expectNone`, `text` dan `count`, konstruktor
-      `Role`, `Any`, `Label` dan `Text` dengan aturan cocok (d), dan
-      bentuk pesan (c). Tipe `role` satu: ditulis di `PageTest` di M7,
-      dan T305a boleh memindahnya ke modul yang dijangkau keduanya
-      dengan `include`, seperti `Htmx.Css` (D275), tanpa mengubah test.
-      Yang hanya milik web (`visit`, `goto`, `Css`, cookie, `fetch`,
-      `trigger`) dan yang hanya milik `Ui` (tombol papan ketik,
-      menunggu `Cmd`) tidak dibagi.
-    - (2) Satu modul untuk keduanya, dengan sesi di atas pohon peran
-      yang netral; `Ui` hanya menambah cara membuka sesi.
-    - (3) Tidak diputuskan sekarang; T305a yang memutuskan.
-    - Usulan: (1). (2) mengikat bentuk `Ui` sebelum M8 dirancang.
-- **Yang harus diubah kalau diputuskan:** stdlib §7 "Page tests" dan §5
-  ("Read as data"); `docs/plan-m7.md` (T421–T424, T445, dan baris
-  "API test halaman"); T305a di `docs/plan-m8.md` kalau (j) dijawab.
-- **Keputusan (Damaera, 2026-12-04):** semua butir sesuai usulan:
-  (a) (1), `PageTest`, modul test; (b) (1), `visit(app, path)` dan
-  `goto(s, path)`; (c) (1), pemeriksaan mengembalikan `unit` dan setiap
-  kegagalan menghentikan test; (d) `Role`, `Any`, `Label`, `Text` dan
-  `Css` bertipe, tanpa selector string; (e) pohon dari `Body.Html`
-  lewat `Html.nodes` dan `Html.Node.t`, tanpa pengurai HTML; (f) seperti
-  browser, tanpa fungsi khusus, dengan `fetch`, `cookies` dan
-  `setCookie`; (g) aksi memicu request htmx, `trigger` untuk sisanya,
-  `model` komponen diisi sesi, klik yang hanya JavaScript adalah
-  kegagalan; (h) semua swap kecuali `Download`, dengan header jawaban
-  yang disebut; (i) (1), compiler memberi tempat panggilan, jadi T421
-  menyentuh `hex-codegen`; (j) (1), dua modul dengan satu kosakata, dan
-  T305a mengikutinya.
-- **Status:** diputuskan (Damaera, 2026-12-04); T420 selesai. Dibangun
-  di T445 dan T421–T424; T305a (M8) memakai kosakatanya
-
-## [2026-12-04] D334. Bentuk replikasi di atas Turso (T431, D312)
-- **Konteks:** D312 menaruh replikasi di M7 dan menyerahkan bentuknya ke
-  T431. Bentuk yang dituju (Damaera, 2026-11-28, D198): seperti LiteFS,
-  satu node menulis, banyak replica baca, dan tiap node memakai pustaka
-  Turso langsung, jadi baca dijawab dari file lokal. Catatan T246 di D198
-  menyebut empat kait (io yang bisa diganti, log logis `.db-log` di mode
-  MVCC, CDC, `turso::sync`) tanpa mencoba satu pun sebagai replikasi.
-  Rencana (`docs/plan-m7.md`, F7) membolehkan fase ini berhenti di sini
-  kalau harganya tidak sepadan.
-- **Percobaan (2026-12-04, di luar repo, macOS arm64):** proyek Rust
-  kecil dengan `turso`, `turso_core` dan `turso_sync_engine` `=0.8.4`
-  (versi `Cargo.lock`; dua yang terakhir sudah ada di sana sebagai
-  dependency `turso` dan sudah ikut terkompilasi tanpa fitur `sync`, jadi
-  tanpa tokio dan hyper). Sesi lain sedang membangun selama pengukuran
-  (load average 10 sampai 90), jadi yang dicatat median, dan ekor
-  distribusinya kasar. Tidak ada kode yang masuk repo.
-  - **Yang terlihat dari io** (`Builder::with_io_impl`, pembungkus di
-    atas io bawaan). Mode MVCC: tiap commit adalah satu `pwrite` ke
-    `app.db-log` yang berisi satu frame utuh, lalu satu `fsync`; `app.db`
-    hanya ditulis saat checkpoint, yang lalu memotong `app.db-log`
-    menjadi 0 dan commit berikutnya menulis header baru dengan salt baru.
-    Mode WAL: frame 4.120 byte per page ke `app.db-wal`. Pembungkus yang
-    menyalin setiap buffer tidak terukur harganya (2.000 `insert`: 36
-    sampai 80 µs dengan dan tanpa, di dalam derau).
-  - **Byte di bawah database yang terbuka tidak terlihat.** Log penulis
-    disalin byte demi byte ke file replica yang sedang terbuka: koneksi
-    lamanya dan koneksi baru tetap melihat 877 baris, penulis 1.754.
-    Baru terlihat sesudah file dibuka ulang, yang memainkan ulang
-    lognya: 7 ms (0,2 MB log), 24 ms (1 MB), 39 ms (2 MB), 43 ms (4 MB),
-    dan semua koneksi harus ditutup dulu.
-  - **Log logis sampai ke replica lewat kode Turso sendiri.** Koneksi
-    penulis ditandai `set_portable_logical_changes_enabled(true)`
-    (`turso_core::Connection`): frame lalu membawa nama tabel (header
-    log versi 3, "lml3"; tanpa tanda itu versi 2 dan dekodernya
-    menolak: "unsupported MVCC logical-log version 2"). Frame yang
-    ditangkap di io dikirim apa adanya; replica memberikannya ke
-    `turso_sync_engine::database_sync_operations::
-    decode_raw_mvcc_logical_log_to_file` lalu
-    `apply_logical_transactions_file_...` dengan satu
-    `DatabaseReplaySession`, yang menerapkannya sebagai SQL ke file
-    replica sendiri (database biasa, mode MVCC). Yang lewat dengan
-    benar: `create table`, `create index`, `alter table add column`,
-    `insert`, `update`, `delete`, transaksi beberapa baris, dan
-    checkpoint di penulis (generasi log baru). Checksum berantai tiap
-    frame diperiksa dekoder; benihnya ada di trailer frame sebelumnya.
-  - **Dua proses** (penulis dan replica, TCP di localhost, format kawat
-    sendiri; replica menjawab `select` dari filenya sambil menerapkan;
-    transaksi berisi 3 `insert`, tiap ke-10 juga `update`, tiap ke-25
-    `delete`; "lambat" adalah dari `pwrite` log di penulis sampai commit
-    di replica):
-
-    | beban di penulis | lambat p50 | p90 | p99 | terap per frame | baca lokal p50 |
-    |---|---|---|---|---|---|
-    | 75 transaksi/s (1 thread) | 1,0 ms | 1,6 ms | 2,4 ms | 555 µs | 70 µs |
-    | 1.334 transaksi/s (4 thread) | 0,31 ms | 0,73 ms | 1,4 ms | 176 µs | 25 µs |
-    | 27.000 transaksi/s (4 thread, penuh) | 0,28 ms | 21 ms | 57 ms | 32 µs | 27 µs |
-
-    Di semua jalan jumlah baris, `sum(id)`, `sum(length(body))` dan
-    `sum(n)` replica sama dengan penulis (sampai 47.360 baris, 16.001
-    frame, melewati satu checkpoint). Replica mengejar pada kecepatan
-    penuh karena beberapa frame diterapkan dalam satu transaksi (502
-    frame sekaligus: 3,7 ms).
-  - **Replica dimatikan di tengah** (`kill -9`, dua kali): posisi
-    (generasi dan offset log penulis) disimpan di tabel replica dalam
-    transaksi yang sama dengan barisnya. Dinyalakan lagi 1,5 s kemudian,
-    ia meminta dari posisi itu (frame 1.722 dan 2.683 dari 6.001),
-    mengejar, dan berakhir sama dengan penulis: tidak ada baris hilang
-    atau ganda.
-  - **Biaya di penulis** (µs per transaksi, p50; byte log per
-    transaksi):
-
-    | | polos | log portabel | CDC `full` |
-    |---|---|---|---|
-    | 1 thread, 1 `insert` | 38 µs, 128 B | 38 µs, 170 B | 370 µs |
-    | 1 thread, 3 `insert` | 50 µs, 312 B | 50 µs, 355 B | 1.126 µs |
-    | 4 thread, 1 `insert` | 62 µs, 129 B | 62 µs, 171 B | tidak selesai |
-    | 4 thread, 3 `insert` | 87 µs, 314 B | 90 µs, 357 B | tidak selesai |
-
-    Log portabel: kecepatan sama, +42 sampai 43 byte per transaksi.
-  - **CDC di mode MVCC tidak layak di 0.8.4.** Biayanya tumbuh bersama
-    jumlah baris yang pernah ditulis ke `turso_cdc`: 8.000 transaksi
-    satu `insert`, per seribu: 175, 310, 544, 795, 1.180, 3.145, 5.304,
-    6.272 µs per transaksi (polos dan log portabel: 40 sampai 45 di
-    semua ribuan). Memangkas tabelnya tiap 100 transaksi tidak
-    menolong (234 sampai 3.962 µs); profilnya ada di `op_rewind` kursor
-    MVCC. Jalan 4 thread dihentikan sesudah 8 menit. Urutannya juga
-    bukan urutan commit: `change_id` dibagikan saat baris ditulis, jadi
-    dua transaksi bersamaan berselang-seling (A: 3, 5, 7; B: 4, 6), dan
-    pembaca yang sudah melihat sampai 6 kemudian mendapati 3 dan 5
-    muncul di bawahnya. Turso menyediakan
-    `sequence_watermark_experimental` untuk itu, tetapi batas itu
-    berhenti di transaksi tertua yang masih terbuka (tetap 3 selama A
-    terbuka), jadi satu transaksi panjang menahan semua replica.
-  - **Frame WAL fisik** (mode WAL, `wal_get_frame` dan
-    `wal_insert_begin`/`wal_insert_frame`/`wal_insert_end`, satu
-    proses): jalan, koneksi lain replica langsung melihat barisnya;
-    2.000 transaksi: 81 µs per transaksi di penulis, 4.834 byte dikirim
-    per transaksi (13 kali log logis), 66 µs per transaksi untuk
-    membaca dan menerapkan. Hanya di mode WAL: di mode MVCC file WAL
-    kosong kecuali sesaat ketika checkpoint.
-  - **Replica baru tanpa awal log:** `app.db` penulis disalin (786 KB)
-    sesudah checkpoint (12,6 ms untuk 1 MB log), replica dibuka di
-    salinan itu dengan 8.880 baris yang sama, lalu 502 frame generasi
-    berikutnya diterapkan: sama dengan penulis. Karena `app.db` hanya
-    berubah saat checkpoint, salinannya selalu keadaan di awal generasi
-    log yang sedang berjalan.
-  - **Hal kecil yang ikut dicoba:** `PRAGMA query_only = 1` pada koneksi
-    replica membuat mesinnya sendiri menolak tulis ("Cannot execute
-    write statement in query_only mode") dan tetap menjawab baca; file
-    replica adalah database biasa yang bisa langsung ditulisi (calon
-    penulis berikutnya); penerap memakai `BEGIN IMMEDIATE` (ditulis
-    mati di replay session), dan tanpa `busy_timeout` 82 dari 740 baca
-    lokal gagal "Database is busy" pada kecepatan penuh, dengan
-    `busy_timeout` (yang sudah dipasang driver, T247) nol.
-  - **Yang ternyata tidak bisa:** `turso::Connection` tidak membuka
-    koneksi inti di dalamnya, jadi tanda portabel tidak bisa dipasang
-    dari crate `turso` (lihat (b)); replikasi di lapisan io tidak bisa
-    melayani replica yang hidup; CDC seperti di atas; `turso::sync`
-    tetap butuh server `tursodb --sync-server` yang tidak ada di
-    crates.io (T246), walaupun sisi kliennya untuk log MVCC ternyata
-    sudah ada dan itulah yang dipakai di atas.
-  - **Yang tidak dicoba:** penulis dimatikan di tengah (T434); Linux
-    (tugas ini tidak mengubah runtime); TLS dan token; dua mesin
-    sungguhan; menyimpan log lama sebagai file (percobaan menyimpannya
-    di memori); 0.9.0-pre.6; transaksi sangat besar; koneksi `turso` dan
-    `turso_core` bercampur pada satu database; apakah checkpoint
-    mengembalikan biaya CDC.
-- **Yang diputuskan:**
-  - **(a) Letak replikasi.**
-    - (1) **Log logis MVCC.** Penulis menangkap frame `.db-log` di io
-      sesudah `fsync`-nya dan mengirimnya apa adanya; replica
-      menerapkannya ke filenya sendiri lewat dekoder dan replay session
-      `turso_sync_engine`. Sudah utuh per transaksi dan urut commit;
-      biaya tulis tidak berubah; lambat p50 0,3 sampai 1 ms. Bersandar
-      pada fungsi yang `pub` tetapi bukan API yang dijanjikan Turso:
-      kedua node harus memakai versi Turso yang sama (jadi versi Hex
-      yang sama), dan satu test mengunci format dan fungsi itu supaya
-      kenaikan versi crate gagal dengan jelas.
-    - (2) CDC (`turso_cdc`) yang dibaca penulis dan diterapkan replica.
-      Bisa dari crate `turso` saja, tetapi biaya tulis 10 sampai 150
-      kali dan tumbuh, urutannya bukan urutan commit, dan transaksi
-      panjang menahan semua replica.
-    - (3) Frame WAL fisik. Penulis dan replica harus mode WAL: tulis
-      bersamaan, alasan `Turso` ada (D198), hilang; 13 kali byte di
-      kawat.
-    - (4) Byte di lapisan io. Replica harus menutup semua koneksi dan
-      membuka ulang file untuk tiap pembaruan (7 sampai 43 ms).
-    - (5) `turso::sync` dengan fitur `sync`: tokio dan hyper, dan server
-      yang tidak bisa dibawa.
-    - **Usulan:** (1).
-  - **(b) Driver memakai koneksi inti.** (a) (1) butuh
-    `turso_core::Connection` di penulis (tanda portabel) dan di replica
-    (replay session); crate `turso` menyembunyikannya. D198 P2 memilih
-    crate `turso`.
-    - (1) `turso.rs` pindah ke `turso_core` (`prepare`, `bind_at`,
-      `step`) untuk semua database Turso, mengubah D198 P2: satu jalur
-      kode, dijaga test T247 di kedua mode; `parameters_count` jadi
-      tersedia. Lebih banyak permukaan internal Turso yang disentuh
-      program tanpa replikasi.
-    - (2) Hanya database yang dibuka dengan replikasi memakai koneksi
-      inti; yang lain tetap crate `turso`. Dua jalur kode di driver, dan
-      perilaku keduanya harus dijaga sama.
-    - **Usulan:** (1), sebagai langkah pertama T432, dengan test T247
-      tanpa perubahan sebagai penjaganya.
-  - **(c) Pilihan saat `connect`.** Peran dipilih di kode (D140), dan
-    biasanya datang dari lingkungan.
-    - (1) Satu argumen berlabel dengan varian:
-      ```rescript
-      let role =
-        if Env.get("PRIMARY") == Some("1") {
-          Turso.Writer({listen: "0.0.0.0:7000", token})
-        } else {
-          Turso.Replica({writer: "10.0.0.1:7000", token})
-        }
-      let db = Turso.connect("file:app.db", ~replication=role)?
-      ```
-      Tanpa `~replication` semuanya seperti sekarang. Dengan
-      `~mvcc=false` ia `Error` saat `connect` (replikasi hanya di mode
-      MVCC).
-    - (2) Dua argumen berlabel, `~serve` dan `~follow`, yang tidak boleh
-      keduanya.
-    - (3) Dua fungsi, `Turso.serve(url, ...)` dan `Turso.follow(url,
-      ...)`.
-    - **Usulan:** (1): peran adalah satu nilai yang bisa dihitung, dan
-      keadaan mustahil tidak bisa ditulis.
-  - **(d) Transport dan keamanan.** Protokol sendiri di atas TCP, di
-    thread runtime dengan soket blocking, seperti driver-nya (D198 P3):
-    replica menyambung ke penulis, memberi posisinya, lalu menerima
-    frame. Tanpa dependency baru (`rustls` sudah ada untuk `hex/tls`).
-    - (1) `token` wajib (rahasia bersama, dibuktikan dengan
-      tantangan HMAC, tidak dikirim polos); TLS kalau diminta
-      (`tls: Some(config)` di kedua varian), tanpa TLS di jaringan
-      privat.
-    - (2) TLS wajib, ditambah token.
-    - (3) Tanpa keduanya; jaringan privat adalah tanggung jawab
-      pemasang.
-    - **Usulan:** (1). Antar-node biasanya jaringan privat (WireGuard,
-      VPC) dan sertifikat antar-node beban tersendiri, tetapi port yang
-      menyerahkan seluruh database tanpa rahasia terlalu mudah
-      terbuka. Tanpa TLS isi barisnya lewat polos, dan dokumennya
-      mengatakan itu.
-  - **(e) Replica baru, dan replica yang tertinggal jauh.** Checkpoint
-    penulis (tiap 4,12 MB log) memotong log.
-    - (1) Penulis menyimpan generasi log yang sudah dipotong sebagai
-      file di samping database, sampai batas ukuran (bawaan 64 MB,
-      `keep` di `Writer`), yang tertua dibuang. Replica tanpa file, atau
-      yang posisinya sudah tidak dimiliki penulis, mendapat salinan
-      `app.db` dari penulis saat `connect` (penulis menahan checkpoint
-      selama menyalin), lalu frame sesudahnya. Replica yang sedang
-      jalan dan tertinggal melewati batas itu berhenti mengikuti,
-      statusnya mengatakannya (h), baca tetap dijawab dari keadaan
-      terakhirnya, dan salinan baru diambil saat program dinyalakan
-      lagi.
-    - (2) Tidak menyimpan apa-apa: replica yang terputus melewati satu
-      checkpoint selalu mengambil salinan penuh.
-    - (3) Salinan awal dengan tangan (operator menyalin file).
-    - **Usulan:** (1).
-  - **(f) Tulis dari replica.**
-    - (1) Ditolak: `Sql.Database({code: "SQLITE_READONLY", message:
-      "this database is a replica; writes go to the writer at
-      10.0.0.1:7000"})`, lewat `PRAGMA query_only` pada koneksi
-      replica. Meneruskan request tulis ke penulis adalah pekerjaan
-      lapisan HTTP program (seperti proxy LiteFS), dengan alamat
-      penulis dari status (h).
-    - (2) Diteruskan di lapisan database: replica mengirim pernyataan
-      ke penulis dan menunggu posisinya. Transaksi yang membaca lalu
-      menulis harus seluruhnya jalan di penulis, jadi tiap pernyataan
-      satu perjalanan jaringan: itu driver jarak jauh di dalam `Turso`,
-      dan bertentangan dengan "baca dari file lokal".
-    - **Usulan:** (1). (2) dicatat di "Belum di M7".
-  - **(g) "Baca tulisanku sendiri".**
-    - (1) Posisi sebagai nilai: `Turso.position(db): Turso.position`
-      (di penulis: akhir log yang sudah di-`fsync`; di replica: yang
-      sudah diterapkan), `Turso.Position.toString` dan `fromString`
-      supaya bisa dibawa cookie atau header, dan `Turso.waitFor(db,
-      position, ~timeout=Duration.seconds(5)): result<unit,
-      Sql.sqlError>` di replica. Isinya id penulis dan `commit_ts`
-      frame (menurut sumbernya naik terus, juga melewati checkpoint
-      dan nyala ulang; diperiksa di T434, dan kalau tidak, penghitung
-      sendiri); posisi dari penulis lain adalah `Error`. Dengan lambat
-      terukur, menunggu biasanya di bawah 2 ms.
-    - (2) Otomatis di `Http` (middleware yang menaruh posisi di cookie
-      dan menunggu di replica). Bisa dibangun di atas (1) nanti.
-    - (3) Tidak ada; replica boleh basi.
-    - **Usulan:** (1).
-  - **(h) Status dan perilaku saat gagal.** Replikasi asinkron: commit
-    di penulis tidak menunggu replica (itu sebabnya biaya tulis tidak
-    berubah), jadi commit terakhir yang belum terkirim hilang kalau
-    penulis hilang selamanya. Hanya frame yang sudah di-`fsync` yang
-    dikirim, jadi replica tidak pernah mendahului penulis.
-    - `Turso.replication(db): option<Turso.status>`: peran, posisi,
-      alamat penulis, tersambung atau tidak, posisi penulis yang
-      terakhir diketahui dan selisih waktunya, dan (penulis) replica
-      yang tersambung dengan posisinya.
-    - Penulis mati: replica tetap menjawab baca, mencoba menyambung
-      lagi dengan jeda yang membesar, dan melanjutkan dari posisinya.
-      Replica mati: lihat percobaan. Frame terpotong atau checksum
-      salah: sambungan diputus dan diminta lagi dari posisi terakhir.
-    - Opsi: (1) seperti itu, asinkron saja; (2) juga mode sinkron
-      (commit menunggu satu replica) di M7.
-    - **Usulan:** (1); mode sinkron ke "Belum di M7".
-  - **(i) Mengganti penulis, dengan tangan.**
-    - (1) Lewat nyala ulang: penulis lama dihentikan (saat berhenti
-      baik-baik ia mengirim sisa lognya dulu), replica yang paling maju
-      dinyalakan dengan `Writer(...)` (filenya database biasa, dicoba),
-      dan replica lain dinyalakan menunjuk ke penulis baru. Posisi
-      mereka milik log penulis lama, jadi mereka mengambil salinan baru
-      (e). Replica menyimpan id penulisnya dan menolak frame dari
-      penulis lain tanpa salinan baru, supaya dua penulis tidak
-      tercampur diam-diam; mencegah dua penulis hidup bersamaan tetap
-      tanggung jawab operator.
-    - (2) `Turso.promote(db)` pada replica yang sedang jalan. Koneksi
-      yang terbuka harus diganti dan replica lain dialihkan saat jalan.
-    - **Usulan:** (1). (2) dan pemilihan otomatis di "Belum di M7".
-  - **(j) Checkpoint, D202 dan migration.** D202 tetap: tiap node satu
-    proses pada filenya sendiri, dan replikasi berjalan di dalam proses
-    itu. Checkpoint penulis tetap otomatis; replica men-checkpoint
-    filenya sendiri. DDL sampai lewat log (dicoba), jadi `Query.migrate`
-    hanya menjalankan migration di penulis; di replica ia:
-    - (1) menunggu sampai migration yang ada di binary-nya tercatat di
-      `hex_migrations` lewat log, sampai batas waktu, lalu `Error`
-      `HEX_MIGRATION` yang menyebut penulis (seperti T433 di rencana);
-    - (2) langsung `Ok` tanpa memeriksa.
-    - **Usulan:** (1): program replica tidak mulai melayani dengan
-      skema yang belum datang.
-  - **(k) Versi crate.**
-    - (1) Tetap 0.8.4: `turso_core` dan `turso_sync_engine` `=0.8.4`
-      menjadi dependency langsung `hex-runtime` (sudah di `Cargo.lock`,
-      tidak ada crate baru yang diunduh); fitur `sync` tetap mati;
-      ukuran binary diukur di T432 seperti D147.
-    - (2) Naik ke 0.9.0-pre.6 dulu. Tidak dicoba di sini.
-    - **Usulan:** (1).
-  - **(l) Fase F7 lanjut atau berhenti.**
-    - (1) Lanjut ke T432–T434 dengan bentuk di atas.
-    - (2) Berhenti di sini dengan catatan ini.
-    - **Usulan:** (1). Jalannya terbukti dengan dua proses, biaya di
-      penulis nol, dan ia memakai jalur yang sedang dibangun Turso
-      sendiri untuk sync MVCC. Risikonya satu dan jelas: fungsi
-      internal crate beta pada versi yang dikunci; kalau 0.9 mengubah
-      format atau fungsinya, kenaikan versi `Turso` tertahan sampai
-      replikasinya disesuaikan.
-- **Yang harus diubah kalau diputuskan:** stdlib §6 (bagian replikasi di
-  `Turso`); `docs/plan-m7.md` (T431 dicentang; T432–T434 menurut (a),
-  (b), (e), (g), (i); baris "bentuk replikasi" di tabel keputusan; "Belum
-  di M7"); D198 P2 kalau (b) (1).
-- **Keputusan (Damaera, 2026-12-05):** semua butir sesuai usulan:
-  (a) (1), log logis MVCC yang ditangkap di io penulis dan diterapkan
-  replica lewat `turso_sync_engine`; (b) (1), driver pindah ke
-  `turso_core` untuk semua database Turso (mengubah D198 P2 (a));
-  (c) (1), `~replication` dengan `Turso.Writer` dan `Turso.Replica`,
-  hanya di mode MVCC; (d) (1), protokol sendiri di atas TCP, `token`
-  wajib dan TLS kalau diminta; (e) (1), penulis menyimpan log lama
-  sampai `keep` (bawaan 64 MB) dan replica mendapat salinan saat
-  `connect`; (f) (1), tulis di replica ditolak dengan
-  `SQLITE_READONLY`; (g) (1), `Turso.position`,
-  `Turso.Position.toString` dan `fromString`, `Turso.waitFor`;
-  (h) (1), asinkron saja dengan `Turso.replication` sebagai status;
-  (i) (1), ganti penulis dengan tangan lewat nyala ulang; (j) (1),
-  `Query.migrate` di replica menunggu migration datang lewat log;
-  (k) (1), tetap `=0.8.4` tanpa fitur `sync`; (l) (1), F7 lanjut.
-- **Status:** diputuskan (Damaera, 2026-12-05); T431 selesai. Dibangun
-  di T432–T434
-
-## [2026-12-05] D335. Rincian deriving buatan pengguna yang tidak dijawab spec (F1, rincian D329)
-- **Konteks:** T405 menulis spec D329 dan sengaja membiarkan beberapa hal
-  untuk tugasnya (catatan hasil T405): apakah `derive` kata kunci yang
-  dicadangkan, nilai hasil `Fields.list` dan `Constructors.list`, tipe
-  hasil `tryBuild`, apakah `list` menerima `~optional=`, modul `Type.t`,
-  cara membaca nama tipe, dan alias `opaque`. Teks T407 di rencana juga
-  berbeda dari spec: rencana memberi `~optional=` kepada `list`
-  ("masing-masing dengan `~optional=`"), spec hanya kepada `map`,
-  `fold`, `build` dan `tryBuild`.
-- **(a) `derive` sebagai kata.**
-  - (1) Kata kunci yang dicadangkan, ditambahkan ke daftar reference §1
-    di samping `impl` dan `trait`. Tidak ada nama `derive` di `lib/`,
-    `examples/`, `site/` atau `bench/`. Grammar editor dan pesan error
-    sederhana: `derive` selalu memulai item.
-  - (2) Kata kontekstual: `derive` memulai item hanya di awal item dan
-    diikuti nama huruf besar; di tempat lain tetap nama biasa.
-  - Di kedua pilihan `record` dan `variant` sesudah `for` bukan kata
-    kunci: keduanya hanya berarti bentuk di kepala `derive`, dan
-    `record` dipakai sebagai nama variabel.
-  - **Usulan:** (1).
-- **(b) `Fields.list` dan `Constructors.list`.**
-  - (1) Hasilnya `array<x>`, seperti `Fields.map`, dan `Fields.list`
-    menerima `~optional=` seperti keempat intrinsik lain (teks T407): di
-    lambda kedua `f.type` adalah `Type.t<'field>` dengan `'field` tipe
-    yang ditulis (`int` untuk `age?: int`). Spec §8 diubah.
-  - (2) `array<x>`, tanpa `~optional=` (spec sekarang): field opsional
-    masuk sebagai `Type.t<option<int>>` dengan `f.optional` `true`.
-  - **Usulan:** (1): skema OpenAPI (T427) membedakan `age?: int` (tidak
-    wajib, `integer`) dari `age: option<int>` (wajib, boleh `null`), dan
-    dengan (2) ia harus membuka `option` lewat trait.
-- **(c) `Type.t`.**
-  - (1) Modul inti `Type` dengan `opaque type t<'a>` (tanpa isi saat
-    jalan) dan `Type.make: unit => t<'a>`, tipenya dari anotasi seperti
-    `Json.fromJson`: `let w: Type.t<user> = Type.make()`. Di dalam derive
-    saksi datang dari `f.type`.
-  - (2) Tipe di modul `Fields` (`Fields.type_<'a>`), tanpa pembuat di
-    luar derive.
-  - **Usulan:** (1): `hex api` (T427) memanggil `Http.Schema.schema`
-    untuk tipe kontrak dari kode Hex biasa, di luar derive.
-- **(d) Nama tipe dan `tryBuild`.**
-  - Nama tipe untuk pesan: `self.name`, `string`, seperti modul tipe
-    menulisnya (`user`, `t`), di samping `self.attrs`.
-  - `Fields.tryBuild(f => r)` dengan `r: result<'field, 'e>` memberi
-    `result<self, 'e>`; di dalam `Constructors.find` hasilnya ikut
-    dibungkus `option`.
-  - **Usulan:** keduanya seperti di atas.
-- **Tidak ditanyakan, ikut perilaku sekarang:** derive buatan pengguna
-  pada alias (juga `opaque type id = int`) adalah error di `@deriving`
-  ("a derive needs a record or a variant"), seperti `@deriving(Json)`
-  hari ini; tipe `opaque` yang isinya record atau varian dibaca derive
-  atas izin `@deriving` (D329 butir 6). `f.optional` berarti field yang
-  ditulis dengan `?`; field bertipe `option<...>` tanpa `?` tidak.
-- **Yang harus diubah kalau diputuskan:** reference §1 kalau (a) (1);
-  reference §8 dan stdlib §3 (`Type`, hasil `list`, `self.name`,
-  `tryBuild`); `docs/plan-m7.md` T406–T409.
-- **Keputusan (Damaera, 2026-12-05):**
-  - (a) (1): `derive` kata kunci yang dicadangkan.
-  - (b) berbeda dari kedua pilihan: "`age?: int` dan `age: option<int>`
-    harusnya sama, di semua tempat; di Hex harusnya tidak ada `null`".
-    Jadi:
-    - bagi derive, field yang ditulis `?` dan field bertipe
-      `option<...>` sama: `f.optional` `true`, keduanya masuk lambda
-      `~optional=` dengan `'field` tipe di dalam `option`, dan `Fields.list`
-      juga menerima `~optional=` (F1, T407);
-    - di JSON, `None` menghilangkan kuncinya untuk keduanya, tidak ditulis
-      `null`; `@deriving(Json)` sekarang menulis `null` untuk field
-      `option<...>` tanpa `?`, jadi T413 mengubah perilaku itu (bukan
-      bagian F1);
-    - "di semua tempat" juga menyentuh bahasa: apakah field `option<...>`
-      tanpa `?` boleh ditinggalkan di literal record (reference §7) belum
-      dijadwalkan; dicatat untuk ditempatkan Damaera (bukan F1).
-  - (c) (1): modul inti `Type`, `Type.t<'a>` dan `Type.make()`.
-  - (d) sesuai usulan: `self.name`, dan `tryBuild` memberi `result<self,
-    'e>`.
-- **Status:** diputuskan (Damaera, 2026-12-05). Dibangun di T406 (kata
-  kunci) dan T407–T409
-
-## [2026-12-11] D338. Rincian `hex/validate` yang tidak dijawab D154 dan spec (T416)
-- **Konteks:** T405 membiarkan dua hal D154 untuk T416 (tipe argumen
-  `pattern`, dan nama field form di `formAs`, yang masuk T419). Percobaan
-  `Validate` kecil di atas derive buatan pengguna (F1) menemukan tiga hal
-  lagi yang tidak bisa ditulis di Hex saja, dan beberapa rincian yang
-  tidak disebut spec. Yang sudah jalan dalam percobaan: aturan sebagai
-  atribut yang mengembalikan fungsi pemeriksa (`@min(n)` memberi
-  `'field => option<string>` dengan `where 'field: Ord` di atributnya,
-  jadi badan derive tidak butuh `Ord`), dan `@with` dengan satu atribut
-  `@attribute(Type, Field)`.
-- **(a) `~message=` di atribut.** Spec stdlib §6: tiap aturan punya pesan
-  yang diganti `~message=`. Hari ini:
-  - parser menolak `@min(1, ~message="...")` ("expected an expression,
-    found `~`"): argumen decorator hanya ekspresi tanpa label;
-  - atribut yang fungsinya punya parameter berlabel opsional
-    (`let min = (n: 'field, ~message: string="...")`) lolos checker, lalu
-    Cranelift gagal ("mismatched argument count ... got 1, expected 2"):
-    codegen membaca `f.attrs.min` dengan argumen yang tertulis saja, tanpa
-    mengisi bawaan. Ini bug lapisan F1, ada atau tidak ada `~message`.
-  - Opsi:
-    - (1) Argumen berlabel di atribut derive buatan pengguna: parser
-      menerima `~label=expr` di argumen decorator, checker mencocokkan
-      dengan parameter berlabel, codegen mengisi bawaannya. Satu tugas
-      kecil di `hex-syntax`, `hex-types` dan `hex-codegen` (lapisan F1),
-      sebelum T416 selesai.
-    - (2) Tanpa `~message` di M7: pesan bawaan saja, dan aturan sendiri
-      lewat `@with`; spec diubah. Bug codegen tetap diperbaiki (atau
-      parameter opsional di atribut ditolak dengan error yang jelas).
-  - **Usulan:** (1), dengan bug codegen diperbaiki di tugas yang sama.
-- **(b) `@with(f)` pada tipe, dengan `f` bernama.** `f` menerima seluruh
-  record, jadi ditulis sesudah tipenya; atribut tipe menyebut `f`
-  sebelum ia didefinisikan, dan itu error "`same` is defined later in
-  this file". Yang jalan: lambda bertipe di atributnya,
-  `@with((s: signup) => samePassword(s.password, s.confirm))`, atau `f`
-  dari modul lain.
-  - (1) Begitu saja; spec dan doc menulis contoh dengan lambda.
-  - (2) Argumen atribut boleh menyebut nama yang didefinisikan lebih
-    bawah di file (aturan khusus di checker untuk decorator).
-  - **Usulan:** (1). Aturan urutan definisi tetap satu untuk semua.
-- **(c) Tipe argumen `pattern`.** Atribut dihitung tiap kali dibaca
-  (codegen memanggil fungsinya di tiap `f.attrs.x`), jadi:
-  - (1) `@pattern("^[a-z-]+$")`, teks: dikompilasi `Regex.make` tiap
-    pemeriksaan; pola yang tidak sah adalah `panic` (bug) saat diperiksa,
-    dengan pesan `Regex`-nya.
-  - (2) `@pattern(re)` dengan `re: Regex.t`: pengguna menulis nilai
-    modul, tapi `Regex.make` memberi `result` dan stdlib tidak punya
-    `getExn`, jadi menulisnya canggung.
-  - **Usulan:** (1). Ongkos kompilasi per pemeriksaan dicatat; cache bisa
-    menyusul tanpa mengubah API.
-- **(d) Panjang string untuk `minLength`, `maxLength`.** `String.length`
-  menghitung byte (D13); class-validator dan zod menghitung unit UTF-16
-  (JS); `varchar(n)` Postgres menghitung karakter.
-  - (1) Karakter (code point), seperti Postgres dan yang dilihat orang.
-  - (2) Byte, seperti `String.length`.
-  - **Usulan:** (1), dan pesannya menyebut "characters". Untuk `array`
-    panjangnya jumlah isi. `nonEmpty` sama untuk keduanya.
-- **(e) Nama di `path`.** Spec: `path` "seperti di `Json.decodeError`".
-  Pesan `Json` memakai kunci JSON (`@key`, `@case`).
-  - (1) Nama field Hex (`$.databaseUrl`), apa pun kunci JSON-nya.
-  - (2) Kunci JSON kalau tipenya juga `@deriving(Json)` (dibaca lewat
-    `f.attrs.Json.key` dan `self.attrs.Json.case`, D329), supaya jawaban
-    422 menyebut nama yang dikirim klien.
-  - **Usulan:** (1) untuk T416: `Validate` tidak bergantung pada derive
-    lain, dan `@case` hanya bisa dihitung dengan fungsi privat `Json`.
-    Ditinjau lagi kalau kontrak route (T425) atau form htmx (T419)
-    butuh kunci JSON.
-- **(f) Rincian kecil (usulan, tidak ditanyakan satu per satu):**
-  - Trait `Validate.Rules = { let rules: (self, string) => errors }`:
-    argumen kedua adalah jalur nilai itu (`$`, `$.tags[2]`). Pengguna
-    bisa menulis `impl` sendiri.
-  - `type error = {path: string, rule: string, message: string}` dengan
-    `@deriving(Json)`, dan `type errors = array<error>`. `rule` adalah
-    nama aturannya (`"min"`, `"with"`, ...).
-  - `impl Rules for array<'a> where 'a: Rules` (jalur `[i]`), supaya
-    `@nested` pada `array<tag>` cukup menuntut `Rules` dari tipe
-    field. `option` lewat lambda `~optional=` (D335).
-  - Urutan untuk satu field: `nonEmpty`, `minLength`, `maxLength`,
-    `min`, `max`, `pattern`, `email`, `url`, `oneOf`, `with`, lalu
-    `@nested`. `@with` pada tipe sesudah semua field, dengan jalur `$`.
-  - `email`: bentuk `input type=email` HTML (WHATWG), tanpa nama tampilan
-    dan tanpa cek domain. `url`: `Url.parse` berhasil dan skemanya `http`
-    atau `https`.
-  - Pesan bawaan, gaya class-validator: `must be at least 1`, `must be at
-    most 5`, `must be at least 3 characters`, `must not be empty`,
-    `must match ^[a-z-]+$`, `must be an email address`, `must be an http
-    or https URL`, `must be one of "a", "b"`. Nilai dalam pesan lewat
-    `Show`.
-  - Panjang dituntut lewat trait `Validate.Length` (`string`, `array`),
-    jadi `@maxLength(1)` pada `int` adalah error trait yang menunjuk
-    atributnya ("`int` has no `Validate.Length`").
-- **Yang harus diubah kalau diputuskan:** stdlib §6 (Validation: pesan,
-  urutan, panjang dalam karakter, contoh `@with` pada tipe); untuk (a)
-  (1) reference §8 (argumen berlabel di atribut) dan satu tugas di
-  `docs/plan-m7.md` sebelum T416.
-- **Keputusan (Damaera, 2026-12-11):** semua sesuai usulan: (a) (1),
-  dikerjakan sebagai T458 sebelum T416; (b) (1); (c) (1); (d) (1); (e)
-  (1); (f) seperti ditulis.
-- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T458 dan T416
-
-## [2026-12-11] D339. Tipe error `Env.load` (T418, D156)
-- **Konteks:** D156 dan stdlib §4 menulis apa yang dilaporkan `Env.load`
-  (error baca yang pertama dengan nama variabelnya, atau semua error
-  `Validate` dengan nama variabelnya) dan `let config: config =
-  Env.load()?` di `main`, tapi bukan tipenya; catatan T405 menyerahkannya
-  ke T418. `?` di `main` mengubah error apa pun yang punya `Show` menjadi
-  `Error.t` dengan pesan dari `Show` (D16), jadi `Show` tipe ini adalah
-  yang dibaca orang saat program gagal jalan.
-- **Opsi:**
-  - (a) `pub type loadError = Unreadable({variable: string, message:
-    string}) | Invalid(array<Validate.error>)`, dengan `path` tiap error
-    `Validate` diganti nama variabelnya (`PORT`), dan `impl Show` yang
-    menulis satu baris per error: `PORT: must be at least 1`,
-    `DATABASE_URL: missing`. Program bisa membedakan "tidak terbaca" dari
-    "tidak lolos aturan".
-  - (b) `Validate.errors` saja: error baca menjadi satu `Validate.error`
-    dengan `rule` `"read"`. Satu tipe untuk form dan env, tapi `Show`
-    array record tidak enak dibaca di terminal, dan `Show` tidak bisa
-    diganti untuk alias.
-  - (c) `Error.t` langsung (`Error.make` dengan pesan yang sama). Paling
-    sederhana untuk `main`, tapi program tidak bisa membaca variabel mana
-    yang salah.
-- **Usulan:** (a). Pesan `Show`: `environment: ` lalu baris-baris error,
-  misalnya `environment: PORT: expected int, found "80a"` untuk error
-  baca, dan untuk aturan `environment: PORT: must be at least 1;
-  DATABASE_URL: must be an http or https URL`. Error baca yang menyebut
-  field menulis nama variabelnya (`DATABASE_URL`), bukan jalur JSON
-  (`$.databaseUrl`).
-- **Rincian lain T418 (usulan, tidak ditanyakan satu per satu):**
-  - Hanya variabel yang namanya huruf besar, angka dan `_` dipakai, dan
-    namanya diubah ke camelCase (`DATABASE_URL` menjadi `databaseUrl`);
-    yang lain tidak dilihat `load`, jadi `database_url` tidak bertabrakan.
-    Field dengan `@key` atau `@case` dari `Json` dibaca dengan kunci itu,
-    seperti JSON; pesannya tetap menyebut nama variabel dari kunci itu.
-  - `Env.all()` mengurutkan menurut nama, supaya `Map` yang sama di tiap
-    jalan; satu primitif runtime baru (`env.rs`, `hex-ffi`) yang memberi
-    semua variabel, atau yang diberi `Env.withVars`.
-  - Mode teks T417 tidak punya pembuat publik di `Json`
-    (`Json.unread` dan `Json.unreadObject` `pub(package)`), jadi tabel
-    nilai yang diterima dan ditolak T417 diuji lewat `Env.load` di T418.
-- **Yang harus diubah kalau diputuskan:** stdlib §4 (`Env.load` dan tipe
-  errornya).
-- **Keputusan (Damaera, 2026-12-11):** (a), dan rincian lain sesuai
-  usulan.
-- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T417 dan T418
 
 ## [2026-12-11] D340. `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`; D267)
 
@@ -13355,48 +11444,6 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di F7
   `docs/plan-formal.md` (FV31, FV33, FV35–FV37, FV40); (g) dicatat
   untuk milestone berikutnya; (h) tetap ditunda.
-
-## [2026-12-11] D341. Teks kosong dan nama berulang di `Http.Request.formAs` (T419, D154)
-- **Konteks:** D154 memutuskan `formAs(req): result<'a, httpError> where
-  'a: Json.Codec`, "dengan aturan teks yang sama dengan `Env.load`"
-  (stdlib §5: "Each text is read by the rules of `Env.load`"). `Env.load`
-  menganggap variabel kosong tidak ada (D156). Di form, setiap input teks
-  selalu terkirim, juga yang dibiarkan kosong (`title=`). Kalau kosong
-  berarti tidak ada, field `title: string` dengan `@nonEmpty` yang
-  dikosongkan menjadi `JsonBody(MissingField)` (400), bukan
-  `Validate.error` di `title` (422), jadi form htmx tidak bisa menandai
-  field itu. Spec juga tidak menyebut nama yang muncul lebih dari sekali
-  (kotak centang dengan nama sama, `<select multiple>`).
-- **Pertanyaan 1: teks kosong.**
-  - (a) Seperti `Env.load`: kosong berarti tidak ada. Satu aturan untuk
-    keduanya; field wajib yang kosong menjadi 400 `MissingField`, field
-    `option` menjadi `None`.
-  - (b) Kosong tetap teks kosong: `string` membacanya `""` (jadi
-    `@nonEmpty` dan `@minLength` yang menolak, 422 di field-nya),
-    `option<...>` membacanya `None`, tipe lain menolak seperti teks yang
-    salah (`expected int at $.age, found ""`, 400). Pembaca `option` di
-    `Json` mengenali teks kosong yang belum dibaca; `Env.load` tidak
-    berubah karena tidak pernah memberi teks kosong.
-- **Pertanyaan 2: nama berulang.**
-  - (a) Yang pertama dipakai, seperti `Form.get`; sisanya diabaikan.
-  - (b) Ditolak sebagai `InvalidForm`.
-  - (c) Dibaca sebagai `array<...>`. Menambah aturan baru di mode teks
-    (D156 menolak array), di luar spec.
-- **Rincian lain (usulan, tidak ditanyakan satu per satu):** jenis isi dan
-  batas sama dengan `formData` (urlencoded atau multipart,
-  `~maxBytes=10 MB`, error-nya juga); field file tidak dibaca; nama yang
-  tidak ada di tipe (`_csrf`) diabaikan, seperti `jsonAs`; teks yang tidak
-  terbaca menjadi `JsonBody(Json.decodeError)` dengan jalur field-nya
-  (400), sama dengan `jsonAs`; `formAs` tidak menjalankan `Validate`
-  (422 tetap di aplikasi, D154). Kotak centang untuk `bool` ditulis
-  `value="true"`, karena mode teks hanya menerima `true` dan `false`.
-- **Usulan:** 1 (b), 2 (a).
-- **Yang harus diubah kalau diputuskan:** stdlib §5 (kalimat `formAs`),
-  `lib/core/Json.hex` (pembaca `option`) kalau 1 (b).
-- **Keputusan (Damaera, 2026-12-11):** 1 (a), seperti `Env.load`: teks
-  kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
-  sesuai usulan.
-- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
 
 ## [2026-12-11] D342. Model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`)
 - **Konteks:** Damaera (2026-12-11): Hex perlu formal verification, dan
@@ -13512,263 +11559,6 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Usulan:** (a).
 - **Keputusan:** (a).
 - **Status:** diputuskan (Damaera, 2026-12-12).
-
-## [2026-12-12] D345. Backtick dan `${` sebagai teks di template string (T446, D325)
-- **Konteks:** D325 (a) membolehkan template string melintasi baris,
-  "seperti ReScript dan JS". Spec (reference §2) hanya punya escape `\n`,
-  `\t`, `\\`, `\"`, `\'` dan `\u{...}`; tidak ada cara menulis backtick
-  atau `${` sebagai teks di dalam template string selain lewat
-  interpolasi (`${"`"}`, `${"${"}`). JS punya `` \` `` dan `\${`, ReScript
-  juga `` \` `` dan `\$`. T446 meminta contoh kode di `site/web` yang
-  sekarang berupa array baris ditulis ulang sebagai template string, dan
-  keempatnya memuat backtick atau `${`: `hello` dan `errors` di
-  `landing.hex` (yang T447 pindahkan ke `samples/`), `sample` dan `prose`
-  di `design.hex` (kode Hex dengan template, dan Markdown dengan
-  `` `kode` ``). Tanpa escape, teks seperti itu, alasan utama D325 (WEB9,
-  DOC8), tidak bisa ditulis sebagai template string beberapa baris.
-- **Pertanyaan:** bagaimana menulis backtick dan `${` sebagai teks di
-  template string?
-- **Opsi:**
-  - (a) escape `` \` `` dan `\$` di template string saja, seperti JS
-    (`\${` adalah `\$` lalu `{`); `"..."` dan char tidak berubah, dan
-    `` \` `` di sana tetap "unknown escape";
-  - (b) tidak ada escape baru: `${"`"}` dan `${"${"}`. Contoh di
-    `design.hex` tetap array baris; `landing.hex` lewat T447;
-  - (c) `` \` `` dan `\$` di semua literal (string, template, char).
-- **Usulan:** (a): sama dengan JS dan ReScript, yang disebut D325, dan
-  hanya di tempat yang membutuhkannya. `hex fmt` tidak mengubah escape
-  yang ditulis. Spec reference §2 (baris "Escapes") ditambah satu
-  kalimat; kedua grammar editor dan pewarna situs mengenalnya.
-- **Keputusan (Damaera, 2026-12-12):** (a), seperti usulan.
-- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T446
-
-## [2026-12-12] D346. Nama, modul dan batas ukuran isi file saat compile (T447, D326)
-- **Konteks:** D326 (a) memutuskan fungsi dengan jalur literal yang
-  dibaca saat build, satu file per panggilan, sebagai `string` atau
-  `bytes`, dan menunda nama, modul dan batas ukurannya sampai sebelum
-  T447. JS tidak punya padanan (D92); Rust punya `include_str!` dan
-  `include_bytes!`, Go `//go:embed`, Zig `@embedFile`, Bun dan Vite
-  `import ... with {type: "text"}` dan `?raw`. Di stdlib, `Fs` sudah
-  punya pasangan `Fs.readText` dan `Fs.readBytes` yang membaca saat
-  program jalan.
-- **Pertanyaan:**
-  1. Nama dan modulnya.
-  2. Batas ukuran satu file.
-  3. (rincian) Isi yang bukan UTF-8 di versi teks; jalur untuk file
-     yang di-build sendiri tanpa `hex.toml`.
-- **Opsi untuk 1:**
-  - (a) `Fs.embedText("samples/hello.hex")` dan `Fs.embedBytes(...)`,
-    sepasang dengan `Fs.readText` dan `Fs.readBytes`, tanpa modul baru;
-  - (b) modul inti baru `Embed`: `Embed.text(...)` dan `Embed.bytes(...)`;
-  - (c) `Build.text` dan `Build.bytes`.
-- **Opsi untuk 2:**
-  - (a) 16 MiB per file; lebih dari itu error compile di panggilannya,
-    yang menyarankan `Fs.readBytes` saat program jalan;
-  - (b) 64 MiB per file;
-  - (c) tidak ada batas.
-- **Usulan:** 1 (a): orang yang mencari cara membaca file melihat `Fs`,
-  dan namanya menjelaskan bedanya dengan `readText`; `Fs.withMemory`
-  tidak berlaku untuknya (isinya sudah di binary). 2 (a): cukup untuk
-  CSS, font, gambar dan contoh kode, dan menjaga waktu build serta
-  memori compiler (terutama LLVM) tetap wajar. 3: `embedText` atas file
-  yang bukan UTF-8 adalah error compile yang menyarankan `embedBytes`;
-  file `.hex` yang di-build sendiri tanpa paket membaca jalur dari
-  foldernya sendiri. Jalur harus string literal tanpa `${ }`; jalur
-  absolut, dan jalur yang keluar dari folder paket lewat `..` atau
-  symlink, ditolak. Di paket dependency, jalur dihitung dari folder
-  paket itu. `hex dev` ikut memuat ulang kalau file itu berubah.
-- **Keputusan (Damaera, 2026-12-12):** seperti usulan: 1 (a)
-  `Fs.embedText` dan `Fs.embedBytes`; 2 (a) 16 MiB per file; rincian 3
-  semuanya.
-- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T447
-
-## [2026-12-16] D347. Skema `Http.Schema`: batas `Validate`, nama komponen, cek bentuk (T427, D330)
-- **Konteks:** D330 (4) memutuskan trait `Http.Schema` (`let schema:
-  Type.t<self> => Http.Schema.t`) dengan derive tingkat 1 di
-  `lib/hex/Http.hex` yang membaca `f.attrs.Json.key` dan aturan
-  `Validate` yang punya padanan (`min`, `max`, `minLength`, `maxLength`,
-  `pattern`, `email`, `url`, `oneOf`), dan `hex api openapi` dengan skema
-  di `components` "dengan nama tipe". Tiga hal tidak bisa dibangun
-  seperti tertulis:
-  1. Atribut `Validate` mengembalikan closure (`@min(n)` memberi
-     `check<'field> = 'field => option<string>`), jadi `f.attrs.Validate.min`
-     adalah `Some(closure)` dan `n` tidak bisa dibaca derive lain.
-  2. `self.name` adalah nama tipe seperti ditulis modulnya, jadi
-     `Note.t` dan `Todo.t` sama-sama `t` di `components`.
-  3. Plan T427 meminta cek bentuk "terhadap skema OpenAPI yang disimpan
-     di `testdata/`". Skema resmi OpenAPI 3.1 memakai JSON Schema
-     2020-12 (`$dynamicRef`, `unevaluatedProperties`); crates.io punya
-     `jsonschema`, tetapi itu dependency besar.
-- **Opsi untuk 1:**
-  - (a) Atribut aturan mengembalikan record `rule<'field> = {check:
-    check<'field>, bound: bound<'field>}` dengan `bound<'a> = Value('a)
-    | Values(array<'a>) | Count(int) | Text(string) | Nothing`; perilaku
-    `Validate` tidak berubah. Derive `Http.Schema` memakai `where
-    'field: Http.Schema, 'field: Json.Codec`, dan menulis `Value(n)`
-    sebagai `Json.toJson(n)`.
-  - (b) `Http.Schema` punya atribut sendiri (`@Http.Schema.minimum(0)`),
-    ditulis terpisah dari `Validate`; menyimpang dari D330.
-  - (c) Batas `Validate` tidak masuk skema di M7, dicatat "belum".
-- **Opsi untuk 2:**
-  - (a) Derive mendapat `self.module`, nama modul tipe seperti ditulis
-    pemakainya (`Note`), literal seperti `self.name`. Kuncinya: nama
-    modul untuk tipe `t` (`Note`), nama tipe untuk yang lain (`user`),
-    dan `Modul.tipe` kalau dua tipe berbeda bertabrakan.
-  - (b) Tanpa perubahan compiler: tabrakan diberi nomor (`t`, `t2`).
-  - (c) Atribut `@Http.Schema.name("Note")`, dan tabrakan adalah error
-    saat dokumen dibuat.
-- **Opsi untuk 3:**
-  - (a) `jsonschema` sebagai dev-dependency `hex-cli` saja, tanpa
-    default features, dengan skema resmi di `testdata/`.
-  - (b) Skema resmi di `testdata/` dan validator kecil di test untuk
-    bagian JSON Schema yang dipakainya; `$dynamicRef` dan
-    `unevaluatedProperties` didekati.
-  - (c) Skema ringkas buatan sendiri di `testdata/` (bagian OpenAPI yang
-    dipakai dokumen Hex), dicek dengan validator kecil yang sama.
-- **Usulan:** 1 (a), karena D330 meminta batasnya dibaca dari `Validate`
-  dan tipe kontrak sudah punya `Json.Codec`. 2 (a), karena nama `t`
-  adalah kebiasaan di Hex dan `components` harus unik. 3 (a), karena
-  hanya validator penuh yang benar-benar mengecek terhadap skema resmi,
-  dan dependency itu hanya untuk test.
-- **Keputusan (Damaera, 2026-12-16):** seperti usulan: 1 (a) record
-  `{check, bound}`; 2 (a) `self.module`; 3 (a) `jsonschema` sebagai
-  dev-dependency `hex-cli`.
-- **Susulan (Damaera, 2026-12-16):** `module` adalah kata kunci, jadi
-  `self.module` tidak bisa di-parse; namanya `self.moduleName`, tanpa
-  perubahan parser. Trait dan modul di satu modul tidak boleh bernama
-  sama, jadi `Http.Schema.t` tidak bisa ada di samping trait
-  `Http.Schema`; tipenya `Http.schema` (`let schema: Type.t<self> =>
-  Http.schema`), seperti `Http.request`.
-- **Status:** diputuskan (Damaera, 2026-12-16). Dibangun di T427
-
-## [2026-12-17] D348. Rincian `Turso.Writer` yang tidak dijawab spec (T432, D334)
-- **Konteks:** stdlib §6 menulis `Turso.Writer({listen: "0.0.0.0:7000",
-  token})`, "with `tls: Some(config)` in either role" dan "up to `keep`
-  bytes (64 MB unless given)", tanpa tipe `config` dan `keep`, dan tanpa
-  bentuk error `connect`. T432 membangun penulisnya; replica (T433)
-  memakai jawaban yang sama untuk sisinya.
-- **(a) Bentuk record.**
-  - (1) `type writer = {listen: string, token: string, tls?: Tls.context,
-    keep?: int}`: `tls` adalah konteks server yang sama dengan
-    `Tls.serve(~context)` (`Tls.createSecureContext` atau
-    `Tls.fromFiles`), ditulis `tls: context`; `keep` dalam byte. Contoh
-    spec `{listen, token}` tetap jalan. Teks spec "`tls: Some(config)`"
-    menjadi "`tls: context`".
-  - (2) `tls: option<Tls.context>` dan `keep: option<int>` sebagai field
-    wajib: contoh spec harus menulis `tls: None, keep: None`.
-  - (3) `tls` sebagai teks PEM (`{cert, key}`), tanpa `Tls.context`.
-  - **Usulan:** (1). Field opsional adalah cara Hex untuk "kalau
-    diberi" (reference §4), dan konteks TLS sudah punya tipenya.
-- **(b) Error `connect`.** `~replication` dengan `~mvcc=false`, dengan
-  `token` kosong, pada `sqlite::memory:` atau `?mode=ro`, dan alamat
-  `listen` yang tidak bisa dipakai (terpakai, tidak terbaca) adalah
-  `Sql.Connection` dengan pesan yang menyebut sebabnya, seperti file
-  yang dipegang program lain (D202). Usulan: begitu.
-- **(c) Varian `Turso.replication`.** Di T432 hanya `Writer(writer)`;
-  `Replica(replica)` ditambahkan T433 bersama perilakunya, supaya tidak
-  ada konstruktor yang belum jalan. Usulan: begitu.
-- **(d) Di disk.** Generasi log yang disimpan ada di folder
-  `app.db-replication/` di samping file (`<nomor>.log`, dan `writer`
-  berisi id penulis, generasi yang berjalan dan salt header-nya, supaya
-  penulis yang dinyalakan lagi mengenali lognya sendiri). Log yang
-  bukan milik penulis ini (ditulis tanpa replikasi atau oleh penulis
-  lain) tidak membawa nama tabel; penulis men-checkpoint-nya ke
-  `app.db` saat `connect`, sebelum melayani, jadi salinan replica
-  memuatnya. Usulan: begitu.
-- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
-  (1) dan (b)–(d) sudah dipakai di T432.
-
-## [2026-12-17] D349. Rincian `Turso.Replica` yang tidak dijawab spec (T433, D334)
-- **Konteks:** stdlib §6 menulis `Turso.Replica({writer: "10.0.0.1:7000",
-  token})` dan "With `tls` in either role the connection is TLS", tetapi
-  hanya memberi tipe `tls` untuk penulis (`Tls.context`, D348). Spec juga
-  tidak menyebut di mana replica menyimpan tempatnya, apa yang terjadi
-  kalau penulis tidak terjangkau saat `connect`, dan bagaimana
-  `Query.migrate` tahu ia berjalan di replica.
-- **(a) TLS di replica.**
-  - (1) `tls?: Turso.trust`, dengan `type trust = {ca?: string,
-    servername?: string}`: sertifikat penulis diperiksa terhadap otoritas
-    PEM di `ca` (otoritas sistem kalau tidak diberi), untuk `servername`
-    (host di `writer` kalau tidak diberi), seperti `Tls.connect(~ca,
-    ~servername)`.
-  - (2) `tls?: string`, isinya PEM otoritas; nama tidak bisa diganti, jadi
-    penulis yang dihubungi lewat IP harus punya sertifikat untuk IP itu.
-  - (3) `tls?: bool`, otoritas sistem saja.
-  - **Usulan:** (1). Antar-node biasanya memakai CA sendiri dan alamat IP,
-    jadi `ca` dan `servername` sama-sama perlu, dan namanya sudah dikenal
-    dari `Tls.connect`.
-- **(b) Tempat replica.** Disimpan di tabel `hex_replication` (satu baris:
-  id penulis, generasi, offset) di file replica, ditulis di transaksi yang
-  menerapkan frame-nya, seperti percobaan D334. Tabel itu terlihat di
-  `sqlite_schema` replica, dan ikut kalau replica nanti dijadikan penulis;
-  replica yang mengambil salinan dari penulis itu menimpa barisnya.
-  Usulan: begitu (nama seperti `hex_migrations`).
-- **(c) Penulis tidak terjangkau saat `connect`.** Replica yang sudah punya
-  tempat dibuka dari filenya dan menjawab baca, lalu mencoba lagi dengan
-  jeda yang membesar (0,1 s sampai 5 s). Replica tanpa file tidak punya
-  apa-apa untuk dijawab: `connect` memberi `Sql.Connection` ("has no copy
-  of the database yet, and cannot reach its writer at ..."). Token yang
-  salah selalu `Error` dari `connect`. Usulan: begitu.
-- **(d) `Query.migrate` di replica.** `Sql.t` mendapat field opsional
-  `migrated?: (string, array<string>) => result<unit, sqlError>`, yang
-  diberikan hanya oleh replica Turso; `Query.migrate` memanggilnya
-  dengan kunci skema dan nama migration-nya, bukan menjalankannya.
-  Driver lain tidak berubah (field opsional). Pilihan lain: fungsi
-  `Turso.isReplica` yang dicek `Query` (tetapi `Query` tidak boleh
-  menyebut driver tertentu), atau `beginMigration` yang menunggu (tetapi
-  bentuknya transaksi). Usulan: field opsional.
-- **(e) Salinan.** Diterima ke `app.db.copy` dan `app.db-wal.copy`, di-
-  `fsync`, lalu file lama (termasuk `app.db-log`) dihapus dan salinan
-  di-rename, sebelum Turso membuka filenya. Usulan: begitu.
-- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
-  (1) dan (b)–(e) sudah dipakai di T433.
-
-## [2026-12-17] D350. Posisi dan status replikasi Turso (T434, D334 (g), (h))
-- **Konteks:** D334 (g) menulis posisi sebagai "id penulis dan
-  `commit_ts` frame, sesudah diperiksa bahwa `commit_ts` naik terus
-  melewati checkpoint dan nyala ulang (kalau tidak: penghitung
-  sendiri)", dan (h) mendaftar isi `Turso.replication`, tanpa tipe dan
-  tanpa bentuk teks. `Turso.t` adalah record fungsi `Sql.t`, tanpa
-  pegangan ke database di runtime.
-- **(a) Isi posisi.**
-  - (1) Id penulis, generasi log dan offset di generasi itu: posisi yang
-    sudah dipakai kawat T432 untuk menyambung lagi. Naik terus karena
-    generasi disimpan di `app.db-replication/writer` dan naik di setiap
-    checkpoint yang ada isinya, juga sesudah `kill -9` (test
-    `a_writer_killed_goes_on`). Posisi penulis dan replica langsung bisa
-    dibandingkan, tanpa membaca isi frame.
-  - (2) `commit_ts` dari header frame: harus dibaca dari tiap frame di
-    kedua sisi, dan "naik terus melewati nyala ulang" tergantung pada
-    jam logis Turso yang tidak dijanjikan.
-  - **Usulan:** (1); ini "penghitung sendiri" dari D334 (g). Offset di
-    dalam header (56 byte) sama dengan awal generasi. Pesan `At` penulis
-    sekarang berarti "semua log sampai sini sudah dikirim": replica
-    yang menerimanya sejauh itu, juga di awal generasi baru sesudah
-    checkpoint, yang dikirim segera.
-- **(b) Teks.** `<id hex>.<generasi>.<offset>`; database tanpa replikasi
-  punya posisi `.0.0`, yang ditunggu `waitFor` tanpa menunggu.
-  `Turso.position` tipenya `opaque`. Usulan: begitu.
-- **(c) Gagal `waitFor`.** Waktu habis dan posisi penulis lain adalah
-  `Sql.Connection` dengan pesan yang menyebut posisi replica dan alamat
-  penulis; teks yang bukan posisi juga. Pilihan lain: `Sql.Database`
-  dengan kode sendiri (`HEX_REPLICATION`). Usulan: `Sql.Connection`,
-  seperti error lain dari jaringan replikasi.
-- **(d) `Turso.status`.** `{role, position, writer, connected,
-  writerPosition, heard, replicas, stopped}`; `role` adalah `Writing` atau
-  `Following` (nama `Writer` dan `Replica` sudah dipakai
-  `Turso.replication`); `heard` adalah `Duration.t` sejak penulis
-  terakhir terdengar; `replicas` daftar `{address, position}`; `stopped`
-  alasan replica berhenti mengikuti. Di penulis, `writer` adalah alamat
-  ia mendengarkan, `connected` selalu `true`. Usulan: begitu.
-- **(e) Jalan ke runtime.** `Turso.position`, `waitFor` dan
-  `replication` menjalankan `PRAGMA hex_position`, `hex_wait_for` dan
-  `hex_replication`/`hex_replicas` lewat `Sql.execute`; runtime
-  mencegatnya sebelum Turso (nama yang tidak dikenal Turso). Pilihan
-  lain: field opsional baru di `Sql.t` (seperti `migrated`, D349) untuk
-  tiap fungsi, yang membuat `Sql.t` tahu tentang replikasi. Usulan:
-  pernyataan yang dicegat; tidak terlihat di API.
-- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
-  (1) dan (b)–(e) sudah dipakai di T434.
 
 ## [2026-12-11] D351. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
 - **Konteks:** `docs/plan-learn.md` mengelompokkan 24 pelajaran menjadi tiga
@@ -14013,13 +11803,165 @@ apa saja saat build).
 
 **Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
 bisa berubah saat merge.
+## [2026-12-11] D357. Rincian `~expect`, `~neverAccepted` dan `~column` (FV35–FV37, D340 (c), (d), (e))
+- **Nomor:** di cabang `formal-verify` ini D342. Saat digabung ke `main` menjadi D357, karena D342–D344 di `main` sudah keputusan lain (model desain, `a[i]`, `slice`).
+- **Konteks:** D340 memutuskan arahnya; spec stdlib §7 belum menulis
+  rinciannya, dan beberapa pilihan mengubah apa yang dilihat pemakai
+  (`problems`, halaman, JSON, test yang sudah ada). Usulan di tiap butir;
+  yang bertanda * mengubah test atau golden yang ada.
+- **(a) `~expect` (FV35).** `~expect: array<(string, int)>=?` di
+  `verify` saja (bukan `sample`, yang jejaknya diperpendek, bukan
+  terpendek). Satu pasangan cocok dengan satu masalah lewat `rule`
+  (nama aturan, saksi, atau `"step"` untuk panik `step`) dan `steps`.
+  - (a1) Apa isi `Formal.problems(report)`? (A) Hanya masalah yang tidak
+    diharapkan, ditambah satu masalah jenis baru `Expected` per harapan
+    yang tidak terpenuhi ("rule "x" was expected broken after 3 steps,
+    but holds" / "...is broken after 4"); yang terpenuhi tidak di sana,
+    jadi `Test.equal(Formal.problems(r), [])` dan model check `verify...`
+    hijau kalau dan hanya kalau matriksnya benar. (B) Semua masalah,
+    dengan field baru `expected: bool` di `problem` (mengubah tipe
+    publik dan setiap `Test.equal` atas `problem`). Usul: (A); yang
+    terpenuhi tetap ada di laporan untuk halaman, JSON dan pemain.
+  - (a2) Keluaran dan halaman. Baris ringkasan: `1 of 27 rules broken,
+    as expected` (atau `6 of 27 ... (6 as expected)` kalau ada yang tidak
+    diharapkan); jejak yang diharapkan tetap dicetak (ditahan kalau
+    lolos, FV33) dengan judul `rule "x" is broken after 3 steps, as
+    expected:`. Halaman: aturannya "broken after 3 steps, as expected".
+    JSON: `rules[].result` sama dengan halaman, dan `holds` laporan
+    `true` kalau `problems` kosong. Pemain: masalah yang diharapkan di
+    tab Problems dengan tanda "as expected", tanpa lencana merah.
+- **(b) `~neverAccepted` (FV36, mengubah D267 (m)).**
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`.
+  - (b1) Masalahnya: jenis baru `NeverAccepted`, `rule` nama
+    konstruktornya, `steps` 0, pesan "step accepted Kick in no state up
+    to 5 steps: list it in ~neverAccepted if no state should accept it,
+    or the world is too small or a guard wrong". Juga pada run yang tidak
+    lengkap (seperti saksi yang tidak tercapai). (Alternatif D340: `ReachMove`
+    dengan nama konstruktor.) Usul: jenis baru.
+  - (b2) Nama di `~neverAccepted` yang ternyata diterima (aksi bug
+    saat bug-nya dipasang): (A) tidak apa-apa, "boleh" tidak pernah
+    diterima; (B) masalah. Usul: (A), supaya matriks bug tidak perlu
+    `~expect` tambahan.
+  - (b3) `sample`: (A) sama dengan `verify` (masalah); (B) tetap
+    peringatan, karena sampel tidak mencoba setiap keadaan. Usul: (B).
+  - (b4)* Test yang ada: contoh `order` dan `jsonstore` dan test `formal`
+    yang sekarang mencetak peringatan (pintu: `Kick`, `Close` dan
+    `Unlock`) mendapat `~neverAccepted` atau aksinya diperbaiki. Nama di
+    `~neverAccepted` yang bukan konstruktor aksi mana pun di `~actions`
+    membuat `verify` panik dengan pesan (salah ketik).
+- **(c) `~column` (FV37, mengubah D267 (z)).** `~column: 'a => string=?`
+  di `verify` dan `sample`, disimpan di laporan.
+  - (c1) Dipakai di mana: kolom `table` dan tampilan (`~views`), label
+    `diagram` (`~label` milik `diagram` menang kalau diberikan), bagian
+    `## Actions` halaman dan `actionDocs` JSON (arti per kolom: aksi
+    pertama kolom itu yang punya arti), dan kelompok aksi pemain. Tidak
+    dipakai untuk `neverAccepted` dan `~neverAccepted`, yang tetap per
+    konstruktor. Usul: begitu.
+  - (c2) Panik di `~column` adalah masalah `Panic` dengan `rule`
+    `"~column"`, seperti `~canon`. Usul: begitu.
+- **Usulan:** (a1) (A), (a2) seperti tertulis, (b1) jenis baru, (b2)
+  (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+- **Status:** diputuskan sesuai usulan oleh Damaera 2026-12-11: (a1)
+  (A), (a2) seperti tertulis, (b1) jenis baru `NeverAccepted`, (b2) (A),
+  (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+  Dibangun: (b) di FV36, (a) di FV35 (dengan D359 (C)), (c) di FV37; peta
+  `~screen` (D358 (c), sesudahnya) tetap memakai konstruktor terakhir,
+  karena (c1) tidak menyebutnya.
+
+## [2026-12-11] D358. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
+- **Nomor:** di cabang `formal-verify` ini D343. Saat digabung ke `main` menjadi D358, karena D343 di `main` adalah `a[i]` yang mengembalikan `option`.
+- **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next
+  step, hanya nampilin yang bisa dipilih saja atau jadi sebuah click
+  able tree, start -> click A -> [opsi 1] [opsi 2] [opsi 3]"; "harus ada
+  judul app nya"; dan untuk model akar gabungan (`App` dari `Session`,
+  `Billing`, `Dashboard`) "ga perlu di tampilin semua nya, cukup high
+  level view, misal Session -> [sign in] -> Dashboard". Ditanya balik,
+  dijawab: (a) pohon penuh, (b) di pemain saja, (c) lewat fungsi
+  `~screen` baru.
+- **(a) Pohon langkah (FV43).** Tab Play memakai pohon menggantikan
+  strip jejak dan bagian aksi: `start` lalu tiap langkah jejak, dan di
+  bawah setiap simpul aksi yang diterima `step` di keadaan itu sebagai
+  cabang; yang diambil jejak ditandai, yang lain tautan ke cabang baru
+  (langkah sebelumnya ditambah aksi itu). Simpul yang sudah lewat
+  dilipat (`<details>`, dibuka untuk melihat cabangnya), simpul tempat
+  halaman berdiri terbuka dengan pilihannya. Cabang dikelompokkan per
+  konstruktor seperti FV38. Usul sesi: aksi yang ditolak dan yang panik
+  tidak di pohon; bagian aksi lengkap (FV38, dengan galat dan artinya)
+  pindah ke tab Map untuk keadaan halaman, dan aksi yang panik tetap
+  disebut di pohon (itu masalah). Navigasi awal/mundur/maju/akhir dan
+  "step 2 of 3" tetap.
+- **(b) Judul app (FV42).** `hex verify --play` memberi tahu pemain nama
+  paket (`name` di `hex.toml`, juga untuk anggota workspace lewat `-p`);
+  bilah samping memakainya sebagai judul di atas `hex verify --play`,
+  dan `<title>` setiap halaman `judul model · nama paket`. Mengubah
+  kalimat spec "The player is not told the package's name".
+- **(c) `~screen` (FV44).** `~screen: 's => string=?` di `verify` dan
+  `sample`: nama "layar" sebuah keadaan, peta tingkat tinggi untuk model
+  akar gabungan. Hanya pemain yang menggambarnya (`hex verify`, golden
+  `.spec` dan `--json` tidak berubah). Usul sesi: digambar seperti view
+  (D267 (z): hanya langkah yang mengganti layarnya, tanpa panah ke diri
+  sendiri), tapi labelnya konstruktor terakhir aksi (`Login`, bukan
+  `Browser OnSession Login`), dengan jalur lengkap dan artinya sebagai
+  tooltip. Kalau ada `~screen`: tab Play kanan menampilkan peta layar
+  dengan layar sekarang ditandai, dan diagram `~status`/`~views` dilipat
+  di bawahnya; keadaan menyebut layar paling atas; tab Map menaruh panel
+  layar pertama. Tanpa `~screen` semua seperti sekarang.
+  Diperjelas Damaera (2026-12-11): "harusnya awalnya kita dikasih view
+  highlevelnya, App.hex? terus kita bisa ngeklik session/dashboard,
+  dimana nanti pindah ke session/dashboard model page sendiri". Jadi
+  halaman awal `/` pemain dibuka dengan peta layar model yang memberi
+  `~screen` (yang pertama, kalau ada beberapa), kartu model di bawahnya
+  terlipat; simpul peta yang namanya sama dengan modul sebuah model check
+  adalah tautan ke halaman model itu (yang pertama di modul itu), simpul
+  lain teks biasa.
+- **Status:** diputuskan (a), (b), (c) oleh Damaera 2026-12-11; rincian
+  "usul sesi" di atas belum dibantah.
+
+## [2026-12-11] D359. `NeverAccepted` pada run matriks bug yang dangkal (FV36, FV35, D357 (b1))
+- **Nomor:** di cabang `formal-verify` ini D344. Saat digabung ke `main` menjadi D359, karena D344 di `main` adalah `slice` dan `with` yang mengembalikan `option`.
+- **Konteks:** D357 (b1) menjadikan aksi yang tidak pernah diterima
+  masalah `NeverAccepted`, juga pada run yang tidak lengkap. Dicoba pada
+  contoh-mail (salinan 2026-12-11, FV36): run desain yang benar (10
+  langkah) hijau tanpa saksi `never_*`, tetapi matriks bug memeriksa tiap
+  bug hanya sampai pelanggaran terdalamnya (`~maxDepth=bugDepth`, 2 sampai
+  10 langkah, dan `witnesses=false` karena alasan yang sama). Di
+  kedalaman itu banyak aksi belum pernah diterima: B21 (6 langkah)
+  mendapat lima masalah `NeverAccepted` (`LockPerson`, `UnlockPerson`,
+  `RemovePerson`, `PauseMemberSending`, `ResumeMemberSending`) di samping
+  aturan yang memang patah, jadi perbandingan matriksnya gagal. Dengan
+  FV35 (`~expect`, (a1) (A)) masalah itu juga tidak diharapkan, sehingga
+  matriks sebagai model check tidak bisa hijau.
+- **Opsi:**
+  - (A) Tetap seperti sekarang; matriks menyaring sendiri
+    (`->Array.filter(p => p.kind != Formal.NeverAccepted)`), dan untuk
+    FV35 menulis setiap aksi yang belum diterima di `~neverAccepted` per
+    bug. Panjang dan rapuh: daftarnya berubah dengan kedalaman.
+  - (B) Argumen baru untuk mematikannya, misalnya
+    `~checkAccepted=false`. Jelas, tapi satu argumen lagi.
+  - (C) Run yang diberi `~expect` (FV35) tidak memeriksa aksi yang tidak
+    pernah diterima: run dengan masalah yang diharapkan adalah run bug
+    yang ditanam, dan menjangkau setiap aksi adalah urusan run desain
+    yang benar. `bounds.neverAccepted` tetap terisi. Sampai FV35 ada,
+    matriks menyaring seperti (A).
+  - (D) `NeverAccepted` hanya untuk run tanpa `~maxDepth`. Mengubah
+    D357 (b1), dan run desain contoh-mail (`~maxDepth=10`) kehilangan
+    pemeriksaannya, padahal di situ ia menggantikan 39 saksi.
+- **Usulan:** (C): tidak ada argumen baru, run desain tetap diperiksa,
+  dan matriks FV35 hijau kalau dan hanya kalau aturan dan panjangnya
+  sesuai. Spec stdlib §7 dan doc comment `verify` menyebutnya di FV35.
+- **Status:** diputuskan (C) oleh Damaera 2026-12-11. FV36 selesai tanpa
+  ini (salinan contoh-mail menyaring seperti (A)); dibuat di FV35.
+  Di FV35 (C) berlaku untuk `~expect` yang berisi pasangan; `~expect=[]`
+  sama dengan tidak diberi, karena `option` tidak bisa diteruskan ke
+  `=?` (D340 (g)) dan pembungkus seperti `check` contoh-mail menulis
+  `~expect=expect->Option.getOr([])` juga untuk run desainnya.
 
 ## [2026-12-18] D360. Tiga kalimat reference yang tidak cocok dengan compiler, dan overview (review Learn)
 
 **Konteks.** Tiap pelajaran Learn sekarang menaut bab reference-nya, jadi
 pembaca sampai ke kalimat yang bertentangan dengan yang baru ia jalankan.
 Yang dilakukan compiler dicek dengan program (`hex` dari `main`,
-`f4b569d`).
+`bdc849c`).
 
 **Pertanyaan.**
 1. *Field `option` di JSON.* Reference §7 (baris 265): "a plain `option`
@@ -14105,83 +12047,82 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 **Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dijawab D375, (g)
 dijawab D377 (`0.1.0-pre.1`).
 
-## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
-- **Nomor:** ditulis sebagai D351 di branch `m7-f3`; diganti D362 saat
-  merge ke `main` (2026-12-19), karena D351 di sana milik Learn. Commit
-  F7 sebelum merge menyebutnya D351.
-- **Konteks:** simulasi autoscale min 0, max 2 di VM platform (dua sandbox
-  gVisor, satu writer dan satu replica, masing-masing dengan volume;
-  proxy yang menyalakan, men-suspend dengan `runsc checkpoint`, dan
-  me-restore). Sekitar 88.000 tulisan yang dijawab 200 dalam mode
-  suspend, stop (SIGTERM) dan kill (SIGKILL): tidak ada yang hilang, dan
-  isi replica sama dengan writer. Dua masalah ketersediaan:
-  - (1) Replica tanpa file yang menyala saat writer tidur: `connect`
-    langsung `Error` (D349 (c)), program keluar, request ke mesin itu
-    gagal sampai ia dinyalakan lagi.
-  - (2) Replica yang tidur 40 s sementara writer menulis: setelah
-    di-restore, koneksi lamanya masih "ada" tetapi macet (retransmisi
-    TCP writer sudah jarang). Replica baru menyerah setelah 10 s tanpa
-    kabar (`SILENT`), jadi `waitFor` (5 s) gagal; terukur sekitar 7 s
-    terlambat.
-- **(a) Replica tanpa file.**
-  - (1) Mencoba lagi dengan jeda 0,1 s sampai 5 s, paling lama 30 s,
-    lalu `Error` seperti dulu. Token atau sertifikat yang salah tetap
-    langsung `Error`.
-  - (2) Mencoba terus tanpa batas: `connect` bisa menggantung selamanya
-    kalau alamatnya salah.
-  - (3) Batasnya diberi pengguna (`wait?` di `Turso.Replica`): menambah
-    API.
-  - **Usulan:** (1). 30 s cukup untuk writer yang sedang start atau
-    bangun, dan alamat yang salah tetap terlihat sebagai `Error`.
-- **(b) Koneksi yang macet.** Writer berbicara setiap detik; replica
-  menganggapnya pergi setelah 3 s diam (dulu 10 s). Selain itu `waitFor`
-  di replica yang tertinggal, dengan writer yang diam 2 s, memutus
-  koneksi itu (atau membangunkan percobaan ulang kalau sedang tidak
-  tersambung) dan replica langsung menyambung lagi; paling sering sekali
-  per 0,5 s. Menyambung ulang tidak kehilangan apa pun: replica
-  melanjutkan dari tempatnya. Usulan: begitu.
-- **(c) Yang bukan urusan runtime.** Koneksi replikasi tidak membangunkan
-  writer yang tidur; di platform dengan autosuspend, writer sebaiknya
-  min 1, atau alamat replikasinya lewat proxy yang bisa membangunkannya.
-  Database writer harus di volume yang tetap ada: rootfs yang dibuang
-  saat stop membuang semua datanya. Dicatat di sini, tidak di spec.
-- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
-  (a) (1) dan (b) sudah dipakai (test
-  `a_replica_with_no_copy_waits_for_its_writer_to_start` dan
-  `a_replica_with_a_stalled_connection_gets_a_new_one`).
+## [2026-12-20] D364. Array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280)
+- **Konteks:** D280 (B) berhenti di keputusan: array menyimpan record
+  sebagai pointer. T454 meninjaunya lagi dengan angka sesudah T452
+  (alokasi tanpa pengosongan) dan T453 (array membuang elemennya dalam
+  satu loop): kalau `map` + `filter` masih di atas 2× instruksi Go,
+  ditulis keputusan baru tentang array datar untuk record yang hanya
+  berisi skalar.
+- **Angka** (`bench/records/run.sh`, macOS arm64, `--release`, 100.000
+  record, 2026-12-20; instruksi per record per putaran, dalam kurung
+  angka T229 di D280; waktu median tiga run):
 
-## [2026-12-18] D363. Replica Turso yang belum siap (D362)
-- **Nomor:** ditulis sebagai D352 di branch `m7-f3`; diganti D363 saat
-  merge ke `main` (2026-12-19), karena D352 di sana milik playground.
-  Commit F7 sebelum merge menyebutnya D352.
-- **Konteks:** sesudah D362, replica tanpa file tertahan di `connect` sampai
-  salinannya datang, jadi program belum melayani apa-apa. Replica yang
-  punya file tetapi tertinggal (misalnya bangun dari tidur panjang)
-  langsung dibuka dan melayani data basi. Damaera: "Harus nya ada status
-  replica blum siap kan, jadi nanti apinya blom nyala kalau replica blom
-  siap".
-- **(a) Bentuknya.**
-  - (1) `connect` menunggu sampai replica menyusul writer, dan
-    `Turso.status` mendapat `ready` untuk health check sesudahnya.
-  - (2) Hanya `connect` yang menunggu.
-  - (3) Fungsi baru `Turso.ready(db, ~timeout)` yang dipanggil program
-    sebelum `Http.serve`, ditambah `ready` di status.
-- **(b) Replica berfile yang writer-nya tidak terjangkau sampai batasnya.**
-  - (1) Dibuka dengan data yang ada (D334 (h)), `ready: false` sampai writer
-    terjangkau dan replica menyusul.
-  - (2) `Error` dari `connect`.
-- **Arti `ready`:** tersambung, dan writer sudah mengatakan (`At`) bahwa
-  semua lognya sampai di situ sudah dikirim; karena replica menerapkan
-  pesan berurutan, ia sudah sejauh itu. `false` lagi begitu koneksi
-  putus (termasuk writer yang diam 3 s, D362) atau replica berhenti
-  mengikuti. Writer selalu `ready`. Writer sekarang mengirim `At` begitu
-  replica menyusul ujung lognya, tidak menunggu detak 1 s, supaya
-  replica juga siap saat writer terus menulis. Menunggu di `connect`
-  memakai batas 30 s yang sama dengan mencoba menjangkau writer (D362);
-  replica yang belum menyusul saat itu tetap dibuka, tidak siap.
-- **Keputusan:** (a) (1) dan (b) (1) (Damaera, 2026-12-18).
-- **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
-  `a_replica_is_ready_once_it_is_as_far_as_its_writer`).
+  | Bagian | Hex | Rust | Go | Hex / Go | Hex ms | Rust ms | Go ms |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | build | 178 (360) | 31 | 145 | 1,2× | 86 | 26 | 105 |
+  | read | 10 (11) | 2,6 | 6,3 | 1,6× | 82 | 28 | 38 |
+  | update | 31 (148) | 8,5 | 22 | 1,5× | 42 | 11 | 17 |
+  | `map` + `filter` | 196 (479) | 16 | 51 | 3,9× | 103 | 12 | 39 |
+  | sort | 1.176 (4.390) | 287 | 721 | 1,6× | 140 | 37 | 159 |
+  | record dengan string | 225 (447) | 47 | 176 | 1,3× | 121 | 37 | 40 |
+
+- **Yang dibaca dari angka:**
+  - Hanya `map` + `filter` yang di atas 2× instruksi Go, jadi menurut
+    T454 keputusan ini ditulis. Waktunya 2,6× Go. Build dan sort sudah
+    lebih cepat dari Go dalam waktu.
+  - **Profil** (`sample`): alokasi, `mi_free` dan `dec_all` sekitar 60%
+    sampel `map` + `filter`, sekitar 70% build, dan sekitar 50% record
+    dengan string (ditambah drop function record-nya). Itu yang hilang
+    dengan record datar, kecuali di bagian string: record di sana punya
+    string, jadi tidak termasuk "hanya skalar".
+  - **Perkiraan** dari profil itu: `map` + `filter` sekitar 80 instruksi
+    per record (1,6× Go), build sekitar 60; memori 32 byte per record,
+    bukan 64. Read, update dan sort hampir tidak berubah. Tiruan dengan
+    satu `array<int>` (empat angka per record, seperti D280) tidak
+    berguna sebagai batas kali ini: −17% instruksi tetapi +60% waktu,
+    karena setiap angka ditulis lewat cek copy-on-write dan `push`,
+    bukan disalin 32 byte sekaligus.
+- **Opsi:**
+  - (A) **Datar terbatas** (D280 (C)): record yang semua field-nya tidak
+    dihitung (`int` dan bilangan bulat lain, `float`, `bool`, `char`,
+    `unit`), paling banyak 4 word, disimpan datar. Tanpa deskriptor
+    per tipe: flag `objects` array tetap `false` untuk elemen itu, jadi
+    arena, `Shared` dan pembuangan tidak berubah. Yang berubah:
+    - `xs[i].f` membaca buffer langsung; `xs[i]` sebagai nilai utuh
+      menjadi objek (di stack kalau tidak lolos, T86; di heap kalau
+      lolos); `push`, `xs[i] = r` dan `xs[i].f = v` (field `mut`)
+      menyalin ke buffer sesudah cek array unik.
+    - `map`, `filter` dan `sort` tanpa alokasi hanya kalau closure-nya
+      di-inline (T200, `--release`); build debug membuat satu objek per
+      panggilan.
+    - Kedua backend (representasi elemen dan jalan baca dan tulis),
+      `hex-ffi` (`#[record]` di dalam `Vec`), dan kalimat overview yang
+      D280 ganti ("Arrays store records as pointers to them") menjadi
+      "records whose fields are all scalars are stored flat".
+  - (B) **D280 tetap.** Angka di atas dicatat, T454 selesai. Sisa
+    `map` + `filter` dikejar lewat biaya alokasi dan pembebasan yang
+    umum, yang juga menolong record dengan string.
+  - (C) **Datar penuh** (D280 (A)): juga record dengan field yang
+    dihitung, lewat deskriptor bitmask per tipe elemen. Menolong bagian
+    string juga, tetapi menyentuh semua fungsi array di runtime, salinan
+    keluar arena, `Shared`, `hex-ffi`, dan codec JSON dan SQL.
+- **Kapan, kalau (A) atau (C):**
+  - (1) Tugas baru di akhir F7c, sesudah T455–T457, sebelum sapuan
+    kebenaran F8 (T450), supaya sapuan itu juga memeriksanya.
+  - (2) Sesudah v0.1 (M8): v0.1 keluar dengan D280.
+- **Usulan:** (A) dengan (2). Hasilnya nyata tetapi sempit: hanya
+  record tanpa string, dan hanya di `--release` untuk `map`/`filter`;
+  record di program web hampir selalu punya string, yang tidak
+  tertolong. Perubahannya menyentuh representasi nilai di kedua backend,
+  dan jalan lambat baru (elemen sebagai objek di build debug) lebih
+  aman dikerjakan sesudah v0.1 daripada tepat sebelum sapuannya. Kalau
+  `map` + `filter` dianggap harus di bawah 2× Go untuk v0.1, (A) dengan
+  (1).
+- **Keputusan:** (A) dengan (2) (Damaera, 2026-12-20), sesuai usulan.
+  v0.1 keluar dengan D280; array datar untuk record skalar menjadi tugas
+  sesudah v0.1, di rencana milestone sesudah M7.
+- **Status:** diputuskan; belum dikerjakan.
 
 ## [2026-12-23] D369. Tampilan situs: hitam putih, huruf sistem (D290)
 - **Konteks:** Damaera: "design systemnya hex diganti dong, lebih ke hitam
@@ -14337,9 +12278,25 @@ dijawab D377 (`0.1.0-pre.1`).
     string dan melewatkan export sesudahnya tanpa error. Paket memakai
     `b'\x22'`.
   - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
-  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`. Bentuk
-    akhirnya masih terbuka.
-- **Status:** diputuskan; langkah (1) selesai, (2) dan (3) belum.
+  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`;
+    diselesaikan D382.
+- **Urutan dibalik (Damaera, 2026-12-23),** karena bentrokan simbol di
+  Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
+  GitHub dan `hex add` dites dengan compiler dari branch itu; branch
+  digabung ke `main` sesudah tes GitHub lolos.
+- **Dibuat (2026-12-23):** Turso dilepas dari stdlib, compiler, `hex db`
+  dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
+  benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
+  `bench/write.sh`); contoh writer dan replica-nya tidak ikut di repo
+  ini. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
+  Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
+  tetap `turso`, jadi modulnya tetap `Turso`.
+  Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
+  `hex doc` menulis jembatan `[native]` sendiri, jadi jalan sebelum build
+  pertama; dan pemindai `#[export]` mengenal literal karakter `'"'`.
+- **Masih terbuka:** `SQLITE_CORRUPT` sesudah penulis dimatikan paksa, dan
+  cara paket membaca `Duration.t`.
+- **Status:** diputuskan dan dibuat.
 
 ## [2026-12-23] D372. Setiap tombol Run harus jalan (mengubah D352)
 - **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
@@ -14506,7 +12463,139 @@ dijawab D377 (`0.1.0-pre.1`).
   2026-12-24).
 - **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
   ditulis di D361 (g), di branch `learn`.
-- **Status:** diputuskan; dikerjakan di REL6 dan REL4.
+- **Sesudahnya (Damaera di sesi `learn`, 2026-12-24):** lisensinya tetap
+  `MIT OR Apache-2.0`, ditanyakan dua kali karena sesi lain mencatat "MIT
+  saja". `0.1.0-pre.1` untuk macOS arm64 tetap terbit; Linux ikut di
+  `0.1.0-pre.2`, yang dibangun sesudah riwayat git dibersihkan.
+- **Status:** diputuskan; `0.1.0-pre.1` terbit untuk macOS arm64.
+
+## [2026-12-23] D379. Paket `[native]` dan versi Rust yang berbeda di Linux
+- **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
+  memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
+  berbeda, nama simbolnya berbeda, keduanya ikut, dan
+  `rust_eh_personality` (satu-satunya nama yang tidak dibedakan) bentrok:
+  `multiple definition`. Ketahuan dengan runtime dari Rust 1.100.1 dan
+  paket `turso` dari 1.99.1. Pengguna Hex hasil unduhan hampir pasti
+  punya versi lain. macOS tidak terkena.
+- **Opsi:**
+  - (a) `-Wl,--allow-multiple-definition` di Linux kalau program punya
+    crate `[native]`. Yang dipakai definisi pertama. Akibatnya bentrokan C
+    yang sungguhan (dua salinan satu pustaka dengan versi berbeda) juga
+    tidak lagi menjadi error.
+  - (b) `rust_eh_personality` di arsip crate dijadikan lokal dengan
+    `objcopy` sebelum linking: bentrokan lain tetap error, tetapi butuh
+    `objcopy`, juga saat cross-compile.
+  - (c) Paket wajib dibuild dengan versi Rust yang sama dengan runtime
+    (`rustup` mengunduhnya).
+  - **Usulan:** (b) kalau `objcopy` bisa diandalkan di semua target, kalau
+    tidak (a).
+- **Percobaan:** dengan (a) semua tes paket `turso` lolos di Linux arm64
+  dengan kedua versi itu (debug).
+- **Keputusan:** Damaera 2026-12-24: simbolnya disembunyikan (b).
+- **Yang dibuat:** `objcopy` tidak dipakai. `hex` sendiri menyalin arsip
+  crate ke folder sementara dan mengubah `rust_eh_personality` di sana dari
+  `GLOBAL` menjadi `WEAK`, dengan crate `object` yang sudah dipakai
+  (`crates/hex-cli/src/link.rs`). Definisi milik runtime yang dipakai;
+  bentrokan nama lain tetap error. Hanya di Linux.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D380. `Console.log` yang tertahan saat stdout bukan terminal
+- **Nomor:** semula D376, yang dipakai `main` untuk LLVM di x86-64; D377
+  sampai D379 dipakai branch lain.
+- **Konteks:** D36 memilih buffer 8 KB kalau stdout pipe atau file, seperti
+  stdio C. Buffer itu ditulis saat penuh, saat program selesai atau panic,
+  sebelum tulisan ke stderr, dan sekali ketika server mulai (T79).
+  Ditemukan di contoh signin: kode login dari `Console.log` di sebuah
+  handler tidak pernah muncul di keluaran server. Dicoba 2026-12-23,
+  macOS, stdout ke file:
+
+  | Program | Dihentikan dengan | Tulisan yang tertahan |
+  | --- | --- | --- |
+  | `Http.serve` | masih berjalan | belum terlihat sampai 8 KB |
+  | `Http.serve` | SIGTERM, SIGINT | ditulis semua |
+  | `Http.serve` | SIGKILL | hilang |
+  | tanpa server (`Task.sleep`, worker) | masih berjalan | belum terlihat sampai 8 KB |
+  | tanpa server | SIGTERM, SIGINT | hilang semua |
+  | apa pun | selesai, `Error` dari `main`, panic | ditulis semua |
+
+  Program tanpa server tidak menangani sinyal, jadi langsung dimatikan
+  sistem. Ini mengenai program di Docker atau systemd, yang stdout-nya
+  selalu pipe. Spec tidak menyebut kapan stdout ditulis.
+- **Pertanyaan 1: kapan stdout yang bukan terminal ditulis.**
+  - (a) Seperti sekarang, dan juga paling lama 100 ms sesudah tulisan
+    pertama yang tertahan. Program yang mencetak banyak tetap menulis per
+    8 KB. Yang bisa hilang saat dimatikan hanya 100 ms terakhir.
+  - (b) Selalu per baris. Tidak ada yang hilang, tetapi mencetak banyak
+    baris lebih lambat: 2 juta baris 0,34 s dengan buffer, dan 1,45 s
+    sampai 1,81 s per baris (diukur dengan `Console.error`, yang menulis
+    per baris, `--release`, ke `/dev/null`).
+  - (c) Per baris sesudah server mulai, selain itu tetap seperti sekarang.
+    Worker tanpa server tetap kena.
+  - (d) Tetap; dokumentasi menyarankan `Console.error` atau `Log`.
+  - **Usulan:** (a).
+- **Pertanyaan 2: SIGTERM dan SIGINT di program tanpa server.**
+  - (a) Tidak ditangani, seperti sekarang. Dengan 1 (a), yang hilang paling
+    banyak 100 ms terakhir.
+  - (b) Runtime menulis buffer dulu, lalu berhenti dengan sinyal yang sama.
+    Tidak ada yang hilang, tetapi semua program mendapat penangan sinyal.
+  - **Usulan:** (a). (b) bisa ditambah kalau ternyata masih mengganggu.
+- **Keputusan:** (a) untuk keduanya (Damaera, 2026-12-23).
+- **Hasil (2026-12-24):** mencetak 5 juta baris, `--release`, median 31 kali:
+  119,3 ms sebelum dan 119,2 ms sesudah ke `/dev/null`; 136,7 ms dan
+  134,7 ms ke file. Statistik `bench/check.sh --stats-only` tidak berubah.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-24] D381. Replica Turso yang bangun dari suspend (mengubah D334 (e), D363)
+- **Nomor:** D377 sampai D380 dipakai branch lain.
+- **Konteks:** replikasi dicoba di Fly.io (satu writer dengan volume,
+  empat replica, Singapura). Tidak ada tulisan yang dijawab 200 yang
+  hilang saat scale up, scale ke 0, stop, suspend dan SIGKILL. Dua celah:
+  - (1) Replica yang bangun dari suspend menjawab data lama dengan
+    `ready: true` dalam 11 dari 12 kali bangun. `ready` memakai umur kabar
+    terakhir dari writer, dan jam mesin ikut berhenti saat suspend, juga
+    jam dinding sampai NTP menyamakannya.
+  - (2) Replica yang tidur sampai tempatnya tidak disimpan writer lagi
+    berhenti mengikuti selamanya (D334 (e)). Mesin yang di-suspend tidak
+    pernah start ulang, jadi ia tidak pernah mengambil salinan baru.
+- **(a) `ready`.**
+  - (1) Ditanyakan ke writer setiap kali, lewat koneksi sendiri: siap
+    kalau replica sudah sejauh posisi writer saat ditanya, atau sampai di
+    sana dalam 1 s.
+  - (2) Batas umur kabar diperpendek: jam yang berhenti tetap tidak
+    terlihat.
+  - **Dipilih:** (1). Harganya satu koneksi pendek ke writer per
+    `Turso.replication` di replica; `waitFor` dan `position` tidak berubah.
+- **(b) Replica yang tertinggal.**
+  - (1) Writer mengirim salinan di koneksi yang sama; replica membukanya
+    di samping database lama, lalu panggilan berikutnya memakai yang baru.
+  - (2) Tetap berhenti, dan program yang me-restart dirinya.
+  - **Dipilih:** (1). Baca tidak berhenti, transaksi yang terbuka selesai
+    di database lama, dan disk memuat keduanya selama itu. Writer lain di
+    alamat yang sama tetap membuat replica berhenti.
+- **Akibat:** versi kawat menjadi 2. Writer dan replica memang harus dari
+  versi Hex yang sama.
+- **Keputusan:** memperbaiki keduanya, dan (b) (1) (Damaera, 2026-12-24:
+  "setuju, perbaiki dua-duanya"). Bentuk (a) pilihan pelaksana.
+- **Status:** diputuskan dan dibuat di paket `turso` (D371), v0.2.0.
+
+## [2026-12-23] D382. Modul bernama sama dengan paketnya adalah paket itu
+- **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
+  `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
+  menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
+  `Mysql.Driver.connect`), dan contoh `Slugify` di reference §13 sudah
+  terbaca seperti bentuk pendek.
+- **Opsi:**
+  - (a) Modul yang bernama sama dengan paketnya adalah isi utama paket:
+    `Turso.connect`, `Turso.t`.
+  - (b) Aturan tetap; paket memilih nama lain (`Turso.Db.connect`).
+  - **Usulan:** (a).
+- **Aturan:** nama diambil dari nama paket, bukan dari `as`; `as` hanya
+  mengganti nama di pemakainya. Modul lain paket tetap di sampingnya
+  (`Turso.Replica`), dan file menang atas modul bersarang yang bernama
+  sama. `Turso.Turso` tetap jalan. File lain di paket itu memakai `Turso`
+  seperti saat paketnya dibuild sendiri. Pesan error, dokumentasi dan
+  completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
+- **Keputusan:** (a) (Damaera, 2026-12-23).
 
 ## [2026-12-24] D383. Build `--release` di-cache dan paralel (FV34, mengubah D69)
 - **Konteks:** `--release` mengompilasi seluruh program sebagai satu modul
@@ -14528,5 +12617,62 @@ dijawab D377 (`0.1.0-pre.1`).
     cache debug.
   - Simbol fungsi memakai nomor urut di antara nama yang sama, bukan
     indeks di program, supaya satu fungsi baru tidak mengubah semua unit.
+  - Cache satu objek utuh dari FV34 (`<nama>-release`, branch
+    `formal-verify`) dihapus saat `main` digabung (2026-12-25): cache per
+    unit mencakupnya, dan sesudah edit hanya unit yang berubah dikompilasi.
 - **Nomor:** D378–D382 dipakai branch lain.
 - **Status:** diputuskan; dikerjakan di branch `release-units`.
+
+## [2026-12-24] D384. Dasar libc untuk `hex` di Linux (REL3)
+- **Pertanyaan:** binary `hex` di arsip Linux memakai glibc lama atau musl
+  statis. Program yang dibuat `hex build` ditaut `cc` di mesin pengguna
+  (D88), jadi `libhex_runtime.a` di arsip harus cocok dengan libc mesin
+  itu, apa pun pilihannya.
+- **Percobaan (2026-12-24, Docker arm64, LLVM 19, Rust 1.99.1, `ff720ae`,
+  di-strip):**
+
+  | | glibc, dibangun di Debian 11 | musl statis, dibangun di Alpine 3.22 |
+  | --- | --- | --- |
+  | Yang dibutuhkan | glibc 2.30, `libgcc_s` | tidak ada |
+  | `hex`, dan sesudah gzip | 118 MB, 37 MB | 139 MB, 51 MB |
+  | Ubuntu 22.04 | `examples/m1` lolos, kedua build | tidak dicoba |
+  | Debian 12 | lolos, kedua build | lolos, dengan runtime glibc |
+  | Alpine 3.22 | tidak jalan | lolos, dengan runtime musl |
+  | CPU build `todo-api`, terkecil dari 3 | 2,4 s; `--release` 10,9 s | 3,3 s; `--release` 10,3 s |
+
+  Mesinnya sibuk (load sekitar 45), jadi angka CPU hanya kasar. Menaut
+  musl butuh `libgcc` dan `libffi.a` yang diberikan dengan tangan.
+- **Opsi:**
+  - (a) glibc lama: satu arsip per arsitektur untuk distro dengan glibc
+    2.31 ke atas (Debian 11, Ubuntu 20.04 dan yang lebih baru). Alpine
+    tidak didukung.
+  - (b) musl statis dengan runtime glibc: `hex` jalan di mana saja, tetapi
+    di Alpine programnya tidak bisa ditaut tanpa runtime musl.
+  - (c) musl statis dengan kedua runtime, dan `hex` memilih menurut libc
+    mesinnya: Alpine didukung penuh. Arsip lebih besar, dan pemilihan
+    runtime harus dibuat.
+- **Usulan:** (a) untuk pratinjau dan v0.1. (c) bisa menyusul kalau ada
+  yang memintanya, tanpa mengubah susunan arsip bagi pengguna glibc.
+- **Keputusan:** (a) (Damaera, 2026-12-24), sesuai usulan.
+- **Nomor:** semula D378, lalu D380 di branch `m7-f3`; diganti D384 saat
+  merge ke `main` (2026-12-25), karena D380 di sana milik `Console.log`.
+- **Status:** diputuskan; dikerjakan di REL3.
+
+## [2026-12-25] D386. Versi `hex-ffi` dan letaknya di arsip rilis (D117, REL4)
+- **Yang ditemukan** (saat `examples/m7` memakai paket `turso`, D371):
+  - `hex-ffi` ikut versi workspace, jadi commit versi `0.1.0-pre.1`
+    membuat setiap paket native yang sudah terbit gagal di-build: paket
+    meminta `hex-ffi = "0.0.1"`, dan `[patch]` (D117) memberi versi lain.
+    Mengganti permintaan di paket tidak cukup: `Cargo.lock` paket mencatat
+    versi itu, dan `hex` mem-build dengan `--locked`, jadi setiap rilis
+    Hex berikutnya merusaknya lagi.
+  - Arsip rilis tidak membawa `hex-ffi`. `hex` yang dipasang dari arsip
+    hanya bisa mem-build paket native di mesin yang punya sumber Hex.
+- **Dibuat:**
+  - `hex-ffi` dan `hex-ffi-macros` punya versi sendiri, tetap `0.0.1`,
+    dan hanya naik kalau yang dilihat paket berubah. Paket yang sudah
+    terbit jalan tanpa diubah.
+  - Arsip berisi `bin/hex-ffi/` dan `bin/hex-ffi-macros/`, letak yang sudah
+    dicari `hex` menurut D117, dan `install.sh` memasangnya.
+- **Status:** dibuat (2026-12-25), sebagai perbaikan supaya D117 dan D371
+  berlaku di `hex` yang dirilis; dilaporkan ke Damaera.

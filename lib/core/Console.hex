@@ -3,7 +3,8 @@
 /***
 Printing to the terminal: `log` writes to standard output and `error` to
 standard error. Both take any value that has `Show`. For lines with a time and
-a level, use `Log`.
+a level, use `Log`. Standard output that is not a terminal is written in larger
+pieces, no later than 100 ms after `log`; `error` is written at once.
 
 ## Examples
 

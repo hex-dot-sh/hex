@@ -15,7 +15,7 @@ hex-codegen = { path = "../hex-codegen" }
 hex-lsp = { path = "../hex-lsp" }
 # Reads the symbols of a profiled binary (T139); already in the tree
 # through Cranelift.
-object = { version = "0.40", default-features = false, features = ["read_core", "elf", "macho", "std"] }
+object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "std"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
 # `snapshot.json` of `hex db` (T183); already in the tree through

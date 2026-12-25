@@ -50,52 +50,6 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "hex_export_hex_runtime_sqliteTxExecuteMultiple",
     ),
     ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
-    // `Turso.Native` (T247): `turso.rs` of the runtime, the same shape.
-    ("Turso", "openAt", "hex_export_hex_runtime_tursoOpen"),
-    (
-        "Turso",
-        "openWriter",
-        "hex_export_hex_runtime_tursoOpenWriter",
-    ),
-    (
-        "Turso",
-        "openWriterTls",
-        "hex_export_hex_runtime_tursoOpenWriterTls",
-    ),
-    (
-        "Turso",
-        "openReplica",
-        "hex_export_hex_runtime_tursoOpenReplica",
-    ),
-    (
-        "Turso",
-        "waitMigrations",
-        "hex_export_hex_runtime_tursoWaitMigrations",
-    ),
-    ("Turso", "execute", "hex_export_hex_runtime_tursoExecute"),
-    (
-        "Turso",
-        "executeMultiple",
-        "hex_export_hex_runtime_tursoExecuteMultiple",
-    ),
-    ("Turso", "begin", "hex_export_hex_runtime_tursoBegin"),
-    (
-        "Turso",
-        "beginMigration",
-        "hex_export_hex_runtime_tursoBeginMigration",
-    ),
-    ("Turso", "finish", "hex_export_hex_runtime_tursoFinish"),
-    (
-        "Turso",
-        "txExecute",
-        "hex_export_hex_runtime_tursoTxExecute",
-    ),
-    (
-        "Turso",
-        "txExecuteMultiple",
-        "hex_export_hex_runtime_tursoTxExecuteMultiple",
-    ),
-    ("Turso", "close", "hex_export_hex_runtime_tursoClose"),
     // `Regex` (T157): `regex.rs` of the runtime, also with `hex-ffi`.
     ("Regex", "compileRaw", "hex_export_hex_runtime_regexCompile"),
     ("Regex", "namesRaw", "hex_export_hex_runtime_regexNames"),
@@ -426,6 +380,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Test", "serialRaw", "hex_test_serial"),
     ("Test", "verifyMode", "hex_test_verify_mode"),
     ("Test", "document", "hex_test_document"),
+    ("Test", "logAlways", "hex_test_log_always"),
     ("Test", "subtestFailure", "hex_test_subtest_failure"),
     ("Bench", "next", "hex_bench_next"),
     ("Flag", "program", "hex_flag_program"),
@@ -791,6 +746,14 @@ impl Builder<'_, '_> {
                 self.let_(
                     Ty::Obj,
                     Value::Runtime("hex_task_timeout", vec![*closure, call, *ms]),
+                )
+            }
+            (("Task", "runCaught"), [closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_task_isolate", vec![*closure, call]),
                 )
             }
             (("Task", "sleepRaw"), [ms]) => {

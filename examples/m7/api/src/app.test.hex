@@ -1,0 +1,72 @@
+open PageTest
+
+let book = (~writes: bool=true) =>
+  switch Store.connect("sqlite::memory:", None) {
+  | Ok(db) => App.app(db, ~writes)
+  | Error(e) => panic(Sql.message(e))
+  }
+
+let testAddAnExpense = () => {
+  let page = PageTest.visit(book(), "/")
+  page->PageTest.expect(Role(Heading, "Patungan"))
+  let added =
+    page
+    ->PageTest.fill(Label("Title"), "Rice")
+    ->PageTest.fill(Label("Amount (cents)"), "4500")
+    ->PageTest.fill(Label("Paid by"), "ana")
+    ->PageTest.click(Role(Button, "Add"))
+  added->PageTest.expect(Text("Added Rice."))
+}
+
+let testTheFormMarksEachWrongField = () => {
+  let marked = Css(Html.Css.Selector.AttributeIs("aria-invalid", "true"))
+  let wrong =
+    PageTest.visit(book(), "/")
+    ->PageTest.fill(Label("Title"), "Rice")
+    ->PageTest.fill(Label("Amount (cents)"), "0")
+    ->PageTest.fill(Label("Paid by"), "A")
+    ->PageTest.click(Role(Button, "Add"))
+  Test.equal(wrong->PageTest.status, 422)
+  Test.equal(wrong->PageTest.count(marked), 2)
+  Test.equal(
+    wrong->PageTest.text(Css(Html.Css.Selector.Id("amount-error"))),
+    "must be at least 1",
+  )
+  Test.equal(
+    wrong->PageTest.text(Css(Html.Css.Selector.Id("payer-error"))),
+    "must have at least 2 charactersmust match ^[a-z]+$",
+  )
+  let right =
+    wrong
+    ->PageTest.fill(Label("Amount (cents)"), "100")
+    ->PageTest.fill(Label("Paid by"), "ana")
+    ->PageTest.click(Role(Button, "Add"))
+  right->PageTest.expect(Text("Added Rice."))
+}
+
+let testAReplicaOnlyReads = () => {
+  let page = PageTest.visit(book(~writes=false), "/")
+  page
+  ->PageTest.expect(Text("This copy only reads; add expenses at the writer."))
+  page->PageTest.expectNone(Role(Button, "Add"))
+  let post = Http.Request.post(
+    "/api/expenses",
+    ~body="{\"title\":\"Rice\",\"amount\":1,\"payer\":\"ana\"}",
+    ~headers=[("content-type", "application/json")],
+  )
+  Test.equal(Http.test(book(~writes=false), post).status, 503)
+}
+
+let testTheAboutPage = () => {
+  let about = PageTest.visit(book(), "/")->PageTest.click(Role(Link, "About"))
+  about->PageTest.expect(Role(Heading, "About"))
+  Test.equal(about->PageTest.path, "/about")
+}
+
+let testTheOpenapiDocument = () => {
+  let witness: Type.t<Contract.Api.t> = Type.make()
+  Test.golden(
+    "openapi",
+    Http.Contract.openapi(witness, ~title="api", ~version="0.1.0"),
+  )
+}

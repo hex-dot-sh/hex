@@ -287,6 +287,7 @@ it is there.
 
 # Net
 
+- let served = Net.serve(echo, ~port=7000)
 - let where = Net.Server.address(server)
 - let connection = Net.Server.accept(server)
 - let data = Net.Socket.read(socket)
@@ -337,10 +338,6 @@ it is there.
 - let peer = Tls.Socket.remoteAddress(socket)
 - let mine = Tls.Socket.localAddress(socket)
 - Tls.Socket.setTimeout(socket, Duration.seconds(5))
-
-# Turso
-
-- let at = Turso.Position.fromString(cookie)
 
 # Type
 

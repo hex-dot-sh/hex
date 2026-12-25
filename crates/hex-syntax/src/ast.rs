@@ -189,8 +189,64 @@ pub struct TypeItem {
     pub defs: Vec<TypeDef>,
 }
 
+impl Item {
+    /// The types of a `type` item one by one, each as an item of its own
+    /// with its own decorators (R25, D368): a `type rec a = ... and @d b =
+    /// ...` gives `a` with the item's decorators and `b` with `@d`. One
+    /// type is the item itself, not a copy. Empty for other items.
+    pub fn type_views(&self) -> Vec<std::borrow::Cow<'_, Item>> {
+        let ItemKind::Type(type_item) = &self.kind else {
+            return Vec::new();
+        };
+        if type_item.defs.len() == 1 {
+            return vec![std::borrow::Cow::Borrowed(self)];
+        }
+        (type_item.each(&self.decorators))
+            .map(|(def, decorators)| {
+                std::borrow::Cow::Owned(Item {
+                    decorators: decorators.to_vec(),
+                    doc: self.doc,
+                    visibility: self.visibility,
+                    kind: ItemKind::Type(TypeItem {
+                        opaque: type_item.opaque,
+                        rec_: type_item.rec_,
+                        defs: vec![TypeDef {
+                            decorators: Vec::new(),
+                            ..def.clone()
+                        }],
+                    }),
+                    span: self.span,
+                })
+            })
+            .collect()
+    }
+}
+
+impl TypeItem {
+    /// Each definition with its decorators (R25, D368): the first has
+    /// those written above `type`, `item_decorators`, and each later one
+    /// those written after its `and`.
+    pub fn each<'a>(
+        &'a self,
+        item_decorators: &'a [Decorator],
+    ) -> impl Iterator<Item = (&'a TypeDef, &'a [Decorator])> {
+        self.defs.iter().enumerate().map(move |(i, def)| {
+            let decorators = if i == 0 {
+                item_decorators
+            } else {
+                def.decorators.as_slice()
+            };
+            (def, decorators)
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDef {
+    /// The decorators written after `and`, as in `and @deriving(Json) b =
+    /// ...` (R25, D368); always empty for the first definition, whose
+    /// decorators are the item's. [`TypeItem::each`] pairs them.
+    pub decorators: Vec<Decorator>,
     pub name: Name,
     pub params: Vec<Name>,
     pub body: TypeBody,

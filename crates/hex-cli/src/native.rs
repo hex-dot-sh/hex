@@ -35,6 +35,57 @@ pub(crate) fn prepare(
     Ok(libs)
 }
 
+/// Writes `src/native.hex` of the package and of each dependency that has
+/// `[native]`, and builds nothing: for a command that checks a package but
+/// makes no program of it, such as `hex db`, which may be the first to run
+/// after a package was added.
+pub(crate) fn write_bindings(package_dir: &Path, deps: &[DepRoot]) -> Result<(), String> {
+    let dirs = deps.iter().filter_map(|dep| dep.src.parent());
+    for dir in std::iter::once(package_dir).chain(dirs) {
+        if let Some(found) = NativeCrate::read(dir)? {
+            found.write(dir)?;
+        }
+    }
+    Ok(())
+}
+
+/// The crate `[native]` of a package names, and the bindings to it.
+struct NativeCrate {
+    dir: PathBuf,
+    manifest: PathBuf,
+    bindings: String,
+}
+
+impl NativeCrate {
+    /// The crate of the package in `package_dir`, if it has one; without
+    /// one, bindings written before are removed.
+    fn read(package_dir: &Path) -> Result<Option<NativeCrate>, String> {
+        let Some(spec) = read_spec(package_dir)? else {
+            clear_generated(package_dir);
+            return Ok(None);
+        };
+        let dir = package_dir.join(&spec);
+        let manifest = dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            return Err(format!(
+                "`[native] crate = \"{spec}\"` is `{}`, which has no `Cargo.toml`",
+                dir.display()
+            ));
+        }
+        let symbol = native::package_symbol(&cargo_package_name(&manifest)?);
+        let bindings = bindings(&symbol, &scan_crate(&dir)?);
+        Ok(Some(NativeCrate {
+            dir,
+            manifest,
+            bindings,
+        }))
+    }
+
+    fn write(&self, package_dir: &Path) -> Result<(), String> {
+        write_if_changed(&package_dir.join("src").join("native.hex"), &self.bindings)
+    }
+}
+
 /// Cargo package directories named by `[native]`, for `hex dev` to watch.
 pub(crate) fn crate_dirs(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -59,22 +110,11 @@ fn prepare_one(
     release: bool,
     target: Target,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(spec) = read_spec(package_dir)? else {
-        clear_generated(package_dir);
+    let Some(found) = NativeCrate::read(package_dir)? else {
         return Ok(None);
     };
-    let crate_dir = package_dir.join(&spec);
-    let manifest_path = crate_dir.join("Cargo.toml");
-    if !manifest_path.is_file() {
-        return Err(format!(
-            "`[native] crate = \"{spec}\"` is `{}`, which has no `Cargo.toml`",
-            crate_dir.display()
-        ));
-    }
-    let cargo_name = cargo_package_name(&manifest_path)?;
-    let symbol = native::package_symbol(&cargo_name);
-    let scanned = scan_crate(&crate_dir)?;
-    let lib = match prebuilt(&crate_dir, target) {
+    let crate_dir = &found.dir;
+    let lib = match prebuilt(crate_dir, target) {
         Ok(lib) => lib,
         Err(why) if in_path("cargo").is_none() => {
             return Err(format!(
@@ -99,11 +139,10 @@ fn prepare_one(
                 }
                 None => false,
             };
-            cargo_staticlib(&manifest_path, release, target, locked)?
+            cargo_staticlib(&found.manifest, release, target, locked)?
         }
     };
-    let text = bindings(&symbol, &scanned);
-    write_if_changed(&package_dir.join("src").join("native.hex"), &text)?;
+    found.write(package_dir)?;
     Ok(Some(lib))
 }
 
@@ -1319,6 +1358,22 @@ fn strip_noise(text: &str) -> String {
             }
             continue;
         }
+        if c == '\'' {
+            // `'"'` starts no string. A lifetime has no closing quote.
+            out.push(c);
+            let mut ahead = chars.clone();
+            let body = match (ahead.next(), ahead.next()) {
+                (Some('\\'), Some(_)) => 2 + ahead.take_while(|n| *n != '\'').count(),
+                (Some(_), Some('\'')) => 1,
+                _ => continue,
+            };
+            for _ in 0..body {
+                chars.next();
+                out.push(' ');
+            }
+            out.extend(chars.next());
+            continue;
+        }
         if c == '"' || (c == 'r' && starts_raw(&out, chars.peek().copied())) {
             if c == 'r' {
                 out.push(' ');
@@ -1586,6 +1641,22 @@ mod tests {
         assert_eq!(header.name, "slugify");
         assert_eq!(header.params, vec!["String"]);
         assert_eq!(header.ret, "String");
+    }
+
+    #[test]
+    fn a_quote_as_a_character_starts_no_string() {
+        // `b'"'` hid each `#[export]` after it, with no error.
+        let src = r#"
+fn quoted(b: u8, c: char) -> bool { b == b'"' || c == '"' || c == '\'' || c == '\u{22}' }
+fn first<'a>(a: &'a str, _b: &'a str) -> &'a str { a }
+#[export]
+pub fn after(text: String) -> String { text + "\"" }
+"#;
+        let clean = strip_noise(src);
+        assert_eq!(clean.chars().count(), src.chars().count());
+        assert_eq!(clean.matches("#[export]").count(), 1, "{clean}");
+        assert!(clean.contains("fn first<'a>(a: &'a str"), "{clean}");
+        assert!(!clean.contains('"'), "{clean}");
     }
 
     #[test]

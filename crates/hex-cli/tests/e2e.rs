@@ -288,6 +288,15 @@ fn rebuilds_use_the_build_cache() {
     // From the cache, the same binary.
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+    if release() {
+        let built = build_command()
+            .arg("app.hex")
+            .env("HEX_BUILD_STATS", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(text(&built).1, "hex: app: 0 units compiled\n");
+    }
 
     // A changed module is compiled again.
     std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
@@ -1108,6 +1117,19 @@ fn command_line_errors() {
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["verify", "--fast"], "unknown argument `--fast`"),
+        (vec!["verify", "--html"], "`--html` needs a folder"),
+        (
+            vec!["verify", "--html", "--json"],
+            "`--html` needs a folder",
+        ),
+        (
+            vec!["verify", "--html", "out", "--json"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
+        (
+            vec!["verify", "--play", "--html", "out"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
         (
             vec!["verify", "--play", "--json"],
             "`--play` serves pages and `--json` writes a document",
@@ -1525,6 +1547,57 @@ fn tail_calls_never_grow_the_stack() {
         &[],
     );
     assert_eq!(run.stdout, "counted\neven\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn isolate_runs_on_the_calling_task() {
+    // D366 (T457): `Task.isolate` runs `f` on the calling task, not on a
+    // new one. An update of a cell that isolates an update of the same
+    // cell waited for itself for good (the new task waited for the
+    // caller's lock); now it is the panic of R21, which isolate takes.
+    // Nested isolates need no task each, but share the caller's stack:
+    // 300 deep fit, and 100,000 deep overflow it, which an isolate on the
+    // way up takes. A panic deep inside ends only the innermost, and a
+    // cancellation still passes through.
+    let run = run(
+        "isolate-same-task",
+        "let rec nested = (n: int): int =>\n  \
+         if n == 0 { 0 } else {\n    \
+         switch Task.isolate(() => nested(n - 1)) {\n    \
+         | Ok(v) => v + 1\n    \
+         | Error(_) => 0\n    \
+         }\n  \
+         }\n\
+         let rec failing = (n: int): int =>\n  \
+         if n == 0 { panic(\"at the bottom\") } else {\n    \
+         switch Task.isolate(() => failing(n - 1)) {\n    \
+         | Ok(v) => v\n    \
+         | Error(f) => if n == 1 { 1000 + f.message->String.length } else { 0 - 1 }\n    \
+         }\n  \
+         }\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let cell = Shared.make(1)\n  \
+         let after = Task.timeout(~ms=5000, () => cell->Shared.update(a =>\n    \
+         switch Task.isolate(() => cell->Shared.update(b => b + 10)) {\n    \
+         | Ok(_) => a + 100\n    \
+         | Error(f) => if f.message->String.startsWith(\"Shared.update is already running\") { a + 1 } else { a + 1000 }\n    \
+         }))\n  \
+         Console.log(after)\n  \
+         Console.log(cell->Shared.update(a => a + 1))\n  \
+         Console.log(nested(300))\n  \
+         Console.log(nested(100000) < 100000)\n  \
+         Console.log(failing(50))\n  \
+         let timed = Task.timeout(~ms=20, () => Task.isolate(() => Task.sleep(~ms=5000)))\n  \
+         Console.log(timed == Error(Timeout))\n  \
+         Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout, "Ok(2)\n3\n300\ntrue\n1013\ntrue\n",
+        "{}",
+        run.stderr
+    );
     assert_eq!(run.status, 0);
 }
 
@@ -6649,6 +6722,35 @@ Error(expected bool at $[1].done, found number)
 }
 
 #[test]
+fn types_of_a_type_rec_derive_json_each() {
+    // R25 (D368): `and @deriving(Json) b` gives the second type of a
+    // `type rec` its own derive, so mutually recursive types go to JSON
+    // and back; `@key` on each is read.
+    let run = run(
+        "typerecjson",
+        r#"@deriving(Json)
+type rec a = {@key("N") n: int, bs: array<b>}
+and @deriving(Json) b = {xs: array<a>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let v: a = {n: 1, bs: [{xs: [{n: 2, bs: []}]}]}
+  let json = Json.toJson(v)
+  Console.log(Json.print(json))
+  let back: result<a, Json.decodeError> = Json.fromJson(json)
+  Console.log(`${back == Ok(v)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "{\"N\":1,\"bs\":[{\"xs\":[{\"N\":2,\"bs\":[]}]}]}\ntrue\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn json_decode_errors_name_the_same_paths() {
     // T255: a read that succeeds builds no path, and an error gets its path
     // from the readers it passes through. Fields are found in one pass
@@ -9503,6 +9605,64 @@ let testTable = () => {
 }
 
 #[test]
+fn hex_test_prints_what_a_test_wrote_only_when_it_fails() {
+    // FV33, D340 (b), stdlib §7: what a test prints is held, and printed
+    // above its failure, or with `-v` above its pass; a subtest's goes with
+    // its own result.
+    let tests = r#"let testQuiet = () => {
+  Console.log("quiet 1")
+  Console.log("quiet 2")
+}
+
+let testLoud = () => {
+  Console.log("loud before")
+  Test.equal(1 + 1, 3)
+}
+
+let testParts = () => {
+  Console.log("parts")
+  Test.run("good", () => Console.log("good part"))
+  Test.run("bad", () => {
+    Console.log("bad part")
+    Test.equal("a", "b")
+  })
+}
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+    ];
+    let run = hex_test("calcquiet", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert!(!run.stdout.contains("quiet 1"), "{}", run.stdout);
+    assert!(!run.stdout.contains("good part"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("loud before\n--- FAIL: testLoud\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("parts\nbad part\n--- FAIL: testParts/bad\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .ends_with("FAIL  calcquiet  2 of 3 tests failed (2 subtests)  <t>\n"),
+        "{}",
+        run.stdout
+    );
+    // `-v` prints it for every test, passed or not.
+    let verbose = hex_test("calcquiet-v", &files, &["-v", "-run", "testQuiet"]);
+    assert_eq!(
+        verbose.stdout,
+        "quiet 1\nquiet 2\n--- PASS: testQuiet\nok    calcquiet-v  1 test  <t>\n"
+    );
+}
+
+#[test]
 fn hex_test_runs_tests_at_the_same_time() {
     let tests: String = (0..4)
         .map(|i| format!("let testSleep{i} = () => Task.sleep(~ms=400)\n"))
@@ -11588,11 +11748,20 @@ fn m2_acceptance_todo_api() {
             );
         }
     }
-    // SIGTERM to the program, which `hex dev` runs as its child.
+    // SIGTERM to the program, which `hex dev` runs as its child, beside the
+    // guard that ends the program should `hex dev` be killed.
     let program = if release() {
         vec![dev.id()]
     } else {
-        children(dev.id())
+        let mut found = children(dev.id());
+        found.retain(|pid| {
+            let command = Command::new("ps")
+                .args(["-o", "args=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            !String::from_utf8_lossy(&command.stdout).contains("dev-guard")
+        });
+        found
     };
     assert_eq!(program.len(), 1, "{program:?}");
     let killed = Command::new("kill")
@@ -11968,6 +12137,158 @@ fn top_level_values_are_never_counted() {
     assert!(counts["atomic_inc"] < 4100, "{stderr}");
     assert!(counts["atomic_dec"] < 4100, "{stderr}");
     assert_eq!(counts["freed"], counts["allocated"] - 4, "{stderr}");
+}
+
+#[test]
+fn array_elements_held_elsewhere_outlive_the_array() {
+    // T453: an array that goes releases its elements in one loop, and
+    // frees those that have no drop function, or one but are not arrays of
+    // objects, there and then. An element still held elsewhere stays:
+    // a record read out of it, one in it three times, a record with a
+    // string, a string, a row of an array of arrays, a slice, one made in
+    // an arena, one out of a `Shared` cell, and one the array shares
+    // with two tasks. A list a million long in an array needs no stack.
+    let source = r#"type point = {id: int, x: int}
+type user = {id: int, name: string}
+type rec list = Nil | Cons(int, list)
+
+let rec build = (n: int, acc: list) => switch n {
+| 0 => acc
+| _ => build(n - 1, Cons(n, acc))
+}
+
+let rec length = (l: list, acc: int): int => switch l {
+| Nil => acc
+| Cons(_, rest) => length(rest, acc + 1)
+}
+
+let points = (n: int): array<point> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push({id: i, x: i * 3}) }
+  xs
+}
+
+let users = (n: int): array<user> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push({id: i, name: `user number ${i}`}) }
+  xs
+}
+
+let pointOf = (n: int, at: int): point => points(n)->Array.unsafeGet(at)
+let userOf = (n: int, at: int): user => users(n)->Array.unsafeGet(at)
+let nameOf = (n: int, at: int): string => users(n)->Array.unsafeGet(at).name
+let textOf = (n: int, at: int): string => users(n)->Array.map(u => u.name)->Array.unsafeGet(at)
+let twice = (p: point): int => Array.length([p, p, p])
+let rowOf = (at: int): array<point> =>
+  [points(3), points(4), users(2)->Array.map(u => {id: u.id, x: 0})]->Array.unsafeGet(at)
+let lists = (): int => length([build(1000000, Nil), build(10, Nil)]->Array.unsafeGet(1), 0)
+let middle = (): array<user> => users(20)->Array.slice(5, 8)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let p = {id: 7, x: 8}
+  Console.log(`${pointOf(1000, 500)} ${twice(p)} ${p}`)
+  Console.log(`${userOf(1000, 999)} ${nameOf(10, 3)} ${textOf(10, 9)}`)
+  Console.log(`${rowOf(1)} ${rowOf(2)} ${lists()} ${middle()}`)
+  let fromArena = Arena.scope(() => users(100)->Array.unsafeGet(42))
+  Console.log(fromArena)
+  let cell = Shared.make(users(50))
+  let first = cell->Shared.get->Array.unsafeGet(0)
+  for i in 1 to 20 { let _ = cell->Shared.update(_ => users(i)) }
+  Console.log(`${first} ${cell->Shared.get->Array.length}`)
+  let all = users(100)
+  let (a, b) = Task.both(() => all->Array.unsafeGet(10), () => all->Array.unsafeGet(90).name)
+  Console.log(`${a} ${b}`)
+  Ok()
+}
+"#;
+    let run = run("held_elements", source, &[]);
+    let expected = "{id: 500, x: 1500} 3 {id: 7, x: 8}\n\
+                    {id: 999, name: \"user number 999\"} user number 3 user number 9\n\
+                    [{id: 0, x: 0}, {id: 1, x: 3}, {id: 2, x: 6}, {id: 3, x: 9}] \
+                    [{id: 0, x: 0}, {id: 1, x: 0}] 10 [{id: 5, name: \"user number 5\"}, \
+                    {id: 6, name: \"user number 6\"}, {id: 7, name: \"user number 7\"}]\n\
+                    {id: 42, name: \"user number 42\"}\n\
+                    {id: 0, name: \"user number 0\"} 20\n\
+                    {id: 10, name: \"user number 10\"} user number 90\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (0, expected, "")
+    );
+}
+
+#[test]
+fn new_objects_are_right_in_memory_used_before() {
+    // T452: the memory of a new object or string is not zeroed, as the
+    // code that makes it writes every byte it reads: a constructor's tag
+    // and fields, the zero after a field narrower than its slot, and a
+    // string's length. Memory full of set bits, freed by records whose tag
+    // is not zero and by strings of many lengths, is used again on the
+    // heap, in an arena's chunks, and in a `Shared` cell.
+    let source = r#"type wide = Nope | Wide(int, int, int, int, int)
+@deriving(Json)
+type narrow = {flag: bool, small: i32, byte: u8, half: f32, n: int}
+type empty = {flag: bool, nothing: unit, small: i8, byte: u8, n: int}
+type shape = Dot | Pair(bool, i32) | Box({on: bool, b: u8})
+
+let dirty = (n: int): int => {
+  let mut all = []
+  let mut texts = []
+  for i in 1 to n {
+    all->Array.push(Wide(-1, -1, -1, -1, -1 - i))
+    texts->Array.push("ab"->String.repeat(4 + i % 90))
+  }
+  Array.length(all) + Array.length(texts)
+}
+
+let made = (n: int): string => {
+  let _ = dirty(n)
+  let mut seen = Set.make()
+  let mut empties = Set.make()
+  let mut shapes = []
+  let mut ok = true
+  let mut last = {flag: false, small: 0i32, byte: 0u8, half: 0.0f32, n: 0}
+  for i in 1 to n {
+    let x = {flag: i % 2 == 0, small: 7i32, byte: 9u8, half: 0.5f32, n: i % 3}
+    if x != ({flag: i % 2 == 0, small: 7i32, byte: 9u8, half: 0.5f32, n: i % 3}) {
+      ok = false
+    }
+    seen->Set.add(x)
+    empties->Set.add({flag: true, nothing: (), small: -2i8, byte: 1u8, n: i % 2})
+    shapes->Array.push(if i % 2 == 0 { Pair(true, 3i32) } else { Box({on: false, b: 4u8}) })
+    last = x
+  }
+  let _ = dirty(n)
+  let mut text = ""
+  for i in 1 to 300 { text = `${i % 7}:${text->String.slice(0, 12)->Option.getOr("")}` }
+  `${ok} ${Set.size(seen)} ${Set.size(empties)} ${Json.print(Json.toJson(last))} ${last} ${shapes->Array.unsafeGet(0)} ${shapes->Array.unsafeGet(1)} ${text}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(made(2000))
+  let _ = Arena.scope(() => dirty(2000))
+  Console.log(Arena.scope(() => made(2000)))
+  let cell = Shared.make({flag: false, small: 1i32, byte: 2u8, half: 1.5f32, n: 0})
+  for i in 1 to 100 {
+    let _ = dirty(20)
+    let _ = cell->Shared.update(c => {...c, flag: !c.flag, n: c.n + i})
+  }
+  Console.log(`${cell->Shared.get}`)
+  Ok()
+}
+"#;
+    let run = run("fresh_memory", source, &[]);
+    let line = "true 6 2 {\"flag\":true,\"small\":7,\"byte\":9,\"half\":0.5,\"n\":2} \
+                {flag: true, small: 7, byte: 9, half: 0.5, n: 2} Box({on: false, b: 4}) \
+                Pair(true, 3) 6:5:4:3:2:1:0:\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (
+            0,
+            format!("{line}{line}{{flag: false, small: 1, byte: 2, half: 1.5, n: 5050}}\n")
+                .as_str(),
+            ""
+        )
+    );
 }
 
 #[test]
@@ -21044,6 +21365,83 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     insta::assert_snapshot!(run.stdout);
 }
 
+/// The first line of `out` with `text`, read as it comes, or a panic when
+/// it has not come in time.
+fn line_with(out: impl std::io::Read + Send + 'static, text: &'static str) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if line == text {
+                let _ = sender.send(());
+            }
+        }
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("`{text}` was not written while the program ran"));
+}
+
+#[test]
+fn console_log_to_a_pipe_shows_while_the_program_runs() {
+    // D380: a worker without a server, and the handler of a server, print
+    // less than the buffer holds and go on running.
+    let dir = workdir("logworker");
+    let file = dir.join("logworker.hex");
+    let source = "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         Console.log(\"first\")\n  Task.sleep(~ms=500)\n  Console.log(\"job\")\n  \
+         Task.sleep(~ms=60000)\n  Ok()\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logworker"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| line_with(out, "job")));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+
+    let dir = workdir("logserver");
+    let file = dir.join("logserver.hex");
+    let port = free_port();
+    let source = "pub let main = (_args: array<string>): result<unit, Http.httpError> => {\n  \
+         let app: Http.router<string> = Http.router()->Http.get(\"/\", _ => {\n    \
+         Console.log(\"asked\")\n    Ok(Http.text(\"ok\"))\n  })\n  \
+         Http.serve(app, ~port=PORT)\n}\n"
+        .replace("PORT", &port.to_string());
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logserver"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let start = Instant::now();
+        let mut stream = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) => assert!(start.elapsed() < Duration::from_secs(30), "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        use std::io::Write;
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+            .unwrap();
+        line_with(out, "asked");
+    }));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+}
+
 #[test]
 fn jwt_next_to_records_with_its_fields() {
     // D370: records in another file of the program, with the fields of a
@@ -23042,7 +23440,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 #[test]
 fn middleware_over_the_wire() {
     // T217 (D235–D239): the middleware of `Http.Middleware` in a real
-    // server: `recover` runs the rest on a task of its own, so a large
+    // server: `recover` runs the rest inside `Task.isolate`, so a large
     // multipart upload read as it arrives, through `csrf`, still works
     // there; a panic is a 500 with the headers of the middleware outside
     // `recover`, and the server goes on; the keys `rateLimit` keeps come
@@ -24950,7 +25348,8 @@ fn symmetry_mistakes_panic_with_what_to_change() {
             ("src/Right.hex", SYMMETRY_RIGHT),
             ("src/Errors.test.hex", SYMMETRY_ERRORS),
         ],
-        &["-run", "testMistakes"],
+        // The test passes and prints each panic: `-v` shows them (FV33).
+        &["-v", "-run", "testMistakes"],
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
@@ -26404,5 +26803,205 @@ fn a_client_calls_a_service_of_its_workspace() {
     );
     assert_eq!(client.status.code(), Some(0));
     assert_eq!(ended.stderr, "");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Starts the server of `examples/m7` in `api` with the settings `env`,
+/// once it listens on `port`.
+fn m7_serve(api: &Path, port: u16, env: &[(&str, String)]) -> Served {
+    let child = Command::new(api.join("api"))
+        .current_dir(api)
+        .env("HEX_LEAK_CHECK", "1")
+        .env("PORT", port.to_string())
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `stop` removes the folder it is given.
+    Served::wait(child, port, workdir("m7served"))
+}
+
+/// What `./client` prints in `examples/m7/README.md`.
+const M7_CLIENT: &str = "added #1 Bus to Bandung: 9000 by citra (Travel)
+refused: $.title must not be empty; $.amount must be at least 1
+#1 Bus to Bandung: 9000 by citra (Travel)
+";
+
+#[test]
+fn m7_acceptance() {
+    // T436: the acceptance of M7, as `docs/plan-m7.md` writes it, in a
+    // copy of `examples/m7`, a workspace of `contract`, `api` and `client`.
+    // `hex build` from the root builds both programs (Cranelift here, LLVM
+    // in the release run). The server stops on a missing setting of
+    // `Env.load`; a writer and its replica of one Turso database run on
+    // settings of the environment; the client, through the typed client
+    // of the contract, adds two expenses to the writer, one of which
+    // `Validate` refuses, and prints what the README says; the writer
+    // exports the book as CSV, from a derive written in Hex, and the
+    // totals as an array; the replica answers the page that reads, with
+    // the writer's expense, and refuses a write. `hex test` runs the page
+    // tests of every member, and `hex api` writes the `openapi.json` and
+    // `client.ts` of the folder, whose document `Test.golden` keeps.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m7");
+    let dir = workdir("m7accept");
+    copy_tree(&source, &dir);
+    // `turso` comes from GitHub and is built from source, once: the cache
+    // stays between runs, in target/tmp.
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m7-cache");
+    let api = dir.join("api");
+    let client = dir.join("client");
+    let _ = std::fs::remove_file(api.join("api"));
+    let _ = std::fs::remove_file(client.join("client"));
+    let hex = |args: &[&str], at: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(at)
+            .env("HEX_CACHE", &cache)
+            .output()
+            .unwrap()
+    };
+
+    // The workspace: three members made by `hex new`.
+    let root = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+    assert!(
+        root.contains("members = [\"contract\", \"api\", \"client\"]"),
+        "{root}"
+    );
+
+    // Built from the root: the two programs of the workspace.
+    let built = build_command()
+        .current_dir(&dir)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    assert!(api.join("api").is_file());
+    assert!(client.join("client").is_file());
+
+    // A setting `Env.load` cannot find stops the server before it serves.
+    let missing = Command::new(api.join("api"))
+        .current_dir(&api)
+        .env("PORT", free_port().to_string())
+        .env_remove("BOOK_DB")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&missing);
+    assert_eq!(missing.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("environment: BOOK_DB: missing"), "{stderr}");
+
+    // A writer, and a replica that follows it, each with a file of its
+    // own.
+    let peer = format!("127.0.0.1:{}", free_port());
+    let book = |file: &str, role: &str| {
+        vec![
+            ("BOOK_DB", format!("file:{}", api.join(file).display())),
+            ("BOOK_ROLE", role.to_string()),
+            ("BOOK_PEER", peer.clone()),
+            ("BOOK_TOKEN", "a-shared-secret".to_string()),
+        ]
+    };
+    let writer_port = free_port();
+    let writer = m7_serve(&api, writer_port, &book("writer.db", "writer"));
+    let replica_port = free_port();
+    let replica = m7_serve(&api, replica_port, &book("replica.db", "replica"));
+
+    // The client, against the writer, prints what the README says.
+    let ran = Command::new(client.join("client"))
+        .arg(format!("http://127.0.0.1:{writer_port}"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, M7_CLIENT);
+    assert!(ran.status.success());
+    let readme = std::fs::read_to_string(source.join("README.md")).unwrap();
+    assert!(readme.contains(&stdout), "the README shows what it prints");
+
+    // The writer's export, as CSV with a header from `@column`, and its
+    // totals, an array as the JSON of the answer.
+    let get = |port: u16, path: &str| {
+        m6_exchange(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"),
+        )
+    };
+    let (head, csv) = get(writer_port, "/export.csv");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/csv"), "{head}");
+    assert_eq!(
+        csv,
+        "id,title,amount (cents),payer,kind\n1,Bus to Bandung,9000,citra,Travel"
+    );
+    let (_, totals) = get(writer_port, "/api/totals");
+    assert_eq!(totals, "[{\"payer\":\"citra\",\"amount\":9000}]");
+    let (head, page) = get(writer_port, "/about");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let about = std::fs::read_to_string(source.join("api/about.txt")).unwrap();
+    assert!(page.contains(about.lines().next().unwrap()), "{page}");
+
+    // The replica: the page that reads, with the writer's expense once it
+    // has come, and no form; a write is refused.
+    let start = Instant::now();
+    let page = loop {
+        let (head, page) = get(replica_port, "/");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        if page.contains("Bus to Bandung") || start.elapsed() > Duration::from_secs(10) {
+            break page;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        page.contains("<td>Bus to Bandung</td><td>citra</td><td>Travel</td><td>90.00</td>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("This copy only reads; add expenses at the writer."),
+        "{page}"
+    );
+    assert!(!page.contains("<form"), "{page}");
+    let body = "{\"title\":\"Tea\",\"amount\":100,\"payer\":\"ana\"}";
+    let (head, _) = m6_exchange(
+        replica_port,
+        &format!(
+            "POST /api/expenses HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(head.starts_with("HTTP/1.1 503"), "{head}");
+    for (name, server, port) in [
+        ("replica", replica, replica_port),
+        ("writer", writer, writer_port),
+    ] {
+        let ended = server.stop();
+        assert_eq!(ended.stdout, format!("serving on {port}\n"), "{name}");
+        assert_eq!(ended.stderr, "", "{name}");
+    }
+
+    // The tests of every member, the page tests of `api` among them.
+    let tested = hex(&["test"], &dir);
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    for line in ["ok    contract  2 tests", "ok    api  5 tests"] {
+        assert!(stdout.contains(line), "{stdout}");
+    }
+
+    // `hex api` writes the files of the folder again, and the golden
+    // document is the same JSON.
+    for (kind, file) in [("openapi", "openapi.json"), ("ts", "client.ts")] {
+        let written = hex(&["api", kind, "-p", "api"], &dir);
+        let (stdout, stderr) = text(&written);
+        assert!(written.status.success(), "{stderr}");
+        let kept = std::fs::read_to_string(source.join("api").join(file)).unwrap();
+        assert_eq!(stdout, kept, "{file}");
+    }
+    let golden = std::fs::read_to_string(api.join("src/testdata/openapi.golden")).unwrap();
+    let kept = std::fs::read_to_string(api.join("openapi.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&golden).unwrap(),
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

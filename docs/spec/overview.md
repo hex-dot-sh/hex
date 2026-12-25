@@ -143,7 +143,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 
 | Command | Does |
 | --- | --- |
-| `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327, not built yet) |
+| `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327) |
 | `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
 | `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
 | `hex test` | Go-style tests, benchmarks, fuzzing, model checks and checked examples, also those in doc comments, run in parallel; `-release` builds them with LLVM |
@@ -159,7 +159,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex doc --json` | The same modules and items as one file, `target/doc/doc.json`, for programs to read (D211); its shape is in `hex help doc`, with `version: 1`, and may change before v0.1 |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL, SQLite and Turso drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
+The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
 
 ## Performance plan
 

@@ -5,7 +5,8 @@
 #
 # Recognises macOS and Linux (arm64 and x86-64), downloads the archive for
 # this machine, checks its SHA-256, and copies `hex` and `libhex_runtime.a`
-# to ~/.hex/bin. It does not edit the shell; it prints the PATH line.
+# to ~/.hex/bin, with the crates that packages with Rust code are built with
+# (hex-ffi, hex-ffi-macros). It does not edit the shell; it prints the PATH line.
 # Running it again replaces the installed files only after the new archive
 # has been checked. A failed download leaves the old install as it was.
 #
@@ -20,7 +21,8 @@
 #   x86_64-linux <sha256> <url>
 #
 # The url is where that archive is (https). HEX_HOME overrides ~/.hex.
-# HEX_INSTALL_OS and HEX_INSTALL_ARCH override uname (for tests).
+# HEX_INSTALL_OS and HEX_INSTALL_ARCH override uname, and HEX_INSTALL_LIBC
+# overrides getconf (for tests).
 #
 # People working in this repository build from a checkout with
 # scripts/install.sh instead. This file is the one hex.sh serves.
@@ -74,6 +76,31 @@ case "$arch_name" in
 esac
 
 target="${arch}-${os}"
+
+# On Linux `hex` needs glibc 2.31. Elsewhere the shell would only say that
+# it is "not found".
+if [ "$os" = linux ]; then
+  needs="Hex on Linux needs glibc 2.31 or newer (Debian 11, Ubuntu 20.04, or later)"
+  libc=${HEX_INSTALL_LIBC:-$(getconf GNU_LIBC_VERSION 2>/dev/null || true)}
+  case "$libc" in
+    "glibc 2."*)
+      minor=${libc#glibc 2.}
+      minor=${minor%%[!0-9]*}
+      if [ "${minor:-0}" -lt 31 ]; then
+        fail "$needs; this machine has $libc. Nothing was installed."
+      fi
+      ;;
+    "")
+      # No getconf that knows. glibc has a loader by this name.
+      if ! ls /lib/ld-linux-* /lib64/ld-linux-* 2>/dev/null | grep -q .; then
+        fail "$needs. Alpine and other systems with musl are not supported yet. Nothing was installed."
+      fi
+      ;;
+    *)
+      fail "$needs. Alpine and other systems with musl are not supported yet. Nothing was installed."
+      ;;
+  esac
+fi
 version=""
 
 if [ $# -gt 0 ]; then
@@ -210,7 +237,7 @@ if ! tar -xzf "$archive" -C "$extract"; then
   fail "could not open the archive. Nothing was installed."
 fi
 
-if [ -L "$extract/bin/hex" ] || [ -L "$extract/bin/libhex_runtime.a" ]; then
+if [ -d "$extract/bin" ] && [ -n "$(find "$extract/bin" -type l)" ]; then
   fail "the archive must contain regular files, not links. Nothing was installed."
 fi
 if [ ! -f "$extract/bin/hex" ] || [ ! -f "$extract/bin/libhex_runtime.a" ]; then
@@ -232,6 +259,21 @@ install_file() {
   mv -f "$stage" "$bindir/$name"
 }
 
+install_folder() {
+  from=$1
+  name=$2
+  stage="$bindir/.$name.new.$$"
+  rm -rf "$stage"
+  cp -R "$from" "$stage"
+  rm -rf "${bindir:?}/$name"
+  mv "$stage" "$bindir/$name"
+}
+
+for crate in hex-ffi hex-ffi-macros; do
+  if [ -d "$extract/bin/$crate" ]; then
+    install_folder "$extract/bin/$crate" "$crate"
+  fi
+done
 install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644
 install_file "$extract/bin/hex" hex 755
 if [ -f "$extract/bin/VERSION" ]; then

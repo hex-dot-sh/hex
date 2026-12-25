@@ -1,0 +1,9 @@
+// The contract of the JSON routes (D330): what each answers and takes,
+// for the server's handlers, the typed client and `hex api`.
+
+@deriving(Http.Contract)
+@routes(Routes.t)
+pub type t = {
+  list: array<Expense.t>,
+  create: Expense.create => result<Expense.t, array<Validate.error>>,
+}

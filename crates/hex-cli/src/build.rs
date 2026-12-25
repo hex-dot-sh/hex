@@ -10,7 +10,9 @@
 //! A Cranelift build keeps its compiled functions in
 //! `target/cache/<binary>` at the program's root, the package's directory
 //! or the file's, and a rebuild compiles only the functions that changed
-//! (T95, D69).
+//! (T95, D69). A `--release` build keeps the objects of its units in
+//! `target/cache/<binary>.release` and compiles only the units that
+//! changed (FV34, D383).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +49,9 @@ that Cargo crate and links it; `src/native.hex` is the generated bindings.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
-the functions that changed. Deleting `target/` is always safe.
+the functions that changed. A `--release` build keeps the program it
+compiled there too, and compiles it again only when the program changed.
+Deleting `target/` is always safe.
 
 In a workspace (a `hex.toml` with `[workspace]`), `hex build` in the root
 builds every member that has `src/main.hex`, each binary in its member's

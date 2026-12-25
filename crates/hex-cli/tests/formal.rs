@@ -146,6 +146,7 @@ let testACorrectDoorHasNoProblems = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -179,6 +180,7 @@ let testEachBrokenRuleOnceWithItsShortestTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step=buggy,
     // A name in both lists is one rule.
     ~always=[lockedIsShut, ("only an unlocked door opens", _ => true)],
@@ -203,6 +205,7 @@ let testARuleInBothListsReportsItsShorterTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[("tidy", d => !d.locked)],
     ~moves=[("tidy", (d, a, _) => !(a == Close && !d.shut))],
@@ -220,6 +223,7 @@ let testAStepRuleSeesRejectedSteps = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~moves=[("a kick is accepted", kicks)],
     ~within=fewOpens,
@@ -235,6 +239,7 @@ let testAWitnessNeverReached = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~reach=[("opened three times", d => d.opens == 3), ("open", d => !d.shut)],
     ~within=d => d.opens < 2,
@@ -250,6 +255,7 @@ let testAStepWitnessNeverReached = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~reachMove=[
       ("a kick is accepted", (_, a, r) => a == Kick(1) && Result.isOk(r)),
@@ -264,10 +270,157 @@ let testAStepWitnessNeverReached = () => {
   )
 }
 
+let testAnActionNeverAcceptedIsAProblem = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~maxDepth=1)
+  Test.equal(
+    found(report),
+    [
+      ("Close", Formal.NeverAccepted, 0, []),
+      ("Unlock", Formal.NeverAccepted, 0, []),
+      ("Kick", Formal.NeverAccepted, 0, []),
+    ],
+  )
+  Test.equal(
+    Formal.problems(report)->Array.unsafeGet(2).message,
+    "action Kick is never accepted: step rejected it in every state up to 1 step. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong",
+  )
+  Test.equal(Formal.bounds(report).neverAccepted, ["Close", "Unlock", "Kick"])
+  // A constructor listed may still be accepted, by a planted bug say.
+  let listed = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~neverAccepted=["Open", "Close", "Unlock", "Kick"],
+    ~maxDepth=1,
+  )
+  Test.equal(Formal.problems(listed), [])
+}
+
+let buggyRun = (expect: array<(string, int)>) =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("opened three times", d => d.opens == 3)],
+    ~maxDepth=2,
+    ~expect,
+  )
+
+let testExpectedProblemsAreNoProblems = () => {
+  // Kick is never accepted, but a run given `~expect` does not say so.
+  let report = buggyRun(
+    [
+      ("only an unlocked door opens", 2),
+      ("a locked door is shut", 2),
+      ("opened three times", 0),
+    ],
+  )
+  Test.equal(Formal.problems(report), [])
+  // An empty `~expect` expects nothing, so Kick is a problem again.
+  Test.equal(
+    found(buggyRun([]))->Array.map(((rule, kind, _, _)) => (rule, kind)),
+    [
+      ("only an unlocked door opens", Formal.Move),
+      ("a locked door is shut", Formal.Always),
+      ("opened three times", Formal.Reach),
+      ("Kick", Formal.NeverAccepted),
+    ],
+  )
+  let page = Formal.page(report)
+  Test.equal(
+    page->String.includes(": 2 of 2 rules broken, as expected, 1 of 1 witness not reached, as expected\n"),
+    true,
+  )
+  Test.equal(
+    page->String.includes("| only an unlocked door opens | broken by step 2, as expected |"),
+    true,
+  )
+  Test.equal(page->String.includes("| opened three times | not reached, as expected |"), true)
+  Test.equal(
+    page->String.includes("rule \"a locked door is shut\" is broken after 2 steps, as expected:\n"),
+    true,
+  )
+}
+
+let testAnExpectationNotMetIsAProblem = () => {
+  let report = buggyRun([("a locked door is shut", 3), ("only an unlocked door opens", 2)])
+  Test.equal(
+    found(report),
+    [("a locked door is shut", Formal.Expected, 2, ["Open", "Lock"]), ("opened three times", Formal.Reach, 0, [])],
+  )
+  Test.equal(
+    Formal.problems(report)->Array.unsafeGet(0).message->String.startsWith(
+      "rule \"a locked door is shut\" was expected broken after 3 steps, but rule \"a locked door is shut\" is broken after 2 steps:\n",
+    ),
+    true,
+  )
+  let held = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~expect=[("a locked door is shut", 2), ("the door can be locked", 0), ("step", 1)],
+    ~within=fewOpens,
+  )
+  Test.equal(
+    Formal.problems(held)->Array.map(p => p.message),
+    [
+      "rule \"a locked door is shut\" was expected broken after 2 steps, but holds",
+      "witness \"the door can be locked\" was expected never reached, but is reached",
+      "step was expected to panic after 1 step, but did not",
+    ],
+  )
+}
+
+let testAMisspeltExpectationPanics = () =>
+  Test.equal(
+    Task.isolate(() => buggyRun([("a locked dor is shut", 2)]))
+    ->Result.map(_ => ())
+    ->Result.mapError(p => p.message),
+    Error(
+      "Formal.verify: ~expect names \"a locked dor is shut\", which is no rule or witness of this check, nor \"step\": check its spelling",
+    ),
+  )
+
+let testASampleOnlyWarns = () => {
+  let warned = Formal.sample(~init=make(), ~actions, ~step, ~runs=5, ~steps=3)
+  Test.equal(Formal.problems(warned), [])
+  Test.equal(
+    Formal.page(warned)
+    ->String.includes("- step rejected Kick in every state the runs tried"),
+    true,
+  )
+  let listed = Formal.sample(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~neverAccepted=["Kick"],
+    ~runs=5,
+    ~steps=3,
+  )
+  Test.equal(Formal.page(listed)->String.includes("Warnings"), false)
+}
+
+let testAMisspeltNameNeverAcceptedPanics = () =>
+  Test.equal(
+    Task.isolate(
+      () => Formal.verify(~init=make(), ~actions, ~step, ~neverAccepted=["Kik"]),
+    )
+    ->Result.map(_ => ())
+    ->Result.mapError(p => p.message),
+    Error(
+      "Formal.verify: ~neverAccepted names Kik, which is no action constructor of ~actions (Open, Close, Lock, Unlock, Kick): check its spelling",
+    ),
+  )
+
 let testPanicsAreProblemsWithTheirTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Kick"],
     ~step=(d, a) =>
       if a == Close && d.opens == 1 { panic("no closing") } else { step(d, a) },
     ~always=[
@@ -291,6 +444,7 @@ let testMaxDepthChecksEveryStateUpToIt = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~maxDepth=2,
@@ -302,7 +456,13 @@ let testMaxDepthChecksEveryStateUpToIt = () => {
 }
 
 let testMaxStatesFailsAndSaysHowDeep = () => {
-  let report = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~maxStates=4,
+  )
   Test.equal(found(report), [("~maxStates", Formal.TooManyStates, 0, [])])
   Test.equal(
     Formal.problems(report)->Array.unsafeGet(0).message,
@@ -318,6 +478,7 @@ let testCanonMakesStatesOne = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[("opens forgotten", d => d.opens == 0)],
     ~canon=d => {...d, opens: 0},
@@ -332,6 +493,7 @@ let testAlwaysReachFindsADeadEnd = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Unlock", "Kick"],
     ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
     ~always=[lockedIsShut],
     ~alwaysReach=[("can be opened", d => !d.shut)],
@@ -348,6 +510,7 @@ let testAlwaysReachHolds = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~alwaysReach=[("can be opened", d => !d.shut), ("can be locked", d => d.locked)],
     ~within=fewOpens,
@@ -362,6 +525,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let all = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~canon=d => if d.opens > 1 { {...d, opens: 1} } else { d },
@@ -371,6 +535,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let deep = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~maxDepth=1,
@@ -379,6 +544,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let within = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~within=d => d.opens < 1,
@@ -388,6 +554,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let stopped = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~maxStates=2,
@@ -466,7 +633,7 @@ fn formal_verify_finds_what_it_should() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
     assert!(
-        run.stdout.ends_with("ok    formal  15 tests  <t>\n"),
+        run.stdout.ends_with("ok    formal  21 tests  <t>\n"),
         "{}",
         run.stdout
     );
@@ -477,6 +644,7 @@ let testReport = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -486,14 +654,22 @@ let testReport = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~maxDepth=2,
   )
-  let _ = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~maxStates=4,
+  )
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
     ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
     ~alwaysReach=[("can be opened", d => !d.shut), ("can be shut", d => d.shut)],
     ~within=fewOpens,
@@ -535,6 +711,7 @@ let testDrawings = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -604,6 +781,7 @@ let verifyDoor = () =>
   Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -631,6 +809,7 @@ let testBuggyDoorUnchecked = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step=buggy,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -664,10 +843,16 @@ fn formal_verify_functions_are_model_checks() {
     assert_eq!(
         passing.stdout,
         "Formal.verify checked every reachable state within ~within, 9 states and 48 \
-         steps, at most 5 deep: 2 rules hold, 1 witness reached\n  \
-         warning: step rejected Kick in every state; the world may be too small, or a \
-         guard wrong\n\
+         steps, at most 5 deep: 2 rules hold, 1 witness reached\n\
          ok    formal-checks  1 test  <t>\n",
+    );
+    // With `-v` only the line of the test is added: a kick listed in
+    // `~neverAccepted` is no warning (FV33, FV36, D357 (b)).
+    let verbose = hex_test_with(&dir, &["-v", "-run", "verifyDoor"]);
+    assert!(
+        verbose.stdout.contains("--- PASS: verifyDoor") && !verbose.stdout.contains("warning"),
+        "{}",
+        verbose.stdout
     );
     let failing = hex_test_with(&dir, &["-run", "verifyBuggyDoor"]);
     assert_eq!(failing.stderr, "");
@@ -1023,7 +1208,8 @@ fn formal_traces_show_what_each_step_changed() {
             ("src/shop.test.hex", TRACES),
         ],
     );
-    let run = hex_test(&dir);
+    // The traces are printed by tests that pass: `-v` shows them (FV33).
+    let run = hex_test_with(&dir, &["-v"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
@@ -1050,12 +1236,18 @@ fn copy_package(from: &Path, to: &Path) {
 
 #[test]
 fn formal_examples_pass_with_both_backends() {
-    // FV6: the two examples of `examples/formal/`, each a model split into
-    // modules with one root reducer, pass `hex test` as they are written,
-    // golden spec pages included, with Cranelift and with LLVM. The two
+    // FV6: the examples of `examples/formal/` (`order` and `jsonstore`, each
+    // a model split into modules with one root reducer, and `todo`, the
+    // architecture around an app) pass `hex test` as they are written,
+    // golden spec pages included, with Cranelift and with LLVM. The
     // packages run at the same time.
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
-    let runs: Vec<_> = [("order", 12), ("jsonstore", 11)]
+    let packages = [
+        ("order", "15 tests"),
+        ("jsonstore", "11 tests"),
+        ("todo", "5 tests (10 subtests)"),
+    ];
+    let runs: Vec<_> = packages
         .into_iter()
         .map(|(name, tests)| {
             let source = examples.join(name);
@@ -1072,7 +1264,7 @@ fn formal_examples_pass_with_both_backends() {
                     let run = hex_test_with(&dir, args);
                     assert_eq!(run.stderr, "", "{name} {args:?}");
                     assert_eq!(run.status, 0, "{name} {args:?}: {}", run.stdout);
-                    let last = format!("ok    {name}  {tests} tests  <t>\n");
+                    let last = format!("ok    {name}  {tests}  <t>\n");
                     assert!(
                         run.stdout.ends_with(&last),
                         "{name} {args:?}: {}",
@@ -1106,6 +1298,7 @@ let verifyByHand = () =>
   Formal.verify(
     ~init=make(),
     ~actions=byHand,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1116,6 +1309,7 @@ let verifyByType = () =>
   Formal.verify(
     ~init=make(),
     ~actions=byType,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1188,6 +1382,7 @@ let verifyDoor = () =>
   Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1199,7 +1394,14 @@ let verifyDoor = () =>
   )
 
 let verifyDoorWithoutAStatus = () =>
-  Formal.verify(~init=make(), ~actions, ~step, ~always=[lockedIsShut], ~maxDepth=2)
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~always=[lockedIsShut],
+    ~maxDepth=2,
+  )
 
 let testNotUnderVerify = () => Console.log("a test ran")
 
@@ -1276,8 +1478,8 @@ fn hex_verify_writes_the_page_of_each_model_check() {
         ],
     );
     // `hex test` runs them all as before: the two door model checks pass,
-    // the lock's fail.
-    let tested = hex_test(&dir);
+    // the lock's fail. `-v` shows what the tests that pass printed.
+    let tested = hex_test_with(&dir, &["-v"]);
     assert_eq!(tested.status, 1, "{}", tested.stdout);
     assert!(tested.stdout.contains("a test ran"), "{}", tested.stdout);
     assert!(
@@ -1344,6 +1546,19 @@ fn hex_verify_writes_the_page_of_each_model_check() {
         assert_eq!(release.status, 1, "{}", release.stderr);
         assert_eq!(release.stdout, all.stdout);
         assert_eq!(release.stderr, all.stderr);
+        // FV34: the second build takes its units from the release cache.
+        let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["verify", "--release"])
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&again.stderr);
+        assert!(
+            stderr.starts_with("hex: formal-verify-verify: 0 units compiled\n"),
+            "{stderr}"
+        );
+        assert_eq!(String::from_utf8_lossy(&again.stdout), all.stdout);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1590,6 +1805,7 @@ let verifyKicks = () =>
   Formal.verify(
     ~init=Door.make(),
     ~actions=[Door.Open, Door.Close, Door.Kick(1)],
+    ~neverAccepted=["Kick"],
     ~step=Door.step,
     ~moves=[
       (
@@ -1638,6 +1854,207 @@ fn page_text(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The buggy door as one line of a bug matrix: the problems it should
+/// find, given to `~expect`.
+const VERIFY_EXPECTED: &str = r#"
+let verifyBuggyDoorAsExpected = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~maxDepth=2,
+    ~expect=[("only an unlocked door opens", 2), ("a locked door is shut", 2)],
+    ~title="Buggy door",
+    ~status,
+  )
+"#;
+
+#[test]
+fn hex_verify_shows_what_was_expected() {
+    // FV35, D357 (a), D359 (C): a model check whose problems are all
+    // expected passes, and every reader says "as expected".
+    let tests = format!("{WORLD}{VERIFY_EXPECTED}");
+    let dir = package(
+        "formal-expected",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let tested = hex_test(&dir);
+    assert_eq!(tested.status, 0, "{}", tested.stdout);
+    assert_eq!(
+        tested.stdout,
+        "Formal.verify checked every state up to 2 steps, 5 states and 18 steps: \
+         2 of 2 rules broken, as expected, no witnesses\n\
+         ok    formal-expected  1 test  <t>\n",
+    );
+    let verbose = hex_test_with(&dir, &["-v"]);
+    assert!(
+        verbose
+            .stdout
+            .contains("\nrule \"a locked door is shut\" is broken after 2 steps, as expected:\n"),
+        "{}",
+        verbose.stdout
+    );
+    let page = hex_verify(&dir, &[]);
+    assert_eq!(page.status, 0, "{}", page.stderr);
+    assert_eq!(
+        page.stderr,
+        "ok    formal-expected  1 model check, no problems\n"
+    );
+    for want in [
+        "| a locked door is shut | broken after 2 steps, as expected |",
+        "\n## Expected problems\n",
+    ] {
+        assert!(page.stdout.contains(want), "{want}\n{}", page.stdout);
+    }
+    assert!(!page.stdout.contains("## Problems"), "{}", page.stdout);
+    let json = hex_verify(&dir, &["--json"]);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let check = &value["checks"][0];
+    assert_eq!(check["holds"], true);
+    assert_eq!(check["problems"].as_array().unwrap().len(), 0);
+    assert_eq!(check["expected"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        check["rules"][0]["result"],
+        "broken after 2 steps, as expected"
+    );
+    // The player shows the expected problems, not as problems.
+    let player = play(&dir, &[]);
+    let (_, problems) = get(&player, "/verifyBuggyDoorAsExpected?tab=problems");
+    assert!(!problems.contains(r#"class="badge""#), "{problems}");
+    assert!(
+        problems.contains(
+            r#"<p class="ok">rule "a locked door is shut" is broken after 2 steps, as expected</p>"#
+        ),
+        "{problems}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_html_writes_the_page_and_the_explored_graph() {
+    // FV28, D267 (r): one file per model check, the spec page as HTML,
+    // and links that stay inside the graph the run stored.
+    let tests = format!("{WORLD}{VERIFY_DOOR}");
+    let dir = package(
+        "formal-html",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("hex verify: wrote 2 model checks to site"),
+        "{}",
+        run.stderr
+    );
+    let index = std::fs::read_to_string(dir.join("site/index.html")).unwrap();
+    assert!(index.contains("href=\"verifyDoor.html\""), "{index}");
+    assert!(
+        index.contains("href=\"verifyDoorWithoutAStatus.html\""),
+        "{index}"
+    );
+    assert!(index.contains("no problems"), "{index}");
+    let page = std::fs::read_to_string(dir.join("site/verifyDoor.html")).unwrap();
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
+    for want in [
+        ">Door<",
+        "a locked door is shut",
+        "holds",
+        "stateDiagram-v2",
+        "id=\"s-0\"",
+        "id=\"explored\"",
+        "rejected:",
+        "cdn.jsdelivr.net",
+        "does not call step",
+    ] {
+        assert!(page.contains(want), "{want} missing:\n{page}");
+    }
+    assert!(!page.contains("---"), "{page}");
+    let mut linked = false;
+    let mut rest = page.as_str();
+    while let Some(at) = rest.find("href=\"#s-") {
+        let tail = &rest[at + "href=\"#s-".len()..];
+        let id: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+        assert!(!id.is_empty(), "{page}");
+        assert!(
+            page.contains(&format!("id=\"s-{id}\"")),
+            "link to missing state {id}"
+        );
+        linked = true;
+        rest = &tail[id.len()..];
+    }
+    assert!(linked, "{page}");
+    let bounded = std::fs::read_to_string(dir.join("site/verifyDoorWithoutAStatus.html")).unwrap();
+    assert!(bounded.contains("Not complete"), "{bounded}");
+    assert!(bounded.contains("id=\"s-0\""), "{bounded}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_html_writes_a_broken_model_and_an_unavailable_check() {
+    let dir = package(
+        "formal-html-lock",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/lock.test.hex", VERIFY_LOCK),
+        ],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 1, "{}\n{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("is unavailable:"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("1 with problems, 1 failed"),
+        "{}",
+        run.stderr
+    );
+    let page = std::fs::read_to_string(dir.join("site/verifyBuggyLock.html")).unwrap();
+    assert!(page.contains("broken"), "{page}");
+    assert!(page.contains("id=\"s-0\""), "{page}");
+    let missing = std::fs::read_to_string(dir.join("site/verifyChecksItsReport.html")).unwrap();
+    assert!(missing.contains("unavailable"), "{missing}");
+    let index = std::fs::read_to_string(dir.join("site/index.html")).unwrap();
+    assert!(index.contains("unavailable"), "{index}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_html_omits_a_graph_past_thirty_five_thousand_states() {
+    // 35,000 stored states fit in the file; 35,001 do not (FV28).
+    let src = r#"
+let verifyChain = () =>
+  Formal.verify(
+    ~init=0,
+    ~actions=[0],
+    ~step=(n, _) => Ok(n + 1),
+    ~within=n => n < 35000,
+    ~title="Chain",
+  )
+"#;
+    let dir = package(
+        "formal-html-chain",
+        &[("src/main.hex", MAIN), ("src/chain.test.hex", src)],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    let page = std::fs::read_to_string(dir.join("site/verifyChain.html")).unwrap();
+    assert!(page.contains("at most 35,000 states"), "{page}");
+    assert!(page.contains("35001 states"), "{page}");
+    assert!(!page.contains("id=\"s-0\""), "{page}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_verify_play_serves_a_player_of_each_model_check() {
     // FV23, D267 (r), (s): the player calls the real `step` on every page,
@@ -1684,7 +2101,9 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     for want in [
         // The side bar: the player, `/` marked, each check under its
         // module, a badge of its problems, an unavailable one said.
-        r#"<nav class="side" aria-label="Models"><p class="brand"><strong>hex verify --play</strong></p><a href="/" aria-current="page">Models</a><p class="mod">Door</p>"#,
+        // FV42: the package's name above the player's, and in the title.
+        r#"<title>Models - formal-play</title>"#,
+        r#"<nav class="side" aria-label="Models"><p class="brand"><strong class="app">formal-play</strong><span class="dim">hex verify --play</span></p><a href="/" aria-current="page">Models</a><p class="mod">Door</p>"#,
         r#"<a href="/verifyBuggyLock"><span>Buggy lock</span><span class="badge" title="1 problem">1</span></a>"#,
         r#"<a href="/verifyChecksItsReport"><span>verifyChecksItsReport</span><span class="dim">unavailable</span></a>"#,
         // The number cards.
@@ -1698,18 +2117,26 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         assert!(list.contains(want), "{want}: {list}");
     }
     assert!(!list.contains("<table"), "{list}");
-    // The door at its start: every action tried on the Play tab.
+    // The door at its start: the steps, with what step accepts there.
     let (status, start) = get(&player, "/verifyDoor");
     assert_eq!(status, 200);
     let text = page_text(&start);
     for want in [
-        "Door · verifyDoor Door every reachable state no problems Formal.verify checked every reachable state within ~within",
+        // D358: the head is the title and its chips; the rest is folded.
+        "Door no problems every reachable state About this check Door · verifyDoor Formal.verify checked every reachable state within ~within",
+        "0 start 2 choices",
         "status Shut",
         "shut true locked false opens 0",
         "The first state, ~init.",
-        "Close rejected: AlreadyShut",
-        "Kick 0/2",
     ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    // FV43: rejected actions are not among the branches; the Map tab has
+    // every action with its error.
+    assert!(!text.contains("AlreadyShut"), "{text}");
+    let (_, start_map) = get(&player, "/verifyDoor?tab=map");
+    let text = page_text(section(&start_map, "actions"));
+    for want in ["Close rejected: AlreadyShut", "Kick 0/2"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(start.contains(r#"href="/verifyDoor?t=0""#), "{start}");
@@ -1741,6 +2168,8 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         text.contains("step 1, Open , changed: shut: true → false opens: 0 → 1"),
         "{text}"
     );
+    let (_, opened_actions) = get(&player, "/verifyDoor?t=0&tab=map");
+    let text = page_text(section(&opened_actions, "actions"));
     assert!(text.contains("Open rejected: AlreadyOpen"), "{text}");
     assert!(text.contains("Lock rejected: NotShut"), "{text}");
     insta::assert_snapshot!("play_door_opened", without_style(&opened));
@@ -1748,7 +2177,7 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     // same page.
     let (_, three) = get(&player, "/verifyDoor?t=0.1.0");
     assert!(
-        three.contains(r#"<a href="/verifyDoor?t=0.1.0&amp;at=1"><span class="n">1</span><code>Open</code></a>"#),
+        three.contains(r#"<a href="/verifyDoor?t=0.1.0&amp;at=1" title="shut: true → false; opens: 0 → 1"><span class="n">1</span><code>Open</code></a>"#),
         "{three}"
     );
     assert!(page_text(&three).contains("opens 2"), "{three}");
@@ -1765,12 +2194,14 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     );
     assert!(text.contains("step 2 of 3"), "{text}");
     for want in [
-        // The strip of steps: the start, done, the one the page stands on
-        // (what it changed as its tooltip), and ahead, each a link.
-        r#"<ol class="strip"><li class="step"><a href="/verifyDoor?t=0.1.0&amp;at=0"><span class="n">0</span>start</a></li>"#,
-        r#"<li class="step" title="shut: true → false; opens: 0 → 1"><a href="/verifyDoor?t=0.1.0&amp;at=1"><span class="n">1</span><code>Open</code></a></li>"#,
-        r#"<li class="now" aria-current="step" title="shut: false → true"><a href="/verifyDoor?t=0.1.0&amp;at=2"><span class="n">2</span><code>Close</code></a></li>"#,
-        r#"<li class="ahead" title="shut: true → false; opens: 1 → 2"><a href="/verifyDoor?t=0.1.0"><span class="n">3</span><code>Open</code></a></li></ol>"#,
+        // FV43: the tree of steps: the start, done and folded, the one the
+        // page stands on open (what it changed as its tooltip), and ahead,
+        // each a link; under each, what step accepts there, the action the
+        // trace takes next marked.
+        r#"<ol class="tree"><li class="node"><details><summary><a href="/verifyDoor?t=0.1.0&amp;at=0"><span class="n">0</span>start</a>"#,
+        r#"<a class="action mono taken" href="/verifyDoor?t=0.1.0&amp;at=1" title="shut: true → false; opens: 0 → 1">Open</a>"#,
+        r#"<li class="node now"><details open><summary><a href="/verifyDoor?t=0.1.0&amp;at=2" title="shut: false → true" aria-current="step"><span class="n">2</span><code>Close</code></a>"#,
+        r#"<li class="node ahead"><details><summary><a href="/verifyDoor?t=0.1.0" title="shut: true → false; opens: 1 → 2"><span class="n">3</span><code>Open</code></a>"#,
         // The tabs keep the trace and the cursor; Play is shown.
         r#"<nav class="tabs" aria-label="Tabs"><a href="/verifyDoor?t=0.1.0&amp;at=2" aria-current="page">Play</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=problems">Problems</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=rules">Rules</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=map">Map</a></nav>"#,
         // Start, back, forward and end.
@@ -1800,9 +2231,10 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         page_text(&mapped).contains("In the state after step 2 of 3 of the trace."),
         "{mapped}"
     );
-    for absent in [r#"id="trace""#, r#"id="state""#, r#"id="actions""#] {
+    for absent in [r#"id="trace""#, r#"id="state""#] {
         assert!(!mapped.contains(absent), "{absent}: {mapped}");
     }
+    assert!(mapped.contains(r#"<section id="actions">"#), "{mapped}");
     // At the start and at the end, what does not apply is plain text.
     let (_, first) = get(&player, "/verifyDoor?t=0.1.0&at=0");
     assert!(
@@ -2019,6 +2451,8 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         text.contains("This is the trace of rule \"a kick is accepted\"."),
         "{text}"
     );
+    let (_, kicks_map) = get(&player, "/verifyKicks?tab=map");
+    let text = page_text(section(&kicks_map, "actions"));
     assert!(text.contains("Kick(1) rejected: Never"), "{text}");
     // Played on past `~within`, a status the report did not reach: no row
     // is marked, and the diagram marks nothing.
@@ -2069,7 +2503,12 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         tags.contains("&lt;b&gt;&lt;i&gt;&amp;&lt;i&gt;&amp;"),
         "{tags}"
     );
-    assert!(tags.contains("rejected: &lt;/p&gt;"), "{tags}");
+    let (_, tags_map) = get(&player, "/verifyTags?t=0.0&tab=map");
+    assert!(
+        !tags_map.contains("<b>") && !tags_map.contains("<i>"),
+        "{tags_map}"
+    );
+    assert!(tags_map.contains("rejected: &lt;/p&gt;"), "{tags_map}");
     // Outside `~within`: said, and still played.
     let (_, outside) = get(&player, "/verifyDoor?t=0.1.0.1.0.1");
     let text = page_text(&outside);
@@ -2563,6 +3002,185 @@ fn formal_views_draw_only_their_moves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The desk with `~column`: a ticket opened or closed from the front or
+/// the back is one column, and the closing's meaning is the back's, the
+/// first of its actions that has one.
+const DESK_COLUMNS: &str = r###"
+let column = (a: action): string => {
+  let request = switch a {
+  | Front(_, r) => r
+  | Back(r) => r
+  }
+  switch request {
+  | OnTicket(_, Open) => "Open"
+  | OnTicket(_, Close) => "Close"
+  | Say(_) => "Say"
+  }
+}
+
+let doc = (a: action): option<string> =>
+  switch a {
+  | Back(OnTicket(_, Close)) => Some("Closes a ticket")
+  | _ => None
+  }
+
+let verifyColumns = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~status=d => if d.one { "One" } else { "None" },
+    ~views=[
+      ("ticket 1", d => if d.one { "Open" } else { "Shut" }),
+      ("chat", d => if d.said { "Said" } else { "Quiet" }),
+    ],
+    ~column,
+    ~actionDoc=doc,
+    ~title="Columns",
+  )
+
+let said = (d: t) => if d.said { "Said" } else { "Quiet" }
+
+let testAPanicInColumnIsAProblem = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~column=a => if a == Back(Say("X")) { panic("no column") } else { column(a) },
+  )
+  Test.equal(
+    Formal.problems(report)->Array.map(p => (p.rule, p.kind, p.message)),
+    [
+      (
+        "~column",
+        Formal.Panic,
+        "~column panicked on action Back(Say(\"X\")): no column",
+      ),
+    ],
+  )
+  // The action it panicked on keeps its constructor.
+  let table = Formal.table(report, ~status=said)
+  Test.equal(table->String.startsWith("| | Open | Close | Say | Back |\n"), true)
+  Test.equal(Formal.bounds(report).neverAccepted, [])
+}
+
+let testALabelWinsOverColumn = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~column)
+  let drawn = Formal.diagram(report, ~status=said)
+  Test.equal(drawn->String.includes("Quiet --> Said: Say\n"), true)
+  let labelled = Formal.diagram(report, ~status=said, ~label=_ => "any")
+  Test.equal(labelled->String.includes("Quiet --> Said: any\n"), true)
+}
+
+let testASampleHasColumns = () => {
+  let report = Formal.sample(~init=make(), ~actions, ~step, ~column, ~runs=5)
+  let table = Formal.table(report, ~status=said)
+  Test.equal(table->String.startsWith("| | Open | Close | Say |\n"), true)
+}
+"###;
+
+#[test]
+fn formal_column_names_the_columns_of_actions() {
+    // FV37, D357 (c): `~column` names each action's column in the table of
+    // `~status` and in each view, the arrows of the diagrams, the page's
+    // `## Actions` with the first meaning of each column, the JSON, and
+    // the groups and links of the player. A panic in it is a problem.
+    let tests = format!("{VERIFY_DESK}{DESK_COLUMNS}");
+    let dir = package(
+        "formal-desk-columns",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/desk.hex", DESK),
+            ("src/desk.test.hex", &tests),
+        ],
+    );
+    let run = hex_test(&dir);
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("ok    formal-desk-columns  5 tests"),
+        "{}",
+        run.stdout
+    );
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 0, "{}", pages.stderr);
+    let at = pages
+        .stdout
+        .find("# Columns")
+        .expect("the page of verifyColumns");
+    let page = &pages.stdout[at..];
+    insta::assert_snapshot!("verify_columns", page);
+    // Without `~column`, the desk is drawn as before.
+    assert!(
+        pages.stdout[..at]
+            .contains("| | Front OnTicket Open | Front OnTicket Close | Back OnTicket Close |\n"),
+        "{}",
+        pages.stdout
+    );
+    assert!(page.contains("| | Open | Close | Say |\n"), "{page}");
+    assert!(page.contains("| | Open | Close |\n"), "{page}");
+    assert!(page.contains("| Close | Closes a ticket |\n"), "{page}");
+    assert!(page.contains("  Open --> Shut: Close\n"), "{page}");
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let check = &value["checks"][1];
+    assert_eq!(check["function"], "verifyColumns");
+    assert_eq!(
+        check["views"][0]["moves"],
+        serde_json::json!([
+            {"from": "Shut", "action": "Open", "to": "Open"},
+            {"from": "Open", "action": "Close", "to": "Shut"},
+        ])
+    );
+    assert_eq!(
+        check["actionDocs"],
+        serde_json::json!([
+            {"name": "Open", "doc": null},
+            {"name": "Close", "doc": "Closes a ticket"},
+            {"name": "Say", "doc": null},
+        ])
+    );
+    assert_eq!(check["bounds"]["neverAccepted"], serde_json::json!([]));
+    // The player groups the actions by column, and a link of a column
+    // takes the first of its actions that moves the view so: ticket 1's
+    // closing is action 2, from the front.
+    let player = play(&dir, &[]);
+    let (status, map) = get(&player, "/verifyColumns?t=1&tab=map");
+    assert_eq!(status, 200);
+    let actions = section(&map, "actions");
+    assert!(actions.contains("grouped by ~column."), "{actions}");
+    assert!(
+        actions.contains(r#"<span class="name" title="Closes a ticket">Close<span class="dim"> 2/2</span></span>"#),
+        "{actions}"
+    );
+    let ticket = section(&map, "view-0");
+    assert!(ticket.contains(r#"<th scope="col">Close</th>"#), "{ticket}");
+    assert!(
+        ticket.contains(r#"<td><a href="/verifyColumns?t=1.2&amp;tab=map">Shut</a></td>"#),
+        "{ticket}"
+    );
+    let status_panel = section(&map, "view-status");
+    assert!(
+        status_panel.contains(r#"<th scope="col" title="Closes a ticket">Close</th>"#),
+        "{status_panel}"
+    );
+    let (_, start) = get(&player, "/verifyColumns");
+    let tree = section(&start, "trace");
+    assert!(tree.contains(r#"<span class="name">Open</span>"#), "{tree}");
+    assert!(
+        !tree.contains(r#"<span class="name">Front</span>"#),
+        "{tree}"
+    );
+    // The desk without `~column` still groups by constructor.
+    let (_, desk) = get(&player, "/verifyDesk?tab=map");
+    assert!(
+        section(&desk, "actions").contains("grouped by constructor."),
+        "{desk}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_verify_play_on_the_examples() {
     // FV23: both examples start and serve the list and a model's page.
@@ -2607,6 +3225,54 @@ fn hex_verify_play_on_the_examples() {
             assert!(text.contains(want), "{name}: {want}: {text}");
         }
         let join = if slug.contains('?') { '&' } else { '?' };
+        // FV38: the actions of a paid order, on the Map tab (FV43), those
+        // accepted first and the groups that are all rejected folded; and
+        // its steps on Play, each with the branches step accepts there.
+        if name == "order" {
+            let steps = section(&page, "trace").replace("><", ">\n<");
+            insta::assert_snapshot!("play_order_steps", steps);
+            let (_, map) = get(&player, &format!("/{slug}{join}tab=map"));
+            let actions = section(&map, "actions").replace("><", ">\n<");
+            insta::assert_snapshot!("play_order_actions", actions);
+        }
+        // D358 (c): `order` has no `~screen`, so `/` is the list of models;
+        // `jsonstore`'s `App` has one, so `/` opens on its screens, each a
+        // link to the model of its module, and its page has the map with
+        // the screen it stands on.
+        if name == "order" {
+            assert!(list.contains("<h1>Models</h1>"), "{list}");
+            assert!(!list.contains(r#"id="screen""#), "{list}");
+        } else {
+            let screens = section(&list, "screen");
+            for want in [
+                r#"<h1>jsonstore</h1>"#,
+                r#"<details class="more"><summary>All models (5)</summary>"#,
+            ] {
+                assert!(list.contains(want), "{want}: {list}");
+            }
+            for want in [
+                r#"<li class="now"><span class="screen"><a href="/verifyRulesHoldInEverySession">Session</a></span> <span class="chip">start</span><ul><li><code>[Login]</code><span class="dim"> → </span><a href="/verifyRulesHold">Trail</a></li></ul></li>"#,
+                r#"<li><span class="screen"><a href="/verifyRulesHold">Trail</a></span><ul><li><code>[Logout]</code><span class="dim"> → </span><a href="/verifyRulesHoldInEverySession">Session</a></li></ul></li>"#,
+                "  Session --&gt; Trail: Login\n  Trail --&gt; Session: Logout\n",
+            ] {
+                assert!(screens.contains(want), "{want}: {screens}");
+            }
+            let (_, app) = get(&player, "/verifyRulesHoldAcrossModules?t=0");
+            assert!(page_text(&app).contains("screen Trail"), "{app}");
+            let screen = section(&app, "screen");
+            for want in [
+                r#"<h2>Screen <span class="chip">Trail</span></h2>"#,
+                r#"<li class="now"><span class="screen"><a href="/verifyRulesHold">Trail</a></span> <span class="chip">here</span>"#,
+                r#"<details class="more"><summary class="dim">Status and views</summary>"#,
+            ] {
+                assert!(screen.contains(want), "{want}: {screen}");
+            }
+            let (_, app_map) = get(&player, "/verifyRulesHoldAcrossModules?tab=map");
+            assert!(
+                app_map.find(r#"<section id="screen">"#) < app_map.find(r#"<section id="views">"#),
+                "{app_map}"
+            );
+        }
         let (status, page) = get(&player, &format!("/{slug}{join}tab=rules"));
         assert_eq!(status, 200, "{name}");
         let text = page_text(section(&page, "rules"));
@@ -2819,7 +3485,7 @@ fn hex_verify_writes_and_plays_a_sample() {
     let (_, start) = get(&player, "/verifyMeter?tab=problems");
     assert!(
         page_text(&start).contains(
-            "Meter a sample of 1000 runs 2 problems Formal.sample checked 1000 random runs of up to 50 steps (seed 0)"
+            "Meter 2 problems a sample of 1000 runs About this check Meter · verifyMeter Formal.sample checked 1000 random runs of up to 50 steps (seed 0)"
         ),
         "{start}"
     );
@@ -2936,6 +3602,7 @@ let testTheDoorDoesWhatTheModelSays = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock"],
     ~step,
     ~status,
     ~maxDepth=1,
@@ -3006,7 +3673,8 @@ fn formal_follow_finds_where_a_system_differs_from_its_model() {
             ("src/lock.test.hex", LOCK_FOLLOW),
         ],
     );
-    let run = |test: &str| hex_test_with(&dir, &["-run", test]);
+    // The tests pass and print what `follow` found: `-v` shows it (FV33).
+    let run = |test: &str| hex_test_with(&dir, &["-v", "-run", test]);
     // A system that does what the model says; a report that is not
     // complete says so.
     let follows = run("testTheDoorDoesWhatTheModelSays");
@@ -3349,10 +4017,11 @@ fn formal_symmetry_explores_one_state_per_key() {
         "{}",
         paths.stdout
     );
-    let wrong = run("testAWrongKeyIsAProblem");
+    // These pass and print the problems they look at: `-v` shows them.
+    let wrong = hex_test_with(&dir, &["-v", "-run", "testAWrongKeyIsAProblem"]);
     assert_eq!(wrong.status, 0, "{}", wrong.stdout);
     insta::assert_snapshot!("symmetry_wrong_key", wrong.stdout);
-    let names = run("testAStepThatNamesAnIdIsAProblem");
+    let names = hex_test_with(&dir, &["-v", "-run", "testAStepThatNamesAnIdIsAProblem"]);
     assert_eq!(names.status, 0, "{}", names.stdout);
     insta::assert_snapshot!("symmetry_step_names_an_id", names.stdout);
     // `hex verify --json` says so in the bounds, and the player in its chip.
@@ -3687,7 +4356,8 @@ fn formal_verify_reports_the_same_on_any_number_of_tasks() {
     );
     // One test runs the four model checks in order: `hex test` runs tests
     // at the same time, and would print their reports in any order.
-    let test = ["test", "-run", "testTheFourInOrder"];
+    // The test passes, so `-v` shows what they printed (FV33).
+    let test = ["test", "-v", "-run", "testTheFourInOrder"];
     let one = hex_on_workers(&dir, &test, "1");
     assert_eq!(one.status, 0, "{}", one.stdout);
     assert_eq!(one.stderr, "");
@@ -3773,6 +4443,7 @@ let verifyShop = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Shop",
     ~status=shown,
@@ -3785,6 +4456,7 @@ let verifyActionsOnly = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Actions only",
     ~status=shown,
@@ -3799,6 +4471,7 @@ let verifyViewsOnly = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Views only",
     ~views=[("shop", shown)],
@@ -3907,20 +4580,30 @@ fn formal_shows_the_meanings_of_statuses_actions_and_errors() {
         state.contains(r#"<p class="dim meaning">Nothing is paid yet; the &lt;cart&gt; can | still change.</p>"#),
         "{state}"
     );
-    let actions = section(&start, "actions");
+    // FV43: the steps have the meanings in their branches' tooltips; the
+    // actions with their errors are on the Map tab.
+    let steps = section(&start, "trace");
+    assert!(
+        steps.contains("<a class=\"action mono\" href=\"/verifyShop?t=0\" title=\"Cart → Paid\nPay for the order.\">Pay</a>"),
+        "{steps}"
+    );
+    let (_, start_map) = get(&player, "/verifyShop?tab=map");
+    let actions = section(&start_map, "actions");
     for says in [
         r#"<span class="name" title="Pay for the order.">Pay<span class="dim"> 1/1</span></span>"#,
         "<a class=\"action mono\" href=\"/verifyShop?t=0\" title=\"Cart → Paid\nPay for the order.\">Pay</a>",
         r#"<span class="meaning dim">Throw it away.</span>"#,
-        // `Wait` and `Busy` have no meaning, so they are as they were.
-        r#"<span class="name">Wait<span class="dim"> 0/1</span></span><span class="action rejected"><code>Wait</code><span class="dim"> rejected: Busy</span></span>"#,
+        // `Wait` and `Busy` have no meaning, so they are as they were,
+        // folded as a group whose actions are all rejected (FV38).
+        r#"<summary><span class="name">Wait<span class="dim"> 0/1</span></span><span class="dim"> rejected: Busy</span></summary><span class="action rejected"><code>Wait</code><span class="dim"> rejected: Busy</span></span>"#,
     ] {
         assert!(actions.contains(says), "{says}: {actions}");
     }
     let (_, gone) = get(&player, "/verifyShop?t=1");
     let state = section(&gone, "state");
     assert!(!state.contains("meaning"), "{state}");
-    let actions = section(&gone, "actions");
+    let (_, gone_map) = get(&player, "/verifyShop?t=1&tab=map");
+    let actions = section(&gone_map, "actions");
     for says in [
         r#"<span class="action rejected" title="Pay for the order."><code>Pay</code><span class="dim"> rejected: </span><span class="dim" title="The order is &lt;gone&gt; | lost.">Missing</span></span>"#,
         r#"<dl class="fields"><dt><code>Missing</code></dt><dd>The order is &lt;gone&gt; | lost.</dd></dl>"#,

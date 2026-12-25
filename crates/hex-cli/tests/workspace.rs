@@ -710,9 +710,14 @@ fn publish_writes_the_versions_of_members_and_lines() {
         source.contains("contract = { workspace = true }"),
         "{source}"
     );
-    // The same publish again is the same checksum.
+    // The same publish again is the same checksum, also in a later second:
+    // the archive holds the times of its files.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let again = publish_output(&root.path().join("web"), &reg);
-    assert!(String::from_utf8_lossy(&again.stdout).contains("already published"));
+    assert!(
+        String::from_utf8_lossy(&again.stdout).contains("already published"),
+        "{again:?}"
+    );
     // A program can use the archive: it builds from the registry.
     let app = root.path().join("app");
     write(

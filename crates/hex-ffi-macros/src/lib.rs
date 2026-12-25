@@ -52,7 +52,13 @@ fn finish(
 /// object.
 #[proc_macro_attribute]
 pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    let mut package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    // The runtime's code is the package `hex-runtime-core`, wrapped by
+    // `hex-runtime` into the archive (T459); the compiler calls its exports
+    // by the name of the archive's package.
+    if package == "hex-runtime-core" {
+        package = "hex-runtime".to_string();
+    }
     match expand_in(&package, attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),

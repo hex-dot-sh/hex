@@ -1,0 +1,100 @@
+// The book in Turso (the package `turso`, D371): one table, read and written with SQL.
+
+let schema = `CREATE TABLE IF NOT EXISTS expenses (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  payer TEXT NOT NULL,
+  kind TEXT NOT NULL
+)`
+
+/** Opens the book at `url`, and on a server that writes, makes its table. */
+pub let connect = (
+  url: string,
+  replication: option<Turso.replication>,
+): result<Turso.t, Sql.sqlError> => {
+  let db = switch replication {
+  | Some(r) => Turso.connect(url, ~replication=r)?
+  | None => Turso.connect(url)?
+  }
+  let follows = switch replication {
+  | Some(Turso.Replica(_)) => true
+  | _ => false
+  }
+  if !follows { let _ = Sql.execute(db, schema, [])? }
+  Ok(db)
+}
+
+let kindOf = (text: string): Contract.Expense.kind =>
+  switch text {
+  | "Food" => Food
+  | "Travel" => Travel
+  | "Home" => Home
+  | _ => Other
+  }
+
+let expenseOf = (row: array<Sql.value>): option<Contract.Expense.t> =>
+  switch row {
+  | [Int(id), Text(title), Int(amount), Text(payer), Text(kind)] =>
+    Some({id, title, amount, payer, kind: kindOf(kind)})
+  | _ => None
+  }
+
+/** The expenses, newest first; with `q`, those whose title holds it. */
+pub let list = (
+  db: Turso.t,
+  ~q: string="",
+): result<array<Contract.Expense.t>, Sql.sqlError> => {
+  let found =
+    Sql.execute(
+      db,
+      "SELECT id, title, amount, payer, kind FROM expenses WHERE instr(lower(title), lower(?)) > 0 ORDER BY id DESC",
+      [Text(q)],
+    )?
+  Ok(found.rows->Array.filterMap(expenseOf))
+}
+
+/** Adds an expense checked with `Validate`, and gives it with its id. */
+pub let add = (
+  db: Turso.t,
+  input: Contract.Expense.create,
+): result<Contract.Expense.t, Sql.sqlError> => {
+  let kind = input.kind->Option.getOr(Other)
+  let _ =
+    Sql.execute(
+      db,
+      "INSERT INTO expenses (title, amount, payer, kind) VALUES (?, ?, ?, ?)",
+      [
+        Text(input.title),
+        Int(input.amount),
+        Text(input.payer),
+        Text(Contract.Csv.Cell.cell(kind)),
+      ],
+    )?
+  let found = Sql.execute(db, "SELECT max(id) FROM expenses", [])?
+  let id = switch found.rows {
+  | [[Int(id)]] => id
+  | _ => 0
+  }
+  Ok({id, title: input.title, amount: input.amount, payer: input.payer, kind})
+}
+
+/** What each payer paid, by name. */
+pub let totals = (
+  db: Turso.t,
+): result<array<Contract.Expense.total>, Sql.sqlError> => {
+  let found =
+    Sql.execute(
+      db,
+      "SELECT payer, sum(amount) FROM expenses GROUP BY payer ORDER BY payer",
+      [],
+    )?
+  Ok(found.rows->Array.filterMap(row =>
+    switch row {
+    | [Text(payer), Int(amount)] => {
+      let total: Contract.Expense.total = {payer, amount}
+      Some(total)
+    }
+    | _ => None
+    }))
+}

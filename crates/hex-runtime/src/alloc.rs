@@ -3,7 +3,7 @@
 //! runtime. On binary trees it halves the cycles of the system's
 //! allocator. The runtime's own Rust values still use the system's.
 
-use libmimalloc_sys::{mi_free, mi_zalloc, mi_zalloc_aligned};
+use libmimalloc_sys::{mi_free, mi_malloc, mi_zalloc, mi_zalloc_aligned};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The alignment of an array's buffer, enough for any element.
@@ -19,6 +19,25 @@ pub const BUFFER_ALIGN: usize = 16;
 pub unsafe fn object(size: usize) -> *mut u8 {
     crate::prof::allocated(size);
     let memory = mi_zalloc(size) as *mut u8;
+    if memory.is_null() {
+        crate::panic::panic_message("out of memory", None);
+    }
+    memory
+}
+
+/// [`object`] without zeroing the bytes (T452): for an object whose every
+/// byte past its header the caller writes before anything reads it, as
+/// compiled code writes a constructor's tag and fields and the runtime a
+/// string's length and text. Zeroing was about a tenth of the
+/// instructions of making a record.
+///
+/// # Safety
+///
+/// `size` must not be zero, and the caller must write the bytes it reads.
+#[inline(always)]
+pub unsafe fn object_unzeroed(size: usize) -> *mut u8 {
+    crate::prof::allocated(size);
+    let memory = mi_malloc(size) as *mut u8;
     if memory.is_null() {
         crate::panic::panic_message("out of memory", None);
     }

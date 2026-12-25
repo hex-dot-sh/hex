@@ -3173,28 +3173,9 @@ let any = (db: Sql.t<'d>) => db->Query.migrate(schema)
 }
 
 #[test]
-fn turso_is_a_driver_of_its_own() {
-    // T247 (D198 P5–P7): `Turso.t` has a dialect of its own, so it is no
-    // `Sqlite.t`, and its schema migrates only a `Turso.t`; `~mvcc` and
-    // `~retries` are labelled; `Turso.Driver` is the module itself.
-    insta::assert_snapshot!(dump(
-        r#"@deriving(Query.Table)
-@name("projects")
-type project = {@primary id: int, title: string}
-let schema = Turso.schema("tenant", [projects])
-
-let opened = (): result<unit, Sql.sqlError> => {
-  let db = Turso.connect("sqlite:app.db")?
-  let wal = Turso.connect("sqlite:wal.db", ~mvcc=false)?
-  let n = Sql.transaction(db, tx => Sql.execute(tx, "select 1", []), ~retries=3)?
-  let lost = Sql.isConflict(Sql.Connection("refused"))
-  db->Query.migrate(schema)
-}
-let lite = (db: Sqlite.t) => db->Query.migrate(schema)
-let same = (db: Turso.t): Sqlite.t => db
-let old = Turso.Driver.connect("sqlite:app.db")
-"#
-    ));
+fn turso_is_a_package() {
+    // D371: a program written when it was built in is told how to add it.
+    insta::assert_snapshot!(dump("let db = Turso.connect(\"file:app.db\")\n"));
 }
 
 #[test]
@@ -3406,6 +3387,43 @@ fn symmetry_needs_the_derive_on_every_type_inside() {
          @deriving(Symmetry)\ntype t = {who: member, held: Map.t<member, int>}\n\
          type bare = {count: int}\n\
          let key: bare => bare = Symmetry.key([])\n"
+    ));
+}
+
+#[test]
+fn each_type_of_a_type_rec_has_its_own_derives() {
+    // R25 (D368): the decorators above `type rec` are the first type's,
+    // and those after `and` the next one's, for a derive written in Hex
+    // and one of the compiler alike. `c` asks for nothing, so `a`, whose
+    // field holds a `c`, has no `Encode`.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         impl Encode for int = {\n  let encode = n => Json.int(n)\n}\n\
+         impl Encode for array<'a> where 'a: Encode = {\n  let encode = xs => Json.array(xs, Encode.encode)\n}\n\
+         pub derive Encode for record where 'field: Encode = {\n\
+         \x20 let encode = value =>\n\
+         \x20   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n\
+         }\n\
+         @deriving(Encode, Json)\ntype rec a = {n: int, bs: array<b>}\n\
+         and @deriving(Encode, Json) b = {xs: array<a>}\n\
+         @deriving(Encode)\ntype rec x = {n: int, cs: array<c>}\n\
+         and @noShow c = {xs: array<x>}\n\
+         let ok = (v: a, w: b) => (Encode.encode(v), Json.toJson(v), Encode.encode(w))\n\
+         let shown = (v: c) => Show.show(v)\n"
+    ));
+}
+
+#[test]
+fn unit_arrow_is_a_function_of_one_argument() {
+    // R26 (D368): `unit => t`, as ReScript writes a function without
+    // arguments, is one of one argument in Hex; the mismatch with `() =>
+    // t` and the call without arguments say how to write it.
+    insta::assert_snapshot!(dump(
+        "pub trait Zero = {\n  let zero: unit => self\n}\n\
+         impl Zero for int = {\n  let zero = () => 0\n}\n\
+         let make: unit => int = () => 1\n\
+         let z = (): int => Zero.zero()\n\
+         let fine: () => int = () => 2\n"
     ));
 }
 
@@ -3631,6 +3649,47 @@ let gaps: array<gap> = [Wide, Px(2)]
 }
 
 #[test]
+fn the_expected_type_reaches_pipes_generic_arguments_and_tuples() {
+    // D367, R from the T450 sweep: a bare constructor or `{}` also takes
+    // the type of the first parameter when piped, the type a generic
+    // parameter has from the arguments before it, and the type of its
+    // place in a tuple (also inside an array, and as a function's result).
+    insta::assert_snapshot!(dump(
+        r#"type align = Start | Center | End
+type textAlign = Left | Center | Right
+type opts = {a?: int, b?: string}
+let rank = (x: align) => x == Start
+let piped = Center->rank
+let fromOpts = (o: opts) => o.a
+let emptyPiped = {}->fromOpts
+let push = (xs: array<align>) => {
+  let mut ys = xs
+  ys->Array.push(Center)
+  ys
+}
+let pushEmpty = (xs: array<opts>) => {
+  let mut ys = xs
+  ys->Array.push({})
+  ys
+}
+let set = (m: Map.t<string, textAlign>) => {
+  let mut n = m
+  n->Map.set("k", Center)
+  n
+}
+let has = (xs: array<align>) => xs->Array.includes(Center)
+let orElse = (o: option<textAlign>) => o->Option.getOr(Center)
+let pick = (a: 'a, b: 'a): 'a => b
+let picked = (x: align) => pick(x, Center)
+let pair: (align, textAlign) = (Center, Center)
+let rows: array<(int, align)> = [(1, Center), (2, End)]
+let gives = (): (textAlign, int) => (Center, 1)
+let nested: array<array<align>> = [[Center]]
+"#
+    ));
+}
+
+#[test]
 fn a_shared_constructor_without_an_expected_type_names_its_types() {
     // D331 (2) rule 3: with no expected type, a name that two visible
     // types have is an error that names them and suggests an annotation;
@@ -3717,8 +3776,10 @@ let title = (t: string): string => title(t)
 fn errors_around_open_name_the_constructor_it_brings() {
     // T449 (WEB7, D331 (2) (ii)): Aurelle's button opens
     // `Html.Css.Selector` and has its own `Small`, which wins where no type
-    // is expected; a mismatch that expected the selector names the `open`
-    // and the way to write the other one.
+    // is expected. Piped into `rule`, the selector's is expected and taken
+    // (D367); a value made from the file's own `Small` is then a plain
+    // mismatch at the value. (Before D367 the pipe expected nothing, and
+    // the mismatch at `Small` named the `open` and `Html.Css.Selector.Small`.)
     insta::assert_snapshot!(dump(
         r#"open Html.Css.Selector
 open Html.Css
@@ -3733,6 +3794,8 @@ let sized = (s: size): string =>
   }
 
 let smallRule = (): rule => Small->rule({fontSize: Px(14)})
+let small = Small
+let ownRule = (): rule => small->rule({fontSize: Px(14)})
 "#
     ));
 }

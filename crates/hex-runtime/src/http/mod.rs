@@ -927,6 +927,12 @@ fn connection(
     // idle time, then the header time.
     let first_deadline = Instant::now() + limits.header_time;
     let mut first = true;
+    // The connection's requests run in a scope of its own inside the
+    // server's work: each request opens one inside it for its stream
+    // (`with_stream`), which would otherwise take the lock of the server's
+    // scope that every connection shares (T456). Cancelling the server's
+    // work cancels it too.
+    let work = state.work.child();
     loop {
         if conn.buf.is_empty() {
             let deadline = if first {
@@ -966,9 +972,7 @@ fn connection(
         }
         let _busy = Busy::new(state);
         let head_deadline = is_first.then_some(first_deadline);
-        let keep = state
-            .work
-            .run(|| request(&mut conn, state, limits, handler, head_deadline));
+        let keep = work.run(|| request(&mut conn, state, limits, handler, head_deadline));
         match keep {
             Ok(true) => {}
             Ok(false) => return conn.close(),
@@ -976,7 +980,7 @@ fn connection(
                 let answer = Response::text(reject.0, reject.1);
                 let bytes = render(&answer, false, false);
                 let deadline = Instant::now() + limits.write_time;
-                if state.work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
+                if work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
                     conn.close();
                 }
                 return;

@@ -169,7 +169,9 @@ M7 selesai kalau:
 - **dukungan editor (D314):** ekstensi VS Code terbit di Marketplace dan
   Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
   `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
-  Linguist disiapkan, dengan syaratnya tercatat;
+  Linguist disiapkan, dengan syaratnya tercatat. Penerbitan dan
+  pengajuannya tidak lagi menahan M7 (D385): REL21 di
+  `docs/plan-release.md`;
 - **tambahan D322,** masing-masing menurut jawaban keputusannya:
   `Http.json` menerima array dan tipe bawaan lain (D323), `Html.t` bisa
   dibaca dari luar stdlib (D324), template string boleh beberapa baris
@@ -1093,15 +1095,15 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   saat jalan, dengan harga SQL bukan konstanta build dan error dialek
   saat jalan (mengubah D102), demi dialek ketiga yang belum direncanakan.
 
-Cek akhir fase F2: masih terutang. Damaera memilih "Nanti, sesudah
+Cek akhir fase F2: selesai bersama cek akhir M7 (T436, 2026-12-23).
+Semula ditunda; Damaera memilih "Nanti, sesudah
 disk dan mesin lega (Recommended)" (2026-12-11): saat F2 selesai disk
 hanya sekitar 7,6 GB bebas dan load mesin sekitar 7, terlalu sesak
 untuk `bench/check.sh` penuh yang tenang dan untuk build Linux arm64
 dan x86-64 penuh di Docker. Per tugas sudah lolos: `cargo test`
 penuh, `bench/check.sh --stats-only` tanpa regresi, dan A/B
 `bench/micro/json` (`docs/bench/m7.md`, T413 dan T444); runtime tidak
-tersentuh, jadi tidak ada Linux `--quick`. Cek penuhnya dijalankan
-kalau Damaera memintanya.
+tersentuh, jadi tidak ada Linux `--quick`.
 
 ### F3. `Validate` dan `Env`
 
@@ -2460,12 +2462,12 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
     perbaikannya: satu koneksi untuk semuanya) dan unit test
     `a_request_that_says_close_is_sent_with_it`. Verifikasi: `cargo test`
     penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
-  - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
+  - **Linux arm64 `--quick` (2026-12-18, di `d928262`):** lolos, 1395
     test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
     T434, D362, D363 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
     (arm64 dan x86-64) tetap di akhir fase.
 
-Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh
+Cek akhir fase F7 (2026-12-18, pada `4dc7fb0`): `bench/check.sh` penuh
 di macOS, Linux arm64 penuh (1399 lolos) dan x86-64 penuh (1704 lolos;
 3 gagal dari emulator), tanpa regresi dari kode. Baris yang lebih lambat
 di macOS adalah derau, dibuktikan dengan A/B langsung terhadap compiler
@@ -2601,7 +2603,8 @@ menyiapkan paket, skrip dan isinya.
     penuh di akhir fase sebaiknya memasang Node dan mengaturnya.
   - **Snapshot** memakai fixture, bukan salah satu file di `examples/`,
     supaya perubahan contoh tidak memecahkannya.
-- [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** Nama
+- [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** (Pindah ke
+  REL21 di `docs/plan-release.md`; D385.) Nama
   penerbit dicatat sebagai keputusan (`hex` di `package.json` belum
   tentu tersedia). `scripts/vscode-publish.sh` menerbitkan `.vsix` yang
   sama ke keduanya, dengan token dari environment dan tidak pernah di
@@ -2669,7 +2672,8 @@ menyiapkan paket, skrip dan isinya.
     tulisan `hex fmt`).
   - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
     `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
-- [ ] **T441: Zed, Neovim dan Helix.** Untuk tiap editor: bahasa `hex`
+- [ ] **T441: Zed, Neovim dan Helix.** (Pengajuan dan cek manual pindah
+  ke REL21 di `docs/plan-release.md`; D385.) Untuk tiap editor: bahasa `hex`
   dengan grammar T440 dan `hex lsp` sebagai language server.
   - Zed: ekstensi (`extension.toml`, konfigurasi bahasa, query),
     diajukan ke daftar ekstensi Zed.
@@ -2681,6 +2685,62 @@ menyiapkan paket, skrip dan isinya.
   Test: potongan konfigurasi di dokumen dicek test (nama perintah dan
   jalur query ada); tiap editor dicoba sekali pada `examples/m1/` dengan
   daftar periksa (pewarnaan, diagnostik, hover, definisi, format).
+
+  Catatan hasil (2026-12-23), sebagian: semuanya siap dan diuji, kecuali
+  pengajuan dan pemeriksaan tangan.
+  - **Keputusan (Damaera, 2026-12-23):** disiapkan sekarang dan diajukan
+    nanti: `github.com/hex-dot-sh/hex` belum publik, padahal Zed,
+    nvim-treesitter dan Helix mengambil grammar dari repo git publik
+    dengan revisi. Helix dipasang (`brew install helix`, 25.07.1) untuk
+    mencobanya. `zed_extension_api` 0.7 disetujui sebagai dependency
+    ekstensi Zed saja (di luar workspace: `exclude = ["editors/zed"]`).
+  - **Zed** (`editors/zed/`): `extension.toml` dengan grammar dari repo
+    ini (`path = "editors/tree-sitter-hex"`, `rev` sebuah commit yang
+    memuatnya), `languages/hex/` (konfigurasi, highlights, brackets,
+    indents, outline tanpa `let` lokal, injections), dan `src/lib.rs`
+    yang menjalankan `hex lsp` (setting `lsp.hex-lsp.binary`, `PATH`,
+    lalu `~/.hex/bin/hex`). Ter-compile ke `wasm32-wasip2` (300 KB),
+    seperti yang dilakukan Zed. Belum dipasang di Zed: tidak ada layar.
+  - **Neovim** (`editors/neovim/`): folder runtimepath tanpa plugin untuk
+    0.11+: `plugin/hex.lua` (filetype, `vim.lsp.config` dan
+    `vim.lsp.enable`, `vim.treesitter.start`), `build.sh` yang
+    meng-compile `parser/hex.so`, dan `queries/hex` sebagai link ke query
+    grammar. Entri nvim-lspconfig dan nvim-treesitter menunggu repo
+    publik.
+  - **Helix** (`editors/helix/`): tabel `languages.toml` (grammar dari
+    `path` sampai repo publik; bentuk `git` dengan `subpath` tertulis di
+    komentarnya) dan `queries/hex`. Helix 25.07 membaca pola seperti
+    nvim-treesitter (yang belakang menang; query Rust-nya sendiri dimulai
+    dengan `(identifier) @variable`), jadi highlights dan locals Helix
+    dan Zed adalah query T440 dengan nama capture editornya, urutan sama.
+    `indents.scm` dan `textobjects.scm` milik Helix sendiri.
+  - **Dokumen:** README per editor, `editors/README.md` (daftar periksa
+    tangan untuk ketiganya), bagian editor di `README.md` dan `/install`.
+  - **Test** `crates/hex-cli/tests/editors.rs`, tujuh: query Helix dan
+    Zed sama dengan query grammar sesudah nama capture diganti (uji
+    mutasi: satu capture diubah, test gagal dengan baris pertamanya);
+    query Neovim adalah link; konfigurasi menyebut yang ada (perintah
+    `hex lsp`, grammar, `rev` sebuah commit yang memuat grammar);
+    jalur `editors/...` di keenam dokumen ada; semua query Helix dan
+    Zed terkompilasi dengan CLI tree-sitter; Neovim headless pada
+    `examples/m1/hello.hex` (pohon tanpa error, capture `pub` dan
+    `Console`, `hex lsp` terhubung, hover, format, 0 diagnostik) dan
+    pada file dengan error tipe (1 diagnostik); dan `hx --health hex`
+    dengan konfigurasi sementara menemukan parser, tiga query dan
+    `hex lsp`. Tanpa `nvim`/`hx`/Node, bagian itu dilewati kecuali
+    `HEX_REQUIRE_EDITORS=1` atau `HEX_REQUIRE_TREESITTER=1`.
+    `cargo test` penuh dengan `HEX_REQUIRE_EDITORS=1`,
+    `HEX_REQUIRE_TREESITTER=1` dan `HEX_REQUIRE_TEXTMATE=1`: 1435 lolos,
+    5 gagal karena disk penuh (`No space left on device` saat build crate
+    native; 4446 folder `hex-*` sisa test lama di `$TMPDIR`, 10 GB,
+    dihapus); kelimanya lolos saat diulang. Tidak menyentuh codegen atau
+    runtime.
+  - **Terbuka:** (1) pengajuan ke daftar ekstensi Zed, nvim-lspconfig,
+    nvim-treesitter dan Helix begitu repo publik (`rev` di
+    `extension.toml` diganti commit terakhir grammar saat itu);
+    (2) daftar periksa tangan di Zed, Neovim dan Helix pada
+    `examples/m1` (`editors/README.md`), milik Damaera: tanpa layar saya
+    hanya bisa memeriksa Neovim dan `hx --health` tanpa tampilan.
 - [x] **T442: Linguist.** Pewarnaan `.hex` di GitHub. Linguist menerima
   bahasa baru hanya kalau sudah dipakai di banyak repo, jadi tugas ini
   mencatat syaratnya saat itu, menyiapkan yang diminta (grammar T438 di
@@ -2726,7 +2786,7 @@ menyiapkan paket, skrip dan isinya.
 
 Ditambahkan 2026-12-04 atas permintaan Damaera, sesudah cek akhir M6
 (`docs/bench/m6.md`, "Cek akhir fase M6" dan "Angka akhir M6"). Sumber
-tugasnya adalah pengukuran hari itu pada `70b6bcc`, `--release`, macOS
+tugasnya adalah pengukuran hari itu pada `110e9f3`, `--release`, macOS
 arm64, di mesin yang sedang dipakai proses lain:
 
 - **Memori sudah baik:** memori puncak Hex sekitar separuh Go di HTTP
@@ -2787,7 +2847,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   Catatan hasil (2026-12-04), dijawab Damaera; angkanya di
   `docs/bench/m7.md`:
   - **Angka** (`bench/suite.sh`, proyek 100.000 baris, `hex` release,
-    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`57cfebc`,
+    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`a7a223b`,
     Go 3166,2, 1,69×) menjadi 2159,4 ms (0,68×), dan 2545,1 ms lawan Go
     3565,2 untuk binary akhir (0,71×). Target 1,5× tercapai. Build ulang
     2388,8 → 2016,6–2141,6 ms (0,60–0,65× Go). Waktu nyata 5,2–5,35 s →
@@ -2839,7 +2899,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     naik sekitar 100 MB. Build ulang hampir tidak berubah karena isinya
     bagian satu thread tadi. Suite benchmark penuh menunggu akhir fase
     di mesin yang tenang.
-- [ ] **T452: Jalur cepat alokasi.**
+- [x] **T452: Jalur cepat alokasi.**
   - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
     alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan
     `_tlv_get_addr` (thread-local dicari di setiap alokasi);
@@ -2851,7 +2911,35 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     A/B juga pada binary trees, JSON dan HTTP.
   - **Test:** `HEX_STATS` sama persis, leak check pada contoh M1 dan test
     e2e yang ada, objek di arena dan `Shared` tetap benar.
-- [ ] **T453: Membuang array record lebih murah.**
+  - **Catatan hasil (2026-12-19):** dari tiga usulan, hanya yang pertama
+    terbukti di A/B kecil; angkanya di `docs/bench/m7.md` ("T452").
+    - **Tanpa pengosongan:** compiled code memanggil `hex_alloc_fields`
+      dan `hex_alloc_heap_fields`, yang tidak mengosongkan memori (heap
+      lewat `mi_malloc`, arena tanpa `write_bytes`). Codegen sudah
+      menulis tag dan setiap slot; sekarang `zero_narrow` juga berlaku
+      untuk objek baru, jadi isi objek sama seperti sebelumnya. String
+      dari runtime juga lewat `hex_alloc_fields` (panjang dan teksnya
+      ditulis runtime; `hex_string_with` menulis panjang 0). Sebagai
+      panggilan, bukan di-inline: di-inline ke tiap fungsi string, JSON
+      naik 0,5% instruksi. `hex_alloc` dan `hex_alloc_heap` tetap
+      mengosongkan untuk runtime dan `hex-ffi`.
+    - **Thread-local per alokasi: tidak ada.** mimalloc v3 di macOS
+      membaca heap thread dari slot TLS tetap. `_tlv_get_addr` di profil
+      datang dari `hex_dec` (`DROPPING` dan `PENDING`), jadi masuk T453.
+    - **`madvise` mimalloc:** `MIMALLOC_PURGE_DELAY=-1` hanya −0,3%
+      instruksi, dan waktu `user` dan `sys` sama. Tidak diubah.
+    - **mimalloc v2** (feature `v2`) dicoba: +5% instruksi. Tetap v3.
+    - **Test:** `new_objects_are_right_in_memory_used_before` (e2e,
+      debug dan `--release`, leak check): memori berisi bit 1 dari
+      konstruktor ber-tag bukan 0 dan string berbagai panjang dipakai
+      lagi oleh record dengan field sempit dan `unit`, varian dan
+      template string, di heap, di chunk arena dan di `Shared`. Test ini
+      menangkap `hex_string_with` yang lupa menulis panjang (dicoba).
+      `HEX_STATS` sama persis di keenam bagian records dan di
+      `bench/check.sh --stats-only`. Test penuh macOS 1422 lolos; Linux
+      arm64 `--quick` 1420 lolos, sesudah test skrip install dari `main`
+      diperbaiki (`PATH`-nya tanpa `gzip`, yang dipanggil `tar` GNU).
+- [x] **T453: Membuang array record lebih murah.**
   - **Terukur:** `hex_dec` dan `hex_drop_object_array` sekitar 35%
     sampel `map` + `filter` dan sekitar sepertiga sampel build. Setiap
     elemen dibuang lewat panggilan `hex_dec` yang tidak di-inline.
@@ -2862,7 +2950,32 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Test:** test array dan copy-on-write yang ada lolos tanpa diubah;
     test baru untuk elemen yang masih dipegang variabel lain saat array
     dibuang (debug dan `--release`, leak check).
-- [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
+  - **Catatan hasil (2026-12-20):** angkanya di `docs/bench/m7.md`
+    ("T453"): build −31,6%, `map` + `filter` −32,4%, string −25,7%,
+    binary trees −10,4%, JSON −4,4% instruksi; `HEX_STATS` sama persis.
+    - **Satu loop di runtime, bukan per tipe di codegen:**
+      `hex_drop_object_array` memanggil `dec_all`, yang mengurangi
+      hitungan tiap elemen di tempat (bagian `hex_dec` yang sama, di-inline)
+      dan membebaskan elemen yang hitungannya jatuh ke nol langsung,
+      tanpa antrean thread-local. Drop function elemen itu melepas
+      field-nya lewat `hex_dec`, yang mengantre, jadi stack tetap datar.
+      Hanya elemen yang sendiri array berisi objek masuk antrean, supaya
+      array di dalam array tidak bersarang. Pemeriksaan `drop` per elemen
+      cukup murah, jadi tidak perlu fungsi buang per tipe elemen.
+    - **Thread-local `hex_dec`:** `DROPPING` dan `PENDING` digabung jadi
+      satu `DROPS`, dicari sekali per pembebasan. Ini yang menurunkan
+      binary trees.
+    - Elemen yang masih dipegang di tempat lain, array di arena, slice
+      dan array di `Shared` atau dibagi dengan task tetap lewat aturan
+      yang sama: hitungan (atomik kalau dibagi) diperiksa dulu, dan
+      `free` menangani objek arena dan stack seperti sebelumnya.
+    - **Test:** `array_elements_held_elsewhere_outlive_the_array` (e2e,
+      debug dan `--release`, leak check). Membebaskan elemen yang masih
+      dipegang ditangkap (dicoba: status 139).
+      Test penuh macOS 1423 lolos; Linux arm64 `--quick` 1421 lolos.
+    - Sesudah T453 `map` + `filter` masih 3,9× instruksi Go, jadi T454
+      menulis keputusan baru.
+- [x] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
   T453. Hanya keputusan, dengan angka baru:
   - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi
     dan pembuangan per record adalah sekitar 65% dari `map` + `filter`
@@ -2874,7 +2987,14 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - Kalau sudah di bawahnya, D280 tetap, dan angkanya dicatat.
 
   Keputusannya ditanyakan sebelum kode, seperti T230.
-- [ ] **T455: `String.length` tanpa memindai string.**
+  - **Catatan hasil (2026-12-20):** D364. Sesudah T452 dan T453 per
+    record: build 178 instruksi (Go 145), `map` + `filter` 196 (Go 51,
+    3,9×), record dengan string 225 (Go 176); dalam waktu build dan sort
+    sudah lebih cepat dari Go. Profil: alokasi dan pembebasan sekitar
+    60% `map` + `filter`. Diputuskan (Damaera, 2026-12-20): datar
+    terbatas, hanya record yang semua field-nya skalar (paling banyak 4
+    word), sesudah v0.1; v0.1 keluar dengan D280. Tidak ada kode di M7.
+- [x] **T455: `String.length` tanpa memindai string.**
   - **Terukur:** `hex_string_length` sekitar 10% sampel bagian string;
     panjang menurut JS (unit UTF-16) dihitung ulang di setiap panggilan.
   - **Usulan:** satu tanda "hanya ASCII" di string, diisi saat string
@@ -2884,7 +3004,17 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Test:** panjang string ASCII, non-ASCII, emoji (pasangan surrogate)
     dan string pendek, hasil `slice` dan `concat`, dan string dari
     `hex-ffi`; A/B pada bagian string dan pada JSON.
-- [ ] **T456: CPU per request HTTP.**
+  - **Catatan hasil (2026-12-20): ditutup tanpa kode** (Damaera,
+    2026-12-20). Premisnya salah: `String.length` menghitung byte (D13),
+    bukan unit UTF-16, dan `hex_string_length` hanya membaca satu word
+    (panjang di header, atau bit string pendek T201), tanpa memindai.
+    Tanda "hanya ASCII" tidak menghemat apa pun. Sampel di profil adalah
+    panggilan dan cache miss saat string pertama kali disentuh. Batas
+    atas: `String.length` dihapus dari bagian string records (diganti
+    membaca field `int`) −2,8% instruksi (2.306 → 2.241 juta) dan −4,5%
+    waktu (125,8 → 120,2 ms); meng-inline-nya di kedua backend memberi
+    kurang dari itu, jadi tidak dikerjakan.
+- [x] **T456: CPU per request HTTP.**
   - **Terukur:** 30,5 µs CPU per request, Go 26,7–27,7 (+13%), dengan
     satu server baru per run dan 5 s beban. Di 256 koneksi Hex memakai
     sekitar 5 core penuh, dan throughput-nya 0,94–0,95× Go.
@@ -2892,24 +3022,161 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     tulis), lalu tugas per temuan yang dicatat di sini.
   - **Target:** throughput di 256 koneksi paling tidak setara Go
     (overview).
-- [ ] **T457: CPU driver Postgres.**
+  - **Catatan hasil (2026-12-20):** target tercapai. Angkanya di
+    `docs/bench/m7.md` ("T456"). Di 256 koneksi CPU per request 30,1 →
+    24,3 µs (Go 24,8–26,1) dan throughput 175k → 196k per detik (Go
+    187k–192k); di 64 koneksi juga setara Go.
+    - **Temuan dari profil:** dua lock global yang diperebutkan setiap
+      koneksi, bukan parse atau handler. Ketiganya diperbaiki di sini:
+      - reactor dibangunkan hanya untuk timer yang jatuh tempo sebelum
+        poll-nya berakhir; dulu setiap tunggu baca membangunkannya;
+      - timer dalam 16 shard, masing-masing dengan lock-nya; reactor
+        menerbitkan waktu bangunnya (`next`), dan `add_timer`
+        membangunkannya kalau timer baru lebih awal, atau kalau reactor
+        sedang membaca shard;
+      - setiap koneksi menjalankan request-nya di scope-nya sendiri di
+        dalam scope kerja server, jadi scope per request (`with_stream`)
+        tidak lagi mengunci scope server. Membatalkan scope server tetap
+        membatalkan semuanya.
+    - **Test:** `timers_fire_in_time_whether_or_not_they_wake_the_reactor`
+      (timer yang membangunkan reactor dan yang tidak, di semua shard;
+      menangkap reactor yang tidak pernah dibangunkan dan yang hanya
+      dibangunkan saat membaca). Test server yang ada (shutdown, batas
+      waktu, koneksi idle) lolos tanpa diubah. `HEX_STATS` tanpa regresi.
+      Test penuh macOS 1424 lolos; Linux arm64 `--quick` 1422 lolos.
+    - **Temuan berikutnya: D365, T459.** Alokasi Rust di runtime
+      (header, buffer, `format!`) memakai malloc sistem. Lewat mimalloc:
+      −22% instruksi per request, tetapi `sys` naik; dan
+      `#[global_allocator]` di `hex-runtime` juga mengikat compiler dan
+      crate `[native]`.
+    - Sisa di profil sesudahnya, kecil-kecil: `memset` buffer baca,
+      `format!` untuk header jawaban, SipHash di `HashMap` scope, dan
+      `Instant::now` per tunggu.
+- [x] **T457: CPU driver Postgres.**
   - **Terukur:** 55 µs CPU per query, Go 38 dan Rust 19 (satu query dan
     20 query, 8 worker). Throughput 0,93–0,99× Go, karena yang membatasi
     adalah server Postgres; selisih CPU-nya tetap dibayar setiap layanan.
   - **Usulan:** profil driver (ditulis dalam Hex di atas `Net`), lalu
     perbaikan per temuan, termasuk lewat `Query`.
   - **Target:** CPU per query dalam 1,2× Go.
+  - **Catatan hasil (2026-12-21):** target tercapai, lebih cepat dari Go.
+    Angkanya di `docs/bench/m7.md` ("T457"): CPU per query 50 → 29–30 µs
+    (Go 31–33), throughput 139 → 150–156 ribu query/s (Go 148–153 ribu),
+    satu query dan 20 query sama.
+    - **Temuan dari profil:** bukan driver-nya. `Sql.Pool.use` menjalankan
+      setiap query di `Task.isolate`, yang men-spawn task dan menunggunya:
+      kunci antrean scheduler, membangunkan worker lain, lalu
+      membangunkan pemanggil lagi. Tanpa isolate sama sekali: 30,7 µs.
+    - **Perbaikan (D366):** `Task.isolate` menjalankan `f` di task
+      pemanggil (`hex_task_isolate`, batas unwind yang sama dengan
+      `Task.timeout`); `f` memakai sisa stack pemanggil. Spec
+      (`reference.md` §12, `stdlib.md`) dan doc `Task.isolate`
+      diubah; `@onTask(0)` tetap.
+    - **Test:** `isolate_runs_on_the_calling_task` (cell yang di-update di
+      dalam update-nya sendiri lewat isolate dulu menunggu selamanya,
+      sekarang panic R21 yang ditangkap; isolate bersarang dan stack
+      overflow di dalamnya; panic paling dalam; pembatalan diteruskan);
+      gagal dengan isolate lama. Test isolate yang ada (stack overflow,
+      pembatalan, override, `formal`, panic `[native]`) lolos tanpa
+      diubah. Snapshot `lower__task_scope_takes_over_its_closure` hanya
+      bergeser nomor baris `Task.hex`. Test penuh macOS 1424 lolos dan satu
+      gagal tidak tetap (`release_install_refuses_an_archive_that_is_not_a_build`,
+      404 dari server file lokal saat mesin sibuk; lolos tiga kali saat
+      dijalankan sendiri). Linux arm64 `--quick` 1423 lolos.
+- [x] **T459: Alokasi Rust di runtime lewat mimalloc** (D365), sesudah
+  T457.
+  - **Terukur (T456):** malloc sistem sekitar 3.000 sampel di profil
+    server HTTP; lewat mimalloc −22% instruksi per request, `user` 9,5 →
+    5,8 µs, tetapi `sys` 14,3 → 16,2 µs (CPU −8%).
+  - **Usulan:** crate staticlib kecil yang membungkus `hex-runtime` dan
+    memasang `#[global_allocator]`; `libhex_runtime.a` dibuat dari crate
+    itu. Compiler dan crate `[native]` tidak berubah.
+  - **Dicek dulu:** program dengan crate `[native]` (yang memakai
+    allocator bawaan, dan yang memasang allocator sendiri) tetap ter-link
+    dan jalan; `sys` yang naik ditelusuri (pengembalian halaman
+    mimalloc). Kalau `sys` tidak turun, tidak dipakai, dan angkanya
+    dicatat.
+  - **Test dan A/B:** test `[native]` dan `hex-ffi` yang ada, leak check;
+    HTTP, JSON dan Postgres (T457).
+  - **Catatan hasil (2026-12-21):** dipakai. Angkanya di
+    `docs/bench/m7.md` ("T459"). `sys` yang naik di T456 tidak muncul lagi
+    sesudah T456 dan T457 (datar dalam noise). HTTP: instruksi per
+    request −22%, CPU per request −13 sampai −19%, throughput +3 sampai
+    +8%. JSON: instruksi −13%. Postgres: CPU per query −4 sampai −7%.
+    Harganya memori: RSS server HTTP +1,6–2,1 MB (Go 22–29 MB), JSON
+    puncak 14 → 18 MB, Postgres 4,3 → 8,8 MB.
+    - **Bentuknya:** kode runtime tetap di `crates/hex-runtime`, sebagai
+      package `hex-runtime-core` (rlib, nama lib tetap `hex_runtime`,
+      dipakai compiler dan test `hex-ffi`). Package `hex-runtime` sekarang
+      `crates/hex-runtime/archive`: staticlib `libhex_runtime.a` yang
+      membungkusnya dan memasang `#[global_allocator]` ke mimalloc. Jadi
+      `cargo build -p hex-runtime` tetap membuat arsipnya, dan script
+      serta test tidak berubah; test unit runtime sekarang
+      `cargo test -p hex-runtime-core`. Macro `#[export]` memakai nama
+      `hex-runtime` untuk package `hex-runtime-core`, karena compiler
+      memanggil export runtime dengan nama itu.
+    - **Ralat D365:** `hex-ffi` hanya memakai `hex-runtime` sebagai
+      dev-dependency, jadi crate `[native]` tidak pernah membawa runtime.
+    - **Crate `[native]`:** di-link sebelum arsip runtime, jadi shim
+      allocator-nya yang dipakai seluruh kode Rust program: allocator
+      pilihannya kalau ia memasang `#[global_allocator]`, malloc sistem
+      kalau tidak (seperti sebelum T459). Satu allocator untuk semua,
+      jadi benar; program dengan crate `[native]` saja yang tidak
+      mendapat untungnya. Urutan link tidak diubah, supaya pilihan crate
+      `[native]` tetap berlaku.
+    - **Test:** `a_native_crate_with_an_allocator_of_its_own_links`
+      (crate `[native]` dengan `#[global_allocator]` sendiri, bersama
+      `Regex` runtime, leak check, Cranelift dan LLVM). Test `[native]`
+      yang ada lolos tanpa diubah. `HEX_STATS` tanpa regresi. Test penuh
+      macOS 1426 lolos; Linux arm64 `--quick` 1424 lolos.
 
 ### F8. Penutup
 
-- [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
+- [x] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
   `Validate` dan `Env.load`, kontrak dan `hex api`, test tingkat halaman
   dan replikasi di `README.md`; bagian editor di `README.md` dan di
   `/install` (`site/web/content/install.md`) menurut F7b; `hex doc`
   untuk semua modul baru terbaca utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
   Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
   sana sebagai tugas rencana itu.
-- [ ] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
+
+  Catatan hasil (2026-12-21), hanya dokumen:
+  - **`README.md`:** tujuh butir M7 di "Yang ada sekarang" (deriving
+    buatan pengguna, validasi dan konfigurasi, kontrak dan `hex api`,
+    `PageTest`, replikasi, bahasa dan alat kecil, performa F7c), dan
+    "Yang belum ada" tidak lagi menyebut deriving buatan pengguna.
+    Bagian baru "Editor": `.vsix` dari `scripts/vscode-package.sh`
+    untuk VS Code dan turunannya, grammar tree-sitter untuk Zed, Neovim
+    dan Helix sampai T441. Paragraf status di atas dan angka akhir tetap
+    milik T436.
+  - **`/install`:** bagian "Editors" berbahasa Inggris dengan isi yang
+    sama; ia tidak menjanjikan Marketplace (T439) atau konfigurasi
+    editor tree-sitter (T441).
+  - **`hex doc`:** penjaga D307 (`doc_guard`) lolos; satu-satunya baris
+    `doc_guard.missing` adalah `module Formal`, milik rencana formal.
+    Modul baru M7 (`Validate`, `Env`, `PageTest`, `Fields`,
+    `Constructors`, `Type`, `Values`, `Doc`, `Turso`, `Symmetry`) punya
+    dokumen modul, dan setiap fungsinya punya contoh; yang tanpa contoh
+    hanya tipe, `impl` dan derive. HTML-nya dibaca: tanpa pagar atau
+    `**` mentah.
+  - **Spec:** "not built yet" dihapus di tempat yang sudah dibangun:
+    derive buatan sendiri (reference §8, temuan LRN26), `Fields`,
+    `Constructors` dan `Type` (stdlib §3), dan `hex new --lib`
+    (overview). Empat sisanya bukan M7 dan belum dibangun.
+  - **`docs/plan-learn.md`:** fase baru F8 dengan LRN28 (kontrak dan
+    `hex api` di panduan web), LRN29 (replikasi di panduan data), LRN30
+    (template beberapa baris, `{}`, konstruktor dari tipe yang
+    diharapkan, `Fs.embedText`) dan LRN31 (langkah 7 proyek dengan
+    `PageTest`). `Task.isolate` di pelajaran 32 dan panduan konkurensi
+    tetap benar sesudah T457.
+  - **Test:** `doc_guard`, `docs_site` dan `learn_examples` lolos;
+    `cargo test` penuh di macOS 1425 lolos, satu gagal:
+    `release_install_refuses_an_archive_that_is_not_a_build` (checksum
+    unduhan dari server file lokal test tidak cocok; di T457 404 dari
+    server yang sama). Lolos 3/3 sendirian; tidak menyentuh dokumen.
+    Calon temuan T450: test itu berbagi sesuatu dengan test lain di
+    binary yang sama.
+- [x] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
   2026-11-28 yang menemukan R18 dengan sekitar 330 program kecil: kali
   ini atas yang baru di M7 dan yang paling sering dipakai orang baru:
   derive buatan pengguna (tipe field di luar trait-nya, izin field
@@ -2919,6 +3186,95 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   seharusnya ditolak tetapi lolos, atau sebaliknya, menjadi perbaikan
   bernomor `R` di rencana ini dengan test regresinya. Selesai kalau
   jumlah program, yang ditemukan dan yang diperbaiki tercatat di sini.
+  - **Hasil (2026-12-22):** 193 program kecil, masing-masing satu folder
+    dengan hasil yang diharapkan (jalan dengan keluaran tertentu, error
+    build dengan pesan tertentu, atau panic), dibangun dengan `hex build`
+    debug: 60 derive buatan pengguna (tipe field di luar trait-nya, field
+    `option` tanpa dan dengan `~optional`, `opaque` dan tipe modul lain,
+    derive privat dan `pub(package)`, dua derive untuk satu trait, derive
+    di luar modul trait-nya, atribut: salah tempat, dua kali, tidak
+    dikenal, `where` yang tidak dipenuhi, label dan nilai bawaan, atribut
+    derive lain; tipe rekursif, `return` dan closure yang keluar dari
+    lambda intrinsik, `let mut` di lambda, panic, 30 field), 56 aturan
+    konstruktor (D331: tiga langkah, `{}`, konstruktor yang tidak
+    terlihat, `opaque`, pipa, tuple), 19 `impl` bersyarat untuk tipe bawaan
+    (`array`, `option`, `result`, `Map.t`, tuple; modul yang salah, dua
+    impl yang bertumpuk, syarat kedua yang tidak dipenuhi), 31 closure
+    dan `let mut` lewat API baru (`Env.withVars`, `Env.load`,
+    `Validate.check`, `Http.get`, `Task.spawn`, `Task.both`,
+    `Task.isolate`, `Channel.send`, `Shared.update` dan `modify`, fungsi
+    pengguna yang meneruskan atau menyimpan closure), 22 template
+    string beberapa baris (indentasi, tab, baris kosong, CRLF menjadi
+    `\n` seperti JS, escape, interpolasi, teks tak tertutup, 2000 baris;
+    `hex fmt` tidak mengubah isinya), 4 nilai copy-on-write dari derive
+    dan jalur `Validate` dalam array, dan satu `${}` generik tanpa `where`. Setiap error diperiksa berbunyi
+    sesuai alasan yang dimaksud, bukan error lain.
+  - **Ditemukan:** tidak ada program salah yang lolos. 11 program benar
+    ditolak, semuanya satu hal: konstruktor yang namanya dipakai dua tipe,
+    atau `{}`, tidak memakai tipe yang diharapkan di sisi kiri pipa, di
+    parameter generik yang ditentukan argumen sebelumnya
+    (`xs->Array.push(Center)`, `m->Map.set("k", Center)`, `pick(x,
+    Center)`; untuk `{}` pesannya bahkan ``expected `opts`, found
+    `unit` ``), dan di elemen tuple. Dicatat sebagai D367, diputuskan
+    (a): diperbaiki sebagai R24.
+  - **R24 (D367):** `hex-types`: argumen yang berupa konstruktor tanpa
+    modul atau `{}` (juga di dalam tuple atau array) memakai tipe hasil
+    yang diharapkan, atau kalau itu tidak menentukan, tipe parameternya
+    sesudah argumen sebelumnya diterapkan (`hint_after`, seperti closure
+    dan record sejak T75 dan T80); pipa membaca fungsinya dulu kalau
+    nilainya konstruktor atau `{}`, lalu memakai parameter posisional
+    pertama; tuple meneruskan tipe tiap elemennya. Reference §7
+    menambahkan ketiganya ke daftar. Test regresi
+    `check::the_expected_type_reaches_pipes_generic_arguments_and_tuples`.
+    Sesudahnya ke-193 program sesuai harapan.
+  - **Juga dicatat, bukan bug:** derive di modul yang tidak dipakai
+    program tidak diperiksa (modul hanya dibaca kalau disebut); tipe
+    rekursif bersama (`type rec a ... type rec b`) tidak didukung
+    (`and` hanya untuk `let rec`), di luar T450. Program sapuan tidak
+    di-commit (folder `target/sweep/` di worktree ini); yang menjadi test
+    hanya regresi R24.
+  - **Test lain yang berubah:** `check::errors_around_open_name_the_
+    constructor_it_brings` (T449): `Small->rule(...)` kini memilih
+    `Small` milik selektor karena pipa meneruskan tipe yang diharapkan;
+    test menambah nilai dari `Small` milik file, yang tetap mismatch.
+    Bantuan "also brings a ... of ..." di `opens.rs` kini jarang muncul
+    (hanya kalau mismatch jatuh di konstruktornya), dan dibiarkan.
+  - `cargo test` penuh (73 binary, 1426 lolos) dengan satu kegagalan,
+    snapshot T449 di atas, yang diperbarui lalu `check` lolos (159).
+    Clippy dan fmt bersih. Tidak menyentuh codegen atau runtime, jadi
+    tanpa `--stats-only` dan Linux.
+  - **Sapuan kedua (2026-12-23, D368):** 50 program derive buatan
+    pengguna lagi, dari sesi lain yang belum melihat hasil di atas, dan
+    9 untuk perbaikannya. Dua temuan yang tidak ada di atas: tipe dalam
+    `type rec ... and ...` (yang didukung, bertentangan dengan catatan
+    "`and` hanya untuk `let rec`") tidak bisa diberi derive, dan
+    `unit => t` dari LRN26. Sisanya sesuai harapan sesudah kesalahan
+    program sendiri (`?:`, `;`, `++`, anotasi `(x: t)`) dibetulkan.
+  - **R25 (D368 1 (a)): dekorator sesudah `and`.** `and @deriving(Json)
+    @noShow b = ...`; dekorator di atas `type` hanya milik tipe pertama.
+    `hex-syntax`: `TypeDef.decorators`, `TypeItem::each` (tiap tipe
+    dengan dekoratornya) dan `Item::type_views` (tiap tipe grup sebagai
+    item sendiri, untuk fungsi derive yang membaca satu item), parser,
+    `hex fmt` dan cetakan AST. `hex-types`: `type_item`,
+    `field_decorators`, derive per tipe (`type_derives`), kepala impl
+    derive, `labeled_args`, `note_later_types`, dan dekorator sesudah
+    `and` dicek seperti yang lain. Grammar tree-sitter menerima
+    dekorator sesudah `and` (korpus baru; `parser.c` dibangkitkan
+    ulang); TextMate sudah mewarnai `@nama` di mana saja. Test:
+    `types::decorators_after_and`, `format::decorators_after_and_stay_
+    on_its_line`, `check::each_type_of_a_type_rec_has_its_own_derives`
+    dan e2e `types_of_a_type_rec_derive_json_each` (JSON bolak-balik,
+    `@key` di kedua tipe, kedua backend).
+  - **R26 (D368 2 (a)): bantuan untuk `unit => t`.** Mismatch antara
+    `unit => t` dan `() => t` (dua arah) dan panggilan tanpa argumen ke
+    fungsi `unit => t` menjelaskan bahwa fungsi tanpa argumen ditulis
+    `() => t`. Reference §5 menulisnya. Test:
+    `check::unit_arrow_is_a_function_of_one_argument`.
+  - R25 dan R26: `cargo test` penuh (`HEX_REQUIRE_TEXTMATE=1`,
+    `HEX_REQUIRE_TREESITTER=1`) 1433 lolos, 0 gagal; fmt dan clippy
+    bersih. Hanya `hex-syntax`, `hex-types` dan grammar, jadi tanpa
+    `--stats-only` dan Linux.
+
 - [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
   ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
   - paket bersama dengan tipe, route, kontrak, dan satu derive buatan
@@ -2941,6 +3297,50 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   tenang, dan Linux penuh di arm64 dan x86-64. `docs/roadmap.md`,
   `README.md` dan bagian milestone di `CLAUDE.md` diperbarui, dan
   keputusan M7 yang selesai dipindah ke arsipnya.
+
+  Catatan hasil (2026-12-23): contoh, test e2e, cek akhir dan dokumen
+  penutup selesai. Tugas ini terbuka hanya untuk angka akhir di mesin
+  tenang (butir terakhir).
+  - **`examples/m7/`:** Patungan, buku pengeluaran bersama. `contract`
+    (tipe dengan aturan `Validate` dan `Http.Schema`, route, kontrak,
+    derive `Csv.Row`/`Csv.Cell` buatan sendiri dengan atribut
+    `@column`), `api` (`Env.load`, Turso penulis atau replica dari
+    `BOOK_ROLE`, form lewat `formAs` dan `Validate`, `Export` dan
+    `Home({})` sebagai dua aturan D331, `/api/totals` array lewat
+    `Http.json`, `Fs.embedText`, skema sebagai template beberapa baris,
+    lima test `PageTest` dan `Test.golden` untuk OpenAPI) dan `client`
+    (klien bertipe). Ketiganya dari `hex new`.
+  - **Test e2e `m7_acceptance`:** build dari root, setting yang hilang,
+    penulis dan replica di port bebas, keluaran `./client` sama dengan
+    README, CSV dan totals dari penulis, halaman baca replica (dengan
+    menunggu replikasinya) dan 503 untuk tulisan, `hex test`, dan `hex
+    api openapi`/`ts` sama dengan file yang di-commit. Lolos dengan
+    Cranelift dan LLVM di macOS dan Linux arm64 (Docker, hanya test
+    ini).
+  - **`cargo test` penuh (macOS):** 74 binary, 1741 lolos, 3 gagal di
+    bawah beban suite (`test_std_cover_measures_the_standard_library` di
+    kedua backend, `a_version_is_fetched_from_the_local_registry`, dan
+    sekali `release_install_installs_checks_and_replaces`); ketiganya
+    lolos berulang kali kalau dijalankan sendiri, dan tidak menyentuh
+    yang diubah di sini.
+  - **Temuan:** form tidak bisa mengirim `kind` (variant tidak dibaca
+    dari teks di mode teks, D341), jadi form halaman tanpa field jenis;
+    JSON dan klien bisa.
+  - **Cek akhir (2026-12-23):** satu cek untuk seluruh M7, termasuk F2
+    yang terutang. `cargo test` penuh di macOS, Postgres, dan Linux penuh
+    di arm64 dan x86-64 tanpa kegagalan baru; `bench/check.sh` penuh
+    menandai tiga baris yang di A/B langsung sama dengan akhir M6.
+    Rinciannya di `docs/bench/m7.md`, "Cek akhir fase M7".
+  - **Ditemukan di cek ini:** `helix_and_zed_queries_compile` gagal di
+    container Linux tanpa `node`; sekarang dilewati di sana.
+    `scripts/postgres.sh` dan `bench/db/run.sh` menerima port lain
+    (`HEX_POSTGRES_PORT`, `HEX_BENCH_POSTGRES_PORT`).
+  - **Penerbitan editor** tidak menahan M7 (D385); lihat REL21.
+  - **Keputusan M7** yang selesai pindah ke `docs/decisions/m7.md` (D311
+    dan seterusnya); D112, D150, D154 dan D156 ke `docs/decisions/m5.md`,
+    menurut nomornya.
+  - **Belum:** angka akhir M7 terhadap Go dan Rust. Run penuh hari itu
+    di mesin sibuk (load median 27), jadi waktunya tidak dipakai.
 
 ## Urutan dan ketergantungan
 
@@ -2988,7 +3388,8 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   dan angka `Json`, jadi T452–T455 tidak sejajar dengan F1 dan F2, dan
   angka sebelumnya diambil sesudah F2. Urutan di dalam fase: T452 dan
   T453, lalu T454
-  (keputusan dengan angka keduanya), lalu T455, T456 dan T457. T456 dan
+  (keputusan dengan angka keduanya), lalu T455, T456 dan T457, lalu
+  T459 (temuan T456, D365). T456 dan
   T457 dimulai dengan profil, yang boleh sejajar dengan tugas lain
   karena tidak mengubah kode. Satu tugas runtime per kali, juga terhadap
   F7.
@@ -3031,6 +3432,9 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   lapisan database, mode sinkron (commit menunggu satu replica),
   `Turso.promote` pada replica yang sedang jalan, dan middleware `Http`
   yang membawa posisi di cookie.
+- **Array record datar** (D364): record yang semua field-nya skalar,
+  paling banyak 4 word, disimpan datar di array. Sesudah v0.1; v0.1
+  keluar dengan D280 (record di array sebagai pointer).
 - **Platform:** Windows (D113).
 - **Tidak diusulkan masuk di D322:** sisa `Html.Css` (variabel CSS
   bertipe, properti yang masih lewat `unsafe`, elemen `svg` di selector,

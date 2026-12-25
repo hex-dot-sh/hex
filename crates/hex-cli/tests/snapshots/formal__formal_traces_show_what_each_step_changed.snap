@@ -9,7 +9,14 @@ rule "no two apples and a pear in Bergen" is broken after 4 steps:
     2. Add("apple")     items[0].qty: 1 → 2, stock["apple"]: 1 → 0
     3. Add("pear")      items: + {sku: "pear", qty: 1}, stock["pear"]: 1 → 0
     4. Move("Bergen")   owner.address.city: "Oslo" → "Bergen"
-    state: {status: Cart, items: [{sku: "apple", qty: 2}, {sku: "pear", qty: 1}], stock: Map.fromEntries([("apple", 0), ("pear", 0)]), tags: Set.fromArray([]), owner: {name: "Ada", address: {city: "Bergen", zip: "0150"}}, note: "", token: <hidden>}
+    state:
+      status: Cart
+      items: [{sku: "apple", qty: 2}, {sku: "pear", qty: 1}]
+      stock: Map.fromEntries([("apple", 0), ("pear", 0)])
+      tags: Set.fromArray([])
+      owner: {name: "Ada", address: {city: "Bergen", zip: "0150"}}
+      note: ""
+      token: <hidden>
     replay: Formal.replay(
       ~init,
       ~step,
@@ -23,7 +30,14 @@ rule "figs come with a gift" is broken after 5 steps:
     3. Drop("apple")    stock["apple"]: - 2
     4. Stock("fig")     stock["fig"]: + 5
     5. Tag("gift")      tags: + "gift"
-    state: {status: Cart, items: [], stock: Map.fromEntries([("pear", 0), ("fig", 5)]), tags: Set.fromArray(["gift"]), owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}, note: "", token: <hidden>}
+    state:
+      status: Cart
+      items: []
+      stock: Map.fromEntries([("pear", 0), ("fig", 5)])
+      tags: Set.fromArray(["gift"])
+      owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}
+      note: ""
+      token: <hidden>
     replay: Formal.replay(
       ~init,
       ~step,
@@ -39,7 +53,14 @@ Formal.verify checked every reachable state, 6 states and 24 steps, at most 5 de
 
 rule "rush is accepted" is broken by step 1, which was rejected with Closed:
     1. Rush   rejected: Closed
-    state before it: {status: Cart, items: [], stock: Map.fromEntries([("apple", 2), ("pear", 1)]), tags: Set.fromArray([]), owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}, note: "", token: <hidden>}
+    state before it:
+      status: Cart
+      items: []
+      stock: Map.fromEntries([("apple", 2), ("pear", 1)])
+      tags: Set.fromArray([])
+      owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}
+      note: ""
+      token: <hidden>
     replay: Formal.replay(~init, ~step, ~actions=[Rush])
 
 rule "not rushed twice" is broken after 5 steps:
@@ -49,7 +70,14 @@ rule "not rushed twice" is broken after 5 steps:
        status: Paid(10, "card") → Shipped({carrier: "a carrier with a long name", days: 3})
     4. Rush          status.Shipped.days: 3 → 2
     5. Rush          status.Shipped.days: 2 → 1
-    state: {status: Shipped({carrier: "a carrier with a long name", days: 1}), items: [{sku: "pear", qty: 1}], stock: Map.fromEntries([("apple", 2), ("pear", 0)]), tags: Set.fromArray([]), owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}, note: "", token: <hidden>}
+    state:
+      status: Shipped({carrier: "a carrier with a long name", days: 1})
+      items: [{sku: "pear", qty: 1}]
+      stock: Map.fromEntries([("apple", 2), ("pear", 0)])
+      tags: Set.fromArray([])
+      owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}
+      note: ""
+      token: <hidden>
     replay: Formal.replay(
       ~init,
       ~step,
@@ -60,7 +88,14 @@ Formal.verify checked every state up to 3 steps, 10 states and 18 steps: 2 of 2 
 rule "touch changes something" is broken by step 2, which was accepted:
     1. Refresh   no change that Show writes
     2. Touch     no change
-    state before it: {status: Cart, items: [], stock: Map.fromEntries([("apple", 2), ("pear", 1)]), tags: Set.fromArray([]), owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}, note: "", token: <hidden>}
+    state before it:
+      status: Cart
+      items: []
+      stock: Map.fromEntries([("apple", 2), ("pear", 1)])
+      tags: Set.fromArray([])
+      owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}
+      note: ""
+      token: <hidden>
     replay: Formal.replay(~init, ~step, ~actions=[Refresh, Touch])
 
 rule "short notes" is broken after 3 steps:
@@ -69,7 +104,14 @@ rule "short notes" is broken after 3 steps:
        note: ...on about the order, " → ...on about the order, a long note that goes on and on ab...
     3. Note
        note: ...on about the order, " → ...on about the order, a long note that goes on and on ab...
-    state: {status: Cart, items: [], stock: Map.fromEntries([("apple", 2), ("pear", 1)]), tags: Set.fromArray([]), owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}, note: "a long note that goes on and on about the order, a long note that goes on and on about the order, a long note that goes on and on about the order, ", token: <hidden>}
+    state:
+      status: Cart
+      items: []
+      stock: Map.fromEntries([("apple", 2), ("pear", 1)])
+      tags: Set.fromArray([])
+      owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}}
+      note: "a long note that goes on and on about the order, a long note that goes on and on about the order, a long note that goes on and on about the order, "
+      token: <hidden>
     replay: Formal.replay(~init, ~step, ~actions=[Note, Note, Note])
 Formal.verify checked every reachable state within ~within, 7 states and 12 steps, at most 4 deep: 1 of 1 rule broken, no witnesses
 
@@ -132,4 +174,5 @@ rule "below 1" is broken after 1 step:
     1. Up   now: level 1 of 5
     state: level 1 of 5
     replay: Formal.replay(~init, ~step, ~actions=[Up])
+--- PASS: testTraces
 ok    formal-traces  1 test  <t>

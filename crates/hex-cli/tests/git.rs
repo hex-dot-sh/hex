@@ -686,15 +686,34 @@ fn a_native_package_from_git_is_built_from_source() {
         "pinger = { git = \"../lib\", tag = \"v1.0.0\" }\n",
         "Pinger.Native.ping()",
     );
-    let build = |dir: &Path| {
+    write(
+        &dir.join("src/tables.hex"),
+        "@deriving(Query.Table)\n@name(\"notes\")\n\
+         pub type note = {@primary id: int, text: string}\n\
+         pub let schema = Sqlite.schema(\"main\", [notes])\n\
+         pub let ping = () => Pinger.Native.ping()\n",
+    );
+    let hex = |dir: &Path, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_hex"))
-            .args(["build"])
+            .args(args)
             .current_dir(dir)
             .env("HEX_CACHE", root.path().join("cache"))
             .env_remove("CARGO_TARGET_DIR")
             .output()
             .unwrap()
     };
+    let build = |dir: &Path| hex(dir, &["build"]);
+    // `hex db` and `hex doc` before the first build: they write the
+    // bindings of the package themselves, and build no crate.
+    for args in [&["doc"][..], &["db", "generate"]] {
+        let out = hex(&dir, args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(dir.join("migrations/main/0001_init.sql").is_file());
     let out = build(&dir);
     assert!(
         out.status.success(),

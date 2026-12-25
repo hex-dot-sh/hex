@@ -18,8 +18,6 @@ editors/vscode/dist
 # Written when the M6 example is built or run in place.
 /examples/m6/web/web
 /examples/m6/web/web.db
-# Written when the platform replica example is built in place.
-/examples/turso-app/turso-app
 /examples/m6/web/uploads/
 /examples/m6/web/*.tar.gz
 /bench/db/js/node_modules
@@ -31,6 +29,9 @@ editors/vscode/dist
 /site/web/web
 /site/web/dist
 editors/tree-sitter-hex/node_modules
+# Snapshots insta writes while a test runs.
+*.pending-snap
+*.snap.new
 # Written by scripts/site-deploy.sh.
 /site/cloudflare/dist
 /site/cloudflare/.wrangler

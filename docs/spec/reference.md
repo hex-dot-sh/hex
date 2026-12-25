@@ -126,7 +126,7 @@ let firstAdmin = (users: array<user>): option<user> => {
 - **`return` leaves the nearest function.** Inside a closure, it leaves that closure only, as in a JavaScript arrow function.
 - **`return`, `panic`, `break` and `continue` fit wherever a value is expected,** because the code after them never runs; that is why they work in `let ... else` blocks and in any branch of an `if` or `switch`.
 - **The returned value must match the function's return type,** like any other result.
-- **`hex fmt`** removes a `return` on the last line, where it adds nothing.
+- **`hex fmt`** removes a `return` on the last line, where it adds nothing. A `where` clause that would pass 80 columns breaks before `where`, and between its bounds when one line of them still would not.
 
 ### Mutable variables
 
@@ -169,6 +169,7 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 - **Labeled arguments** (`~name`) can be passed in any order, after the positional ones.
 - **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
 - **Signature order:** parameters, then return type, then trait bounds after `where`.
+- **No arguments:** a function without arguments is `() => body`, and its type is `() => t`, as in `let make: () => t` or a trait's `let zero: () => self`. `unit => t` is a function of one argument of type `unit`, called `f(())`; unlike ReScript, the two are different types, and the error for one in place of the other says so (D368).
 - **Type variables** such as `'a` stand for any type the caller chooses, and mean the same type throughout the definition that names them first. A local function can be generic too: in `let id = (x: 'b): 'b => x` inside another function, `'b` is `id`'s own, unless an enclosing annotation already names `'b`.
 - **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it (not built yet). Other closures capture the variable's value at the moment they are created. A closure handed over as a value is kept: `Array.push`, `Map.set`, `Channel.send` and `Shared.make` take what they are given, so a closure passed to one cannot change a `let mut` variable. And while a function changes a variable in place, as `xs->Array.sort(...)` does, the closure it runs may read that variable but not change it.
 - **Tuple parameters:** a parameter can be a tuple pattern, so pairs read as in JavaScript's `([k, v]) => ...`: ``m->Map.entries->Array.map(((k, v)) => `${k}=${v}`)``.
@@ -261,7 +262,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
   2. otherwise the one constructor of that name in scope;
   3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
 
-  The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
+  The expected type is known from an annotation, a parameter of the function called (also for the value on the left of `->`, which goes to the first parameter: `Center->rank`), a generic parameter whose type the arguments before it fix (`xs->Array.push(Center)` with `xs: array<align>`; arguments are read from left to right), a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), its place in a tuple whose type is expected (`let t: (align, int) = (Center, 1)`), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom (D367). `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
 - **In JSON,** an optional field that is `None` is left out entirely, and so is a field of an `option` type (D335). A `None` that is not a field, such as an item of an array, is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
@@ -281,6 +282,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
+- **Mutually recursive types** are written together, `type rec a = ... and b = ...`. The decorators above `type` belong to the first type; each later type has its own, written after its `and`: `and @deriving(Json) b = {items: array<a>}` (D368).
 
 ## 8. Traits
 
@@ -470,7 +472,7 @@ type t =
 
 ### Custom deriving
 
-A derive written in Hex implements a trait from the shape of a type (D150, D329; not built yet). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
+A derive written in Hex implements a trait from the shape of a type (D150, D329). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
 
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
@@ -594,7 +596,7 @@ A derive that builds values opens an `opaque` type all the same (D267 (ae)): `@d
 - Modules that use each other, two of them or a cycle of more, are an error that names them: a module is checked after the modules it uses, so what they share goes into another module.
 - A file does not name its own module: in `Geometry.hex`, `Geometry.epsilon` is an error that says `Geometry` is this file's own module, and its items are written without `Geometry.`. Its test file may, as a test in Go names the package it tests: `Geometry.test.hex` writes them with or without the name. `open Geometry` is an error in both.
 - A file built on its own, with no `hex.toml` (`hex build hello.hex`), sees only the `.hex` files beside it, not those in folders below.
-- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
+- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is; the one named like the package, `src/slugify.hex` in `slugify`, is the package itself, so its `make` is `Slugify.make` (section 13, D382). A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
 - `open` brings `pub` items into scope; inside a block it lasts only for that block. A name it brings is no definition of the module, so a module that opens `Html.Css.Selector` may define a constructor `Small` of its own. Where no type is expected, the module's own definition wins over one from `open`, and a later `open` over an earlier one, as for other names; where a type is expected, that type's constructor is taken (section 7; D331).
 - `include` copies another module's items into the current one.
@@ -694,7 +696,7 @@ Task.scope(s => {
 | `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
 | `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms` |
 | `Task.sleep(~ms)` | Pauses the current task |
-| `Task.isolate(f)` | Runs f in its own task and returns Error(panic) if it panics, so one buggy job cannot stop the others |
+| `Task.isolate(f)` | Runs f and returns Error(panic) if it panics, so one buggy job cannot stop the others; f runs on the calling task, with the rest of its stack |
 | `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
 | `Shared.make(v)` | Wraps a value for sharing between tasks |
 | `Shared.get(s)` | Returns the current value; never waits |
@@ -805,6 +807,7 @@ HexHttp = "hex/http"       # when a package of your own is named Http
 ```
 
 - **Names.** The key is the package's name: its name in the registry, or for a folder or a git repository the `name` in its own `hex.toml`; another key is an error that says the right one. In code the package is the module named by the last part of the key with a capital (`acme/slugify` is `Slugify`), or by `as`.
+- **The main module** (D382). The module of a package that is named like the package, `src/slugify.hex` in `acme/slugify`, is the package itself: a program writes `Slugify.make` and `Slugify.t` for what is in it, `@deriving(Slugify)` and `open Slugify` name it, and errors show its types as `Slugify.t`. The package's other modules stay beside it, as `Slugify.Text`; a file comes before a nested module of the main module with the same name. `as` renames all of it: with `as = "Slug"` it is `Slug.make`. A package needs no main module; without one, its name alone is not a module.
 - **`path`** reads a folder as it is now, with the changes that are not committed.
 - **`git`** (D111, D139, D317) reads one commit, of a URL or of a folder on this machine. One of `tag`, `rev` (the full sha of a commit) or `branch` is required. `dir` names the package's folder in the repository, for a repository that holds several; its `path` dependencies stay inside the repository, and its `git` dependencies are URLs. `hex.lock` records the commit and a checksum of its contents (the files, not an archive), so a tag that was moved is an error when the commit has to be downloaded, and a `branch` moves only with `hex update`. A commit is downloaded once into `~/.hex/cache/git`, from the archive of GitHub, GitLab or Codeberg, or with the `git` command for any other host, a private repository or a folder; `hex` keeps no credentials. A package with a git dependency cannot be published to a registry.
 - **Workspaces** (D110, D139). The root `hex.toml` lists the member folders, and is a member too when it has `[package]`. There is one `hex.lock` and one `target/`, in the root, and one version of each package for all members: building one member chooses versions for all of them, and a registry is named in the root only. `hex build`, `hex test` and `hex fmt` run for every member from the root, or for one with `-p <member>` (the binary of a member is written in its folder; the members share the compile cache in the root's `target/`). `{ workspace = true }` takes the member of that name (its `[package].name`), or the line of that name in `[workspace.dependencies]`, and may add `as`; a name that is both is an error in the root. `hex add` in a member writes that member's `hex.toml` and the lock in the root. Members that depend on each other in a circle are an error; types that two members share go in a member of their own.
@@ -877,7 +880,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
-- **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.1.0-pre.1"` in `Cargo.toml`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
+- **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
@@ -901,7 +904,7 @@ Choices made for v0.1, with the main alternative to each.
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
 | Imports | None; a module is found by its name, in the package, in hex.toml, among the built-in modules, then among the core modules | An import in every file, as in Go and Node |
 | Database choice | In code: the driver opens the database, and its type carries the dialect | A list of drivers or dialects in hex.toml |
-| SQLite engines | SQLite itself in `Sqlite`, and Turso (SQLite written again in Rust, in beta) as `Turso` beside it, for transactions that write at once | Turso under `Sqlite`, or Turso as a package |
+| SQLite engines | SQLite itself in `Sqlite`; Turso (SQLite written again in Rust, in beta) is the package `turso`, for transactions that write at once (D371) | Turso under `Sqlite`, or Turso as a built-in module |
 | Functors | Left out of v0.1 | OCaml-style functors |
 | Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
 | Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |

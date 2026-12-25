@@ -108,12 +108,14 @@ Sudah diputuskan:
 | Keputusan | Isi |
 | --- | --- |
 | D315 (a) | Hanya v0.1, sesudah M7; tanpa pratinjau. Latihan memakai rilis draf |
+| D384 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung |
 | D377 | Pratinjau pertama bernama `0.1.0-pre.1` (mengubah "tanpa pratinjau" di D315 (a), menurut D361 (f)); hak cipta "The Hex Authors" |
 | D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
 | D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
 | D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
 | D311 | M7 sebelum v0.1 |
 | D314 | Ekstensi editor terbit begitu siap, tidak menunggu rilis ini |
+| D385 | M7 diterima sebelum ekstensi terbit; nama publisher VS Code (T439) dan pengajuan Zed, Neovim dan Helix (sisa T441) pindah ke sini, REL21 |
 | D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
@@ -127,7 +129,6 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
 | Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
-| Dasar libc untuk `hex` di Linux: glibc lama atau musl statis | Diputuskan dari percobaan REL3 | REL3 |
 | Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
 | Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
@@ -180,7 +181,7 @@ dirinya; tidak ada jalur pencarian baru.
   dari arsip sumber), target dari `hex-codegen`. File `VERSION` buatan
   skrip install tidak lagi satu-satunya sumber. Test: snapshot bentuk
   barisnya; build tanpa `.git` tetap jalan dan menulis `unknown`.
-  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (4018384 2026-12-23,
+  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (b2d1bbb 2026-12-23,
     aarch64-macos)`; nomor versinya sendiri naik di REL19. Tanggalnya
     tanggal commit (UTC), bukan tanggal build, supaya dua build dari
     commit yang sama menulis baris yang sama. Tanpa repo git, `build.rs`
@@ -209,13 +210,38 @@ dirinya; tidak ada jalur pencarian baru.
     Tidak ditemukan simbol yang hanya ada di macOS baru, tetapi `hex`
     belum dijalankan di macOS lama. Versi tertua yang didukung ditulis
     sesudah dicoba di sana.
-- [ ] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
+- [x] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
   dengan dasar lama (build di image distro lama) lawan musl statis,
   dengan LLVM 19; hasilnya menjadi keputusan. Test:
   `scripts/release-check.sh` membaca `ldd` dan versi simbol glibc
   tertinggi; binary yang sama menjalankan `examples/m1` di image
   Debian dan Ubuntu LTS tertua yang masih didukung, satu image berbasis
   musl, arm64 dan x86-64 (Docker, D47).
+  - **Diputuskan (D384, 2026-12-24):** glibc 2.31, dibangun di Debian 11;
+    musl tidak dipakai, jadi image berbasis musl tidak ikut dicek.
+    Perbandingannya di D384.
+  - **Dibuat:** `scripts/release-linux.sh <target>` membangun `hex` dan
+    runtime-nya di Docker (`scripts/release-linux.Dockerfile`, dengan
+    `libstdc++`, zstd, zlib dan `libffi` statis) ke
+    `target/dist/linux/<target>/`, untuk `scripts/release.sh --from`.
+    `scripts/release-check.sh` juga membaca binary Linux, dari Mac pun:
+    hanya glibc sampai 2.31 dan `libgcc_s`. Ia memakai `objdump -p`, bukan
+    `ldd`, supaya tidak menjalankan binary-nya dan bisa untuk kedua
+    arsitektur. Image dan paket Debian 11 dikunci ke arsipnya per
+    2026-08-24, karena paketnya mulai hilang dari server utama.
+  - **Diuji (2026-12-24):** kelima `examples/m1`, debug dan `--release`,
+    lolos di Ubuntu 22.04 dan Debian 12 bersih (hanya `gcc` dan
+    `libc6-dev`), arm64 (`a72c0a6`) dan x86-64 (dari `main`, dengan
+    D376; teremulasi, dibangun sebelum skripnya ada). Keduanya butuh
+    glibc 2.30.
+  - **Selesai (2026-12-25):** arsip percobaan kedua arsitektur, dibangun
+    skripnya dari commit `0.1.0-pre.1`, lolos 17 langkah uji asap di
+    kedua distro (x86-64 teremulasi). `cargo test` penuh: empat test e2e
+    gagal, bukan karena kodenya: dua bagian suite yang jalan bersamaan
+    memakai pilihan paket yang berbeda, sehingga cargo mengganti
+    `libhex_runtime.a` di tengah test, dan mesinnya sedang penuh. Diulang
+    sendiri, test-test itu lolos, juga dengan `HEX_E2E_RELEASE=1`.
+    Linux arm64 `--quick` lolos.
 - [ ] **REL4: Susunan arsip dan `scripts/release.sh`.** Satu perintah
   membuat `hex-<versi>-<target>.tar.gz` (`bin/hex` dan
   `bin/libhex_runtime.a` di-strip, file lisensi, `VERSION`) dan
@@ -223,6 +249,9 @@ dirinya; tidak ada jalur pencarian baru.
   checkout kotor. Ukuran tiap arsip dicatat di sini, gzip lawan zstd.
   Test: arsip dibuka di folder kosong, isinya persis daftar yang
   diharapkan, dan `hex --version` dari sana cocok dengan tag.
+  - **Ditambah (D386, 2026-12-25):** `bin/hex-ffi/` dan
+    `bin/hex-ffi-macros/`, supaya paket dengan kode Rust, seperti `turso`,
+    bisa di-build oleh `hex` dari arsip. `0.1.0-pre.1` belum membawanya.
   - **Catatan hasil (2026-12-24, sebagian):** `scripts/release.sh`
     membuat arsip macOS arm64, dan mengemas `hex` dari tempat lain dengan
     `--from`. Menolak checkout kotor, versi yang tidak cocok, dan binary
@@ -270,6 +299,23 @@ dirinya; tidak ada jalur pencarian baru.
   terbuka diperiksa di tugas ini, bukan diandaikan. Dicoba dulu di repo
   privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
   dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
+
+### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
+
+- [ ] **REL21: Ekstensi editor terbit.** Sisa F7b M7 yang menunggu
+  nama dan repo publik (D385), dikerjakan menurut tugas aslinya di
+  `docs/plan-m7.md`:
+  - T439: nama publisher VS Code dicatat sebagai keputusan, lalu
+    `.vsix` yang sama terbit di Marketplace dan Open VSX (ditanyakan
+    dulu); tidak harus menunggu repo dibuka kalau namanya sudah ada.
+  - T441: `rev` di `editors/zed/extension.toml` diganti commit publik,
+    lalu pengajuan ke daftar ekstensi Zed, nvim-lspconfig,
+    nvim-treesitter dan Helix (`languages.toml` dan query di
+    `editors/helix/`), dan daftar periksa manual di `editors/README.md`
+    dijalankan Damaera pada `examples/m1/`.
+
+  Selesai kalau ekstensi VS Code terpasang dari kedua tempat, dan
+  keempat pengajuan terkirim dengan alamatnya dicatat di sini.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 
@@ -408,7 +454,8 @@ F1 bisa mulai sekarang dan tidak bergantung pada jawaban apa pun; F1
 menyentuh build `hex-cli` dan `hex-codegen`, jadi tidak sejajar dengan
 tugas M6 yang mengubah file yang sama. F5 menyentuh `add.rs` dan spec.
 F2 dan F6 hanya menyentuh berkas baru, `scripts/` dan `site/web`.
-REL19 dan REL20 menunggu M7.
+REL19 dan REL20 menunggu M7. REL21 menunggu repo dibuka, kecuali
+terbit di Marketplace dan Open VSX, yang hanya menunggu nama publisher.
 
 ## Belum di rencana ini
 

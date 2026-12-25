@@ -200,6 +200,14 @@ let testACommentDoesNotEndAVariant = () => {
   Test.equal(paidAt < mainAt, true)
 }
 
+// The arm after a comment of three lines is still the type's.
+let testALongCommentDoesNotEndAVariant = () => {
+  let source = "type kind =\n  | A  // one\n       // two\n       // three\n  | B  // four\n\nlet n = 1"
+  let wrapped = Runner.wrapExpr(source)
+  Test.equal(wrapped->String.startsWith("type kind =\n  | A"), true)
+  Test.equal(wrapped->String.includes("// three\n  | B"), true)
+}
+
 let testTheSetupGivesTheNamesASnippetUses = () => {
   let answer = Runner.execute(
     Runner.Expr,

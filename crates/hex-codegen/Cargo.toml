@@ -8,7 +8,7 @@ license.workspace = true
 hex-syntax = { path = "../hex-syntax" }
 hex-types = { path = "../hex-types" }
 # The object layout; programs link the staticlib (T37).
-hex-runtime = { path = "../hex-runtime" }
+hex-runtime = { package = "hex-runtime-core", path = "../hex-runtime" }
 # `incremental-cache`: compiled functions kept between builds (T95, D69).
 # `x86` and `arm64`: `hex build --target` builds for either (T141).
 cranelift-codegen = { version = "0.137", features = ["incremental-cache", "x86", "arm64"] }

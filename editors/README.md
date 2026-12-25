@@ -6,8 +6,19 @@ language configuration, and a client that starts `hex lsp`. Its README is the
 one users see; this one is for working on it.
 
 `tree-sitter-hex/` is the tree-sitter grammar and queries that Zed, Neovim and
-Helix use (T440); its README says how to work on it. `linguist/` is what
-GitHub Linguist asks for, prepared and not sent (T442).
+Helix use (T440); its README says how to work on it. `zed/` is the Zed
+extension, `neovim/` a folder for Neovim's runtimepath, and `helix/` the
+`languages.toml` tables and queries for Helix (T441); each has a README with
+its setup. `linguist/` is what GitHub Linguist asks for, prepared and not
+sent (T442).
+
+`cargo test -p hex-cli --test editors` checks the three: the queries of Zed
+and Helix are the grammar's with their capture names and compile, the files
+name what exists, a headless Neovim highlights `examples/m1/hello.hex` and
+gets hover, formatting and diagnostics from `hex lsp`, and `hx --health hex`
+finds the parser, the queries and `hex lsp`. Without `nvim`, `hx` or Node
+those parts say they were skipped; `HEX_REQUIRE_EDITORS=1` and
+`HEX_REQUIRE_TREESITTER=1` make that a failure.
 
 ## Work on it
 
@@ -94,3 +105,22 @@ And once without `hex`: start the editor with `PATH=/usr/bin:/bin` and
       button that opens the install page (`https://hex.sh/install`: it
       exists only once the site is published, D251).
 - [ ] With `hex.serverPath` set wrong, the message names the setting.
+
+## Checklist for Zed, Neovim and Helix by hand
+
+Once per editor, on `examples/m1`, with `hex` on `PATH`; set each up as its
+README says (Zed: **zed: install dev extension** on `editors/zed`; Neovim:
+`editors/neovim/build.sh` and the folder on the runtimepath; Helix: the
+tables of `editors/helix/languages.toml` and its queries in a configuration
+of its own, `XDG_CONFIG_HOME=/tmp/hex-hx hx examples/m1/shapes.hex`):
+
+- [ ] Highlighting: keywords, strings, a template with `${ }`, numbers,
+      comments, `@deriving`, a module and a constructor in different colours.
+- [ ] Introduce a type error: a diagnostic appears with its line.
+- [ ] Hover on a name shows its type.
+- [ ] Go to definition works on a function.
+- [ ] Format (Zed: format on save; Neovim: `vim.lsp.buf.format()`; Helix:
+      `:format`) gives what `hex fmt` gives.
+- [ ] Zed only: the outline lists the `let`s and types of the file, not the
+      `let`s inside functions.
+

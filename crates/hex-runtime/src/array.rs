@@ -468,8 +468,10 @@ pub unsafe extern "C" fn hex_drop_object_array(object: *mut Header, mode: u64) {
         return;
     }
     if owner(object).is_null() {
-        for index in 0..len(object) {
-            hex_dec(object_at(object, index));
+        let count = len(object) as usize;
+        if count > 0 {
+            let elements = data(object) as *const *mut Header;
+            crate::object::dec_all(std::slice::from_raw_parts(elements, count));
         }
     }
     release(object);

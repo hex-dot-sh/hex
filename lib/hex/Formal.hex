@@ -2,12 +2,12 @@
 // reach in a small world, as TLC checks TLA+. Only test files name it.
 // `verify` explores breadth first, keeping each state once with the state
 // and action it was reached from, so every trace it reports is a shortest
-// one. A run that panics runs again with each state on a task of its own
-// (`Task.isolate`), and the state that panics again with each call on its
-// own, so a run that does not panic pays nothing for it.
+// one. A run that panics runs again with each state inside `Task.isolate`,
+// and the state that panics again with each call on its own, so a run
+// that does not panic pays nothing for it.
 
 /**
-What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon` or `~symmetry` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), or a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`).
+What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon`, `~symmetry` or `~column` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`), or a pair of `~expect` that no problem found matches (`Expected`).
 */
 pub type kind =
   | Always
@@ -18,9 +18,11 @@ pub type kind =
   | Panic
   | TooManyStates
   | Symmetry
+  | NeverAccepted
+  | Expected
 
 /**
-A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` or `"~symmetry"` for a panic in one of them, `"~maxStates"`, and `"~symmetry"` for a problem of its key. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` `"~symmetry"` or `"~column"` for a panic in one of them, `"~maxStates"`, `"~symmetry"` for a problem of its key, the constructor for an action never accepted, and the name of the pair for one of `~expect` not met. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
 */
 pub type problem = {
   rule: string,
@@ -115,6 +117,14 @@ pub opaque type report<'s, 'a, 'e> = {
   givenStatus: option<'s => string>,
   givenTitle: option<string>,
   givenViews: array<(string, 's => string)>,
+  // The screen of a state, for the map the player opens on (D358 (c)).
+  givenScreen: option<'s => string>,
+  // The action constructors `~neverAccepted` lists (D357 (b)).
+  givenNeverAccepted: array<string>,
+  // The column `~column` gave each action, in the order of `~actions`
+  // (D357 (c)): `None` without it, and for an action it panicked on, which
+  // keeps the column it has without it.
+  givenColumns: array<option<string>>,
   // The doc functions of statuses, actions and errors (D267 (aq)), read
   // only by the readers, which collect the meanings as they walk the steps.
   givenStatusDoc: option<'s => option<string>>,
@@ -127,6 +137,12 @@ pub opaque type report<'s, 'a, 'e> = {
   // (-1 for none) and the action of the step (-1 for the state itself),
   // so that the player can load its trace.
   foundAt: array<(int, int)>,
+  // Every problem the run found, `~expect` or not, with where each was
+  // found, for the results of rules and witnesses; and the problems
+  // `~expect` matched (D357 (a)), with their messages saying so.
+  actual: array<problem>,
+  metProblems: array<problem>,
+  metAt: array<(int, int)>,
 }
 
 // A `found`, built by a function so that the record is never taken for
@@ -980,24 +996,125 @@ let listed = (names: array<string>): string => {
 let count = (n: int, one: string, many: string): string =>
   if n == 1 { `1 ${one}` } else { `${n} ${many}` }
 
-// The warning `verify` and `sample` print for the action constructors
-// never accepted.
-let warnings = (b: bounds): array<string> =>
-  if b.neverAccepted->Array.length > 0 {
-    let names = listed(b.neverAccepted)
-    let wording = if b.runs->Option.isSome {
-      "in every state the runs tried; the runs may be too few or too short, the world too small, or a guard wrong"
-    } else {
-      "in every state; the world may be too small, or a guard wrong"
+// `~expect`, after checking that each pair names a rule, a witness or
+// `"step"`, before the run, since a misspelt name would only say that it
+// holds.
+let expectOf = (
+  m: model<'s, 'a, 'e>,
+  given: option<array<(string, int)>>,
+): option<array<(string, int)>> => {
+  let mut names = ["step"]
+  for (name, _) in m.always { names->Array.push(name) }
+  for (name, _) in m.moves { names->Array.push(name) }
+  for (name, _) in m.alwaysReach { names->Array.push(name) }
+  for (name, _) in m.reach { names->Array.push(name) }
+  for (name, _) in m.reachMove { names->Array.push(name) }
+  for (name, _) in given->Option.getOr([]) {
+    if !names->Array.includes(name) {
+      panic(
+        `Formal.verify: ~expect names "${name}", which is no rule or witness of this check, nor "step": check its spelling`,
+      )
     }
-    [`step rejected ${names} ${wording}`]
+  }
+  given
+}
+
+// A problem's message as `verify` prints it when `~expect` matched it: its
+// first line says so, before the colon that opens its trace.
+let markedExpected = (message: string): string => {
+  let mut lines = message->String.split("\n")
+  let first = lines->Array.unsafeGet(0)
+  lines[0] = if first->String.endsWith(":") {
+    `${first->String.unsafeSlice(0, String.length(first) - 1)}, as expected:`
+  } else {
+    `${first}, as expected`
+  }
+  lines->Array.join("\n")
+}
+
+// The warning `sample` prints for the action constructors never accepted
+// that `~neverAccepted` does not list; `verify` makes each a problem
+// instead (D357 (b3)).
+let warnings = (b: bounds, allowed: array<string>): array<string> => {
+  let names = b.neverAccepted->Array.filter(n => !allowed->Array.includes(n))
+  if b.runs->Option.isSome && names->Array.length > 0 {
+    [
+      `step rejected ${listed(names)} in every state the runs tried; the runs may be too few or too short, the world too small, or a guard wrong`,
+    ]
   } else {
     []
   }
+}
+
+// `~neverAccepted`, after checking that it names only constructors of
+// `~actions`, since a misspelt name would allow nothing.
+let allowedOf = (
+  who: string,
+  actions: array<'a>,
+  given: option<array<string>>,
+): array<string> where 'a: Show => {
+  let allowed = given->Option.getOr([])
+  let mut names = []
+  for a in actions {
+    let name = constructor(`${a}`)
+    if !names->Array.includes(name) { names->Array.push(name) }
+  }
+  for name in allowed {
+    if !names->Array.includes(name) {
+      panic(
+        `${who}: ~neverAccepted names ${name}, which is no action constructor of ~actions (${names->Array.join(", ")}): check its spelling`,
+      )
+    }
+  }
+  allowed
+}
+
+// The column `~column` gives each action (D357 (c)), all on one task, and
+// each call on its own only when that panics, as `explore` checks a state:
+// `None` for every action without `~column`, and for one it panics on,
+// which keeps its column; with the first such action and the panic's
+// message.
+let columnsGiven = (
+  actions: array<'a>,
+  column: option<'a => string>,
+): (array<option<string>>, option<(string, string)>) where 'a: Show => {
+  let none: option<string> = None
+  let Some(f) = column else { return (actions->Array.map(_ => none), None) }
+  switch isolated(() => actions->Array.map(a => Some(f(a)))) {
+  | Ok(names) => (names, None)
+  | Error(_) => {
+    let mut names = []
+    let mut first = None
+    for a in actions {
+      switch isolated(() => f(a)) {
+      | Ok(name) => names->Array.push(Some(name))
+      | Error(e) => {
+        names->Array.push(none)
+        if first == None { first = Some((`${a}`, e)) }
+      }
+      }
+    }
+    (names, first)
+  }
+  }
+}
+
+// What follows a count of rules broken or witnesses not reached when
+// `~expect` matched `met` of those `failed` (D357 (a2)): ", as expected"
+// when it matched all of them, " (1 as expected)" when only some.
+let asExpected = (failed: int, met: int): string =>
+  if met == 0 {
+    ""
+  } else if met == failed {
+    ", as expected"
+  } else {
+    ` (${met} as expected)`
+  }
 
 // How many rules hold, for the first line: "2 rules hold", "1 of 2 rules
-// broken"; `after` is said after the rules that hold.
-let rulesText = (rules: int, held: int, after: string): string =>
+// broken"; `after` is said after the rules that hold, and `met` is how
+// many of those broken `~expect` matched.
+let rulesText = (rules: int, held: int, after: string, met: int): string =>
   if rules == 0 {
     "no rules"
   } else if held == rules {
@@ -1007,7 +1124,8 @@ let rulesText = (rules: int, held: int, after: string): string =>
       `${rules} rules hold${after}`
     }
   } else {
-    `${rules - held} of ${count(rules, "rule", "rules")} broken`
+    let broken = rules - held
+    `${broken} of ${count(rules, "rule", "rules")} broken${asExpected(broken, met)}`
   }
 
 // The first line `verify` prints: the bounds, how many rules hold and how
@@ -1019,14 +1137,17 @@ let summaryLine = (
   held: int,
   witnesses: int,
   witnessed: int,
+  metRules: int,
+  metWitnesses: int,
 ): string => {
-  let ruleText = rulesText(rules, held, "")
+  let ruleText = rulesText(rules, held, "", metRules)
   let witnessText = if witnesses == 0 {
     "no witnesses"
   } else if witnessed == witnesses {
     `${count(witnesses, "witness", "witnesses")} reached`
   } else {
-    `${witnesses - witnessed} of ${count(witnesses, "witness", "witnesses")} not reached`
+    let missed = witnesses - witnessed
+    `${missed} of ${count(witnesses, "witness", "witnesses")} not reached${asExpected(missed, metWitnesses)}`
   }
   let size = `${count(b.states, "state", "states")} and ${count(b.steps, "step", "steps")}`
   let deep = if b.complete {
@@ -1051,7 +1172,7 @@ let sampleLine = (
   held: int,
 ): string => {
   let size = `${count(b.states, "state", "states")} and ${count(b.steps, "step", "steps")}`
-  `Formal.sample checked ${covered}, ${size}: ${rulesText(rules, held, " in them")}`
+  `Formal.sample checked ${covered}, ${size}: ${rulesText(rules, held, " in them", 0)}`
 }
 
 // `~views`, or a panic of `fn` (`Formal.verify`, `Formal.sample`) that
@@ -1447,14 +1568,14 @@ let quotedEnd = (s: shown, at: int): option<int> => {
 }
 
 // The constructor path of an action, what a view of `~views` names its
-// columns by (D267 (z)): every constructor in what `Show` writes for it, in
+// columns by without `~column` (D267 (z)): every constructor in what `Show` writes for it, in
 // order and apart by a space, without the values they carry, so that
 // `Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`. A
 // constructor is a name that starts with an upper case letter, outside a
 // string or a character; `Map.fromEntries` and `Set.fromArray`, how `Show`
 // writes a `Map` and a `Set`, and the floats `NaN` and `Infinity` are not
 // constructors. A text with none is named by `constructor`.
-pub(package) let constructorPath = (text: string): string => {
+let constructorPath = (text: string): string => {
   let s = shownOf(text)
   let n = s.chars->Array.length
   let mut names = []
@@ -1489,6 +1610,14 @@ pub(package) let constructorPath = (text: string): string => {
   } else {
     names->Array.join(" ")
   }
+}
+
+// The last constructor of an action's constructor path, what the screen
+// map names a move by (D358 (c)): `Browser("s1", OnSession(Login(7)))` is
+// `Login`.
+pub(package) let lastConstructor = (text: string): string => {
+  let path = constructorPath(text)->String.split(" ")
+  path->Array.unsafeGet(path->Array.length - 1)
 }
 
 // What a constructor applied to `args` is: `Map.fromEntries` and
@@ -1959,6 +2088,32 @@ let replayLines = (actions: array<string>): array<string> => {
 
 // The trace of a problem in words: each step with what it changed, the
 // state, and the call of `replay` that runs it again.
+// The fields of a state's text, one a line, when it reads as a record or a
+// tuple; none otherwise.
+let fieldsOf = (text: string): array<(string, string)> =>
+  switch shapeOf(text) {
+  | Some(ShowRecord(_, fields)) =>
+    fields->Array.map(((name, value)) => (name, shapeText(value)))
+  | Some(ShowTuple(_, items)) =>
+    items->Array.entries->Array.map(((k, value)) => (`${k}`, shapeText(value)))
+  | _ => []
+  }
+
+// The lines of a trace that show `state` after `label`: one line when it
+// fits in 80 columns, and else, when the state reads as a record or a
+// tuple, the label alone and one field a line under it (FV39).
+let stateLines = (label: string, state: string): array<string> => {
+  let one = `    ${label}: ${state}`
+  let fields = if one->String.length > 80 { fieldsOf(state) } else { [] }
+  if fields->Array.length == 0 {
+    [one]
+  } else {
+    let mut lines = [`    ${label}:`]
+    for (name, value) in fields { lines->Array.push(`      ${name}: ${value}`) }
+    lines
+  }
+}
+
 let traceStory = (
   trace: array<string>,
   changes: array<array<string>>,
@@ -1966,7 +2121,7 @@ let traceStory = (
   state: string,
 ): string => {
   let mut lines = stepLines(trace, changes)
-  lines->Array.push(`    ${label}: ${state}`)
+  for line in stateLines(label, state) { lines->Array.push(line) }
   if trace->Array.length > 0 {
     for line in replayLines(trace) { lines->Array.push(line) }
   }
@@ -2032,8 +2187,10 @@ let mergedOf = (
   for line in stepLines(trace, changesTo(w, f.at, f.via)) {
     lines->Array.push(line)
   }
-  lines->Array.push(`    state: ${state}`)
-  lines->Array.push(`    stored for its key: ${stored}`)
+  for line in stateLines("state", state) { lines->Array.push(line) }
+  for line in stateLines("stored for its key", stored) {
+    lines->Array.push(line)
+  }
   for line in replayLines(trace) { lines->Array.push(line) }
   (state, lines->Array.join("\n"))
 }
@@ -2060,7 +2217,11 @@ let finish = (
   status: option<'s => string>,
   title: option<string>,
   views: array<(string, 's => string)>,
+  screen: option<'s => string>,
   docs: docs<'s, 'a, 'e>,
+  allowed: array<string>,
+  expect: option<array<(string, int)>>,
+  columns: (array<option<string>>, option<(string, string)>),
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let actions = m.actions
   let within = m.within
@@ -2141,6 +2302,15 @@ let finish = (
     problems
     ->Array.push(problemOf("~maxStates", TooManyStates, 0, [], "", message))
     foundAt->Array.push((-1, -1))
+  }
+  let (given, columnPanic) = columns
+  switch columnPanic {
+  | Some((action, e)) => {
+    let message = `~column panicked on action ${action}: ${e}`
+    problems->Array.push(problemOf("~column", Panic, 0, [], "", message))
+    foundAt->Array.push((-1, -1))
+  }
+  | None => ()
   }
   for f in found {
     let trace = if f.at >= 0 {
@@ -2227,6 +2397,19 @@ let finish = (
       foundAt->Array.push((-1, -1))
     }
   }
+  // A run that expects problems is one with a planted bug, often cut
+  // short at its deepest problem, and reaching every action is the fixed
+  // design's check (D359 (C)). An empty `~expect` expects none.
+  let planted = expect->Option.getOr([])->Array.length > 0
+  if sampled->Option.isNone && !planted {
+    for name in bounds.neverAccepted {
+      if !allowed->Array.includes(name) {
+        let message = `action ${name} is never accepted: step rejected it in ${covered}. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong`
+        problems->Array.push(noState(name, NeverAccepted, message))
+        foundAt->Array.push((-1, -1))
+      }
+    }
+  }
   // The rules by name: a name in both `~always` and `~moves` once, then
   // each of `~alwaysReach`.
   let mut ruleNames = []
@@ -2251,6 +2434,80 @@ let finish = (
     ruleNames->Array.push(name)
     ruleKinds->Array.push("alwaysReach")
   }
+  // `~expect` (D357 (a)): a problem a pair matches by name and steps is
+  // left out of `problems`, and a pair that matches none is a problem of
+  // its own, which takes the place of a problem of its name, if any.
+  let pairs = expect->Option.getOr([])
+  let mut used = pairs->Array.map(_ => false)
+  let mut kept: array<problem> = []
+  let mut keptAt: array<(int, int)> = []
+  let mut met: array<problem> = []
+  let mut metAt: array<(int, int)> = []
+  let mut printed: array<string> = []
+  let wanted = (name: string, n: int): string =>
+    if name == "step" {
+      `step was expected to panic after ${stepsText(n)}`
+    } else if witnessNames->Array.includes(name) {
+      `witness "${name}" was expected never reached`
+    } else {
+      `rule "${name}" was expected broken after ${stepsText(n)}`
+    }
+  for (k, p) in problems->Array.entries {
+    let exact =
+      pairs
+      ->Array.entries
+      ->Array.findIndex(
+        ((j, (name, n))) => !used->Array.unsafeGet(j) && name == p.rule && n == p.steps,
+      )
+    let named =
+      pairs
+      ->Array.entries
+      ->Array.findIndex(((j, (name, _))) => !used->Array.unsafeGet(j) && name == p.rule)
+    switch (exact, named) {
+    | (Some(j), _) => {
+      used[j] = true
+      let q = {...p, message: markedExpected(p.message)}
+      met->Array.push(q)
+      metAt->Array.push(foundAt->Array.unsafeGet(k))
+      printed->Array.push(q.message)
+    }
+    | (None, Some(j)) => {
+      used[j] = true
+      let (name, n) = pairs->Array.unsafeGet(j)
+      let message = `${wanted(name, n)}, but ${p.message}`
+      kept
+      ->Array.push(
+        problemOf(name, Expected, p.steps, p.trace, p.state, message),
+      )
+      keptAt->Array.push(foundAt->Array.unsafeGet(k))
+      printed->Array.push(message)
+    }
+    | (None, None) => {
+      kept->Array.push(p)
+      keptAt->Array.push(foundAt->Array.unsafeGet(k))
+      printed->Array.push(p.message)
+    }
+    }
+  }
+  for (j, (name, n)) in pairs->Array.entries {
+    if !used->Array.unsafeGet(j) {
+      let but = if name == "step" {
+        "did not"
+      } else if witnessNames->Array.includes(name) {
+        "is reached"
+      } else {
+        "holds"
+      }
+      let message = `${wanted(name, n)}, but ${but}`
+      kept->Array.push(noState(name, Expected, message))
+      keptAt->Array.push((-1, -1))
+      printed->Array.push(message)
+    }
+  }
+  let metRules =
+    met->Array.filter(p => ruleNames->Array.includes(p.rule))->Array.length
+  let metWitnesses =
+    met->Array.filter(p => witnessNames->Array.includes(p.rule))->Array.length
   let summary = switch sampled {
   | Some(_) => sampleLine(bounds, covered, run.rules, run.held)
   | None =>
@@ -2261,18 +2518,25 @@ let finish = (
       run.held + reachRules - reachBroken,
       witnessNames->Array.length,
       run.witnessed,
+      metRules,
+      metWitnesses,
     )
   }
-  let mut lines = [summary]
-  for line in warnings(bounds) { lines->Array.push(`  warning: ${line}`) }
-  for p in problems {
-    lines->Array.push("")
-    lines->Array.push(p.message)
+  // The line with the bounds is shown when the test passes too (D267 (p));
+  // the rest only when it fails, or with `-v` (FV33).
+  Test.logAlways(summary)
+  let mut lines = []
+  for line in warnings(bounds, allowed) {
+    lines->Array.push(`  warning: ${line}`)
   }
-  Console.log(lines->Array.join("\n"))
+  for message in printed {
+    lines->Array.push("")
+    lines->Array.push(message)
+  }
+  if lines->Array.length > 0 { Console.log(lines->Array.join("\n")) }
   let report: report<'s, 'a, 'e> = {
     world: w,
-    problems,
+    problems: kept,
     bounds,
     rules: ruleNames,
     ruleKinds,
@@ -2283,11 +2547,17 @@ let finish = (
     givenStatus: status,
     givenTitle: title,
     givenViews: views,
+    givenScreen: screen,
+    givenNeverAccepted: allowed,
+    givenColumns: given,
     givenStatusDoc: docs.docsStatus,
     givenActionDoc: docs.docsAction,
     givenErrorDoc: docs.docsError,
     givenModel: m,
-    foundAt,
+    foundAt: keptAt,
+    actual: problems,
+    metProblems: met,
+    metAt,
   }
   report
 }
@@ -2297,13 +2567,17 @@ let finish = (
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored: it forgets what no rule reads, such as the effects of the last step, and must not rename ids, since the next step would then name them by their new names and a trace would not be a run of `step`. A panic in `step`, a rule, `~within`, `~canon` or `~symmetry` is a `Panic` problem with its trace, and the run goes on.
 
+An action constructor (what `Show` writes for an action before the first `(`) that `step` accepted in no state is a `NeverAccepted` problem, also in a run that did not check every reachable state: the world may be too small, or a guard wrong. `~neverAccepted` lists the constructors no state should accept, such as an action that only a bug planted in `step` accepts; one listed may still be accepted, so a bug matrix needs nothing more. A name in `~neverAccepted` that is no constructor of `~actions` panics.
+
+`~expect` lists the problems a run should find, for a bug planted in `step` (a bug matrix): each pair is the name of a rule, a witness, or `"step"` for a panic in `step`, and the steps of its problem, 0 for a witness never reached. A problem a pair matches by name and steps is not in `problems`, so `Test.equal(Formal.problems(report), [])` and a model check pass when and only when the run finds what was expected; it is printed (when the test fails, or with `-v`) and on the page with ", as expected", the first line says "1 of 27 rules broken, as expected", and the player shows it without the mark of a problem. A pair that matches nothing is an `Expected` problem: "rule "x" was expected broken after 3 steps, but holds", or, when a problem of that name was found with other steps, followed by it ("..., but rule "x" is broken after 4 steps:"), in its place. A run whose `~expect` has a pair makes no `NeverAccepted` problems, since a run cut at the depth of its bug need not reach every action; an empty `~expect` is as none. A name in `~expect` that is no rule or witness of the run, nor `"step"`, panics.
+
 `~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. `Formal.symmetric([Symmetry.ids([M1, M2]), ...])` makes the key from the values of the ids, which need a type of their own (an `int` that is an id cannot be told from a count); a key can also be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). Either is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. `~column` names the column of each action instead, in the table of `~status` and in each view, for actions that hold an id as a constructor (`BounceSpike(Mb0)` is a column per id without it): `~column=a => switch a { | BounceSpike(_) => "BounceSpike" | Send(_, _) => "Send" }`. Actions given one name share a column. It also names the arrows of `diagram` (its `~label` wins), the actions of the page's `## Actions`, each with the meaning of the first of its actions that has one, and the groups of the player's actions; `paths`, `follow`, `bounds.neverAccepted` and `~neverAccepted` stay by constructor, and the screens by the last one. `verify` calls it once per action; a panic in it is a `Panic` problem whose rule is `"~column"`, and the action keeps its column. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing. `~screen` names the screen of a state, for the map `hex verify --play` opens on when the root reducer of an app joins several models (`~screen=app => if loggedIn(app) { "Trail" } else { "Session" }`): drawn as a view, its moves named by the last constructor of the action, and each screen named as a module linking to that module's model check; nothing else reads it.
 
 `~statusDoc`, `~actionDoc` and `~errorDoc` give the meanings of the statuses, actions and errors the page names, for a reader who does not read the code (D267 (aq)): each returns the doc of a state, an action or an error, as `Doc.of` does for a variant with `@deriving(Doc)`: `~statusDoc=s => Doc.of(statusOf(s))`, `~actionDoc=Doc.of`, `~errorDoc=Doc.of`. A meaning is the first paragraph of that doc, up to its first blank line, its lines joined with one space; `None`, or an empty paragraph, is none. A status's is that of the first state stored with the text `~status` gives, an action's that of the first action of `~actions` with that constructor that has one, and an error's that of the first error with that text that has one. `page`, `hex verify`, `--json` and `hex verify --play` show them; `verify` only keeps the functions, which the readers call as they draw, so they cost a run nothing, and what `verify` prints, `table`, `diagram` and `paths` stay as they are.
 
-It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
+It prints one line with its bounds and how many rules hold, and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), the state is one line, or one field a line when that line would pass 80 columns and the state is a record or a tuple, and under it one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
 ## Examples
 
@@ -2344,14 +2618,19 @@ pub let verify = (
   ~maxDepth: option<int>=?,
   ~canon: option<'s => 's>=?,
   ~symmetry: option<'s => 's>=?,
+  ~neverAccepted: option<array<string>>=?,
+  ~expect: option<array<(string, int)>>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~column: option<'a => string>=?,
+  ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
   ~actionDoc: option<'a => option<string>>=?,
   ~errorDoc: option<'e => option<string>>=?,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let views = viewsOf("Formal.verify", views)
+  let allowed = allowedOf("Formal.verify", actions, neverAccepted)
   let m: model<'s, 'a, 'e> = {
     init,
     actions,
@@ -2365,6 +2644,7 @@ pub let verify = (
     canon,
     symmetry,
   }
+  let expected = expectOf(m, expect)
   let limit = maxStates->Option.getOr(1000000)
   let run = switch isolated(
     () => explore(m, limit, maxDepth, false, status, views),
@@ -2377,7 +2657,21 @@ pub let verify = (
     docsAction: actionDoc,
     docsError: errorDoc,
   }
-  finish(m, run, maxDepth, limit, None, status, title, views, docs)
+  finish(
+    m,
+    run,
+    maxDepth,
+    limit,
+    None,
+    status,
+    title,
+    views,
+    screen,
+    docs,
+    allowed,
+    expected,
+    columnsGiven(actions, column),
+  )
 }
 
 // `sample` (FV15, D267 (aa), (ab)): random runs with a fixed seed, for a
@@ -2910,7 +3204,7 @@ let wander = (
 }
 
 /**
-`sample(~init, ~actions, ~step, ...)` checks a model too big for `verify` with random runs: each of `~runs` runs (1000 when left out) starts at `init` and takes up to `~steps` steps (50 when left out). In each state on its way every action of `actions` is tried, each step `step` accepts is checked with `~moves` and the state it reaches with `~always`, and then one of the accepted steps is taken at random; a state with none, or outside `~within`, ends the run. The runs come from `~seed` (0 when left out), so the same call makes the same runs each time, on every platform and with both backends. It takes the arguments of `verify` but `~reach`, `~reachMove`, `~alwaysReach`, `~maxStates` and `~maxDepth`, the meanings of `~statusDoc`, `~actionDoc` and `~errorDoc` included, and returns the same `report`, which says it is not complete: a `verify...` function may return it, `hex test` fails on its problems, and `hex verify` writes its page.
+`sample(~init, ~actions, ~step, ...)` checks a model too big for `verify` with random runs: each of `~runs` runs (1000 when left out) starts at `init` and takes up to `~steps` steps (50 when left out). In each state on its way every action of `actions` is tried, each step `step` accepts is checked with `~moves` and the state it reaches with `~always`, and then one of the accepted steps is taken at random; a state with none, or outside `~within`, ends the run. The runs come from `~seed` (0 when left out), so the same call makes the same runs each time, on every platform and with both backends. It takes the arguments of `verify` but `~reach`, `~reachMove`, `~alwaysReach`, `~maxStates` and `~maxDepth`, the meanings of `~statusDoc`, `~actionDoc` and `~errorDoc` included, and returns the same `report`, which says it is not complete: a `verify...` function may return it, `hex test` fails on its problems, and `hex verify` writes its page. An action constructor the runs never saw accepted and `~neverAccepted` does not list is a warning, not a problem, since the runs do not try every state.
 
 Each rule broken is reported once, with a trace made as short as it can: steps of the trace that found it are dropped while what is left still breaks the same rule in the same way (in its last state, its last step, or by the same panic), and the trace the report keeps is that one, so `page`, the `replay` line and `hex verify --play` show it. Nothing is saved: the seed finds the same problem again. A rule that holds in a sample held in every state the runs met; it says nothing of the states they did not meet. Pass `~runs` and `~steps` of 1 or more.
 
@@ -2941,8 +3235,11 @@ pub let sample = (
   ~moves: option<array<(string, ('s, 'a, result<'s, 'e>) => bool)>>=?,
   ~within: option<'s => bool>=?,
   ~canon: option<'s => 's>=?,
+  ~neverAccepted: option<array<string>>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~column: option<'a => string>=?,
+  ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
   ~actionDoc: option<'a => option<string>>=?,
@@ -2952,6 +3249,7 @@ pub let sample = (
   ~seed: option<int>=?,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let views = viewsOf("Formal.sample", views)
+  let allowed = allowedOf("Formal.sample", actions, neverAccepted)
   let runs = runs->Option.getOr(1000)
   let most = steps->Option.getOr(50)
   let seed = seed->Option.getOr(0)
@@ -2988,11 +3286,25 @@ pub let sample = (
     docsError: errorDoc,
   }
   let sampled = Some((runs, most, seed))
-  finish(m, run, None, 0, sampled, status, title, views, docs)
+  finish(
+    m,
+    run,
+    None,
+    0,
+    sampled,
+    status,
+    title,
+    views,
+    screen,
+    docs,
+    allowed,
+    None,
+    columnsGiven(actions, column),
+  )
 }
 
 /**
-`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken, each panic and a problem of `~symmetry` in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached. It is empty when every rule holds within the bounds; `bounds` says what those were.
+`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken, each panic and a problem of `~symmetry` in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached, then each action constructor never accepted that `~neverAccepted` does not list, then each pair of `~expect` that matched no problem; a problem `~expect` matched is not there, and one of a name `~expect` gave other steps is in the place of its `Expected` problem. It is empty when every rule holds within the bounds; `bounds` says what those were.
 
 ## Examples
 
@@ -3135,12 +3447,14 @@ let statusesOf = (
 // and each status once (see `statusesOf`). `drawingView` is whether it is
 // a view of `~views`, which draws only the steps that move it, with its
 // columns named by `constructorPath` (D267 (z)); else every step is drawn,
-// with its columns named by `constructor`.
+// with its columns named by `constructor`. `~column` names both (see
+// `columnNames`).
 type drawing = {
   drawingGraph: graph,
   drawingEach: array<string>,
   drawingRows: array<string>,
   drawingView: bool,
+  drawingScreen: bool,
 }
 
 let drawingOf = (
@@ -3154,6 +3468,7 @@ let drawingOf = (
     drawingEach: each,
     drawingRows: rows,
     drawingView: false,
+    drawingScreen: false,
   }
   d
 }
@@ -3199,6 +3514,7 @@ let drawingFrom = (
     drawingEach: each,
     drawingRows: rowsOf(g, each),
     drawingView: view,
+    drawingScreen: false,
   }
   out
 }
@@ -3234,22 +3550,48 @@ let constructors = (actions: array<'a>): array<string> where 'a: Show => {
   out
 }
 
-// The name of each action's column in `by`: its constructor, or its
-// constructor path in a view.
-let columnNames = (
-  actions: array<'a>,
-  by: drawing,
+// The group of each action: the column `~column` gave it (D357 (c)), else
+// its constructor. The table of a status names its columns by it, and the
+// page's `## Actions` and the player's actions group by it.
+pub(package) let groupNames = (
+  r: report<'s, 'a, 'e>,
 ): array<string> where 'a: Show =>
-  if by.drawingView {
-    actions->Array.map(a => constructorPath(`${a}`))
+  r.world.actions
+  ->Array.entries
+  ->Array.map(((i, a)) =>
+    r.givenColumns->Array.unsafeGet(i)->Option.getOr(constructor(`${a}`))
+  )
+
+// Whether `~column` named an action's group.
+pub(package) let columned = (r: report<'s, 'a, 'e>): bool =>
+  r.givenColumns->Array.some(Option.isSome)
+
+// The name of each action's column in `by`: its group, or in a view the
+// column `~column` gave it, else its constructor path. A screen's are the
+// last constructor, whatever `~column` gives (D358 (c)).
+let columnNames = (
+  r: report<'s, 'a, 'e>,
+  by: drawing,
+): array<string> where 'a: Show => {
+  let actions = r.world.actions
+  if by.drawingScreen {
+    actions->Array.map(a => lastConstructor(`${a}`))
+  } else if by.drawingView {
+    actions
+    ->Array.entries
+    ->Array.map(
+      ((i, a)) =>
+        r.givenColumns->Array.unsafeGet(i)->Option.getOr(constructorPath(`${a}`)),
+    )
   } else {
-    constructors(actions)
+    groupNames(r)
   }
+}
 
 // The meanings of the names the tables of a page have (D267 (aq)), each
 // list `None` when its function was not given to `verify`: each status of
-// the drawing by `~status`, in the order of its rows; each action
-// constructor, in the order of `~actions`; and each error text a step was
+// the drawing by `~status`, in the order of its rows; each action group
+// (see `groupNames`), in the order of `~actions`; and each error text a step was
 // rejected with, in the order of that text. A name with no meaning has
 // `None`. A page with views and no status has no statuses, and its actions
 // and errors are those of all the steps.
@@ -3262,7 +3604,7 @@ pub(package) type meanings = {
 // The meanings of the page drawn as `main` and `views`, read from the
 // drawings the readers made anyway: `~statusDoc` is called once per status,
 // on the first visit of that status; `~actionDoc` on the actions until each
-// constructor has a meaning; the errors' meanings were collected when the
+// group (see `groupNames`) has a meaning; the errors' meanings were collected when the
 // steps were tried again (see `tryAgain`). Without the functions, nothing
 // is called.
 let meaningsOf = (
@@ -3312,7 +3654,7 @@ let meaningsOf = (
   | None => None
   | Some(_) if drawn->Option.isNone => Some([])
   | Some(f) => {
-    let names = constructors(w.actions)
+    let names = groupNames(r)
     let mut order = []
     let mut meant: Map.t<string, string> = Map.make()
     for (i, name) in names->Array.entries {
@@ -3423,15 +3765,19 @@ let statusFor = (
   }
 
 // What `table` draws, and `hex verify --play` too: a row per status, a
-// column per action constructor, and for the cell of row `k` and column
-// `c`, at `k * width + c`, the statuses a step went to, the errors it was
-// rejected with, and whether one panicked. `cellNote` says when the run
-// was not complete. In a view, a cell has only the statuses a step went to
-// other than its row's, none rejected or panicked, and a column none of
-// whose steps moves the view is left out (D267 (z)).
+// column per action constructor (or per column `~column` gives), and for
+// the cell of row `k` and column `c`, at `k * width + c`, the statuses a
+// step went to, the errors it was rejected with, and whether one
+// panicked. `cellNote` says when the run was not complete. In a view, a
+// cell has only the statuses a step went to other than its row's, none
+// rejected or panicked, and a column none of whose steps moves the view is
+// left out (D267 (z)). `cellNames` has the column of each action of
+// `~actions`, by position, so that a link of a column takes one of its
+// actions.
 pub(package) type cells = {
   cellRows: array<string>,
   cellColumns: array<string>,
+  cellNames: array<string>,
   cellTo: array<array<string>>,
   cellRejected: array<array<string>>,
   cellPanicked: array<bool>,
@@ -3448,7 +3794,7 @@ let cellsOf = (
   let each = by.drawingEach
   let rows = by.drawingRows
   let view = by.drawingView
-  let names = columnNames(w.actions, by)
+  let names = columnNames(r, by)
   let mut columns = []
   // The column of each action, or -1 for one `only` leaves out.
   let mut columnOf = []
@@ -3531,6 +3877,7 @@ let cellsOf = (
   let out: cells = {
     cellRows: rows,
     cellColumns: keep->Array.map(c => columns->Array.unsafeGet(c)),
+    cellNames: names,
     cellTo: went,
     cellRejected: no,
     cellPanicked: panics,
@@ -3573,7 +3920,7 @@ let tableLines = (
 }
 
 /**
-`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so. Without `~status`, the one given to `verify` is used, and with neither `table` panics.
+`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), or per name the `~column` given to `verify` gives, in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so. Without `~status`, the one given to `verify` is used, and with neither `table` panics.
 
 ## Examples
 
@@ -3605,14 +3952,9 @@ let diagramLines = (
   let each = by.drawingEach
   let rows = by.drawingRows
   let view = by.drawingView
-  let mut names = []
-  for i in 0 to w.actions->Array.length - 1 {
-    let a = w.actions->Array.unsafeGet(i)
-    names->Array.push(switch label {
-    | Some(f) => f(a)
-    | None if view => constructorPath(`${a}`)
-    | None => constructor(`${a}`)
-    })
+  let names = switch label {
+  | Some(f) => w.actions->Array.map(f)
+  | None => columnNames(r, by)
   }
   // Each pair of statuses a step of an action `only` keeps went between,
   // with the names of its actions; the statuses a step of any action left;
@@ -3682,7 +4024,7 @@ let diagramLines = (
 }
 
 /**
-`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so. Without `~status`, the one given to `verify` is used, and with neither `diagram` panics.
+`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by the `~column` given to `verify`, or by `~label`, which wins. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so. Without `~status`, the one given to `verify` is used, and with neither `diagram` panics.
 
 ## Examples
 
@@ -4057,7 +4399,9 @@ pub let follow = (
     }
   }
   let shortest = out->Array.toSorted((x, y) => compare(x.steps, y.steps))
-  let mut lines = [
+  // Its first line is shown when the test passes too, as that of
+  // `verify` (D267 (p), FV33).
+  Test.logAlways(
     followLine(
       r,
       sequences->Array.length,
@@ -4066,14 +4410,23 @@ pub let follow = (
       statesProbed,
       out->Array.length,
     ),
-  ]
+  )
+  let mut lines = []
   for d in shortest->Array.slice(0, 2) {
     lines->Array.push("")
     lines->Array.push(d.message)
   }
-  Console.log(lines->Array.join("\n"))
+  if lines->Array.length > 0 { Console.log(lines->Array.join("\n")) }
   out
 }
+
+// ", as expected" after the result of a problem `~expect` matched.
+let metText = (r: report<'s, 'a, 'e>, p: problem): string =>
+  if r.metProblems->Array.some(q => q.rule == p.rule && q.kind == p.kind) {
+    ", as expected"
+  } else {
+    ""
+  }
 
 // What a rule's or a witness's line of `page` says.
 let ruleResult = (r: report<'s, 'a, 'e>, name: string): string => {
@@ -4083,13 +4436,15 @@ let ruleResult = (r: report<'s, 'a, 'e>, name: string): string => {
         || p.kind == Move
         || p.kind == AlwaysReach
         || p.kind == Panic)
-  switch r.problems->Array.find(mine) {
-  | Some(p) =>
-    switch p.kind {
+  switch r.actual->Array.find(mine) {
+  | Some(p) => {
+    let result = switch p.kind {
     | Move => `broken by step ${p.steps}`
     | Panic => `panicked after ${stepsText(p.steps)}`
     | _ => `broken after ${stepsText(p.steps)}`
     }
+    `${result}${metText(r, p)}`
+  }
   | None => "holds"
   }
 }
@@ -4098,9 +4453,9 @@ let witnessResult = (r: report<'s, 'a, 'e>, name: string): string => {
   let mine = (p: problem) =>
     p.rule == name
       && (p.kind == Reach || p.kind == ReachMove || p.kind == Panic)
-  switch r.problems->Array.find(mine) {
-  | Some(p) if p.kind == Panic => "panicked"
-  | Some(_) => "not reached"
+  switch r.actual->Array.find(mine) {
+  | Some(p) if p.kind == Panic => `panicked${metText(r, p)}`
+  | Some(p) => `not reached${metText(r, p)}`
   | None => "reached"
   }
 }
@@ -4193,7 +4548,7 @@ let pageText = (
       lines->Array.push(`| ${cell(name)} | ${witnessResult(r, name)} |`)
     }
   }
-  let warned = warnings(r.bounds)
+  let warned = warnings(r.bounds, r.givenNeverAccepted)
   if warned->Array.length > 0 {
     lines->Array.push("")
     lines->Array.push("## Warnings")
@@ -4204,6 +4559,16 @@ let pageText = (
     lines->Array.push("")
     lines->Array.push("## Problems")
     for p in r.problems {
+      lines->Array.push("")
+      lines->Array.push("```text")
+      lines->Array.push(p.message)
+      lines->Array.push("```")
+    }
+  }
+  if r.metProblems->Array.length > 0 {
+    lines->Array.push("")
+    lines->Array.push("## Expected problems")
+    for p in r.metProblems {
       lines->Array.push("")
       lines->Array.push("```text")
       lines->Array.push(p.message)
@@ -4229,7 +4594,7 @@ let pageText = (
 }
 
 /**
-`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. Then, for each view of the `~views` given to `verify`, in that order, a part headed `## View: ` and its name, with its table and its diagram under `### Table` and `### Diagram`, which draw only the steps that change the view's status, in columns named by the constructors of the action (see `verify`). When `verify` was given `~statusDoc`, `~actionDoc` or `~errorDoc`, sections `## Statuses`, `## Actions` and `## Rejections` come right before the table, one for each function given: a table `| Name | Meaning |` with each status of the table's rows, each action constructor of its columns, or each error its cells name, in the order of its text, and an empty cell for one with no meaning; a section with no names, such as `## Rejections` of a model that rejects nothing, is left out. With views and no status there are no statuses, and `## Actions` and `## Rejections` come once, before the first view, with every action constructor and every error of the steps. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram but those of its views.
+`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning of a `sample` for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. Then, for each view of the `~views` given to `verify`, in that order, a part headed `## View: ` and its name, with its table and its diagram under `### Table` and `### Diagram`, which draw only the steps that change the view's status, in columns named by the constructors of the action (see `verify`). When `verify` was given `~statusDoc`, `~actionDoc` or `~errorDoc`, sections `## Statuses`, `## Actions` and `## Rejections` come right before the table, one for each function given: a table `| Name | Meaning |` with each status of the table's rows, each action constructor of its columns, or each error its cells name, in the order of its text, and an empty cell for one with no meaning; a section with no names, such as `## Rejections` of a model that rejects nothing, is left out. With views and no status there are no statuses, and `## Actions` and `## Rejections` come once, before the first view, with every action constructor and every error of the steps. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram but those of its views.
 
 ## Examples
 
@@ -4256,6 +4621,8 @@ let problemName = (p: problem): string =>
   | Reach | ReachMove => `witness "${p.rule}"`
   | TooManyStates => "~maxStates"
   | Symmetry => "~symmetry"
+  | NeverAccepted => `action ${p.rule}`
+  | Expected => `~expect "${p.rule}"`
   | Panic =>
     if p.rule == "step" || p.rule->String.startsWith("~") {
       `a panic in ${p.rule}`
@@ -4294,7 +4661,7 @@ let movesOf = (
   let w = r.world
   let g = by.drawingGraph
   let each = by.drawingEach
-  let names = columnNames(w.actions, by)
+  let names = columnNames(r, by)
   let mut seen: Set.t<string> = Set.make()
   let mut out = []
   for i in 0 to each->Array.length - 1 {
@@ -4458,20 +4825,18 @@ let checkJson = (
       ),
     )
   }
-  let problems = r.problems
-  ->Array.map(
-    p =>
-      jsonObject(
-        [
-          ("rule", jsonText(p.rule)),
-          ("kind", jsonText(`${p.kind}`)),
-          ("steps", `${p.steps}`),
-          ("trace", jsonTexts(p.trace)),
-          ("state", jsonText(p.state)),
-          ("message", jsonText(p.message)),
-        ],
-      ),
-  )
+  let problemJson = (p: problem): string =>
+    jsonObject(
+      [
+        ("rule", jsonText(p.rule)),
+        ("kind", jsonText(`${p.kind}`)),
+        ("steps", `${p.steps}`),
+        ("trace", jsonTexts(p.trace)),
+        ("state", jsonText(p.state)),
+        ("message", jsonText(p.message)),
+      ],
+    )
+  let problems = r.problems->Array.map(problemJson)
   let mut fields = [
     ("module", jsonText(moduleAt(at))),
     ("function", jsonText(name)),
@@ -4482,9 +4847,15 @@ let checkJson = (
     ("bounds", bounds),
     ("rules", jsonList(rules)),
     ("witnesses", jsonList(witnesses)),
-    ("warnings", jsonTexts(warnings(b))),
+    ("warnings", jsonTexts(warnings(b, r.givenNeverAccepted))),
     ("problems", jsonList(problems)),
   ]
+  // Only a report with problems `~expect` matched has them, so that the
+  // document of one without is as it was.
+  if r.metProblems->Array.length > 0 {
+    fields
+    ->Array.push(("expected", jsonList(r.metProblems->Array.map(problemJson))))
+  }
   let (main, views) = drawingsOf(r, r.givenStatus)
   switch main {
   | Some(by) => for field in drawingJson(r, by) { fields->Array.push(field) }
@@ -4561,12 +4932,13 @@ pub(package) let actionTexts = (
 // error when it rejects it, 2 and the message when it panics. `playNext`
 // has, for each action, the status after it when `step` accepts it and the
 // report has a status. `playViews` has the name and the status of each view
-// of `~views`, and `playViewNext` for each view what `playNext` has for the
+// of `~views`, `playScreen` the screen `~screen` gives (D358 (c)), and
+// `playViewNext` for each view what `playNext` has for the
 // status (D267 (y)). `playStatusDoc` has the meaning `~statusDoc` gives the
 // state, `playActionDocs` the one `~actionDoc` gives each action, and
 // `playErrorDocs` the one `~errorDoc` gives the error of each action
 // `step` rejects here (D267 (aq)); `None` without the function, or when it
-// panics.
+// panics. `playGroups` has the group of each action (see `groupNames`).
 pub(package) type played = {
   playSteps: array<(int, string, array<string>)>,
   playStop: option<(int, string)>,
@@ -4579,10 +4951,12 @@ pub(package) type played = {
   playActions: array<(string, int, string)>,
   playNext: array<option<string>>,
   playViews: array<(string, string)>,
+  playScreen: option<string>,
   playViewNext: array<array<option<string>>>,
   playStatusDoc: option<string>,
   playActionDocs: array<option<string>>,
   playErrorDocs: array<option<string>>,
+  playGroups: array<string>,
 }
 
 // The status `f` gives a state the player shows, or what it panicked with.
@@ -4619,16 +4993,112 @@ let verdict = (r: result<bool, string>): string =>
   | Error(e) => `panicked: ${e}`
   }
 
-// The fields of a state's text, one a line, when it reads as a record or a
-// tuple; none otherwise.
-let fieldsOf = (text: string): array<(string, string)> =>
-  switch shapeOf(text) {
-  | Some(ShowRecord(_, fields)) =>
-    fields->Array.map(((name, value)) => (name, shapeText(value)))
-  | Some(ShowTuple(_, items)) =>
-    items->Array.entries->Array.map(((k, value)) => (`${k}`, shapeText(value)))
-  | _ => []
+// How many stored states a static page includes the graph of. One file
+// holds 35,000; it does not hold 1.9 million (FV28, D267 (r)).
+let staticLimit = 35000
+
+// One stored state of that graph. `staticVia` is the action that reached
+// it, "" for the first, and `staticParent` is -1 there.
+pub(package) type staticNode = {
+  staticState: string,
+  staticStatus: string,
+  staticDepth: int,
+  staticParent: int,
+  staticVia: string,
+  staticExpanded: bool,
+}
+
+// One action tried on `staticFrom`. `staticDest` is the stored state it
+// reached, -1 when rejected, -2 when accepted to a state the run did not
+// store, and -3 when `step` or `~canon` panicked.
+pub(package) type staticEdge = {
+  staticFrom: int,
+  staticAction: string,
+  staticDest: int,
+  staticDetail: string,
+}
+
+// The graph a static page can hold. Above `staticLimit`, `staticFits` is
+// false and the nodes and edges are empty, so the actions are not tried
+// again: that is the limit.
+pub(package) type staticGraph = {
+  staticFits: bool,
+  staticStates: int,
+  staticSymmetry: bool,
+  staticNodes: array<staticNode>,
+  staticEdges: array<staticEdge>,
+}
+
+// The states `verify` stored, and every action it tried on one it
+// expanded, for `hex verify --html`. An accepted action points at the
+// stored state, which with `~symmetry` is the one kept for that key.
+pub(package) let explored = (
+  r: report<'s, 'a, 'e>,
+): staticGraph where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let w = r.world
+  let n = w.visits->Array.length
+  let symmetry = w.symmetry->Option.isSome
+  let empty: staticGraph = {
+    staticFits: n <= staticLimit,
+    staticStates: n,
+    staticSymmetry: symmetry,
+    staticNodes: [],
+    staticEdges: [],
   }
+  if n > staticLimit {
+    empty
+  } else {
+    let blank = (_s: 's): string => ""
+    let asking = switch r.givenStatus {
+    | Some(f) => Some(f)
+    | None => Some(blank)
+    }
+    let g = graphOf(w, true, asking, None)
+    let mut nodes = []
+    let mut edges = []
+    for i in 0 to n - 1 {
+      let v = w.visits->Array.unsafeGet(i)
+      let via = if v.via < 0 {
+        ""
+      } else {
+        `${w.actions->Array.unsafeGet(v.via)}`
+      }
+      let status = switch r.givenStatus {
+      | Some(f) => statusNow(f, v.state)
+      | None => ""
+      }
+      let node: staticNode = {
+        staticState: `${v.state}`,
+        staticStatus: status,
+        staticDepth: v.depth,
+        staticParent: v.parent,
+        staticVia: via,
+        staticExpanded: g.expanded->Array.unsafeGet(i),
+      }
+      nodes->Array.push(node)
+      if g.expanded->Array.unsafeGet(i) {
+        let mut e = g.first->Array.unsafeGet(i)
+        let upto = g.first->Array.unsafeGet(i + 1)
+        while e < upto {
+          let detail = if e < g.text->Array.length {
+            g.text->Array.unsafeGet(e)
+          } else {
+            ""
+          }
+          let edge: staticEdge = {
+            staticFrom: i,
+            staticAction: `${w.actions->Array.unsafeGet(g.action->Array.unsafeGet(e))}`,
+            staticDest: g.dest->Array.unsafeGet(e),
+            staticDetail: detail,
+          }
+          edges->Array.push(edge)
+          e = e + 1
+        }
+      }
+    }
+    {...empty, staticNodes: nodes, staticEdges: edges}
+  }
+}
 
 // Replays `trace`, positions in `~actions`, from `~init` through `step`
 // as it returns states: `~canon` is not applied, so the player follows
@@ -4671,6 +5141,10 @@ pub(package) let playAt = (
   | None => None
   }
   let views = r.givenViews->Array.map(((name, f)) => (name, statusNow(f, now)))
+  let screen = switch r.givenScreen {
+  | Some(f) => Some(statusNow(f, now))
+  | None => None
+  }
   let note = switch m.within {
   | Some(f) =>
     switch isolated(() => f(now)) {
@@ -4759,10 +5233,12 @@ pub(package) let playAt = (
     playActions: actions,
     playNext: next,
     playViews: views,
+    playScreen: screen,
     playViewNext: viewNext,
     playStatusDoc: meaningNow(r.givenStatusDoc, now),
     playActionDocs: m.actions->Array.map(a => meaningNow(r.givenActionDoc, a)),
     playErrorDocs: errorDocs,
+    playGroups: groupNames(r),
   }
   view
 }
@@ -4830,6 +5306,8 @@ let kindText = (k: kind): string =>
   | Panic => "panic"
   | TooManyStates => "~maxStates"
   | Symmetry => "~symmetry"
+  | NeverAccepted => "~neverAccepted"
+  | Expected => "~expect"
   }
 
 // The first line of a problem's message, without the colon before its
@@ -4925,6 +5403,26 @@ pub(package) let tracesOf = (
       ),
     )
   }
+  // A problem `~expect` matched is shown, but not as a problem (D357 (a2)).
+  for (k, p) in r.metProblems->Array.entries {
+    let (at, via) = r.metAt->Array.unsafeGet(k)
+    let (trace, failing) = if at >= 0 {
+      traceWith(w, at, via)
+    } else {
+      (None, None)
+    }
+    out
+    ->Array.push(
+      tracedOf(
+        problemName(p),
+        kindText(p.kind),
+        headline(p.message),
+        false,
+        trace,
+        failing,
+      ),
+    )
+  }
   for (name, want) in m.reach {
     if witnessResult(r, name) == "reached" {
       let at = switch isolated(() => firstVisit(w, want)) {
@@ -4989,13 +5487,19 @@ let drawnFrom = (
   out
 }
 
-// What `drawnOf` gives: the status's drawing, each view's, the meanings.
-pub(package) type drawnAll = (option<drawn>, array<drawn>, meanings)
+// What `drawnOf` gives: the status's drawing, each view's, the meanings,
+// and the screen's.
+pub(package) type drawnAll = {
+  allStatus: option<drawn>,
+  allViews: array<drawn>,
+  allMeanings: meanings,
+  allScreen: option<drawn>,
+}
 
 // What the report's status draws, or `None` when `verify` was given no
 // `~status`; then what each view of `~views` draws, in the order given;
-// then the meanings the page lists. The steps are tried again once for all
-// of them.
+// then the meanings the page lists, and what `~screen` draws. The steps
+// are tried again once for all but the screen.
 pub(package) let drawnOf = (
   r: report<'s, 'a, 'e>,
 ): drawnAll where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
@@ -5005,7 +5509,22 @@ pub(package) let drawnOf = (
   | None => None
   }
   let drawnViews = views->Array.map(((name, by)) => drawnFrom(r, name, by))
-  (status, drawnViews, meaningsOf(r, main, views))
+  // The screen is drawn as a view, with its moves named by their last
+  // constructor (D358 (c)); its steps are tried again on their own.
+  let screen = switch r.givenScreen {
+  | Some(f) => {
+    let by = drawingFrom(r, stepsOf(r), f, true)
+    Some(drawnFrom(r, "screen", {...by, drawingScreen: true}))
+  }
+  | None => None
+  }
+  let all: drawnAll = {
+    allStatus: status,
+    allViews: drawnViews,
+    allMeanings: meaningsOf(r, main, views),
+    allScreen: screen,
+  }
+  all
 }
 
 // What `hex verify` does with the report of each model check: in the

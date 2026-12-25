@@ -250,7 +250,8 @@ ternyata terkena Gatekeeper).
   dihitung ke $5), dari Cloudflare R2 (10 GB gratis, unduhan tidak
   dibayar, tetapi akun kedua), atau repo dibuka dulu (REL6, REL7).
   Dijawab di DEP0, sesudah ukuran arsipnya diketahui (DEP13).
-  - **Catatan hasil (2026-12-24):** `0.1.0-pre.1` (commit 37031c1) untuk
+  - **Catatan hasil (2026-12-24):** `0.1.0-pre.1` (commit 37031c1 di
+    riwayat lama, 58dccf2 sesudah riwayat dibersihkan) untuk
     macOS arm64 diunggah dari mesin ini dengan
     `scripts/release-publish.sh` ke bucket R2 `hex-releases`, dilayani
     `https://dl.hex.sh`. Workflow CI belum ada.

@@ -149,6 +149,15 @@ let views = [
   ("plan of user 2", (app: t) => `${Billing.plan(app.billing, 2)}`),
 ]
 
+// What browser b1 shows, the map `hex verify --play` opens on (D358 (c)):
+// the login of `Session` until a user logs in, then the collections of
+// `Trail`. Each is the name of a module, so the map links to its model.
+let screen = (app: t): string =>
+  switch userOf(app, "b1") {
+  | Some(_) => "Trail"
+  | None => "Session"
+  }
+
 let verifyRulesHoldAcrossModules = () =>
   Formal.verify(
     ~init=start(),
@@ -177,6 +186,7 @@ let verifyRulesHoldAcrossModules = () =>
     ~reachMove=[("an API key logs an entry", aKeyLogs)],
     ~alwaysReach=[("everyone can go back to the free plan", backToFree)],
     ~views,
+    ~screen,
   )
 
 // spec/questions.md, question 1, as the checker finds it: with the rule that a

@@ -5,11 +5,14 @@ members = [
     "crates/hex-types",
     "crates/hex-codegen",
     "crates/hex-runtime",
+    "crates/hex-runtime/archive",
     "crates/hex-cli",
     "crates/hex-lsp",
     "crates/hex-ffi",
     "crates/hex-ffi-macros",
 ]
+# The Zed extension is built by Zed, to WASM, with its own lock file (T441).
+exclude = ["editors/zed"]
 
 [workspace.package]
 version = "0.1.0-pre.1"
@@ -22,5 +25,5 @@ insta = "1"
 # The runtime in one codegen unit (T83): with several, adding any function
 # can move others into another unit, where they are no longer inlined, and
 # the HTTP benchmark then moved by 10% for no change of its own.
-[profile.release.package.hex-runtime]
+[profile.release.package.hex-runtime-core]
 codegen-units = 1

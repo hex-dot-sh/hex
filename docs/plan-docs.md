@@ -317,8 +317,8 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   HEAD`. Tidak termasuk: installer untuk mesin lain, `hex --version`
   dengan commit (perubahan compiler, diusulkan terpisah), dan Linux.
 
-  Catatan hasil (2026-11-29, sesi Sonnet; commit `5327195`):
-  - **Terpasang** di `~/.hex/bin` dari commit `55f0f0c`: pohon bersih
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `7b1987e`):
+  - **Terpasang** di `~/.hex/bin` dari commit `b00764a`: pohon bersih
     saat itu, build inkremental 36 detik. `VERSION` berisi `commit <sha>`
     dan `date <UTC>`.
   - **Skrip** seperti di atas, ditambah dua hal: pohon dan HEAD diperiksa
@@ -333,7 +333,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     (4 test) dan `hex doc` di salinan `examples/site/`. Sesi perencana
     mengulang satu build paket kecil dengan `hex` terpasang, dan
     memastikan `crates/`, `lib/` dan `Cargo.*` tidak berubah antara
-    `55f0f0c` dan commit DOC2.
+    `b00764a` dan commit DOC2.
   - **Belum:** baris PATH di `~/.zshrc` (milik Damaera; `hex` yang diketik
     masih paket bun sampai itu ditambah, jadi sesi memanggil
     `~/.hex/bin/hex` atau mengatur PATH sendiri). Tidak dicoba: paket
@@ -373,7 +373,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   yang tidak dijawab D192 ditulis di spec sesuai usulan dan ditanyakan
   sebagai D212 di bawah. Test: `cargo test -p hex-syntax --test corpus`
   lolos (2 test). Tidak ada kode.
-  Commit `32641b0`. Diperiksa sesi perencana: diff hanya menyentuh
+  Commit `82b28b2`. Diperiksa sesi perencana: diff hanya menyentuh
   `docs/spec/stdlib.md` dan `docs/roadmap.md`, dan test korpus lolos
   saat dijalankan ulang.
 - [x] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
@@ -408,7 +408,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `cargo test` penuh, fmt, clippy, `bench/check.sh --stats-only` (tanpa
   regresi) dan cek Linux arm64 `--quick` lolos; satu test di luar tugas
   ini (`websockets_over_tls`, hanya di putaran release) gagal sekali di
-  run penuh dan lolos saat dijalankan ulang sendirian. Commit `6143ea5`.
+  run penuh dan lolos saat dijalankan ulang sendirian. Commit `35001dd`.
   - **Cara menyeberang:** datar, seperti `Toml`. Rust berjalan lurus di
     atas event dan memberi larik `step` (24 kasus, lewat `hex-ffi`, tanpa
     `unsafe`); `Markdown.hex` melipatnya menjadi pohon dengan tumpukan di
@@ -443,7 +443,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   cocok didaftar satu per satu dengan alasannya; teks dengan `<script>`
   tetap ter-escape; id judul yang kembar; contoh doc.
 
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `e89dbb4`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `eda6d3e`):
   - **`Markdown.toHtml(doc, ~allowHtml=false)`** di akhir
     `lib/hex/Markdown.hex`, ditulis di Hex, tanpa perubahan runtime,
     `Cargo.*` atau snapshot lain.
@@ -487,7 +487,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   halaman HTML; snapshot HTML yang ada tidak berubah; argumen yang tidak
   dikenal tetap error dengan usage.
 
-  Catatan hasil (2026-11-29, sesi Sonnet; commit `9221bec`):
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `c7cac6f`):
   - **`hex doc --json`** menulis `target/doc/doc.json` dan tidak menulis
     HTML. Datanya dari `pages()` yang sama dengan HTML. `linkify`
     dipecah: `link_spans` menghitung rentang untuk keduanya. Penulis
@@ -522,7 +522,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   - **Tidak dites:** gagal tulis ke `target/doc`, dan signature dengan
     karakter di luar ASCII (tidak ada di stdlib).
   - **`hex` dipasang ulang** sesudahnya (`scripts/install.sh`, commit
-    `ee7a088`, 40 detik), dan `hex doc --json` dicoba dengan `hex`
+    `b9ec247`, 40 detik), dan `hex doc --json` dicoba dengan `hex`
     terpasang di satu paket kecil di luar repo.
 - [x] **DOC6: `hex doc` merender Markdown** (D211 (e); sesudah DOC3,
   tidak menahan situs): doc comment di halaman HTML dirender dengan
@@ -531,7 +531,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `hex doc` "terbaca utuh". Test: snapshot halaman dengan kode sebaris,
   daftar, tabel dan contoh; doc comment berisi `<b>` tetap ter-escape.
 
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `300ec6d`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `e18278c`):
   - **Penulis HTML kecil** di `doc.rs` di atas event `pulldown-cmark`
     (tanpa fitur `html`, jadi tanpa crate baru dan tanpa penyatuan fitur
     dengan runtime), dengan dialek yang sama dengan modul `Markdown`.
@@ -571,7 +571,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `docs_site_builds` di file sendiri, `crates/hex-cli/tests/docs_site.rs`
   (kedua backend).
 
-  Catatan hasil (2026-11-29, sesi Sonnet; commit `f4497e4`):
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `caac598`):
   - **Paket `docs` di `docs/site/`:** `routes.hex`, `toc.hex`,
     `layout.hex`, `pages.hex`, `app.hex`, `public.hex`, `site.hex`,
     `options.hex` (`@deriving(Flag)`), `sources.hex`, `main.hex`,
@@ -611,14 +611,14 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 
   Ditambah 2026-11-29: T216 (`Http.static` dan `Mime`) selesai di M6
-  (`6bf203a`), jadi di tugas ini `src/public.hex` (satu route per file)
+  (`e6122f0`), jadi di tugas ini `src/public.hex` (satu route per file)
   diganti `Http.static`, dan pewarna dari DOC10 dipasang ke blok kode.
   Test: setiap `##` dari ketiga file punya halaman (dibandingkan dengan
   daftar judul yang dibaca langsung dari file); dua judul yang memberi
   alamat sama adalah error build yang menyebut keduanya; snapshot satu
   bab pendek; file spec yang hilang memberi error yang menyebut path-nya
   dan flag untuk mengubahnya.
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `54513a6`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `11d3504`):
   - **38 halaman dari spec:** overview 8 bab, reference 14, stdlib 9,
     masing-masing ditambah satu halaman buku (`/overview`, `/reference`,
     `/stdlib`) untuk judul `#`, pengantarnya dan daftar babnya.
@@ -683,7 +683,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   gabungan teks tokennya sama persis dengan sumbernya; kode yang tidak
   lengkap (string tidak ditutup) tidak membuat build gagal.
 
-  Catatan hasil (2026-11-29, sesi Sonnet; commit `2f3463b`):
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `bd9f8bf`):
   - **`docs/site/src/highlight.hex`:** `Highlight.tokens(code)` memberi
     `{kind, text}`, `Highlight.toHtml(code)` memberi `<span
     class="tok-...">`, dan `Highlight.forLanguage(language, code)`
@@ -707,7 +707,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     belum.
   - **Tidak dites:** warna di browser, dan halaman dengan kode tersorot
     (belum ada).
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `640bfeb`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `7a6f3ea`):
   - **`/std` dan 63 halaman modul** dari `doc.json`: 1.470 item, 1.481
     tautan signature, dan 645 tautan dari nama di dalam backtick (237 di
     halaman modul, 408 di halaman bahasa). Build kini menulis 100 file
@@ -751,7 +751,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
   Test: paket uji dengan satu tautan halaman yang salah dan satu
   `#anchor` yang salah, snapshot pesannya; situs sungguhan lolos.
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `9b3d24f`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `89c4492`):
   - **Situs sungguhan lolos:** 99 halaman, 8.807 tautan di dalam situs
     dicek, 0 ke luar, 0 rusak, 0 id ganda. Build mencetaknya sebagai
     baris kedua sesudah `wrote dist/`.
@@ -795,8 +795,8 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   setiap alamat di dalamnya lolos pengecekan DOC11; snapshot untuk paket
   uji kecil. Skripnya dicoba dengan tangan di browser, dan itu dicatat
   di catatan hasil.
-  Catatan hasil (2026-11-30, sesi Sonnet; commit `1237814`, perbaikan
-  sesudah tinjauan `0a00c78`):
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `18ce230`, perbaikan
+  sesudah tinjauan `0182172`):
   - **Yang dibuat:** `search.hex` (`Search.entries`: satu entri per item
     `pub`, per modul, per bab `##` dan per `###` di dalam bab),
     `Routes.SearchJson` (`/search.json`, ditulis build dan dijawab
@@ -828,7 +828,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     itu; run pertamanya berhenti di `package.rs` karena
     `index.crates.io` tidak terjangkau dari sandbox.
   - **Ditemukan saat tinjauan (sesi perencana), dibetulkan di
-    `0a00c78`:** kalau `search.json` gagal dimuat, skrip memintanya
+    `0182172`:** kalau `search.json` gagal dimuat, skrip memintanya
     ulang tanpa henti selama isi kotak tidak berubah (dengan `fetch`
     yang dibuat selalu gagal: 6,4 juta panggilan dalam 1,5 detik).
     Sekarang satu ketikan satu permintaan, dan pesan gagalnya langsung
@@ -836,7 +836,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     punya runner JavaScript, jadi peringkat hasil dan perilaku skrip
     hanya dicoba dengan tangan.
   - **Diperiksa sesi perencana:** kedua diff dibaca; `hex test` (83) dan
-    build dengan `hex` terpasang (c37c2e5); setiap alamat `search.json`
+    build dengan `hex` terpasang (67bfe10); setiap alamat `search.json`
     dicocokkan dengan halaman dan `id` di `dist/` oleh skrip terpisah (0
     yang salah); di browser dari server sungguhan: `router` memberi
     kedua `Http.router`, `/std/all` memuat 1.470 item, dan percobaan
@@ -865,7 +865,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   reference §7 dan stdlib §3 (tabel hash berurutan sisip). Salah ketik
   dan tautan dibetulkan langsung di spec. Cek: daftar temuan di catatan
   hasil, masing-masing dengan nomor keputusan atau commit-nya.
-  Catatan hasil (2026-11-30, sesi Opus; commit `32d7f7f`):
+  Catatan hasil (2026-11-30, sesi Opus; commit `357cd26`):
   - **28 temuan:** 7 pertentangan, 11 kalimat basi atau berbeda dari
     kode, 6 catatan kerja yang akan tampil ke umum, 3 temuan dogfooding
     yang ditandai untuknya, dan 1 salah ketik. Rujukan silang ("section
@@ -890,7 +890,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
   juga menulis `404.html` dari halaman "Not found" situs, dengan `Fs`
   sendiri (D213 (a)). Sejak 2026-11-30 `Http.notFound` ada di M6 (D239,
-  `470d220`); kalau `Http.prerender` di sana bisa menulis jawaban itu,
+  `53bb46c`); kalau `Http.prerender` di sana bisa menulis jawaban itu,
   DOC14 memakainya sebagai ganti `Fs`. Test e2e: kedua backend di macOS dan
   Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
@@ -902,7 +902,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     kalau ada, dan saringan `hidden` di `Search` dihapus, supaya
     halaman dan pencarian tidak bisa berbeda. `404.html` memakai layout
     yang sama, jadi kotak cari dan `search.js` ikut dicek di sana.
-  Catatan hasil (2026-12-01, sesi Sonnet; commit `021a9d6`):
+  Catatan hasil (2026-12-01, sesi Sonnet; commit `4fa8926`):
   - **`scripts/docs.sh [folder]`:** memakai `hex` dari `HEX` atau PATH
     dan menolak yang bukan toolchain Hex (paket npm bernama sama ditolak
     dengan pesan). Di `docs/site/` ia menjalankan `hex doc --json`, `hex
@@ -936,7 +936,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     clippy bersih; halaman 404 dan kotak carinya di browser.
   - **Diperiksa sesi perencana:** diff dan skrip dibaca;
     `scripts/docs.sh` dua kali ke dua folder dengan `hex` terpasang
-    (c37c2e5), `diff -r` kosong; tiga penolakan skrip dicoba (PATH yang
+    (67bfe10), `diff -r` kosong; tiga penolakan skrip dicoba (PATH yang
     hanya memuat paket npm, folder `.`, folder `docs`); `hex test` (84);
     `docs_site_builds` di macOS dengan kedua backend, diulang karena
     sesi itu memformat ulang test-nya sesudah run macOS terakhirnya;
@@ -993,9 +993,9 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   bawah.
   Catatan hasil (2026-11-30, sesi Opus; sepuluh commit, hanya
   `docs/spec/` dan satu snapshot):
-  - **Per keputusan:** D244 `5c74d2b`, D246 `4c2ea58`, D247 `d6eea09`,
-    D248 `f96582e`, D245 `09423bb` dan `f9e9ca8`, D249 `909a90d` dan
-    `b086e08`, D225 `293edba`, D243 `5c01884`. Test korpus lolos sebelum
+  - **Per keputusan:** D244 `d924949`, D246 `1b15a73`, D247 `3c7c921`,
+    D248 `70eb62b`, D245 `6e4096a` dan `0c5eba3`, D249 `eff08d1` dan
+    `56f0981`, D225 `b0354fd`, D243 `2f5f7cb`. Test korpus lolos sebelum
     tiap commit.
   - **Penanda `(not built yet)`** di 18 tempat, cari dengan `grep -n "not
     built yet" docs/spec/*.md`. Yang menghapusnya: T187–T190 (git,
@@ -1009,8 +1009,8 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   - **D245 (a) dikoreksi di tengah jalan:** sesi ini menemukan bahwa
     compiler menerima nama modul sendiri di file test (T77), jadi
     premis keputusannya keliru. Sesi perencana mencobanya, Damaera
-    memilih spec mengikuti compiler, dan `f9e9ca8` menulisnya.
-  - **Dua judul bab diganti** (`b086e08`, atas jawaban Damaera):
+    memilih spec mengikuti compiler, dan `0c5eba3` menulisnya.
+  - **Dua judul bab diganti** (`56f0981`, atas jawaban Damaera):
     "Open questions" dan "14. Design choices"; snapshot `docs_site`
     ikut. Judul `##` lain tidak berubah.
   - **Tautan relatif** ditulis di overview (`reference.md`, `stdlib.md`);
@@ -1032,7 +1032,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   HTML `hex doc` memakai kebijakan yang sama dengan `Attr.href`, sebagai
   ganti `href` kosong. Test `markdown_html` dan `hex_doc*` disesuaikan,
   lalu `scripts/install.sh`.
-  - Selesai 2026-11-30 (c37c2e5; sesi Sonnet). `destination` di
+  - Selesai 2026-11-30 (67bfe10; sesi Sonnet). `destination` di
     `lib/hex/Markdown.hex` dan `safe_url` di `crates/hex-cli/src/doc.rs`
     mengembalikan `about:invalid`; dengan `~allowHtml=true` tujuan tetap
     lolos apa adanya. Doc comment dan contoh `toHtml` ikut, test-nya
@@ -1056,7 +1056,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     M6.
   - Diperiksa sesi perencana: diff dibaca; `markdown_html` (9) dan
     `e2e hex_doc` (6) dijalankan ulang; `hex` dipasang ulang dari
-    c37c2e5; di `docs/site/` `hex doc --json`, `hex test` (63) dan build
+    67bfe10; di `docs/site/` `hex doc --json`, `hex test` (63) dan build
     lolos dengan `hex` baru (99 halaman, 8.808 tautan; satu lebih banyak
     karena doc `toHtml` kini menyebut `Attr.href`); tujuh alamat dicoba
     lewat `Attr.href` dan `Markdown.toHtml` dengan program kecil.

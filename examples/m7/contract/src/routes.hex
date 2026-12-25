@@ -1,0 +1,11 @@
+// The routes of the API and its pages (`@deriving(Http.Route)`).
+
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/") Home({q?: string})
+  | @Http.Route.post("/expenses") Add
+  | @Http.Route.get("/about") About
+  | @Http.Route.get("/export.csv") Export
+  | @Http.Route.get("/api/totals") Totals
+  | @Http.Route.get("/api/expenses") List
+  | @Http.Route.post("/api/expenses") Create

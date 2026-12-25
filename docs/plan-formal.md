@@ -6,7 +6,7 @@ keputusannya dijawab 2026-12-01 (FV1) dan 2026-12-04 (D267 (k) sampai
 Damaera, dari percakapan 2026-11-25 sampai 2026-12-01 dan dua sketsa yang
 jalan dengan `hex` waktu itu (`sketch/order/` dan `sketch/jsonstore/`;
 FV6 memindahkannya ke `examples/formal/` pada 2026-12-04, jadi folder
-`sketch/` yang disebut di bawah ada di riwayat git sampai `55c6470`).
+`sketch/` yang disebut di bawah ada di riwayat git sampai `98aec0b`).
 Percobaan ketiga, 2026-12-03, memindahkan spec Quint sebuah proyek nyata
 (contoh-mail) ke Hex; hasilnya di "Temuan dari contoh-mail", dan lima
 pertanyaan yang dibawanya dijawab 2026-12-04.
@@ -720,7 +720,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   - **Waktu** (menurut subagent, build dominan): order 3,9 detik dengan
     cache hangat, jsonstore 6,3 detik; `--release` sekitar 22 dan 36
     detik.
-  - **Cek sebelum dan sesudah commit `43cf6d0`:** macOS `cargo test`
+  - **Cek sebelum dan sesudah commit `d998152`:** macOS `cargo test`
     penuh 1225 lolos dan `bench/check.sh --stats-only` tanpa regresi
     (sebelum commit); Linux arm64 1227 lolos (selesai sesudah commit).
     Run Linux pertama berhenti di test waktu yang tidak terkait,
@@ -827,9 +827,9 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
       Snapshot pesan kesalahannya memuat pesan compiler yang sudah
       diketahui salah (nama trait kosong, "add `@deriving()`");
       perbaikannya ada di branch `claude/relaxed-sanderson-afbda9`
-      (6c2c6b8), belum di-merge, dan snapshot itu akan berubah saat
+      (6df194d), belum di-merge, dan snapshot itu akan berubah saat
       merge.
-    - **Sesudah merge (2026-12-11, 1f06807, atas kata Damaera).** T444
+    - **Sesudah merge (2026-12-11, 47d5e2e, atas kata Damaera).** T444
       di `main` sudah memperbaiki pesan yang sama dengan cara lain
       (`trait_label`, `deriving_label`, khusus `Json`), jadi merge-nya
       konflik di `check.rs`, `check/derives.rs`, `tests/check.rs` dan
@@ -2106,10 +2106,39 @@ Cara kerjanya (D267 (r) sampai (t)):
     digulir di dalam panel; (4) bagian aksi pemain masih dikelompokkan
     per konstruktor terluar (`Browser 5/34`); celah (3) sampai (5) FV27
     tetap.
-- [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
+- [x] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu
   keadaan muat, 1,9 juta tidak). Menyusul, kalau diminta (D267 (r)).
+
+  Catatan hasil FV28 (2026-12-12): `hex verify --html <folder>` menulis
+  `index.html` dan satu berkas per pemeriksaan model (`<fungsi>.html`,
+  atau `Modul.fungsi` kalau dua modul berbagi nama). Berkasnya halaman
+  `Formal.page` sebagai HTML, lalu graf yang run simpan: tiap keadaan,
+  dan tiap aksi yang dicoba pada keadaan yang diperluas. Aksi yang
+  diterima tautan ke keadaan tersimpan (`#s-N` di berkas yang sama);
+  yang ditolak menampilkan errornya; keadaan yang tidak diperluas
+  berkata begitu dan tidak punya aksi. Membuka berkas dan mengikuti
+  tautan tidak memanggil `step` dan tidak butuh server: yang bisa
+  dibuka salinan graf yang run simpan. Lebih dari 35.000 keadaan
+  tersimpan: halamannya tetap, grafnya tidak, dengan kalimat yang
+  menyebut jumlahnya. Diagram tetap `mermaid.js` dari CDN, seperti
+  pemain; tabel dan graf tidak butuh jaringan. Status 1 kalau laporan
+  punya masalah atau pemeriksaan gagal, dan berkas yang sempat dihitung
+  tetap ditulis. Modulnya `FormalHtml`, hanya dimuat build `--html`.
+  - **Test:** `hex_verify_html_writes_the_page_and_the_explored_graph`
+    (pintu: spec, tabel, tautan `#s-N` ke keadaan yang ada, status 0),
+    `hex_verify_html_writes_a_broken_model_and_an_unavailable_check`
+    (status 1, halaman masalah, pemeriksaan yang gagal disebut
+    unavailable), dan
+    `hex_verify_html_omits_a_graph_past_thirty_five_thousand_states`
+    (rantai 35.001 keadaan: kalimat batas, tanpa `#s-0`).
+  - **Cek:** `cargo fmt`, `cargo clippy`, `cargo test` penuh di macOS.
+    Satu gagal, `formal_follow_finds_where_a_system_differs_from_its_model`:
+    `hex fmt` sempat merapikan tanda tangan fungsi yang tidak terkait,
+    jadi nomor baris panic-nya bergeser. Rapikan itu dikembalikan;
+    snapshot tidak berubah. Tes itu dan tes `--html` dijalankan ulang,
+    lolos. `bench/check.sh --stats-only` tanpa regresi.
 - [x] **FV29: Tata letak pemain seperti Quint Studio.** Diminta Damaera
   (2026-12-05: "uinya kalau bisa dimiripin dengan ui nya quint.sh,
   layoutnya aja, bukan themenya"), sesudah melihat video demo di
@@ -2221,71 +2250,504 @@ Pembanding tiap tugas yang menyebut contoh-mail: salinan model
 contoh-mail memakai `Formal` sejak 2026-12-11 (commit `fa90ed8` di
 sana, disetujui Damaera): `Check.hex` dan `main.hex` dihapus,
 `pnpm spec:check` memakai `hex test` dan lolos dalam 6 menit dengan
-Hex `51e8927` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
+Hex `b3901e7` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
 bug tidak lagi diperiksa sampai 12 langkah, tetapi sampai pelanggaran
 terdalam tiap bug.
 
-- [ ] **FV30: Linux untuk `Formal`.** Test `formal` (`crates/hex-cli/
+- [x] **FV30: Linux untuk `Formal`.** Test `formal` (`crates/hex-cli/
   tests/formal.rs`, termasuk kedua contoh dengan kedua backend) di
   Linux arm64 (`--quick`, Docker) dan x86-64. Bukti: run Linux terakhir
   2026-12-04, sebelum FV20c (SQLite dan gerbang `follow`), FV8, FV13b
   dan FV16c (task paralel); x86-64 belum pernah. Cek: test `formal`
   lolos di keduanya.
-- [ ] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
+
+  Catatan hasil FV30 (2026-12-12): `scripts/linux.sh cargo test -p
+  hex-cli --test formal`, 25 test, 0 gagal.
+  - **arm64** (native): lolos, 364 detik. Termasuk
+    `formal_examples_pass_with_both_backends` (contoh `order` dan
+    `jsonstore`, Cranelift dan LLVM).
+  - **x86-64** (`--platform linux/amd64`, ditiru): lolos, 574 detik,
+    image `hex-linux:amd64`. x86-64 belum pernah menjalankan test ini.
+- [x] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
   di-commit.** Tempatnya D340 (a). Bukti: di repo hanya 003 dan 004,
   keduanya tanpa fakta yang berubah. Cek: file perubahan di
   `spec/archive/`, perbandingan fakta `apply` yang tidak kosong dan
   semuanya disebut butir file itu, tidak ada aturan lama yang berubah
   tanpa butir Ubah, `hex test` lolos.
-- [ ] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
+
+  Catatan hasil FV31 (2026-12-11; langkah `change` lalu `apply` diikuti
+  di sesi ini, tiap bagian `change.md` dan `apply.md` berurutan):
+  permintaan D340 (a), "a paid order may be cancelled until it ships,
+  money back", menjadi `examples/formal/order/spec/archive/
+  005-cancel-a-paid-order.md`.
+  - **File perubahan:** `Cancel` pada `Paid` oleh pemilik dan oleh admin
+    menjadi `RefundDue` dengan `PayBack(order, captured)` (tadinya
+    ditolak `AlreadyPaid`); arti `Cancel` dan `RefundDue` berubah; aturan
+    baru "a shipped order is never cancelled" dan saksi "a paid order
+    can be cancelled and paid back"; error `AlreadyPaid` dihapus (juga
+    barisnya di kode status `shell/Routes.hex`); bagian `App` dengan
+    dua butir `follows Order`; tiga Contoh. Pertanyaan 4 baru di
+    `spec/questions.md`: "May an admin cancel a paid order?", jawaban
+    sementara ya (seperti sebelum dibayar), dipaku
+    `testAnAdminCancelsAPaidOrder` (`PROVISIONAL`).
+  - **Penjaga:** utuh: tidak ada aturan atau saksi lama yang berubah
+    kalimat, daftar atau badannya (baris `-` di `.test.hex` hanya daftar
+    `~reachMove` yang ditulis ulang untuk menambah satu); tidak ada batas
+    yang mengecil.
+  - **Perbandingan fakta** (`facts.jq` atas `hex verify --json`), enam
+    baris, semuanya disebut butir: perpindahan `Paid -[Cancel]->
+    RefundDue` di `Order` dan di tampilan "order 1" dan "order 2" `App`,
+    penolakan `Paid -[Cancel]-> AlreadyPaid` yang hilang, satu aturan,
+    satu saksi. Potongan golden (`Order.spec`, `Order.diagram`) juga
+    semuanya disebut butir.
+  - **Ringkasan:** `Order` dari `10 rules hold, 4 witnesses reached`
+    menjadi `Formal.verify checked every reachable state, 12 states and
+    672 steps, at most 5 deep: 11 rules hold, 5 witnesses reached`;
+    `App` tetap `3064 states and 208352 steps, at most 14 deep: 4 rules
+    hold, 1 witness reached`; gerbang `Formal.follow sent 724 sequences
+    (6137 steps) and probed 1272 states with 79698 rejected actions: the
+    system did what the model says` (tadinya 693). `hex test`: `ok order
+    15 tests`.
+  - **Angka basi diperbaiki:** README contoh (tabel dunia dan baris
+    ringkasan), `skills/hex-formal/reference.md` (baris ringkasan dan
+    gerbang), dan contoh `AlreadyPaid` di `change.md` dan `apply.md`
+    (kini `AlreadyShipped`). Test `formal`: contoh `order` 15 test,
+    snapshot `play_order_actions` (`Cancel 2/7` pada pesanan yang
+    dibayar) dan `verify_example_order`.
+  - **Cek:** `cargo test` penuh di macOS (67 suite, 1.331 lolos),
+    `cargo fmt`, `cargo clippy`.
+  - **Untuk Damaera:** pertanyaan 4 menunggu jawaban produk.
+- [x] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
   build` (dan `Test`, `Bench`, `Fuzz`, yang sama celahnya). Bukti: file
   `Use.hex` yang memanggil `Formal.verify` lolos `hex test`, ditolak
   `hex build`. Cek: snapshot pesan yang sama dengan `hex build`.
-- [ ] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
+
+  Catatan hasil FV32 (2026-12-12): `hex test` hanya menyusun modul yang
+  punya `.test.hex` atau contoh di doc comment, jadi `Use.hex` yang
+  hanya dijangkau dari `src/main.hex` tidak pernah dimuat. `build_tests`
+  kini juga menyusun program dari `src/main.hex` (loader yang sama) dan
+  mencetak diagnostik `outside_tests` untuk file yang belum ada di
+  resolusi test; file yang sudah disusun test dilaporkan sekali. Berkas
+  itu tidak masuk binary test. `hex verify` memakai `build_tests`, jadi
+  sama. Spec stdlib §7 satu kalimat. Test: `Use.hex` (`Formal.verify`)
+  dipanggil dari `main` di `test_modules_are_only_in_test_files`; pesan
+  `Test`, `Bench` dan `Formal` sama dengan `hex build` (jalur `./src`
+  dan `src` sudah berbeda sebelumnya); pengganti `<lib>` juga pada
+  stderr test.
+  - **Cek:** `cargo fmt`, `cargo clippy -p hex-cli`, `cargo test` penuh
+    di macOS (67 suite, 1.333 lolos, 2 diabaikan).
+- [x] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
   (D340 (b)). Bukti: 1.127 baris untuk `ok prototype 2 tests`. Cek:
   `hex test` contoh-mail yang lolos mencetak baris ringkasan `Formal`
   saja (D267 (p)); test yang gagal tetap mencetak semuanya.
-- [ ] **FV34: Cache build release** untuk `hex test -release` dan `hex
+
+  Catatan hasil FV33 (2026-12-11): runner (`hex-runtime/src/test.rs`)
+  menahan `Console.log` setiap test, subtest dan input korpus fuzz
+  (`capture`, yang dulu hanya untuk contoh dan `hex verify`), lalu
+  mencetaknya tepat di atas `--- FAIL:` kalau kasus itu (atau subtest-nya)
+  gagal, atau di atas `--- PASS:` dengan `-v`. Kasus yang lolos hanya
+  mencetak baris yang ditulis lewat intrinsik baru `Test.logAlways`
+  (pub(package), `hex_test_log_always`; di luar test sama dengan
+  `Console.log`): baris ringkasan `Formal.verify`/`sample` dan baris
+  pertama `Formal.follow` (sama-sama "berapa jauh pemeriksaannya";
+  peringatan dan masalah ikut ditahan). Urutan keluaran kini mengikuti
+  urutan test, bukan urutan selesai. `hex verify` tetap menaruh yang
+  dicetak di bawah kegagalannya ("printed:"). Spec stdlib §7 (Output,
+  tanpa "not built yet") dan bantuan `hex test` menyebutnya.
+  - **contoh-mail** (`hex test` debug, model 2026-12-08): lolos, 23
+    baris (22 ringkasan `Formal.verify` dan baris paket), lawan 1.127;
+    127 detik pada load sekitar 13–50. Harapan B2 diubah (3 jadi 4):
+    status 1, keluaran utuh B2 (ringkasan, peringatan, jejak) di atas
+    `--- FAIL: testEachBugAlone/B2`, subtest lain yang lolos satu baris.
+  - **Test:** baru `hex_test_prints_what_a_test_wrote_only_when_it_fails`
+    (e2e: lolos diam, gagal di atas `--- FAIL`, subtest dengan hasilnya
+    sendiri, `-v`). Test `formal` yang memeriksa jejak dari `test...`
+    yang lolos kini memakai `-v` (snapshot hanya bertambah `--- PASS:`);
+    `formal_verify_functions_are_model_checks` memeriksa bahwa peringatan
+    hanya muncul dengan `-v`. `follow_neither` hanya nomor baris panic.
+    Test lain yang membaca cetakan test yang lolos ikut memakai `-v`
+    (`docs_site_builds`, `symmetry_mistakes_panic_with_what_to_change`);
+    snapshot `hex-types` `formal_is_only_in_test_files` hanya urutan
+    modul termuat (`hex/Test.hex` kini dimuat sebelum `core/Console.hex`).
+  - **Cek:** `cargo test` penuh di macOS (dengan perbaikan test di atas
+    dijalankan ulang satu per satu), `bench/check.sh --stats-only` tanpa
+    regresi. Linux arm64 `--quick` (Docker, klon commit 743e71e): 350
+    lolos, 2 gagal karena waktu pada load sekitar 58–75
+    (`router_routes_errors_and_middleware` connection reset,
+    `timeout_sleep_and_isolate` urutan `fast`/`slow`); keduanya lolos
+    saat dijalankan ulang sendiri.
+- [x] **FV34: Cache build release** untuk `hex test -release` dan `hex
   verify --release`. Bukti: 45–62 detik build LLVM di setiap run
   contoh-mail, juga tanpa perubahan sumber; `hex verify --release` 117
   detik. Cek: run kedua tanpa perubahan tidak membangun ulang (waktu
   build di bawah 2 detik), dan perubahan satu file membangun ulang.
-- [ ] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
+
+  Catatan hasil FV34 (2026-12-11): build `--release` (juga `hex build
+  --release`) menyimpan objek LLVM build terakhirnya di
+  `target/cache/<binary>-release` (`-<target>` untuk target lain), dengan
+  kunci dua hash 64-bit atas bentuk program sesudah lowering (teks
+  `Debug` IR), nama binary, target, dan versi, ukuran dan waktu
+  executable `hex` (supaya `hex` yang dibangun ulang tidak memakai objek
+  lama). Kunci sama: objek dipakai apa adanya, lalu hanya link. File
+  ditulis lewat rename; file rusak atau dari format lain dihitung tidak
+  ada. `HEX_BUILD_STATS` menyebut "compiled with LLVM" atau "taken from
+  the release cache". Bantuan `hex build` menyebutnya.
+  - **contoh-mail** (salinan 2026-12-11, `hex` release dari cabang ini,
+    `DEPTH=1 READS=0 hex test -release -run verifyFixedDesign`, load
+    sekitar 7): run pertama 35,9 detik (build LLVM), run kedua dan
+    ketiga 0,74 dan 0,71 detik seluruhnya; satu baris ditambah di
+    `Prototype.hex` membangun ulang ("compiled with LLVM", 36,0 detik
+    dengan `hex` debug). `DEPTH=12` dari cache: 22,0 detik seluruhnya,
+    21,3 di antaranya pemeriksaan. Cache `-test` dan `-verify` terpisah
+    (4,3 dan 4,0 MB).
+  - **Test:** `rebuilds_use_the_build_cache` (e2e) kini juga di run
+    release (`HEX_E2E_RELEASE`): file cache, binary sama dari cache,
+    pesan stats, modul berubah dibangun ulang, cache rusak diabaikan;
+    `hex_verify_writes_the_page_of_each_model_check` (formal): `hex
+    verify --release` kedua memakai cache dengan halaman yang sama.
+  - **Diganti D383 (2026-12-25):** cache-nya kini per unit, di
+    `target/cache/<binary>.release`; `HEX_BUILD_STATS` menyebut "N units
+    compiled".
+- [x] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
   matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan
   jejak terpendeknya sesuai; muncul di `hex verify` dan `--json`.
-- [ ] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
+
+  Catatan hasil FV35 (2026-12-11; D357 (a) dan D359 (C) seperti
+  diputuskan): `~expect: array<(string, int)>=?` di `verify` saja.
+  Pasangan cocok dengan masalah lewat nama (aturan, saksi, atau
+  `"step"`) dan `steps`. Laporan menyimpan semua masalah (`actual`);
+  `problems` hanya yang tidak diharapkan ditambah satu masalah `Expected`
+  per pasangan yang tidak cocok ("rule "x" was expected broken after 3
+  steps, but holds"; untuk saksi "..., but is reached", untuk `"step"`
+  "..., but did not"). Masalah bernama sama dengan panjang lain diganti
+  masalah `Expected` di tempatnya, pesannya harapan lalu masalah itu
+  ("..., but rule "x" is broken after 4 steps:" dan jejaknya).
+  - **Pembaca:** baris ringkasan `6 of 27 rules broken, as expected` (`(5
+    as expected)` kalau sebagian; begitu juga saksi); yang diharapkan
+    tetap dicetak dengan baris pertama berakhir `, as expected` (ditahan
+    kalau lolos); halaman: hasil aturan `broken after 3 steps, as
+    expected` dan bagian `## Expected problems`; `--json`: `rules[].result`
+    sama dengan halaman, dan `expected` (bentuk `problems`) hanya di check
+    yang punya masalah yang diharapkan, supaya dokumen lain tidak
+    berubah; pemain: kartu di Problems bertanda `ok`, chip `~expect`,
+    tanpa lencana.
+  - **Tambahan di luar teks keputusan:** nama di `~expect` yang bukan
+    aturan, saksi, atau `"step"` panik sebelum run ("check its
+    spelling"), seperti `~neverAccepted`. D359 (C) berlaku untuk
+    `~expect` yang **berisi** pasangan: `~expect=[]` sama dengan tidak
+    diberi. Alasannya D340 (g): `option` tidak bisa diteruskan ke `=?`,
+    jadi pembungkus seperti `check` di contoh-mail menulis
+    `~expect=expect->Option.getOr([])`, dan run desain yang benar lewat
+    pembungkus itu akan kehilangan pemeriksaan `NeverAccepted` kalau
+    daftar kosong dihitung "diberi".
+  - **Test:** `testExpectedProblemsAreNoProblems` (juga `~expect=[]`
+    yang mengembalikan `NeverAccepted`), `testAnExpectationNotMetIsAProblem`,
+    `testAMisspeltExpectationPanics`, dan e2e baru
+    `hex_verify_shows_what_was_expected` (`hex test`, `-v`, halaman,
+    `--json`, tab Problems pemain). Snapshot lain hanya nomor baris panic
+    (`follow_neither`).
+  - **contoh-mail** (salinan FV36, tidak di-commit): `testEachBugAlone`
+    diganti 21 model check `verifyBug1` sampai `verifyBug21` lewat
+    `check(..., ~expect=...)`, dengan panjang tiap aturan dari run
+    matriks lama. `hex test` lolos, 23 test, 66 detik (matriks lama 123
+    detik, kini paralel per model check), tiap baris
+    `N of 27 rules broken, as expected`. `hex verify --json`: 22 model
+    check, semuanya `holds`, 42 masalah di `expected` (jumlah pasangan
+    matriks), tanpa peringatan; stderr `22 model checks, no problems`.
+    Dibalik: B5 diharapkan 8 langkah menjadi `~expect
+    "lockedPersonInactive"` "was expected broken after 8 steps, but
+    rule "lockedPersonInactive" is broken after 9 steps"; B1 tanpa
+    `inviteAcceptedByInvitee` gagal dengan aturan itu sebagai masalah,
+    lima lainnya tetap `as expected`.
+- [x] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
   D267 (m)). Bukti: peringatan untuk tiga aksi bug di setiap run hijau,
   dan 40 saksi `never_*` beserta `covered` dan `name`. Cek: model
   contoh-mail tanpa saksi `never_*` menangkap mutan yang sama (116 dari
   137, sama per mutan) dan run hijaunya tanpa peringatan.
-- [ ] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
+
+  Catatan hasil FV36 (2026-12-11; D357 (b) seperti diputuskan):
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`. Di
+  `verify`, setiap konstruktor yang tidak pernah diterima dan tidak
+  didaftar menjadi masalah jenis baru `NeverAccepted` (`rule` nama
+  konstruktornya, `steps` 0, sesudah saksi), juga pada run yang tidak
+  lengkap: "action Kick is never accepted: step rejected it in every
+  reachable state. List it in ~neverAccepted if no state should accept
+  it; otherwise the world may be too small, or a guard wrong". Yang
+  didaftar boleh tetap diterima (b2). Nama yang bukan konstruktor
+  `~actions` panik ("check its spelling"). `sample` tetap memberi
+  peringatan, tanpa nama yang didaftar (b3); `verify` tidak lagi punya
+  peringatan. `bounds.neverAccepted` tetap fakta (semua yang tidak pernah
+  diterima). Laporan menyimpan daftarnya (`givenNeverAccepted`) untuk
+  halaman dan `--json`; pemain menampilkan masalahnya seperti masalah
+  tanpa jejak, dengan chip `~neverAccepted`, dan kegagalan model check
+  menyebutnya `action Kick`. Spec stdlib §7 (tipe, tanda tangan, "Actions
+  never accepted", Output, page, JSON, tab Problems), doc comment, skill
+  `counterexample.md` (tabel jenis) dan `reference.md` ("Actions never
+  accepted") diperbarui.
+  - **Test (b4):** model pintu di test `formal` mendaftar `Kick` (dan
+    `Close` atau `Unlock` di run yang `step`-nya atau kedalamannya memang
+    tidak menerimanya); toko dengan arti mendaftar `Wait`. Sengaja tidak
+    didaftar, supaya snapshot menunjukkan masalah baru: pintu buggy di
+    laporan cetak, halaman `buggy.page` dan `verifyBuggyDoor`, dan
+    `verifyChecksItsReport` (kedalaman 1). Baru: `testAnActionNeverAcceptedIsAProblem`,
+    `testASampleOnlyWarns`, `testAMisspeltNameNeverAcceptedPanics`.
+    Snapshot yang berubah hanya kehilangan peringatan, mendapat masalah
+    itu, atau nomor barisnya. Contoh `order` dan `jsonstore` tidak
+    berubah (tidak ada aksi yang tidak pernah diterima).
+  - **contoh-mail** (salinan 2026-12-11 di
+    `target/small-email-formal-2026-12-11.tar.gz`, tidak di-commit):
+    `covered` dan 39 saksi `never_*` dihapus (`reachStep` hanya saksi
+    bernama; 69 saksi, bukan 108), `~neverAccepted` tiga aksi bug. `hex
+    test` lolos, 123 detik; `-v -run verifyFixedDesign` tanpa
+    peringatan. Uji mutasi (skrip yang juga membaca `action X is never
+    accepted` sebagai saksi `never_x` yang hilang): 116 dari 137, sama
+    per mutan termasuk daftar saksi yang hilang (1.346 detik pada load
+    sekitar 20, lawan 554). `name` tetap dipakai saksi bernama.
+  - **Temuan, D359 (terbuka):** matriks bug memeriksa tiap bug sampai
+    pelanggaran terdalamnya, dan di kedalaman itu banyak aksi belum
+    diterima (B21, 6 langkah: lima). Salinan contoh-mail menyaring
+    `NeverAccepted` di `testEachBugAlone`; FV35 menunggu D359.
+- [x] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
   tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
   `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;
   golden contoh tidak berubah kecuali yang disebut keputusannya.
-- [ ] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
+
+  Catatan hasil FV37 (2026-12-12; D357 (c1), (c2) seperti diputuskan):
+  `~column: 'a => string=?` di `verify` dan `sample`. `verify` memanggilnya
+  sekali per aksi sebelum run (semua dalam satu task, satu per satu hanya
+  kalau panik) dan laporan menyimpan namanya (`givenColumns`), jadi
+  pembaca tidak memanggilnya lagi dan pemain tidak perlu teks aksi untuk
+  menamai kolom. Panik adalah masalah `Panic` dengan `rule` `"~column"`,
+  "~column panicked on action Back(Say("X")): no column", tanpa jejak,
+  dan aksi itu memakai kolomnya tanpa `~column`.
+  - **Yang memakainya:** kolom tabel `~status` dan tiap tampilan
+    (`columnNames`), panah `diagram` (`~label` menang), `action` di
+    `moves` `--json` (status dan tampilan, karena itu kolom tabelnya),
+    `## Actions` dan `actionDocs` (arti nama = arti aksi pertama yang
+    punya), dan di pemain kelompok aksi di Map, cabang pohon di Play,
+    kolom tabel dan tautannya. Pemain kini membaca nama kolom tiap aksi
+    dari `cells.cellNames` dan kelompoknya dari `played.playGroups`,
+    bukan dari teks aksi; `constructorOf` di `FormalPlay` dibuang dan
+    `constructorPath` tidak lagi `pub(package)`. Kalimat bagian Actions
+    menjadi "grouped by ~column." hanya kalau `~column` memberi nama.
+  - **Yang tidak:** `bounds.neverAccepted`, `~neverAccepted` dan
+    peringatannya, `paths` dan `follow` (D357 (c1)); peta `~screen` tetap
+    konstruktor terakhir (D358 (c) datang sesudah D357 dan tidak
+    menyebut `~column`; ditulis di spec).
+  - **Spec:** signature `verify` dan `sample` juga mendapat `~screen`, yang
+    terlewat di FV44.
+  - **Test:** e2e baru `formal_column_names_the_columns_of_actions` di
+    model meja FV27b (buka/tutup tiket dari depan atau belakang menjadi
+    satu kolom): snapshot halaman `verify_columns`, JSON, pemain (kelompok,
+    tautan sel `t=1.2`, tooltip arti, pohon), panik di `~column`, `~label`
+    menang, `sample`. Snapshot lain hanya nomor baris panic
+    (`follow_neither`); golden contoh tidak berubah.
+  - **contoh-mail** (salinan FV35 di `/tmp/se-fv36/formal4`, tidak
+    di-commit): ``~column=a => `${a}`->String.split("(")[0]`` di kedua
+    panggilan `verify`. `hex verify Prototype`: 22 model check, tanpa
+    masalah; tampilan `sending` 5 kolom (`Downgrade`, `EditSetupDomain`,
+    `ResumeSending`, `BounceSpike`, `ComplaintSpike`), sebelumnya 11;
+    `plan`, `domain` dan `SES tenant` tidak berubah. Yang berubah di
+    halaman hanya tabel dan diagram `sending` (16 halaman).
+- [x] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
   diterima di atas; kelompok yang semuanya ditolak dilipat (`<details>`)
   dengan jumlah dan error-nya. Bukti: 164 aksi per keadaan, 27 baris
   `AcceptInvite`. Cek: snapshot pemain contoh `order`, dan halaman
   contoh-mail di browser.
-- [ ] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
+
+  Catatan hasil FV38 (2026-12-11): `actionsSection` di
+  `lib/hex/FormalPlay.hex`. Kelompok yang punya aksi diterima (atau
+  panik) di atas, urutan `~actions` tetap; kelompok yang semuanya
+  ditolak sesudahnya, masing-masing `<details class="group">` dengan
+  ringkasan nama, `0/n` dan error-nya (berbeda, urutan pertama muncul).
+  Tambahan di luar teks tugas, karena kasus `AcceptInvite` 27 baris
+  adalah kelompok campuran: aksi yang ditolak di kelompok campuran juga
+  dilipat sesudah yang diterima, `<details class="rest">` "6 rejected:
+  NotAllowed" (▸/▾ lewat CSS). Arti (`~actionDoc`) tetap di bawah
+  kelompok. Spec stdlib §7 (pemain, "The actions") menyebutnya.
+  - **Snapshot:** baru `play_order_actions` (bagian Actions pesanan
+    yang dibayar: `Ship 1/7` satu tautan dan "6 rejected: NotAllowed",
+    kelompok lain terlipat); `play_door_opened`, `play_door_cursor` dan
+    `play_buggy_lock_broken` berubah di bagian itu saja.
+  - **contoh-mail di browser** (pemain Orca, `DEPTH=4 hex verify
+    --play`, keadaan pertama): 4 kelompok terbuka (`OwnerSignIn`,
+    `DnsBreaks`, `BounceSpike 1/4` dan `ComplaintSpike 1/4` dengan "3
+    rejected: no mailbox") dan 38 baris terlipat, lawan 164 aksi
+    sebelumnya; lipatan dibuka dan ditutup dengan benar.
+- [x] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
   satu field per baris kalau melewati 80 kolom (seperti pemain). Bukti:
   sekitar 900 karakter per baris di contoh-mail. Cek: snapshot jejak;
   golden contoh hanya berubah di baris itu.
-- [ ] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
+
+  Catatan hasil FV39 (2026-12-11): `stateLines` di `lib/hex/Formal.hex`
+  menulis `    state: ...` (juga `state before it:` dan `stored for its
+  key:` pada masalah `~symmetry`) dalam satu baris kalau muat 80 kolom;
+  kalau tidak dan keadaannya terbaca sebagai record atau tuple, labelnya
+  sendiri lalu satu field per baris dengan indentasi 6, lewat `fieldsOf`
+  yang sama dengan pemain (dipindah ke atas). Keadaan `impl Show` tetap
+  satu baris. Spec stdlib §7 (Output) dan doc comment `verify`
+  menyebutnya.
+  - **Snapshot:** `formal_traces_show_what_each_step_changed` (lima
+    keadaan pesanan dipecah, tuple dan keadaan pendek tetap satu baris)
+    dan `symmetry_wrong_key` (`stored for its key:`); `follow_neither`
+    hanya nomor baris panic. Golden contoh `order` dan `jsonstore` tidak
+    berubah (keadaannya di bawah 80 kolom).
+  - **contoh-mail** (`-run testEachBugAlone/B2`): baris terpanjang di
+    bawah `state before it:` kini 112 karakter (satu field `persons`),
+    bukan sekitar 900; yang masih panjang adalah baris peringatan aksi
+    yang tidak pernah diterima (406), urusan FV36.
+- [x] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
   run dalam lewat variabel lingkungan dan `-run`; pola aturan yang hanya
   untuk langkah yang diterima (kalau D340 (f) = (A)); matriks bug
   (sesudah FV35); uji mutasi yang membaca `hex verify --json`, dengan
   skripnya; `Formal.sample` bukan pengganti `verify` (B13 tidak
   ketemu). Cek: dibaca dan diikuti satu agen baru pada contoh `order`.
-- [ ] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
+
+  Catatan hasil FV40 (2026-12-12): `reference.md` dan `model.md`, plus
+  `skills/hex-formal/mutants.mjs`. Run dalam adalah pemeriksaan hijau
+  yang sama: `depth()` membaca `Env.get("DEPTH")` (`Some("all") => None`,
+  teks lain `Int.parse`, tanpa variabel `Some(10)`), lalu
+  `~maxDepth=depth()->Option.getOr(1000000)` karena `~maxDepth?` tidak
+  terurai (D340 (g)). Perintahnya `DEPTH=12 hex test -release -run`
+  dengan nama fungsi hijau; `-run verify` ikut menjalankan matriks bug.
+  `SYMMETRY=1` memilih salah satu dari dua panggilan `Formal.verify`.
+  Aturan untuk langkah yang diterima (D340 (f) = (A)): tidak ada nama
+  `Formal.accepted`. Sedikit aturan menulis `| Error(_) => true`, seperti
+  `keepsItsSession`; saksi `~reachMove` menulis `false`; banyak aturan
+  dibungkus sekali lewat `onAccepted`. Tiap bug matriks fungsi
+  `verify...` sendiri, dan pemeriksaan hijau tidak punya `~expect`.
+  Skrip mutasi menyalin paket, menjalankan `hex verify <Modul> --json`
+  (`version: 1`), dan menghakimi hanya `CHECK`. Mutan terbunuh kalau
+  `problems` tidak kosong, atau saksi yang tercapai pada run dasar tidak
+  lagi tercapai. `Formal.sample` bukan pemeriksaan ini: pada model yang
+  lebih besar dari `order`, bug berjejak terpendek 10 langkah luput dari
+  2000 run sampel 30 langkah dan ketemu `verify`.
+  - **Cek:** satu agen baru membaca `SKILL.md`, lalu `model.md` dan
+    bagian 2 `reference.md`. Pada salinan `examples/formal/order` ia
+    menandai lengan login di `src/domain/Session.hex`
+    (`// @m memberCanLogIn`) dan menjalankan
+    `CHECK=verifyRulesHoldInEverySession ONLY=memberCanLogIn` dengan
+    `target/debug/hex`. Keluarannya: `memberCanLogIn killed: a member can
+    log in (0), Login (0), Logout (0)`, lalu `1/1 mutants killed`.
+    Status 0. Contoh `order` di repo tidak berubah.
+- [x] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
   lewat 80 kolom. Bukti: dicoba 2026-12-11, baris 81 dan 87 kolom
   dibiarkan. Cek: test format, idempoten.
 
-**FV28 tidak dikerjakan sekarang.** Pemain lewat server sudah jalan
-untuk 387 ribu keadaan, dan model nyata terkecil yang berguna (233 ribu
-keadaan di 10 langkah, 56 ribu dengan simetri) jauh di atas "35 ribu
-muat" yang dibayangkan FV28. Tetap menyusul kalau diminta.
+  Catatan hasil FV41 (2026-12-12): klausa `where` dulu satu teks, jadi
+  tidak punya tempat putus. Kini diputus sebelum `where` kalau barisnya
+  lewat 80 kolom, dan tiap batasnya sendiri kalau satu baris batas masih
+  lewat; `=>` atau ` = {` tetap di baris batas terakhir. Yang muat,
+  termasuk baris pas 80, tidak berubah. Badan yang sudah mengakhiri
+  baris (seperti `if` dengan blok) tidak membuat klausanya pindah.
+  Berlaku pada fungsi, `impl`, `derive` dan deklarasi `let`. Spec
+  reference §4 satu kalimat. Test `where_clauses_break_past_eighty_columns`
+  (yang muat, yang putus sebelum `where`, batas yang putus per baris)
+  dan idempoten lewat test format yang sudah ada.
+  - **Cek:** `cargo fmt`, `cargo clippy -p hex-syntax`, `cargo test` penuh
+    di macOS. Satu kegagalan, `tls_clients_check_certificates` (dan
+    `every_test_passes_with_release_builds` yang menyertakannya): di bawah
+    beban `connect` memberi `EINVAL`, bukan `ECONNREFUSED`. Diulang
+    sendiri, lolos. Format tidak menyentuh tes itu.
+- [x] **FV42: Judul app di pemain** (D358 (b)). Bukti: bilah samping
+  hanya `hex verify --play`, tanpa nama paket. Cek: snapshot halaman
+  dengan nama paket di bilah samping dan `<title>`.
+
+  Catatan hasil FV42 (2026-12-11): `hex verify --play` memberi pemain
+  nama paket (anggota dengan `-p`) lewat `HEX_VERIFY_PLAY_NAME`, seperti
+  port; `appName` di `FormalPlay` membacanya. Bilah samping menulis nama
+  itu besar di atas `hex verify --play` yang redup, dan `<title>` setiap
+  halaman `judul - nama paket` (tanpa nama, seperti dulu). Spec stdlib §7
+  (`hex verify --play`) menyebutnya.
+  - **Test:** `hex_verify_play_serves_a_player_of_each_model_check`
+    memeriksa `<title>Models - formal-play</title>` dan bilah sampingnya;
+    empat snapshot `play_*` hanya berubah di baris itu.
+  - **Cek:** `cargo test` penuh di macOS, `cargo fmt`, `cargo clippy`.
+- [x] **FV43: Pohon langkah di Play** (D358 (a)). Bukti: Play
+  menampilkan semua aksi, juga yang ditolak (164 kelompok di
+  contoh-mail sebelum FV38). Cek: snapshot Play contoh `order` dengan
+  pohon; cabang di simpul yang sudah lewat menuju jejak bercabang; aksi
+  yang ditolak ada di tab Map.
+
+  Catatan hasil FV43 (2026-12-11): bagian `#trace` tab Play kini
+  "Steps": navigasi awal/mundur/maju/akhir seperti dulu, lalu pohon
+  (`treeOf`): `start` dan tiap langkah yang bisa diputar ulang, satu
+  simpul masing-masing dengan jumlah pilihannya (`3 choices`), dan di
+  bawahnya cabang (`branchesOf`): aksi yang diterima `step` di keadaan
+  itu, per konstruktor, tautan ke jejak sampai simpul itu ditambah aksi
+  itu; aksi yang diambil jejak berikutnya ditandai `taken` dan menuju
+  sepanjang jejak. Simpul tempat halaman berdiri terbuka, yang lain
+  `<details>` terlipat, yang di depan redup. Aksi yang panik tetap di
+  pohon; yang ditolak tidak. Bagian aksi lengkap FV38 (dengan galat dan
+  artinya) pindah ke tab Map, paling atas. Tata letak Play: kiri
+  langkah, kanan keadaan lalu diagram/views. Atas permintaan Damaera
+  ("kepala terlalu teknis"), kepala halaman model kini judul dengan chip
+  masalah dan cakupan; modul, fungsi dan baris `verify` dilipat di bawah
+  `About this check`. Spec stdlib §7 (kepala, Play, langkah, aksi, Map,
+  Problems) diperbarui; skill `counterexample.md` dan `reference.md`
+  menyebut pohon dan tab Map.
+  - **Dilihat** di browser Orca pada contoh `order`
+    (`?t=49.2.9.34&at=2`): simpul 2 terbuka dengan `Cancel`, `Expire`,
+    `PaymentConfirmed`, `PaymentFailed`, langkah 3 dan 4 redup.
+  - **Test:** `hex_verify_play_serves_a_player_of_each_model_check`
+    memeriksa pohon (simpul terlipat, terbuka, di depan, cabang `taken`,
+    cabang baru dari simpul aktif), kepala baru, dan aksi yang ditolak di
+    tab Map (juga `Kick(1) rejected: Never` dan escape `Tags`); snapshot
+    baru `play_order_steps`; `play_order_actions` kini dari tab Map dan
+    tidak berubah; tiga snapshot `play_door_*`/`play_buggy_lock_broken`;
+    `formal_shows_the_meanings_of_statuses_actions_and_errors` membaca
+    arti di cabang pohon, dan aksi dengan galatnya dari tab Map.
+  - **Cek:** `cargo test` penuh di macOS (1.330 lolos; test arti yang
+    masih membaca `#actions` dari Play diperbaiki lalu dijalankan ulang),
+    `cargo fmt`, `cargo clippy`.
+- [x] **FV44: Peta `~screen`** (D358 (c)). Bukti: model akar gabungan
+  hanya bisa digambar lengkap (semua `~views`). Cek: contoh `jsonstore`
+  `App` memberi `~screen`; `/` pemain dibuka dengan peta layar itu,
+  simpulnya tautan ke halaman model modul yang sama namanya, label panah
+  konstruktor terakhir; `hex verify`, golden `.spec` dan `--json` tidak
+  berubah.
+
+  Catatan hasil FV44 (2026-12-11): `~screen: 's => string` baru di
+  `Formal.verify` dan `Formal.sample`, disimpan di laporan
+  (`givenScreen`, lewat `finish`). `drawnOf` menggambarnya seperti view
+  dengan `drawingScreen`, kolom dan label panah konstruktor terakhir
+  (`lastConstructor`: `Browser("b1", Login(1))` menjadi `Login`);
+  langkahnya dicoba ulang sendiri, hanya kalau `~screen` diberikan.
+  `playAt` memberi `playScreen`. Di pemain (`FormalPlay`): `/` dibuka
+  dengan peta layar model check pertama yang memberi `~screen`
+  (`homePage`): nama paket sebagai judul, kotak per layar dengan
+  geraknya (`[Login] → Trail`), layar pertama `start`, nama layar
+  tautan ke model check pertama di modul bernama sama (`screenName`),
+  diagramnya, lalu angka dan kartu semua model terlipat di
+  `All models (n)`; tanpa `~screen`, `/` tetap daftar. Di halaman model:
+  keadaan menyebut `screen` paling atas; Play kanan menampilkan `#screen`
+  dengan layar sekarang `here`, diagram/views terlipat di bawahnya
+  (`Status and views`); tab Map menaruh layar sesudah aksi. `hex verify`,
+  halaman, golden dan `--json` tidak berubah. Contoh `jsonstore` `App`
+  memberi `~screen` (browser b1: `Session` sampai login, lalu `Trail`).
+  Spec stdlib §7 (Screens, `/`, keadaan, Play, Map), doc comment `verify`,
+  dan skill (`model.md` §4 dan §5: satu app dari beberapa model, layar
+  dinamai persis seperti modul; `reference.md` "Status and views" dan
+  baris `hex verify --play`) diperbarui.
+  - **Dilihat** di browser Orca: `/` `jsonstore` dengan dua kotak
+    `Session` (start) dan `Trail` dan diagramnya; halaman `App` setelah
+    `Login` dengan `screen Trail` dan peta yang menandai `Trail`.
+  - **Test:** `hex_verify_play_on_the_examples` memeriksa `/` `order`
+    (tetap daftar) dan `jsonstore` (judul, kotak, tautan ke `Session` dan
+    `Trail`, diagram, kartu terlipat), dan halaman `App` (layar di
+    keadaan, `#screen` dengan `here`, views terlipat, urutan tab Map).
+    Snapshot `follow_neither` hanya nomor baris panic.
+  - **Cek:** `cargo test` penuh di macOS (1.330 lolos; satu gagal,
+    `formatting_twice_changes_nothing`: tipe tuple `drawnAll` 83 kolom,
+    kini record `allStatus`/`allViews`/`allMeanings`/`allScreen`; test
+    format dan seluruh `formal` dijalankan ulang, lolos), `cargo fmt`,
+    `cargo clippy`.
+
+**FV28 selesai** (2026-12-12). Model nyata terkecil yang berguna (233
+ribu keadaan di 10 langkah, 56 ribu dengan simetri) tetap di atas batas
+35 ribu keadaan halaman statis, jadi pemain lewat server yang dipakai
+untuk model itu. Halaman statis untuk dunia yang muat di satu berkas.
 
 ## Temuan dari sketsa
 
@@ -2417,7 +2879,7 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 
 ## Cek "Kapan selesai" dan contoh-mail di atas `Formal` (2026-12-11)
 
-Dijalankan di cabang `formal-verify` (51e8927) dengan `hex` debug yang
+Dijalankan di cabang `formal-verify` (b3901e7) dengan `hex` debug yang
 dibangun di sana; angka release memakai runtime release yang dibangun
 2026-12-10 22:14 di checkout utama (sumber runtime tidak berubah sejak
 2026-12-04). Mesin dipakai sesi lain (load 10 sampai 70); angka waktu
@@ -2567,14 +3029,11 @@ yang sama (hitungan sama); `Formal.symmetric` jalan tanpa masalah
   yang direplikasi). Dibicarakan 2026-11-29; state tetap di database.
 - **Aplikasi grafis** seperti Quint Studio, di luar pemain di F6
   (D267 (q)). Halaman spec adalah teks dari `hex verify`.
-- **Keluaran HTML** (`hex verify --html`): tidak dulu (Damaera,
-  2026-12-01); pada 2026-12-04 Damaera meminta pemain yang bisa diklik
-  direncanakan, dan itu sekarang F6: server dulu, halaman statis
-  (FV28) menyusul kalau diminta (D267 (q) sampai (t)). Diagram tetap
-  teks Mermaid dari `Formal.diagram`, yang
-  dibaca GitHub, editor dan alat lain. Kalau nanti diinginkan,
-  halamannya mudah dengan `Html`; yang perlu diputuskan adalah cara
-  menggambar grafnya (`mermaid.js` dari CDN, disertakan di `hex`, atau
-  tata letak sendiri ke SVG).
+- **Menggambar diagram tanpa jaringan.** `hex verify --html` (FV28,
+  2026-12-12) menulis halaman spec dan graf yang sudah dijelajah;
+  diagramnya tetap `mermaid.js` dari CDN, seperti pemain (D267 (t)).
+  Menyertakan `mermaid.js` di `hex`, atau tata letak sendiri ke SVG,
+  tetap di luar. Teks Mermaid dari `Formal.diagram` tetap bisa dibaca
+  GitHub, editor dan alat lain.
 - **Modul AI di dalam Hex.** AI tinggal di luar, dan memakai keluaran
   `hex verify` dan `hex test`.

@@ -142,6 +142,20 @@ fn routes_keep_a_line_each() {
 }
 
 #[test]
+fn decorators_after_and_stay_on_its_line() {
+    // R25 (D368): `and @deriving(Json) b = ...`.
+    let messy = "@deriving(Json)\ntype rec a = {n: int, bs: array<b>}\n\
+                 and   @deriving(Json)    @noShow b = {xs: array<a>}\n";
+    let once = fmt(messy);
+    assert_eq!(
+        once,
+        "@deriving(Json)\ntype rec a = {n: int, bs: array<b>}\n\
+         and @deriving(Json) @noShow b = {xs: array<a>}\n"
+    );
+    assert_eq!(fmt(&once), once);
+}
+
+#[test]
 fn doc_comments_stay_above_their_item() {
     let once = fmt(
         "/**\nAdds two numbers.\nThe second line.\n*/\nlet add = (a: int, b: int): int => a + b\n",
@@ -363,6 +377,63 @@ type plain = A | B
     let warnings: Vec<_> = parsed.diagnostics.iter().map(|d| &d.message).collect();
     // Only "Detached." and "Not a doc." document nothing, as before.
     assert_eq!(warnings.len(), 2, "{once}");
+}
+
+#[test]
+fn where_clauses_break_past_eighty_columns() {
+    // FV41: a `where` that fits stays, including a line of exactly 80. One
+    // that would pass 80 breaks before `where`. Bounds that still would
+    // not fit break onto their own lines. A body that already ends the
+    // line, such as `if`, leaves the clause where it was.
+    let stays = "\
+let short = (x: 'a): 'a where 'a: Ord => x
+impl Describe for box<'a> where 'a: Show = {
+  let describe = b => b
+}
+impl Rename for Map.t<'k, 'v> where 'k: Rename, 'k: Eq, 'k: Hash, 'v: Rename = {
+  let rename = (x, f) => x
+}
+pub let sort: array<'a> => array<'a> where 'a: Ord
+pub let min = (a: 'a, b: 'a): 'a where 'a: Ord =>
+  if compare(b, a) < 0 { b } else { a }
+";
+    assert_eq!(fmt(stays), stays);
+    idempotent("where that fits", stays);
+
+    let before = "\
+let f = (): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => s
+impl Symmetry for Map.t<'k, 'v> where 'k: Symmetry, 'k: Eq, 'k: Hash, 'v: Symmetry = {
+  let rename = (x, f) => x
+}
+pub let sort: array<'a, 'b, 'c> => array<'a, 'b, 'c> where 'a: Ord, 'b: Eq, 'c: Show
+";
+    let broken = "\
+let f = (): report<'s, 'a, 'e>
+  where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => s
+impl Symmetry for Map.t<'k, 'v>
+  where 'k: Symmetry, 'k: Eq, 'k: Hash, 'v: Symmetry = {
+  let rename = (x, f) => x
+}
+pub let sort: array<'a, 'b, 'c> => array<'a, 'b, 'c>
+  where 'a: Ord, 'b: Eq, 'c: Show
+";
+    assert_eq!(fmt(before), broken, "{}", fmt(before));
+    idempotent("where that breaks", broken);
+
+    let many = "let f = (): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show, 'o: Eq, 'o: Show, 'x: Ord => s\n";
+    let each = "\
+let f = (): report<'s, 'a, 'e>
+  where 's: Hash,
+  's: Eq,
+  's: Show,
+  'a: Show,
+  'e: Show,
+  'o: Eq,
+  'o: Show,
+  'x: Ord => s
+";
+    assert_eq!(fmt(many), each, "{}", fmt(many));
+    idempotent("where bounds", each);
 }
 
 #[test]

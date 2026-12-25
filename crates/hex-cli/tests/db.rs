@@ -1,5 +1,5 @@
 //! `hex db` (T183): migrations written from the schemas of a package, and
-//! run on SQLite, on Turso (T247), and on PostgreSQL when `HEX_TEST_POSTGRES` is the URL of
+//! run on SQLite, and on PostgreSQL when `HEX_TEST_POSTGRES` is the URL of
 //! a fresh server, as `scripts/postgres.sh` sets it.
 
 use std::path::{Path, PathBuf};
@@ -315,186 +315,6 @@ fn migrations_run_on_sqlite() {
     assert!(stderr(&refused).contains("made by `hex db push`"));
 }
 
-/// Byte 18 of a database file's header: 255 in Turso's MVCC mode, 2 in
-/// WAL mode.
-fn mode_byte(path: &Path) -> u8 {
-    std::fs::read(path).unwrap()[18]
-}
-
-#[test]
-fn migrations_run_on_turso() {
-    // T247 (D198 P7, D201): `Turso.schema` has SQLite's SQL and URLs, and
-    // its snapshot names SQLite's dialect. `hex db` opens a file in the
-    // mode it has: a new one in MVCC mode, as `Turso.connect` does, and
-    // one in WAL mode (of a program with `~mvcc=false`) stays so.
-    runtime();
-    let dir = TempDir::new("turso");
-    let file = dir.path().join("dev.db");
-    let url = format!("sqlite:{}", file.display());
-    three_versions(dir.path(), "Turso", "", &url);
-    assert_eq!(mode_byte(&file), 255);
-    let snapshot =
-        std::fs::read_to_string(dir.path().join("migrations/main/snapshot.json")).unwrap();
-    assert!(snapshot.contains("\"dialect\": \"sqlite\""), "{snapshot}");
-    // A file in WAL mode, made by a program.
-    let wal = dir.path().join("wal.db");
-    let wal_url = format!("file:{}", wal.display());
-    let open = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-                let db = Turso.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"), ~mvcc=false)?\n  \
-                Sql.executeMultiple(db, \"create table first (id integer)\")?\n  \
-                Sql.close(db)\n  Ok()\n}\n";
-    write(dir.path(), &[("src/main.hex", open)]);
-    run_app(dir.path(), "app", &wal_url);
-    assert_eq!(mode_byte(&wal), 2);
-    let applied = ok(dir.path(), &["migrate", "--url", &wal_url]);
-    assert!(applied.contains("0003_"), "{applied}");
-    assert_eq!(mode_byte(&wal), 2);
-    // The URL of another dialect names Turso.
-    let refused = db(
-        dir.path(),
-        &["migrate", "--url", "postgres://localhost/app"],
-    );
-    assert!(
-        stderr(&refused).contains(
-            "the schema `main` is for Turso, and the URL (`postgres:...`) is a Postgres one; \
-             give the URL of a Turso database, as `sqlite:app.db` or `file:app.db`"
-        ),
-        "{}",
-        stderr(&refused)
-    );
-}
-
-#[test]
-fn a_program_migrates_turso_databases() {
-    // T228 on Turso (T247): six tasks that migrate one database at once
-    // run each migration once, as `beginMigration` is `BEGIN IMMEDIATE` in
-    // MVCC mode too; a second program is refused the file (D202).
-    runtime();
-    let dir = TempDir::new("clients-turso");
-    let base = dir.path().join("data");
-    std::fs::create_dir_all(&base).unwrap();
-    let url = |name: &str| format!("sqlite:{}", base.join(format!("{name}.db")).display());
-    clients(
-        dir.path(),
-        "Turso",
-        "",
-        &base.display().to_string(),
-        "memory",
-        &url,
-    );
-}
-
-/// A writer and a replica of one Turso database in one program (T433,
-/// D334 (j)): the replica's `Query.migrate` waits for the writer's.
-const REPLICATED: &str = r#"// The first port from 7391 at which the writer listens.
-let writerAt = (url: string): result<(Turso.t, int), Sql.sqlError> => {
-  for port in 7391 to 7490 {
-    let role = Turso.Writer({listen: `127.0.0.1:${port}`, token: "secret"})
-    switch Turso.connect(url, ~replication=role) {
-    | Ok(db) => return Ok((db, port))
-    | Error(e) if `${e}`->String.includes("in use") => ()
-    | Error(e) => return Error(e)
-    }
-  }
-  Error(Sql.Connection("no port free from 7391 to 7490"))
-}
-
-let titles = (db: Turso.t): result<array<string>, Sql.sqlError> => {
-  let all = Tenant.projects->Query.sortBy(p => p.id, Query.Asc)
-  Ok(db->Query.all(all)?->Array.map(p => p.title))
-}
-
-pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let dir = args->Array.unsafeGet(0)
-  let (writer, port) = writerAt(`file:${dir}/app.db`)?
-  let role = Turso.Replica({writer: `127.0.0.1:${port}`, token: "secret"})
-  let replica = Turso.connect(`file:${dir}/replica.db`, ~replication=role)?
-  // The replica waits for the migration, which the writer runs.
-  let (waited, ran) = Task.both(
-    () => replica->Query.migrate(Tenant.schema),
-    () => {
-      Task.sleep(~ms=200)
-      writer->Query.migrate(Tenant.schema)
-    },
-  )
-  Console.log(`writer: ${ran->Result.isOk}, replica: ${waited->Result.isOk}`)
-  let _ = writer->Query.run(Query.insert(Tenant.projects, {title: "ana"}))?
-  // Read after write: the position the writer gives, through text as a
-  // cookie carries it, is waited for on the replica (T434).
-  let cookie = Turso.Position.toString(Turso.position(writer))
-  let Some(at) = Turso.Position.fromString(cookie) else {
-    return Error(Sql.Connection(`${cookie} is not a position`))
-  }
-  replica->Turso.waitFor(at)?
-  Console.log(`replica reads: ${titles(replica)?->Array.join(", ")}`)
-  let same = Turso.Position.toString(Turso.position(replica)) == cookie
-  Console.log(`replica at the writer's position: ${same}`)
-  switch (Turso.replication(writer), Turso.replication(replica)) {
-  | (Some(w), Some(r)) => {
-    let roles = `${w.role == Turso.Writing}, ${r.role == Turso.Following}`
-    let connected = Array.length(w.replicas)
-    Console.log(`roles: ${roles}, replicas: ${connected}, connected: ${r.connected}, ready: ${w.ready}, ${r.ready}`)
-    Console.log(`writer named: ${r.writer == `127.0.0.1:${port}`}`)
-  }
-  | _ => Console.log("no replication")
-  }
-  let ahead = Turso.Position.fromString(`${cookie->String.split(".")->Array.at(0)->Option.getOr("")}.99.0`)
-  switch ahead {
-  | Some(p) =>
-    Console.log(`ahead: ${replica->Turso.waitFor(p, ~timeout=Duration.milliseconds(50))->Result.isError}`)
-  | None => Console.log("ahead: no position")
-  }
-  switch replica->Query.run(Query.insert(Tenant.projects, {title: "bo"})) {
-  | Ok(_) => Console.log("replica wrote")
-  | Error(Sql.Database({code, message})) => {
-    let named = message->String.includes(`127.0.0.1:${port}`)
-    Console.log(`replica refused: ${code}, names the writer: ${named}`)
-  }
-  | Error(e) => Console.log(`replica: ${Sql.message(e)}`)
-  }
-  let mvcc = Turso.connect(`file:${dir}/wal.db`, ~mvcc=false, ~replication=role)
-  Console.log(mvcc->Result.isOk)
-  Sql.close(replica)
-  Sql.close(writer)
-  Ok()
-}
-"#;
-
-#[test]
-fn a_replica_waits_for_the_writers_migrations() {
-    runtime();
-    let dir = TempDir::new("replicated");
-    package(
-        dir.path(),
-        "saas",
-        &[
-            ("src/tenant.hex", &version(CLIENT_V1, "Turso", "")),
-            ("src/main.hex", REPLICATED),
-        ],
-    );
-    ok(dir.path(), &["generate"]);
-    append(
-        dir.path(),
-        "tenant",
-        "0001_init.sql",
-        "insert into \"projects\" (\"title\") values ('template');\n",
-    );
-    build(dir.path());
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    assert_eq!(
-        saas(dir.path(), &[&data.display().to_string()]),
-        "writer: true, replica: true\n\
-         replica reads: template, ana\n\
-         replica at the writer's position: true\n\
-         roles: true, true, replicas: 1, connected: true, ready: true, true\n\
-         writer named: true\n\
-         ahead: true\n\
-         replica refused: SQLITE_READONLY, names the writer: true\n\
-         false\n"
-    );
-}
-
 #[test]
 fn urls_of_another_dialect_and_names() {
     // The URL's scheme is checked against the schema's dialect, and never
@@ -805,16 +625,6 @@ let migrate = (url: string): result<unit, Sql.sqlError> => {
   Ok()
 }
 
-// A program that keeps the database open until it is stopped, and says
-// so in the file `ready`.
-let hold = (url: string, ready: string): result<unit, Sql.sqlError> => {
-  let db = DB.connect(url)?
-  let _ = Fs.writeText(ready, "held")
-  Task.sleep(~ms=60000)
-  Sql.close(db)
-  Ok()
-}
-
 // A migration recorded by a program newer than this one.
 let record = (url: string, name: string): result<unit, Sql.sqlError> => {
   let db = DB.connect(url)?
@@ -829,7 +639,6 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   | "tasks" => tasks(at(1), at(2))
   | "migrate" => migrate(at(1))
   | "record" => record(at(1), at(2))
-  | "hold" => hold(at(1), at(2))
   | "empty" => created(at(1), at(2))->Result.map(_ => ())
   | other => Error(Sql.Connection(`no mode ${other}`))
   }
@@ -934,41 +743,10 @@ fn clients(
     for at in [memory, base] {
         assert_eq!(saas(dir, &["tasks", at, "bo"]), format!("{six}\n{first}"));
     }
-    // Two programs at once on a new database; Turso lets one program
-    // open a file at a time (D202), and the second is told so.
+    // Two programs at once on a new database.
     saas(dir, &["empty", base, "cy"]);
     let cy = url("cy");
-    if driver == "Turso" {
-        let ready = dir.join("held");
-        let mut held = Command::new(dir.join("saas"))
-            .args(["hold", &cy, &ready.display().to_string()])
-            .spawn()
-            .unwrap();
-        while !ready.exists() {
-            assert!(held.try_wait().unwrap().is_none(), "`saas hold` stopped");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let refused = Command::new(dir.join("saas"))
-            .args(["migrate", &cy])
-            .output()
-            .unwrap();
-        assert!(
-            !refused.status.success(),
-            "{}{}",
-            stdout(&refused),
-            stderr(&refused)
-        );
-        assert!(
-            stderr(&refused).contains(
-                "another program has it open; Turso lets one program open a file at a time"
-            ),
-            "{}",
-            stderr(&refused)
-        );
-        held.kill().unwrap();
-        held.wait().unwrap();
-    }
-    let twice: Vec<_> = (0..if driver == "Turso" { 0 } else { 2 })
+    let twice: Vec<_> = (0..2)
         .map(|_| {
             Command::new(dir.join("saas"))
                 .args(["migrate", &cy])

@@ -46,7 +46,7 @@ let hero = () =>
                 [text("curl -fsSL https://hex.sh/install.sh | sh")],
               ),
               Aurelle.Text.small(
-                [text("A preview, for Macs with Apple silicon. Linux comes next.")],
+                [text("A preview, for Linux and for Macs with Apple silicon.")],
               ),
               Aurelle.Page.row(
                 [

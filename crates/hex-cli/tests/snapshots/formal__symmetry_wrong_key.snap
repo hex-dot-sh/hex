@@ -10,7 +10,10 @@ Formal.verify checked every reachable state within ~within up to ~symmetry, 36 s
     3. Open(C)    held[C]: + 3, next: 3 → 4
     4. Close(B)   held[B]: - 2
     state: {held: Map.fromEntries([(A, 1), (C, 3)]), token: None, next: 4}
-    stored for its key: {held: Map.fromEntries([(B, 2), (C, 3)]), token: None, next: 4}
+    stored for its key:
+      held: Map.fromEntries([(B, 2), (C, 3)])
+      token: None
+      next: 4
     replay: Formal.replay(
       ~init,
       ~step,
@@ -29,4 +32,5 @@ rule "never tickets 1 and 3" is broken after 4 steps:
       ~step,
       ~actions=[Open(A), Open(B), Open(C), Close(B)],
     )
+--- PASS: testAWrongKeyIsAProblem
 ok    formal-symmetry  1 test  <t>

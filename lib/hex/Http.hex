@@ -1432,9 +1432,9 @@ let wsDrain = (incoming: Channel.receiver<wsFrame>): unit => {
 // answered, and puts messages in a queue of 16 (full, it stops reading,
 // and TCP holds the client back); the queue ends once the connection has.
 // The sender sits in a cell the reader empties, so it lets go of it when
-// it stops. The handler runs on the task of `Task.isolate`, which the
-// connection's task waits for: three tasks in all, each holding a page or
-// so for as long as the session lasts. A handler that returns closes with
+// it stops. The handler runs inside `Task.isolate` on the connection's
+// task: two tasks in all, each holding a page or so for as long as the
+// session lasts. A handler that returns closes with
 // 1000, one that panics is logged and closes with 1011; then what still
 // comes is read and dropped until the client's close, and the connection
 // ends.

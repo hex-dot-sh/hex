@@ -317,23 +317,26 @@ impl Lowerer<'_> {
         }
         // A model check is a test that fails when the report it returns
         // has a problem: `Formal.registerVerify` wraps it (D267 (c)). The
-        // program of `hex verify --play`, which loads `FormalPlay`, hands
-        // every model check to it instead, then registers the one test
-        // that computes their reports and serves them (stdlib §7).
-        let play = match b.cx.stdlib_scheme("FormalPlay", "models") {
-            Some(scheme) if !b.cx.res.verifies.is_empty() => match b.cx.unfold(&scheme) {
-                Type::Fun(_, all) => Some(*all),
-                _ => None,
-            },
-            _ => None,
-        };
+        // program of `hex verify --play` or `--html`, which loads
+        // `FormalPlay` or `FormalHtml`, hands every model check to that
+        // module instead, then registers the one test that computes their
+        // reports and serves or writes them (stdlib §7).
+        let handed: Option<(&str, Type)> =
+            ["FormalPlay", "FormalHtml"].into_iter().find_map(|name| {
+                let scheme = b.cx.stdlib_scheme(name, "models")?;
+                if b.cx.res.verifies.is_empty() {
+                    return None;
+                }
+                match b.cx.unfold(&scheme) {
+                    Type::Fun(_, all) => Some((name, *all)),
+                    _ => None,
+                }
+            });
         let mut played = None;
-        if let Some(all) = &play {
+        if let Some((name, all)) = &handed {
             let signature = Type::Fun(Vec::new(), Box::new(all.clone()));
             let span = Span::empty(0);
-            if let Some(f) =
-                b.cx.stdlib_instance("FormalPlay", "models", &signature, span)
-            {
+            if let Some(f) = b.cx.stdlib_instance(name, "models", &signature, span) {
                 let ty = b.cx.ty(all, span);
                 played = Some((b.let_(ty, Value::Call(f, Vec::new())), ty));
             }
@@ -357,7 +360,7 @@ impl Lowerer<'_> {
             let place = b.cx.place_text(span);
             let place_id = b.cx.string(&place);
             let place = b.let_(Ty::Obj, Value::Const(Const::Str(place_id)));
-            if let (Some(all), Some((models, ty))) = (&play, played) {
+            if let (Some((name, all)), Some((models, ty))) = (&handed, played) {
                 let signature = Type::Fun(
                     vec![
                         Param::positional(all.clone()),
@@ -367,8 +370,13 @@ impl Lowerer<'_> {
                     ],
                     Box::new(all.clone()),
                 );
-                let Some(f) = b.cx.stdlib_instance("FormalPlay", "add", &signature, span) else {
-                    b.cx.unsupported("this model check", "FV23", span);
+                let Some(f) = b.cx.stdlib_instance(name, "add", &signature, span) else {
+                    let task = if *name == "FormalHtml" {
+                        "FV28"
+                    } else {
+                        "FV23"
+                    };
+                    b.cx.unsupported("this model check", task, span);
                     continue;
                 };
                 let more = b.let_(ty, Value::Call(f, vec![models, text, closure, place]));
@@ -391,12 +399,10 @@ impl Lowerer<'_> {
             };
             b.let_(Ty::Unit, Value::Call(f, vec![text, closure, place]));
         }
-        if let (Some(all), Some((models, _))) = (&play, played) {
+        if let (Some((name, all)), Some((models, _))) = (&handed, played) {
             let signature = Type::Fun(vec![Param::positional(all.clone())], Box::new(Type::unit()));
             let span = Span::empty(0);
-            if let Some(f) =
-                b.cx.stdlib_instance("FormalPlay", "serve", &signature, span)
-            {
+            if let Some(f) = b.cx.stdlib_instance(name, "serve", &signature, span) {
                 b.let_(Ty::Unit, Value::Call(f, vec![models]));
             }
         }

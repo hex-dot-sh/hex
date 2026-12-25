@@ -2,7 +2,7 @@
 # Run a command on Linux in Docker (D47). Later runtime tasks use this too.
 #
 #   scripts/linux.sh                         # the full check on aarch64
-#   scripts/linux.sh cargo test -p hex-runtime
+#   scripts/linux.sh cargo test -p hex-runtime-core
 #   scripts/linux.sh --platform linux/amd64  # x86-64, emulated on Apple Silicon
 #   scripts/linux.sh --quick                 # the check without its slow parts
 #   scripts/linux.sh --all [--quick]         # aarch64 and x86-64 at once
@@ -111,7 +111,7 @@ fi
 # The image installs 1.99.1 by version. "stable" would make rustup download
 # that channel again, because rust-toolchain.toml names the stable channel.
 # Debug and test builds keep only line tables: on Linux every test binary
-# embeds its debug info, and full DWARF for each of them (with Turso and
+# embeds its debug info, and full DWARF for each of them (with
 # LLVM linked in) grew a target volume to about 30 GB. Backtraces and panic
 # messages keep their file and line numbers.
 exec docker run --rm \

@@ -197,7 +197,7 @@ menjaga pesan error untuk nama lama: memakai `HashMap`, `Float.sqrt`,
 mengikuti urutan keputusan, bukan urutan kerja.
 
 **Status F0 (2026-11-14): selesai.** T147–T152 lolos di macOS (kedua
-backend, test, clippy, penjaga) dan di Linux (D47) dari 46bb762:
+backend, test, clippy, penjaga) dan di Linux (D47) dari e093b95:
 `scripts/linux.sh` (arm64) dan `scripts/linux.sh --platform linux/amd64`
 sama-sama lolos fmt, clippy, 604 test tanpa gagal, contoh T56 dengan kedua
 backend, dan statistik suite T80 tanpa regresi terhadap baseline
@@ -222,7 +222,7 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
   - **Ikut diubah:** contoh, bench dan snapshot.
   - **Test:** urutan sisip, kunci float (NaN, `-0.0`), copy-on-write, dan
     pesan error untuk nama lama.
-  - **Catatan hasil** (commit `904bac0`).
+  - **Catatan hasil** (commit `b90ba3e`).
     - **Modul:** `lib/std/hashmap.hex` dan `hashset.hex` menjadi
       `lib/std/map.hex` dan `set.hex`. `Map` terurut yang persisten
       dihapus; `Map` kini tabel hash dengan urutan sisip, seperti `Map`
@@ -530,7 +530,7 @@ callback dan event.
       `--release`, dengan `HEX_LEAK_CHECK`.
     - **Pemeriksaan:** clippy `-D warnings` lolos. Penjaga statistik
       dan Linux tidak dijalankan di mesin ini.
-    - **Linux:** lolos di arm64 dan amd64 bersama F0 (dari 46bb762).
+    - **Linux:** lolos di arm64 dan amd64 bersama F0 (dari e093b95).
 - [x] **T118: `Bytes` seperti `Buffer`, dan encoding** (stdlib §3, D94):
   - **Perubahan dari T117:**
     - `slice` seperti JS (indeks negatif dari belakang, rentang
@@ -732,7 +732,7 @@ callback dan event.
         `rebuild.hex.ms` (3.006 ms), sama dengan F0.
 
 **Status F1 (2026-11-14): selesai.** T117–T120 lolos di macOS (kedua
-backend, test, clippy, penjaga) dan di Linux (D47) dari f0b0158:
+backend, test, clippy, penjaga) dan di Linux (D47) dari 6d299f9:
 `scripts/linux.sh` (arm64) dan `scripts/linux.sh --platform linux/amd64`
 sama-sama lolos fmt, clippy, 619 test tanpa gagal, contoh T56 dengan kedua
 backend, dan statistik suite T80 tanpa regresi terhadap baseline
@@ -811,9 +811,9 @@ sementara tanpa credential helper, dengan plugin buildx dari
       - Penjaga menandai `compile.hex.ms` (6.179 ms) dan rasio
         `rebuild.hex.ms`, seperti di F0 dan F1. Karena `ring` menambah
         sekitar 1,2 MB pada `libhex_runtime.a`, build bersih dan rebuild
-        proyek benchmark dibandingkan dengan compiler dari 4254eec,
+        proyek benchmark dibandingkan dengan compiler dari 26d086f,
         bergantian empat kali: sama (sekitar 6,2 s dan 3,3 s).
-      - Linux (D47) dari b399d2a: `scripts/linux.sh` (arm64) dan
+      - Linux (D47) dari 193f52b: `scripts/linux.sh` (arm64) dan
         `--platform linux/amd64` lolos fmt, clippy, 627 test, contoh
         dengan kedua backend, dan statistik tanpa regresi. `ring`
         di-build dengan compiler C di image yang sama.
@@ -920,7 +920,7 @@ sementara tanpa credential helper, dengan plugin buildx dari
         173–178 ribu req/s).
 
 **Status F2 (2026-11-14): selesai.** T121–T123 lolos di macOS (kedua
-backend, test, clippy, penjaga). Di Linux (D47), dari f0d439b,
+backend, test, clippy, penjaga). Di Linux (D47), dari ee1ad69,
 `scripts/linux.sh` (arm64) dan `--platform linux/amd64` sama-sama lolos
 fmt, clippy, 633 test tanpa gagal, contoh dengan kedua backend, dan
 statistik tanpa regresi. `ring` di-build dengan compiler C di image,
@@ -1126,10 +1126,10 @@ dan `rustls-native-certs` membaca akar dari berkas sistem di Linux.
 643 test, clippy, dan penjaga tanpa regresi. Penjaga lolos untuk
 pertama kali sejak F0, karena checker kini lebih cepat dari baseline
 (`compile.hex.ms` 5.529 ms). Di Linux (D47), `scripts/linux.sh` arm64
-lolos dari 9c87242 dan `--platform linux/amd64` dari 1d96932: fmt,
+lolos dari 4d90f9d dan `--platform linux/amd64` dari e4ef945: fmt,
 clippy, 643 test tanpa gagal, contoh dengan kedua backend, dan
 statistik tanpa regresi. Di amd64 lewat QEMU, dua test HTTP/2 ternyata
-bergantung pada timing; keduanya diperbaiki (1d96932 dan commit
+bergantung pada timing; keduanya diperbaiki (e4ef945 dan commit
 sebelumnya). Perbaikan itu hanya menyentuh test, jadi arm64 tidak
 diulang.
 
@@ -1327,7 +1327,7 @@ diulang.
 
 **Status F5 (2026-11-15): selesai.** T128–T130 lolos di macOS: 654 test,
 clippy, dan penjaga tanpa regresi (T129 menyentuh runtime). Di Linux
-(D47), dari bbc2294, `scripts/linux.sh --all` menjalankan arm64 dan amd64
+(D47), dari 9797656, `scripts/linux.sh --all` menjalankan arm64 dan amd64
 bersamaan dan keduanya lolos: fmt, clippy, 654 test, contoh dengan kedua
 backend, dan statistik tanpa regresi, dalam 573 detik.
 - **Skrip:** `scripts/linux.sh` sekarang memakai job sebanyak CPU Docker
@@ -1335,7 +1335,7 @@ backend, dan statistik tanpa regresi, dalam 573 detik.
   e2e dengan `--release`, contoh `--release` dan statistik.
 - **Emulasi:** Docker di sini menjalankan amd64 lewat Rosetta. Di bawah
   beban, tiga test ternyata bergantung pada timing atau pada `read` yang
-  diputus sinyal; ketiganya diperbaiki (bbc2294).
+  diputus sinyal; ketiganya diperbaiki (9797656).
 
 ### F6. Database, seperti klien Turso (D95)
 
@@ -2055,7 +2055,7 @@ dari F6 yang bergantung waktu; keduanya lolos saat diulang sendiri:
       dijalankan di Docker.
 
 **Status F8 (2026-11-17): selesai.** T141 dan T145 lolos di macOS, dan
-pemeriksaan penuh Linux lolos di amd64 (700 test) dan arm64 dari 6a4c699.
+pemeriksaan penuh Linux lolos di amd64 (700 test) dan arm64 dari ef00b6d.
 Di arm64, kedua platform yang dibangun bersamaan membuat linker kehabisan
 memori VM Docker (signal 9), jadi arm64 diulang sendiri. T142–T144
 ditunda bersama Windows (D113).
@@ -2641,7 +2641,7 @@ Cara kerja F11:
       900 kB bolak-balik dengan klien yang lambat membaca, body yang
       diikuti request berikutnya, dan body yang datang dalam dua bagian.
 
-**Status F11 (2026-11-18): selesai.** R6–R17 lolos di macOS dari 6ec3130
+**Status F11 (2026-11-18): selesai.** R6–R17 lolos di macOS dari c09c3e7
 (semua test, fmt, clippy, dan `bench/check.sh` tanpa regresi), dan
 pemeriksaan penuh Linux lolos di arm64 dan amd64 (731 test masing-masing,
 build silang, dan statistik suite tanpa regresi).
@@ -2651,10 +2651,10 @@ build silang, dan statistik suite tanpa regresi).
   dan statistik suite diulang sendiri dan lolos (build silang 7 menit).
   Kalau terulang: hentikan `zig` di container dan ulang dua langkah itu
   saja, jangan seluruh pemeriksaan.
-- 6ec3130 juga membawa prototipe antrean pool blocking tanpa kunci dan
+- c09c3e7 juga membawa prototipe antrean pool blocking tanpa kunci dan
   worker yang mencari kerja sebentar sebelum tidur (`blocking.rs`,
-  `sched.rs`), yang ikut ter-commit di 271d0f2 sebelum diuji. Penghitung
-  antreannya overflow di build debug; itu diperbaiki di 6ec3130. Test
+  `sched.rs`), yang ikut ter-commit di 3f25563 sebelum diuji. Penghitung
+  antreannya overflow di build debug; itu diperbaiki di c09c3e7. Test
   khususnya, keputusan soal mencari kerja sebelum tidur, dan panggilan
   `#[export(blocking)]` yang pendek masuk ke F12.
 
@@ -2746,7 +2746,7 @@ Cara kerja F12:
       --root .`, supaya proyek di dalam `bench/db/ocaml` tidak ikut
       proyek `bench/`. Tanpa itu suite berhenti begitu `dune` ada di PATH.
 - [x] **T206: Pool blocking tanpa berputar** (runtime, D130).
-  - **Masalah:** prototipe yang ikut ter-commit di 271d0f2 membuat worker
+  - **Masalah:** prototipe yang ikut ter-commit di 3f25563 membuat worker
     dan thread pool blocking berputar mencari kerja 50 µs sebelum tidur.
     sqlite dua kali lebih cepat, tetapi server HTTP dengan beban ringan
     memakai CPU 3–5 kali lebih banyak, dan lebih lambat di 4 koneksi.
@@ -2775,7 +2775,7 @@ Cara kerja F12:
       tidur, dan 40 panggilan 30 ms yang jalan paling banyak 16
       sekaligus. Berkas test itu lolos 40 kali berturut-turut.
     - **Platform:** macOS 733 test; Linux `--quick` lolos di arm64 dan
-      amd64 (732 test masing-masing) dari da3e5c6.
+      amd64 (732 test masing-masing) dari 4fc1a3d.
     - **Sisa untuk sqlite:** T195 dan T196, lalu pool koneksi
       `hex/sqlite` tanpa satu mutex bersama. Menjalankan panggilan
       `blocking` di worker dengan thread penjaga (D130 opsi c) ditanyakan
@@ -2836,7 +2836,7 @@ Cara kerja F12:
       `shared.rs`). Objek arena yang dipertahankan tetap diuji
       `an_arena_left_with_live_objects_is_kept_as_a_leak`.
     - **Platform:** macOS 734 test; Linux `--quick` lolos di arm64 dan
-      amd64 (733 test masing-masing) dari 585aa5a.
+      amd64 (733 test masing-masing) dari c3f51bb.
 - [x] **T196: Jalur cepat RC di kode LLVM** (codegen, D122).
   - **Masalah:** `inc` dan `dec` di `llvm.rs` selalu memanggil `hex_inc`
     dan `hex_dec`, dan LLVM tidak bisa meng-inline runtime Rust.
@@ -3173,7 +3173,7 @@ Cara kerja F12:
       mengunci apa pun, dan memakai koneksi yang statement dan halamannya
       sudah hangat di thread itu. Hanya panggilan yang menemukan semua
       slot terpakai yang menunggu di condition variable. Versi ini juga
-      membawa cache statement dari 271d0f2, yang belum pernah
+      membawa cache statement dari 3f25563, yang belum pernah
       diterbitkan. `examples/m5/links/hex.lock` ditulis ulang oleh
       `hex add`.
     - **`hex-ffi`:** hasil panggilan blocking disimpan di job-nya
