@@ -1,6 +1,6 @@
 # Install Hex
 
-**This is a preview, `0.1.0-pre.1`.** It is not stable, and can change
+**This is a preview, `0.1.0-pre.2`.** It is not stable, and can change
 without notice. It is built for:
 
 - **macOS** on Apple silicon.
@@ -30,7 +30,7 @@ A C compiler (`cc`) is what `hex build` uses to link programs. On macOS,
 A particular version:
 
 ```bash
-curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.1
+curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.2
 ```
 
 Run the same command again to put a newer release in place of the old one.

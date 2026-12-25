@@ -2,7 +2,7 @@
 # Builds the image of the Run machine (DEP10), from the archive of a release
 # for Linux and the committed sources of the site.
 #
-#   scripts/run-image.sh target/dist/hex-0.1.0-pre.1-x86_64-linux.tar.gz
+#   scripts/run-image.sh target/dist/hex-0.1.0-pre.2-x86_64-linux.tar.gz
 #   scripts/run-image.sh <archive for aarch64-linux> --tag hex-run:arm64
 set -euo pipefail
 
