@@ -24315,7 +24315,10 @@ fn a_debug_build_is_the_same_on_one_thread_and_on_many() {
     // T451: `HEX_BUILD_THREADS` sets how many threads compile functions;
     // the binaries of the M1 examples and of `examples/m6` (its `web`) are
     // byte for byte the same on one thread and on eight, each from an
-    // empty cache, and so is the number of functions compiled.
+    // empty cache, and so is the number of functions compiled. Without
+    // the runtime built first, another test may replace it between two
+    // builds.
+    runtime();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let dir = workdir("threads");
     let m1 = dir.join("m1");
