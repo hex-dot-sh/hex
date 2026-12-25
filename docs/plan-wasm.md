@@ -86,7 +86,8 @@ di-build dengan versi Rust lain dari runtime (di native ini D379).
 - closure Hex yang bisa dipegang dan dipanggil crate paket saat ada event
   (D390 butir 4).
 
-Yang sengaja tidak masuk: modul DOM bawaan, island dan `@client` (D133),
+Yang sengaja tidak masuk: modul DOM bawaan, island dan `@client` (D133;
+island ada di paket `Ui`, D393),
 hydration, playground, WASI, dan `hex dev` untuk wasm.
 
 ## Yang tidak didukung di browser

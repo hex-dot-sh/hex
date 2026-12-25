@@ -203,6 +203,7 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
+| D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
 
 ---
 
@@ -12875,3 +12876,42 @@ dijawab D377 (`0.1.0-pre.1`).
   (diperiksa 2026-12-25).
 - **Status:** tiga butir pertama diputuskan (Damaera, 2026-12-25); sisanya
   terbuka.
+
+## [2026-12-25] D393. Halaman dari server dengan island, di paket `Ui` (mengubah D133 dan D390)
+- **Konteks:** Damaera: nantinya halaman dibuat di server sebagai HTML,
+  dengan island WASM untuk bagian yang interaktif. D133 membatalkan island
+  untuk M6, dan D390 membuka target WASM "tanpa island".
+- **Keputusan** (Damaera, 2026-12-25):
+  - Island menjadi fitur paket `Ui`. Hex tetap hanya memberi target WASM;
+    tidak ada `@client`, dan halaman `Html` dengan `Htmx` tidak berubah.
+  - Web tetap memakai HTML asli, tidak digambar ke canvas. Desktop dan
+    mobile digambar sendiri dari kode aplikasi yang sama.
+  - **Urutan:** hydration dan island, lalu prototipe desktop kecil dengan
+    contoh yang sama, lalu elemen lain (checkbox, pilihan, modal).
+- **Bentuk yang dibuat** (di paket, masih boleh berubah):
+  - `Ui.Island.make(~name, ~app)` dan `Ui.Island.view(island, props)`.
+    Data awal adalah JSON di dalam halaman, jadi terlihat oleh siapa pun
+    yang membuka halaman itu.
+  - Satu program WASM untuk semua island di halaman. Halaman tanpa island
+    tidak memuat skrip.
+  - Browser membuat HTML layar pertama dan membandingkannya dengan yang
+    ditulis server. Kalau sama, elemennya dipakai terus; kalau tidak,
+    island itu digambar ulang dengan peringatan di konsol.
+  - Klik dan ketikan sebelum program siap diantrekan, lalu dijalankan
+    berurutan.
+  - Island tidak boleh di dalam program lain (`panic` dengan pesan).
+- **Yang terbuka:** ukuran. Contohnya 136 KB gzip, dari 87 KB sebelum ada
+  island dan JSON untuk datanya. Memuat island saat terlihat, dan satu perintah yang
+  membuat server dan WASM sekaligus, belum ada.
+- **Kandidat desktop untuk D174** bertambah: GPUI di samping `skia-safe`
+  dan `vello` dengan `parley`. GPUI membawa pohon dan state sendiri, tetapi
+  teks, IME dan jendelanya sudah jadi.
+- **Urutan diubah** (Damaera, 2026-12-25, sesudah melihat island jalan):
+  web diselesaikan dulu, dan desktop sesudahnya. WASM di compiler dimulai
+  sekarang, tidak menunggu v0.1.0 (mengubah D390 butir 2 menjadi (b)): di
+  branch `wasm`, tidak digabung ke `main` sebelum v0.1.0 terbit. Urutannya:
+  WA3 dan seterusnya, `Http.fetch` dan timer di browser, island (ukuran,
+  muat saat terlihat, satu perintah build), lalu elemen dan style.
+- **Nomor:** D393 belum dipakai di branch mana pun (diperiksa 2026-12-25).
+- **Status:** diputuskan (Damaera, 2026-12-25). Hydration dan island jalan
+  dengan compiler prototipe di Chrome 159 dan WebKit.

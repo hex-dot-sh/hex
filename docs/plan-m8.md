@@ -73,6 +73,8 @@ mobile, masing-masing dengan penerimaan sendiri.
 | T305a test pengguna | ada (`Ui.AppTest`), dengan tipe `role` sendiri |
 | T309 halaman statis | ada (`Ui.Web.page`) |
 | T310, T311 web interaktif | jalan dengan compiler prototipe di Chrome 159 dan WebKit: contoh todos 87 KB gzip. Menunggu WA3–WA9 di `docs/plan-wasm.md` |
+| Island (D393) | jalan dengan compiler prototipe: server native menulis halaman, dan WASM memakai elemen yang ada; 136 KB gzip |
+| Berikutnya | prototipe desktop dengan contoh yang sama, lalu elemen lain |
 | Lainnya | belum |
 
 ## Titik awal (perkiraan, saat M6 selesai)
@@ -238,7 +240,8 @@ masing-masing ditanyakan sebelum ditambahkan (aturan dependency besar).
   bulat, border, gambar, deretan glyph, klip) dipisah dari `vello`, supaya
   mesin gambar bisa diganti tanpa menyentuh layout dan teks. `vello` belum
   1.0 dan butuh compute shader.
-- **Bukan kandidat:** iced, egui, Slint dan GPUI (pohon, layout dan state
+- **GPUI** ikut dibandingkan untuk desktop (D393).
+- **Bukan kandidat:** iced, egui dan Slint (pohon, layout dan state
   sendiri), dan Blitz utuh (membawa Stylo, mesin CSS penuh, padahal style
   di sini nilai bertipe). Blitz dan GPUI tetap jadi rujukan cara merangkai
   `taffy`, teks dan gambar.
