@@ -39,8 +39,8 @@
 //!   finds the mark takes the stdlib's `update` instead.
 //!
 //! The lock's design is modelled in `models/shared-lock/` (D342): a change
-//! to [`hex_shared_lock`], [`acquire`], [`take_free`] or [`release`]
-//! changes the model first.
+//! to [`hex_shared_lock`], [`acquire`], [`give_up`], [`take_free`] or
+//! [`release`] changes the model first.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
@@ -491,24 +491,46 @@ fn acquire(cell: &Cell) -> bool {
         // The task that releases the lock wakes this one with the queue
         // locked: taking it here waits for that, so this task cannot end
         // and free itself while it is being woken.
-        let mut queue = cell.queue();
+        let queue = cell.queue();
+        if !ready {
+            give_up(cell, queue, &waiter);
+            return false;
+        }
         match waiter.turn.load(Ordering::Acquire) {
-            HANDED if ready => return true,
-            HANDED => {
-                // Handed over just as the cancellation came: pass it on.
-                drop(queue);
-                release(cell);
-                return false;
+            HANDED => return true,
+            _ => again = true,
+        }
+    }
+}
+
+/// Ends the wait of a cancelled task, whose turn may have come just as the
+/// cancellation did: the turn then goes to the next task waiting.
+fn give_up(cell: &Cell, mut queue: MutexGuard<'_, Queue>, waiter: &Arc<Waiter>) {
+    match waiter.turn.load(Ordering::Acquire) {
+        HANDED => {
+            drop(queue);
+            release(cell);
+        }
+        FREED => {
+            // The release that freed the lock woke this task alone, so it
+            // wakes the next one, which tries for the lock in its place.
+            // Another task may hold the lock by now: then the next one
+            // waits again, at the head of the queue.
+            let Some(next) = queue.waiting.pop_front() else {
+                return;
+            };
+            if queue.waiting.is_empty() {
+                cell.lock.fetch_and(!QUEUED, Ordering::AcqRel);
             }
-            FREED if ready => again = true,
-            FREED => return false,
-            _ => {
-                // Cancelled while it waited.
-                queue.waiting.retain(|w| !Arc::ptr_eq(w, &waiter));
-                if queue.waiting.is_empty() {
-                    cell.lock.fetch_and(!QUEUED, Ordering::AcqRel);
-                }
-                return false;
+            next.turn.store(FREED, Ordering::Release);
+            if let Some(waker) = &next.waker {
+                waker.wake();
+            }
+        }
+        _ => {
+            queue.waiting.retain(|w| !Arc::ptr_eq(w, waiter));
+            if queue.waiting.is_empty() {
+                cell.lock.fetch_and(!QUEUED, Ordering::AcqRel);
             }
         }
     }
@@ -667,6 +689,57 @@ mod tests {
                 assert!(cell.queue().waiting.is_empty());
                 assert_eq!(take_free(cell, 7), word == 0);
                 release(cell);
+                assert_eq!(cell.lock.load(Ordering::Acquire), 0);
+            }
+            hex_dec(shared);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_cancelled_task_gives_its_turn_to_the_next() {
+        // MD3, found by `models/shared-lock/`: the lock was freed for a
+        // task just as it was cancelled, and it woke no one in its place,
+        // so the tasks behind it waited for good. The end of the model's
+        // trace, with three tasks waiting: the first gives up with its
+        // turn come, then the second, then the third.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let shared = hex_shared_make_word(0);
+            let cell = self::cell(shared);
+            for handed in [false, true] {
+                assert!(acquire(cell));
+                // Far from `FAIR` either way, however slow this test runs.
+                let now = Instant::now();
+                let since = if handed {
+                    now - FAIR * 2
+                } else {
+                    now + Duration::from_secs(3600)
+                };
+                let waiters: Vec<Arc<Waiter>> = (0..3)
+                    .map(|_| {
+                        Arc::new(Waiter {
+                            turn: AtomicU8::new(WAITING),
+                            waker: None,
+                            owner: 42,
+                            since,
+                        })
+                    })
+                    .collect();
+                cell.queue().waiting.extend(waiters.iter().cloned());
+                cell.lock.fetch_or(QUEUED, Ordering::AcqRel);
+                release(cell);
+                let turn = if handed { HANDED } else { FREED };
+                let locked = if handed { LOCKED } else { 0 };
+                for (i, waiter) in waiters.iter().enumerate() {
+                    assert_eq!(waiter.turn.load(Ordering::Acquire), turn, "waiter {i}");
+                    let left = cell.queue().waiting.len();
+                    assert_eq!(left, 2 - i);
+                    let queued = if left == 0 { 0 } else { QUEUED };
+                    assert_eq!(cell.lock.load(Ordering::Acquire), locked | queued);
+                    give_up(cell, cell.queue(), waiter);
+                }
                 assert_eq!(cell.lock.load(Ordering::Acquire), 0);
             }
             hex_dec(shared);

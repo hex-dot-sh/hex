@@ -5503,6 +5503,75 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   `.git`): 1220 lolos, 0 gagal. Dari worktree, `hex-types`
   `a_remote_repository_is_read_with_git` gagal di container karena
   `.git` worktree menunjuk ke path macOS; bukan perubahan ini.
+- [x] **R27: server HTTP menukar isi request antar koneksi** (runtime).
+  Ditemukan 2026-12-23 dari jsonstore, saat banyak klien dijawab di saat
+  yang sama. (R24 sampai R26 dipakai di `docs/plan-m7.md`.)
+  - **Bug:** dengan lebih dari satu worker, sebagian kecil request
+    menerima body atau jawaban milik koneksi lain, 400 atau 405 untuk
+    request yang benar, atau 408 sesudah 30 detik. Server echo dengan 8
+    sampai 32 klien di Mac 11 core: 17 dari 67 ribu request, 4 di
+    antaranya isi yang tertukar. Dengan `HEX_WORKERS=1`: 0 dari 84 ribu.
+    Hanya di runtime yang dioptimasi.
+  - **Sebab:** sejak 44308d2 socket dibaca ke penampung 16 KB milik
+    thread (`with_read_buffer`). `Conn::fill` membaca, menunggu, lalu
+    membaca lagi di satu loop. Fungsinya ter-inline, dan alamat
+    penampung diambil sekali sebelum loop (satu panggilan TLV di kode
+    mesinnya). Sesudah menunggu, task bisa jalan di thread lain, tetapi
+    tetap memakai penampung thread lama bersama task lain di sana.
+  - **Perbaikan:** `with_read_buffer` tidak di-inline, seperti
+    `task::running` dan `sched::push_local`. Klien HTTP dan WebSocket
+    memakai fungsi yang sama, jadi ikut benar.
+  - **Ditinjau:** semua `thread_local!` di `hex-runtime`. Satu lagi
+    melanggar aturan yang sama: status `Channel.receive`
+    (`channel::take`). Di kode mesin sekarang alamatnya diambil di tiap
+    jalan keluar, jadi belum salah; ia dipindah ke `set_status` yang tidak
+    di-inline, seperti di `websocket.rs`. Hitungan `stats` bisa jatuh ke
+    thread lain, tetapi atomik.
+  - **Test:** `requests_at_once_keep_their_own_bodies`
+    (`crates/hex-runtime/tests/http.rs`): 32 klien dijawab serentak dan
+    mencocokkan isinya. Gagal seketika tanpa perbaikan, tetapi hanya
+    dengan `cargo test --release -p hex-runtime --test http`; tanpa
+    optimasi tidak ada yang ter-inline.
+
+  Verifikasi: `cargo fmt` dan `cargo clippy --workspace --all-targets`
+  bersih. Test baru gagal tanpa perbaikan dan lolos 8 dari 8 kali
+  dengannya. `cargo test --release -p hex-runtime`: 292 lolos. Server echo
+  yang sama: 0 salah dari 60 ribu request. `bench/check.sh --stats-only`
+  tanpa regresi. `cargo test --workspace --no-fail-fast` di mesin yang
+  sangat sibuk (load 30 sampai 99): enam test gagal, dan karena dua di
+  antaranya gagal di run release, `every_test_passes_with_release_builds`
+  ikut gagal. Sendirian, lima dari enam lolos (`forms_and_json_over_the_wire`
+  juga dengan `HEX_E2E_RELEASE=1`).
+  - `compile_time_grows_with_the_size_of_the_program` tetap gagal
+    sendirian: build-nya 94 detik di load itu. Compiler tidak diubah;
+    perlu diulang di mesin yang tenang.
+  - `release_install_rejects_a_bad_checksum_and_keeps_the_old_one` goyah
+    tanpa hubungan dengan ini: gagal dua kali, lalu lolos 12 dari 12.
+    Kemungkinan karena di macOS koneksi dari `accept` mewarisi mode
+    nonblocking listener-nya, jadi server kecil di test itu bisa membaca
+    request kosong dan menjawab 404.
+  - **Belum:** cek Linux arm64 `--quick`, dan A/B `bench/http`.
+- [x] **R28: `hex build` menautkan pustaka crate lain** (`[native]`, D74).
+  Ditemukan 2026-12-24.
+  - **Bug:** kalau crate native sebuah paket bergantung pada crate yang
+    juga menghasilkan `staticlib`, misalnya crate native paket lain,
+    semua fungsi paket itu hilang saat linking ("Undefined symbols").
+  - **Sebab:** `staticlib_path` mengambil `.a` pertama dari keluaran cargo.
+    Cargo melaporkan crate menurut urutan selesai, jadi dependensi lebih
+    dulu, dan crate yang diminta selalu terakhir.
+  - **Perbaikan:** ambil `.a` yang terakhir.
+  - **Test:** unit `staticlib_path_is_of_the_crate_not_of_a_dependency`, dan
+    `a_native_crate_links_itself_not_the_native_crate_it_depends_on`
+    (`crates/hex-cli/tests/package.rs`), yang membangun dua kali supaya
+    pustaka yang sudah jadi ikut dicoba. Keduanya gagal tanpa perbaikan.
+
+  Verifikasi: `cargo fmt --check` dan `cargo clippy --workspace
+  --all-targets` bersih. `cargo test --workspace --no-fail-fast` di Mac
+  yang sangat sibuk (load 60 sampai 110): 1405 lolos, 3 gagal.
+  `processes_killed_and_missing` dan
+  `test_std_cover_measures_the_standard_library` lolos sendirian, debug dan
+  release; yang ketiga, `every_test_passes_with_release_builds`, hanya
+  gagal karena yang pertama itu. Linux belum dijalankan.
 - [x] **Ditinjau dan tidak diubah, dari pencarian yang sama:**
   - **`impl Ord` sendiri tanpa `impl Eq`** (`a <= b` dan `a >= b` benar,
     `a == b` salah): itu D78, yang sengaja mengizinkan `impl Ord` saja
