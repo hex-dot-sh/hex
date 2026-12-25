@@ -422,15 +422,17 @@ impl<'de> Visitor<'de> for Key {
 ///
 /// # Safety
 ///
-/// `text` must be a live string, and `node` and `member` the drop
-/// functions the compiler uses for an object of one object field and of
-/// two.
+/// `text` must be a live string, and `node` and `member` the addresses of
+/// the drop functions the compiler uses for an object of one object field
+/// and of two.
 #[no_mangle]
 pub unsafe extern "C" fn hex_json_parse(
     text: *const Header,
-    node: DropFn,
-    member: DropFn,
+    node: u64,
+    member: u64,
 ) -> *mut Header {
+    let node = std::mem::transmute::<usize, DropFn>(node as usize);
+    let member = std::mem::transmute::<usize, DropFn>(member as usize);
     let value = Value {
         drops: Drops { node, member },
         depth: 0,
@@ -504,7 +506,11 @@ mod tests {
         let live = live_objects();
         let printed = unsafe {
             let source = hex_string_new(text.as_ptr(), text.len() as u64);
-            let json = hex_json_parse(source, drop_one, drop_two);
+            let json = hex_json_parse(
+                source,
+                drop_one as *const () as u64,
+                drop_two as *const () as u64,
+            );
             let ok = hex_json_parsed();
             let printed = hex_json_print(json);
             let shown = String::from_utf8(bytes(&printed).to_vec()).unwrap();

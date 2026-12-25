@@ -683,15 +683,20 @@ impl<'ctx> Gen<'ctx> {
             // pointers, the other ones values (D131, D132).
             let ptr = self.context.ptr_type(AddressSpace::default());
             let mut strings = strings.into_iter().peekable();
-            let words: Vec<_> = (bytes.as_chunks::<8>().0.iter())
+            let size = program.width.bytes() as usize;
+            let words: Vec<_> = (bytes.chunks_exact(size))
                 .enumerate()
-                .map(|(i, word)| match strings.next_if(|(at, _)| *at == 8 * i) {
-                    Some((_, id)) => self.string(program, id),
-                    None => {
-                        let word = u64::from_le_bytes(*word);
-                        self.i64().const_int(word, false).const_to_pointer(ptr)
-                    }
-                })
+                .map(
+                    |(i, bytes)| match strings.next_if(|(at, _)| *at == size * i) {
+                        Some((_, id)) => self.string(program, id),
+                        None => {
+                            let mut word = [0; 8];
+                            word[..size].copy_from_slice(bytes);
+                            let word = u64::from_le_bytes(word);
+                            self.i64().const_int(word, false).const_to_pointer(ptr)
+                        }
+                    },
+                )
                 .collect();
             let value = ptr.const_array(&words);
             let global = self.module.add_global(value.get_type(), None, &name);
@@ -1667,7 +1672,11 @@ impl<'ctx> Emit<'_, 'ctx> {
         // The index is in bounds, so nothing here wraps (T198).
         let offset = self
             .builder
-            .build_int_nuw_mul(index, self.i64(u64::from(element_size(ty))), "")
+            .build_int_nuw_mul(
+                index,
+                self.i64(u64::from(element_size(ty, self.program.width))),
+                "",
+            )
             .map_err(err)?;
         if let Some(mul) = offset.as_instruction() {
             mul.set_no_signed_wrap_flag(true)
@@ -2208,7 +2217,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 }
                 (Const::Str(id), Some(t)) => {
                     let text = self.program.strings[id.0 as usize].as_slice();
-                    match hex_runtime::string::inline_word(text) {
+                    match self.program.width.inline_word(text) {
                         // A short string is its value (D131).
                         Some(word) => {
                             let word = self.gen.i64().const_int(word, false);

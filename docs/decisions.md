@@ -201,7 +201,7 @@ Masih di sini (2026-11-14):
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
-| D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
+| D390 | diputuskan; dikerjakan di branch `wasm` (D393) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 | D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |

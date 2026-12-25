@@ -56,7 +56,7 @@ use hex_runtime::task;
 use crate::cache::{Cache, Lookup, Taken};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, StrId, Table,
-    Ty, Value, VarId,
+    Ty, Value, VarId, Width,
 };
 
 /// Where the tag of a variant object is.
@@ -433,12 +433,13 @@ fn clif_type(ty: Ty, pointer: ClifType) -> Option<ClifType> {
 }
 
 /// The size of an array element stored as `ty`: its natural size (§7).
-pub(crate) fn element_size(ty: Ty) -> u32 {
+pub(crate) fn element_size(ty: Ty, width: Width) -> u32 {
     match ty {
         Ty::Int { bits, .. } => u32::from(bits) / 8,
         Ty::Bool => 1,
         Ty::Char | Ty::F32 => 4,
-        Ty::F64 | Ty::Obj => 8,
+        Ty::F64 => 8,
+        Ty::Obj => width.bytes(),
         Ty::Unit => 0,
     }
 }
@@ -447,7 +448,7 @@ pub(crate) fn element_size(ty: Ty) -> u32 {
 /// array stores it, and where a string literal's static object goes: an
 /// address the linker writes, at that offset, of the string's object.
 pub(crate) fn table_bytes(program: &Program, table: &Table) -> (Vec<u8>, Vec<(usize, StrId)>) {
-    let size = element_size(table.ty) as usize;
+    let size = element_size(table.ty, program.width) as usize;
     let mut bytes = Vec::with_capacity(size * table.elements.len());
     let mut strings = Vec::new();
     for element in &table.elements {
@@ -455,12 +456,12 @@ pub(crate) fn table_bytes(program: &Program, table: &Table) -> (Vec<u8>, Vec<(us
         match (element, table.ty) {
             (Const::Str(id), _) => {
                 let text = program.strings[id.0 as usize].as_slice();
-                match hex_runtime::string::inline_word(text) {
+                match program.width.inline_word(text) {
                     // A short string is its value (D131).
-                    Some(word) => bytes.extend_from_slice(&word.to_le_bytes()),
+                    Some(word) => bytes.extend_from_slice(&word.to_le_bytes()[..size]),
                     None => {
                         strings.push((at, *id));
-                        bytes.extend_from_slice(&0u64.to_le_bytes());
+                        bytes.extend_from_slice(&0u64.to_le_bytes()[..size]);
                     }
                 }
             }
@@ -1416,7 +1417,9 @@ impl Emit<'_> {
         let data = b
             .ins()
             .load(pointer, MemFlagsData::trusted(), array, ARRAY_DATA);
-        let offset = b.ins().imul_imm_s(index, i64::from(element_size(ty)));
+        let offset = b
+            .ins()
+            .imul_imm_s(index, i64::from(element_size(ty, self.program.width)));
         b.ins().iadd(data, offset)
     }
 
@@ -1742,7 +1745,7 @@ impl Emit<'_> {
                 (Const::Char(c), Some(t)) => Some(b.ins().iconst(t, *c as i64)),
                 (Const::Str(id), Some(t)) => {
                     let text = self.program.strings[id.0 as usize].as_slice();
-                    match hex_runtime::string::inline_word(text) {
+                    match self.program.width.inline_word(text) {
                         // A short string is its value (D131).
                         Some(word) => Some(b.ins().iconst(t, word as i64)),
                         None => {

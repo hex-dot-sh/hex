@@ -19,9 +19,10 @@ use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
+use crate::backend::element_size;
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
-    Location, Program, Stmt, StrId, Ty, Value, VarId,
+    Location, Program, Stmt, StrId, Ty, Value, VarId, Width,
 };
 use crate::rc;
 use patterns::Case;
@@ -54,7 +55,7 @@ pub fn lower(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, None, false)
+    lower_as(root, module, res, checked, Width::W64, None, false)
 }
 
 /// [`lower`] for a `--release` build: small functions and closures are
@@ -65,7 +66,18 @@ pub fn lower_release(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, None, true)
+    lower_release_for(root, module, res, checked, Width::W64)
+}
+
+/// [`lower_release`] for a machine whose addresses are `width` wide.
+pub fn lower_release_for(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+    width: Width,
+) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, width, None, true)
 }
 
 /// The test program of `hex test` (T76): its `hex_main` registers the
@@ -76,7 +88,7 @@ pub fn lower_tests(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, Some(None), false)
+    lower_as(root, module, res, checked, Width::W64, Some(None), false)
 }
 
 /// [`lower_tests`] for `hex test -cover` (T164): the files of `cover`
@@ -90,7 +102,7 @@ pub fn lower_tests_with(
     cover: Option<&crate::cover::Options>,
     release: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, Some(cover), release)
+    lower_as(root, module, res, checked, Width::W64, Some(cover), release)
 }
 
 /// `tests` is `None` for a program, else the test program, measured with
@@ -100,6 +112,7 @@ fn lower_as(
     module: &SourceModule,
     res: &Resolution,
     checked: &Checked,
+    width: Width,
     tests: Option<Option<&crate::cover::Options>>,
     inline: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
@@ -121,7 +134,10 @@ fn lower_as(
         res,
         checked,
         files,
-        program: Program::default(),
+        program: Program {
+            width,
+            ..Program::default()
+        },
         bodies: HashMap::new(),
         tags: HashMap::new(),
         instances: HashMap::new(),
@@ -572,6 +588,11 @@ impl<'a> Lowerer<'a> {
         let file = self.file_of(span);
         let at = file.line_col(span.start);
         format!("{}:{}:{}", file.name(), at.line, at.col)
+    }
+
+    /// The size of an array element stored as `ty`.
+    fn element_size(&self, ty: Ty) -> u32 {
+        element_size(ty, self.program.width)
     }
 
     fn string(&mut self, text: &str) -> StrId {

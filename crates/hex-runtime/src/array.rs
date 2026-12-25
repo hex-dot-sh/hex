@@ -103,11 +103,11 @@ pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Head
 ///
 /// # Safety
 ///
-/// `table` must point to `len * size` bytes of elements stored as an
-/// array stores them, and any object among them must be static.
+/// `table` must be the address of `len * size` bytes of elements stored as
+/// an array stores them, and any object among them must be static.
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_from(
-    table: *const u8,
+    table: u64,
     len: u64,
     size: u64,
     objects: bool,
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn hex_array_from(
     let object = owning(len, len, size as usize, objects);
     let bytes = len as usize * size as usize;
     if bytes > 0 {
-        std::ptr::copy_nonoverlapping(table, data(object), bytes);
+        std::ptr::copy_nonoverlapping(table as usize as *const u8, data(object), bytes);
     }
     object
 }

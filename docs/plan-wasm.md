@@ -1,10 +1,10 @@
 # Rencana target WASM: program Hex yang jalan di browser
 
-**Status: arahnya disetujui (Damaera, 2026-12-25: "Lanjut"); dikerjakan
-sesudah v0.1.0 terbit (REL20).** WA1 selesai, di luar repo. Cara menunggu
+**Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
+`wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
+selesai, di luar repo; WA3 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
-spec-nya (WA2) di bawah, disetujui hari itu juga. Sebelum v0.1 tidak ada kode compiler
-atau runtime yang diubah. Tugasnya berawalan `WA`, di luar milestone.
+spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
 Paket `Ui` sendiri tidak dikerjakan di sini.
 
@@ -125,10 +125,12 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
    Header objek dan slot field tetap sama.
    - Alternatifnya `Memory64`, yang membuat semua tata letak tetap. Tidak
      diusulkan: Safari baru mendukungnya di 27.3 (14 Desember 2026).
-2. **Alamat sebagai tipe sendiri di IR.** Alamat fungsi dan tabel sekarang
-   `u64`. Di wasm runtime menunggu 32-bit; linker hanya memberi peringatan
-   lalu program berhenti saat jalan (kena di `hex_json_parse`). Peringatan
-   itu juga harus dijadikan error.
+2. **Alamat ke runtime selalu `u64`.** Alamat fungsi dan tabel di IR
+   bertipe `u64`. Dua fungsi runtime menerimanya sebagai pointer, yang di
+   wasm 32-bit; linker hanya memberi peringatan lalu program berhenti saat
+   jalan (kena di `hex_json_parse`). Keduanya sekarang menerima `u64`
+   seperti yang lain (WA3), jadi IR tidak perlu tipe alamat sendiri.
+   Peringatan itu juga harus dijadikan error.
 3. **Konvensi panggilan.** Backend wasm LLVM belum mendukung `tailcc`, dan
    `musttail` tanpa `tailcc` menolak fungsi yang parameternya berbeda.
    Prototipe memakai konvensi C dengan tanda `tail`, yang menjadi
@@ -325,8 +327,14 @@ native tidak boleh berubah.
 - [x] **WA2: Spec.** Draf disetujui 2026-12-25. Target, modul yang tidak ada, arti panic, JavaScript
   di paket native, dan closure di `#[export]`. Teksnya di "Draf spec"; pindah ke
   `docs/spec/` saat target ini dibuat, di WA6 dan WA9.
-- [ ] **WA3: Lebar pointer dan tipe alamat di IR.** Tanpa target baru dan
-  tanpa perubahan hasil native.
+- [x] **WA3: Lebar pointer di IR.** Selesai 2026-12-25, tanpa target baru
+  dan tanpa perubahan hasil native. `Program.width` (`Width::W32` atau
+  `W64`) menentukan ukuran objek di array dan panjang string pendek.
+  Tipe alamat sendiri tidak jadi dibuat: runtime sudah menerima alamat
+  sebagai `u64`, kecuali di `hex_array_from` dan `hex_json_parse`, yang
+  sekarang mengikuti aturan yang sama. Buktinya: IR LLVM dan objek
+  Cranelift dari 143 program di `examples/`, `bench/` dan `site/` (build
+  biasa, `--release`, dan test) sama persis dengan sebelumnya.
 - [ ] **WA4: Runtime dipilah.** `cargo check` untuk wasm32 lolos;
   dependency berat pindah ke target native.
 - [ ] **WA5: Backend LLVM untuk wasm32.** Termasuk test `return_call` dan

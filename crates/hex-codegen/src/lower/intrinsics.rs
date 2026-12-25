@@ -17,7 +17,6 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::U64;
 use super::Builder;
-use crate::backend::element_size;
 use crate::ir::{ArithOp, CmpOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 
 /// The declarations the runtime implements: module, name, and the runtime
@@ -1139,7 +1138,7 @@ impl Builder<'_, '_> {
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
                 let element = self.cx.ty(&element, span);
-                let size = element_size(element);
+                let size = self.cx.element_size(element);
                 let size = self.let_(U64, Value::Const(Const::Int(size.into())));
                 let objects = Const::Bool(element == Ty::Obj);
                 let objects = self.let_(Ty::Bool, Value::Const(objects));
@@ -1152,7 +1151,7 @@ impl Builder<'_, '_> {
             (("Array", "copyRange"), [_, _, _]) | (("Array", "joined"), [_, _]) => {
                 let element = self.cx.element_type(ret)?;
                 let element = self.cx.ty(&element, span);
-                let size = element_size(element);
+                let size = self.cx.element_size(element);
                 let size = self.let_(U64, Value::Const(Const::Int(size.into())));
                 let objects = Const::Bool(element == Ty::Obj);
                 let objects = self.let_(Ty::Bool, Value::Const(objects));

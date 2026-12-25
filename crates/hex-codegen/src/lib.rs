@@ -28,4 +28,4 @@ pub mod target;
 pub mod unique;
 pub mod units;
 
-pub use lower::{lower, lower_release, lower_tests, lower_tests_with};
+pub use lower::{lower, lower_release, lower_release_for, lower_tests, lower_tests_with};
