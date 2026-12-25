@@ -2,9 +2,9 @@
 // reach in a small world, as TLC checks TLA+. Only test files name it.
 // `verify` explores breadth first, keeping each state once with the state
 // and action it was reached from, so every trace it reports is a shortest
-// one. A run that panics runs again with each state on a task of its own
-// (`Task.isolate`), and the state that panics again with each call on its
-// own, so a run that does not panic pays nothing for it.
+// one. A run that panics runs again with each state inside `Task.isolate`,
+// and the state that panics again with each call on its own, so a run
+// that does not panic pays nothing for it.
 
 /**
 What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon`, `~symmetry` or `~column` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`), or a pair of `~expect` that no problem found matches (`Expected`).

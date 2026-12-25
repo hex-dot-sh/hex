@@ -1,0 +1,36 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Zero = {\\n  let zero: unit => self\\n}\\n\\\n         impl Zero for int = {\\n  let zero = () => 0\\n}\\n\\\n         let make: unit => int = () => 1\\n\\\n         let z = (): int => Zero.zero()\\n\\\n         let fine: () => int = () => 2\\n\")"
+---
+make: unit => int
+z: () => int
+fine: () => int
+
+error: mismatched types
+ --> test.hex:5:14
+  |
+2 |   let zero: unit => self
+  |       ---- declared in `Zero`
+...
+5 |   let zero = () => 0
+  |              ^^^^^^^ expected `unit => int`, found `() => int`
+  |
+  = help: `unit => t` is a function of one argument, `()`; a function with no arguments is written `() => t`, as in `let make: () => t`
+
+error: mismatched types
+ --> test.hex:7:25
+  |
+7 | let make: unit => int = () => 1
+  |           ----------- expected because of this annotation
+  |                         ^^^^^^^ expected `unit => int`, found `() => int`
+  |
+  = help: `unit => t` is a function of one argument, `()`; a function with no arguments is written `() => t`, as in `let make: () => t`
+
+error: this function takes 1 argument, but 0 were given
+ --> test.hex:8:20
+  |
+8 | let z = (): int => Zero.zero()
+  |                    ^^^^^^^^^^^ 0 arguments
+  |                    --------- takes 1 argument
+  |
+  = help: its type is `unit => t`, a function of one argument: declare it `() => t` to call it with none

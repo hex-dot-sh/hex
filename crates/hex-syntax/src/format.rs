@@ -718,6 +718,11 @@ impl Formatter<'_> {
             if i > 0 {
                 parts.push(hard());
                 parts.push(text("and "));
+                // `and @deriving(Json) b = ...` (R25, D368).
+                for d in &def.decorators {
+                    parts.push(text(self.decorator_text(d)));
+                    parts.push(text(" "));
+                }
             }
             parts.push(text(format!(
                 "{}{} =",

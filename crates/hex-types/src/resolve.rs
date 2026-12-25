@@ -3334,8 +3334,14 @@ impl<'a> Resolver<'a> {
             }
             ItemKind::Type(type_item) => {
                 self.type_item(type_item);
-                self.derive_names(item, type_item);
-                self.derived_values(item, type_item);
+                // Each type of a `type rec` with its own derives (R25,
+                // D368).
+                for view in item.type_views() {
+                    if let ItemKind::Type(type_item) = &view.kind {
+                        self.derive_names(&view, type_item);
+                        self.derived_values(&view, type_item);
+                    }
+                }
                 for def in &type_item.defs {
                     if let Some(&id) = self.res.bindings.get(&def.name.span) {
                         self.note_doc(id, item.doc);
@@ -3715,6 +3721,7 @@ impl<'a> Resolver<'a> {
         let mut decorators: Vec<&Decorator> = item.decorators.iter().collect();
         if let ItemKind::Type(type_item) = &item.kind {
             for def in &type_item.defs {
+                decorators.extend(&def.decorators);
                 let entries: Vec<&RecordEntry> = match &def.body {
                     TypeBody::Record(entries) => entries.iter().collect(),
                     TypeBody::Variant(constructors) => {

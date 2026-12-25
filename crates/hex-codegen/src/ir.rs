@@ -551,6 +551,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_task_scope",
     "hex_task_spawn",
     "hex_task_timeout",
+    "hex_task_isolate",
     "hex_http_serve",
     "hex_net_serve",
     "hex_tls_serve",

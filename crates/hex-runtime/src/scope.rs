@@ -649,6 +649,31 @@ pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i
     }
 }
 
+/// `Task.isolate`: runs `closure` through `call` on this task, in the
+/// running code's scope. Gives the closure's `outcome`, or `Failed` when
+/// it panicked, with the panic in the task's header, or was cancelled.
+/// Takes over the closure.
+///
+/// # Safety
+///
+/// `closure` must be a closure `() => outcome<'a>`, and `call` the
+/// compiler's function that calls one.
+#[no_mangle]
+pub unsafe extern "C" fn hex_task_isolate(closure: *mut Header, call: u64) -> *mut Header {
+    // SAFETY: `call` is the compiler's function for this closure.
+    let outcome = unsafe {
+        let call: Entry = std::mem::transmute(call as usize);
+        enter(call, closure as usize, 0)
+    };
+    match outcome {
+        Some(object) => object as *mut Header,
+        None => match take_failure() {
+            Some(failure) => fail_with(failure),
+            None => failed(),
+        },
+    }
+}
+
 /// Whether the running task is unwinding for a panic, which `Failed`
 /// came with; not when it was cancelled (`Task.isolate`).
 #[no_mangle]

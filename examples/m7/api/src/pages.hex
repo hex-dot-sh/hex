@@ -1,0 +1,119 @@
+// The pages: the book with its form, which htmx sends and which marks
+// each wrong field when `Validate` refuses it (T419), and the about page,
+// whose text is read when the program is built.
+
+open Html
+let about = Fs.embedText("about.txt")
+
+let money = (cents: int): string => {
+  let rest = cents % 100
+  `${cents / 100}.${if rest < 10 { "0" } else { "" }}${rest}`
+}
+
+let row = (e: Contract.Expense.t) =>
+  tr(
+    [],
+    [
+      td([], [text(e.title)]),
+      td([], [text(e.payer)]),
+      td([], [text(Contract.Csv.Cell.cell(e.kind))]),
+      td([], [text(money(e.amount))]),
+    ],
+  )
+
+/** One field of the form, with what was sent, marked when `Validate`
+names it. */
+let field = (
+  key: string,
+  label: string,
+  sent: string,
+  errors: Validate.errors,
+) => {
+  let mine = errors->Array.filter(e => e.path == `$.${key}`)
+  let marks = if Array.length(mine) > 0 {
+    [Html.aria("invalid", "true"), Html.aria("describedby", `${key}-error`)]
+  } else {
+    []
+  }
+  p(
+    [],
+    [
+      Html.label([for_(key)], [text(label)]),
+      input(Array.concat([id(key), name(key), value(sent)], marks)),
+      span([id(`${key}-error`)], mine->Array.map(e => text(e.message))),
+    ],
+  )
+}
+
+/** The form for a new expense, with what was sent and why it was refused. */
+pub let form = (sent: Map.t<string, string>, errors: Validate.errors) => {
+  let at = (key: string) => sent->Map.get(key)->Option.getOr("")
+  Html.form(
+    [
+      id("add"),
+      Htmx.request(Contract.Routes.Add),
+      Htmx.target(Htmx.Id("add")),
+      Htmx.swap(Htmx.OuterHTML),
+      Htmx.status("422", ~target=Htmx.Id("add"), ~swap=Htmx.OuterHTML),
+    ],
+    [
+      field("title", "Title", at("title"), errors),
+      field("amount", "Amount (cents)", at("amount"), errors),
+      field("payer", "Paid by", at("payer"), errors),
+      button([], [text("Add")]),
+    ],
+  )
+}
+
+/** The book: the expenses, newest first, and the form, or a note when this
+server only reads. */
+pub let home = (expenses: array<Contract.Expense.t>, ~writes: bool) => {
+  let exported: Contract.Routes.t = Export
+  html(
+    [lang("en")],
+    [
+      head([], [Html.title([], [text("Patungan")]), Htmx.script()]),
+      body(
+        [],
+        [
+          h1([], [text("Patungan")]),
+          table([id("book")], expenses->Array.map(row)),
+          if writes {
+            form(Map.make(), [])
+          } else {
+            p(
+              [id("replica")],
+              [text("This copy only reads; add expenses at the writer.")],
+            )
+          },
+          p(
+            [],
+            [
+              a([href(Http.href(exported))], [text("Export as CSV")]),
+              text(" · "),
+              a([href(Http.href(Contract.Routes.About))], [text("About")]),
+            ],
+          ),
+        ],
+      ),
+    ],
+  )
+}
+
+/** The text of `about.txt`, kept in the binary (`Fs.embedText`). */
+pub let aboutPage = () => {
+  let back: Contract.Routes.t = Home({})
+  html(
+    [lang("en")],
+    [
+      body(
+        [],
+        [
+          h1([], [text("About")]),
+          pre([], [text(about)]),
+          a([href(Http.href(back))], [text("Back")]),
+        ],
+      ),
+    ],
+  )
+}

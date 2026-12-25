@@ -1,0 +1,35 @@
+// The settings of the server, read from the environment with `Env.load`
+// (D156): `PORT`, `BOOK_DB`, and for a replicated book `BOOK_ROLE`,
+// `BOOK_PEER` and `BOOK_TOKEN`. A missing or wrong one stops the program
+// before it serves anything.
+
+@deriving(Json, Validate)
+pub type t = {
+  @min(1) @max(65535) port: int,
+  @nonEmpty bookDb: string,
+  @oneOf(["writer", "replica"]) bookRole?: string,
+  bookPeer?: string,
+  @minLength(8) bookToken?: string,
+}
+
+/** How the book is replicated: the writer listens at `BOOK_PEER`, a
+replica follows the writer there. */
+pub let replication = (c: t): result<option<Turso.replication>, Error.t> =>
+  switch (c.bookRole, c.bookPeer, c.bookToken) {
+  | (None, _, _) => Ok(None)
+  | (Some(role), Some(peer), Some(token)) =>
+    Ok(
+      Some(
+        if role == "writer" {
+          Turso.Writer({listen: peer, token})
+        } else {
+          Turso.Replica({writer: peer, token})
+        },
+      ),
+    )
+  | (Some(_), _, _) =>
+    Error(Error.make("environment: BOOK_ROLE needs BOOK_PEER and BOOK_TOKEN"))
+  }
+
+/** Whether this server takes writes. */
+pub let writes = (c: t): bool => c.bookRole != Some("replica")

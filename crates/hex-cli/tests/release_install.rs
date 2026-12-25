@@ -126,13 +126,17 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
-/// A `.tar.gz` with `bin/hex`, the runtime, `VERSION` and `LICENSE-MIT`.
+/// A `.tar.gz` with `bin/hex`, the runtime, a file of `hex-ffi` that names
+/// the release, `VERSION` and `LICENSE-MIT`.
 fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
     let root = dir.join(name);
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("hex"), hex_body).unwrap();
     std::fs::write(bin.join("libhex_runtime.a"), b"runtime-bytes").unwrap();
+    std::fs::create_dir_all(bin.join("hex-ffi/src")).unwrap();
+    std::fs::write(bin.join("hex-ffi/src/lib.rs"), hex_body).unwrap();
+    std::fs::write(bin.join("hex-ffi").join(name), b"").unwrap();
     std::fs::write(bin.join("VERSION"), b"commit abc\ndate 2026-12-13\n").unwrap();
     std::fs::write(root.join("LICENSE-MIT"), b"license\n").unwrap();
     pack(
@@ -387,6 +391,14 @@ fn release_install_installs_checks_and_replaces() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("installed hex 0.2.0"), "{stdout}");
     assert_eq!(installed(&home), "echo hex-second\n");
+    // D386: the crate for `[native]` packages is the new one, with no file
+    // of the old one left.
+    let ffi = home.join(".hex/bin/hex-ffi");
+    assert_eq!(
+        std::fs::read_to_string(ffi.join("src/lib.rs")).unwrap(),
+        "echo hex-second\n"
+    );
+    assert!(ffi.join("second").exists() && !ffi.join("first").exists());
 
     let older = home_of(&host.dir, "older");
     let output = run(&older, &host.base(), &["--version", "0.1.0"]);
@@ -614,9 +626,9 @@ fn release_install_uses_wget_when_curl_is_absent_and_warns_without_cc() {
     });
     let bin = host.dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // GNU tar runs `gzip` for `-z`; bsdtar reads gzip itself.
     for tool in [
         "tar",
-        // GNU tar runs it for `-z`.
         "gzip",
         "mktemp",
         "cp",

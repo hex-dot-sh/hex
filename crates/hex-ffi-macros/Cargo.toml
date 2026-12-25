@@ -1,8 +1,9 @@
 [package]
 name = "hex-ffi-macros"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+# As hex-ffi: its own version, written out (D386).
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
 description = "The #[export] macro for the Hex Rust bridge"
 
 [lib]

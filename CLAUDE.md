@@ -13,7 +13,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - `docs/decisions.md` hanya berisi keputusan yang terbuka atau belum selesai
   dibuat. Setelah tugasnya selesai, entri dipindah apa adanya ke
   `docs/decisions/mN.md` (D1–D37 di m1, D38–D59 di m2, D60–D69 di m3,
-  D70–D82 di m4, D83 dan seterusnya di m5).
+  D70–D82 di m4, D83–D310 di m5, D311 dan seterusnya di m7).
 
 ## Keputusan penting (ringkasan; detailnya di spec)
 - Tidak ada: null, exception/try-catch, effects (`! io`), async/await,
@@ -32,7 +32,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Database dipilih di kode, bukan di `hex.toml`: `Postgres.connect` dan
   `Sqlite.connect`, `Sql.t<'d>`, skema dan `Query.migrate` (D140).
 
-## Milestone sekarang: M7 (deriving buatan pengguna)
+## Milestone: M1–M7 selesai; rilis v0.1 berjalan
 M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem), M5 (web
 lengkap) dan M6 (bertipe dari SQL sampai HTML) selesai di macOS dan
 Linux (T56a, T79, T96, T116, T146, T186).
@@ -52,13 +52,22 @@ dan yang lebih lama yang disebut di sana). Cek akhir fase lolos
 `bench/check.sh` penuh tanpa regresi); angka akhirnya di
 `docs/bench/m6.md`.
 
-M7 sedang dikerjakan: `docs/plan-m7.md` disetujui 2026-12-04 (T401–T457;
-keputusan D311–D314 dan D322–D327, dan yang lebih lama yang disebut di
-sana). F0 (keputusan dan spec) dulu; T451 (build debug paralel)
-sebelum F1; F7b (dukungan editor) dan percobaan T420 serta T431 sejajar
-dengan F0 dan F1. Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum
-ditelusuri) tetap di "Perbaikan di luar fase" `docs/plan-m6.md`. Windows
-(T142–T144) ditunda di semua milestone (D113).
+M7 (deriving buatan pengguna) diterima (T436, 2026-12-23): `examples/m7/`,
+sebuah workspace (`contract`, `api`, `client`) dengan derive buatan
+sendiri, `Validate`, `Env.load`, kontrak route, `PageTest` dan replikasi
+Turso, jalan persis seperti ditulis dengan kedua backend di macOS dan
+Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
+keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
+(`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go
+dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
+pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
+
+Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
+2026-12-23, tugas berawalan `REL`). M8, UI lintas-target
+(`docs/plan-m8.md`), masih draf dan belum disetujui.
+Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
+"Perbaikan di luar fase" `docs/plan-m6.md`. Windows (T142–T144) ditunda
+di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
 - Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
@@ -77,7 +86,10 @@ Cargo workspace di `crates/`:
 - `hex-codegen`  Cranelift, dan LLVM 19 untuk `--release` (feature `llvm`)
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`, SQLite untuk `hex/sqlite`
-  (D147); Turso adalah paket sendiri di luar repo ini (D371)
+  (D147); Turso adalah paket sendiri di luar repo ini (D371). Package
+  kodenya `hex-runtime-core` (rlib, dipakai compiler); package
+  `hex-runtime` di `crates/hex-runtime/archive` membungkusnya menjadi
+  `libhex_runtime.a` dengan mimalloc untuk alokasi Rust (T459, D365)
 - `hex-cli`      perintah `hex`
 - `hex-lsp`      language server untuk `hex lsp` (D53)
 - `hex-ffi`      jembatan Rust untuk pengguna: `#[export]`, `#[record]`,
@@ -96,8 +108,8 @@ paket sendiri, `hex.toml`, modul bawaan, lalu modul inti (D144).
 
 Program contoh untuk test ada di `examples/m1/` (target M1),
 `examples/todo-api/` (target M2), `examples/m4/` (target M4),
-`examples/m5/` (target M5) dan `examples/m6/` (target M6). Benchmark ada
-di `bench/` (T78).
+`examples/m5/` (target M5), `examples/m6/` (target M6) dan `examples/m7/`
+(target M7). Benchmark ada di `bench/` (T78).
 
 ## Aturan kerja
 - Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang

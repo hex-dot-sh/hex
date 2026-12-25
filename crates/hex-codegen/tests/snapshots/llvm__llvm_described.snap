@@ -8,7 +8,7 @@ expression: lines.concat()
 %0 = load i64, ptr %1, align 8, !range !1
 define internal tailcc noundef nonnull ptr @hx_Main_pick(ptr noundef nonnull %0, ptr noundef nonnull %1) #0
 declare void @hex_raise() #3
-declare noalias nonnull ptr @hex_alloc_heap(i64, ptr) #2
+declare noalias nonnull ptr @hex_alloc_heap_fields(i64, ptr) #2
 declare void @hex_console_log_string(ptr) #2
 attributes #0 = { uwtable "frame-pointer"="all" }
 attributes #1 = { nocallback nofree nosync nounwind willreturn memory(none) }

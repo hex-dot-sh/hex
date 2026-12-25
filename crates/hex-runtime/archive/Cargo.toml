@@ -1,0 +1,19 @@
+[package]
+# `libhex_runtime.a`, the archive linked into every Hex program (T37): the
+# runtime (`hex-runtime-core`, in the directory above) with mimalloc as the
+# allocator of its Rust code (T459, D365). Only programs get it: the
+# compiler links the runtime as an rlib, and `[native]` crates are built
+# on their own, with whatever allocator they choose.
+name = "hex-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "hex_runtime"
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+runtime = { package = "hex-runtime-core", path = ".." }
+libmimalloc-sys = { version = "0.1", default-features = false }

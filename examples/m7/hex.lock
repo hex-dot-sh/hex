@@ -1,0 +1,9 @@
+# Written by `hex`: the exact version of each package.
+manifest = "1a2398baf1ad3efb1ff644779a643b403a9f8a6c9115ff0b67a69c02c5c0a588"
+
+[[git]]
+name = "turso"
+git = "https://github.com/hex-dot-sh/turso-replica"
+tag = "v0.2.2"
+commit = "9561946786a957e94663324592965e5d635010eb"
+checksum = "d3a9991741d1a215501927d176aa3ca07826feb17710829e2a75863603e8a3a4"

@@ -1,18 +1,15 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"open Html.Css.Selector\nopen Html.Css\n\ntype size = Small | Regular | Roomy\n\nlet sized = (s: size): string =>\n  switch s {\n  | Small => \"au-btn--s\"\n  | Regular => \"\"\n  | Roomy => \"au-btn--l\"\n  }\n\nlet smallRule = (): rule => Small->rule({fontSize: Px(14)})\n\"#)"
+expression: "dump(r#\"open Html.Css.Selector\nopen Html.Css\n\ntype size = Small | Regular | Roomy\n\nlet sized = (s: size): string =>\n  switch s {\n  | Small => \"au-btn--s\"\n  | Regular => \"\"\n  | Roomy => \"au-btn--l\"\n  }\n\nlet smallRule = (): rule => Small->rule({fontSize: Px(14)})\nlet small = Small\nlet ownRule = (): rule => small->rule({fontSize: Px(14)})\n\"#)"
 ---
 sized: size => string
 smallRule: () => Html.Css.rule
+small: size
+ownRule: () => Html.Css.rule
 
 error: mismatched types
-  --> test.hex:13:29
+  --> test.hex:15:27
    |
- 1 | open Html.Css.Selector
-   |      ----------------- also brings a `Small` of `Html.Css.Selector.t`
-...
-13 | let smallRule = (): rule => Small->rule({fontSize: Px(14)})
-   |                             ^^^^^ expected `Html.Css.Selector.t`, found `size`
-   |                                    ---- the parameter's type comes from here
-   |
-   = help: `Small` here is this file's, of `size`: a file's own constructors come before those of `open Html.Css.Selector`; for the one of `Html.Css.Selector.t`, write `Html.Css.Selector.Small`
+15 | let ownRule = (): rule => small->rule({fontSize: Px(14)})
+   |                           ^^^^^ expected `Html.Css.Selector.t`, found `size`
+   |                                  ---- the parameter's type comes from here

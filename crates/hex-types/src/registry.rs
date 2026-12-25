@@ -2071,13 +2071,23 @@ fn tar_create(
         .status()
         .map_err(|e| format!("cannot run `tar`: {e}"))?;
     if status.success() {
-        Ok(())
+        clear_gzip_time(archive).map_err(|e| format!("cannot write `{}`: {e}", archive.display()))
     } else {
         Err(format!(
             "cannot archive `{}`: tar exited with {status}",
             package.display()
         ))
     }
+}
+
+/// Zeroes the time in the header of a gzip file, bytes 4 to 7 (RFC 1952),
+/// where 0 says there is none. The `tar` of macOS writes when it ran, so the
+/// same files would have another checksum a second later.
+fn clear_gzip_time(archive: &Path) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut file = std::fs::File::options().write(true).open(archive)?;
+    file.seek(SeekFrom::Start(4))?;
+    file.write_all(&[0; 4])
 }
 
 pub(crate) fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {

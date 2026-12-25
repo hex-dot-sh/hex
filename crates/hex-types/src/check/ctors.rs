@@ -126,7 +126,21 @@ impl Checker<'_> {
                 matches!(&callee.kind, ExprKind::Constructor(p) if p.segments.len() == 1)
             }
             ExprKind::Block(stmts) => stmts.is_empty(),
+            // `(1, Center)` and `[Center]` pass it on to their elements.
+            ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().any(Self::wants_hint),
             _ => false,
+        }
+    }
+
+    /// The type of the first positional parameter of a function type, the
+    /// one a piped value goes to.
+    pub(super) fn first_positional(&mut self, ty: &Type) -> Option<Type> {
+        match self.subst.shallow(ty) {
+            Type::Fun(params, _) => params
+                .iter()
+                .find(|p| p.label.is_none())
+                .map(|p| p.ty.clone()),
+            _ => None,
         }
     }
 

@@ -1,13 +1,16 @@
 [package]
-name = "hex-runtime"
+# The runtime's code, as an rlib the compiler shares the object layout
+# with. `libhex_runtime.a`, linked into every Hex program (T37), is built
+# by the package `hex-runtime` in `archive/`, which wraps this one and
+# gives the program's Rust code mimalloc (T459, D365).
+name = "hex-runtime-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-# `libhex_runtime.a` is linked into every Hex program (T37); the rlib lets
-# the compiler share the object layout.
-crate-type = ["staticlib", "rlib"]
+name = "hex_runtime"
+crate-type = ["rlib"]
 
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).

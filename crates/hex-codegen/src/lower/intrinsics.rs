@@ -748,6 +748,14 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_task_timeout", vec![*closure, call, *ms]),
                 )
             }
+            (("Task", "runCaught"), [closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Obj,
+                    Value::Runtime("hex_task_isolate", vec![*closure, call]),
+                )
+            }
             (("Task", "sleepRaw"), [ms]) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_sleep", vec![*ms]))
             }

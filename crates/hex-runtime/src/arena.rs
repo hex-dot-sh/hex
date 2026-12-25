@@ -101,6 +101,21 @@ impl Arena {
     ///
     /// As [`crate::object::hex_alloc`].
     pub unsafe fn alloc(&mut self, size: u64, drop: Option<DropFn>) -> *mut Header {
+        self.place(size, drop, true)
+    }
+
+    /// [`Arena::alloc`] without zeroing the bytes after the header, as
+    /// [`crate::object::hex_alloc_fields`] (T452).
+    ///
+    /// # Safety
+    ///
+    /// As [`crate::object::hex_alloc_fields`].
+    pub unsafe fn alloc_unzeroed(&mut self, size: u64, drop: Option<DropFn>) -> *mut Header {
+        self.place(size, drop, false)
+    }
+
+    #[inline(always)]
+    unsafe fn place(&mut self, size: u64, drop: Option<DropFn>, zero: bool) -> *mut Header {
         if size > u64::from(u32::MAX) {
             return alloc_heap(size, drop);
         }
@@ -122,7 +137,9 @@ impl Arena {
             self.next += room;
             at
         };
-        std::ptr::write_bytes(object, 0, size as usize);
+        if zero {
+            std::ptr::write_bytes(object, 0, size as usize);
+        }
         let object = object as *mut Header;
         object.write(Header {
             rc: 1,

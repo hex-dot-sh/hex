@@ -74,7 +74,9 @@ impl Checker<'_> {
     /// that code above the type, or in a file checked before its uses are,
     /// finds it (as for an `impl` written by hand, T100).
     pub(super) fn derived_impl_heads(&mut self, items: &[Item]) {
-        for item in items {
+        // Each type of a `type rec` with its own derives (R25, D368).
+        for view in items.iter().flat_map(Item::type_views) {
+            let item = view.as_ref();
             let ItemKind::Type(type_item) = &item.kind else {
                 continue;
             };
