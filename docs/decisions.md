@@ -199,6 +199,7 @@ Masih di sini (2026-11-14):
 | D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D384 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
+| D387 | sebagian terbuka | Damaera 2026-12-24: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`; dikerjakan sebelum `0.1.0-pre.2` (2026-12-25). Terbuka: tiga fungsi publik baru yang dibutuhkan paket itu |
 
 ---
 
@@ -12650,3 +12651,36 @@ dijawab D377 (`0.1.0-pre.1`).
     dicari `hex` menurut D117, dan `install.sh` memasangnya.
 - **Status:** dibuat (2026-12-25), sebagai perbaikan supaya D117 dan D371
   berlaku di `hex` yang dirilis; dilaporkan ke Damaera.
+
+## [2026-12-25] D387. `Htmx` menjadi paket GitHub, bukan modul bawaan
+- **Konteks:** Hex sebaiknya hanya memuat dasar HTML dan HTTP, dan
+  mengeluarkannya sebelum v0.1 tidak merusak program siapa pun. Contohnya
+  D371 (Turso).
+- **Keputusan** (Damaera, 2026-12-24; urutannya 2026-12-25):
+  - Paket `htmx` di repo publik `hex-dot-sh/htmx`, lisensi MIT OR
+    Apache-2.0. Kode pemakai tetap `Htmx.target(...)` (D382), dengan satu
+    baris di `hex.toml`.
+  - `PageTest` tetap di Hex dan tetap mengikuti `hx-*`; `PageTest.trigger`
+    memakai tipenya sendiri, bukan `Htmx.trigger`.
+  - `hex html-to-hex` dan saran di pesan error tetap menulis `Htmx...`,
+    dengan petunjuk `hex add` kalau paketnya belum ada.
+  - `examples/m5`, `examples/m6` dan `examples/learn-notes` memakai paket
+    dari GitHub dengan versi terkunci; server Run situs sudah membawanya.
+  - Dikerjakan sebelum `0.1.0-pre.2`, bukan sesudahnya.
+- **Percobaan lokal (2026-12-25, `~/Code/hex-htmx`):** `Htmx.hex` jalan
+  sebagai paket tanpa perubahan lain begitu empat fungsi `pub(package)`
+  dibuka: `Duration.nanoseconds`, `Attr.parts`, serta `one` dan `alone` di
+  `Html.Css.Selector`. Baru satu program kecil, build debug di macOS.
+- **Pertanyaan (terbuka): bagaimana paket mendapat yang diberikan keempat
+  fungsi itu?**
+  - (a) Tiga fungsi publik baru di stdlib, untuk paket siapa pun:
+    `Duration.toMilliseconds(d)`, `Attr.toPair(a)` (nama dan nilainya), dan
+    `Html.Css.Selector.toString(s)`. `one` ditulis paket di atas
+    `toString`.
+  - (b) Paket menyalin bagian yang ia butuhkan: penulis selector dengan
+    escape-nya ada di dua tempat, dan panjang `Duration` serta isi
+    `Attr.t` tidak bisa dibaca dari luar tanpa mengurai teksnya.
+  - (c) Compiler memberi paket `htmx` akses khusus: aturan bahasa untuk
+    satu paket, dan pustaka lain tidak bisa dibuat setara.
+  - **Usulan:** (a).
+- **Status:** letaknya diputuskan; pertanyaan di atas menunggu Damaera.
