@@ -55,18 +55,27 @@ fn timers_fire_in_order() {
 
 #[test]
 fn alarms_run_their_action_unless_stopped() {
-    // `Task.timeout` cancels its scope with one (T69).
+    // `Task.timeout` cancels its scope with one (T69). The one stopped was
+    // due later, so that a busy machine has time to stop it, and nothing
+    // holds the lock while it asserts: a poisoned one would end the reactor
+    // thread, and hang the other tests.
     let fired = Arc::new(Mutex::new(Vec::new()));
     let (a, b) = (fired.clone(), fired.clone());
-    let kept = after(Duration::from_millis(20), move || {
-        a.lock().unwrap().push("kept")
-    });
-    let stopped = after(Duration::from_millis(10), move || {
+    let started = Instant::now();
+    let stopped = after(Duration::from_millis(500), move || {
         b.lock().unwrap().push("stopped")
     });
     stopped.stop();
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(*fired.lock().unwrap(), ["kept"]);
+    let kept = after(Duration::from_millis(20), move || {
+        a.lock().unwrap().push("kept")
+    });
+    let seen = || fired.lock().unwrap().clone();
+    while seen().is_empty() && started.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(600).saturating_sub(started.elapsed()));
+    let seen = seen();
+    assert_eq!(seen, ["kept"]);
     kept.stop();
 }
 
