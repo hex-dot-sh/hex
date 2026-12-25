@@ -26387,20 +26387,20 @@ fn m7_acceptance() {
     // copy of `examples/m7`, a workspace of `contract`, `api` and `client`.
     // `hex build` from the root builds both programs (Cranelift here, LLVM
     // in the release run). The server stops on a missing setting of
-    // `Env.load`; a writer and its replica of one Turso database run on
+    // `Env.load`; a writer and a reader of one SQLite file run on
     // settings of the environment; the client, through the typed client
     // of the contract, adds two expenses to the writer, one of which
     // `Validate` refuses, and prints what the README says; the writer
     // exports the book as CSV, from a derive written in Hex, and the
-    // totals as an array; the replica answers the page that reads, with
+    // totals as an array; the reader answers the page that reads, with
     // the writer's expense, and refuses a write. `hex test` runs the page
     // tests of every member, and `hex api` writes the `openapi.json` and
     // `client.ts` of the folder, whose document `Test.golden` keeps.
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m7");
     let dir = workdir("m7accept");
     copy_tree(&source, &dir);
-    // `turso` comes from GitHub and is built from source, once: the cache
-    // stays between runs, in target/tmp.
+    // `htmx` comes from GitHub, once: the cache stays between runs, in
+    // target/tmp.
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m7-cache");
     let api = dir.join("api");
     let client = dir.join("client");
@@ -26443,21 +26443,17 @@ fn m7_acceptance() {
     assert_eq!(missing.status.code(), Some(1), "{stdout}{stderr}");
     assert!(stderr.contains("environment: BOOK_DB: missing"), "{stderr}");
 
-    // A writer, and a replica that follows it, each with a file of its
-    // own.
-    let peer = format!("127.0.0.1:{}", free_port());
-    let book = |file: &str, role: &str| {
+    // A writer, and a server that only reads, on the same file.
+    let book = |role: &str| {
         vec![
-            ("BOOK_DB", format!("file:{}", api.join(file).display())),
+            ("BOOK_DB", format!("file:{}", api.join("book.db").display())),
             ("BOOK_ROLE", role.to_string()),
-            ("BOOK_PEER", peer.clone()),
-            ("BOOK_TOKEN", "a-shared-secret".to_string()),
         ]
     };
     let writer_port = free_port();
-    let writer = m7_serve(&api, writer_port, &book("writer.db", "writer"));
-    let replica_port = free_port();
-    let replica = m7_serve(&api, replica_port, &book("replica.db", "replica"));
+    let writer = m7_serve(&api, writer_port, &book("writer"));
+    let reader_port = free_port();
+    let reader = m7_serve(&api, reader_port, &book("reader"));
 
     // The client, against the writer, prints what the README says.
     let ran = Command::new(client.join("client"))
@@ -26494,17 +26490,10 @@ fn m7_acceptance() {
     let about = std::fs::read_to_string(source.join("api/about.txt")).unwrap();
     assert!(page.contains(about.lines().next().unwrap()), "{page}");
 
-    // The replica: the page that reads, with the writer's expense once it
-    // has come, and no form; a write is refused.
-    let start = Instant::now();
-    let page = loop {
-        let (head, page) = get(replica_port, "/");
-        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-        if page.contains("Bus to Bandung") || start.elapsed() > Duration::from_secs(10) {
-            break page;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    // The reader: the page that reads, with the writer's expense, and no
+    // form; a write is refused.
+    let (head, page) = get(reader_port, "/");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(
         page.contains("<td>Bus to Bandung</td><td>citra</td><td>Travel</td><td>90.00</td>"),
         "{page}"
@@ -26516,7 +26505,7 @@ fn m7_acceptance() {
     assert!(!page.contains("<form"), "{page}");
     let body = "{\"title\":\"Tea\",\"amount\":100,\"payer\":\"ana\"}";
     let (head, _) = m6_exchange(
-        replica_port,
+        reader_port,
         &format!(
             "POST /api/expenses HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
              content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -26525,7 +26514,7 @@ fn m7_acceptance() {
     );
     assert!(head.starts_with("HTTP/1.1 503"), "{head}");
     for (name, server, port) in [
-        ("replica", replica, replica_port),
+        ("reader", reader, reader_port),
         ("writer", writer, writer_port),
     ] {
         let ended = server.stop();

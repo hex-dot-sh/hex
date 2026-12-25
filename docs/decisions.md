@@ -202,6 +202,7 @@ Masih di sini (2026-11-14):
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
+| D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 
 ---
 
@@ -12832,3 +12833,18 @@ dijawab D377 (`0.1.0-pre.1`).
   2026-12-25: "Lanjut"), lalu butir 4 (b) sesudah mencoba demo WA1. Draf
   spec di `docs/plan-wasm.md` (WA2) dan empat pilihannya disetujui hari itu
   juga. Belum dibuat; menunggu v0.1.0 (REL20).
+
+## [2026-12-25] D391. Repo Hex tidak memakai paket `turso` (melengkapi D371)
+- **Konteks:** sesudah Turso keluar dari stdlib (D371), `examples/m7` masih
+  memakainya dari GitHub, jadi contoh dan test penerimaannya ikut mem-build
+  paket di repo lain.
+- **Keputusan (Damaera, 2026-12-25):** repo Hex tidak perlu Turso.
+  - `examples/m7` memakai `Sqlite.connect`. Penulis dan replica-nya
+    menjadi dua server di satu file: `BOOK_ROLE=writer` dan
+    `BOOK_ROLE=reader`. `BOOK_PEER` dan `BOOK_TOKEN` dihapus.
+  - Replikasi diuji dan dicontohkan di repo paketnya.
+  - Paket native dari git tetap diuji di sini oleh
+    `a_native_package_from_git_is_built_from_source`.
+  - Yang tetap: petunjuk compiler "`Turso` is a package now", rujukan ke
+    paketnya di spec, dan catatan sejarah.
+- **Status:** dibuat.
