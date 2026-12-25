@@ -143,10 +143,13 @@ GitHub (push ke main)
     (DEP1) dan `Http.Middleware.cors`. Asal lain tidak mendapat header,
     jadi browser-nya menolak; programnya tetap dijalankan, jadi DEP3 dan
     DEP10 tetap perlu.
-- [ ] **DEP3: Batas laju `/run`.** Per alamat IP (dari header proxy
+- [x] **DEP3: Batas laju `/run`.** Per alamat IP (dari header proxy
   yang dipercaya), dengan jawaban 429. Kalau stdlib belum punya
   middleware untuk itu: dicatat sebagai temuan dogfooding dan
   ditanyakan dulu.
+  - **Catatan hasil (2026-12-25):** `Http.Middleware.rateLimit`, 20
+    program per menit per `fly-client-ip`, yang ditulis proxy Fly.io.
+    `play.js` berkata tunggu satu menit.
 - [x] **DEP4: `Dockerfile`.** Dua tahap: build (`cargo build` compiler,
   `hex doc --json`, `hex build --release` di `site/web`) dan jalan
   (binary, folder isi, `hex`, runtime, `cc`). Percobaan dulu: apakah
@@ -214,17 +217,43 @@ GitHub (push ke main)
 
 ### F3. Run terbit (sesudah F2, DEP2, DEP3)
 
-- [ ] **DEP10: Aplikasi Run terisolasi.** Konfigurasi kedua dari image
+- [x] **DEP10: Aplikasi Run terisolasi.** Konfigurasi kedua dari image
   yang sama, dengan isolasi di "Bentuk". Percobaan dulu, ditulis
   hasilnya: program yang mencoba membuka jaringan, menulis di luar
   folder sementara, memakai memori tanpa batas dan membuat banyak
   proses, masing-masing harus gagal tanpa menjatuhkan layanan.
-- [ ] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
+  - **Catatan hasil (2026-12-25):** aplikasi `hex-run`, satu mesin 1 GB
+    di `iad`, dari arsip rilis x86-64 (`scripts/run-image.sh`, lalu
+    `fly deploy -c site/run/fly.toml -a hex-run --image hex-run:amd64
+    --local-only --ha=false`). Firewall menutup jalan keluar; tiap build
+    dan program dikurung `bwrap` (`site/run/sandbox.sh`).
+    `scripts/run-check.py` ke mesin di Fly.io: 0 salah (11 program jahat,
+    dan program baik sesudah masing-masing; dua belas program, empat
+    bersamaan, paling lama 1,4 detik).
+  - `scripts/run-pages.py` mengirim semua program di halaman situs ke
+    image arm64 di Docker: 1.564 program, dua salah. `Net.serve` tidak
+    pernah selesai, jadi tidak lagi punya Run; satu contoh `U128`
+    kehabisan waktu di mesin yang sibuk dan lolos saat diulang.
+  - GNU ld memakai 213 MB per build, sehingga empat build HTTP bersamaan
+    kehabisan memori. Image memakai lld: 66 MB, dan build 0,8 detik,
+    bukan 2,1.
+  - Program biasa 0,6 detik. Mesin tidur (`suspend`) saat tidak dipakai;
+    program pertama sesudahnya 3,3 detik, dan 16-18 detik sesudah mati
+    total (deploy).
+  - Alamatnya `hex-run.fly.dev`. `run.hex.sh` menunggu catatan DNS.
+- [x] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
   `--run-url https://run.hex.sh/run`. Cek sesudah deploy menjalankan
   satu program dan satu yang melewati batas waktu.
-- [ ] **DEP12: Yang terjadi saat Run mati.** Halaman tetap terbaca;
+  - **Catatan hasil (2026-12-25):** `scripts/site-deploy.sh` memakai
+    `https://hex-run.fly.dev/run` sebagai bawaan. Dicek di Chrome di
+    `hex.sh`: beranda, `/play`, `/learn/values` (375 px, gelap) dan
+    `/std/Array`.
+- [x] **DEP12: Yang terjadi saat Run mati.** Halaman tetap terbaca;
   tombol Run berkata layanannya sedang tidak ada. Test di `play.js`
   lewat `PageTest` kalau bisa, kalau tidak dicek di browser.
+  - **Catatan hasil (2026-12-25):** dicek di Chrome dengan alamat Run
+    yang tidak menjawab: "Run does not answer now. Try again later, or
+    build the program on your machine." Halamannya tetap utuh.
 
 ### F4. Pemasangan bekerja (D361 (f); F1 rencana rilis tidak menunggu DEP0)
 

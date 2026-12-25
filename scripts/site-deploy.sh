@@ -6,8 +6,9 @@
 #   scripts/site-deploy.sh --publish   # and publish it
 #
 # Publishing needs `npx wrangler login` once, or CLOUDFLARE_API_TOKEN. The
-# pages have no Run unless RUN_URL names its server. HEX names the `hex` to
-# use (target/debug/hex).
+# Run buttons send to RUN_URL, the machine of site/run/ on Fly.io; RUN_URL=off
+# leaves them out. Another address also goes into connect-src of
+# site/cloudflare/_headers. HEX names the `hex` to use (target/debug/hex).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -28,7 +29,7 @@ rm -rf "$dist"
 cd "$root/site/web"
 "$hex" doc --json
 "$hex" build
-RUN_URL=${RUN_URL:-off} ./web --build --out-dir "$dist"
+RUN_URL=${RUN_URL:-https://hex-run.fly.dev/run} ./web --build --out-dir "$dist"
 cp "$root/site/cloudflare/_headers" "$dist/_headers"
 # The lists install.sh reads (scripts/release-publish.sh).
 cp -R "$root/site/cloudflare/releases" "$dist/releases"
