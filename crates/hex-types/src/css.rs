@@ -118,6 +118,7 @@ const ELEMENTS: &[&str] = &[
 /// The constructors of `Htmx.Css.t` that are not elements. The
 /// pseudo-classes and pseudo-elements (D289 (a)) are not read by
 /// `selector` yet: a selector with one still gives `None`.
+#[cfg(test)]
 const SELECTOR_CONSTRUCTORS: &[&str] = &[
     "Class",
     "Id",

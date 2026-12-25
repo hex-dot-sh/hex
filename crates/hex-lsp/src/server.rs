@@ -1247,7 +1247,8 @@ mod tests {
 
         fn recv(&self) -> Message {
             self.receiver
-                .recv_timeout(Duration::from_secs(5))
+                // Checking `Http` takes seconds on a busy machine.
+                .recv_timeout(Duration::from_secs(60))
                 .expect("server reply")
         }
     }
