@@ -377,8 +377,8 @@ native tidak boleh berubah.
   native di Node (`crates/hex-cli/tests/browser.rs`), dan jalan di Chrome
   158. `hello` 24 KB, 10,2 KB gzip.
   - `scripts/runtimes.sh`, arsip rilis dan kedua penginstal membawa runtime
-    `runtimes/wasm32-browser/`. `scripts/release.sh` belum dijalankan utuh
-    sesudah diubah.
+    `runtimes/wasm32-browser/`. `hex` dari arsip macOS sudah dicoba
+    membangun program web; test-nya juga lolos di Linux arm64.
   - Paket dengan `[native]` ditolak dengan pesan sampai WA9.
   - Program yang memakai yang tidak ada di browser masih gagal dengan pesan
     penaut (`undefined symbol`), sampai WA7.
