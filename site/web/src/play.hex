@@ -179,16 +179,60 @@ let noRun = () =>
     ],
   )
 
-/** `/play`: an empty program, and what Run will and will not do. */
+// The programs the playground can start from: a name, and the program.
+let samples = (): array<(string, string)> => [
+  ("Hello", starter),
+  ("Cases and switch", Fs.embedText("samples/shapes.hex")),
+  ("JSON", Fs.embedText("samples/users.hex")),
+  ("Errors as values", Fs.embedText("samples/errors.hex")),
+  ("Tasks", Fs.embedText("samples/tasks.hex")),
+  ("A web server", Fs.embedText("samples/hello.hex")),
+]
+
+// The list of programs and the Share button. `play.js` shows them: without
+// it they would do nothing.
+let tools = () =>
+  fragment(
+    [
+      div(
+        [class("play-tools"), hidden(true)],
+        [
+          label([for_("play-sample")], [text("Start from")]),
+          select(
+            [id("play-sample"), class(Aurelle.Field.inputClass)],
+            samples()->Array.map(((name, _)) => option([], [text(name)])),
+          ),
+          button(
+            [class("au-btn au-btn--outline au-btn--s share"), type_("button")],
+            [text("Share")],
+          ),
+        ],
+      ),
+      fragment(
+        samples()
+        ->Array.map(
+          ((_, code)) =>
+            textarea([class("play-sample"), hidden(true)], [text(code)]),
+        ),
+      ),
+    ],
+  )
+
+/** `/play`: a small program, others to start from, and what Run will and will not do. */
 pub let page = (): Html.t =>
   Layout.page(
     ~title="Playground",
+    ~description="Write a Hex program in the browser and run it, start from an example, or share it with a link.",
     ~side=[],
     ~here=Http.href(Routes.Play),
     [
       h1([], [text("Playground")]),
       if Service.isOn() { whatRunDoes() } else { noRun() },
-      editor(~mode="run", ~path="program.hex", ~code=starter),
+      tools(),
+      div(
+        [class("play")],
+        [editor(~mode="run", ~path="program.hex", ~code=starter)],
+      ),
     ],
   )
 

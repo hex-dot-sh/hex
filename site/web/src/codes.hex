@@ -1,0 +1,41 @@
+// The spec and the docs of the library name the decisions they rest on:
+// `(D330)`, `(D267 (d), (l))`, `(reference §8, D329)`. The codes are for the
+// people who write Hex, in `docs/decisions/` of the repository, and say
+// nothing to a reader of the site, so the site leaves them out.
+
+// One code, with the parts of it that are named: `D267 (d), (l)`, `FV15`.
+let code = "(?:D|FV)\\d{2,3}(?:,?\\s+\\([A-Za-z0-9]{1,2}\\))*"
+
+let codes = `${code}(?:(?:, |; |–|\\s+and |\\s+to |,\\s+changing |,\\s+)${code})*`
+
+let make = (pattern: string): Regex.t =>
+  switch Regex.make(pattern) {
+  | Ok(re) => re
+  | Error(why) => panic(`Codes: ${Regex.message(why)}`)
+  }
+
+// Each is made once: there are thousands of docs to read.
+let any = make("(?:D|FV)\\d{2,3}")
+
+// The rules, in order: what is found, and what is written for it.
+let rules = [
+  // Nothing but codes in the brackets: the brackets go too.
+  (make(`\\s?\\((?:see )?${codes}\\)`), ""),
+  // Codes after other words, before them, or between them.
+  (make(`[,;]\\s+${codes}\\)`), ")"),
+  (make(`\\(${codes}[:;,]\\s+`), "("),
+  (make(`, ${codes}, `), ", "),
+  (make(`; ${codes}\\.`), "."),
+]
+
+/** `text` (Markdown) without the codes of decisions. */
+pub let strip = (text: string): string =>
+  if Regex.test(any, text) {
+    rules
+    ->Array.reduce(
+      text,
+      (kept, (found, written)) => kept->Regex.replaceAll(found, written),
+    )
+  } else {
+    text
+  }

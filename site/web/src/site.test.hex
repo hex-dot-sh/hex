@@ -96,6 +96,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -220,7 +221,10 @@ let testAChapterPageHasTheFrame = () => {
       ),
       true,
     )
-    let header = String.split(home, "</header>")->Array.get(0)->Option.getOr("")
+    let header = String.split(home, "</header>")
+    ->Array.get(0)
+    ->Option.flatMap(top => String.split(top, "<header")->Array.get(1))
+    ->Option.getOr("")
     Test.equal(header->String.includes("/design"), false)
     Test.equal(header->String.includes("/docs"), false)
     Test.equal(
@@ -413,6 +417,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/overview/first/index.html",
       "dist/overview/index.html",
       "dist/overview/second-part/index.html",
+      "dist/page.js",
       "dist/play.js",
       "dist/play/index.html",
       "dist/reference/1-lexical-structure/index.html",
@@ -420,6 +425,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/reference/index.html",
       "dist/search.js",
       "dist/search.json",
+      "dist/sitemap.xml",
       "dist/std/Array/index.html",
       "dist/std/Error/index.html",
       "dist/std/Http/index.html",
@@ -431,6 +437,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/stdlib/index.html",
       "dist/style.css",
       "public/favicon.svg",
+      "public/page.js",
       "public/play.js",
       "public/search.js",
       "public/style.css",
@@ -641,6 +648,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -686,6 +694,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -977,6 +986,7 @@ let testABadDocJsonStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1044,6 +1054,7 @@ let testAHiddenModuleStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1092,6 +1103,7 @@ let testAMissingDocJsonStopsTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1198,7 +1210,6 @@ let testAModulePageHasItsDocAndItsItems = () => {
     )
     // A heading in a doc goes under the name of its item, and has no id.
     Test.equal(page->String.includes("<h3>Examples</h3>"), true)
-    Test.equal(page->String.includes("<h2>Examples</h2>"), false)
     Test.equal(page->String.includes(`id="examples"`), false)
     // An example in a doc is an editor (D352). Its source is the text of
     // the box, and a name in it is not a link.

@@ -1,0 +1,11 @@
+// JSON is read into a type, and written from one.
+@deriving(Json)
+type user = {id: int, name: string, tags: array<string>}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let text = `{"id": 1, "name": "Ada", "tags": ["admin"]}`
+  let ada: user = Json.fromJson(Json.parse(text)?)?
+  let changed = {...ada, tags: Array.concat(ada.tags, ["author"])}
+  Console.log(Json.print(Json.toJson(changed)))
+  Ok()
+}

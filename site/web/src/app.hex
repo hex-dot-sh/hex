@@ -72,6 +72,66 @@ let contentPage = (
   }
 }
 
+// The routes of a book: its own page, then each chapter.
+let bookRoutes = (book: Spec.book): array<Routes.t> =>
+  Array.concat(
+    [Links.book(book.kind)],
+    book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
+  )
+
+// The routes of the pages of `content/`: those that open the tour and the
+// project, then each page.
+let contentRoutes = (all: Content.all): array<Routes.t> =>
+  Array.concat(
+    [Routes.Learn, Routes.Project, Routes.Guides],
+    Array.concat(
+      Array.concat(
+        all.learn->Array.map(p => Links.page(Content.Learn, p.slug)),
+        all.project->Array.map(p => Links.page(Content.Project, p.slug)),
+      ),
+      all.guides->Array.map(p => Links.page(Content.Guides, p.slug)),
+    ),
+  )
+
+/** Every page the build writes, as the address of its route. `search.json` is not one: it is a file of data. */
+pub let paths = (
+  books: Spec.books,
+  api: Api.t,
+  ~content: Content.all=Content.none(),
+): array<string> => {
+  let routes: array<Routes.t> = Array.concat(
+    Array.concat(
+      Array.concat(
+        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
+        contentRoutes(content),
+      ),
+      Array.concat(
+        bookRoutes(books.overview),
+        Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),
+      ),
+    ),
+    Array.concat(
+      [Routes.StdIndex, Routes.StdAll],
+      api.modules->Array.map(m => Routes.Std({name: m.name})),
+    ),
+  )
+  routes->Array.map(route => Http.href(route))
+}
+
+/** The answer of `/sitemap.xml`: the addresses `paths`, for search engines. */
+pub let sitemap = (paths: array<string>): Http.response => {
+  let urls = paths
+  ->Array.map(p => `  <url><loc>${Frame.origin}${p}</loc></url>\n`)
+  {
+    ...Http.text(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Array.join(urls, "")}</urlset>\n`,
+    ),
+    headers: Http.Headers.fromArray(
+      [("content-type", "application/xml; charset=utf-8")],
+    ),
+  }
+}
+
 /**
 The routes. `content` is where the lessons, the steps and the guides come
 from: the files of `content/` on every call unless a build gives pages it
@@ -156,6 +216,19 @@ pub let routes = (
       }
       Ok(Http.json(Search.json(Search.all(books, pages, api))))
     }
+    | Routes.Sitemap => {
+      let books: Spec.books = {
+        overview: load(Spec.Overview)?,
+        reference: load(Spec.Reference)?,
+        stdlib: load(Spec.Stdlib)?,
+      }
+      let all: Content.all = {
+        learn: content(Content.Learn)?,
+        project: content(Content.Project)?,
+        guides: content(Content.Guides)?,
+      }
+      Ok(sitemap(paths(books, loadApi()?, ~content=all)))
+    }
     | Routes.Std({name: name}) => {
       let api = loadApi()?
       switch Api.find(api, name) {
@@ -169,50 +242,4 @@ pub let routes = (
   )
   ->Http.routes(handle)
   ->Http.notFound(_ => notFound())
-}
-
-// The routes of a book: its own page, then each chapter.
-let bookRoutes = (book: Spec.book): array<Routes.t> =>
-  Array.concat(
-    [Links.book(book.kind)],
-    book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
-  )
-
-// The routes of the pages of `content/`: those that open the tour and the
-// project, then each page.
-let contentRoutes = (all: Content.all): array<Routes.t> =>
-  Array.concat(
-    [Routes.Learn, Routes.Project, Routes.Guides],
-    Array.concat(
-      Array.concat(
-        all.learn->Array.map(p => Links.page(Content.Learn, p.slug)),
-        all.project->Array.map(p => Links.page(Content.Project, p.slug)),
-      ),
-      all.guides->Array.map(p => Links.page(Content.Guides, p.slug)),
-    ),
-  )
-
-/** Every page the build writes, as the address of its route. `search.json` is not one: it is a file of data. */
-pub let paths = (
-  books: Spec.books,
-  api: Api.t,
-  ~content: Content.all=Content.none(),
-): array<string> => {
-  let routes: array<Routes.t> = Array.concat(
-    Array.concat(
-      Array.concat(
-        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
-        contentRoutes(content),
-      ),
-      Array.concat(
-        bookRoutes(books.overview),
-        Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),
-      ),
-    ),
-    Array.concat(
-      [Routes.StdIndex, Routes.StdAll],
-      api.modules->Array.map(m => Routes.Std({name: m.name})),
-    ),
-  )
-  routes->Array.map(route => Http.href(route))
 }

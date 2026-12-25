@@ -4,6 +4,7 @@ expression: "names.join(\"\\n\")"
 ---
 404.html
 aurelle.css
+card.png
 design/index.html
 docs/index.html
 favicon.svg
@@ -73,6 +74,7 @@ overview/open-questions/index.html
 overview/overview/index.html
 overview/performance-plan/index.html
 overview/syntax-and-type-system/index.html
+page.js
 play.js
 play/index.html
 reference/1-lexical-structure/index.html
@@ -90,8 +92,10 @@ reference/7-data-types/index.html
 reference/8-traits/index.html
 reference/9-modules-and-visibility/index.html
 reference/index.html
+robots.txt
 search.js
 search.json
+sitemap.xml
 std/Arena/index.html
 std/Array/index.html
 std/Attr/index.html

@@ -4,9 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Http | Hex</title>
+<meta name="description" content="The module Http of the Hex standard library.">
+<meta property="og:site_name" content="Hex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Http">
+<meta property="og:description" content="The module Http of the Hex standard library.">
+<meta property="og:image" content="https://hex.sh/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:url" content="https://hex.sh/std/Http">
+<link rel="canonical" href="https://hex.sh/std/Http">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
+</script>
+<script src="/page.js" defer>
 </script>
 <script src="/play.js" defer>
 </script>
@@ -171,6 +182,7 @@
 <div class="au-container">
 <div class="au-row">Written in Hex.<a class="au-link" href="/docs">Docs</a>
 <a class="au-link" href="/design">Design system</a>
+<a class="au-link" href="https://github.com/hex-dot-sh/hex">GitHub</a>
 </div>
 </div>
 </footer>

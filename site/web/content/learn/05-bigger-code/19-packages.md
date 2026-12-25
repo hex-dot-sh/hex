@@ -51,7 +51,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 Hello, Hex!
 ```
 
-`hex build` makes one static binary, named after the package: `./demo`. It writes its work in `target/`, which `.gitignore` leaves out.
+`hex build` makes one native binary, named after the package: `./demo`. It writes its work in `target/`, which `.gitignore` leaves out.
 
 A package without a `main` is a library that other packages can depend on.
 

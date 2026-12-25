@@ -70,7 +70,14 @@ let again = "run \"hex doc --json\" in this package again"
 
 /** The library that the modules of the group `std` of `file` make. */
 pub let make = (file: docFile): t => {
-  let modules = file.modules->Array.filter(m => m.group == "std")
+  // The docs name decisions by code, which the site leaves out (`Codes`).
+  let plain = (doc: option<string>) => doc->Option.map(Codes.strip)
+  let modules =
+    file.modules->Array.filter(m => m.group == "std")->Array.map(m => {
+      ...m,
+      doc: plain(m.doc),
+      items: m.items->Array.map(item => {...item, doc: plain(item.doc)}),
+    })
   let mut byName = Map.make()
   let mut known = Set.make()
   for m in modules {

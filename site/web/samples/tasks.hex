@@ -1,0 +1,12 @@
+// Three tasks that wait at the same time, with no async and no await.
+let fetch = (name: string, wait: int): string => {
+  Task.sleep(~ms=wait)
+  `${name} waited ${wait} ms`
+}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let jobs = [("first", 300), ("second", 200), ("third", 100)]
+  let results = jobs->Task.map(((name, wait)) => fetch(name, wait))
+  for line in results { Console.log(line) }
+  Ok()
+}

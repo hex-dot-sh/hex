@@ -246,7 +246,7 @@ let start = () =>
                   Aurelle.Text.lead(
                     [
                       text(
-                        "Until the first release, the install command has nothing to fetch. The install page has the build from the repository.",
+                        "The preview installs with one command, on Linux and on Macs with Apple silicon. The source is on GitHub.",
                       ),
                     ],
                   ),
@@ -279,6 +279,11 @@ let start = () =>
                         ~href=Http.href(Routes.StdIndex),
                         [text("Standard library")],
                       ),
+                      Aurelle.Button.link(
+                        ~kind=Aurelle.Button.Ghost,
+                        ~href=Frame.repository,
+                        [text("GitHub")],
+                      ),
                     ],
                   ),
                 ],
@@ -294,5 +299,6 @@ let start = () =>
 pub let page = () =>
   Frame.page(
     ~title="A small, strict language for whole apps",
+    ~here=Http.href(Routes.Home),
     [hero(), goals(), errorsPart(), runtime(), compare(), start()],
   )

@@ -55,6 +55,7 @@ pub let page = (api: Api.t): Html.t => {
   let items = Search.alphabetical(api)
   let heads = letters(items)
   Layout.page(
+    ~description="Every item of every module of the Hex standard library, by name.",
     ~title="All items",
     ~side=[("All modules", Routes.StdIndex)],
     ~contents=heads,

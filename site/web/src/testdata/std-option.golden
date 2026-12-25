@@ -4,9 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Option | Hex</title>
+<meta name="description" content="Functions on options. They keep the code short.">
+<meta property="og:site_name" content="Hex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Option">
+<meta property="og:description" content="Functions on options. They keep the code short.">
+<meta property="og:image" content="https://hex.sh/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:url" content="https://hex.sh/std/Option">
+<link rel="canonical" href="https://hex.sh/std/Option">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
+</script>
+<script src="/page.js" defer>
 </script>
 <script src="/play.js" defer>
 </script>
@@ -89,7 +100,7 @@
 <p class="origin">Core module, in scope in every file.</p>
 <div class="doc">
 <p>Functions on options. They keep the code short.</p>
-<h3>Examples</h3>
+<h2>Examples</h2>
 <figure class="example run" data-mode="expr">
 <div class="run-bar">
 <span class="file">example.hex</span>
@@ -175,6 +186,7 @@
 <div class="au-container">
 <div class="au-row">Written in Hex.<a class="au-link" href="/docs">Docs</a>
 <a class="au-link" href="/design">Design system</a>
+<a class="au-link" href="https://github.com/hex-dot-sh/hex">GitHub</a>
 </div>
 </div>
 </footer>

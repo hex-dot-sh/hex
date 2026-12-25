@@ -256,6 +256,16 @@ let docs = (): array<Html.Css.rule> => [
     {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")},
   ),
   rule(Class("origin"), {color: Var("ink-tertiary")}),
+  // The heading of a module's own examples, no larger than its items.
+  rule(
+    docsMain->child(Class("doc"))->descendant(H2),
+    {margin: Raw("24px 0 8px"), fontSize: Px(20)},
+  ),
+  // What a page of a list is about, under its name.
+  rule(
+    Class("chapters")->descendant(Class("about")),
+    {...muted, display: Display.Block},
+  ),
   // The search box, in the header. The bar of Aurelle scrolls sideways
   // when its links do not fit, and a box that scrolls cuts what hangs
   // below it: the results. The links of this site fit, so it does not scroll.
@@ -493,7 +503,7 @@ let play = (): array<Html.Css.rule> => [
       zIndex: 1,
       color: Var("ink-tertiary"),
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       textAlign: TextAlign.Right,
       whiteSpace: WhiteSpace.Pre,
@@ -522,7 +532,7 @@ let play = (): array<Html.Css.rule> => [
       boxShadow: "none",
       color: Var("ink"),
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       whiteSpace: WhiteSpace.Pre,
       overflow: Overflow.Visible,
@@ -551,7 +561,7 @@ let play = (): array<Html.Css.rule> => [
       backgroundColor: Transparent,
       color: Transparent,
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       whiteSpace: WhiteSpace.Pre,
       overflow: Overflow.Hidden,
@@ -576,6 +586,59 @@ let play = (): array<Html.Css.rule> => [
     },
   ),
   rule(Figure->dot("run"), {margin: Raw("0 0 1.25rem")}),
+  // Copy (`page.js`): beside Run in an editor, else over the corner of the
+  // code, on the page's own colour so that code does not show through.
+  rule(Class("run-bar")->child(Class("copy")), {marginLeft: Auto}),
+  rule(Class("copy-box"), {position: Position.Relative}),
+  rule(Class("copy-box")->child(Pre), {paddingRight: Px(84)}),
+  rule(
+    Class("copy-box")->child(Class("copy")),
+    {
+      position: Position.Absolute,
+      top: Px(10),
+      right: Px(10),
+      backgroundColor: Var("bg"),
+    },
+  ),
+  // The list of programs and Share, over the editor of the playground.
+  rule(
+    Class("play-tools"),
+    {
+      display: Display.Flex,
+      flexWrap: FlexWrap.Wrap,
+      alignItems: Align.Center,
+      gap: Aurelle.Tokens.space3,
+      margin: Raw("1.5rem 0 1rem"),
+    },
+  ),
+  rule(Class("play-tools")->child(Select), {width: Auto}),
+  // A phone zooms in on a field whose type is under 16px. The editor's type
+  // is 16px there, drawn smaller, so it stays over the coloured code.
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [
+      rule(
+        Class("run-code"),
+        {
+          width: Raw("calc(100% * 16 / 13)"),
+          height: Raw("calc(100% * 16 / 13)"),
+          padding: Raw(
+            "calc(12px * 16 / 13) calc(12px * 16 / 13) calc(12px * 16 / 13) calc(4px * 16 / 13)",
+          ),
+          fontSize: Px(16),
+        }
+        ->unsafe("transform", "scale(0.8125)")
+        ->unsafe("transform-origin", "0 0"),
+      ),
+      rule(
+        Form
+        ->dot("search")
+        ->descendant(Input)
+        ->or(Class("play-tools")->child(Select)),
+        {fontSize: Px(16)},
+      ),
+    ],
+  ),
 ]
 
 /** Every rule of the site's style sheet. */

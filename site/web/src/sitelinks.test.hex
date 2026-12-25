@@ -79,6 +79,7 @@ let site = (
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -132,8 +133,9 @@ let testTheMendedSiteBuilds = () => {
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
   Test.equal(summary.pages, 27)
-  // Two in the spec, and none on the pages themselves: no font is loaded.
-  Test.equal(summary.outside, 2)
+  // Two in the spec; and each page has its canonical address (but the 404) and
+  // GitHub in the footer, and one more on /docs. No font is loaded.
+  Test.equal(summary.outside, 2 + 26 + 27 + 1)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
   Test.equal(Map.has(written, "dist/overview/first/index.html"), true)
@@ -202,7 +204,7 @@ let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
   let report = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
   )
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,

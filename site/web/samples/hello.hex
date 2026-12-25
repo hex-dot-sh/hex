@@ -1,9 +1,13 @@
-// A web server in one file: `hex build hello.hex`, then `./hello`.
-let app = Http.router()
+// A web server in one file.
+let app =
+  Http.router()
   ->Http.get("/", _ => Ok(Http.text("Hello from Hex")))
-  ->Http.get("/hi/:name", req => Ok(Http.text(`Hi, ${Http.param(req, "name")}!`)))
+  ->Http.get("/hi/:name", req => {
+    let name = Http.param(req, "name")
+    Ok(Http.text(`Hi, ${name}!`))
+  })
 
-pub let main = (_args: array<string>): result<unit, Error.t> => {
+pub let main = (_: array<string>): result<unit, Error.t> => {
   Console.log("listening on :8080")
   Http.serve(app, ~port=8080)->Error.context("serving")?
   Ok()

@@ -91,6 +91,8 @@ Text from **Markdown** keeps its look without classes: a [link](/docs),
 
 pub let page = () =>
   Frame.page(
+    ~description="Aurelle, the design system of hex.sh: its colors, type and components, written in Hex.",
+    ~here=Http.href(Routes.Design),
     ~title="Design system",
     ~section=Routes.Design,
     [

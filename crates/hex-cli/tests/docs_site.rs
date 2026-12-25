@@ -58,7 +58,8 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Every file under `dir` with its text, ordered by path.
+/// Every file under `dir` with its text, ordered by path. The bytes of an
+/// image that are no text are replaced, as `assert_server_matches` does too.
 fn files_of(dir: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -72,7 +73,8 @@ fn files_of(dir: &Path) -> Vec<(String, String)> {
                     .to_str()
                     .unwrap()
                     .to_string();
-                out.push((name, std::fs::read_to_string(&path).unwrap()));
+                let bytes = std::fs::read(&path).unwrap();
+                out.push((name, String::from_utf8_lossy(&bytes).into_owned()));
             }
         }
     }
@@ -199,7 +201,7 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
         let (status, kind, body) = server.get(&path);
         assert_eq!(status, 200, "{path}");
         assert!(
-            body == written.as_bytes(),
+            String::from_utf8_lossy(&body) == written.as_str(),
             "{path} is not what the build wrote to {name}"
         );
         let expected = match name.rsplit_once('.').map(|(_, ext)| ext) {
@@ -208,6 +210,9 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
             Some("css") => "text/css",
             Some("js") => "javascript",
             Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            Some("xml") => "application/xml",
+            Some("txt") => "text/plain",
             // `Http.static` has no shell type, so `install.sh` is octets.
             Some("sh") => "application/octet-stream",
             other => panic!("{name}: a file of a kind this test does not know: {other:?}"),
@@ -309,12 +314,14 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(rest, "1 outside", "{summary}");
+    // The canonical address of each page, and GitHub in its footer.
+    let outside = rest.strip_suffix(" outside").expect(&summary);
+    assert!(outside.parse::<usize>().unwrap() > 300, "{summary}");
     insta::assert_snapshot!(names.join("\n"));
-    // WEB11: the programs the landing page shows are the files of
+    // WEB11: the programs the landing page and the playground show are the files of
     // `samples/` (a test of the site compares them), and each builds, alone
     // in a folder of its own.
-    for sample in ["hello", "errors"] {
+    for sample in ["hello", "errors", "shapes", "users", "tasks"] {
         let alone = workdir(&format!("site-sample-{sample}"));
         let file = alone.join(format!("{sample}.hex"));
         std::fs::copy(dir.join(format!("samples/{sample}.hex")), &file).unwrap();

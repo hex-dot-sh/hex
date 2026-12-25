@@ -153,7 +153,7 @@ pub let parse = (
   path: string,
   text: string,
 ): result<book, string> => {
-  let doc = Markdown.parse(text)
+  let doc = Markdown.parse(Codes.strip(text))
   let starts = headingsAt(doc, 2)
   let first = switch Array.get(starts, 0) {
   | Some(i) => i

@@ -74,13 +74,55 @@ pub let mark = `<svg class="mark" viewBox="0 0 64 64" width="20" height="20" fil
 
 let favicon = "/favicon.svg"
 
+/** The script of every page: Copy, and the side column. A file of `public/`. */
+pub let pageScript = "/page.js"
+
+/** Where the site is published, for the addresses that must be whole. */
+pub let origin = "https://hex.sh"
+
+/** The repository of Hex. */
+pub let repository = "https://github.com/hex-dot-sh/hex"
+
+// What a page says of itself when it has no description of its own.
+let about = "Hex is a small, strict language for whole apps: native binaries, no garbage collector, and a standard library that has what a web app needs."
+
+// What a search engine and a link in a chat show of the page. `here` is its
+// address, or "" for a page that is not at one (a 404).
+let summary = (title: string, description: string, here: string) => {
+  let said = if description == "" { about } else { description }
+  let property = (name: string, value: string) =>
+    meta([Attr.custom("property", name), content(value)])
+  Array.concat(
+    [
+      meta([name("description"), content(said)]),
+      property("og:site_name", "Hex"),
+      property("og:type", "website"),
+      property("og:title", title),
+      property("og:description", said),
+      property("og:image", `${origin}/card.png`),
+      meta([name("twitter:card"), content("summary_large_image")]),
+    ],
+    if here == "" {
+      [meta([name("robots"), content("noindex")])]
+    } else {
+      [
+        property("og:url", `${origin}${here}`),
+        link([rel("canonical"), href(`${origin}${here}`)]),
+      ]
+    },
+  )
+}
+
 /**
 A page: `title` in the tab, `section` the link of the header that is marked
 (none for a page outside them), and `children` in `main`, whose attributes
-are `main`.
+are `main`. `description` is a sentence or two for search engines and links,
+and `here` the address of the page.
 */
 pub let page = (
   ~title: string,
+  ~description: string="",
+  ~here: string="",
   ~section: option<Routes.t>=?,
   ~main: array<Attr.t>=[],
   children: array<Html.t>,
@@ -100,11 +142,13 @@ pub let page = (
               ],
             ),
             Html.title([], [text(`${title} | Hex`)]),
+            fragment(summary(title, description, here)),
           ],
           [
             link([rel("icon"), type_("image/svg+xml"), href(favicon)]),
             link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
             script([src(searchScript), defer(true)], []),
+            script([src(pageScript), defer(true)], []),
             playTag(),
           ],
         ),
@@ -147,6 +191,7 @@ pub let page = (
                     ~href=Http.href(Routes.Design),
                     [text("Design system")],
                   ),
+                  Aurelle.Text.link(~href=repository, [text("GitHub")]),
                 ],
               ),
             ],

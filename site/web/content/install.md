@@ -38,7 +38,13 @@ Remove Hex with `rm -rf ~/.hex`.
 
 ## Build from a checkout
 
-On macOS or Linux. Windows comes later.
+The source is [on GitHub](https://github.com/hex-dot-sh/hex). It builds on
+macOS and Linux; Windows comes later.
+
+```bash
+git clone https://github.com/hex-dot-sh/hex.git
+cd hex
+```
 
 ### What you need
 
@@ -61,7 +67,8 @@ both to `~/.hex/bin`, with the commit it was built from in
 
 ## Your first program
 
-A file is a program when it has a `pub let main`:
+A file is a program when it has a `pub let main`. Save this one as
+`hello.hex`:
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -69,6 +76,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Ok()
 }
 ```
+
+Then build it and run it:
 
 ```bash
 hex build hello.hex   # writes ./hello

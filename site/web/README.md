@@ -426,3 +426,14 @@ kotak cari dan hasilnya, pager, daftar modul, item) ada di
 ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel
 header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.
+
+## Skrip dan metadata halaman
+
+- `public/page.js` ada di semua halaman: tombol Copy, dan menu samping yang
+  menggulir ke halaman yang terbuka.
+- `Play.samples` adalah contoh di `/play` (`samples/*.hex`); Share menaruh
+  program di `#code=` pada alamat, yang tidak dikirim ke server.
+- `Frame.page` menulis deskripsi, `canonical` dan kartu pratinjau
+  (`public/card.png`); `/sitemap.xml` memuat semua halaman.
+- `Codes` membuang kode keputusan (`(D330)`) dari spec dan doc library saat
+  halaman dibuat. Testnya gagal kalau ada bentuk kode yang belum dikenal.

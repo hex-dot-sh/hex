@@ -4,7 +4,7 @@ let install = "# Install\n\nBuild it.\n"
 
 let files = (): Map.t<string, string> =>
   Map.fromEntries(
-    [("public/play.js", "run()"), ("content/install.md", install)],
+    [("public/page.js", "page()"), ("public/play.js", "run()"), ("content/install.md", install)],
   )
 
 let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}

@@ -1,6 +1,6 @@
 # Results and errors
 
-An `option` says that a value is missing. A `result` says that something went wrong, and why. It has two cases: `Ok(value)` when it worked and `Error(reason)` when it did not.
+A `result` says that something went wrong, and why; an `option` only says that a value is missing. It has two cases: `Ok(value)` when it worked and `Error(reason)` when it did not.
 
 Hex has no exceptions, no `try` and no `catch`. A function that can fail says so in its type, so the caller sees it and has to deal with it.
 

@@ -64,6 +64,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -503,7 +504,7 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   })
   let report = Linkcheck.checkAll(
     pages,
-    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
     extra,
   )
   Test.equal(report.problems, [])
@@ -511,7 +512,7 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   // The addresses were counted among the links of the pages.
   let withoutIndex = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
   )
   Test.equal(
     report.summary.inside,
@@ -581,7 +582,11 @@ let testEveryPageHasTheSearchBox = () => {
       html->String.includes("<script src=\"/search.js\" defer></script>"),
       true,
     )
-    Test.equal(Array.length(String.split(html, "<script")), 3)
+    Test.equal(
+      html->String.includes("<script src=\"/page.js\" defer></script>"),
+      true,
+    )
+    Test.equal(Array.length(String.split(html, "<script")), 4)
     for handler in [
       " onclick=",
       " onsubmit=",

@@ -7,6 +7,32 @@
 
 open Html
 
+// `text` as far as the last sentence that ends within `most` bytes, or its
+// first sentence when that one is longer.
+let clip = (text: string, most: int): string => {
+  let mut kept = ""
+  for part in String.split(text, ". ") {
+    let next = if kept == "" { part } else { `${kept}. ${part}` }
+    if kept != "" && String.length(next) > most { return `${kept}.` }
+    kept = next
+  }
+  kept
+}
+
+/** What a page says of itself (`Frame.page`): the start of its first paragraph. */
+pub let opening = (blocks: Markdown.t): string =>
+  switch blocks
+  ->Array.filterMap(block =>
+    switch block {
+    | Markdown.Paragraph(parts) =>
+      Some(String.replaceAll(Spec.plain(parts), "\n", " "))
+    | _ => None
+    })
+  ->Array.get(0) {
+  | Some(words) => clip(words, 200)
+  | None => ""
+  }
+
 /**
 The start of the documentation, at `/docs` (D304 (a), LRN3, D352): the ways
 into it, the ones of the header, each with a sentence and where it leads.
@@ -14,7 +40,9 @@ into it, the ones of the header, each with a sentence and where it leads.
 pub let home = () =>
   Layout.page(
     ~title="Documentation",
+    ~description="The documentation of Hex: lessons, the language reference, the standard library, and guides.",
     ~side=[],
+    ~here=Http.href(Routes.Docs),
     [
       h1([], [text("Documentation")]),
       if Service.isOn() {
@@ -67,6 +95,15 @@ pub let home = () =>
           text(" lists each one by name. "),
           Layout.routeLink("The guides", Routes.Guides),
           text(" show how to use one area of it."),
+        ],
+      ),
+      h2([], [a([href(Frame.repository)], [text("Source")])]),
+      p(
+        [],
+        [
+          text(
+            "Hex is on GitHub: the compiler, the runtime, the library and this site. Report a problem there.",
+          ),
         ],
       ),
       if Service.isOn() {
@@ -335,6 +372,7 @@ let placeOf = (kind: Spec.kind): string =>
 pub let book = (api: Api.t, book: Spec.book): Html.t =>
   Layout.page(
     ~title=book.title,
+    ~description=opening(book.intro),
     ~side=side(book),
     ~here=Http.href(Links.book(book.kind)),
     Array.concat(
@@ -401,6 +439,7 @@ pub let chapter = (api: Api.t, book: Spec.book, c: Spec.chapter): Html.t => {
   ->Option.getOr(0)
   Layout.page(
     ~title=`${c.title} (${Links.label(book.kind)})`,
+    ~description=opening(c.blocks),
     ~side=side(book),
     ~here=Http.href(Links.chapter(book.kind, c.slug)),
     ~contents=c.entries,
@@ -460,7 +499,16 @@ let sideParts = (
 }
 
 let contentItem = (group: Content.group, p: Content.page): Html.t =>
-  li([], [a([href(Http.href(Links.page(group, p.slug)))], [text(p.title)])])
+  li(
+    [],
+    [
+      a([href(Http.href(Links.page(group, p.slug)))], [text(p.title)]),
+      switch clip(opening(p.blocks), 1) {
+      | "" => fragment([])
+      | about => span([class("about")], [text(about)])
+      },
+    ],
+  )
 
 // The list of the pages of a group, numbered in the order they are read; a
 // tour in parts has a heading and a list for each part, the numbers going on.
@@ -577,6 +625,7 @@ pub let learn = (
   }
   Layout.page(
     ~title="Learn",
+    ~description="Learn Hex in short lessons, one idea each, then build a small web app step by step.",
     ~side=around.side,
     ~parts=around.parts,
     ~here=Http.href(Routes.Learn),
@@ -615,6 +664,7 @@ pub let guides = (all: array<Content.page>): Html.t => {
   let pages = areaGuides(all)
   Layout.page(
     ~title="Guides",
+    ~description="Guides to the areas of the Hex standard library: concurrency, data, security, the system, testing and the web.",
     ~side=contentSide(Content.Guides, pages),
     ~here=Http.href(Routes.Guides),
     [
@@ -629,13 +679,26 @@ pub let guides = (all: array<Content.page>): Html.t => {
 pub let project = (
   steps: array<Content.page>,
   ~around: option<sideColumn>=None,
-): Html.t => Layout.page(~title="Project", ~side=switch around {
-| Some(column) => column.side
-| None => contentSide(Content.Project, steps)
-}, ~parts=switch around {
-| Some(column) => column.parts
-| None => []
-}, ~here=Http.href(Routes.Project), [h1([], [text("Project")]), p([], [text("Build a small web app, one step at a time.")]), contentList(Content.Project, steps), p([], [Layout.routeLink("Back to the lessons", Routes.Learn)])])
+): Html.t =>
+  Layout.page(
+    ~title="Project",
+    ~description="Build a small web app in Hex, one step at a time.",
+    ~side=switch around {
+    | Some(column) => column.side
+    | None => contentSide(Content.Project, steps)
+    },
+    ~parts=switch around {
+    | Some(column) => column.parts
+    | None => []
+    },
+    ~here=Http.href(Routes.Project),
+    [
+      h1([], [text("Project")]),
+      p([], [text("Build a small web app, one step at a time.")]),
+      contentList(Content.Project, steps),
+      p([], [Layout.routeLink("Back to the lessons", Routes.Learn)]),
+    ],
+  )
 
 // The links to the pages on each side of page `i` of a group: the one before
 // the first is the page that opens the group, when it has one.
@@ -767,6 +830,7 @@ pub let contentPage = (
   let earlier = if group == Content.Project { carried(pages, i) } else { [] }
   Layout.page(
     ~title=`${p.title} (${Content.label(group)})`,
+    ~description=opening(p.blocks),
     ~side=switch around {
     | Some(column) => column.side
     | None => contentSide(group, pages)
@@ -923,6 +987,7 @@ pub let stdIndex = (api: Api.t): Html.t => {
   let column = stdSide(api)
   Layout.page(
     ~title="Modules",
+    ~description="Every module of the Hex standard library, with signatures, docs and examples that run.",
     ~side=column.side,
     ~parts=column.parts,
     ~here=Http.href(Routes.StdIndex),
@@ -1092,29 +1157,10 @@ let moduleEntries = (m: Api.docModule): array<Spec.entry> => {
 pub let std = (api: Api.t, m: Api.docModule): Html.t => {
   let ids = itemIds(m.items)
   let column = stdSide(api)
-  Layout.page(
-    ~title=m.name,
-    ~side=column.side,
-    ~parts=column.parts,
-    ~here=Http.href(moduleRoute(m.name)),
-    ~contents=moduleEntries(m),
-    Array.concat(
-      Array.concat(
-        [h1([], [text(m.name)]), p([class("origin")], originLine(m.origin))],
-        docOf(api, m.name, 1, m.doc),
-      ),
-      m.items
-      ->Array.mapWithIndex(
-        (item, i) =>
-          itemView(
-            api,
-            m.name,
-            item,
-            Array.get(ids, i)->Option.getOr(item.name),
-          ),
-      ),
-    ),
-  )
+  Layout.page(~title=m.name, ~description=switch m.doc {
+  | Some(doc) => opening(Markdown.parse(doc))
+  | None => `The module ${m.name} of the Hex standard library.`
+  }, ~side=column.side, ~parts=column.parts, ~here=Http.href(moduleRoute(m.name)), ~contents=moduleEntries(m), Array.concat(Array.concat([h1([], [text(m.name)]), p([class("origin")], originLine(m.origin))], docOf(api, m.name, 0, m.doc)), m.items->Array.mapWithIndex((item, i) => itemView(api, m.name, item, Array.get(ids, i)->Option.getOr(item.name)))))
 }
 
 pub let notFound = () =>
@@ -1126,8 +1172,22 @@ pub let notFound = () =>
       p(
         [],
         [
-          text("There is no such page. "),
-          Layout.routeLink("Go to the start.", Routes.Docs),
+          text(
+            "There is no such page. The search above finds every lesson, chapter and item of the library, or start from one of these:",
+          ),
+        ],
+      ),
+      ul(
+        [],
+        [
+          li([], [Layout.routeLink("The home page", Routes.Home)]),
+          li([], [Layout.routeLink("Learn Hex", Routes.Learn)]),
+          li(
+            [],
+            [Layout.routeLink("The language reference", Routes.Reference)],
+          ),
+          li([], [Layout.routeLink("The standard library", Routes.StdIndex)]),
+          li([], [Layout.routeLink("Install Hex", Routes.Install)]),
         ],
       ),
     ],
@@ -1152,6 +1212,8 @@ pub let installFile = "content/install.md"
 pub let install = (markdown: string) =>
   Frame.page(
     ~title="Install",
+    ~description="Install Hex with one command on Linux and on Macs with Apple silicon, set up your editor, and build a first program.",
+    ~here=Http.href(Routes.Install),
     ~section=Routes.Docs,
     [
       Aurelle.Page.section(

@@ -52,6 +52,7 @@ let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
         ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
         ("target/doc/doc.json", docSmall()),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
       ],

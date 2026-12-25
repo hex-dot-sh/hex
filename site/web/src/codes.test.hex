@@ -1,0 +1,36 @@
+let testCodesAloneGoWithTheirBrackets = () => {
+  Test.equal(Codes.strip("Nested comments (D103)."), "Nested comments.")
+  Test.equal(Codes.strip("**git** (D111, D139, D317)"), "**git**")
+  Test.equal(Codes.strip("**Forms (D205–D207):** a"), "**Forms:** a")
+  Test.equal(Codes.strip("read (D267 (aq)): x"), "read: x")
+  Test.equal(Codes.strip("optional (D267 (d), (l)): x"), "optional: x")
+  Test.equal(Codes.strip("(FV15, D267 (aa), (ab)) is"), " is")
+}
+
+let testCodesBesideWordsLeaveTheWords = () => {
+  Test.equal(Codes.strip("it (reference §8, D329)."), "it (reference §8).")
+  Test.equal(Codes.strip("optional, D186, and"), "optional, and")
+  Test.equal(Codes.strip("s (D347: a trait) t"), "s (a trait) t")
+}
+
+let testOtherTextStays = () =>
+  Test.equal(Codes.strip("`f(D1)` and (M1, M2)"), "`f(D1)` and (M1, M2)")
+
+// A code that no rule knows would show on the site: `Codes` or the text has
+// to change.
+let testNoCodeIsLeftInTheSpec = () => {
+  let left = switch Regex.make("\\bD\\d{2,3}\\b") {
+  | Ok(re) => re
+  | Error(why) => return Error(Regex.message(why))
+  }
+  for file in ["overview.md", "reference.md", "stdlib.md"] {
+    let text = switch Fs.readText(`../../docs/spec/${file}`) {
+    | Ok(text) => text
+    | Error(why) => return Error(`${why}`)
+    }
+    for line in String.split(Codes.strip(text), "\n") {
+      if Regex.test(left, line) { Test.equal(line, "") }
+    }
+  }
+  Ok()
+}
