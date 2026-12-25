@@ -1520,7 +1520,7 @@ mod tests {
 
     /// Requests per second of `GET /` with a short answer over HTTPS with
     /// HTTP/2: 4 connections with 64 streams in flight on each. Run with
-    /// `cargo test --release -p hex-runtime -- --ignored --nocapture
+    /// `cargo test --release -p hex-runtime-core -- --ignored --nocapture
     /// throughput`.
     #[test]
     #[ignore]

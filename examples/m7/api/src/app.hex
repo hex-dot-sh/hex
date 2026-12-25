@@ -1,0 +1,73 @@
+// The router: the routes of the contract (`Http.contract`), the pages, the
+// totals as a JSON array, and the export as CSV.
+
+pub type appError = Database(Sql.sqlError) | Request(Http.httpError) | ReadOnly
+
+/** Each error's answer: a replica refuses writes with 503. */
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | Database(e) => Http.text(Sql.message(e), ~status=500)
+  | Request(e) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  | ReadOnly =>
+    Http.text("this copy only reads; write to the writer", ~status=503)
+  }
+
+let db_ = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
+  r->Result.mapError(e => Database(e))
+
+/** The handlers of the contract: the expenses, and a new one, whose
+`Validate` errors are its 422. */
+let handlers = (
+  db: Turso.t,
+  ~writes: bool,
+): Contract.Api.handlers<appError> => {
+  list: _req => db_(Store.list(db)),
+  create: (_req, input) => {
+    if !writes { return Error(ReadOnly) }
+    switch Validate.check(input) {
+    | Error(errors) => Ok(Error(errors))
+    | Ok(input) => db_(Store.add(db, input))->Result.map(e => Ok(e))
+    }
+  },
+}
+
+/** The form of the page, read as the record it is (`formAs`, T419). */
+let added = (
+  db: Turso.t,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let form = req->Http.Request.formData->Result.mapError(e => Request(e))?
+  let sent = Map.fromEntries(Form.entries(form))
+  let input: Contract.Expense.create =
+    req->Http.Request.formAs->Result.mapError(e => Request(e))?
+  switch Validate.check(input) {
+  | Error(errors) => Ok(Http.html(Pages.form(sent, errors), ~status=422))
+  | Ok(input) => {
+    let e = db_(Store.add(db, input))?
+    Ok(Http.html(Html.p([Html.id("add")], [Html.text(`Added ${e.title}.`)])))
+  }
+  }
+}
+
+pub let app = (db: Turso.t, ~writes: bool): Http.router<appError> => {
+  let contract = handlers(db, ~writes)
+  let pages = (req: Http.request, r: Contract.Routes.t) =>
+    switch r {
+    | Home({q}) => {
+      let found = db_(Store.list(db, ~q=q->Option.getOr("")))?
+      Ok(Http.html(Pages.home(found, ~writes)))
+    }
+    | Add => if writes { added(db, req) } else { Error(ReadOnly) }
+    | About => Ok(Http.html(Pages.aboutPage()))
+    | Export => {
+      let all = db_(Store.list(db))?
+      let res = Http.text(Contract.Csv.text(all))
+      let mut headers = res.headers
+      headers->Http.Headers.set("content-type", "text/csv; charset=utf-8")
+      Ok({...res, headers})
+    }
+    | Totals => Ok(Http.json(db_(Store.totals(db))?))
+    | List | Create => Http.Contract.handle(contract, req, r)
+    }
+  Http.router(~onError=toResponse)->Http.contract(contract)->Http.routes(pages)
+}

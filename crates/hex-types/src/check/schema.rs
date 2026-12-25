@@ -89,7 +89,7 @@ impl Checker<'_> {
             let ItemKind::Type(type_item) = &item.kind else {
                 continue;
             };
-            if item.decorators.is_empty() {
+            if type_item.each(&item.decorators).all(|(_, d)| d.is_empty()) {
                 continue;
             }
             for def in &type_item.defs {
@@ -109,9 +109,9 @@ impl Checker<'_> {
         let reported = self.out.diagnostics.len();
         self.type_item(&type_item, &decorators);
         self.out.diagnostics.truncate(reported);
-        for def in &type_item.defs {
+        for (def, decorators) in type_item.each(&decorators) {
             if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                let entry = (def.clone(), decorators.clone());
+                let entry = (def.clone(), decorators.to_vec());
                 self.type_items.insert(id, entry);
             }
         }

@@ -1046,8 +1046,8 @@ impl Backend {
             ("hex_i128_mul_overflows", vec![I128; 2], Ty::Bool),
             ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
             ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
-            ("hex_alloc", vec![u64_, Ty::Obj], Ty::Obj),
-            ("hex_alloc_heap", vec![u64_, Ty::Obj], Ty::Obj),
+            ("hex_alloc_fields", vec![u64_, Ty::Obj], Ty::Obj),
+            ("hex_alloc_heap_fields", vec![u64_, Ty::Obj], Ty::Obj),
             ("hex_preempt", Vec::new(), Ty::Bool),
             ("hex_stack_overflow", Vec::new(), Ty::Unit),
             ("hex_unwind", Vec::new(), Ty::Unit),
@@ -1201,7 +1201,9 @@ impl Emit<'_> {
 
     /// A new object of `size` bytes with `drop`: on the heap, straight
     /// away, while the task has no arena, as the tag in its header tells;
-    /// else through `hex_alloc`, which takes it from the arena (T87).
+    /// else through `hex_alloc_fields`, which takes it from the arena
+    /// (T87). Its bytes after the header are not zeroed: the caller writes
+    /// them all (T452).
     fn allocate(&mut self, b: &mut FunctionBuilder, size: ClifValue, drop: ClifValue) -> ClifValue {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
@@ -1213,7 +1215,7 @@ impl Emit<'_> {
         let (heap, arena, join) = (b.create_block(), b.create_block(), b.create_block());
         b.append_block_param(join, pointer);
         b.ins().brif(tag, arena, &[], heap, &[]);
-        for (block, symbol) in [(heap, "hex_alloc_heap"), (arena, "hex_alloc")] {
+        for (block, symbol) in [(heap, "hex_alloc_heap_fields"), (arena, "hex_alloc_fields")] {
             b.switch_to_block(block);
             let object = self
                 .call_runtime(b, symbol, &[size, drop])
@@ -1855,8 +1857,10 @@ impl Emit<'_> {
                     }
                     None => b.ins().iconst(pointer, 0),
                 };
-                // As `hex_alloc` leaves them: a field narrower than its
-                // slot leaves the rest of it zero.
+                // A field narrower than its slot leaves the rest of it
+                // zero, in an object of any of the three kinds below: a
+                // new one is not zeroed (T452), and one on the stack or
+                // reused holds what was there.
                 let zero_narrow = |b: &mut FunctionBuilder, object: ClifValue| {
                     let zero = b.ins().iconst(types::I64, 0);
                     let mut offset = FIELDS_OFFSET;
@@ -1884,7 +1888,6 @@ impl Emit<'_> {
                         let none = b.ins().iconst(types::I64, 0);
                         b.ins().store(flags, none, object, SIZE_OFFSET);
                         b.ins().store(flags, drop, object, DROP_OFFSET);
-                        zero_narrow(b, object);
                         object
                     }
                     Alloc::Reuse(token) => {
@@ -1902,12 +1905,12 @@ impl Emit<'_> {
                         b.ins().jump(join, &[BlockArg::Value(fresh)]);
                         b.switch_to_block(reused);
                         b.ins().store(flags, drop, token, DROP_OFFSET);
-                        zero_narrow(b, token);
                         b.ins().jump(join, &[BlockArg::Value(token)]);
                         b.switch_to_block(join);
                         b.block_params(join)[0]
                     }
                 };
+                zero_narrow(b, object);
                 let tag = b.ins().iconst(types::I64, i64::from(*tag));
                 b.ins().store(flags, tag, object, TAG_OFFSET);
                 let mut offset = FIELDS_OFFSET;

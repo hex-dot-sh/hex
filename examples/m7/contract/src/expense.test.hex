@@ -1,0 +1,36 @@
+let paths = (input: Expense.create): array<string> =>
+  switch Validate.check(input) {
+  | Ok(_) => []
+  | Error(errors) => errors->Array.map(e => `${e.path} ${e.rule}`)
+  }
+
+let testRules = () => {
+  Test.equal(paths({title: "Rice", amount: 4500, payer: "ana"}), [])
+  Test.equal(
+    paths({title: "", amount: 0, payer: "A"}),
+    [
+      "$.title nonEmpty",
+      "$.amount min",
+      "$.payer minLength",
+      "$.payer pattern",
+    ],
+  )
+}
+
+let testCsv = () => {
+  let rows: array<Expense.t> = [
+    {id: 1, title: "Rice, eggs", amount: 4500, payer: "ana", kind: Food},
+    {
+      id: 2,
+      title: "Train \"ekonomi\"",
+      amount: 12000,
+      payer: "budi",
+      kind: Travel,
+    },
+  ]
+  Test.equal(Csv.text(rows), `id,title,amount (cents),payer,kind
+1,"Rice, eggs",4500,ana,Food
+2,"Train ""ekonomi""",12000,budi,Travel`)
+  let none: array<Expense.t> = []
+  Test.equal(Csv.text(none), "id,title,amount (cents),payer,kind")
+}

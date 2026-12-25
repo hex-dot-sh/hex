@@ -17,7 +17,9 @@
 # all languages take turns, so a noisy moment reaches both. With RAW set,
 # every sample is written there as `lang<TAB>engine<TAB>test<TAB>queries/s`.
 #
-# The Postgres container accepts connections without a password
+# The Postgres container listens on port 55433, or on
+# HEX_BENCH_POSTGRES_PORT when another container holds that one. It accepts
+# connections without a password
 # (POSTGRES_HOST_AUTH_METHOD=trust). caqti-driver-pgx does not implement
 # SCRAM, and the password check is not part of the timed query loop.
 #
@@ -36,7 +38,7 @@ seconds=${DURATION:-5}
 seconds=${seconds%s}
 rounds=${ROUNDS:-1}
 workers=${WORKERS:-8}
-port=55433
+port=${HEX_BENCH_POSTGRES_PORT:-55433}
 name=hex-bench-postgres
 work=$(mktemp -d)
 cleanup() {

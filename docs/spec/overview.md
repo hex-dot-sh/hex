@@ -143,7 +143,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 
 | Command | Does |
 | --- | --- |
-| `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327, not built yet) |
+| `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327) |
 | `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
 | `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
 | `hex test` | Go-style tests, benchmarks, fuzzing, model checks and checked examples, also those in doc comments, run in parallel; `-release` builds them with LLVM |

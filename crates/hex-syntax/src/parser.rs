@@ -1072,7 +1072,14 @@ impl Parser<'_> {
                         .with_help("write `type rec a = ... and b = ...`"),
                 );
             }
-            defs.push(self.type_def()?);
+            // Each type after `and` has decorators of its own (R25, D368).
+            let mut decorators = Vec::new();
+            while self.at(TokenKind::At) {
+                decorators.push(self.decorator()?);
+            }
+            let mut def = self.type_def()?;
+            def.decorators = decorators;
+            defs.push(def);
         }
         Ok(TypeItem { opaque, rec_, defs })
     }
@@ -1091,6 +1098,7 @@ impl Parser<'_> {
             _ => TypeBody::Alias(self.type_expr()?),
         };
         Ok(TypeDef {
+            decorators: Vec::new(),
             span: self.since(name.span),
             name,
             params,

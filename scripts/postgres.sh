@@ -4,7 +4,8 @@
 #   scripts/postgres.sh                 # PostgreSQL 17, then the test
 #   scripts/postgres.sh --image postgres:16
 #
-# It starts its own container, `hex-postgres-test`, on port 55432, with
+# It starts its own container, `hex-postgres-test`, on port 55432 (or
+# HEX_POSTGRES_PORT, when another container holds that one), with
 # TLS on (the image's self-signed certificate), runs
 # `postgres_driver_runs_statements`, the queries of `Query` against
 # arrays (`postgres_queries_give_what_arrays_give`, T180), conflicts that
@@ -26,7 +27,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 image=postgres:17
-port=55432
+port=${HEX_POSTGRES_PORT:-55432}
 name=hex-postgres-test
 
 while [[ $# -gt 0 ]]; do

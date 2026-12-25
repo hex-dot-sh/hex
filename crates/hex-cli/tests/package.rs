@@ -2501,6 +2501,56 @@ fn another_rust() -> Option<String> {
 }
 
 #[test]
+fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
+    // R28: a crate that is itself the native crate of a package, used as a
+    // Cargo dependency, makes a staticlib too, and cargo reports it first.
+    runtime();
+    let root = TempDir::new("native-on-native");
+    let app = root.path().join("app");
+    let crate_dir = app.join("native");
+    write_native_crate(
+        &root.path().join("side"),
+        "side",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn word() -> String { String::from(\"from side\") }\n",
+    );
+    let side = root.path().join("side/Cargo.toml");
+    let manifest = std::fs::read_to_string(&side).unwrap();
+    let kinds = "\n[lib]\ncrate-type = [\"staticlib\", \"rlib\"]\n";
+    std::fs::write(&side, manifest + kinds).unwrap();
+    write_native_crate(
+        &crate_dir,
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn ping() -> String { format!(\"pong {}\", side::word()) }\n",
+    );
+    let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
+    let depends = "side = { path = \"../../side\" }\n";
+    std::fs::write(crate_dir.join("Cargo.toml"), manifest + depends).unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", &program("  Console.log(Native.ping())"))],
+    );
+    // The second build finds both libraries made already.
+    for _ in 0..2 {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(app.join("app")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong from side\n");
+    }
+}
+
+#[test]
 fn a_native_crate_of_another_rust_links() {
     // D379: the runtime is built by one Rust and the crate by another, as
     // for whoever installs `hex`. `ld` refused their two
@@ -2674,6 +2724,111 @@ pub fn finished() -> i64 {
         String::from_utf8_lossy(&released.stderr)
     );
     run();
+}
+
+#[test]
+fn a_native_crate_with_an_allocator_of_its_own_links() {
+    // T459 (D365): `libhex_runtime.a` gives the runtime's Rust code
+    // mimalloc. A `[native]` crate built on its own may bring a
+    // `#[global_allocator]` of its own; the program still links, and the
+    // runtime's Rust code (`Regex`, `Json`, a `Map`) and the crate's run
+    // side by side, with no leak, built with Cranelift and LLVM.
+    runtime();
+    let root = TempDir::new("native-alloc");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use hex_ffi::export;
+
+struct Counting;
+
+static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATED.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+#[export]
+pub fn joined(n: i64) -> String {
+    (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
+#[export]
+pub fn allocated() -> i64 {
+    ALLOCATED.load(Ordering::Relaxed) as i64
+}
+"#,
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let Ok(comma) = Regex.make(",") else { return Ok() }
+  let mut total = 0
+  for i in 1 to 2000 {
+    let text = Native.joined(I64.fromInt(i % 50))
+    total = total + text->Regex.split(comma)->Array.length
+  }
+  Console.log(total)
+  Console.log(Native.joined(5i64))
+  Console.log(Native.allocated() > 0i64)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap()
+    };
+    let run = || {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "status {:?}\nstdout:\n{}\nstderr:\n{}",
+            ran.status.code(),
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "49040\n0,1,2,3,4\ntrue\n"
+        );
+    };
+    for args in [&["build"][..], &["build", "--release"][..]] {
+        let built = build(args);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        run();
+    }
 }
 
 #[test]
@@ -3745,9 +3900,7 @@ fn a_prebuilt_native_package_needs_no_cargo() {
             greet.join("native/Cargo.toml"),
             concat!(
                 "[package]\nname = \"greet_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n",
-                "[workspace]\n\n[dependencies]\nhex-ffi = \"",
-                env!("CARGO_PKG_VERSION"),
-                "\"\n"
+                "[workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n",
             ),
         )
         .unwrap();
@@ -3873,8 +4026,7 @@ fn write_native_package(dir: &Path, name: &str, version: &str, crate_dir: &str, 
         native.join("Cargo.toml"),
         format!(
             "[package]\nname = \"{name}_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-             [workspace]\n\n[dependencies]\nhex-ffi = \"{}\"\n",
-            env!("CARGO_PKG_VERSION")
+             [workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n"
         ),
     )
     .unwrap();

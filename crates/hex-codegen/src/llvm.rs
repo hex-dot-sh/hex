@@ -586,7 +586,7 @@ impl<'ctx> Gen<'ctx> {
             // package, is `extern "C"`, which a panic never leaves (T198).
             f.add_attribute(AttributeLoc::Function, self.enum_attribute("nounwind"));
         }
-        if let "hex_alloc" | "hex_alloc_heap" = symbol {
+        if let "hex_alloc_fields" | "hex_alloc_heap_fields" = symbol {
             // New memory, which nothing else points to yet.
             f.add_attribute(AttributeLoc::Return, self.enum_attribute("noalias"));
             f.add_attribute(AttributeLoc::Return, self.enum_attribute("nonnull"));
@@ -1425,7 +1425,9 @@ impl<'ctx> Emit<'_, 'ctx> {
     }
 
     /// A new object of `size` bytes with `drop`: on the heap, straight
-    /// away, while the task has no arena; else through `hex_alloc` (T87).
+    /// away, while the task has no arena; else through `hex_alloc_fields`
+    /// (T87). Its bytes after the header are not zeroed: the caller writes
+    /// them all (T452).
     fn allocate(
         &mut self,
         size: IntValue<'ctx>,
@@ -1448,7 +1450,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_conditional_branch(none, heap, arena)
             .map_err(err)?;
         let mut incoming = Vec::new();
-        for (block, symbol) in [(heap, "hex_alloc_heap"), (arena, "hex_alloc")] {
+        for (block, symbol) in [(heap, "hex_alloc_heap_fields"), (arena, "hex_alloc_fields")] {
             self.builder.position_at_end(block);
             let u64_ = Ty::Int {
                 bits: 64,
@@ -2395,8 +2397,9 @@ impl<'ctx> Emit<'_, 'ctx> {
                 .as_pointer_value(),
             None => self.gen.ptr().const_null(),
         };
-        // As `hex_alloc` leaves them: a field narrower than its slot leaves
-        // the rest of it zero.
+        // A field narrower than its slot leaves the rest of it zero, in an
+        // object of any of the three kinds below: a new one is not zeroed
+        // (T452), and one on the stack or reused holds what was there.
         let zero_narrow = |emit: &Self, object: PointerValue<'ctx>| -> Result<()> {
             let mut offset = FIELDS_OFFSET;
             for ty in &tys {
@@ -2426,7 +2429,6 @@ impl<'ctx> Emit<'_, 'ctx> {
                 self.store(self.i64(1).into(), object, 0)?;
                 self.store(self.i64(0).into(), object, SIZE_OFFSET)?;
                 self.store(drop.into(), object, DROP_OFFSET)?;
-                zero_narrow(self, object)?;
                 object
             }
             Alloc::Reuse(token) => {
@@ -2452,7 +2454,6 @@ impl<'ctx> Emit<'_, 'ctx> {
                 self.builder.build_unconditional_branch(join).map_err(err)?;
                 self.builder.position_at_end(reused);
                 self.store(drop.into(), token, DROP_OFFSET)?;
-                zero_narrow(self, token)?;
                 let reused_end = self.builder.get_insert_block().expect("a block");
                 self.builder.build_unconditional_branch(join).map_err(err)?;
                 self.builder.position_at_end(join);
@@ -2464,6 +2465,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 phi.as_basic_value().into_pointer_value()
             }
         };
+        zero_narrow(self, object)?;
         self.store(self.i64(u64::from(tag)).into(), object, TAG_OFFSET)?;
         let mut offset = FIELDS_OFFSET;
         for (field, ty) in fields.iter().zip(&tys) {

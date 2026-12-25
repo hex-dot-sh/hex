@@ -609,3 +609,60 @@ fn large_bodies_are_handed_on_whole() {
         assert_eq!(answer(&mut s).1, "GET /a");
     });
 }
+
+/// Every answer goes to the connection that asked, with the body it sent,
+/// when many requests arrive at the same moment and their tasks move
+/// between threads (R27). In a build without optimization nothing is
+/// inlined and this passed before the fix too: run it with `--release`.
+#[test]
+fn requests_at_once_keep_their_own_bodies() {
+    const CLIENTS: usize = 32;
+    const TICK: u64 = 2_000;
+    let start = Instant::now();
+    // Answers all requests of a tick together, so the next ones come
+    // together as well.
+    let handler: Handler = Arc::new(move |request: Request| {
+        let now = start.elapsed().as_micros() as u64;
+        hex_runtime::reactor::sleep(Duration::from_micros(TICK - now % TICK));
+        Response {
+            status: 200,
+            headers: vec![],
+            body: request.body.to_vec(),
+        }
+    });
+    serve(Limits::default(), handler, |port| {
+        let clients: Vec<_> = (0..CLIENTS)
+            .map(|client| {
+                std::thread::spawn(move || {
+                    let mut s = connect(port);
+                    let end = Instant::now() + Duration::from_secs(3);
+                    let mut n = 0;
+                    while Instant::now() < end {
+                        let length = 20 + (n * 997 + client * 131) % 6_000;
+                        let mut body = format!("<{client}:{n}>");
+                        body.extend(std::iter::repeat_n(
+                            char::from(b'a' + (client % 26) as u8),
+                            length,
+                        ));
+                        let head = format!(
+                            "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+                            body.len()
+                        );
+                        s.write_all((head + &body).as_bytes()).unwrap();
+                        let (head, got) = answer(&mut s);
+                        assert!(head.starts_with("HTTP/1.1 200"), "{client}:{n}: {head}");
+                        assert!(
+                            got == body,
+                            "{client}:{n} got {:?}",
+                            got.chars().take(20).collect::<String>()
+                        );
+                        n += 1;
+                    }
+                    n
+                })
+            })
+            .collect();
+        let asked: usize = clients.into_iter().map(|c| c.join().unwrap()).sum();
+        assert!(asked > CLIENTS * 10, "only {asked} requests");
+    });
+}

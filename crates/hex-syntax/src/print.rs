@@ -183,7 +183,10 @@ fn path(path: &Path) -> String {
 /// `name<'a> = body`, with records and variants written much as in
 /// source.
 fn type_def(def: &TypeDef) -> String {
-    let mut out = def.name.text.clone();
+    let mut out: String = (def.decorators.iter())
+        .map(|d| format!("{} ", decorator(d)))
+        .collect();
+    out.push_str(&def.name.text);
     if !def.params.is_empty() {
         let params: Vec<&str> = def.params.iter().map(|p| p.text.as_str()).collect();
         out.push_str(&format!("<{}>", params.join(", ")));

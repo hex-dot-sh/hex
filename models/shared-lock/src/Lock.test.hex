@@ -66,7 +66,9 @@ let aReleaseFindsTheWaiters = (s: t): bool =>
 let theQueueIsTheWaiters = (s: t): bool =>
   s.queue->Array.every(j => waits(s.tasks->Array.unsafeGet(j)))
     && range(s.tasks->Array.length)
-    ->Array.every(j => !waits(s.tasks->Array.unsafeGet(j)) || s.queue->Array.includes(j))
+    ->Array.every(
+      j => !waits(s.tasks->Array.unsafeGet(j)) || s.queue->Array.includes(j),
+    )
 
 /** A task that ends without running its `f` was cancelled. */
 let onlyACancelledTaskSkips = (s: t): bool =>
@@ -89,14 +91,27 @@ let handed = (s: t, a: action, r: outcome): bool =>
 let passedOn = (s: t, a: action, r: outcome): bool =>
   switch (a, r) {
   | (ReadTurn(i), Ok(_)) =>
-    s.tasks->Array.unsafeGet(i).pc == Woken(false) && s.tasks->Array.unsafeGet(i).turn == Handed
+    s.tasks->Array.unsafeGet(i).pc == Woken(false)
+      && s.tasks->Array.unsafeGet(i).turn == Handed
+  | _ => false
+  }
+
+/** A task woken with the lock freed as it was cancelled wakes the next waiter. */
+let wokeTheNext = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (ReadTurn(i), Ok(_)) =>
+    s.tasks->Array.unsafeGet(i).pc == Woken(false)
+      && s.tasks->Array.unsafeGet(i).turn == Freed
+      && s.queue->Array.length > 0
   | _ => false
   }
 
 /** A task woken with the lock freed finds it taken, and waits again. */
 let waitsAgain = (s: t, a: action, r: outcome): bool =>
   switch (a, r) {
-  | (Decide(i), Ok(next)) => s.tasks->Array.unsafeGet(i).again && next.tasks->Array.unsafeGet(i).pc == Parked
+  | (Decide(i), Ok(next)) =>
+    s.tasks->Array.unsafeGet(i).again
+      && next.tasks->Array.unsafeGet(i).pc == Parked
   | _ => false
   }
 
@@ -110,9 +125,9 @@ let backToTheFront = (s: t, a: action, r: outcome): bool =>
   | _ => false
   }
 
-let check = (~tasks: int, ~passOn: bool, ~witnesses) =>
+let check = (~tasks: int, ~witnesses) =>
   Formal.verify(
-    ~init=make(~tasks, ~cancels=1, ~passOn),
+    ~init=make(~tasks, ~cancels=1),
     ~actions=actionsFor(tasks),
     ~step,
     ~always=[
@@ -126,6 +141,7 @@ let check = (~tasks: int, ~passOn: bool, ~witnesses) =>
     ~reachMove=[
       ("the lock is handed to a waiter", handed),
       ("a cancelled task passes the lock on", passedOn),
+      ("a cancelled task wakes the next waiter", wokeTheNext),
       ("a woken task finds the lock taken and waits again", waitsAgain),
     ]
     ->Array.concat(witnesses),
@@ -133,25 +149,14 @@ let check = (~tasks: int, ~passOn: bool, ~witnesses) =>
     ~title="Shared lock",
   )
 
-// The design as `shared.rs` writes it today loses a wakeup (MD3). This
-// pins that problem and its trace until the fix is in the runtime and
-// `passOn` goes.
-let testTheLockAsWrittenLosesAWakeup = () => {
-  let problems = Formal.problems(check(~tasks=3, ~passOn=false, ~witnesses=[]))
-  Test.equal(
-    problems->Array.map(p => (p.rule, p.kind, p.steps)),
-    [("every task can still end", Formal.AlwaysReach, 15)],
-  )
-  for p in problems { Test.golden("Lock.lostWakeup", p.message) }
-}
-
-let verifyTheLockWithTheFix = () => check(~tasks=3, ~passOn=true, ~witnesses=[])
+// Three tasks: before MD3 the rule "every task can still end" broke here
+// after 15 steps.
+let verifyTheLock = () => check(~tasks=3, ~witnesses=[])
 
 // A fourth task, so that a woken task can wait ahead of another.
-let verifyTheLockWithTheFixAndFourTasks = () =>
+let verifyTheLockWithFourTasks = () =>
   check(
     ~tasks=4,
-    ~passOn=true,
     ~witnesses=[
       ("a woken task waits again ahead of the others", backToTheFront),
     ],

@@ -5,7 +5,8 @@
 #
 # Recognises macOS and Linux (arm64 and x86-64), downloads the archive for
 # this machine, checks its SHA-256, and copies `hex` and `libhex_runtime.a`
-# to ~/.hex/bin. It does not edit the shell; it prints the PATH line.
+# to ~/.hex/bin, with the crates that packages with Rust code are built with
+# (hex-ffi, hex-ffi-macros). It does not edit the shell; it prints the PATH line.
 # Running it again replaces the installed files only after the new archive
 # has been checked. A failed download leaves the old install as it was.
 #
@@ -236,7 +237,7 @@ if ! tar -xzf "$archive" -C "$extract"; then
   fail "could not open the archive. Nothing was installed."
 fi
 
-if [ -L "$extract/bin/hex" ] || [ -L "$extract/bin/libhex_runtime.a" ]; then
+if [ -d "$extract/bin" ] && [ -n "$(find "$extract/bin" -type l)" ]; then
   fail "the archive must contain regular files, not links. Nothing was installed."
 fi
 if [ ! -f "$extract/bin/hex" ] || [ ! -f "$extract/bin/libhex_runtime.a" ]; then
@@ -258,6 +259,21 @@ install_file() {
   mv -f "$stage" "$bindir/$name"
 }
 
+install_folder() {
+  from=$1
+  name=$2
+  stage="$bindir/.$name.new.$$"
+  rm -rf "$stage"
+  cp -R "$from" "$stage"
+  rm -rf "${bindir:?}/$name"
+  mv "$stage" "$bindir/$name"
+}
+
+for crate in hex-ffi hex-ffi-macros; do
+  if [ -d "$extract/bin/$crate" ]; then
+    install_folder "$extract/bin/$crate" "$crate"
+  fi
+done
 install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644
 install_file "$extract/bin/hex" hex 755
 if [ -f "$extract/bin/VERSION" ]; then

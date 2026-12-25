@@ -1,0 +1,8 @@
+[package]
+name = "api"
+version = "0.1.0"
+hex = "0.1"
+
+[dependencies]
+contract = { workspace = true }
+turso = { git = "https://github.com/hex-dot-sh/turso-replica", tag = "v0.0.1" }

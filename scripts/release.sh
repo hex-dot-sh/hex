@@ -9,7 +9,7 @@
 # It writes hex-<version>-<target>.tar.gz and SHA256SUMS to target/dist/,
 # as site/web/public/install.sh reads them:
 #
-#   bin/hex  bin/libhex_runtime.a  VERSION
+#   bin/hex  bin/libhex_runtime.a  bin/hex-ffi/  bin/hex-ffi-macros/  VERSION
 #   LICENSE-MIT  LICENSE-APACHE  THIRD-PARTY-LICENSES
 #
 # The build is of the commit, in a clean copy outside this checkout, so that
@@ -95,6 +95,15 @@ fi
 if LC_ALL=C grep -qF -e "$HOME" "$work/bin/hex" "$work/bin/libhex_runtime.a"; then
     fail "the binaries hold paths of $HOME"
 fi
+# The crates a `[native]` package is built with, which `hex` looks for beside
+# itself (D117, D386), without what only their tests need.
+for crate in hex-ffi hex-ffi-macros; do
+    mkdir "$work/bin/$crate"
+    git archive HEAD "crates/$crate/src" | tar -xf - -C "$work/bin/$crate" --strip-components 2
+    rm -rf "$work/bin/$crate/src/snapshots"
+    git show "HEAD:crates/$crate/Cargo.toml" | sed '/^\[dev-dependencies\]/,$d' >"$work/bin/$crate/Cargo.toml"
+    ! grep -q 'workspace = true' "$work/bin/$crate/Cargo.toml" || fail "$crate takes values from the workspace"
+done
 printf 'version %s\ncommit %s\ndate %s\n' "$version" "$commit" "$date" >"$work/VERSION"
 cp LICENSE-MIT LICENSE-APACHE "$work/"
 scripts/licenses.py "$work/THIRD-PARTY-LICENSES"
@@ -107,7 +116,7 @@ fi
 name=hex-$version-$target.tar.gz
 # GNU tar warns about the attributes that macOS keeps.
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" --uid 0 --gid 0 --uname root --gname root -cf - \
-    bin/hex bin/libhex_runtime.a VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
+    bin/hex bin/libhex_runtime.a bin/hex-ffi bin/hex-ffi-macros VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
     gzip -9n >"$dist/$name"
 cd "$dist"
 if command -v sha256sum >/dev/null; then sha256sum hex-"$version"-*.tar.gz; else shasum -a 256 hex-"$version"-*.tar.gz; fi >SHA256SUMS

@@ -235,7 +235,8 @@ module.exports = grammar({
         'type',
         optional('rec'),
         $.type_definition,
-        repeat(seq('and', $.type_definition)),
+        // Each type after `and` has decorators of its own (R25, D368).
+        repeat(seq('and', repeat($.decorator), $.type_definition)),
       ),
 
     type_definition: ($) =>

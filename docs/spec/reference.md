@@ -169,6 +169,7 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 - **Labeled arguments** (`~name`) can be passed in any order, after the positional ones.
 - **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
 - **Signature order:** parameters, then return type, then trait bounds after `where`.
+- **No arguments:** a function without arguments is `() => body`, and its type is `() => t`, as in `let make: () => t` or a trait's `let zero: () => self`. `unit => t` is a function of one argument of type `unit`, called `f(())`; unlike ReScript, the two are different types, and the error for one in place of the other says so (D368).
 - **Type variables** such as `'a` stand for any type the caller chooses, and mean the same type throughout the definition that names them first. A local function can be generic too: in `let id = (x: 'b): 'b => x` inside another function, `'b` is `id`'s own, unless an enclosing annotation already names `'b`.
 - **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it (not built yet). Other closures capture the variable's value at the moment they are created. A closure handed over as a value is kept: `Array.push`, `Map.set`, `Channel.send` and `Shared.make` take what they are given, so a closure passed to one cannot change a `let mut` variable. And while a function changes a variable in place, as `xs->Array.sort(...)` does, the closure it runs may read that variable but not change it.
 - **Tuple parameters:** a parameter can be a tuple pattern, so pairs read as in JavaScript's `([k, v]) => ...`: ``m->Map.entries->Array.map(((k, v)) => `${k}=${v}`)``.
@@ -261,7 +262,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
   2. otherwise the one constructor of that name in scope;
   3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
 
-  The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
+  The expected type is known from an annotation, a parameter of the function called (also for the value on the left of `->`, which goes to the first parameter: `Center->rank`), a generic parameter whose type the arguments before it fix (`xs->Array.push(Center)` with `xs: array<align>`; arguments are read from left to right), a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), its place in a tuple whose type is expected (`let t: (align, int) = (Center, 1)`), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom (D367). `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
 - **In JSON,** an optional field that is `None` is left out entirely, and so is a field of an `option` type (D335). A `None` that is not a field, such as an item of an array, is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
@@ -281,6 +282,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
+- **Mutually recursive types** are written together, `type rec a = ... and b = ...`. The decorators above `type` belong to the first type; each later type has its own, written after its `and`: `and @deriving(Json) b = {items: array<a>}` (D368).
 
 ## 8. Traits
 
@@ -470,7 +472,7 @@ type t =
 
 ### Custom deriving
 
-A derive written in Hex implements a trait from the shape of a type (D150, D329; not built yet). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
+A derive written in Hex implements a trait from the shape of a type (D150, D329). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
 
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
@@ -694,7 +696,7 @@ Task.scope(s => {
 | `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
 | `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms` |
 | `Task.sleep(~ms)` | Pauses the current task |
-| `Task.isolate(f)` | Runs f in its own task and returns Error(panic) if it panics, so one buggy job cannot stop the others |
+| `Task.isolate(f)` | Runs f and returns Error(panic) if it panics, so one buggy job cannot stop the others; f runs on the calling task, with the rest of its stack |
 | `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
 | `Shared.make(v)` | Wraps a value for sharing between tasks |
 | `Shared.get(s)` | Returns the current value; never waits |
@@ -878,7 +880,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
-- **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.1.0-pre.1"` in `Cargo.toml`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
+- **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.

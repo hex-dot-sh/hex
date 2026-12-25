@@ -209,7 +209,7 @@ fn objects_lengths_and_the_runtime_are_described_to_llvm() {
     // T198: what LLVM cannot find out by itself. An object a Hex function
     // takes or gives is one; a length and a tag are not negative; an
     // element's address never wraps; the runtime's functions never
-    // unwind, but for `hex_raise`; `hex_alloc` gives new memory.
+    // unwind, but for `hex_raise`; `hex_alloc_heap_fields` gives new memory.
     let text = "type shape = Circle(int) | Square(int)\n\
                 let side = (s: shape): int =>\n  switch s {\n  | Circle(r) => r\n  | Square(a) => a\n  }\n\
                 let pick = (items: array<string>, shapes: array<shape>): string =>\n  \
@@ -221,7 +221,7 @@ fn objects_lengths_and_the_runtime_are_described_to_llvm() {
     for line in ir.lines() {
         let line = line.trim();
         let wanted = (line.starts_with("define") && line.contains("Main_pick"))
-            || (line.starts_with("declare") && line.contains("@hex_alloc_heap"))
+            || (line.starts_with("declare") && line.contains("@hex_alloc_heap_fields"))
             || line.starts_with("declare void @hex_raise")
             || line.starts_with("declare void @hex_console_log_string")
             || line.contains("!range")

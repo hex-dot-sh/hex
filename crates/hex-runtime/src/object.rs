@@ -55,6 +55,8 @@ macro_rules! own_section {
 
 own_section!("__hex_alloc", ".text.hex_alloc");
 own_section!("__hex_allocheap", ".text.hex_alloc_heap");
+own_section!("__hex_allocf", ".text.hex_alloc_fields");
+own_section!("__hex_allocfh", ".text.hex_alloc_heap_fields");
 own_section!("__hex_inc", ".text.hex_inc");
 own_section!("__hex_dec", ".text.hex_dec");
 own_section!("__hex_free", ".text.hex_free");
@@ -271,7 +273,54 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 /// As [`hex_alloc`].
 #[inline(always)]
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
-    let object = crate::alloc::object(size as usize) as *mut Header;
+    on_heap(crate::alloc::object(size as usize), size, drop)
+}
+
+/// [`hex_alloc`] without zeroing the bytes after the header (T452): for
+/// compiled code, which writes a constructor's tag and every slot of its
+/// fields, the part of a slot a narrow field leaves included, before the
+/// object is used; and for strings, whose length and text the runtime
+/// writes. A call, not inlined in each string function: inlined, JSON
+/// took 0.5% more instructions.
+///
+/// # Safety
+///
+/// As [`hex_alloc`], and the caller must write every byte after the
+/// header before anything reads it.
+#[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_allocf,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_fields")]
+pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
+    if let Some(arena) = crate::arena::current() {
+        return (*arena).alloc_unzeroed(size, drop);
+    }
+    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+}
+
+/// [`hex_alloc_fields`], for compiled code that has seen that the task
+/// has no arena (T87).
+///
+/// # Safety
+///
+/// As [`hex_alloc_fields`].
+#[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_allocfh,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap_fields")]
+pub unsafe extern "C" fn hex_alloc_heap_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
+    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+}
+
+/// The object at `memory`, just allocated on the heap: its header, and
+/// the count for whoever is watching.
+#[inline(always)]
+unsafe fn on_heap(memory: *mut u8, size: u64, drop: Option<DropFn>) -> *mut Header {
+    let object = memory as *mut Header;
     object.write(Header { rc: 1, size, drop });
     if WATCHED.load(Ordering::Relaxed) {
         made(size);
@@ -348,10 +397,23 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
     if object.is_null() || is_inline(object) {
         return;
     }
+    if last_reference(object) {
+        release_last(object);
+    }
+}
+
+/// Removes a reference to `object`, a live object that is not inline, and
+/// tells whether it was the last: then the caller frees it.
+///
+/// # Safety
+///
+/// As [`hex_dec`], with `object` neither null nor inline.
+#[inline(always)]
+unsafe fn last_reference(object: *mut Header) -> bool {
     let count = count_word(object);
     let rc = count.load(Ordering::Relaxed);
     if rc == STATIC_RC {
-        return;
+        return false;
     }
     crate::stats::count(|c| {
         crate::stats::bump(&c.dec, 1);
@@ -363,34 +425,92 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
         // As in `Arc::drop`: whoever releases the last reference sees
         // every other thread's use of the object.
         if count.fetch_sub(1, Ordering::Release) != SHARED + 1 {
-            return;
+            return false;
         }
         fence(Ordering::Acquire);
     } else if rc > 1 {
         count.store(rc - 1, Ordering::Relaxed);
-        return;
+        return false;
     }
+    true
+}
+
+/// Frees `object`, whose last reference was just removed.
+///
+/// # Safety
+///
+/// `object` must be a live object no one else refers to.
+#[inline(always)]
+unsafe fn release_last(object: *mut Header) {
     // A drop function releases the fields, which may release theirs: a
     // long list would nest as deep as it is long. So an object released
-    // while another one is being dropped waits in `PENDING`, and the
-    // outermost call frees them one by one.
-    if DROPPING.with(|dropping| dropping.replace(true)) {
-        PENDING.with(|pending| pending.borrow_mut().push(object));
+    // while another one is being dropped waits in `pending`, and the
+    // outermost call frees them one by one. One thread-local for both, as
+    // finding it is most of the cost of a release (T453).
+    let drops = DROPS.with(|drops| drops as *const Drops);
+    let pending = (*drops).pending.get();
+    if (*drops).dropping.replace(true) {
+        (*pending).push(object);
         return;
     }
     let mut next = Some(object);
     while let Some(object) = next {
+        // `free` may push to `pending` again: no reference to it is held
+        // across the call.
         free(object);
-        next = PENDING.with(|pending| pending.borrow_mut().pop());
+        next = (*pending).pop();
     }
-    DROPPING.with(|dropping| dropping.set(false));
+    (*drops).dropping.set(false);
+}
+
+/// What [`release_last`] keeps per thread.
+struct Drops {
+    /// Whether this thread is in its loop.
+    dropping: Cell<bool>,
+    /// Objects whose count reached zero, still to be freed.
+    pending: std::cell::UnsafeCell<Vec<*mut Header>>,
+}
+
+/// Whether `drop` is that of an array of objects, whose elements may be
+/// arrays of objects again.
+#[inline(always)]
+fn is_object_array(drop: DropFn) -> bool {
+    std::ptr::fn_addr_eq(drop, crate::array::hex_drop_object_array as DropFn)
+}
+
+/// Removes a reference to each of `elements`, as [`hex_dec`] does one by
+/// one (T453). Most elements of an array are freed with it, so each one
+/// whose count reaches zero is freed here, without [`hex_dec`]'s
+/// thread-local queue. The stack stays flat: a freed element's drop
+/// function releases its fields through [`hex_dec`], which queues them
+/// while a drop is under way. Only an element that is an array of objects
+/// takes the queue, as it would free its own elements here again, as deep
+/// as arrays are nested.
+///
+/// # Safety
+///
+/// Each element must be as [`hex_dec`] takes it.
+pub unsafe fn dec_all(elements: &[*mut Header]) {
+    for &object in elements {
+        if object.is_null() || is_inline(object) || !last_reference(object) {
+            continue;
+        }
+        match (*object).drop {
+            None => free(object),
+            Some(drop) if is_object_array(drop) => release_last(object),
+            Some(_) => free(object),
+        }
+    }
 }
 
 thread_local! {
-    /// Whether this thread is in [`hex_dec`]'s loop.
-    static DROPPING: Cell<bool> = const { Cell::new(false) };
-    /// Objects whose count reached zero, still to be freed.
-    static PENDING: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+    /// What [`release_last`] keeps.
+    static DROPS: Drops = const {
+        Drops {
+            dropping: Cell::new(false),
+            pending: std::cell::UnsafeCell::new(Vec::new()),
+        }
+    };
     /// Whether this thread is in [`hex_share`]'s loop.
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Objects still to mark as shared.

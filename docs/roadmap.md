@@ -89,12 +89,18 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   replica baca, cara LiteFS
 - Dukungan editor diterbitkan (D314): ekstensi VS Code di Marketplace
   dan Open VSX, grammar tree-sitter dengan `hex lsp` untuk Zed, Neovim
-  dan Helix, dan Linguist; terbit begitu siap
-- Tambahan sebelum dimulai (D322, 2026-12-04), masing-masing menunggu
+  dan Helix, dan Linguist; terbit begitu siap. Yang menunggu nama
+  publisher dan repo publik (T439, pengajuan T441) pindah ke rilis v0.1
+  (D385, REL21)
+- Tambahan sebelum dimulai (D322, 2026-12-04), masing-masing menurut
   keputusannya: JSON langsung untuk array dan tipe bawaan (D323),
   `Html.t` yang bisa dibaca (D324), template string beberapa baris
   (D325), isi file saat compile (D326), `hex new` (D327), pesan error
   di sekitar `open`, dan satu sapuan kebenaran sebelum v0.1
+- Diterima 2026-12-23 (T436): `examples/m7/`, workspace `contract`,
+  `api` dan `client`, jalan persis seperti ditulis dengan kedua backend
+  di macOS dan Linux; cek akhir fase tanpa regresi. Tabel angka akhir
+  terhadap Go dan Rust menunggu mesin tenang (`docs/bench/m7.md`)
 
 ## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
 - Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,

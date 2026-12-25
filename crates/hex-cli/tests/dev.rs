@@ -401,3 +401,84 @@ fn programs_not_run_by_hex_dev_have_no_script() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    // In a container nobody may wait for a process that has ended, which
+    // then stays as a zombie: `Z`.
+    let state = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    let state = String::from_utf8(state.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+/// Starts `hex dev` on a program that never ends, sends `hex dev` `signal`,
+/// and checks that the program and its folder are gone in time.
+#[cfg(unix)]
+fn ends_with_hex_dev(name: &str, signal: i32) {
+    runtime();
+    let dir = std::env::temp_dir().join(format!("hex-dev-end-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    let file = dir.join("app.hex");
+    save(&file, &forever("started"));
+    let mut dev = Running(
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("dev")
+            .arg(&file)
+            // Where `hex dev` puts the binary, so the test can look there.
+            .env("TMPDIR", dir.join("tmp"))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let errors = lines(dev.0.stderr.take().unwrap());
+    wait_for(&errors, "started");
+    let found = Command::new("pgrep")
+        .args(["-P", &dev.0.id().to_string(), "-f", "hex-dev-[^/]*/app$"])
+        .output()
+        .expect("pgrep runs");
+    let found = String::from_utf8(found.stdout).unwrap();
+    let pid: i32 = found.trim().parse().expect("one program runs");
+    assert!(alive(pid));
+    // SAFETY: the process is this test's child, not yet waited for.
+    assert_eq!(unsafe { libc::kill(dev.0.id() as i32, signal) }, 0);
+    dev.0.wait().unwrap();
+    let left = || {
+        std::fs::read_dir(dir.join("tmp"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("hex-dev")
+            })
+            .count()
+    };
+    let start = Instant::now();
+    while alive(pid) || left() > 0 {
+        if start.elapsed() > Duration::from_secs(20) {
+            let (running, left) = (alive(pid), left());
+            // SAFETY: the program this test started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("{name}: the program runs: {running}, folders left: {left}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_hex_dev_leaves_no_program() {
+    ends_with_hex_dev("kill", libc::SIGKILL);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminated_hex_dev_leaves_no_program() {
+    ends_with_hex_dev("term", libc::SIGTERM);
+}

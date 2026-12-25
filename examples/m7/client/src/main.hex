@@ -1,0 +1,28 @@
+// A client of the book, through the typed client of the contract
+// (`Http.client`, D330): it adds two expenses, one of which `Validate`
+// refuses, and lists the book.
+
+let show = (e: Contract.Expense.t): string =>
+  `#${e.id} ${e.title}: ${e.amount} by ${e.payer} (${Contract.Csv.Cell.cell(e.kind)})`
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = args->Array.at(0)->Option.getOr("http://127.0.0.1:8080")
+  let api: Contract.Api.client = Http.client(base)
+  let tries: array<Contract.Expense.create> = [
+    {title: "Bus to Bandung", amount: 9000, payer: "citra", kind: Travel},
+    {title: "", amount: 0, payer: "citra"},
+  ]
+  for input in tries {
+    switch api.create(input) {
+    | Ok(Ok(e)) => Console.log(`added ${show(e)}`)
+    | Ok(Error(errors)) =>
+      Console.log(
+        `refused: ${errors->Array.map(e => `${e.path} ${e.message}`)->Array.join("; ")}`,
+      )
+    | Error(e) => Console.log(`failed: ${e}`)
+    }
+  }
+  let all = api.list()->Result.mapError(e => Error.make(`listing: ${e}`))?
+  for e in all { Console.log(show(e)) }
+  Ok()
+}
