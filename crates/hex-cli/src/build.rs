@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
@@ -71,6 +71,10 @@ Options:
                      distribution; building for macOS on Linux needs
                      SDKROOT. The runtime for each target comes with
                      `hex` in `runtimes/`, or set HEX_RUNTIME_DIR.
+                     wasm32-browser is a web page, with --release only:
+                     it writes `<name>.wasm` and `<name>.js`, a module
+                     whose `start()` runs the program, and links with
+                     `zig` or the linker of an installed Rust.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -171,6 +175,10 @@ fn run_here(args: &[String]) -> ExitCode {
     }
     if release && !cfg!(feature = "llvm") {
         eprintln!("hex: {NO_LLVM}");
+        return ExitCode::from(FAILED);
+    }
+    if target.os == Os::Browser && !release {
+        eprintln!("hex: {NOT_RELEASE}");
         return ExitCode::from(FAILED);
     }
     let opt = opt_of(release);
@@ -355,8 +363,11 @@ fn compile(
             .to_string(),
     };
     // `cc -o src` cannot replace a directory, and says so badly (T59a).
-    let output = dir.join(&stem);
-    if output.is_dir() {
+    let mut output = dir.join(&stem);
+    if target.os == Os::Browser {
+        output = dir.join(format!("{stem}.wasm"));
+        crate::browser::check_output(&output).map_err(fail)?;
+    } else if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),
             None => format!("rename `{}`", path.display()),
@@ -481,11 +492,14 @@ fn compile_file(
         return Err(failed(path, errors));
     }
 
-    let lower = match opt {
-        Opt::None => hex_codegen::lower,
-        Opt::Speed => hex_codegen::lower_release,
+    let lowered = match opt {
+        Opt::None => hex_codegen::lower(&file, &parsed.module, &res, &checked),
+        Opt::Speed => {
+            let width = target.width();
+            hex_codegen::lower_release_for(&file, &parsed.module, &res, &checked, width)
+        }
     };
-    let mut program = lower(&file, &parsed.module, &res, &checked).map_err(|diagnostics| {
+    let mut program = lowered.map_err(|diagnostics| {
         let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
         failed(path, errors)
     })?;
@@ -702,8 +716,16 @@ pub(crate) fn emit_for(
             .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
         paths.push(path);
     }
-    crate::link::link(target, &paths, &runtime, natives, output)
+    crate::link::link(target, &paths, &runtime, natives, output)?;
+    if target.os == Os::Browser {
+        crate::browser::write_module(output)?;
+    }
+    Ok(())
 }
+
+/// Why a build for the browser needs `--release` (D390).
+const NOT_RELEASE: &str = "`--target wasm32-browser` needs `--release`: only the LLVM backend \
+     writes WebAssembly; run `hex build --release --target wasm32-browser`";
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).
 const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was built without; \

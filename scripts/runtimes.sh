@@ -9,7 +9,9 @@
 #
 # Each needs `rustup target add` of its Rust triple. A Linux target is
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl. A macOS
-# target from Linux needs SDKROOT; without it, it is skipped.
+# target from Linux needs SDKROOT; without it, it is skipped. The runtime
+# for the browser is small rather than fast, and a release build beside a
+# debug `hex` too: only `--release` builds programs for it (D390).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,7 +24,7 @@ out=${1:-$root/target/$profile}
 shift || true
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos)
+    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos wasm32-browser)
 fi
 flags=()
 if [[ $profile == release ]]; then
@@ -35,6 +37,7 @@ for target in "${targets[@]}"; do
         aarch64-linux) rust=aarch64-unknown-linux-musl zig=aarch64-linux-musl ;;
         x86_64-macos) rust=x86_64-apple-darwin zig=x86_64-macos ;;
         aarch64-macos) rust=aarch64-apple-darwin zig=aarch64-macos ;;
+        wasm32-browser) rust=wasm32-unknown-unknown zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -42,7 +45,13 @@ for target in "${targets[@]}"; do
     esac
     key=${rust//-/_}
     envs=()
-    if [[ $target == *-linux ]]; then
+    built=$profile
+    target_flags=("${flags[@]+"${flags[@]}"}")
+    if [[ $target == wasm32-browser ]]; then
+        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_PANIC=abort)
+        built=release
+        target_flags=(--release)
+    elif [[ $target == *-linux ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     elif [[ $(uname -s) != Darwin ]]; then
         if [[ -z ${SDKROOT:-} ]]; then
@@ -52,8 +61,8 @@ for target in "${targets[@]}"; do
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     fi
     echo "runtime for $target ($rust)" >&2
-    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo build --quiet "${flags[@]+"${flags[@]}"}" \
+    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo build --quiet "${target_flags[@]+"${target_flags[@]}"}" \
         -p hex-runtime --target "$rust")
     mkdir -p "$out/runtimes/$target"
-    cp "$root/target/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
+    cp "$root/target/$rust/$built/libhex_runtime.a" "$out/runtimes/$target/"
 done

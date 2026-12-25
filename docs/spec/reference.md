@@ -885,6 +885,33 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 
+### Programs in the browser
+
+`hex build --release --target wasm32-browser` builds a program for the browser: `<name>.wasm`, and `<name>.js`, a module that starts it (D390, D394).
+
+```html
+<script type="module">
+  import { start } from "./app.js";
+  await start();
+</script>
+```
+
+- **`main`** runs once, with an empty array of arguments. The program stays when `main` returns `Ok()`, with its top-level values, so that events can call it. An `Error` is written to the console, and ends the program.
+- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other.
+- **`Console`** writes to the browser's console. `Time`, `Date`, local time zones and `Crypto.randomBytes` ask the browser.
+- **Panics** end the whole program: the message goes to the console, and what the page shows stays as it is. Later events do nothing. A stack overflow does the same.
+- **Not available:** `Task`, `Shared`, `SharedMap`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). A program that reaches one of them does not build:
+
+  ```
+  error: `Task.spawn` is not available in the browser
+    --> src/main.hex:12:3
+     = help: do the work in the page, and take its result as an event
+  ```
+
+- **Browsers:** those with WebAssembly tail calls: Chrome 112, Firefox 121, Safari 18.2 and later.
+- **Without `--release`** the build is an error: only the LLVM backend writes WebAssembly.
+- **Linking** is done by `zig`, as for a Linux target, or else by the linker of an installed Rust. The runtime for the browser comes with `hex`.
+
 ## 14. Design choices
 
 Choices made for v0.1, with the main alternative to each.

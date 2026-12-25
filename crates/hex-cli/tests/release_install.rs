@@ -137,6 +137,12 @@ fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
     std::fs::create_dir_all(bin.join("hex-ffi/src")).unwrap();
     std::fs::write(bin.join("hex-ffi/src/lib.rs"), hex_body).unwrap();
     std::fs::write(bin.join("hex-ffi").join(name), b"").unwrap();
+    std::fs::create_dir_all(bin.join("runtimes/wasm32-browser")).unwrap();
+    std::fs::write(
+        bin.join("runtimes/wasm32-browser/libhex_runtime.a"),
+        hex_body,
+    )
+    .unwrap();
     std::fs::write(bin.join("VERSION"), b"commit abc\ndate 2026-12-13\n").unwrap();
     std::fs::write(root.join("LICENSE-MIT"), b"license\n").unwrap();
     pack(
@@ -385,6 +391,9 @@ fn release_install_installs_checks_and_replaces() {
         std::os::unix::fs::PermissionsExt::mode(&mode) & 0o111 != 0,
         "hex is not executable"
     );
+    let by_hand = home.join(".hex/bin/runtimes/x86_64-linux");
+    std::fs::create_dir_all(&by_hand).unwrap();
+    std::fs::write(by_hand.join("libhex_runtime.a"), "").unwrap();
 
     let output = run(&home, &host.base(), &["--version", "0.2.0"]);
     let (stdout, stderr) = text(&output);
@@ -399,6 +408,13 @@ fn release_install_installs_checks_and_replaces() {
         "echo hex-second\n"
     );
     assert!(ffi.join("second").exists() && !ffi.join("first").exists());
+    // D394: so is the runtime for the browser, and another one stays.
+    let runtimes = home.join(".hex/bin/runtimes");
+    assert_eq!(
+        std::fs::read_to_string(runtimes.join("wasm32-browser/libhex_runtime.a")).unwrap(),
+        "echo hex-second\n"
+    );
+    assert!(runtimes.join("x86_64-linux/libhex_runtime.a").is_file());
 
     let older = home_of(&host.dir, "older");
     let output = run(&older, &host.base(), &["--version", "0.1.0"]);

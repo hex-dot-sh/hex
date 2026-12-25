@@ -7,8 +7,8 @@
 //! binary runs on any distribution; a build for the host itself stays
 //! dynamic with the host's C library.
 //!
-//! [`Target::browser`] is not a machine but WebAssembly in a page (D390);
-//! `--target` does not take it yet.
+//! `wasm32-browser` is not a machine but WebAssembly in a page (D390), which
+//! only the LLVM backend writes.
 
 use crate::ir::Width;
 
@@ -43,11 +43,12 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 4] = [
+    pub const ALL: [&'static str; 5] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
         "aarch64-macos",
+        "wasm32-browser",
     ];
 
     /// The machine `hex` runs on.
@@ -88,6 +89,9 @@ impl Target {
 
     /// The target named `name` (`x86_64-linux`, `arm64-macos`, ...).
     pub fn parse(name: &str) -> Option<Target> {
+        if name == Target::browser().name() {
+            return Some(Target::browser());
+        }
         let (arch, os) = name.split_once('-')?;
         let arch = match arch {
             "x86_64" | "amd64" => Arch::X86_64,
@@ -159,7 +163,7 @@ impl Target {
     }
 
     /// The prebuilt libraries of a native package (D89, D128), one per
-    /// target: the four of `--target`, and Linux with glibc, which a build
+    /// target: the machines of `--target`, and Linux with glibc, which a build
     /// on Linux without `--target` links.
     pub const PREBUILT: [&'static str; 6] = [
         "x86_64-linux",
@@ -189,7 +193,7 @@ impl Target {
                     ..target
                 })
             }
-            None => Target::parse(name),
+            None => Target::parse(name).filter(|target| target.os != Os::Browser),
         }
     }
 }
@@ -248,8 +252,9 @@ mod tests {
         assert_eq!(browser.width(), Width::W32);
         assert_eq!(browser.rust_triple(), "wasm32-unknown-unknown");
         assert_eq!(Target::host().width(), Width::W64);
-        // `--target` does not take it yet.
-        assert_eq!(Target::parse(browser.name()), None);
+        assert_eq!(Target::parse(browser.name()), Some(browser));
+        // No prebuilt library is for it yet (WA9).
+        assert_eq!(Target::parse_prebuilt(browser.name()), None);
     }
 
     #[test]

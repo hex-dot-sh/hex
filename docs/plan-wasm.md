@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 sampai WA5 selesai. Cara menunggu
+selesai, di luar repo; WA3 sampai WA6 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -166,9 +166,10 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
 
 - `--target wasm32-browser` dengan `--release`. Tanpa `--release` memberi
   error yang menjelaskan bahwa Cranelift tidak menghasilkan wasm.
-- **Linker:** `cc` tidak bisa menautkan wasm. Pilihannya `wasm-ld` dari
-  LLVM yang ditanam, `rust-lld` dari Rust pengguna, atau `zig`, yang sudah
-  dipakai untuk target Linux (D127). Prototipe memakai `rust-lld`.
+- **Linker:** `cc` tidak bisa menautkan wasm. Dipakai `zig wasm-ld`, karena
+  `zig` sudah dipakai untuk target Linux (D127), dan tanpa `zig`,
+  `rust-lld` dari Rust pengguna (D394). Keduanya LLD, dan modulnya sama
+  besar.
 - **Runtime wasm** di `runtimes/wasm32-browser/`, seperti target lain.
 - **Crate `[native]`** di-build untuk `wasm32-unknown-unknown`, dan berkas
   JavaScript paket ikut disalin. Target ini masuk ke daftar library jadi
@@ -179,8 +180,9 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
 
 ## Draf spec (WA2)
 
-Teks bahasa Inggris di bawah siap dipindah ke `docs/spec/` saat target ini
-dibuat. Belum masuk ke sana sekarang, karena spec itu dibaca pengguna v0.1.
+Teks untuk target dan "Programs in the browser" sudah pindah ke
+`docs/spec/` (WA6), dan yang berlaku adalah yang di sana. Sisanya (closure,
+JavaScript paket) pindah di WA9.
 Disetujui Damaera, 2026-12-25.
 
 ### Overview, "Non-goals for v1"
@@ -369,8 +371,17 @@ native tidak boleh berubah.
     `HEX_REQUIRE_WASM=1`, seperti di image Linux.
   - Keluaran native 145 program (dua backend, dan objek untuk dua target lain)
     sama persis dengan sebelumnya.
-- [ ] **WA6: `hex build --target wasm32-browser`.** Linker, glue, runtime
-  di arsip; `examples/m1/` sama dengan native.
+- [x] **WA6: `hex build --target wasm32-browser`.** Selesai 2026-12-26
+  (D394). `hex build --release --target wasm32-browser` menulis
+  `<nama>.wasm` dan `<nama>.js`; `examples/m1/` mencetak yang sama dengan
+  native di Node (`crates/hex-cli/tests/browser.rs`), dan jalan di Chrome
+  158. `hello` 24 KB, 10,2 KB gzip.
+  - `scripts/runtimes.sh`, arsip rilis dan kedua penginstal membawa runtime
+    `runtimes/wasm32-browser/`. `scripts/release.sh` belum dijalankan utuh
+    sesudah diubah.
+  - Paket dengan `[native]` ditolak dengan pesan sampai WA9.
+  - Program yang memakai yang tidak ada di browser masih gagal dengan pesan
+    penaut (`undefined symbol`), sampai WA7.
 - [ ] **WA7: Error untuk yang tidak ada di browser,** dengan daftar
   golongan setiap fungsi runtime.
 - [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, dan

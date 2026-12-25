@@ -1,0 +1,19 @@
+---
+source: crates/hex-cli/tests/browser.rs
+expression: transcript
+---
+$ hex build --target wasm32-browser hello.hex
+hex: `--target wasm32-browser` needs `--release`: only the LLVM backend writes WebAssembly; run `hex build --release --target wasm32-browser`
+[status 1]
+
+$ hex build --release --target wasm32-browser page.hex
+hex: cannot write `page.js`, the module that starts the program: a file that `hex build` did not write has that name; rename that file
+[status 1]
+
+$ hex build --release --target wasm32-browser hello.hex
+hex: building for `wasm32-browser` links with `zig wasm-ld`, and `zig` is not installed; install it from https://ziglang.org/download/ (on macOS, `brew install zig`), or install Rust from https://rustup.rs, whose linker works too
+[status 1]
+
+$ hex build --release --target wasm32-browser
+hex: the native crate `./native` cannot be built for `wasm32-browser` yet; a program for the browser uses packages without `[native]`
+[status 1]

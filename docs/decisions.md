@@ -12931,3 +12931,28 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D393 belum dipakai di branch mana pun (diperiksa 2026-12-25).
 - **Status:** diputuskan (Damaera, 2026-12-25). Hydration dan island jalan
   dengan compiler prototipe di Chrome 159 dan WebKit.
+
+## [2026-12-26] D394. Rincian `hex build --target wasm32-browser` (WA6)
+- **Konteks:** D390 dan draf spec WA2 menetapkan perintah, dua berkas
+  hasilnya dan `start()`, tetapi tidak menyebut penaut, apa yang terjadi
+  pada `start()` saat program gagal, dan berkas `.js` yang sudah ada.
+- **Yang dibuat:**
+  1. **Penaut:** `zig wasm-ld`, seperti target Linux (D127); tanpa `zig`,
+     `rust-lld` dari Rust yang terpasang. Tidak ada dependency baru.
+     `wasm-ld` yang ditanam di `hex` tidak dibuat: menambah ukuran `hex`
+     untuk semua orang.
+  2. **`start()` gagal** (promise ditolak) kalau program tidak bisa dimuat,
+     `main` memberi `Error`, atau program panik. Pesan aslinya tetap ditulis
+     ke konsol. Alternatifnya, `start()` selalu berhasil, membuat halaman
+     tidak bisa tahu.
+  3. **Berkas `<nama>.js` milik orang lain tidak ditimpa:** `app.js` di
+     samping `app.hex` wajar ada. `hex build` mengenali berkasnya sendiri
+     dari baris pertamanya, dan selain itu memberi error.
+  4. **Simbol dibuang** dari modul: `hello` 1,8 MB menjadi 24 KB. Jejak
+     tumpukan di alat pengembang browser jadi tanpa nama fungsi; lokasi
+     panic tetap ada di pesannya.
+  5. **Runtime browser ikut di arsip setiap target,** sebagai
+     `bin/runtimes/wasm32-browser/`. Runtime target lain tetap tidak ikut.
+- **Nomor:** D394 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Status:** diterapkan di branch `wasm`; butir 2 dan 3 menunggu tinjauan
+  Damaera.

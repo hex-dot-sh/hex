@@ -15,7 +15,7 @@ use hex_types::manifest;
 use hex_types::native::{self, MARKER};
 
 use crate::cli;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
 
 /// Static libraries to link, one per native crate that built.
 pub(crate) fn prepare(
@@ -114,6 +114,14 @@ fn prepare_one(
         return Ok(None);
     };
     let crate_dir = &found.dir;
+    if target.os == Os::Browser {
+        return Err(format!(
+            "the native crate `{}` cannot be built for `{}` yet; a program for the \
+             browser uses packages without `[native]`",
+            crate_dir.display(),
+            target.name()
+        ));
+    }
     let lib = match prebuilt(crate_dir, target) {
         Ok(lib) => lib,
         Err(why) if in_path("cargo").is_none() => {

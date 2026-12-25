@@ -9,6 +9,7 @@
 //!   - A Linux target, from any host, by `zig cc` with musl, statically.
 //!   - A macOS target from Linux by `zig cc` with the macOS SDK that
 //!     `SDKROOT` names, which Apple does not let anyone ship.
+//!   - A program for the browser by [`crate::browser`].
 //!
 //! `[native]` crates built for another target compile their C code with
 //! `zig cc` too, through a wrapper this writes ([`cargo_for`]).
@@ -82,7 +83,7 @@ enum Linker {
     ZigLinux,
     /// `zig cc` with the macOS SDK at `SDKROOT`.
     ZigMacos,
-    /// Nothing yet: `--target` does not take it (WA6).
+    /// `zig wasm-ld` or `rust-lld`, for a page ([`crate::browser`]).
     Browser,
 }
 
@@ -106,12 +107,8 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
             zig(target)?;
             sdk(target).map(|_| ())
         }
-        Linker::Browser => Err(no_browser()),
+        Linker::Browser => crate::browser::linker().map(|_| ()),
     }
-}
-
-fn no_browser() -> String {
-    "`hex` cannot link a program for a browser yet".to_string()
 }
 
 /// `zig`, or why it cannot be used.
@@ -163,7 +160,8 @@ pub(crate) fn link(
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
         }
-        Linker::Browser => return Err(no_browser()),
+        // No native library: `native::prepare` refuses a crate.
+        Linker::Browser => return crate::browser::link(objects, runtime, output),
     };
     if kind == Linker::AppleArch {
         let arch = match target.arch {
@@ -187,7 +185,7 @@ pub(crate) fn link(
         match target.os {
             Os::Macos => cc.arg(native),
             Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
-            Os::Browser => unreachable!("a browser has no linker yet"),
+            Os::Browser => unreachable!("linked by `browser::link`"),
         };
     }
     cc.arg(runtime).arg("-o").arg(output);
@@ -203,7 +201,7 @@ pub(crate) fn link(
         // too, so a program built with `--target` has no symbol table. On
         // macOS debug info is never copied into the program.
         Os::Linux => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
-        Os::Browser => unreachable!("a browser has no linker yet"),
+        Os::Browser => unreachable!("linked by `browser::link`"),
     };
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
@@ -221,12 +219,12 @@ pub(crate) fn link(
         (Os::Linux, false) => {
             cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
         }
-        (Os::Browser, _) => unreachable!("a browser has no linker yet"),
+        (Os::Browser, _) => unreachable!("linked by `browser::link`"),
     }
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
         Linker::ZigLinux | Linker::ZigMacos => "zig cc",
-        Linker::Browser => unreachable!("a browser has no linker yet"),
+        Linker::Browser => unreachable!("linked by `browser::link`"),
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -435,6 +433,8 @@ mod tests {
             ("aarch64-linux", linux, Linker::ZigLinux),
             ("x86_64-linux", linux, Linker::ZigLinux),
             ("aarch64-macos", linux, Linker::ZigMacos),
+            ("wasm32-browser", mac, Linker::Browser),
+            ("wasm32-browser", linux, Linker::Browser),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");

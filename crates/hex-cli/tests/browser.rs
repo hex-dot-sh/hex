@@ -1,0 +1,299 @@
+//! `hex build --release --target wasm32-browser` (D390, D394). What it
+//! writes is run in Node 22 or newer, which needs Rust's
+//! `wasm32-unknown-unknown` target for the runtime, and `zig` or `rust-lld`
+//! to link. Without them those tests are skipped, unless
+//! `HEX_REQUIRE_WASM=1` (as in `scripts/linux.Dockerfile`).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Once, OnceLock};
+
+/// A fresh directory for one test, removed at its end.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let path = std::env::temp_dir().join(format!("hex-browser-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn hex(dir: &TempDir, runtimes: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .args(args)
+        .current_dir(&dir.0)
+        .env("HEX_RUNTIME_DIR", runtimes)
+        .output()
+        .expect("hex runs")
+}
+
+const FOR_BROWSER: [&str; 3] = ["--release", "--target", "wasm32-browser"];
+
+/// The folder with the runtime for the browser, or `None` when this
+/// machine cannot build or run a program for it.
+fn runtimes() -> Option<&'static Path> {
+    static FOUND: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    match FOUND.get_or_init(build_runtime) {
+        Ok(dir) => Some(dir),
+        Err(why) if std::env::var_os("HEX_REQUIRE_WASM").is_some() => {
+            panic!("programs for the browser cannot run: {why}")
+        }
+        Err(why) => {
+            eprintln!("browser: skipped, {why} (set HEX_REQUIRE_WASM=1 to make this an error)");
+            None
+        }
+    }
+}
+
+fn build_runtime() -> Result<PathBuf, String> {
+    let said = |command: &str, args: &[&str]| {
+        let output = (Command::new(command).args(args).output())
+            .map_err(|e| format!("`{command}` does not run: {e}"))?;
+        Ok::<_, String>(text(&output.stdout).trim().to_string())
+    };
+    let version = said("node", &["--version"])?;
+    let major = (version.strip_prefix('v'))
+        .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+        .ok_or("`node --version` gives no version")?;
+    if major < 22 {
+        return Err(format!("Node {version} is older than 22"));
+    }
+    let triple = "wasm32-unknown-unknown";
+    let sysroot = said("rustc", &["--print", "sysroot"])?;
+    if !(Path::new(&sysroot).join("lib/rustlib").join(triple)).is_dir() {
+        return Err(format!("Rust has no target `{triple}`"));
+    }
+    // As `scripts/runtimes.sh` builds it, in the folder that the tests of
+    // hex-codegen use too.
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-runtime");
+    let built = Command::new(env!("CARGO"))
+        .args(["rustc", "--release", "-p", "hex-runtime"])
+        .args(["--target", triple, "--target-dir"])
+        .arg(&target)
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z")
+        .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo runs");
+    // Not a reason to skip: the runtime must compile.
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let runtimes = target.join("runtimes");
+    let dir = runtimes.join("wasm32-browser");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(
+        target.join(triple).join("release/libhex_runtime.a"),
+        dir.join("libhex_runtime.a"),
+    )
+    .unwrap();
+    Ok(runtimes)
+}
+
+/// Starts the module `name` of `dir`: whether it worked, and what the
+/// console got.
+fn start(dir: &TempDir, name: &str, content_type: &str) -> (bool, String, String) {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/page.mjs");
+    let ran = (Command::new("node").arg(page))
+        .arg(dir.0.join(name))
+        .arg(content_type)
+        .output()
+        .expect("node runs");
+    (ran.status.success(), text(&ran.stdout), text(&ran.stderr))
+}
+
+/// Builds the program `source` for the browser and starts it.
+fn run(name: &str, source: &str) -> Option<(bool, String, String)> {
+    let runtimes = runtimes()?;
+    let dir = TempDir::new(name);
+    dir.write("app.hex", source);
+    let args = [&FOR_BROWSER[..], &["app.hex"]].concat();
+    let built = hex(&dir, runtimes, &args);
+    assert!(built.status.success(), "{name}: {}", text(&built.stderr));
+    Some(start(&dir, "app.js", "application/wasm"))
+}
+
+#[test]
+fn the_m1_examples_do_what_native_programs_do() {
+    let Some(runtimes) = runtimes() else { return };
+    static NATIVE: Once = Once::new();
+    NATIVE.call_once(|| {
+        let built = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "hex-runtime"])
+            .status();
+        assert!(built.expect("cargo runs").success());
+    });
+    let dir = TempDir::new("m1");
+    let mut count = 0;
+    for entry in std::fs::read_dir("../../examples/m1").unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "hex") {
+            continue;
+        }
+        count += 1;
+        let file = path.file_name().unwrap().to_str().unwrap();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        dir.write(file, &std::fs::read_to_string(&path).unwrap());
+        for args in [&FOR_BROWSER[..], &[]] {
+            let built = hex(&dir, runtimes, &[args, &[file]].concat());
+            assert!(built.status.success(), "{name}: {}", text(&built.stderr));
+        }
+        let native = Command::new(dir.0.join(name)).output().unwrap();
+        assert!(native.status.success(), "{name}");
+        // Of a server that does not know the type, too.
+        for content_type in ["application/wasm", "application/octet-stream"] {
+            assert_eq!(
+                start(&dir, &format!("{name}.js"), content_type),
+                (true, text(&native.stdout), text(&native.stderr)),
+                "{name}"
+            );
+        }
+    }
+    assert!(count >= 5, "{count} examples");
+}
+
+#[test]
+fn a_package_has_the_name_of_its_program() {
+    let Some(runtimes) = runtimes() else { return };
+    let dir = TempDir::new("package");
+    dir.write(
+        "hex.toml",
+        "[package]\nname = \"my-page\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    );
+    dir.write("src/words.hex", "pub let hello = \"halo, dunia é\"\n");
+    dir.write(
+        "src/main.hex",
+        "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(`${Words.hello} ${Array.length(args)}\\nsecond line`)\n  Ok()\n}\n",
+    );
+    // Twice: the second build replaces what the first wrote.
+    for _ in 0..2 {
+        let built = hex(&dir, runtimes, &FOR_BROWSER);
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    assert!(!dir.0.join("my-page").exists());
+    assert_eq!(
+        start(&dir, "my-page.js", "application/wasm"),
+        (
+            true,
+            "halo, dunia é 0\nsecond line\n".to_string(),
+            String::new()
+        )
+    );
+    std::fs::remove_file(dir.0.join("my-page.wasm")).unwrap();
+    let (worked, _, errors) = start(&dir, "my-page.js", "application/wasm");
+    assert!(
+        !worked && errors.contains("my-page.wasm: status 404"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn start_fails_when_the_program_does() {
+    let main = |body: &str| {
+        format!("pub let main = (args: array<string>): result<unit, Error.t> => {{\n{body}\n}}\n")
+    };
+    let error = main("  Console.log(\"before\")\n  Error(Error.make(\"no such thing\"))");
+    let Some(ran) = run("error", &error) else {
+        return;
+    };
+    assert_eq!(
+        ran,
+        (
+            false,
+            "before\n".to_string(),
+            "error: no such thing\nstart: the program ended with an error\n".to_string()
+        )
+    );
+    let panic = main("  Console.log(`${100 / Array.length(args)}`)\n  Ok()");
+    assert_eq!(
+        run("panic", &panic).unwrap(),
+        (
+            false,
+            String::new(),
+            "panic: division by zero\n  at app.hex:2:22\nstart: the program panicked\n".to_string()
+        )
+    );
+    let deep = format!(
+        "let rec depth = (n: int): int => if n < 0 {{ 0 }} else {{ 1 + depth(n + 1) }}\n{}",
+        main("  Console.log(`${depth(Array.length(args))}`)\n  Ok()")
+    );
+    assert_eq!(
+        run("deep", &deep).unwrap(),
+        (
+            false,
+            String::new(),
+            "panic: stack overflow\nstart: the program panicked\n".to_string()
+        )
+    );
+}
+
+#[test]
+fn a_build_for_the_browser_says_what_is_missing() {
+    let dir = TempDir::new("missing");
+    let hello = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    dir.write("hello.hex", hello);
+    dir.write("page.hex", hello);
+    dir.write("page.js", "document.title = \"mine\";\n");
+    dir.write("runtimes/wasm32-browser/libhex_runtime.a", "");
+    dir.write(
+        "pkg/hex.toml",
+        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    );
+    dir.write("pkg/src/main.hex", hello);
+    dir.write(
+        "pkg/native/Cargo.toml",
+        "[package]\nname = \"pkg-native\"\n",
+    );
+    dir.write("pkg/native/src/lib.rs", "");
+    let mut transcript = String::new();
+    for (folder, args, path) in [
+        (".", vec!["--target", "wasm32-browser", "hello.hex"], None),
+        (".", [&FOR_BROWSER[..], &["page.hex"]].concat(), None),
+        (
+            ".",
+            [&FOR_BROWSER[..], &["hello.hex"]].concat(),
+            Some("/nowhere"),
+        ),
+        ("pkg", FOR_BROWSER.to_vec(), None),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+        command
+            .arg("build")
+            .args(&args)
+            .current_dir(dir.0.join(folder))
+            .env("HEX_RUNTIME_DIR", dir.0.join("runtimes"));
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let output = command.output().unwrap();
+        transcript.push_str(&format!(
+            "$ hex build {}\n{}[status {}]\n\n",
+            args.join(" "),
+            text(&output.stderr),
+            output.status.code().unwrap_or(-1)
+        ));
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("page.js")).unwrap(),
+        "document.title = \"mine\";\n"
+    );
+    insta::assert_snapshot!(transcript);
+}

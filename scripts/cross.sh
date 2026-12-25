@@ -19,6 +19,7 @@ targets=(x86_64-linux aarch64-linux)
 if [[ $(uname -s) == Darwin || -n ${SDKROOT:-} ]]; then
     targets+=(x86_64-macos aarch64-macos)
 fi
+targets+=(wasm32-browser)
 "$root/scripts/runtimes.sh" --debug "$root/target/debug" "${targets[@]}"
 export HEX_TEST_CROSS=1
 if [[ $(uname -s) == Darwin && $docker == 1 ]]; then

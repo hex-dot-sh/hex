@@ -262,7 +262,7 @@ install_file() {
 install_folder() {
   from=$1
   name=$2
-  stage="$bindir/.$name.new.$$"
+  stage="$bindir/.${name##*/}.new.$$"
   rm -rf "$stage"
   cp -R "$from" "$stage"
   rm -rf "${bindir:?}/$name"
@@ -272,6 +272,13 @@ install_folder() {
 for crate in hex-ffi hex-ffi-macros; do
   if [ -d "$extract/bin/$crate" ]; then
     install_folder "$extract/bin/$crate" "$crate"
+  fi
+done
+# The runtimes of other targets; one put there by hand stays.
+for runtime in "$extract"/bin/runtimes/*; do
+  if [ -d "$runtime" ]; then
+    mkdir -p "$bindir/runtimes"
+    install_folder "$runtime" "runtimes/$(basename "$runtime")"
   fi
 done
 install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644

@@ -18,6 +18,9 @@
 # and ~/.hex/bin/VERSION name has to be the one that was built. It does not touch your shell config; it prints the
 # line to add to ~/.zshrc.
 #
+# With Rust's `wasm32-unknown-unknown` target installed, the runtime for the
+# browser goes to runtimes/wasm32-browser/ there (D394).
+#
 # HEX_INSTALL_DIR overrides ~/.hex/bin (for trying the script out).
 set -euo pipefail
 
@@ -44,6 +47,11 @@ commit=$(git rev-parse HEAD)
 
 # `hex` and the runtime it links into every program; not the whole workspace.
 cargo build --release -p hex-cli -p hex-runtime
+browser=0
+if [[ -d $(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown ]]; then
+    browser=1
+    scripts/runtimes.sh target/release wasm32-browser
+fi
 
 # Something may have been edited while cargo ran: then the binary is not a
 # build of `$commit`, and a VERSION that says so would be wrong.
@@ -61,13 +69,18 @@ mkdir -p "$dest"
 # session running `hex` meanwhile never sees a half-copied file.
 install_file() {
     local from=$1 name=$2 mode=$3
-    local tmp="$dest/.$name.new.$$"
+    local tmp="$dest/.${name//\//-}.new.$$"
     cp "$from" "$tmp"
     chmod "$mode" "$tmp"
     mv -f "$tmp" "$dest/$name"
 }
 
 # The runtime first: a new `hex` never finds an older runtime than its own.
+if [[ $browser == 1 ]]; then
+    mkdir -p "$dest/runtimes/wasm32-browser"
+    install_file target/release/runtimes/wasm32-browser/libhex_runtime.a \
+        runtimes/wasm32-browser/libhex_runtime.a 644
+fi
 install_file target/release/libhex_runtime.a libhex_runtime.a 644
 install_file target/release/hex hex 755
 
