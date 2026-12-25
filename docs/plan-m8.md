@@ -1,6 +1,9 @@
-# Rencana M8: UI lintas-target dengan primitif bergaya React Native
+# Rencana paket `Ui`: UI lintas-target dengan primitif bergaya React Native
 
-**Status: draf, belum disetujui.** Ditulis 2026-11-24 atas permintaan
+**Status: draf, belum disetujui, dan bukan lagi milestone Hex (D389,
+2026-12-25).** `Ui` menjadi paket di repo sendiri, seperti `turso` dan
+`htmx`. Kalau berbeda, bagian "Perubahan 2026-12-25" menang atas teks di
+bawahnya, yang masih memakai nama M8. Ditulis 2026-11-24 atas permintaan
 Damaera, saat M6 masih berjalan dan M7 belum punya rencana. Rencana ini
 bergantung pada D172, yang baru sebagian diputuskan: elemennya sudah
 (primitif bergaya React Native), desktop digambar sendiri tanpa WebView,
@@ -33,6 +36,25 @@ Sumber:
 - D74 (`hex-ffi`), D101 dan D133 (island WASM dibatalkan di M6),
   D149 (komponen bergaya Elm lewat htmx, T232), D113 (Windows ditunda),
   D112 (M7), dan D172 (keputusan UI ini).
+
+## Perubahan 2026-12-25 (D389)
+
+- **Letak:** `Ui`, `Style`, `App` dan crate `hex-ui` ada di repo paket,
+  bukan di `lib/hex` dan `crates/`. Dokumentasinya juga di sana (T301,
+  T321), bukan di `docs/spec/`. Pustaka UI tidak masuk arsip Hex, jadi
+  aturan ukuran untuk installer tidak berlaku lagi.
+- **Yang dibutuhkan dari Hex lebih dulu** (`docs/roadmap.md`, "Sesudah
+  v0.1"): task yang tetap di main thread, library sistem yang ikut
+  di-link, dan `bool` di jembatan Rust.
+- **WASM tidak dikerjakan:** jalan wasm di T310 dan T311 batal. Untuk web
+  tinggal `update` di server atau web statis (D172 butir 3 (b) dan (c)),
+  yang masih terbuka.
+- **Harga sebagai paket:** paket native dari git dibangun dari sumber,
+  jadi pemakainya butuh Rust, sampai ada binary jadi untuk paket (D89).
+- **Belum dijawab:** T317 meminta `hex run` dan `hex dev` mengenal `App`;
+  T305a meminta tipe `role` yang sama dengan `PageTest`; dan T319 butuh
+  target iOS atau Android di compiler, yang tidak bisa ditulis paket.
+- **Waktu:** paling cepat sesudah v0.1, dan sesudah rencana ini disetujui.
 
 ## Titik awal (perkiraan, saat M6 selesai)
 
@@ -401,7 +423,8 @@ layout.
   render dari awal. Kalau `update` di server: hubungannya dengan T232,
   `Cmd` di server, dan `TextInput` tanpa round trip per ketukan. Kalau web
   hanya statis, F3 selesai di T309.
-- [ ] **T311: Web interaktif** (hanya kalau T310 jadi). Jalan wasm:
+- [ ] **T311: Web interaktif** (hanya kalau T310 jadi; jalan wasm batal,
+  D389). Jalan wasm:
   `--target wasm32`, runtime minimal untuk browser, dan jembatan JS yang
   dihasilkan compiler (bukan ditulis pengguna) untuk menerapkan beda pohon
   (T305) ke DOM. Jalan server: beda pohon dikirim lewat mekanisme D149.

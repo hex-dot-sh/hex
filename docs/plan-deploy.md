@@ -321,4 +321,4 @@ baris `curl` di `/install` tidak menuju ke pesan gagal.
 
 - Lebih dari satu wilayah, dan CDN di depan `web`.
 - Pemantauan dan peringatan selain cek hidup dari host.
-- Run di WASM di browser (M8, T311), yang akan menggantikan F3.
+- Run di WASM di browser: tidak ada di rencana (D389); Run tetap lewat F3.

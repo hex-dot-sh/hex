@@ -36,8 +36,7 @@ Angka akhir M6 (`docs/bench/m6.md`, Apple M3 Pro):
 
 Angka akhir M5 ada di `docs/bench/m5.md`. Angka M7 baru diukur per tugas
 (`docs/bench/m7.md`); tabel akhirnya menunggu mesin yang tenang.
-Berikutnya rilis publik v0.1 (`docs/plan-release.md`) dan M8
-(`docs/plan-m8.md`, masih draf).
+Berikutnya rilis publik v0.1 (`docs/plan-release.md`).
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -210,7 +209,7 @@ Yang ada sekarang:
 - **Performa (M7):** build debug paralel; `Task.isolate` jalan di task
   pemanggil; alokasi Rust di runtime lewat mimalloc.
 
-Yang belum ada: Windows (ditunda) dan `Ui` lintas-target (M8). Island WASM dibatalkan (D133): halaman adalah HTML
+Yang belum ada: Windows (ditunda) dan `Ui` lintas-target, yang akan menjadi paket sendiri (D389). Island WASM dibatalkan (D133): halaman adalah HTML
 lewat kabel.
 
 ## Mulai
@@ -308,7 +307,7 @@ Cara mengerjakan dukungan editor ada di `editors/README.md`.
 
 ## Dokumen
 - `docs/spec/`        spec bahasa (sumber kebenaran)
-- `docs/roadmap.md`   milestone M1–M8
+- `docs/roadmap.md`   milestone M1–M7 dan sesudah v0.1
 - `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
 - `docs/plan-m2.md`   daftar tugas M2
 - `docs/plan-m3.md`   daftar tugas M3

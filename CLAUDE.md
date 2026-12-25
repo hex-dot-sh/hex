@@ -63,8 +63,10 @@ dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
 pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
 
 Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
-2026-12-23, tugas berawalan `REL`). M8, UI lintas-target
-(`docs/plan-m8.md`), masih draf dan belum disetujui.
+2026-12-23, tugas berawalan `REL`). Tidak ada M8: isi
+stdlib cukup yang sekarang, dan `Ui` dan game engine menjadi paket
+sendiri; `Formal` dan situs dipisah sesudah v0.1, dan WASM tidak ada di
+rencana (D389). `docs/plan-m8.md` adalah draf paket `Ui`.
 Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
 "Perbaikan di luar fase" `docs/plan-m6.md`. Windows (T142–T144) ditunda
 di semua milestone (D113).

@@ -4622,6 +4622,7 @@ Masih di sini (2026-11-14):
   adanya.
 
 ## [2026-11-24] D172. UI lintas-target dengan primitif bergaya React Native (M8)
+- **Diubah D389 (2026-12-25):** `Ui` menjadi paket, bukan M8.
 - **Konteks:** Damaera ingin Hex punya UI yang bisa dikompilasi ke native
   desktop, mobile dan web dari satu pohon, dengan style bergaya Tailwind
   dan state bergaya Elm. Spec belum menyebut GUI, desktop atau mobile.
@@ -11268,6 +11269,7 @@ Masih di sini (2026-11-14):
   `docs/plan-release.md` (draf, belum disetujui)
 
 ## [2026-12-04] D328. `Ui` yang digerakkan server di desktop dan mobile
+- **Diubah D389 (2026-12-25):** `Ui` menjadi paket; M8 tidak ada.
 - **Konteks:** `Htmx.Component` (D149, T232, selesai 2026-12-01) sudah
   UI yang digerakkan server untuk web: `update` jalan di server, `model`
   ikut di halaman bertanda tangan, tiap `msg` satu request, server tidak
@@ -12734,3 +12736,35 @@ dijawab D377 (`0.1.0-pre.1`).
   ditulis sebagai string (`crates/hex-types/src/css.rs`), dengan test yang
   mencocokkan daftar elemennya dengan `Html.hex`.
 - **Status:** dibuat di branch `drop-html-to-hex`.
+
+## [2026-12-25] D389. Yang tetap di stdlib, dan yang menjadi paket (mengubah D172, D267, D328)
+- **Konteks:** sesudah Turso (D371) dan `Htmx` (D387), Damaera: isi stdlib cukup yang sekarang; UI dan WASM
+  menjadi paket terpisah, dan rencananya diubah.
+- **Keputusan** (Damaera, 2026-12-25):
+  - **`Ui` menjadi paket sendiri,** bukan modul bawaan, dan M8 bukan lagi
+    milestone Hex. `docs/plan-m8.md` menjadi draf rencana paket itu.
+    Yang sudah diputuskan D172 tentang bentuk `Ui` tetap.
+  - **Game engine** juga paket sendiri, kalau jadi dibuat.
+  - **WASM keluar dari rencana.** Target `wasm32` dan runtime-nya harus ada
+    di compiler dan runtime Hex, jadi tidak bisa seluruhnya menjadi paket;
+    hanya jembatan ke browser yang bisa. Run di situs jalan lewat server
+    (D352, D375). Dibuka lagi hanya dengan keputusan baru.
+  - **`Formal`** (dengan `FormalHtml` dan `FormalPlay`) dipisah sesudah
+    v0.1. `hex verify`, `hex test` dan type checker mengenalnya, jadi
+    caranya diputuskan dulu.
+  - **Situs hex.sh** dipisah sesudah v0.1: `site/web`, `site/cloudflare`
+    dan `site/run` pindah; spec, `install.sh`, dan materi Learn dan panduan
+    tetap di repo ini, karena test compiler menjalankan contohnya. Aurelle
+    boleh menjadi paket lebih dulu. Alasannya: dari 68 commit yang
+    menyentuh `site/` sejak 2026-12-01, 40 juga mengubah `lib/`, `crates/`
+    atau `docs/spec/`.
+  - **Tetap bawaan:** `Jwt` dan `Http.Cookie`
+    (umum dipakai; D370 tidak berubah), `Postgres`, `Sqlite`, `Sql` dan `Query` (compiler
+    mengenal dialeknya), `PageTest` (D387), `Markdown`, `Toml` dan `Regex`
+    (bagian Rust-nya di runtime; sebagai paket native dari git pemakainya
+    butuh Rust).
+- **Yang dibutuhkan paket `Ui` dan game dari Hex,** sesudah v0.1:
+  - task yang tetap di main thread;
+  - library sistem yang diminta crate native ikut di-link;
+  - `bool` di jembatan `#[export]`.
+- **Status:** diputuskan. Belum ada kode yang dipindah.
