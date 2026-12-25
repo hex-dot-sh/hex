@@ -54,8 +54,8 @@ dan yang lebih lama yang disebut di sana). Cek akhir fase lolos
 
 M7 (deriving buatan pengguna) diterima (T436, 2026-12-23): `examples/m7/`,
 sebuah workspace (`contract`, `api`, `client`) dengan derive buatan
-sendiri, `Validate`, `Env.load`, kontrak route, `PageTest` dan replikasi
-Turso, jalan persis seperti ditulis dengan kedua backend di macOS dan
+sendiri, `Validate`, `Env.load`, kontrak route dan `PageTest` di atas
+SQLite, jalan persis seperti ditulis dengan kedua backend di macOS dan
 Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
 keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
 (`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go
@@ -63,8 +63,10 @@ dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
 pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
 
 Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
-2026-12-23, tugas berawalan `REL`). M8, UI lintas-target
-(`docs/plan-m8.md`), masih draf dan belum disetujui.
+2026-12-23, tugas berawalan `REL`). Tidak ada M8: isi
+stdlib cukup yang sekarang, dan `Ui` dan game engine menjadi paket
+sendiri; `Formal` dan situs dipisah sesudah v0.1, dan WASM tidak ada di
+rencana (D389). `docs/plan-m8.md` adalah draf paket `Ui`.
 Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
 "Perbaikan di luar fase" `docs/plan-m6.md`. Windows (T142–T144) ditunda
 di semua milestone (D113).

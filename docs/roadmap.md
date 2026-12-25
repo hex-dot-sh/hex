@@ -102,14 +102,19 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   di macOS dan Linux; cek akhir fase tanpa regresi. Tabel angka akhir
   terhadap Go dan Rust menunggu mesin tenang (`docs/bench/m7.md`)
 
-## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
-- Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,
-  `TextInput`, `ScrollView`, ...), style bertipe cara React Native
-  dengan tema sebagai record, dan model `model`/`update`/`view`
-- Renderer: web (HTML dan CSS atomik; interaktif menurut D172), desktop
-  (macOS dan Linux, digambar sendiri tanpa WebView) dan mobile (boleh
-  berhenti di keputusannya)
-- Test tingkat pohon untuk `Ui` tanpa jendela (`App.test`, D188)
+## Sesudah v0.1 (D389)
+Isi stdlib cukup yang sekarang; yang baru menjadi paket di repo sendiri,
+seperti `turso` dan `htmx`. M8 bukan lagi milestone Hex.
+- Yang dibutuhkan paket dengan jendela dari Hex: task yang tetap di main
+  thread, library sistem yang diminta crate native ikut di-link, dan
+  `bool` di jembatan Rust
+- Paket `Ui` (`docs/plan-m8.md`, draf; D172), dan game engine kalau jadi
+- `Formal` menjadi paket, sesudah diputuskan bagaimana `hex verify`
+  mengenalnya
+- Situs hex.sh pindah ke repo sendiri; spec, `install.sh` dan materi Learn
+  tetap di sini
+- Target WASM untuk paket seperti `Ui` (`docs/plan-wasm.md`; D390), tanpa
+  island dan tanpa playground
 
 ## Setelahnya
 - Rilis publik v0.1 (`docs/plan-release.md`, disetujui 2026-12-23;
@@ -128,8 +133,8 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   (DOC14): `scripts/docs.sh` menulis `site/web/dist/` (101 halaman saat itu,
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
   dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
-  (D251, DOC15). Playground: tidak dulu (D306, D313); Run paling cepat
-  sesudah WASM di M8 (T311).
+  (D251, DOC15). Tombol Run jalan lewat server
+  (D352, D375), bukan WASM.
 - Situs hex.sh (`docs/plan-web.md`, selesai 2026-12-02; D288–D290):
   `site/web` (situs dokumentasi pindah ke sini) dengan landing page,
   `/install` dan `/design`, memakai design system Aurelle yang dibuat

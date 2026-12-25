@@ -278,8 +278,9 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root; a
-    // `--release` build keeps its object in `<binary>-release` (FV34).
+    // T95, D69: `target/cache/<binary>` at the program's root, and
+    // `<binary>.release` for `--release` (D383).
+    let suffix = if release() { ".release" } else { "" };
     let dir = workdir("cache");
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
@@ -290,10 +291,7 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = match release() {
-        true => dir.join("target/cache/app-release"),
-        false => dir.join("target/cache/app"),
-    };
+    let cache = dir.join(format!("target/cache/app{suffix}"));
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
@@ -308,7 +306,7 @@ fn rebuilds_use_the_build_cache() {
             .current_dir(&dir)
             .output()
             .unwrap();
-        assert_eq!(text(&built).1, "hex: app: taken from the release cache\n");
+        assert_eq!(text(&built).1, "hex: app: 0 units compiled\n");
     }
 
     // A changed module is compiled again.
@@ -337,11 +335,7 @@ fn rebuilds_use_the_build_cache() {
     .unwrap();
     let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    let cache = match release() {
-        true => "target/cache/cached-release",
-        false => "target/cache/cached",
-    };
-    assert!(dir.join(cache).is_file());
+    assert!(dir.join(format!("target/cache/cached{suffix}")).is_file());
     assert!(!dir.join("src/target").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -23776,11 +23770,105 @@ fn m6_acceptance() {
 }
 
 #[test]
+fn a_release_build_compiles_only_the_units_that_changed() {
+    // D383: `HEX_RELEASE_UNIT` cuts a small program into units. The binary
+    // is the same on one thread and on eight, and does what the program in
+    // one unit does; a build with nothing changed compiles no unit, and
+    // one with a changed module only a few.
+    if !cfg!(feature = "llvm") {
+        return;
+    }
+    runtime();
+    let dir = workdir("release-units");
+    let module = |n: usize, word: &str| {
+        format!(
+            "let words: array<string> = [\"{word} module\", \"number {n} of all\"]\n\
+             type shape = Circle(int) | Named({{label: string, sides: int}})\n\
+             let small = (x: int): int => x * {n} + 1\n\
+             let rec down = (x: int, acc: int): int => if x == 0 {{ acc }} else {{ down(x - 1, acc + small(x)) }}\n\
+             let show = (s: shape): string => switch s {{\n  \
+             | Circle(r) => `circle ${{r}}`\n  | Named({{label, sides}}) => `${{label}} ${{sides}}`\n}}\n\
+             pub let run = (x: int): string => {{\n  \
+             let shapes = [Circle(x), Named({{label: \"a long label {n}\", sides: down(x, 0)}})]\n  \
+             shapes->Array.map(show)->Array.concat(words)->Array.join(\", \")\n}}\n"
+        )
+    };
+    for n in 0..8 {
+        std::fs::write(dir.join(format!("part{n}.hex")), module(n, "first")).unwrap();
+    }
+    let calls: String = (0..8)
+        .map(|n| format!("  Console.log(Part{n}.run({n} + 3))\n"))
+        .collect();
+    std::fs::write(
+        dir.join("app.hex"),
+        format!("pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{calls}  Ok()\n}}\n"),
+    )
+    .unwrap();
+    let build = |least: &str, threads: &str| -> (usize, Vec<u8>, String) {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release", "app.hex"])
+            .current_dir(&dir)
+            .env("HEX_RELEASE_UNIT", least)
+            .env("HEX_BUILD_THREADS", threads)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{stderr}");
+        let compiled = (stderr.lines())
+            .find_map(|line| {
+                line.strip_prefix("hex: app: ")?
+                    .strip_suffix(" units compiled")
+            })
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no statistics:\n{stderr}"));
+        let ran = Command::new(dir.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", text(&ran).1);
+        (
+            compiled,
+            std::fs::read(dir.join("app")).unwrap(),
+            text(&ran).0,
+        )
+    };
+    let (one, _, expected) = build("1000000", "0");
+    assert_eq!(one, 1);
+    assert!(expected.contains("a long label 7"), "{expected}");
+
+    let _ = std::fs::remove_dir_all(dir.join("target"));
+    let (all, alone, printed) = build("40", "1");
+    assert!(all > 8, "{all} units");
+    assert_eq!(printed, expected);
+    let _ = std::fs::remove_dir_all(dir.join("target"));
+    let (again, many, _) = build("40", "8");
+    assert_eq!(again, all);
+    assert!(alone == many, "the binary depends on the number of threads");
+
+    let (none, cached, _) = build("40", "0");
+    assert_eq!(none, 0);
+    assert!(cached == many, "the binary from the cache is another one");
+
+    std::fs::write(dir.join("part3.hex"), module(3, "changed")).unwrap();
+    let (few, _, printed) = build("40", "0");
+    assert!(few > 0 && few <= 4, "{few} of {all} units");
+    assert!(
+        printed.contains("changed module, number 3 of all"),
+        "{printed}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_debug_build_is_the_same_on_one_thread_and_on_many() {
     // T451: `HEX_BUILD_THREADS` sets how many threads compile functions;
     // the binaries of the M1 examples and of `examples/m6` (its `web`) are
     // byte for byte the same on one thread and on eight, each from an
-    // empty cache, and so is the number of functions compiled.
+    // empty cache, and so is the number of functions compiled. Without
+    // the runtime built first, another test may replace it between two
+    // builds.
+    runtime();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let dir = workdir("threads");
     let m1 = dir.join("m1");
@@ -26299,20 +26387,20 @@ fn m7_acceptance() {
     // copy of `examples/m7`, a workspace of `contract`, `api` and `client`.
     // `hex build` from the root builds both programs (Cranelift here, LLVM
     // in the release run). The server stops on a missing setting of
-    // `Env.load`; a writer and its replica of one Turso database run on
+    // `Env.load`; a writer and a reader of one SQLite file run on
     // settings of the environment; the client, through the typed client
     // of the contract, adds two expenses to the writer, one of which
     // `Validate` refuses, and prints what the README says; the writer
     // exports the book as CSV, from a derive written in Hex, and the
-    // totals as an array; the replica answers the page that reads, with
+    // totals as an array; the reader answers the page that reads, with
     // the writer's expense, and refuses a write. `hex test` runs the page
     // tests of every member, and `hex api` writes the `openapi.json` and
     // `client.ts` of the folder, whose document `Test.golden` keeps.
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m7");
     let dir = workdir("m7accept");
     copy_tree(&source, &dir);
-    // `turso` comes from GitHub and is built from source, once: the cache
-    // stays between runs, in target/tmp.
+    // `htmx` comes from GitHub, once: the cache stays between runs, in
+    // target/tmp.
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m7-cache");
     let api = dir.join("api");
     let client = dir.join("client");
@@ -26355,21 +26443,17 @@ fn m7_acceptance() {
     assert_eq!(missing.status.code(), Some(1), "{stdout}{stderr}");
     assert!(stderr.contains("environment: BOOK_DB: missing"), "{stderr}");
 
-    // A writer, and a replica that follows it, each with a file of its
-    // own.
-    let peer = format!("127.0.0.1:{}", free_port());
-    let book = |file: &str, role: &str| {
+    // A writer, and a server that only reads, on the same file.
+    let book = |role: &str| {
         vec![
-            ("BOOK_DB", format!("file:{}", api.join(file).display())),
+            ("BOOK_DB", format!("file:{}", api.join("book.db").display())),
             ("BOOK_ROLE", role.to_string()),
-            ("BOOK_PEER", peer.clone()),
-            ("BOOK_TOKEN", "a-shared-secret".to_string()),
         ]
     };
     let writer_port = free_port();
-    let writer = m7_serve(&api, writer_port, &book("writer.db", "writer"));
-    let replica_port = free_port();
-    let replica = m7_serve(&api, replica_port, &book("replica.db", "replica"));
+    let writer = m7_serve(&api, writer_port, &book("writer"));
+    let reader_port = free_port();
+    let reader = m7_serve(&api, reader_port, &book("reader"));
 
     // The client, against the writer, prints what the README says.
     let ran = Command::new(client.join("client"))
@@ -26406,17 +26490,10 @@ fn m7_acceptance() {
     let about = std::fs::read_to_string(source.join("api/about.txt")).unwrap();
     assert!(page.contains(about.lines().next().unwrap()), "{page}");
 
-    // The replica: the page that reads, with the writer's expense once it
-    // has come, and no form; a write is refused.
-    let start = Instant::now();
-    let page = loop {
-        let (head, page) = get(replica_port, "/");
-        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-        if page.contains("Bus to Bandung") || start.elapsed() > Duration::from_secs(10) {
-            break page;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    // The reader: the page that reads, with the writer's expense, and no
+    // form; a write is refused.
+    let (head, page) = get(reader_port, "/");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(
         page.contains("<td>Bus to Bandung</td><td>citra</td><td>Travel</td><td>90.00</td>"),
         "{page}"
@@ -26428,7 +26505,7 @@ fn m7_acceptance() {
     assert!(!page.contains("<form"), "{page}");
     let body = "{\"title\":\"Tea\",\"amount\":100,\"payer\":\"ana\"}";
     let (head, _) = m6_exchange(
-        replica_port,
+        reader_port,
         &format!(
             "POST /api/expenses HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
              content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -26437,7 +26514,7 @@ fn m7_acceptance() {
     );
     assert!(head.starts_with("HTTP/1.1 503"), "{head}");
     for (name, server, port) in [
-        ("replica", replica, replica_port),
+        ("reader", reader, reader_port),
         ("writer", writer, writer_port),
     ] {
         let ended = server.stop();

@@ -2,9 +2,8 @@
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let config: Config.t = Env.load()?
-  let replication = Config.replication(config)?
   let db =
-    Store.connect(config.bookDb, replication)
+    Store.connect(config.bookDb)
     ->Result.mapError(e => Error.make(Sql.message(e)))?
   Console.log(`serving on ${config.port}`)
   Http.serve(App.app(db, ~writes=Config.writes(config)), ~port=config.port)

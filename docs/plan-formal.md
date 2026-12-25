@@ -2405,6 +2405,9 @@ terdalam tiap bug.
     pesan stats, modul berubah dibangun ulang, cache rusak diabaikan;
     `hex_verify_writes_the_page_of_each_model_check` (formal): `hex
     verify --release` kedua memakai cache dengan halaman yang sama.
+  - **Diganti D383 (2026-12-25):** cache-nya kini per unit, di
+    `target/cache/<binary>.release`; `HEX_BUILD_STATS` menyebut "N units
+    compiled".
 - [x] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
   matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan

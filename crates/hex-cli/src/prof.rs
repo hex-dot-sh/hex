@@ -134,7 +134,7 @@ fn usage(message: &str) -> ExitCode {
 /// Runs `binary`, then writes the profile to `out` and prints the summary.
 fn profile(
     binary: &Path,
-    functions: &[String],
+    functions: &HashMap<String, String>,
     args: &[String],
     dir: &Path,
     out: &Path,
@@ -303,15 +303,17 @@ struct Symbols {
 /// build `main` and what it calls may all be inside `hex_main`.
 const ENTRIES: [&str; 2] = ["hex_main", "hex_release_globals"];
 
-/// A symbol `hx<index>_...`: the Hex function `index`.
-fn hex_index(symbol: &str) -> Option<usize> {
+/// The symbol `hx<number>_...` that `hex` gave the function of `symbol`,
+/// which LLVM may have added to, as in `hx0_Main_fib.cold`.
+fn hex_function(symbol: &str) -> Option<&str> {
+    let symbol = symbol.split('.').next()?;
     let digits = symbol.strip_prefix("hx")?;
     let end = digits.find('_')?;
-    digits[..end].parse().ok()
+    digits[..end].parse::<usize>().ok().map(|_| symbol)
 }
 
 impl Symbols {
-    fn read(binary: &Path, functions: &[String]) -> Result<Symbols, String> {
+    fn read(binary: &Path, functions: &HashMap<String, String>) -> Result<Symbols, String> {
         use object::{Object, ObjectSection, ObjectSymbol, SectionKind, SymbolKind};
         let data = std::fs::read(binary).map_err(|e| cli::io_text(&e))?;
         let file = object::File::parse(&*data).map_err(|e| e.to_string())?;
@@ -340,7 +342,7 @@ impl Symbols {
             if name == "hex_start" {
                 anchor = Some(symbol.address());
             }
-            let named = match hex_index(name).and_then(|i| functions.get(i)) {
+            let named = match hex_function(name).and_then(|symbol| functions.get(symbol)) {
                 Some(hex) => (hex.clone(), true, name.to_string()),
                 // The compiled entry, which runs `main`.
                 None if ENTRIES.contains(&name) => (name.to_string(), true, name.to_string()),
@@ -937,9 +939,9 @@ mod tests {
 
     #[test]
     fn hex_symbols_and_rust_symbols_get_readable_names() {
-        assert_eq!(hex_index("hx12_fib"), Some(12));
-        assert_eq!(hex_index("hx3_Array_map_int_"), Some(3));
-        assert_eq!(hex_index("hex_start"), None);
+        assert_eq!(hex_function("hx12_fib"), Some("hx12_fib"));
+        assert_eq!(hex_function("hx3_Array_map.cold.1"), Some("hx3_Array_map"));
+        assert_eq!(hex_function("hex_start"), None);
         assert_eq!(
             demangle("_ZN11hex_runtime5array14hex_array_copy17h0123456789abcdefE"),
             "hex_runtime::array::hex_array_copy"

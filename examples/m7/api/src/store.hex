@@ -1,4 +1,4 @@
-// The book in Turso (the package `turso`, D371): one table, read and written with SQL.
+// The book in SQLite: one table, read and written with SQL.
 
 let schema = `CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY,
@@ -8,20 +8,10 @@ let schema = `CREATE TABLE IF NOT EXISTS expenses (
   kind TEXT NOT NULL
 )`
 
-/** Opens the book at `url`, and on a server that writes, makes its table. */
-pub let connect = (
-  url: string,
-  replication: option<Turso.replication>,
-): result<Turso.t, Sql.sqlError> => {
-  let db = switch replication {
-  | Some(r) => Turso.connect(url, ~replication=r)?
-  | None => Turso.connect(url)?
-  }
-  let follows = switch replication {
-  | Some(Turso.Replica(_)) => true
-  | _ => false
-  }
-  if !follows { let _ = Sql.execute(db, schema, [])? }
+/** Opens the book at `url`, and makes its table when it has none. */
+pub let connect = (url: string): result<Sqlite.t, Sql.sqlError> => {
+  let db = Sqlite.connect(url)?
+  let _ = Sql.execute(db, schema, [])?
   Ok(db)
 }
 
@@ -42,7 +32,7 @@ let expenseOf = (row: array<Sql.value>): option<Contract.Expense.t> =>
 
 /** The expenses, newest first; with `q`, those whose title holds it. */
 pub let list = (
-  db: Turso.t,
+  db: Sqlite.t,
   ~q: string="",
 ): result<array<Contract.Expense.t>, Sql.sqlError> => {
   let found =
@@ -56,7 +46,7 @@ pub let list = (
 
 /** Adds an expense checked with `Validate`, and gives it with its id. */
 pub let add = (
-  db: Turso.t,
+  db: Sqlite.t,
   input: Contract.Expense.create,
 ): result<Contract.Expense.t, Sql.sqlError> => {
   let kind = input.kind->Option.getOr(Other)
@@ -81,7 +71,7 @@ pub let add = (
 
 /** What each payer paid, by name. */
 pub let totals = (
-  db: Turso.t,
+  db: Sqlite.t,
 ): result<array<Contract.Expense.total>, Sql.sqlError> => {
   let found =
     Sql.execute(

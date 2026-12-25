@@ -758,6 +758,7 @@ dependencies = [
  "hex-types",
  "inkwell",
  "insta",
+ "sha2",
 ]
 
 [[package]]

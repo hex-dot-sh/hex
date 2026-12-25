@@ -179,6 +179,13 @@ for i in 1 2 3; do
 done
 record compile.go.ms "$(printf '%s\n' "${times[@]}" | sort -n | sed -n 2p)" ms
 
+# The same project with `--release` (D383): from scratch, then with one
+# module changed, which compiles only the units that changed.
+# shellcheck disable=SC2016
+record release.hex.ms "$(cd "$work/big-hex" && "$timeit" -n 1 sh -c 'rm -rf target && "$0" build --release' "$hex")" ms
+sed -i.bak "s/3 \* x + [0-9]*/3 * x + 9/" "$work/big-hex/src/part0.hex"
+record rerelease.hex.ms "$(cd "$work/big-hex" && "$timeit" -n 1 "$hex" build --release)" ms
+
 # The same build after one module changed (`hex dev` on a save): Hex with
 # the cache of the build before. Go compiles its one package again.
 median() { printf '%s\n' "$@" | sort -n | sed -n 2p; }
@@ -226,6 +233,8 @@ for part in $record_parts; do
     echo "| Records $part, $record_n x $part_rounds (ms) | $h | $(value "records.$part.go.ms") (Go) | $(ratio "$h" "$(value "records.$part.go.ms")") |"
 done
 echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
+echo "| Release build, $(cat "$work/project.txt") (ms) | $(value release.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value release.hex.ms)" "$(value compile.go.ms)") |"
+echo "| Release rebuild after one module changed (ms) | $(value rerelease.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rerelease.hex.ms)" "$(value rebuild.go.ms)") |"
 echo "| Rebuild after one module changed (ms) | $(value rebuild.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rebuild.hex.ms)" "$(value rebuild.go.ms)") |"
 for test in plaintext json; do
     for c in ${CONNS:-64 256}; do

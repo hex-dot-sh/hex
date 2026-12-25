@@ -1,5 +1,5 @@
 # Written by `hex`: the exact version of each package.
-manifest = "137da644c7fba8a65161b18220be2770cb2dcad2fbe9778f73ac989bf20aa395"
+manifest = "9274a9b23b9a394ed63d98d4c4ecc63546608baab0fbe14b9f52c3762d125044"
 
 [[git]]
 name = "htmx"
@@ -7,10 +7,3 @@ git = "https://github.com/hex-dot-sh/htmx"
 tag = "v0.0.1"
 commit = "468c6495c02b09f27f60077d17ef9ff88dc40dc1"
 checksum = "d5444412daea9a06f7c7fcff4837293de883eaea71acf44248a7654ae0ab7c71"
-
-[[git]]
-name = "turso"
-git = "https://github.com/hex-dot-sh/turso-replica"
-tag = "v0.0.1"
-commit = "4ad83980fb7a3000d7c74b27952e3c556e38148d"
-checksum = "ef058cc1cf71920a16dd5996708baf6f791088e4f6990acd18476cb24850d3ec"

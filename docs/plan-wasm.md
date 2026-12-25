@@ -1,0 +1,348 @@
+# Rencana target WASM: program Hex yang jalan di browser
+
+**Status: arahnya disetujui (Damaera, 2026-12-25: "Lanjut"); dikerjakan
+sesudah v0.1.0 terbit (REL20).** WA1 selesai, di luar repo. Cara menunggu
+event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
+spec-nya (WA2) di bawah, disetujui hari itu juga. Sebelum v0.1 tidak ada kode compiler
+atau runtime yang diubah. Tugasnya berawalan `WA`, di luar milestone.
+Ditulis supaya paket `Ui` nanti bisa jalan di web.
+Paket `Ui` sendiri tidak dikerjakan di sini.
+
+Sumber: D101 (ukuran), D106 (rancangan lama), D133 (island dibatalkan),
+D172 butir 3 (web interaktif `Ui`), D313 (kebutuhan playground), D389,
+`docs/plan-m8.md`, dan prototipe di bawah.
+
+## Yang sudah dibuktikan prototipe (2026-12-25)
+
+Di salinan di luar repo (`~/hex-wasm-proto`), codegen LLVM ditambal
+seperlunya, dan runtime mini dirakit dari berkas `hex-runtime` yang asli.
+Program Hex sungguhan dikompilasi ke `wasm32-unknown-unknown` dan
+dijalankan di Node 24 (V8).
+
+- **Sama dengan native:** kelima program `examples/m1/`, satu program
+  berbentuk Elm (`model`, `update`, `view`, pohon variant), `Map`, `i128`,
+  JSON, dan hasil banyak nilai (D309) mencetak keluaran yang sama persis
+  dengan `hex build --release`, tanpa objek yang bocor.
+- **Tail call jalan:** 5 juta panggilan bersama antara dua fungsi dengan
+  parameter berbeda tidak menambah stack.
+- **Panic** berhenti dengan pesan dan baris yang sama.
+- **Menunggu event jalan:** dengan JSPI, program Hex berhenti di tengah
+  sebuah panggilan sementara event loop JavaScript tetap berputar.
+
+Ukuran (Hex `O2`, runtime `opt-level = "z"`, tanpa `wasm-opt`):
+
+| Program | raw | gzip | brotli |
+| --- | --- | --- | --- |
+| `hello.hex` | 20,2 KB | 8,2 KB | 7,2 KB |
+| Bentuk Elm, tanpa DOM | 39,9 KB | 15,0 KB | 12,8 KB |
+| `shapes.hex` (mencetak float) | 49,8 KB | 20,5 KB | 17,8 KB |
+| `Map`, `i128`, float | 107,6 KB | 38,2 KB | 32,7 KB |
+| `Json.parse` dan derive, lewat `sonic-rs` | 235,9 KB | 78,6 KB | 66,6 KB |
+
+Kecepatan, satu kali ukur dan kasar: `fib(35)` ditambah 20 pohon biner
+sedalam 16 selesai dalam 133 ms di wasm dan sekitar 90 ms native.
+
+### WA1: di browser, dengan DOM (2026-12-25)
+
+Satu program Hex berbentuk Elm: penghitung, input teks, dan 1.000 baris
+dengan tombol. `view` membuat pohon baru dan `diff` ditulis dalam Hex.
+Crate `[native]` memakai `hex-ffi` tanpa perubahan dan memanggil JavaScript
+milik paket. Dicoba dengan dua cara menunggu event:
+
+| Mesin | Closure | JSPI |
+| --- | --- | --- |
+| WebKit (Safari 26.6.2) | jalan, 1 ms per klik | **tidak ada JSPI** |
+| Chrome 159 | jalan, 0,6 ms per klik | jalan, 0,6 ms |
+| Firefox 162 | jalan, 1 ms per klik | jalan, 1 ms |
+
+- Angka per klik adalah median 300 klik, sampai DOM berubah dan tanpa waktu
+  gambar; Safari dan Firefox membulatkannya ke 1 ms. WebKit dijalankan
+  lewat WKWebView, bukan aplikasi Safari.
+- Modulnya 25 KB gzip, termasuk crate paket dan tanpa JSON. Tidak ada objek
+  yang bocor sesudah 500 klik dan program selesai. Teks non-ASCII, isi
+  input dan fokus tetap benar.
+- **Closure tidak butuh state yang bisa berubah:** setiap event memasang
+  closure sekali pakai berikutnya, yang membawa model barunya. `main`
+  sudah selesai saat event pertama datang, jadi nilai top-level tidak boleh
+  dilepas selama masih ada pendengar.
+- **Crate paket dan runtime bentrok kalau di-build dengan LTO,** karena
+  masing-masing membawa `std`. Tanpa LTO keduanya bisa di-link.
+
+**Belum dibuktikan:** Safari di iPhone, program besar, dan crate paket yang
+di-build dengan versi Rust lain dari runtime (di native ini D379).
+
+## Cakupan terkecil yang berguna untuk `Ui`
+
+`hex build --release --target wasm32-browser` menulis `<nama>.wasm` dan
+`<nama>.js` (glue kecil yang memuatnya). Di dalamnya:
+
+- bahasa lengkap dan `lib/core`, kecuali `Task`, `Shared`, `SharedMap`
+  dan `Channel`;
+- `Console` ke konsol browser, dan panic yang menghentikan programnya;
+- jam, angka acak, dan zona waktu dari browser;
+- crate `[native]` milik paket yang di-build untuk wasm dan boleh
+  memanggil JavaScript yang dibawa paket itu. Inilah jalan `Ui` ke DOM,
+  jadi DOM, vdom dan `Cmd` tetap di paket, sesuai D389;
+- closure Hex yang bisa dipegang dan dipanggil crate paket saat ada event
+  (D390 butir 4).
+
+Yang sengaja tidak masuk: modul DOM bawaan, island dan `@client` (D133),
+hydration, playground, WASI, dan `hex dev` untuk wasm.
+
+## Yang tidak didukung di browser
+
+Memakai yang di bawah ini harus menjadi error saat compile yang menunjuk
+pemakaiannya, bukan gagal saat jalan.
+
+| Kelompok | Sebab |
+| --- | --- |
+| `Task`, `Shared`, `SharedMap`, `Channel` | task butuh stack sendiri; wasm tidak bisa menukar stack |
+| `Fs`, `File`, `Process`, `Env`, `Flag` | tidak ada di browser |
+| `Net`, `Dgram`, `Dns`, `Tls`, `Http.serve`, `Postgres`, `Sqlite`, `Query` | tidak ada soket |
+| `Http.fetch` | bisa lewat `fetch` browser, tetapi ditunda; `Ui` melakukannya lewat paketnya |
+| `Crypto` selain acak, `Compress`, `Regex`, `Toml`, `Markdown`, `Jwt` | bisa menyusul satu per satu; masing-masing menambah ukuran |
+| `Task.isolate` | panic menghentikan seluruh program |
+| `hex test`, `-cover`, `hex prof` | logika diuji di host |
+
+Akibat untuk draf `Ui`: `Cmd` dan `App` di `docs/plan-m8.md` (T304)
+memakai `Task` dan `Channel`. Untuk web, `Cmd` harus berupa data yang
+dikerjakan sisi browser lalu kembali sebagai event.
+
+Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
+18.2. JSPI ada sejak Chrome 137 (Mei 2025), Firefox 153
+(Juli 2026) dan Safari 27 (September 2026). Angka dari data MDN,
+2026-12-17.
+
+## Yang harus berubah
+
+### `hex-codegen`
+
+1. **Lebar nilai objek.** Ini perubahan yang tidak disebut D106. String
+   sampai 7 byte disimpan di dalam nilai pointer 64-bit (D131), padahal
+   pointer wasm32 hanya 32-bit. Di prototipe batasnya menjadi 3 byte, dan
+   elemen array objek 4 byte, bukan 8. Jadi lowering perlu tahu target.
+   Header objek dan slot field tetap sama.
+   - Alternatifnya `Memory64`, yang membuat semua tata letak tetap. Tidak
+     diusulkan: Safari baru mendukungnya di 27.3 (14 Desember 2026).
+2. **Alamat sebagai tipe sendiri di IR.** Alamat fungsi dan tabel sekarang
+   `u64`. Di wasm runtime menunggu 32-bit; linker hanya memberi peringatan
+   lalu program berhenti saat jalan (kena di `hex_json_parse`). Peringatan
+   itu juga harus dijadikan error.
+3. **Konvensi panggilan.** Backend wasm LLVM belum mendukung `tailcc`, dan
+   `musttail` tanpa `tailcc` menolak fungsi yang parameternya berbeda.
+   Prototipe memakai konvensi C dengan tanda `tail`, yang menjadi
+   `return_call` selama fitur `tail-call` nyala. LLVM tidak menjaminnya
+   seperti `musttail`, jadi perlu test yang memeriksa modul hasilnya.
+4. **Tanpa mekanisme native:** landing pad, tabel unwind, bagian
+   `hex_code`, `main` C, cek stack dan budget task dilewati. Header task
+   menjadi satu variabel global.
+5. **Target baru** di `target.rs`, dan error untuk fungsi runtime yang
+   tidak ada di browser.
+
+### `hex-runtime`
+
+- **Tetap satu crate, dipilah dengan `cfg`,** bukan crate `no_std` baru
+  seperti D106. Sepuluh berkas (`object`, `string`, `array`, `bytes`,
+  `num`, `show`, `hash`, `once`, `json`, `stats`) terkompilasi untuk
+  wasm32 dengan dua perubahan: batas string pendek, dan tipe parameter
+  fungsi di `json`. `std` tersedia di target itu, dan linker membuang yang
+  tidak dipakai.
+- **Versi wasm** untuk `alloc`, `io`, `panic`, `arena`, `task`, `unwind`
+  dan jam. Dependency berat (`ring`, `rusqlite`, `mio`, `rustls`,
+  mimalloc) hanya untuk target native.
+- Dari 410 nama fungsi `hex_*` di codegen dan `lib/`, 151 sudah ada di
+  runtime mini. Sisanya sebagian besar jaringan, kripto, task dan test.
+  Yang masih perlu untuk cakupan di atas terutama `Math`, `Char`, sisa
+  `Bytes`, waktu dan acak.
+- **JSON:** `sonic-rs` mendorong ukuran ke 78,6 KB gzip, di atas batas
+  50 KB di D101. Parser kecil sendiri untuk wasm (seperti D106), dengan
+  test yang sama terhadap kedua parser.
+
+### `hex-cli`
+
+- `--target wasm32-browser` dengan `--release`. Tanpa `--release` memberi
+  error yang menjelaskan bahwa Cranelift tidak menghasilkan wasm.
+- **Linker:** `cc` tidak bisa menautkan wasm. Pilihannya `wasm-ld` dari
+  LLVM yang ditanam, `rust-lld` dari Rust pengguna, atau `zig`, yang sudah
+  dipakai untuk target Linux (D127). Prototipe memakai `rust-lld`.
+- **Runtime wasm** di `runtimes/wasm32-browser/`, seperti target lain.
+- **Crate `[native]`** di-build untuk `wasm32-unknown-unknown`, dan berkas
+  JavaScript paket ikut disalin. Target ini masuk ke daftar library jadi
+  (D89), supaya pemakai `Ui` tidak perlu memasang Rust.
+- **Glue JS** ditulis `hex`, bukan pengguna. Sesudah panic atau stack
+  habis, glue menolak semua panggilan berikutnya, karena memorinya tidak
+  lagi bisa dipercaya.
+
+## Draf spec (WA2)
+
+Teks bahasa Inggris di bawah siap dipindah ke `docs/spec/` saat target ini
+dibuat. Belum masuk ke sana sekarang, karena spec itu dibaca pengguna v0.1.
+Disetujui Damaera, 2026-12-25.
+
+### Overview, "Non-goals for v1"
+
+> - JavaScript output; ReScript already covers that. A Hex program runs in a
+>   browser as WebAssembly instead (reference, section 13).
+
+### Reference, section 13: "Programs in the browser" (baru)
+
+> `hex build --release --target wasm32-browser` builds a program for the
+> browser: `<name>.wasm` and `<name>.js`, a module that starts it.
+>
+> ```html
+> <script type="module">
+>   import { start } from "./app.js";
+>   await start();
+> </script>
+> ```
+>
+> - **`main`** runs once, with an empty array of arguments. The program stays
+>   when `main` returns `Ok()`, with its top-level values, so that events can
+>   call it. An `Error` is written to the console, and ends the program.
+> - **`Console`** writes to the browser's console. `Time`, `Date`, local time
+>   zones and `Crypto.randomBytes` ask the browser.
+> - **Panics** end the whole program: the message goes to the console, and
+>   what the page shows stays as it is. Later events do nothing. A stack
+>   overflow does the same.
+> - **Not available:** `Task`, `Shared`, `SharedMap`, `Channel`, and what
+>   needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`,
+>   `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). A program that
+>   reaches one of them does not build:
+>
+>   ```
+>   error: `Task.spawn` is not available in the browser
+>     --> src/main.hex:12:3
+>      = help: do the work in the page, and take its result as an event
+>   ```
+>
+> - **Browsers:** those with WebAssembly tail calls: Chrome 112, Firefox 121,
+>   Safari 18.2 and later.
+> - **Without `--release`** the build is an error: only the LLVM backend
+>   writes WebAssembly.
+
+### Reference, section 13: "Native code from Rust" (tambahan)
+
+Tabel tipe:
+
+> | Rust | Hex |
+> | --- | --- |
+> | `bool` | `bool` |
+> | `()`, as a result | `unit` |
+> | `Callback<T>`, as a parameter | `T => unit` |
+
+Sesudah tabel:
+
+> A `Callback<T>` is a Hex function that Rust keeps and calls later:
+>
+> ```rust
+> #[export]
+> pub fn on_event(listener: Callback<String>) {
+>     LISTENER.set(Some(listener));
+> }
+> ```
+>
+> ```rescript
+> // Generated by hex build
+> pub let onEvent: (string => unit) => unit
+> ```
+>
+> - **Calling:** `listener.call(value)`, as often as wanted. Rust owns the
+>   callback: dropping it releases the function and what it captured.
+> - **Parameters:** one, of any type that crosses the boundary; a `#[record]`
+>   or `#[variant]` carries more. The function gives nothing back.
+> - **`let mut`:** Rust may store the function, so it cannot change a
+>   `let mut` variable (section 5).
+> - **When:** in the browser, at any time on the page's main thread. In other
+>   programs, only while the task that is inside an export of the crate runs
+>   it; anywhere else, and in an `#[export(blocking)]`, `call` panics.
+> - **Panics** of the function pass through `call` and leave the export as a
+>   Hex panic. In the browser they end the program.
+
+### Reference, section 13: "JavaScript of a package" (baru)
+
+> A crate built for the browser may call JavaScript that its package brings:
+>
+> ```toml
+> [native]
+> crate = "native"
+> js = "native/ui.js"   # copied beside the program, and loaded with it
+> ```
+>
+> ```js
+> // `program.memory` is the program's memory; `program.exports` has the
+> // functions of the crate.
+> export default (program) => ({
+>   apply(address, length) { /* ... */ },
+> });
+> ```
+>
+> ```rust
+> #[link(wasm_import_module = "ui")]   // the name of the Hex package
+> extern "C" {
+>     fn apply(address: *const u8, length: usize);
+> }
+> ```
+>
+> - **From JavaScript to Rust:** the crate's `#[no_mangle]` functions whose
+>   names start with the crate's name and `_`, such as `ui_event`.
+> - Other targets do not read `js`.
+> - `hex publish` puts the file in the archive, and builds
+>   `wasm32-browser` with `--native-targets all`.
+
+### Pilihan di draf ini (disetujui Damaera, 2026-12-25)
+
+1. **Closure di luar browser.** Tipenya ada di semua target,
+   tetapi di native hanya boleh dipanggil selama task yang memanggil crate
+   itu masih di dalamnya. Memanggil Hex dari thread Rust sembarang butuh
+   task dan stack Hex, dan itu pekerjaan sendiri. Alternatifnya, melarang
+   `Callback` di native, menyulitkan paket yang jalan di dua target.
+2. **`js` di `[native]`,** satu berkas modul ES per paket, tanpa bundler
+   dan tanpa npm.
+3. **Tanpa `--release` menjadi error,** bukan diam-diam memakai LLVM.
+4. **`bool` dan `()` di jembatan** ikut di sini. `bool` memang sudah diminta
+   D389 untuk `Ui`; `()` ditemukan kurang saat WA1.
+
+## Risiko
+
+| Risiko | Tingkat | Penanganan |
+| --- | --- | --- |
+| Closure lewat `#[export]` mengubah spec dan menambah masa hidup objek yang dipegang Rust | sedang | dirinci di WA2; test bocor untuk closure yang dilepas, diganti, dan tidak pernah dipanggil |
+| Dua tata letak objek; bug yang hanya muncul di wasm | sedang | contoh dan test yang sama dijalankan di kedua target; tanda tangan yang tidak cocok menjadi error |
+| `tail` bukan jaminan LLVM | sedang | test memeriksa `return_call`; naik ke LLVM yang mendukung konvensinya kalau perlu |
+| Ukuran modul `Ui` | sedang | batas 50 KB gzip tanpa JSON dijaga test; parser JSON kecil |
+| Biaya tetap: setiap fungsi runtime baru perlu keputusan "ada di browser atau tidak" | sedang | daftar satu tempat, dan test yang gagal kalau ada fungsi yang belum digolongkan |
+| Bentrok dengan rilis v0.1, yang mengubah berkas build yang sama | rendah kalau sesudah v0.1 | urutan di D390 butir 2 |
+
+## Tugas
+
+Setiap tugas berakhir dengan test sendiri. Tugas yang menyentuh codegen
+atau runtime juga menjalankan `bench/check.sh --stats-only`, dan hasil
+native tidak boleh berubah.
+
+- [x] **WA1: Prototipe kedua, di luar repo.** Selesai 2026-12-25; hasilnya
+  di atas. Rencana diteruskan.
+- [x] **WA2: Spec.** Draf disetujui 2026-12-25. Target, modul yang tidak ada, arti panic, JavaScript
+  di paket native, dan closure di `#[export]`. Teksnya di "Draf spec"; pindah ke
+  `docs/spec/` saat target ini dibuat, di WA6 dan WA9.
+- [ ] **WA3: Lebar pointer dan tipe alamat di IR.** Tanpa target baru dan
+  tanpa perubahan hasil native.
+- [ ] **WA4: Runtime dipilah.** `cargo check` untuk wasm32 lolos;
+  dependency berat pindah ke target native.
+- [ ] **WA5: Backend LLVM untuk wasm32.** Termasuk test `return_call` dan
+  test tanda tangan.
+- [ ] **WA6: `hex build --target wasm32-browser`.** Linker, glue, runtime
+  di arsip; `examples/m1/` sama dengan native.
+- [ ] **WA7: Error untuk yang tidak ada di browser,** dengan daftar
+  golongan setiap fungsi runtime.
+- [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, acak, dan
+  parser JSON kecil.
+- [ ] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,
+  library jadi, dan closure di `#[export]`.
+- [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks
+  dan daftar 1.000 baris jalan di tiga browser; ukuran dijaga test; Linux
+  arm64 dan x86-64 menghasilkan modul yang jalan.
+
+Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan
+sesudahnya WA7 sampai WA9. Dependency baru yang mungkin diminta: mesin
+wasm untuk test (`wasmi`, disetujui di D106 lalu batal bersama D133), atau
+Node di mesin test. Ditanyakan di WA5.

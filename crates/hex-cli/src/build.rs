@@ -10,10 +10,11 @@
 //! A Cranelift build keeps its compiled functions in
 //! `target/cache/<binary>` at the program's root, the package's directory
 //! or the file's, and a rebuild compiles only the functions that changed
-//! (T95, D69). A `--release` build keeps the object of its last build in
-//! `target/cache/<binary>-release` and takes it when the program is the
-//! same (FV34).
+//! (T95, D69). A `--release` build keeps the objects of its units in
+//! `target/cache/<binary>.release` and compiles only the units that
+//! changed (FV34, D383).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -258,14 +259,14 @@ pub(crate) fn build_named(
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
-/// index, for `hex prof` (T139).
+/// symbol, for `hex prof` (T139).
 pub(crate) fn build_listed(
     path: &Path,
     opt: Opt,
     dir: &Path,
     name: &str,
     mounts: &Mounts,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     named(path, opt, Target::host(), dir, name, mounts, true)
 }
 
@@ -278,7 +279,7 @@ fn named(
     name: &str,
     mounts: &Mounts,
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let package_dir = path
         .parent()
         .and_then(Path::parent)
@@ -297,7 +298,7 @@ pub(crate) fn build_into_listed(
     path: &Path,
     opt: Opt,
     dir: &Path,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     compile(
         path,
         opt,
@@ -330,7 +331,7 @@ fn compile(
     mounts: &Mounts,
     natives: &[PathBuf],
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -421,7 +422,7 @@ fn compile_file(
     mounts: &Mounts,
     natives: &[PathBuf],
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -506,10 +507,20 @@ fn compile_file(
     };
     emit_for(&program, stem, opt, target, output, root, natives).map_err(fail)?;
     let names = match listed {
-        true => program.functions.iter().map(|f| f.name.clone()).collect(),
-        false => Vec::new(),
+        true => symbols(&program, opt),
+        false => HashMap::new(),
     };
     Ok((output.to_path_buf(), names))
+}
+
+/// The name of each compiled function by its symbol, for `hex prof`.
+fn symbols(program: &hex_codegen::ir::Program, opt: Opt) -> HashMap<String, String> {
+    let symbols = match opt {
+        Opt::None => backend::symbols(program),
+        Opt::Speed => hex_codegen::units::symbols(program),
+    };
+    let names = program.functions.iter().map(|f| f.name.clone());
+    symbols.into_iter().zip(names).collect()
 }
 
 /// The compile cache that the members of a workspace share (T188, D69):
@@ -572,20 +583,34 @@ fn save_cache(cache: &Cache, path: &Path, keep_unused: bool) {
     }
 }
 
-/// The object of `program` through the cache that the workspace at `root`
-/// shares.
-fn shared_object(
-    program: &hex_codegen::ir::Program,
+/// Runs `build` with the cache of the binary `stem`, for `opt` and
+/// `target`, and keeps what it left there: a file of its own, or the one
+/// that the workspace at `root` shares.
+fn with_cache<T>(
     stem: &str,
+    opt: Opt,
     root: &Path,
     target: Target,
-) -> Result<Vec<u8>, String> {
-    let name = if target.native {
-        "workspace".to_string()
-    } else {
-        format!("workspace-{}", target.name())
-    };
+    build: impl FnOnce(&mut Cache) -> Result<T, String>,
+) -> Result<T, String> {
+    let shared = shared_root().as_deref() == Some(root);
+    let mut name = if shared { "workspace" } else { stem }.to_string();
+    if !target.native {
+        name = format!("{name}-{}", target.name());
+    }
+    // Apart from the functions of the Cranelift builds, so that neither
+    // build pushes out what the other left (D383).
+    if opt == Opt::Speed {
+        name.push_str(".release");
+    }
     let path = cache_path(root, &name);
+    if !shared {
+        let mut cache = Cache::load(&path);
+        let built = build(&mut cache)?;
+        stats(stem, opt, &cache, 0);
+        save_cache(&cache, &path, false);
+        return Ok(built);
+    }
     SHARED.with(|shared| {
         let mut shared = shared.borrow_mut();
         let shared = shared.as_mut().expect("the caller found it set");
@@ -598,13 +623,13 @@ fn shared_object(
         };
         let cache = &mut shared.caches[at].1;
         let before = cache.misses();
-        let object = backend::object_cached_on(program, stem, cache, target, threads())?;
-        stats(stem, cache, before);
-        Ok(object)
+        let built = build(cache)?;
+        stats(stem, opt, cache, before);
+        Ok(built)
     })
 }
 
-/// How many threads a debug build compiles functions on (T451): as many
+/// How many threads a build compiles on (T451, D383): as many
 /// as the machine has, or `HEX_BUILD_THREADS` when it is a number above 0.
 /// Not documented for users; the tests compare builds on one thread and
 /// on many, and a Linux machine with little memory can use fewer.
@@ -616,13 +641,14 @@ fn threads() -> usize {
 }
 
 /// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
-/// which the tests of the shared cache read.
-fn stats(stem: &str, cache: &Cache, before: usize) {
+/// or how many units with `--release`, which the tests of the cache read.
+fn stats(stem: &str, opt: Opt, cache: &Cache, before: usize) {
     if std::env::var_os("HEX_BUILD_STATS").is_some() {
-        eprintln!(
-            "hex: {stem}: {} functions compiled",
-            cache.misses() - before
-        );
+        let what = match opt {
+            Opt::None => "functions",
+            Opt::Speed => "units",
+        };
+        eprintln!("hex: {stem}: {} {what} compiled", cache.misses() - before);
     }
 }
 
@@ -632,8 +658,8 @@ pub(crate) fn cache_path(root: &Path, stem: &str) -> PathBuf {
     root.join("target").join("cache").join(stem)
 }
 
-/// Compiles `program` and links it with the runtime into `output`; a
-/// Cranelift build uses the cache at the program's root, `root`.
+/// Compiles `program` and links it with the runtime into `output`, using
+/// the cache at the program's root, `root`.
 pub(crate) fn emit(
     program: &hex_codegen::ir::Program,
     stem: &str,
@@ -658,157 +684,25 @@ pub(crate) fn emit_for(
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;
     crate::link::check_linker(target)?;
-    let object = match opt {
-        Opt::None => {
-            let path = if target.native {
-                cache_path(root, stem)
-            } else {
-                cache_path(root, &format!("{stem}-{}", target.name()))
-            };
-            let object = if shared_root().as_deref() == Some(root) {
-                shared_object(program, stem, root, target)?
-            } else {
-                let mut cache = Cache::load(&path);
-                let object =
-                    backend::object_cached_on(program, stem, &mut cache, target, threads())?;
-                stats(stem, &cache, 0);
-                save_cache(&cache, &path, false);
-                object
-            };
-            object
-        }
-        Opt::Speed => {
-            let path = if target.native {
-                cache_path(root, &format!("{stem}-release"))
-            } else {
-                cache_path(root, &format!("{stem}-release-{}", target.name()))
-            };
-            release_cached(program, stem, target, &path)?
-        }
+    let objects = match opt {
+        Opt::None => vec![with_cache(stem, opt, root, target, |cache| {
+            backend::object_cached_on(program, stem, cache, target, threads())
+        })?],
+        Opt::Speed => release_objects(program, stem, root, target)?,
     };
     let temp = cli::TempDir::new("hex-build")
         .map_err(|e| format!("cannot create a temporary directory: {}", cli::io_text(&e)))?;
-    let object_path = temp.path().join(format!("{stem}.o"));
-    std::fs::write(&object_path, object).map_err(|e| {
-        format!(
-            "cannot write `{}`: {}",
-            object_path.display(),
-            cli::io_text(&e)
-        )
-    })?;
-    crate::link::link(target, &object_path, &runtime, natives, output)
-}
-
-/// The object of a `--release` build through the cache at `path` (FV34):
-/// LLVM compiles the whole program at once, so the cache keeps the object
-/// of the last build, with a key of the program after lowering, the
-/// binary's name, the target and this `hex` executable. A build whose key
-/// is the same takes the object as it is; any other compiles it again and
-/// writes the cache.
-fn release_cached(
-    program: &hex_codegen::ir::Program,
-    stem: &str,
-    target: Target,
-    path: &Path,
-) -> Result<Vec<u8>, String> {
-    let key = release_key(program, stem, target);
-    if let Some(object) = (std::fs::read(path).ok()).and_then(|bytes| cached_object(bytes, &key)) {
-        release_stats(stem, false);
-        return Ok(object);
+    let mut paths = Vec::with_capacity(objects.len());
+    for (index, object) in objects.into_iter().enumerate() {
+        let path = temp.path().join(match index {
+            0 => format!("{stem}.o"),
+            _ => format!("{stem}.{index}.o"),
+        });
+        std::fs::write(&path, object)
+            .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
+        paths.push(path);
     }
-    let object = release_object(program, stem, target)?;
-    release_stats(stem, true);
-    if let Err(e) = write_release_cache(path, &key, &object) {
-        eprintln!(
-            "hex: cannot write the build cache `{}`: {}; the next build \
-             compiles everything again",
-            path.display(),
-            cli::io_text(&e)
-        );
-    }
-    Ok(object)
-}
-
-/// The start of a release cache file, with the format's version.
-const RELEASE_MAGIC: &[u8; 8] = b"HEXRELO1";
-
-type ReleaseKey = [u8; 16];
-
-/// The object in a release cache file `bytes` when it was written with
-/// `key`.
-fn cached_object(mut bytes: Vec<u8>, key: &ReleaseKey) -> Option<Vec<u8>> {
-    let head = RELEASE_MAGIC.len() + key.len();
-    if bytes.len() <= head || &bytes[..8] != RELEASE_MAGIC || &bytes[8..head] != key {
-        return None;
-    }
-    Some(bytes.split_off(head))
-}
-
-/// Writes the release cache through a rename, so that a build that stops
-/// halfway leaves the old file.
-fn write_release_cache(path: &Path, key: &ReleaseKey, object: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut bytes = Vec::with_capacity(RELEASE_MAGIC.len() + key.len() + object.len());
-    bytes.extend_from_slice(RELEASE_MAGIC);
-    bytes.extend_from_slice(key);
-    bytes.extend_from_slice(object);
-    let temp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(&temp, path)
-}
-
-/// The key of a release build: two independent 64-bit hashes of the
-/// program's lowered form, the binary's name, the target, and the
-/// version, size and time of this `hex`, so that a `hex` built again with
-/// another backend does not take an object of the old one.
-fn release_key(program: &hex_codegen::ir::Program, stem: &str, target: Target) -> ReleaseKey {
-    use std::fmt::Write as _;
-    use std::hash::Hasher;
-
-    struct Feed([std::hash::DefaultHasher; 2]);
-    impl std::fmt::Write for Feed {
-        fn write_str(&mut self, s: &str) -> std::fmt::Result {
-            for hasher in &mut self.0 {
-                hasher.write(s.as_bytes());
-            }
-            Ok(())
-        }
-    }
-    let mut feed = Feed([
-        std::hash::DefaultHasher::new(),
-        std::hash::DefaultHasher::new(),
-    ]);
-    // Different starts make the two hashes independent.
-    feed.0[1].write(b"second");
-    let exe = std::env::current_exe()
-        .and_then(std::fs::metadata)
-        .ok()
-        .map(|m| (m.len(), m.modified().ok()));
-    let _ = write!(
-        feed,
-        "hex {} {exe:?}\0{stem}\0{}\0{}\0{program:?}",
-        env!("CARGO_PKG_VERSION"),
-        target.name(),
-        target.native
-    );
-    let [a, b] = feed.0.map(|h| h.finish());
-    let mut key = [0; 16];
-    key[..8].copy_from_slice(&a.to_le_bytes());
-    key[8..].copy_from_slice(&b.to_le_bytes());
-    key
-}
-
-/// With `HEX_BUILD_STATS` set, says whether a `--release` build compiled
-/// the program or took it from the cache.
-fn release_stats(stem: &str, compiled: bool) {
-    if std::env::var_os("HEX_BUILD_STATS").is_some() {
-        match compiled {
-            true => eprintln!("hex: {stem}: compiled with LLVM"),
-            false => eprintln!("hex: {stem}: taken from the release cache"),
-        }
-    }
+    crate::link::link(target, &paths, &runtime, natives, output)
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).
@@ -816,18 +710,41 @@ const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was bui
      build `hex` with LLVM (`cargo build -p hex-cli --features llvm`), \
      or leave out `--release` to build with Cranelift";
 
-/// The object file for `--release`, through LLVM (T92).
+/// The object files for `--release`, through LLVM (T92, D383).
 #[cfg(feature = "llvm")]
-fn release_object(
+fn release_objects(
     program: &hex_codegen::ir::Program,
     stem: &str,
+    root: &Path,
     target: Target,
-) -> Result<Vec<u8>, String> {
-    hex_codegen::llvm::object_for(program, stem, target)
+) -> Result<Vec<Vec<u8>>, String> {
+    with_cache(stem, Opt::Speed, root, target, |cache| {
+        hex_codegen::llvm::objects_for(program, stem, target, cache, threads(), limits())
+    })
+}
+
+/// How large the units of `--release` are: the default, or from
+/// `HEX_RELEASE_UNIT` statements on. Not documented for users; the tests
+/// cut small programs with it.
+#[cfg(feature = "llvm")]
+fn limits() -> hex_codegen::units::Limits {
+    let mut limits = hex_codegen::units::Limits::default();
+    if let Some(least) = std::env::var("HEX_RELEASE_UNIT")
+        .ok()
+        .and_then(|n| n.trim().parse().ok())
+    {
+        limits.least = least;
+    }
+    limits
 }
 
 #[cfg(not(feature = "llvm"))]
-fn release_object(_: &hex_codegen::ir::Program, _: &str, _: Target) -> Result<Vec<u8>, String> {
+fn release_objects(
+    _: &hex_codegen::ir::Program,
+    _: &str,
+    _: &Path,
+    _: Target,
+) -> Result<Vec<Vec<u8>>, String> {
     Err(NO_LLVM.to_string())
 }
 

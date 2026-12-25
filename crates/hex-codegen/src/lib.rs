@@ -6,6 +6,8 @@
 //! A `--release` build first puts small functions and closures in place of
 //! their calls ([`inline`], T200), then removes the bounds checks that
 //! cannot fail ([`checks`], T203).
+//! It compiles a large program in several units at the same time, and keeps
+//! them in a cache too ([`units`], D383).
 //! M1: plain reference counting (no Perceus yet); see docs/roadmap.md.
 
 pub mod backend;
@@ -24,5 +26,6 @@ pub mod parts;
 pub mod rc;
 pub mod target;
 pub mod unique;
+pub mod units;
 
 pub use lower::{lower, lower_release, lower_tests, lower_tests_with};

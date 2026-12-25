@@ -201,6 +201,8 @@ Masih di sini (2026-11-14):
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
+| D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
+| D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 
 ---
 
@@ -4622,6 +4624,7 @@ Masih di sini (2026-11-14):
   adanya.
 
 ## [2026-11-24] D172. UI lintas-target dengan primitif bergaya React Native (M8)
+- **Diubah D389 (2026-12-25):** `Ui` menjadi paket, bukan M8.
 - **Konteks:** Damaera ingin Hex punya UI yang bisa dikompilasi ke native
   desktop, mobile dan web dari satu pohon, dengan style bergaya Tailwind
   dan state bergaya Elm. Spec belum menyebut GUI, desktop atau mobile.
@@ -11268,6 +11271,7 @@ Masih di sini (2026-11-14):
   `docs/plan-release.md` (draf, belum disetujui)
 
 ## [2026-12-04] D328. `Ui` yang digerakkan server di desktop dan mobile
+- **Diubah D389 (2026-12-25):** `Ui` menjadi paket; M8 tidak ada.
 - **Konteks:** `Htmx.Component` (D149, T232, selesai 2026-12-01) sudah
   UI yang digerakkan server untuk web: `update` jalan di server, `model`
   ikut di halaman bertanda tangan, tiap `msg` satu request, server tidak
@@ -12599,6 +12603,32 @@ dijawab D377 (`0.1.0-pre.1`).
   completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
 - **Keputusan:** (a) (Damaera, 2026-12-23).
 
+## [2026-12-24] D383. Build `--release` di-cache dan paralel (FV34, mengubah D69)
+- **Konteks:** `--release` mengompilasi seluruh program sebagai satu modul
+  LLVM, di satu thread, dan tanpa cache (D69). Situs hex.sh butuh 47,6 s
+  CPU, lawan 2,0 s untuk build debug, juga saat tidak ada yang berubah.
+- **Opsi:** (a) cache seluruh objek saja; (b) program dibagi menjadi unit
+  yang dikompilasi bersamaan dan di-cache satu per satu; (c) seperti (b)
+  dengan ThinLTO dari LLVM.
+- **Keputusan:** (b). Damaera menyetujui cache lalu paralel (2026-12-24);
+  rinciannya dari hasil ukur:
+  - Program di bawah 12.000 pernyataan IR tetap satu unit. Yang lebih
+    besar dipotong per modul Hex, dan batasnya tidak bergantung pada
+    jumlah thread, jadi binary-nya sama di setiap mesin.
+  - Tiap unit membawa salinan fungsi kecil (sampai 12 pernyataan) dari
+    unit lain untuk di-inline LLVM. Salinan sampai 40 pernyataan menambah
+    kerja LLVM 13% tanpa membuat program lebih cepat.
+  - Kunci cache adalah SHA-256 dari bitcode sebelum optimasi, prosesor
+    dan versi LLVM. File-nya `target/cache/<nama>.release`, terpisah dari
+    cache debug.
+  - Simbol fungsi memakai nomor urut di antara nama yang sama, bukan
+    indeks di program, supaya satu fungsi baru tidak mengubah semua unit.
+  - Cache satu objek utuh dari FV34 (`<nama>-release`, branch
+    `formal-verify`) dihapus saat `main` digabung (2026-12-25): cache per
+    unit mencakupnya, dan sesudah edit hanya unit yang berubah dikompilasi.
+- **Nomor:** D378–D382 dipakai branch lain.
+- **Status:** diputuskan; dikerjakan di branch `release-units`.
+
 ## [2026-12-24] D384. Dasar libc untuk `hex` di Linux (REL3)
 - **Pertanyaan:** binary `hex` di arsip Linux memakai glibc lama atau musl
   statis. Program yang dibuat `hex build` ditaut `cc` di mesin pengguna
@@ -12708,3 +12738,113 @@ dijawab D377 (`0.1.0-pre.1`).
   ditulis sebagai string (`crates/hex-types/src/css.rs`), dengan test yang
   mencocokkan daftar elemennya dengan `Html.hex`.
 - **Status:** dibuat di branch `drop-html-to-hex`.
+
+## [2026-12-25] D389. Yang tetap di stdlib, dan yang menjadi paket (mengubah D172, D267, D328)
+- **Konteks:** sesudah Turso (D371) dan `Htmx` (D387), Damaera: isi stdlib cukup yang sekarang; UI dan WASM
+  menjadi paket terpisah, dan rencananya diubah.
+- **Keputusan** (Damaera, 2026-12-25):
+  - **`Ui` menjadi paket sendiri,** bukan modul bawaan, dan M8 bukan lagi
+    milestone Hex. `docs/plan-m8.md` menjadi draf rencana paket itu.
+    Yang sudah diputuskan D172 tentang bentuk `Ui` tetap.
+  - **Game engine** juga paket sendiri, kalau jadi dibuat.
+  - **WASM keluar dari rencana** (diubah D390 hari itu juga: target
+    browser untuk paket, sesudah v0.1). Target `wasm32` dan runtime-nya harus ada
+    di compiler dan runtime Hex, jadi tidak bisa seluruhnya menjadi paket;
+    hanya jembatan ke browser yang bisa. Run di situs jalan lewat server
+    (D352, D375). Dibuka lagi hanya dengan keputusan baru.
+  - **`Formal`** (dengan `FormalHtml` dan `FormalPlay`) dipisah sesudah
+    v0.1. `hex verify`, `hex test` dan type checker mengenalnya, jadi
+    caranya diputuskan dulu.
+  - **Situs hex.sh** dipisah sesudah v0.1: `site/web`, `site/cloudflare`
+    dan `site/run` pindah; spec, `install.sh`, dan materi Learn dan panduan
+    tetap di repo ini, karena test compiler menjalankan contohnya. Aurelle
+    boleh menjadi paket lebih dulu. Alasannya: dari 68 commit yang
+    menyentuh `site/` sejak 2026-12-01, 40 juga mengubah `lib/`, `crates/`
+    atau `docs/spec/`.
+  - **Tetap bawaan:** `Jwt` dan `Http.Cookie`
+    (umum dipakai; D370 tidak berubah), `Postgres`, `Sqlite`, `Sql` dan `Query` (compiler
+    mengenal dialeknya), `PageTest` (D387), `Markdown`, `Toml` dan `Regex`
+    (bagian Rust-nya di runtime; sebagai paket native dari git pemakainya
+    butuh Rust).
+- **Yang dibutuhkan paket `Ui` dan game dari Hex,** sesudah v0.1:
+  - task yang tetap di main thread;
+  - library sistem yang diminta crate native ikut di-link;
+  - `bool` di jembatan `#[export]`.
+- **Status:** diputuskan. Belum ada kode yang dipindah.
+
+## [2026-12-25] D390. Target WASM untuk paket `Ui` (mengubah D389)
+- **Konteks:** D389 mengeluarkan WASM dari rencana dan hanya membukanya
+  lagi dengan keputusan baru. Pada hari yang sama Damaera meminta worktree
+  untuk target WASM, supaya paket `Ui` bisa jalan di web. Bagian lain D389
+  tidak dipertanyakan: `Ui` tetap paket, dan tidak ada M8. Rancangannya di
+  `docs/plan-wasm.md` (draf).
+- **Yang baru diketahui (prototipe di luar repo, 2026-12-25):** compiler
+  Hex yang ditambal menghasilkan modul wasm32 yang jalan. `examples/m1/`
+  dan satu program berbentuk Elm mencetak keluaran yang sama dengan native;
+  yang berbentuk Elm 15 KB gzip tanpa DOM. Dua hal tidak ada di D106:
+  string pendek di dalam pointer (D131) tidak muat di pointer 32-bit, dan
+  backend wasm LLVM belum mendukung `tailcc`. Keduanya punya jalan keluar
+  yang sudah dicoba. Prototipe kedua hari itu juga jalan dengan DOM di
+  Chrome 159, Firefox 162 dan mesin WebKit Safari 26.6.2.
+- **1. Apakah WASM kembali ke rencana?**
+  - (a) Ya, hanya target `wasm32-browser` untuk paket seperti `Ui`; tanpa
+    island, modul DOM bawaan, atau playground.
+  - (b) Tidak; D389 tetap. `Ui` di web memakai `update` di server atau
+    halaman statis (D172 butir 3 (b) dan (c)).
+  - **Usulan:** (a). Tanpa target ini `Ui` interaktif di web butuh satu
+    perjalanan ke server per event, dan bagian compiler-nya tidak bisa
+    ditulis sebagai paket.
+- **2. Kapan, terhadap v0.1?**
+  - (a) Sesudah v0.1.0 terbit (REL20). Yang boleh sekarang hanya prototipe
+    kedua di luar repo (WA1).
+  - (b) Sekarang, di branch sendiri, digabung sesudah v0.1.
+  - (c) Masuk v0.1.
+  - **Usulan:** (a). Rilis sedang mengubah build, arsip runtime dan
+    `hex-codegen` yang sama, dan `Ui` sendiri baru sesudah v0.1. (b)
+    berarti branch panjang yang terus disesuaikan; (c) menunda rilis.
+- **3. Tata letak objek di wasm:**
+  - (a) wasm32: pointer 32-bit, string pendek sampai 3 byte.
+  - (b) `Memory64`: tata letak tetap sama dengan native, tetapi hanya di
+    Safari 27.3 (14 Desember 2026) ke atas.
+  - **Usulan:** (a), sudah dicoba.
+- **4. Cara program menunggu event browser.** `#[export]` tidak menerima
+  closure, jadi JavaScript tidak bisa memanggil balik ke Hex.
+  - (a) JSPI: fungsi paket seperti `nextEvent()` menghentikan program
+    sampai ada event. Tanpa perubahan bahasa, dan bentuk loop-nya bisa sama
+    dengan desktop. Butuh Chrome 137, Firefox 153 (Juli 2026) atau Safari
+    27 (September 2026).
+  - (b) Closure boleh lewat `#[export]`: jalan di browser yang punya tail
+    call (Safari 18.2 ke atas), tetapi menambah kemampuan jembatan Rust,
+    jadi spec berubah.
+  - **Usulan awal:** (a). **Diganti sesudah WA1 menjadi (b).** Safari
+    26.6.2 tidak punya JSPI, sedangkan closure jalan di ketiga mesin
+    dengan kecepatan yang sama. Harganya spec `#[export]` berubah: satu
+    tipe parameter baru, closure yang dipanggil di main thread.
+  - **Keputusan:** (b) (Damaera, 2026-12-25).
+- **5. Panic di browser:** (a) menghentikan seluruh program, dengan pesan
+  di konsol (D106 U5); (b) unwinding lewat exception wasm.
+  **Usulan:** (a).
+- **Yang ikut diubah:** catatan di D389, roadmap dan `docs/plan-m8.md`
+  (sudah). Overview dan reference di WA2. D172 butir 3 (web interaktif
+  `Ui`) tetap dijawab di rencana paketnya; jalan (a) di sana terbuka lagi.
+- **Nomor:** D390 belum dipakai di branch atau worktree mana pun
+  (diperiksa 2026-12-25; tertinggi D389).
+- **Status:** butir 1, 2, 3 dan 5 diputuskan sesuai usulan (Damaera,
+  2026-12-25: "Lanjut"), lalu butir 4 (b) sesudah mencoba demo WA1. Draf
+  spec di `docs/plan-wasm.md` (WA2) dan empat pilihannya disetujui hari itu
+  juga. Belum dibuat; menunggu v0.1.0 (REL20).
+
+## [2026-12-25] D391. Repo Hex tidak memakai paket `turso` (melengkapi D371)
+- **Konteks:** sesudah Turso keluar dari stdlib (D371), `examples/m7` masih
+  memakainya dari GitHub, jadi contoh dan test penerimaannya ikut mem-build
+  paket di repo lain.
+- **Keputusan (Damaera, 2026-12-25):** repo Hex tidak perlu Turso.
+  - `examples/m7` memakai `Sqlite.connect`. Penulis dan replica-nya
+    menjadi dua server di satu file: `BOOK_ROLE=writer` dan
+    `BOOK_ROLE=reader`. `BOOK_PEER` dan `BOOK_TOKEN` dihapus.
+  - Replikasi diuji dan dicontohkan di repo paketnya.
+  - Paket native dari git tetap diuji di sini oleh
+    `a_native_package_from_git_is_built_from_source`.
+  - Yang tetap: petunjuk compiler "`Turso` is a package now", rujukan ke
+    paketnya di spec, dan catatan sejarah.
+- **Status:** dibuat.

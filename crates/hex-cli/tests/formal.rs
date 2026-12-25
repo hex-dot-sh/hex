@@ -1546,7 +1546,7 @@ fn hex_verify_writes_the_page_of_each_model_check() {
         assert_eq!(release.status, 1, "{}", release.stderr);
         assert_eq!(release.stdout, all.stdout);
         assert_eq!(release.stderr, all.stderr);
-        // FV34: the second build takes the object from the release cache.
+        // FV34: the second build takes its units from the release cache.
         let again = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(["verify", "--release"])
             .current_dir(&dir)
@@ -1555,7 +1555,7 @@ fn hex_verify_writes_the_page_of_each_model_check() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&again.stderr);
         assert!(
-            stderr.starts_with("hex: formal-verify-verify: taken from the release cache\n"),
+            stderr.starts_with("hex: formal-verify-verify: 0 units compiled\n"),
             "{stderr}"
         );
         assert_eq!(String::from_utf8_lossy(&again.stdout), all.stdout);
@@ -1685,10 +1685,11 @@ struct Player {
 impl Drop for Player {
     fn drop(&mut self) {
         // The server is a child of `hex verify`: the whole process group
-        // goes, as with Ctrl-C.
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", self.child.id())])
-            .status();
+        // goes, as with Ctrl-C. Not with the program `kill`: Debian's reads
+        // only the first digit of `-1234`, and `-1` is every process.
+        // SAFETY: a signal to the group that `play` made, whose leader is
+        // not waited for yet.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
