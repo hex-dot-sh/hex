@@ -81,6 +81,10 @@ pub fn enable_quietly() {
 /// Adds to this thread's counts with `f`, when counting is on.
 #[inline]
 pub fn count(f: impl FnOnce(&Counters)) {
+    // Nothing turns counting on in the browser: no code for it there.
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     if HEX_STATS_ON.load(Ordering::Relaxed) {
         MINE.with(|counters| f(counters));
     }

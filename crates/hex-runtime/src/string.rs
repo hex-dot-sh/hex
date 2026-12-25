@@ -31,7 +31,7 @@ use std::sync::atomic::Ordering;
 pub const STRING_DATA: usize = HEADER_SIZE + 8;
 
 /// The most bytes of a string held in its value (D131).
-pub const INLINE_MAX: usize = 7;
+pub const INLINE_MAX: usize = std::mem::size_of::<usize>() - 1;
 
 // The text of a short string is read from the bytes of its value, the
 // lowest first.
@@ -155,6 +155,13 @@ pub fn string_of(text: &[u8]) -> *mut Header {
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
+/// The bytes of all of `parts`: added in 64 bits, as the same string many
+/// times may be more than 32-bit addresses hold.
+unsafe fn lengths(parts: &[*const Header]) -> usize {
+    let total = parts.iter().map(|p| bytes(p).len() as u64).sum();
+    crate::object::in_memory(total)
+}
+
 /// The strings `parts` one after the other, in one new string of the size
 /// they make (T91).
 ///
@@ -162,7 +169,7 @@ pub fn string_of(text: &[u8]) -> *mut Header {
 ///
 /// Each part must be a live string.
 pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
-    let total = parts.iter().map(|p| bytes(p).len()).sum();
+    let total = lengths(parts);
     build(total, |mut at| {
         for part in parts {
             let part = bytes(part);
@@ -266,8 +273,8 @@ pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
 /// `a`, handed over, followed by the strings `parts`, which are borrowed
 /// and none of which is `a`.
 unsafe fn appended(a: *mut Header, parts: &[*const Header]) -> *mut Header {
-    let extra: usize = parts.iter().map(|p| bytes(p).len()).sum();
-    if is_inline(a) && bytes(&a).len() + extra <= INLINE_MAX {
+    let extra = lengths(parts);
+    if is_inline(a) && bytes(&a).len() as u64 + extra as u64 <= INLINE_MAX as u64 {
         // Still short: no object.
         let mut all = [0u8; INLINE_MAX];
         let mut len = 0;

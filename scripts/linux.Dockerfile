@@ -39,4 +39,7 @@ RUN arch=$(uname -m) \
     && zig version
 RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 
+# The runtime for programs in the browser (D390) is checked for its target.
+RUN rustup target add wasm32-unknown-unknown
+
 WORKDIR /src

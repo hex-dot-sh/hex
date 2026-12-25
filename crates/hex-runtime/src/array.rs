@@ -138,9 +138,10 @@ pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Heade
     let count = len(object);
     let sep = crate::string::bytes(&sep);
     let total = (0..count)
-        .map(|i| crate::string::bytes(&object_at(object, i)).len())
-        .sum::<usize>()
-        + sep.len() * count.saturating_sub(1) as usize;
+        .map(|i| crate::string::bytes(&object_at(object, i)).len() as u64)
+        .sum::<u64>()
+        + sep.len() as u64 * count.saturating_sub(1);
+    let total = crate::object::in_memory(total);
     crate::string::build(total, |mut at| {
         for index in 0..count {
             if index > 0 {

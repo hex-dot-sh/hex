@@ -31,10 +31,20 @@ pub type Location<'a> = (&'a str, u32, u32);
 ///   at main.hex:4:5
 /// ```
 pub fn panic_text(message: &str, location: Option<Location>) -> String {
-    match location {
-        Some((file, line, col)) => format!("panic: {message}\n  at {file}:{line}:{col}\n"),
-        None => format!("panic: {message}\n"),
+    // Put together without `format!`, whose code every program in the
+    // browser would carry for this alone.
+    let mut text = String::from("panic: ");
+    text.push_str(message);
+    if let Some((file, line, col)) = location {
+        text.push_str("\n  at ");
+        text.push_str(file);
+        for number in [line, col] {
+            text.push(':');
+            text.push_str(&number.to_string());
+        }
     }
+    text.push('\n');
+    text
 }
 
 /// A panic a task is unwinding for: its message, for `Task.isolate`
@@ -48,12 +58,17 @@ pub struct Failure {
 /// Ends the program with a panic.
 pub fn panic_message(message: &str, location: Option<Location>) -> ! {
     write_stderr(panic_text(message, location).as_bytes());
+    // In the browser there is no status: the program stops where it is.
+    #[cfg(target_family = "wasm")]
+    std::process::abort();
+    #[cfg(not(target_family = "wasm"))]
     std::process::exit(PANIC_STATUS)
 }
 
 /// Records a panic of the running task, which the compiled code then
 /// unwinds. Outside Hex code, or while the task is already unwinding (D22:
 /// a panic during unwinding), it ends the program at once.
+#[cfg(not(target_family = "wasm"))]
 pub fn record(message: &str, location: Option<Location>) {
     let text = panic_text(message, location);
     let Some(header) = crate::unwind::current_header() else {
@@ -75,6 +90,12 @@ pub fn record(message: &str, location: Option<Location>) {
         let message = message.to_string();
         (*header).failure = Box::into_raw(Box::new(Failure { message, text }));
     }
+}
+
+/// Ends the program: in the browser a panic does not unwind.
+#[cfg(target_family = "wasm")]
+pub fn record(message: &str, location: Option<Location>) -> ! {
+    panic_message(message, location)
 }
 
 /// A panic with a message from the compiler, such as `division by zero`,

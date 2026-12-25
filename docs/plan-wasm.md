@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 selesai. Cara menunggu
+selesai, di luar repo; WA3 dan WA4 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -158,8 +158,8 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
   Yang masih perlu untuk cakupan di atas terutama `Math`, `Char`, sisa
   `Bytes`, waktu dan acak.
 - **JSON:** `sonic-rs` mendorong ukuran ke 78,6 KB gzip, di atas batas
-  50 KB di D101. Parser kecil sendiri untuk wasm (seperti D106), dengan
-  test yang sama terhadap kedua parser.
+  50 KB di D101. Di wasm dipakai parser Hex di stdlib (WA4), yang di
+  native membaca ulang teks yang ditolak `sonic-rs`.
 
 ### `hex-cli`
 
@@ -335,16 +335,29 @@ native tidak boleh berubah.
   sekarang mengikuti aturan yang sama. Buktinya: IR LLVM dan objek
   Cranelift dari 143 program di `examples/`, `bench/` dan `site/` (build
   biasa, `--release`, dan test) sama persis dengan sebelumnya.
-- [ ] **WA4: Runtime dipilah.** `cargo check` untuk wasm32 lolos;
-  dependency berat pindah ke target native.
+- [x] **WA4: Runtime dipilah.** Selesai 2026-12-25. Tiga golongan di
+  `crates/hex-runtime/src/lib.rs`: modul yang sama di native dan browser,
+  modul dengan versi browser di `src/wasm/`, dan modul yang hanya native.
+  Satu-satunya dependency di wasm adalah `memchr`. Dua belas program
+  (`examples/m1/`, bentuk Elm, `Map`, `i128`, tail call, arena, JSON 5.000
+  objek) dengan compiler prototipe dan runtime ini mencetak keluaran yang
+  sama dengan native tanpa objek bocor; `hello.hex` 10,2 KB gzip.
+  - **`Json.parse` di browser** memakai parser Hex di stdlib, bukan
+    `sonic-rs`: perilakunya memang acuan, dan kodenya sudah ada di setiap
+    program. 5.000 objek dibaca dan dicetak lagi dalam sekitar 0,1 detik
+    di Node. Jadi parser kecil di WA8 tidak perlu dibuat.
+  - **`Arena.scope`** menjalankan fungsinya di heap.
+  - **Ukuran 32-bit:** jumlah panjang string dihitung dalam 64 bit, supaya
+    gabungan lebih dari 4 GB menjadi `out of memory`, bukan meluap.
+  - `scripts/linux-check.sh` menjalankan clippy untuk target ini.
 - [ ] **WA5: Backend LLVM untuk wasm32.** Termasuk test `return_call` dan
   test tanda tangan.
 - [ ] **WA6: `hex build --target wasm32-browser`.** Linker, glue, runtime
   di arsip; `examples/m1/` sama dengan native.
 - [ ] **WA7: Error untuk yang tidak ada di browser,** dengan daftar
   golongan setiap fungsi runtime.
-- [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, acak, dan
-  parser JSON kecil.
+- [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, dan
+  acak.
 - [ ] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,
   library jadi, dan closure di `#[export]`.
 - [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks

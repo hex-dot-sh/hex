@@ -227,6 +227,19 @@ pub fn count_kept(n: i64) {
     count_live(n);
 }
 
+/// `size` in the machine's own width. With 32-bit addresses a size may be
+/// more than there is to address, which is out of memory (R7).
+#[inline(always)]
+pub(crate) fn in_memory(size: u64) -> usize {
+    #[cfg(target_pointer_width = "64")]
+    return size as usize;
+    #[cfg(not(target_pointer_width = "64"))]
+    match usize::try_from(size) {
+        Ok(size) => size,
+        Err(_) => crate::panic::panic_message("out of memory", None),
+    }
+}
+
 /// A new object of `size` bytes, header included, with a count of 1. The
 /// bytes after the header are zero. It is in the task's arena while the
 /// task has one (T87, D65), else on the heap.
@@ -273,7 +286,7 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 /// As [`hex_alloc`].
 #[inline(always)]
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
-    on_heap(crate::alloc::object(size as usize), size, drop)
+    on_heap(crate::alloc::object(in_memory(size)), size, drop)
 }
 
 /// [`hex_alloc`] without zeroing the bytes after the header (T452): for
@@ -297,7 +310,7 @@ pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *m
     if let Some(arena) = crate::arena::current() {
         return (*arena).alloc_unzeroed(size, drop);
     }
-    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+    on_heap(crate::alloc::object_unzeroed(in_memory(size)), size, drop)
 }
 
 /// [`hex_alloc_fields`], for compiled code that has seen that the task
@@ -313,7 +326,7 @@ pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *m
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap_fields")]
 pub unsafe extern "C" fn hex_alloc_heap_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
-    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+    on_heap(crate::alloc::object_unzeroed(in_memory(size)), size, drop)
 }
 
 /// The object at `memory`, just allocated on the heap: its header, and

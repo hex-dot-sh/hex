@@ -17,6 +17,8 @@ cargo fmt --all -- --check
 
 echo "== cargo clippy =="
 cargo clippy --workspace --all-targets -- -D warnings
+# The runtime for programs in the browser (D390).
+cargo clippy -p hex-runtime-core -p hex-runtime --target wasm32-unknown-unknown -- -D warnings
 
 # HEX_LINUX_QUICK=1 (`scripts/linux.sh --quick`): without the second run of
 # the end-to-end tests with --release, the examples built with --release,
