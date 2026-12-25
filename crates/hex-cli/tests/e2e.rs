@@ -18671,61 +18671,6 @@ fn form_of(contents: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn html_to_hex_turns_snippets_into_code() {
-    // T130 (stdlib §5, overview, D101): `hex html-to-hex` on a messy
-    // snippet: elements and attributes as functions, htmx with routes and
-    // targets as values, `x-*` and `@event` as plain attributes (D133), an
-    // element left open and a stray end tag reported. The code it prints builds,
-    // and renders the same page.
-    use std::io::Write;
-    runtime();
-    let snippet = format!("{}/tests/html-to-hex.html", env!("CARGO_MANIFEST_DIR"));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("html-to-hex")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&std::fs::read(&snippet).unwrap())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    let (code, warnings) = text(&output);
-    assert_eq!(output.status.code(), Some(0), "{warnings}");
-    insta::assert_snapshot!(format!("{warnings}\n{code}"));
-    // The same from a file.
-    let from_file = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["html-to-hex", &snippet])
-        .output()
-        .unwrap();
-    assert_eq!(text(&from_file).0, code);
-    // It builds, after `open Html`, and renders the page.
-    let run = run(
-        "htmltohex",
-        &format!(
-            "open Html\n\n{code}\npub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
-             Console.log(Html.toString(view))\n  Ok()\n}}\n"
-        ),
-        &[],
-    );
-    assert_eq!(run.status, 0, "{}", run.stderr);
-    insta::assert_snapshot!("html_to_hex_rendered", run.stdout.replace("><", ">\n<"));
-    // Errors.
-    let missing = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["html-to-hex", "no-such.html"])
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(1));
-    assert!(text(&missing)
-        .1
-        .starts_with("hex: cannot read `no-such.html`"));
-}
-
-#[test]
 fn sql_runs_statements_through_a_driver() {
     // T131 (stdlib §6, D87, D95, D115): `Sql` over a driver written in Hex,
     // in memory: positional and named arguments, the database's error,

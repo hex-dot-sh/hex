@@ -200,6 +200,7 @@ Masih di sini (2026-11-14):
 | D384 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
+| D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 
 ---
 
@@ -12695,3 +12696,15 @@ dijawab D377 (`0.1.0-pre.1`).
     `Htmx` mendapat modulnya dari image (`RUN_HTMX`).
   - Bagian htmx di stdlib §5 pindah ke `docs/guide.md` di paketnya.
 - **Status:** diputuskan dan dibuat di branch `htmx-package`.
+
+## [2026-12-25] D388. `hex html-to-hex` dihapus
+- **Konteks:** perintah ini mengubah potongan HTML menjadi kode Hex (T130,
+  D101). Tidak ada contoh, situs atau bagian compiler yang memakainya.
+  Kodenya sekitar 2.000 baris, sebagian besar kosakata htmx yang harus
+  mengikuti paket `htmx`, padahal paket itu di luar repo ini (D387).
+- **Keputusan** (Damaera, 2026-12-25): dihapus, sebelum `0.1.0-pre.2`.
+  Bagian D387 tentang perintah ini tidak berlaku lagi.
+- **Yang tetap:** saran di pesan error untuk selector dan target yang
+  ditulis sebagai string (`crates/hex-types/src/css.rs`), dengan test yang
+  mencocokkan daftar elemennya dengan `Html.hex`.
+- **Status:** dibuat di branch `drop-html-to-hex`.

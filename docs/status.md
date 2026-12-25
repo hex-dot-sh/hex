@@ -118,8 +118,7 @@ Yang ada sekarang:
   bertanda tangan, body streaming dan SSE (`Http.sse`), WebSocket
   (`Http.WebSocket.upgrade`), form multipart dengan file, `Http.static`
   dengan `Mime`, `Http.prerender`, dan middleware dasar (`recover`,
-  `csrf`). `hex dev` me-reload browser, dan `hex html-to-hex` mengubah
-  potongan HTML jadi kode Hex. `Alpine` dihapus (D133).
+  `csrf`). `hex dev` me-reload browser. `Alpine` dihapus (D133).
 - **Route bertipe (M6):** route ditulis sekali sebagai konstruktor variant
   dengan `@deriving(Http.Route)` (`@Http.Route.get("/users/:id")
   User({id: int})`). Router (`Http.routes`) memakai `switch` yang
