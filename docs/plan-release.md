@@ -256,6 +256,13 @@ dirinya; tidak ada jalur pencarian baru.
     membuat arsip macOS arm64, dan mengemas `hex` dari tempat lain dengan
     `--from`. Menolak checkout kotor, versi yang tidak cocok, dan binary
     yang memuat `$HOME`. gzip: 52,4 MB; zstd belum dibandingkan.
+  - **`0.1.0-pre.2` terbit (2026-12-25):** dari commit 3993c03 di repo
+    publik, untuk macOS arm64 (43,1 MB), Linux arm64 (49,1 MB) dan Linux
+    x86-64 (52,0 MB). Uji asap 17 langkah lolos di macOS, dan di Debian 12
+    dan Ubuntu 22.04 untuk kedua arsitektur Linux (x86-64 teremulasi).
+    `install.sh` dari `hex.sh` memasangnya di macOS, Debian 12 arm64 dan
+    Ubuntu 22.04 x86-64; Alpine ditolak dengan pesan. Paket `htmx` dan
+    `turso` bisa dipakai dengan `hex` dari arsip di macOS.
 - [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
   `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
   `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil

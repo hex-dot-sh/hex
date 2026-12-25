@@ -227,3 +227,26 @@ let testASnippetOfTwoFilesIsTwoModules = () => {
   Test.equal(answer.ok, true)
   Test.equal(answer.stdout, "3\n")
 }
+
+let testHtmxComesFromTheImage = () => {
+  let main: Runner.file = {path: "src/main.hex", text: "let a = Htmx.script()"}
+  let toml: Runner.file = {
+    path: "hex.toml",
+    text: "[dependencies]\nhtmx = { git = \"https://github.com/hex-dot-sh/htmx\", tag = \"v0.0.1\" }\n",
+  }
+  let made = Runner.withHtmx([toml, main], "source")
+  Test.equal(
+    made->Array.map(f => f.path),
+    ["hex.toml", "src/main.hex", "htmx/hex.toml", "htmx/src/htmx.hex"],
+  )
+  Test.equal(
+    made->Array.get(0)->Option.map(f => f.text),
+    Some("[dependencies]\nhtmx = { path = \"htmx\" }\n"),
+  )
+  let one: Runner.file = {path: "a.hex", text: "let a = Htmx.script()"}
+  Test.equal(
+    Runner.withHtmx([one], "source")->Array.map(f => f.path),
+    ["a.hex", "htmx.hex"],
+  )
+  Test.equal(Runner.withHtmx([main], "source"), [main])
+}

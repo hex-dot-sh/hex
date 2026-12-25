@@ -71,6 +71,8 @@ fn every_run_of_the_site_works() {
     std::fs::write(&package, htmx::source()).unwrap();
     let ran = Command::new(hex)
         .env("RUN_HTMX", &package)
+        // The machine of Run has no internet, so no package is fetched.
+        .env("GIT_ALLOW_PROTOCOL", "none")
         .args(["test", "-v", "-run", "testEveryRunOfTheSite"])
         .env("HEX", hex)
         .env("HEX_RUN_PAGES", "some")

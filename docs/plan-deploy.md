@@ -240,6 +240,9 @@ GitHub (push ke main)
   - Program biasa 0,6 detik. Mesin tidur (`suspend`) saat tidak dipakai;
     program pertama sesudahnya 3,3 detik, dan 16-18 detik sesudah mati
     total (deploy).
+  - Mesin ini tidak mengambil paket. Program yang memakai htmx mendapat
+    paketnya dari image (`RUN_HTMX`), juga proyek yang menulisnya di
+    `hex.toml`. Test `docs_run` menutup git supaya ini ikut teruji.
   - Alamatnya `run.hex.sh`: CNAME ke `hex-run.fly.dev`, tanpa proxy
     Cloudflare, supaya batas laju melihat alamat pengunjung.
 - [x] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
