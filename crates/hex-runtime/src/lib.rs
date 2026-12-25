@@ -43,8 +43,6 @@ pub mod io;
 pub mod json_parse;
 #[cfg_attr(target_family = "wasm", path = "wasm/prof.rs")]
 pub mod prof;
-#[cfg_attr(target_family = "wasm", path = "wasm/task.rs")]
-pub mod task;
 #[cfg_attr(target_family = "wasm", path = "wasm/unwind.rs")]
 pub mod unwind;
 
@@ -100,6 +98,8 @@ pub mod shared;
 pub mod signal;
 #[cfg(not(target_family = "wasm"))]
 pub mod sqlite;
+#[cfg(not(target_family = "wasm"))]
+pub mod task;
 #[cfg(not(target_family = "wasm"))]
 pub mod test;
 #[cfg(not(target_family = "wasm"))]

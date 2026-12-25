@@ -6,19 +6,28 @@
 //! Linux target given that way is linked statically with musl, so the
 //! binary runs on any distribution; a build for the host itself stays
 //! dynamic with the host's C library.
+//!
+//! [`Target::browser`] is not a machine but WebAssembly in a page (D390);
+//! `--target` does not take it yet.
+
+use crate::ir::Width;
 
 /// A processor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Arch {
     X86_64,
     Aarch64,
+    /// WebAssembly with addresses of 32 bits: only in a browser.
+    Wasm32,
 }
 
-/// An operating system.
+/// An operating system, or what stands in for one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Os {
     Linux,
     Macos,
+    /// A page: no files, no threads, and what it has comes from JavaScript.
+    Browser,
 }
 
 /// A machine to build for.
@@ -59,6 +68,24 @@ impl Target {
         }
     }
 
+    /// WebAssembly in a browser.
+    pub fn browser() -> Target {
+        Target {
+            arch: Arch::Wasm32,
+            os: Os::Browser,
+            musl: false,
+            native: false,
+        }
+    }
+
+    /// How wide an address is there, which a program is lowered for.
+    pub fn width(&self) -> Width {
+        match self.arch {
+            Arch::X86_64 | Arch::Aarch64 => Width::W64,
+            Arch::Wasm32 => Width::W32,
+        }
+    }
+
     /// The target named `name` (`x86_64-linux`, `arm64-macos`, ...).
     pub fn parse(name: &str) -> Option<Target> {
         let (arch, os) = name.split_once('-')?;
@@ -87,6 +114,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux) => "aarch64-linux",
             (Arch::X86_64, Os::Macos) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos) => "aarch64-macos",
+            (Arch::Wasm32, _) | (_, Os::Browser) => "wasm32-browser",
         }
     }
 
@@ -99,6 +127,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-darwin",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
+            (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
         }
     }
 
@@ -111,6 +140,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-macosx11.0.0",
             (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
+            (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
         }
     }
 
@@ -124,6 +154,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-linux-gnu.2.28",
             (Arch::X86_64, Os::Macos, _) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
+            (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-freestanding",
         }
     }
 
@@ -209,6 +240,16 @@ mod tests {
         if host.os == Os::Linux {
             assert!(host.prebuilt_name().ends_with("-gnu"));
         }
+    }
+
+    #[test]
+    fn the_browser_has_addresses_of_32_bits() {
+        let browser = Target::browser();
+        assert_eq!(browser.width(), Width::W32);
+        assert_eq!(browser.rust_triple(), "wasm32-unknown-unknown");
+        assert_eq!(Target::host().width(), Width::W64);
+        // `--target` does not take it yet.
+        assert_eq!(Target::parse(browser.name()), None);
     }
 
     #[test]

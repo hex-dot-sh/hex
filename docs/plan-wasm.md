@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 dan WA4 selesai. Cara menunggu
+selesai, di luar repo; WA3 sampai WA5 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -133,12 +133,13 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
    Peringatan itu juga harus dijadikan error.
 3. **Konvensi panggilan.** Backend wasm LLVM belum mendukung `tailcc`, dan
    `musttail` tanpa `tailcc` menolak fungsi yang parameternya berbeda.
-   Prototipe memakai konvensi C dengan tanda `tail`, yang menjadi
-   `return_call` selama fitur `tail-call` nyala. LLVM tidak menjaminnya
-   seperti `musttail`, jadi perlu test yang memeriksa modul hasilnya.
+   Prototipe memakai konvensi C dengan tanda `tail`. Itu ternyata tidak
+   cukup (WA5): optimizer menggabungkan beberapa `return`, dan panggilannya
+   diam-diam menjadi panggilan biasa. Yang dipakai: `tailcc` dan `musttail`
+   sampai optimizer selesai, lalu konvensinya diganti menjadi C.
 4. **Tanpa mekanisme native:** landing pad, tabel unwind, bagian
-   `hex_code`, `main` C, cek stack dan budget task dilewati. Header task
-   menjadi satu variabel global.
+   `hex_code`, `main` C, cek stack, budget task dan arena dilewati, jadi
+   header task tidak dibaca sama sekali.
 5. **Target baru** di `target.rs`, dan error untuk fungsi runtime yang
    tidak ada di browser.
 
@@ -311,7 +312,7 @@ Sesudah tabel:
 | --- | --- | --- |
 | Closure lewat `#[export]` mengubah spec dan menambah masa hidup objek yang dipegang Rust | sedang | dirinci di WA2; test bocor untuk closure yang dilepas, diganti, dan tidak pernah dipanggil |
 | Dua tata letak objek; bug yang hanya muncul di wasm | sedang | contoh dan test yang sama dijalankan di kedua target; tanda tangan yang tidak cocok menjadi error |
-| `tail` bukan jaminan LLVM | sedang | test memeriksa `return_call`; naik ke LLVM yang mendukung konvensinya kalau perlu |
+| Konvensi diganti sesudah optimizer, sebelum LLVM menulis wasm | rendah | tetap `musttail`, jadi LLVM memberi error kalau tidak bisa; test tail call 3 juta tingkat di Node |
 | Ukuran modul `Ui` | sedang | batas 50 KB gzip tanpa JSON dijaga test; parser JSON kecil |
 | Biaya tetap: setiap fungsi runtime baru perlu keputusan "ada di browser atau tidak" | sedang | daftar satu tempat, dan test yang gagal kalau ada fungsi yang belum digolongkan |
 | Bentrok dengan rilis v0.1, yang mengubah berkas build yang sama | rendah kalau sesudah v0.1 | urutan di D390 butir 2 |
@@ -350,8 +351,24 @@ native tidak boleh berubah.
   - **Ukuran 32-bit:** jumlah panjang string dihitung dalam 64 bit, supaya
     gabungan lebih dari 4 GB menjadi `out of memory`, bukan meluap.
   - `scripts/linux-check.sh` menjalankan clippy untuk target ini.
-- [ ] **WA5: Backend LLVM untuk wasm32.** Termasuk test `return_call` dan
-  test tanda tangan.
+- [x] **WA5: Backend LLVM untuk wasm32.** Selesai 2026-12-25.
+  `Target::browser()` dipakai `llvm.rs` seperti target lain; `--target`
+  belum menerimanya (WA6). Program yang lebarnya tidak cocok dengan
+  target ditolak dengan error.
+  - **Tail call dijamin** (lihat "Konvensi panggilan" di atas). Program uji
+    prototipe tidak menangkap masalahnya karena LLVM mengubahnya menjadi
+    loop; `tests/wasm/tails.hex` tidak bisa diubah begitu.
+  - **Hasil lebih dari satu nilai wasm** (`i128`, dan hasil banyak nilai
+    dari D309) ditulis ke tempat yang diberikan pemanggil, dan tail call
+    meneruskan tempat itu. ABI `multivalue` LLVM tidak dipakai: fungsi
+    128-bit bawaan Rust seperti `__multi3` memakai ABI yang lama.
+  - **Test** (`crates/hex-codegen/tests/wasm.rs`) menjalankan program di
+    Node 22 ke atas, dengan `rust-lld --fatal-warnings`: `examples/m1/`,
+    setiap jenis nilai, tail call, panic, dan program yang dibagi beberapa
+    unit. Tanpa Node atau target Rust-nya test itu dilewati, kecuali
+    `HEX_REQUIRE_WASM=1`, seperti di image Linux.
+  - Keluaran native 145 program (dua backend, dan objek untuk dua target lain)
+    sama persis dengan sebelumnya.
 - [ ] **WA6: `hex build --target wasm32-browser`.** Linker, glue, runtime
   di arsip; `examples/m1/` sama dengan native.
 - [ ] **WA7: Error untuk yang tidak ada di browser,** dengan daftar
@@ -365,6 +382,5 @@ native tidak boleh berubah.
   arm64 dan x86-64 menghasilkan modul yang jalan.
 
 Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan
-sesudahnya WA7 sampai WA9. Dependency baru yang mungkin diminta: mesin
-wasm untuk test (`wasmi`, disetujui di D106 lalu batal bersama D133), atau
-Node di mesin test. Ditanyakan di WA5.
+sesudahnya WA7 sampai WA9. Test memakai Node, bukan `wasmi` (Damaera,
+2026-12-25), jadi tidak ada dependency Rust baru.

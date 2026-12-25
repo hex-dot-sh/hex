@@ -2,7 +2,7 @@
 //! it. They run when the `llvm` feature is on, as it is for `hex`.
 #![cfg(feature = "llvm")]
 
-use hex_codegen::ir::Width;
+use hex_codegen::target::Target;
 use hex_codegen::{lower, lower_release_for};
 use hex_syntax::{parse, SourceFile};
 use hex_types::{check, resolve_program, NoFiles};
@@ -292,9 +292,10 @@ fn tables_of_strings_hold_addresses_of_either_width() {
     let parsed = parse(&file);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
     let checked = check(&parsed.module, &mut res);
-    for (width, values, objects) in [(Width::W32, 22, 43), (Width::W64, 44, 21)] {
-        let program = lower_release_for(&file, &parsed.module, &res, &checked, width).unwrap();
-        let ir = hex_codegen::llvm::ir(&program, "main").expect("compiles");
+    for (goal, values, objects) in [(Target::browser(), 22, 43), (Target::host(), 44, 21)] {
+        let program =
+            lower_release_for(&file, &parsed.module, &res, &checked, goal.width()).unwrap();
+        let ir = hex_codegen::llvm::ir_for(&program, "main", goal).expect("compiles");
         let table = (ir.lines())
             .find(|line| line.starts_with("@hx_table") && line.contains("[65 x ptr]"))
             .unwrap_or_else(|| panic!("no table in:\n{ir}"));

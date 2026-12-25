@@ -1,0 +1,8 @@
+:0 a:1 abc:3 abcd:4 a longer word:13 é:2 😀:4
+red, green 0, navy true red, green 1, navy true
+Map.fromEntries([("one", 1), ("two", 2), ("three", 3), ("fourteen", 14)]) Some(3) None
+1000000000000000000000000000000 142857142857142857142857142857 1 0.30000000000000004 NaN
+(100, 60000, 2.5, 'é')
+[1, 3, 5, 9] [3, 5] Some(9)
+{"id":1,"title":"a longer title","done":true,"score":2.5}
+Ok({id: 7, title: "abc", done: false, score: 1000.0})
