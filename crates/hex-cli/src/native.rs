@@ -1253,18 +1253,22 @@ fn rendered_errors(stdout: &str) -> String {
     out
 }
 
+/// The static library in what cargo reported: the last one, since cargo
+/// reports the crate it was asked for after the crates it depends on, and
+/// those may make a static library too (R28).
 fn staticlib_path(stdout: &str) -> Option<PathBuf> {
+    let mut found = None;
     for line in stdout.lines() {
         let Some(start) = line.find("\"filenames\"") else {
             continue;
         };
         for path in json_strings(&line[start..]) {
             if path.ends_with(".a") {
-                return Some(PathBuf::from(path));
+                found = Some(PathBuf::from(path));
             }
         }
     }
-    None
+    found
 }
 
 fn json_field(line: &str, field: &str) -> Option<String> {
@@ -1664,6 +1668,17 @@ pub fn after(text: String) -> String { text + "\"" }
         let line = r#"{"reason":"compiler-artifact","filenames":["/tmp/libnative.rlib","/tmp/libnative.a"]}"#;
         assert_eq!(
             staticlib_path(line).unwrap(),
+            PathBuf::from("/tmp/libnative.a")
+        );
+    }
+
+    #[test]
+    fn staticlib_path_is_of_the_crate_not_of_a_dependency() {
+        let lines = r#"{"reason":"compiler-artifact","filenames":["/tmp/libside.a","/tmp/libside.rlib"]}
+{"reason":"compiler-artifact","filenames":["/tmp/libnative.a"]}
+{"reason":"build-finished","success":true}"#;
+        assert_eq!(
+            staticlib_path(lines).unwrap(),
             PathBuf::from("/tmp/libnative.a")
         );
     }
