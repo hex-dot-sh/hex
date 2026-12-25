@@ -31,6 +31,7 @@ let hero = () =>
         [
           Aurelle.Page.stack(
             [
+              div([class("landing-mark")], [Html.raw(Frame.mark)]),
               Aurelle.Tag.tag("Hex 0.1, preview"),
               Aurelle.Text.displayLTitle(
                 [text("A small, strict language for whole apps.")],

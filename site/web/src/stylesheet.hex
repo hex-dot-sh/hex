@@ -413,11 +413,19 @@ let docs = (): array<Html.Css.rule> => [
   ),
 ]
 
-/** The landing page (WEB11): the six ideas, and the room inside its closing panel. */
+/** The landing page (WEB11): the large mark, the six ideas, and the room inside its closing panel. */
 let landing = (): array<Html.Css.rule> => {
   // The six ideas sit as three by two, two by three, or one column.
   let ideas = Id("ideas")->descendant(Class(Aurelle.Page.gridClass))
   [
+    // The mark of Hex, large, above the title.
+    rule(Class("landing-mark")->child(Class("mark")), {
+      display: Display.Block,
+      width: Px(144),
+      height: Px(144),
+      // The room inside the box of the mark, so it lines up with the text.
+      marginLeft: Px(-9),
+    }),
     rule(Class("landing-start"), {padding: Raw("40px 44px")}),
     rule(
       Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
