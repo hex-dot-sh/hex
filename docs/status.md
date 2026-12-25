@@ -9,8 +9,8 @@ M1–M6. `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
 `examples/m5/`, `examples/m6/` dan `examples/m7/` jalan persis seperti ditulis dengan
 kedua backend: Cranelift untuk build biasa, LLVM 19 untuk `--release`.
 `examples/m7/` adalah buku pengeluaran bersama: tipe, route, kontrak dan
-derive CSV buatan sendiri di satu paket, server dengan penulis dan
-replica Turso, dan klien bertipe.
+derive CSV buatan sendiri di satu paket, server penulis dan server
+pembaca di satu file SQLite, dan klien bertipe.
 `examples/m6/` adalah workspace dengan tiga member (`contract`, `api`
 dan `web`): halaman htmx 4 dengan pencarian yang memuat lebih dulu,
 progres upload lewat SSE, obrolan lewat WebSocket, upload multipart dan

@@ -1,7 +1,7 @@
 open PageTest
 
 let book = (~writes: bool=true) =>
-  switch Store.connect("sqlite::memory:", None) {
+  switch Store.connect("sqlite::memory:") {
   | Ok(db) => App.app(db, ~writes)
   | Error(e) => panic(Sql.message(e))
   }
@@ -44,7 +44,7 @@ let testTheFormMarksEachWrongField = () => {
   right->PageTest.expect(Text("Added Rice."))
 }
 
-let testAReplicaOnlyReads = () => {
+let testAReaderOnlyReads = () => {
   let page = PageTest.visit(book(~writes=false), "/")
   page
   ->PageTest.expect(Text("This copy only reads; add expenses at the writer."))

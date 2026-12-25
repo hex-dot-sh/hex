@@ -54,8 +54,8 @@ dan yang lebih lama yang disebut di sana). Cek akhir fase lolos
 
 M7 (deriving buatan pengguna) diterima (T436, 2026-12-23): `examples/m7/`,
 sebuah workspace (`contract`, `api`, `client`) dengan derive buatan
-sendiri, `Validate`, `Env.load`, kontrak route, `PageTest` dan replikasi
-Turso, jalan persis seperti ditulis dengan kedua backend di macOS dan
+sendiri, `Validate`, `Env.load`, kontrak route dan `PageTest` di atas
+SQLite, jalan persis seperti ditulis dengan kedua backend di macOS dan
 Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
 keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
 (`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go

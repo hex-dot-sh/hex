@@ -3,7 +3,8 @@
 Aplikasi penerimaan M7 (T436): sebuah buku pengeluaran bersama
 ("patungan"). Setiap pengeluaran punya judul, jumlah dalam sen, siapa
 yang membayar, dan jenisnya. Bukunya bisa ditambah lewat halaman htmx
-atau JSON, diekspor sebagai CSV, dan dibaca dari replica.
+atau JSON, diekspor sebagai CSV, dan dibaca dari server kedua yang hanya
+membaca.
 
 ## Susunan: satu workspace
 
@@ -30,11 +31,9 @@ dengan tiga member:
     `Config.t` yang diperiksa `Validate` (`src/config.hex`). Pengaturan
     yang hilang atau salah menghentikan program sebelum ia melayani
     apa pun.
-  - Database Turso (`src/store.hex`), lewat paket
-    `github.com/hex-dot-sh/turso-replica`, yang di-build dari sumber dan
-    butuh Rust; build pertamanya beberapa menit. Skemanya satu template string
-    beberapa baris. Satu server bisa menjadi penulis, dan server lain
-    menjadi replica-nya. Replica menjawab halaman baca dan menolak
+  - Database SQLite (`src/store.hex`), dengan `Sqlite.connect`. Skemanya
+    satu template string beberapa baris. Server kedua bisa membuka file
+    yang sama sebagai pembaca: ia menjawab halaman baca dan menolak
     tulisan dengan 503.
   - Halaman htmx dengan form yang dibaca sebagai record
     (`Http.Request.formAs`) dan diperiksa `Validate`. Field yang salah
@@ -73,18 +72,14 @@ Pengaturannya:
 - `PORT`: port server (1 sampai 65535).
 - `BOOK_DB`: URL database, misalnya `sqlite::memory:` atau
   `file:book.db`.
-- `BOOK_ROLE`: `writer` atau `replica`, untuk buku yang direplikasi.
-- `BOOK_PEER`: alamat yang didengar penulis, dan yang diikuti replica.
-- `BOOK_TOKEN`: rahasia yang sama di kedua sisi, paling sedikit delapan
-  karakter.
+- `BOOK_ROLE`: `writer` (bawaannya) atau `reader`, untuk server yang
+  hanya membaca.
 
-Satu penulis dan satu replica:
+Satu penulis dan satu pembaca, di satu file:
 
 ```bash
-PORT=8080 BOOK_DB=file:writer.db BOOK_ROLE=writer \
-  BOOK_PEER=127.0.0.1:7400 BOOK_TOKEN=a-shared-secret ./api
-PORT=8081 BOOK_DB=file:replica.db BOOK_ROLE=replica \
-  BOOK_PEER=127.0.0.1:7400 BOOK_TOKEN=a-shared-secret ./api
+PORT=8080 BOOK_DB=file:book.db BOOK_ROLE=writer ./api
+PORT=8081 BOOK_DB=file:book.db BOOK_ROLE=reader ./api
 ```
 
 Halaman `http://localhost:8081/` menampilkan buku yang sama, tanpa form,
@@ -136,12 +131,12 @@ dengan `PageTest`, di atas SQLite dalam memori:
 
 - menambah pengeluaran lewat form;
 - form yang menandai setiap field yang salah, lalu diperbaiki;
-- replica yang hanya membaca;
+- server yang hanya membaca;
 - halaman "About".
 
 Test e2e `m7_acceptance` (`crates/hex-cli/tests/e2e.rs`) menyalin folder
 ini dan mem-build-nya dengan kedua backend. Ia menjalankan penulis dan
-replica-nya, lalu membandingkan keluaran `./client` dengan teks di atas.
-Ia juga membaca halaman replica, menjalankan `hex test`, dan memeriksa
+pembacanya, lalu membandingkan keluaran `./client` dengan teks di atas.
+Ia juga membaca halaman pembaca, menjalankan `hex test`, dan memeriksa
 bahwa `hex api` menulis `openapi.json` dan `client.ts` yang sama dengan
 yang ada di sini.

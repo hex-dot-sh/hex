@@ -82,7 +82,7 @@ pub let home = (expenses: array<Contract.Expense.t>, ~writes: bool) => {
             form(Map.make(), [])
           } else {
             p(
-              [id("replica")],
+              [id("reader")],
               [text("This copy only reads; add expenses at the writer.")],
             )
           },
