@@ -506,8 +506,8 @@ fn rewrite(
         candidates,
         copies,
     };
-    for v in 0..ret {
-        if function.vars[v] != Ty::Obj {
+    for (v, ty) in function.vars.iter().enumerate() {
+        if *ty != Ty::Obj {
             continue;
         }
         let root = families.root(v);
