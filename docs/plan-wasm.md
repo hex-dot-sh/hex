@@ -308,6 +308,43 @@ Sesudah tabel:
 4. **`bool` dan `()` di jembatan** ikut di sini. `bool` memang sudah diminta
    D389 untuk `Ui`; `()` ditemukan kurang saat WA1.
 
+## Cloudflare Workers (prototipe, 2026-12-25)
+
+Belum dijadwalkan dan bukan bagian dari WA1–WA10. Usulannya: paket
+`cloudflare` sendiri, sesudah target browser selesai.
+
+Sebuah handler yang ditulis dalam Hex melayani request di `wrangler dev`
+4.177 (`~/hex-wasm-proto/worker`, dibangun dengan `buildcf.sh`, diuji dengan
+`worker/test.mjs`). Hanya lokal; tidak di-deploy.
+
+- **Route:** HTML dan JSON, dengan derive `Json`, teks non-ASCII, dan error
+  400, 404 dan 422.
+- **`fetch` keluar** lewat JSPI, jadi kode Hex-nya tetap terlihat sinkron.
+  Jalan dengan `compatibility_date` 2026-12-01, tanpa flag tambahan.
+- **30 request bersamaan** selesai dalam 334 ms tanpa jawaban tertukar, dan
+  300 request berikutnya tidak membocorkan objek.
+- **Ukuran:** 274 KB, 84 KB gzip, dengan `sonic-rs`. Batas Workers 64 MiB.
+
+Yang dipelajari:
+
+- **Stack per request.** Request yang menunggu lewat JSPI berbagi satu
+  memori linear, jadi setiap request butuh shadow stack sendiri. Glue
+  menukar `__stack_pointer` saat masuk, dan sesaat sesudah program
+  dilanjutkan. Di prototipe besarnya 128 KB tanpa pengaman: rekursi yang
+  terlalu dalam merusak memori, bukan berhenti dengan panic.
+- **Panic** membuang instance-nya. Request baru memakai instance baru;
+  request yang sedang menunggu di instance lama diselesaikan. Ini berbeda
+  dari glue browser, yang menolak semua panggilan sesudah panic.
+- **Pemuatan.** Workers melarang compile WASM dari byte saat jalan, jadi
+  modulnya diimpor (`import module from "./app.wasm"`), bukan lewat `fetch`.
+- **Handler** adalah closure Hex yang mengembalikan nilai, sedangkan
+  `Callback<T>` di draf spec di atas tidak mengembalikan apa-apa. Paket ini
+  butuh perluasan itu.
+
+Belum ada: D1, KV dan R2; streaming; header request; method dan body untuk
+`fetch` keluar; `Task` satu thread di atas JSPI. Belum diketahui: JSPI,
+waktu mulai, dan batas CPU (10 ms per request di paket gratis) di produksi.
+
 ## Risiko
 
 | Risiko | Tingkat | Penanganan |
