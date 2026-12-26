@@ -314,8 +314,8 @@ dirinya; tidak ada jalur pencarian baru.
     runner-nya sedikit dan job yang terlalu lama menunggu dibatalkan
     GitHub. Rust dikunci di 1.101.0. `scripts/licenses.py` (REL6) jalan di
     job macOS. Cache hanya disimpan dari `main`.
-  - **Waktunya, tanpa cache:** job terlama 13 menit di Linux dan 18 menit
-    di macOS; seluruh run 25 menit, termasuk antrean.
+  - **Waktunya, tanpa cache:** job terlama 11 menit di Linux dan 20 menit
+    di macOS; run hijau pertama 20 menit, lebih lama kalau macOS antre.
   - **Yang ditemukan:** `hex build --release` untuk x86-64 membuat program
     yang crash kalau ada `i128` di record atau array (LLVM memakai
     `movaps` di alamat yang hanya sejajar 8 byte; emulasi tidak
