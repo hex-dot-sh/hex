@@ -41,30 +41,36 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   test:
-    name: ${{ matrix.part }} (${{ matrix.os }})
+    name: ${{ matrix.parts }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04-arm, ubuntu-24.04]
-        part: [crates, cli, formal, e2e, e2e-release]
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+        parts: [crates, cli, formal, e2e, e2e-release]
         include:
           - os: ubuntu-24.04
-            part: postgres
+            parts: postgres
+          # Few jobs here: GitHub has few of these machines, and a job that
+          # waits too long for one is cancelled.
+          - os: macos-15
+            parts: crates e2e e2e-release
+          - os: macos-15
+            parts: cli formal
     steps:
       # With its history: a test looks for the commit that the Zed extension
       # takes the grammar from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ matrix.part == 'cli' && 0 || 1 }}
+          fetch-depth: ${{ contains(matrix.parts, 'cli') && 0 || 1 }}
       - uses: ./.github/actions/setup
         with:
           cache: test
       # `hex publish --native-targets` links Linux libraries with it.
       - name: Zig
-        if: matrix.part == 'cli' && runner.os == 'Linux'
+        if: matrix.parts == 'cli' && runner.os == 'Linux'
         env:
           VERSION: 0.17.1
           SHA256_X86_64: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -91,9 +97,9 @@ jobs:
         env:
           HEX_REQUIRE_TEXTMATE: 1
           HEX_REQUIRE_TREESITTER: 1
-        run: scripts/ci-test.sh ${{ matrix.part }}
+        run: scripts/ci-test.sh ${{ matrix.parts }}
       - name: Licences of what is in hex
-        if: matrix.os == 'macos-15' && matrix.part == 'crates'
+        if: matrix.os == 'macos-15' && contains(matrix.parts, 'crates')
         run: scripts/licenses.py "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
       - name: Disk
         if: always()
