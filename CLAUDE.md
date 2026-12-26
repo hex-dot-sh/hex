@@ -73,15 +73,22 @@ di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
 - Per tugas, hanya test yang tersentuh perubahan yang dijalankan, juga
-  sebelum commit; `cargo test` penuh hanya di akhir fase dan sebelum rilis
-  (diubah Damaera, 2026-12-25). Perubahan yang hanya di `site/`: `hex test`
-  di `site/web` dan `cargo test -p hex-cli --test docs_site`.
+  sebelum commit, ditambah `cargo fmt` dan `cargo clippy`. Test penuh
+  dijalankan CI di GitHub (macOS arm64, Linux arm64 dan x86-64, juga
+  `--release`), bukan di laptop: commit dianggap lolos cek penuh kalau
+  CI-nya hijau, juga di akhir fase dan sebelum rilis (diubah Damaera,
+  2026-12-27). CI jalan saat push ke `main`, di pull request, atau lewat
+  `gh workflow run ci.yml --ref <branch>`. Perubahan yang hanya di
+  `site/`: `hex test` di `site/web` dan
+  `cargo test -p hex-cli --test docs_site`.
 - Tugas yang menyentuh codegen atau runtime: `bench/check.sh
   --stats-only` sebelum commit, dan A/B langsung pada benchmark yang
   relevan kalau tugasnya bisa mengubah kecepatan. Suite benchmark penuh
   (`bench/check.sh`, T81) di akhir fase, di mesin yang tenang.
-- Tugas runtime diuji di macOS dan Linux arm64 (`--quick`, Docker, D47)
-  per tugas; cek Linux penuh di arm64 dan x86-64 di akhir fase.
+- Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
+  kegagalan CI atau mengerjakan kode khusus Linux.
+- Tidak ada di CI, jadi tetap dicek lokal: `bench/`, `scripts/cross.sh`,
+  macOS Intel, dan smoke test arsip rilis.
 
 ## Struktur
 Cargo workspace di `crates/`:
