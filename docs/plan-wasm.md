@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 sampai WA6 selesai. Cara menunggu
+selesai, di luar repo; WA3 sampai WA7 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -417,10 +417,11 @@ native tidak boleh berubah.
     `runtimes/wasm32-browser/`. `hex` dari arsip macOS sudah dicoba
     membangun program web; test-nya juga lolos di Linux arm64.
   - Paket dengan `[native]` ditolak dengan pesan sampai WA9.
-  - Program yang memakai yang tidak ada di browser masih gagal dengan pesan
-    penaut (`undefined symbol`), sampai WA7.
-- [ ] **WA7: Error untuk yang tidak ada di browser,** dengan daftar
-  golongan setiap fungsi runtime.
+- [x] **WA7: Error untuk yang tidak ada di browser.** Selesai 2026-12-26.
+  Pesannya menunjuk baris program, bukan stdlib, dan hanya untuk yang
+  dicapai dari `main`. Daftarnya di `crates/hex-codegen/src/lower/browser.rs`;
+  `tests/browser.rs` gagal kalau ada fungsi runtime yang belum
+  digolongkan.
 - [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, dan
   acak.
 - [ ] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,

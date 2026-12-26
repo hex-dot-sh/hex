@@ -1,0 +1,67 @@
+---
+source: crates/hex-codegen/tests/browser.rs
+expression: "errors(r#\"\nlet hits = Shared.make(0)\n\nlet load = (path: string): result<string, Error.t> => {\n  let text = Fs.readText(path)?\n  Ok(text)\n}\n\nlet waits = (n: int): int => {\n  Task.sleep(~ms=n)\n  n\n}\n\npub let main = (_args: array<string>): result<unit, Error.t> => {\n  let total = Task.scope(s => {\n    s->Task.spawn(() => Console.log(\"x\"))\n    1\n  })\n  let n = Shared.update(hits, n => n + total)\n  let texts = [\"a\"]->Array.map(load)\n  let waited = [1]->Array.map(waits)->Array.map(waits)\n  let answers = [\"a.example\"]->Array.map(Dns.lookup)\n  Log.info(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)\n  Ok()\n}\n\"#)"
+---
+error: `Shared.make` is not available in the browser
+ --> main.hex:2:12
+  |
+2 | let hits = Shared.make(0)
+  |            ^^^^^^^^^^^
+  |
+  = help: a page does one thing at a time, so nothing has to be shared: pass the value on, or keep it in a `let mut` variable
+
+error: `Fs.readText` is not available in the browser
+ --> main.hex:5:14
+  |
+5 |   let text = Fs.readText(path)?
+  |              ^^^^^^^^^^^
+  |
+  = help: a page has no files, processes, arguments or environment variables; a server can read them and send what the page needs
+
+error: `Task.sleep` is not available in the browser
+  --> main.hex:10:3
+   |
+10 |   Task.sleep(~ms=n)
+   |   ^^^^^^^^^^
+   |
+   = help: do the work in the page, and take its result as an event
+
+error: `Task.scope` is not available in the browser
+  --> main.hex:15:15
+   |
+15 |   let total = Task.scope(s => {
+   |               ^^^^^^^^^^
+   |
+   = help: do the work in the page, and take its result as an event
+
+error: `Task.spawn` is not available in the browser
+  --> main.hex:16:8
+   |
+16 |     s->Task.spawn(() => Console.log("x"))
+   |        ^^^^^^^^^^
+   |
+   = help: do the work in the page, and take its result as an event
+
+error: `Shared.update` is not available in the browser
+  --> main.hex:19:11
+   |
+19 |   let n = Shared.update(hits, n => n + total)
+   |           ^^^^^^^^^^^^^
+   |
+   = help: a page does one thing at a time, so nothing has to be shared: pass the value on, or keep it in a `let mut` variable
+
+error: `Dns.lookup` is not available in the browser
+  --> main.hex:22:42
+   |
+22 |   let answers = ["a.example"]->Array.map(Dns.lookup)
+   |                                          ^^^^^^^^^^
+   |
+   = help: a page has no sockets; do this on a server
+
+error: `Log.info` is not available in the browser
+  --> main.hex:23:3
+   |
+23 |   Log.info(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)
+   |   ^^^^^^^^
+   |
+   = help: write to the browser's console with `Console.log` or `Console.error`

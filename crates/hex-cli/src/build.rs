@@ -503,8 +503,9 @@ fn compile_file(
         let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
         failed(path, errors)
     })?;
-    // `[build] tzdata = true` (T165): the copy of the zone database.
-    if mounts.tzdata {
+    // `[build] tzdata = true` (T165): the copy of the zone database. A
+    // browser always has its own.
+    if mounts.tzdata && target.os != Os::Browser {
         program.embed_tzdata();
     }
     // A package's program is `src/main.hex` in the package's directory.

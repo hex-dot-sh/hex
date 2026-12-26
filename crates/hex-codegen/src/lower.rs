@@ -28,6 +28,7 @@ use crate::rc;
 use patterns::Case;
 
 mod arrays;
+pub mod browser;
 mod bytes;
 mod calls;
 mod closures;
@@ -156,6 +157,7 @@ fn lower_as(
         uncounted: HashSet::new(),
         inline,
         cover,
+        uses: (width == Width::W32).then(browser::Uses::new),
         diagnostics: Vec::new(),
     };
     for loaded in &res.files {
@@ -218,6 +220,9 @@ impl Lowerer<'_> {
     /// The program, with its counts inserted, or the errors.
     fn finish(mut self) -> Result<Program, Vec<Diagnostic>> {
         self.write_query_sql();
+        if self.diagnostics.is_empty() {
+            self.report_missing();
+        }
         if !self.diagnostics.is_empty() {
             return Err(self.diagnostics);
         }
@@ -292,6 +297,8 @@ struct Lowerer<'a> {
     /// Whether calls are replaced by what they call (T200) and bounds
     /// checks that cannot fail removed (T203): `--release`.
     inline: bool,
+    /// For the browser: what the code uses, to find what is not there.
+    uses: Option<browser::Uses>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -407,8 +414,9 @@ impl<'a> Lowerer<'a> {
             .map(|v| subst.get(v).cloned().unwrap_or(Type::Error))
             .collect();
         let key = (id, format!("{args:?}{omitted:?}"));
-        if let Some(func) = self.instances.get(&key) {
-            return *func;
+        if let Some(func) = self.instances.get(&key).copied() {
+            self.uses_function(func, id, at);
+            return func;
         }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
@@ -436,6 +444,7 @@ impl<'a> Lowerer<'a> {
             borrowed: Vec::new(),
         });
         self.instances.insert(key, func);
+        self.uses_function(func, id, at);
         self.queue.push_back((func, id, subst, omitted));
         func
     }
@@ -455,6 +464,7 @@ impl<'a> Lowerer<'a> {
             param_types.retain(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)));
             let name = self.program.functions[func.0 as usize].name.clone();
             let file = self.res.def(id).file;
+            self.owned_by(browser::Owner::Function(func), file);
             let mut builder = Builder::new(self, name, subst);
             builder.file = Some(file);
             builder.ret = ret;
@@ -1115,6 +1125,9 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     fn push(&mut self, stmt: Stmt) {
         if !self.dead {
+            if let Stmt::Let(_, Value::Runtime(symbol, _)) = &stmt {
+                self.cx.uses_runtime(symbol);
+            }
             self.body.push(stmt);
         }
     }
@@ -1326,6 +1339,14 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expr(&mut self, expr: &Expr) -> VarId {
+        let before = self.cx.enter(expr);
+        let value = self.expr_here(expr);
+        self.cx.leave(before);
+        value
+    }
+
+    /// [`Self::expr`], with the place of `expr` known ([`browser`]).
+    fn expr_here(&mut self, expr: &Expr) -> VarId {
         match &expr.kind {
             ExprKind::String(text) => {
                 let id = self.cx.string(text);
