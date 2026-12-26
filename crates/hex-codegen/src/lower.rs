@@ -197,6 +197,25 @@ fn lower_as(
     lowerer.finish()
 }
 
+/// The name of a file as a program for the browser says it: everyone who
+/// has the program can read it, and where a package lies on the machine it
+/// was built on is not for them. `/home/ana/ui/src/App.hex` is
+/// `ui/src/App.hex`.
+fn without_folders(name: &str) -> String {
+    let path = std::path::Path::new(name);
+    if !path.is_absolute() {
+        return name.to_string();
+    }
+    let parts: Vec<_> = (path.components())
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    let package = match parts.iter().rposition(|part| part == "src") {
+        Some(src) if src > 1 => src - 1,
+        _ => parts.len() - 1,
+    };
+    parts[package..].join("/")
+}
+
 impl Lowerer<'_> {
     /// The C symbol of a generated native binding, or `None` when `id` is
     /// an ordinary function. The symbol string lives for the process.
@@ -231,6 +250,10 @@ impl Lowerer<'_> {
             counters: plan.counters(),
             counting: plan.counting(),
         });
+        let small = self.inline && program.width == Width::W32;
+        if small {
+            crate::merge::merge(&mut program, &self.uncounted);
+        }
         if self.inline {
             if program.cover.is_none() {
                 crate::once::hoist(&mut program, &self.uncounted);
@@ -241,6 +264,9 @@ impl Lowerer<'_> {
         }
         crate::parts::split(&mut program, &self.uncounted);
         rc::insert_all(&mut program, &self.uncounted);
+        if small {
+            crate::merge::merge(&mut program, &self.uncounted);
+        }
         Ok(program)
     }
 }
@@ -584,7 +610,10 @@ impl<'a> Lowerer<'a> {
         let file = self.file_of(span);
         let at = file.line_col(span.start);
         let location = Location {
-            file: file.name().to_string(),
+            file: match self.program.width {
+                Width::W32 => without_folders(file.name()),
+                Width::W64 => file.name().to_string(),
+            },
             line: at.line,
             col: at.col,
         };

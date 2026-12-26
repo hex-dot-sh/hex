@@ -219,6 +219,26 @@ fn time_and_random_come_from_the_page() {
     }
 }
 
+#[test]
+fn numbers_and_letters_are_those_of_native_programs() {
+    let Some(runtimes) = runtimes() else { return };
+    native_runtime();
+    let dir = TempDir::new("numbers");
+    dir.write("numbers.hex", include_str!("browser/numbers.hex"));
+    for args in [&FOR_BROWSER[..], &[]] {
+        let built = hex(&dir, runtimes, &[args, &["numbers.hex"]].concat());
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    let native = said_by(&mut Command::new(dir.0.join("numbers")));
+    let browser = start(&dir, "numbers.js", "application/wasm");
+    assert!(native.0, "{}", native.2);
+    assert!(native.1.lines().count() > 7000);
+    for (native, browser) in native.1.lines().zip(browser.1.lines()) {
+        assert_eq!(native, browser);
+    }
+    assert_eq!(native, browser);
+}
+
 /// Copies the package `bells`, whose crate and JavaScript are for the
 /// browser, into `dir`.
 fn write_bells(dir: &TempDir) {
@@ -330,9 +350,9 @@ fn the_example_for_the_browser_works_and_is_small() {
     assert!(worked, "{errors}");
     let (size, growth) = said.trim().split_once(' ').expect("two numbers");
     // D101 allows 50 KB with gzip for a program without JSON. This one was
-    // 28 KB when it was written.
+    // 27 KB when it was last measured (D395).
     let size: usize = size.parse().unwrap();
-    assert!(size < 32_000, "rows.wasm is {size} bytes with gzip");
+    assert!(size < 30_000, "rows.wasm is {size} bytes with gzip");
     assert_eq!(growth, "0", "the memory grew in 1,000 events");
 }
 

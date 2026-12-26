@@ -24,6 +24,30 @@ extern "C" {
     /// The offset from UTC of a zone that `zone_name` found, as
     /// `local_offset` gives it.
     fn zone_offset(name: *const u8, len: usize, ms: f64) -> f64;
+    /// Writes `x` as one of [`Digits`] at `out`, which has 128 bytes, more
+    /// than any of them is; its length.
+    #[link_name = "digits"]
+    fn hex_digits(x: f64, form: u32, places: i32, out: *mut u8) -> usize;
+    /// The number that the text at `text` writes.
+    #[link_name = "number"]
+    fn hex_number(text: *const u8, len: usize) -> f64;
+    /// Makes the text at `text` one of capital or small letters, which
+    /// `take` then writes, and gives its length.
+    fn change_case(text: *const u8, len: usize, capital: u32) -> usize;
+    fn take(out: *mut u8);
+}
+
+/// The forms in which JavaScript writes a number.
+#[derive(Clone, Copy)]
+pub enum Digits {
+    /// `toString()`.
+    Shortest,
+    /// `toFixed(places)`, 0 to 100.
+    Fixed,
+    /// `toPrecision(places)`, 1 to 100.
+    Precision,
+    /// `toExponential(places)`, 0 to 100, or the shortest for -1.
+    Exponential,
 }
 
 pub fn print(stream: u32, text: &[u8]) {
@@ -71,4 +95,30 @@ pub fn zone(name: &str) -> Option<String> {
 pub fn offset_in(zone: &str, ms: i64) -> i64 {
     // SAFETY: the page only reads the name, during the call.
     unsafe { zone_offset(zone.as_ptr(), zone.len(), ms as f64) as i64 }
+}
+
+/// The bytes of a text that the page wrote, all of them ASCII.
+const DIGITS: usize = 128;
+
+pub fn digits(x: f64, form: Digits, places: i32) -> String {
+    let mut out = [0u8; DIGITS];
+    // SAFETY: the page writes at most the bytes of `out`.
+    let len = unsafe { hex_digits(x, form as u32, places, out.as_mut_ptr()) };
+    String::from_utf8_lossy(&out[..len.min(DIGITS)]).into_owned()
+}
+
+pub fn number(text: &str) -> f64 {
+    // SAFETY: the page only reads the text, during the call.
+    unsafe { hex_number(text.as_ptr(), text.len()) }
+}
+
+pub fn in_case(text: &str, capital: bool) -> String {
+    // SAFETY: the page reads the text, and then writes as many bytes as it
+    // said, which are UTF-8.
+    unsafe {
+        let len = change_case(text.as_ptr(), text.len(), u32::from(capital));
+        let mut out = vec![0u8; len];
+        take(out.as_mut_ptr());
+        String::from_utf8_unchecked(out)
+    }
 }

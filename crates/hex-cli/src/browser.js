@@ -53,6 +53,31 @@ export async function start() {
     zone_offset: (address, length, ms) =>
       offset(ms, (date) => zoneOffset(zone(text(address, length)), date)),
   };
+  const forms = [
+    (x) => String(x),
+    (x, places) => x.toFixed(places),
+    (x, places) => x.toPrecision(places),
+    (x, places) => x.toExponential(places < 0 ? undefined : places),
+  ];
+  let changed;
+  Object.assign(hex, {
+    digits(x, form, places, out) {
+      const bytes = new TextEncoder().encode(forms[form](x, places));
+      new Uint8Array(memory.buffer, out, bytes.length).set(bytes);
+      return bytes.length;
+    },
+    number: (address, length) => Number(text(address, length)),
+    change_case(address, length, capital) {
+      const whole = text(address, length);
+      changed = new TextEncoder().encode(
+        capital ? whole.toUpperCase() : whole.toLowerCase(),
+      );
+      return changed.length;
+    },
+    take(out) {
+      new Uint8Array(memory.buffer, out, changed.length).set(changed);
+    },
+  });
   const text = (address, length) =>
     new TextDecoder().decode(new Uint8Array(memory.buffer, address, length));
   const program = {

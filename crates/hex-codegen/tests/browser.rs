@@ -142,3 +142,77 @@ fn every_function_of_the_runtime_is_there_or_not() {
         "only in native programs, and not on the list of `lower/browser.rs`: {unlisted:?}"
     );
 }
+
+/// The program `text` for the browser.
+fn lowered(text: &str) -> hex_codegen::ir::Program {
+    let file = SourceFile::new("/home/ana/shop/src/main.hex", text);
+    let parsed = parse(&file);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
+    lower_release_for(&file, &parsed.module, &res, &checked, Width::W32).expect("it compiles")
+}
+
+/// The functions with a body whose name has `part` in it.
+fn kept<'a>(program: &'a hex_codegen::ir::Program, part: &str) -> Vec<&'a str> {
+    (program.functions.iter())
+        .filter(|f| f.name.contains(part) && f.body != [hex_codegen::ir::Stmt::Unreachable])
+        .map(|f| f.name.as_str())
+        .collect()
+}
+
+#[test]
+fn instances_that_are_the_same_are_one_function() {
+    // `even` and `odd` call each other, and are the same for any object;
+    // an `int` is stored another way, and `other` calls another function.
+    let program = lowered(
+        r#"
+let rec even = (x: 'a, n: int): array<'a> =>
+  if n > 90 { [x, x] } else { odd(x, n + 1)->Array.concat(even(x, n + 2)) }
+and odd = (x: 'a, n: int): array<'a> =>
+  if n > 91 { [x] } else { even(x, n + 1)->Array.concat(even(x, n + 3)) }
+
+let rec up = (n: int): int => if n > 90 { n } else { up(n + 1) + up(n + 2) }
+let rec other = (n: int): int => if n > 90 { n } else { up(n + 1) + other(n + 2) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let texts = even("a", 1)->Array.length
+  let lists = even([1], 1)->Array.length
+  let numbers = even(1, 1)->Array.length
+  Console.log(`${texts} ${lists} ${numbers} ${up(1)} ${other(1)}`)
+  Ok()
+}
+"#,
+    );
+    assert_eq!(
+        kept(&program, "even").len(),
+        2,
+        "{:?}",
+        kept(&program, "even")
+    );
+    assert_eq!(
+        kept(&program, "odd").len(),
+        2,
+        "{:?}",
+        kept(&program, "odd")
+    );
+    assert_eq!(kept(&program, "up").len(), 1);
+    assert_eq!(kept(&program, "other").len(), 1);
+}
+
+#[test]
+fn a_program_does_not_say_where_it_was_built() {
+    let program = lowered(
+        r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  if Array.length(args) > 5 { panic("no") }
+  Ok()
+}
+"#,
+    );
+    let files: Vec<_> = program.locations.iter().map(|at| &at.file).collect();
+    assert!(
+        files.iter().any(|file| *file == "shop/src/main.hex"),
+        "{files:?}"
+    );
+    assert!(files.iter().all(|file| !file.starts_with('/')), "{files:?}");
+}

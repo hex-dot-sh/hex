@@ -46,6 +46,8 @@ pub mod clock;
 pub mod crypto;
 #[cfg_attr(target_family = "wasm", path = "wasm/date.rs")]
 pub mod date;
+#[cfg_attr(target_family = "wasm", path = "wasm/decimal.rs")]
+pub mod decimal;
 #[cfg_attr(target_family = "wasm", path = "wasm/entry.rs")]
 pub mod entry;
 #[cfg_attr(target_family = "wasm", path = "wasm/io.rs")]

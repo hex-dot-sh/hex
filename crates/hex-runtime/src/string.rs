@@ -404,8 +404,36 @@ pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8]
     &buffer[at..]
 }
 
+/// The text of a float as `Show` writes it (D6): in the browser, where the
+/// page writes the digits.
+#[cfg(target_family = "wasm")]
+pub(crate) fn with_float_text<R>(x: impl Shown, then: impl FnOnce(&[u8]) -> R) -> R {
+    then(x.shown().as_bytes())
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) trait Shown {
+    fn shown(self) -> String;
+}
+
+#[cfg(target_family = "wasm")]
+impl Shown for f64 {
+    fn shown(self) -> String {
+        crate::decimal::shown(self)
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Shown for f32 {
+    /// A page knows only `f64`, whose shortest digits are others.
+    fn shown(self) -> String {
+        crate::show::float_text(format!("{self:?}"))
+    }
+}
+
 /// The text of a float as `Show` writes it (D6), without a string on the
 /// way for the usual lengths.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn with_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
     use std::fmt::Write;
     struct Short([u8; 40], usize);
@@ -712,11 +740,7 @@ pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const
     if let [byte] = part.as_bytes() {
         return memchr::memchr(*byte, whole.as_bytes()).map_or(-1, |at| at as i64);
     }
-    // Longer: `memmem`, which looks for the rarest bytes of the part with
-    // vector instructions. It finds the same place as `find`: the first
-    // one, and the empty part at 0. A valid UTF-8 part found in valid
-    // UTF-8 starts at a character boundary (T254).
-    memchr::memmem::find(whole.as_bytes(), part.as_bytes()).map_or(-1, |at| at as i64)
+    crate::decimal::find(whole, part).map_or(-1, |at| at as i64)
 }
 
 /// The byte offset of the last `part` in `object`, or -1.
@@ -800,7 +824,7 @@ fn put(out: &mut Vec<u8>, part: &[u8], more: usize) {
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header {
-    string(&text(&object).to_uppercase())
+    string(&crate::decimal::upper(text(&object)))
 }
 
 /// `String.toLowerCase`, with a final sigma as `ς`.
@@ -810,7 +834,7 @@ pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header 
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_lower(object: *const Header) -> *mut Header {
-    string(&text(&object).to_lowercase())
+    string(&crate::decimal::lower(text(&object)))
 }
 
 /// `object` `count` times; the caller checked that `count` is not negative.

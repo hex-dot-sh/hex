@@ -21,6 +21,7 @@ pub mod ir;
 #[cfg(feature = "llvm")]
 pub mod llvm;
 pub mod lower;
+pub mod merge;
 pub mod once;
 pub mod parts;
 pub mod rc;

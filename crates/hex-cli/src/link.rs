@@ -455,6 +455,18 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
+    if target.os == Os::Browser {
+        // A panic says where it is in the source, and everyone who has the
+        // program can read that: the home folder is not for them.
+        if let Some(home) = std::env::var_os("HOME").filter(|home| home.len() > 1) {
+            let flag = format!("--remap-path-prefix={}=~", home.to_string_lossy());
+            let flag = flag.replace('\\', "\\\\").replace('"', "\\\"");
+            cmd.arg("--config").arg(format!(
+                "target.{}.rustflags=[\"{flag}\"]",
+                target.rust_triple()
+            ));
+        }
+    }
     let apple = target.os == Os::Macos && Target::host().os == Os::Macos;
     if apple || target.os == Os::Browser {
         return Ok(());

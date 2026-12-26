@@ -730,6 +730,10 @@ impl<'ctx> Gen<'ctx> {
         }
         self.functions[index] = Some(value);
         let Some((section, ..)) = self.section else {
+            // In a browser, whose every byte is downloaded: code no larger
+            // than it must be, short of `minsize`, which saves another 1 %
+            // and takes the speed of loops for it.
+            value.add_attribute(AttributeLoc::Function, self.enum_attribute("optsize"));
             // Nothing walks the stack or unwinds it.
             return value;
         };
@@ -1384,8 +1388,14 @@ impl<'ctx> Emit<'_, 'ctx> {
     /// written here, because LLVM cannot inline the runtime (T196): an
     /// object that is neither shared nor static has its count read, and
     /// written one higher. A static object is left alone; a shared one,
-    /// and any while `HEX_STATS` counts, goes to the runtime.
+    /// and any while `HEX_STATS` counts, goes to the runtime. In a browser
+    /// all of it does: here it is 50 bytes, thousands of times, which was
+    /// a third of a program.
     fn inc(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        if self.browser() {
+            self.call_runtime("hex_inc", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+            return Ok(());
+        }
         let (some, plain, other, runtime, done) = (
             self.block_named("inc.some"),
             self.block_named("inc"),
@@ -1437,8 +1447,13 @@ impl<'ctx> Emit<'_, 'ctx> {
     /// (T196): a short string is skipped, and an object that is neither shared nor
     /// static, and has another reference left, has its count written one
     /// lower. A static object is left alone. The last reference, a shared
-    /// object, and any while `HEX_STATS` counts, go to the runtime.
+    /// object, and any while `HEX_STATS` counts, go to the runtime, and in
+    /// a browser every one, as in [`Self::inc`].
     fn dec(&mut self, object: PointerValue<'ctx>) -> Result<()> {
+        if self.browser() {
+            self.call_runtime("hex_dec", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+            return Ok(());
+        }
         let (some, plain, other, runtime, done) = (
             self.block_named("dec"),
             self.block_named("dec.plain"),
@@ -2691,9 +2706,19 @@ impl<'ctx> Emit<'_, 'ctx> {
     /// Whether the object in `var` is unique (see the Cranelift backend):
     /// a count of 1, and, while the task has an arena, its tag (T87); a
     /// shared one with a count of 1 through the runtime (T85). An `array`
-    /// must also own its buffer (T248).
+    /// must also own its buffer (T248). In a browser the runtime tells, as
+    /// in [`Self::inc`].
     fn is_unique(&mut self, var: VarId, array: bool) -> Result<BasicValueEnum<'ctx>> {
         let object = self.get_ptr(var)?;
+        let symbol = if array {
+            "hex_array_is_unique"
+        } else {
+            "hex_is_unique"
+        };
+        if self.browser() {
+            let unique = self.call_runtime(symbol, &[(object.into(), Ty::Obj)], Ty::Bool)?;
+            return Ok(unique.expect("a bool"));
+        }
         let i64 = self.gen.i64();
         let (alone, tagged, other, slow, join) = (
             self.block_named("alone"),
@@ -2706,15 +2731,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         if array {
             // A slice is never unique; its owner is the array whose buffer
             // it shares.
-            let owner = if self.browser() {
-                // An address, half as wide as the word.
-                let owner = self.load(self.gen.ptr().into(), object, ARRAY_OWNER)?;
-                (self.builder)
-                    .build_ptr_to_int(owner.into_pointer_value(), i64, "")
-                    .map_err(err)?
-            } else {
-                self.load(i64.into(), object, ARRAY_OWNER)?.into_int_value()
-            };
+            let owner = self.load(i64.into(), object, ARRAY_OWNER)?.into_int_value();
             let sliced = self
                 .builder
                 .build_int_compare(IntPredicate::NE, owner, self.i64(0), "")
@@ -2740,35 +2757,29 @@ impl<'ctx> Emit<'_, 'ctx> {
         self.builder.position_at_end(alone);
         let yes = self.gen.context.bool_type().const_int(1, false);
         incoming.push((yes, alone));
-        if self.browser() {
-            self.builder.build_unconditional_branch(join).map_err(err)?;
-            self.builder.position_at_end(tagged);
-            self.builder.build_unreachable().map_err(err)?;
-        } else {
-            let header = self.header()?;
-            let current = self
-                .load(i64.into(), header, task::ARENA_TAG as u64)?
-                .into_int_value();
-            let no_arena = self
-                .builder
-                .build_int_compare(IntPredicate::EQ, current, self.i64(0), "")
-                .map_err(err)?;
-            self.builder
-                .build_conditional_branch(no_arena, join, tagged)
-                .map_err(err)?;
-            self.builder.position_at_end(tagged);
-            let size = self.load(i64.into(), object, SIZE_OFFSET)?.into_int_value();
-            let tag = self
-                .builder
-                .build_right_shift(size, self.i64(32), false, "")
-                .map_err(err)?;
-            let same = self
-                .builder
-                .build_int_compare(IntPredicate::EQ, tag, current, "")
-                .map_err(err)?;
-            incoming.push((same, tagged));
-            self.builder.build_unconditional_branch(join).map_err(err)?;
-        }
+        let header = self.header()?;
+        let current = self
+            .load(i64.into(), header, task::ARENA_TAG as u64)?
+            .into_int_value();
+        let no_arena = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, current, self.i64(0), "")
+            .map_err(err)?;
+        self.builder
+            .build_conditional_branch(no_arena, join, tagged)
+            .map_err(err)?;
+        self.builder.position_at_end(tagged);
+        let size = self.load(i64.into(), object, SIZE_OFFSET)?.into_int_value();
+        let tag = self
+            .builder
+            .build_right_shift(size, self.i64(32), false, "")
+            .map_err(err)?;
+        let same = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, tag, current, "")
+            .map_err(err)?;
+        incoming.push((same, tagged));
+        self.builder.build_unconditional_branch(join).map_err(err)?;
         // Shared with a count of 1: the runtime decides, and unshares it.
         self.builder.position_at_end(other);
         let shared_one = self
@@ -2781,11 +2792,6 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_conditional_branch(shared_one, slow, join)
             .map_err(err)?;
         self.builder.position_at_end(slow);
-        let symbol = if array {
-            "hex_array_is_unique"
-        } else {
-            "hex_is_unique"
-        };
         let unique = self
             .call_runtime(symbol, &[(object.into(), Ty::Obj)], Ty::Bool)?
             .expect("a bool")
@@ -2806,9 +2812,14 @@ impl<'ctx> Emit<'_, 'ctx> {
 
     /// Room for one more element at the end of the unique array in `var`,
     /// and its index: inline while the array has room (T248), else the
-    /// runtime grows it.
+    /// runtime grows it. In a browser the runtime does both.
     fn push_slot(&mut self, var: VarId) -> Result<BasicValueEnum<'ctx>> {
         let array = self.get_ptr(var)?;
+        if self.browser() {
+            let index =
+                self.call_runtime("hex_array_push_slot", &[(array.into(), Ty::Obj)], U64)?;
+            return Ok(index.expect("an index"));
+        }
         let i64 = self.gen.i64();
         let len = self.load(i64.into(), array, ARRAY_LEN)?.into_int_value();
         let cap = self.load(i64.into(), array, ARRAY_CAP)?.into_int_value();

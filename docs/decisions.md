@@ -205,6 +205,7 @@ Masih di sini (2026-11-14):
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 | D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
+| D395 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
 
 ---
 
@@ -12956,3 +12957,32 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D394 belum dipakai di branch mana pun (diperiksa 2026-12-26).
 - **Status:** diterapkan di branch `wasm`; butir 2 dan 3 disetujui Damaera
   2026-12-26.
+
+## [2026-12-26] D395. Program browser yang kecil
+- **Konteks:** contoh `Ui` dengan lima island 158,7 KB gzip, yang diunduh di
+  setiap halaman yang punya island (yang terbuka di D393).
+- **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
+  1. **Fungsi yang isinya sama disatukan** (`hex_codegen::merge`): instance
+     generik untuk tipe yang disimpan sama, juga yang saling memanggil.
+     Kode mentah 687 KB menjadi 471 KB.
+  2. **Hitungan referensi dan cek pemilik tunggal lewat runtime,** tidak
+     ditulis di tempat: 50 byte menjadi 4, ribuan kali. Bersama `optsize`
+     dan angka relokasi yang dipadatkan penaut: 471 KB menjadi 221 KB.
+  3. **Browser yang menulis dan membaca `float`, dan mengubah huruf**
+     besar/kecil di luar ASCII: 40 KB kode dan tabel Rust hilang. Hasilnya
+     dibandingkan dengan program native di test (3.000 angka acak, semua
+     bentuk tulisan, huruf sampai U+10FF).
+  4. **Letak panic tanpa folder di atas paketnya,** dan crate paket dibuat
+     dengan `--remap-path-prefix` untuk folder home: alamat di komputer
+     pembuatnya tadinya bisa dibaca siapa pun yang mengunduh program.
+- **Hasil:** 158,7 KB menjadi 88,7 KB gzip, dengan JavaScript-nya.
+  `examples/browser` 28,3 KB menjadi 27,0 KB: isinya hampir hanya runtime.
+- **Harga:** di Node, `fib`, daftar 2.000 baris dan teks sama cepat; pohon
+  dan `Map` yang hampir hanya menghitung referensi 1,4 dan 2 kali lebih
+  lambat.
+- **Perbedaan dari native:** huruf yang baru ditambah Unicode bisa berbeda,
+  menurut versi Unicode browsernya (ditulis di reference §13).
+- **Tidak dipakai:** `minsize` (1 % lebih kecil lagi, loop lebih lambat), dan
+  mengurangi inlining IR (tidak lebih kecil).
+- **Nomor:** D395 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.

@@ -176,6 +176,9 @@ pub(crate) fn link(
         .args(["--stack-first", "-z", "stack-size=262144"])
         // The debug info of Rust's standard library is most of 1.8 MB.
         .arg("--strip-all")
+        // Numbers in as few bytes as they need, not in the five that a
+        // linker can write any number into.
+        .args(["-O2", "--compress-relocations"])
         // What the packages' JavaScript calls. One that is not there is
         // left out by a `cfg`.
         .args(

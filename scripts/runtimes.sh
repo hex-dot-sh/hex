@@ -48,7 +48,10 @@ for target in "${targets[@]}"; do
     built=$profile
     target_flags=("${flags[@]+"${flags[@]}"}")
     if [[ $target == wasm32-browser ]]; then
-        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_PANIC=abort)
+        # Everyone who has a program can read where its panics are: not
+        # the home folder of who built the runtime.
+        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_PANIC=abort
+            "CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=~")
         built=release
         target_flags=(--release)
     elif [[ $target == *-linux ]]; then

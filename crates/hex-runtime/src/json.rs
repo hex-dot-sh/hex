@@ -103,7 +103,7 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                 // NaN and infinities have no JSON form (reference §8).
                 let x = field::<f64>(value, 0);
                 if x.is_finite() {
-                    out.extend_from_slice(crate::show::float_text(format!("{x:?}")).as_bytes());
+                    out.extend_from_slice(crate::decimal::shown(x).as_bytes());
                 } else {
                     out.extend_from_slice(b"null");
                 }
