@@ -8,7 +8,8 @@
 //! when the default one collides (D73). `[modules]` gives a built-in
 //! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
 //! goes into the binary: `tzdata = true` adds the time zone database
-//! (T165, D107). The scope `hex/` belongs to the compiler, so no
+//! (T165, D107). `[browser]` names the programs for the browser that are
+//! built with this package (D396). The scope `hex/` belongs to the compiler, so no
 //! dependency is in it (D136).
 
 use std::collections::HashMap;
@@ -127,6 +128,18 @@ pub struct Parsed {
     /// `[build] tzdata = true`: the binary carries a copy of the time zone
     /// database (T165, D107).
     pub tzdata: bool,
+    /// `[browser]`: the programs for the browser built with this one
+    /// (D396).
+    pub browser: Vec<BrowserDecl>,
+}
+
+/// A `[browser]` line, `app = "public"`: the member `app` of the workspace,
+/// and the folder of this package that its program goes to (D396).
+#[derive(Clone, Debug)]
+pub struct BrowserDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub folder: String,
 }
 
 /// `path` is a directory; `url` is `https://` or `file://`.
@@ -1980,6 +1993,7 @@ enum Section {
     Modules,
     Native,
     Build,
+    Browser,
     Workspace,
     WorkspaceDependencies,
     /// A section this compiler does not read. Its fields are skipped.
@@ -2006,6 +2020,10 @@ struct Parser<'a> {
     native_js: Option<(String, Span)>,
     opened_build: bool,
     tzdata: Option<bool>,
+    opened_browser: bool,
+    /// Every `[browser]` name, including lines that were rejected.
+    browser_names: Vec<String>,
+    browser: Vec<BrowserDecl>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -2044,6 +2062,9 @@ impl<'a> Parser<'a> {
             native_js: None,
             opened_build: false,
             tzdata: None,
+            opened_browser: false,
+            browser_names: Vec::new(),
+            browser: Vec::new(),
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -2080,6 +2101,7 @@ impl<'a> Parser<'a> {
                 native_js: self.native_js.take().map(|(path, _)| path),
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
+                browser: self.browser,
             })
         } else {
             Err(self.diagnostics)
@@ -2296,6 +2318,20 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "browser" {
+            if self.opened_browser {
+                self.error(
+                    "duplicate section `[browser]`",
+                    span,
+                    "keep a single `[browser]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_browser = true;
+                self.section = Section::Browser;
+            }
+            return;
+        }
         if name.starts_with("build.") {
             self.error(
                 format!("`[{name}]` is not how a build setting is written"),
@@ -2333,7 +2369,7 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]`, `[build]`, `[workspace]` and \
+                 `[registry]`, `[native]`, `[build]`, `[browser]`, `[workspace]` and \
                  `[workspace.dependencies]`",
             );
         }
@@ -2386,6 +2422,14 @@ impl<'a> Parser<'a> {
             let value = self.string_value();
             self.finish_line();
             self.set_native(&key, key_span, value);
+            return;
+        }
+        if self.section == Section::Browser {
+            let value = self.string_value_or(
+                "write the folder its program goes to in double quotes, as in `\"public\"`",
+            );
+            self.finish_line();
+            self.set_browser(key, key_span, value);
             return;
         }
         if self.section == Section::Build {
@@ -3141,6 +3185,36 @@ impl<'a> Parser<'a> {
             return;
         }
         self.tzdata = Some(value);
+    }
+
+    /// `app = "public"` of `[browser]` (D396).
+    fn set_browser(&mut self, name: String, name_span: Span, value: Option<(String, Span)>) {
+        if self.browser_names.contains(&name) {
+            self.error(
+                format!("`{name}` is listed twice"),
+                name_span,
+                format!("keep a single `{name}` line in `[browser]`"),
+            );
+            return;
+        }
+        self.browser_names.push(name.clone());
+        let Some((folder, span)) = value else {
+            return;
+        };
+        let inside = !folder.starts_with('/') && folder.split('/').all(|part| part != "..");
+        if folder.is_empty() || !inside {
+            self.error(
+                format!("`{name}` needs a folder in the package, not `{folder}`"),
+                span,
+                format!("write its path from `hex.toml`, as in `{name} = \"public\"`"),
+            );
+            return;
+        }
+        self.browser.push(BrowserDecl {
+            name,
+            name_span,
+            folder,
+        });
     }
 
     fn native_decl(&mut self) -> Option<String> {

@@ -158,6 +158,26 @@ fn build_section_sets_tzdata() {
 }
 
 #[test]
+fn browser_section_names_members_and_folders() {
+    // D396. What is wrong with the members is told only by a build.
+    let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[browser]\n";
+    let mut errors = String::new();
+    for (name, rest) in [
+        ("e-browser-bare", "app = public\n"),
+        (
+            "e-browser-up",
+            "app = \"../public\"\nshop = \"/srv\"\nbar = \"\"\n",
+        ),
+        ("e-browser-twice", "app = \"a\"\napp = \"b\"\n"),
+        ("e-browser-dup", "app = \"a\"\n\n[browser]\n"),
+    ] {
+        let toml = format!("{head}{rest}");
+        errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
+    }
+    insta::assert_snapshot!(errors);
+}
+
+#[test]
 fn unknown_language_version() {
     insta::assert_snapshot!(manifest_error(
         "e-version",

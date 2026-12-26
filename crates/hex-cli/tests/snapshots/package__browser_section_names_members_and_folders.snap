@@ -1,0 +1,63 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: errors
+---
+# e-browser-bare
+error: expected a string
+ --> hex.toml:7:7
+  |
+7 | app = public
+  |       ^^^^^^
+  |
+  = help: write the folder its program goes to in double quotes, as in `"public"`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-browser-up
+error: `app` needs a folder in the package, not `../public`
+ --> hex.toml:7:7
+  |
+7 | app = "../public"
+  |       ^^^^^^^^^^^
+  |
+  = help: write its path from `hex.toml`, as in `app = "public"`
+
+error: `shop` needs a folder in the package, not `/srv`
+ --> hex.toml:8:8
+  |
+8 | shop = "/srv"
+  |        ^^^^^^
+  |
+  = help: write its path from `hex.toml`, as in `shop = "public"`
+
+error: `bar` needs a folder in the package, not ``
+ --> hex.toml:9:7
+  |
+9 | bar = ""
+  |       ^^
+  |
+  = help: write its path from `hex.toml`, as in `bar = "public"`
+
+hex: could not read `hex.toml` (3 errors)
+
+# e-browser-twice
+error: `app` is listed twice
+ --> hex.toml:8:1
+  |
+8 | app = "b"
+  | ^^^
+  |
+  = help: keep a single `app` line in `[browser]`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-browser-dup
+error: duplicate section `[browser]`
+ --> hex.toml:9:1
+  |
+9 | [browser]
+  | ^^^^^^^^^
+  |
+  = help: keep a single `[browser]` section
+
+hex: could not read `hex.toml` (1 error)

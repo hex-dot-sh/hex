@@ -3,14 +3,22 @@
 //! of an installed Rust, and `<name>.js`, the module that starts it. The
 //! JavaScript that a package brings (WA9) goes beside them, as
 //! `<name>.<package>.js`.
+//!
+//! [`Programs`] are those that `[browser]` of a package names, which are
+//! built with it (D396).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hex_codegen::target::Target;
+use hex_syntax::Diagnostic;
 
-use crate::cli::io_text;
-use crate::native::Native;
+use hex_types::loader::Mounts;
+use hex_types::manifest::{self, ManifestFile, Workspace};
+use hex_types::suggest::closest;
+
+use crate::cli::{self, io_text, FAILED};
+use crate::native::{self, Native};
 
 /// The module that starts a program; `@PROGRAM@` is its file, and
 /// [`PACKAGES`] the modules of its packages.
@@ -202,6 +210,234 @@ pub(crate) fn link(
     ))
 }
 
+/// What `[browser]` of a package names (D396).
+pub(crate) struct Programs {
+    /// The root of the workspace, whose compile cache they use.
+    root: PathBuf,
+    all: Vec<Program>,
+}
+
+/// A member of the workspace that is built for the browser.
+struct Program {
+    name: String,
+    /// Its `src/main.hex`.
+    main: PathBuf,
+    mounts: Mounts,
+    /// The folder that its files go to.
+    folder: PathBuf,
+}
+
+/// The programs that the package in `dir` names in `[browser]`; `None` when
+/// it has none. An error is printed.
+pub(crate) fn programs(dir: &Path) -> Result<Option<Programs>, u8> {
+    let fail = |message: String| {
+        eprintln!("hex: {message}");
+        FAILED
+    };
+    let parsed = native::read_manifest(dir).map_err(fail)?;
+    let Some(parsed) = parsed.filter(|parsed| !parsed.browser.is_empty()) else {
+        return Ok(None);
+    };
+    let show = |files: &[ManifestFile]| {
+        let _ = crate::workspace::show(files);
+        FAILED
+    };
+    let Some(workspace) = manifest::find_workspace(dir).map_err(|files| show(&files))? else {
+        return Err(fail(format!(
+            "`[browser]` of the package `{}` names members of its workspace, and it is in \
+             none\n  = help: add a `hex.toml` in a folder above, with `[workspace]` and \
+             `members`, that lists this package and `{}`",
+            parsed.name, parsed.browser[0].name
+        )));
+    };
+    let here = dir.canonicalize().unwrap_or_default();
+    let mut all = Vec::new();
+    for decl in &parsed.browser {
+        let found = (workspace.members.iter())
+            .find(|member| member.parsed.name == decl.name && member.dir != here);
+        let Some(member) = found else {
+            return Err(show(&[no_member(&workspace, &here, decl)]));
+        };
+        // Named from here, as the files of a dependency are in messages.
+        let Some(package) = crate::package::load(&dir.join(relative(&here, &member.dir)))? else {
+            continue;
+        };
+        all.push(Program {
+            name: package.name,
+            main: package.main,
+            mounts: package.mounts,
+            folder: dir.join(&decl.folder),
+        });
+    }
+    Ok(Some(Programs {
+        root: workspace.root,
+        all,
+    }))
+}
+
+/// The error for a line of `[browser]` that names no other member.
+fn no_member(workspace: &Workspace, here: &Path, decl: &manifest::BrowserDecl) -> ManifestFile {
+    let (mut own, mut others) = (None, Vec::new());
+    for member in &workspace.members {
+        match member.dir == here {
+            true => own = Some(member),
+            false => others.push(member.parsed.name.as_str()),
+        }
+    }
+    let own = own.expect("the workspace of `here` lists it");
+    let (message, help) = if own.parsed.name == decl.name {
+        (
+            format!("`{}` is this package itself", decl.name),
+            "a program for the browser is a member of its own; name that one".to_string(),
+        )
+    } else {
+        let help = match closest(&decl.name, others.iter().copied()) {
+            Some(near) => format!("did you mean `{near}`?"),
+            None => "name a member by its `[package].name`, or add its folder to `members` in \
+                     the workspace's `hex.toml`"
+                .to_string(),
+        };
+        (format!("the workspace has no member `{}`", decl.name), help)
+    };
+    ManifestFile {
+        file: own.file.clone(),
+        diagnostics: vec![Diagnostic::error(message, decl.name_span).with_help(help)],
+    }
+}
+
+/// The path to `to` from the folder `from`, both whole.
+fn relative(from: &Path, to: &Path) -> PathBuf {
+    let same = (from.components().zip(to.components()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = from.components().skip(same).map(|_| "..");
+    up.map(PathBuf::from)
+        .chain(
+            to.components()
+                .skip(same)
+                .map(|part| part.as_os_str().into()),
+        )
+        .collect()
+}
+
+/// The members of `folders` that others among them name in `[browser]`. A
+/// `hex.toml` that cannot be read says so when it is built.
+pub(crate) fn named_by(folders: &[(String, PathBuf)]) -> Vec<String> {
+    (folders.iter())
+        .filter_map(|(_, dir)| native::read_manifest(dir).ok()?)
+        .flat_map(|parsed| parsed.browser)
+        .map(|decl| decl.name)
+        .collect()
+}
+
+impl Programs {
+    /// Builds each and puts its files in its folder. Gives the files that
+    /// they read with `Fs.embedText` and `Fs.embedBytes`.
+    pub(crate) fn build(&self) -> Result<Vec<PathBuf>, u8> {
+        // `hex build` has set the shared cache already, `hex dev` has not.
+        let own_cache = crate::build::shared_root().is_none();
+        if own_cache {
+            crate::build::share_cache(self.root.clone());
+        }
+        let built = self.all.iter().try_fold(Vec::new(), |mut files, program| {
+            program.build()?;
+            files.extend(crate::embeds::wanted());
+            Ok(files)
+        });
+        if own_cache {
+            crate::build::finish_shared();
+        }
+        built
+    }
+
+    /// What `hex dev` watches for them: folders with `.hex` files, folders
+    /// of Rust crates, and files of JavaScript.
+    pub(crate) fn sources(&self) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
+        let (mut roots, mut crates, mut scripts) = (Vec::new(), Vec::new(), Vec::new());
+        for program in &self.all {
+            let src = program.main.parent().unwrap_or(Path::new("."));
+            let package = src.parent().unwrap_or(Path::new("."));
+            let deps = &program.mounts.deps;
+            roots.push(src.to_path_buf());
+            roots.extend(deps.iter().map(|dep| dep.src.clone()));
+            crates.extend(native::crate_dirs(package, deps));
+            scripts.extend(native::scripts(package, deps));
+        }
+        (roots, crates, scripts)
+    }
+
+    /// Their names, for a message.
+    pub(crate) fn names(&self) -> String {
+        let names: Vec<_> = (self.all.iter())
+            .map(|program| format!("`{}`", program.name))
+            .collect();
+        names.join(", ")
+    }
+
+    /// Whether a build writes the file `path`.
+    pub(crate) fn writes(&self, path: &Path) -> bool {
+        let folder = |path: &Path| path.canonicalize().ok();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.all.iter().any(|program| {
+            let rest = name.strip_prefix(&*program.name);
+            rest.is_some_and(|rest| {
+                rest == ".wasm" || rest.starts_with('.') && rest.ends_with(".js")
+            }) && path.parent().and_then(folder) == folder(&program.folder)
+        })
+    }
+}
+
+impl Program {
+    fn build(&self) -> Result<(), u8> {
+        let fail = |message: String| {
+            eprintln!("hex: {message}");
+            FAILED
+        };
+        let temp = cli::TempDir::new("hex-browser").map_err(|e| {
+            fail(format!(
+                "cannot create a temporary directory: {}",
+                io_text(&e)
+            ))
+        })?;
+        crate::build::build_browser(&self.main, temp.path(), &self.name, &self.mounts)?;
+        install(temp.path(), &self.folder).map_err(fail)
+    }
+}
+
+/// Puts the files of the program built in `from` into the folder `to`,
+/// which is made when it is not there. A file that is the same already is
+/// not touched, and one that someone wrote is kept.
+fn install(from: &Path, to: &Path) -> Result<(), String> {
+    let cannot = |what: &str, path: &Path, e: std::io::Error| {
+        format!("cannot {what} `{}`: {}", path.display(), io_text(&e))
+    };
+    std::fs::create_dir_all(to).map_err(|e| cannot("make the folder", to, e))?;
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(from).map_err(|e| cannot("read", from, e))? {
+        let built = entry.map_err(|e| cannot("read", from, e))?.path();
+        let text = std::fs::read(&built).map_err(|e| cannot("read", &built, e))?;
+        let path = to.join(built.file_name().unwrap_or_default());
+        let old = std::fs::read(&path).ok();
+        let ours = |old: &[u8]| [MARK, COPIED].iter().any(|m| old.starts_with(m.as_bytes()));
+        let module = path.extension().is_some_and(|e| e == "js");
+        if module && old.as_deref().is_some_and(|old| !ours(old)) {
+            return Err(format!(
+                "cannot write `{}`: a file that `hex build` did not write has that name; \
+                 rename that file, or name another folder in `[browser]`",
+                path.display()
+            ));
+        }
+        if old.as_ref() != Some(&text) {
+            files.push((path, text));
+        }
+    }
+    // Only once all of them may be written.
+    for (path, text) in files {
+        std::fs::write(&path, text).map_err(|e| cannot("write", &path, e))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +449,14 @@ mod tests {
         assert!(MODULE.starts_with(MARK));
         assert_eq!(MODULE.matches("@PROGRAM@").count(), 1);
         assert_eq!(MODULE.matches(PACKAGES).count(), 1);
+    }
+
+    #[test]
+    fn a_member_is_named_from_here() {
+        let from = |from: &str, to: &str| relative(Path::new(from), Path::new(to));
+        assert_eq!(from("/a/server", "/a/browser"), Path::new("../browser"));
+        assert_eq!(from("/a", "/a/web/app"), Path::new("web/app"));
+        assert_eq!(from("/a/b/c", "/a"), Path::new("../.."));
     }
 
     #[test]

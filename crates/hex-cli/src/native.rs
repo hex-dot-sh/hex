@@ -127,6 +127,15 @@ pub(crate) fn crate_dirs(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
     dirs
 }
 
+/// The JavaScript that the package and its dependencies bring to a browser,
+/// for `hex dev` to watch.
+pub(crate) fn scripts(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
+    let dirs = deps.iter().filter_map(|dep| dep.src.parent());
+    (std::iter::once(package_dir).chain(dirs))
+        .filter_map(|dir| Some(dir.join(read_manifest(dir).ok()??.native_js?)))
+        .collect()
+}
+
 fn crate_dir(package_dir: &Path) -> Option<PathBuf> {
     let spec = read_spec(package_dir).ok().flatten()?;
     Some(package_dir.join(spec))
@@ -291,7 +300,7 @@ fn read_spec(dir: &Path) -> Result<Option<String>, String> {
     Ok(read_manifest(dir)?.and_then(|parsed| parsed.native))
 }
 
-fn read_manifest(dir: &Path) -> Result<Option<manifest::Parsed>, String> {
+pub(crate) fn read_manifest(dir: &Path) -> Result<Option<manifest::Parsed>, String> {
     let path = dir.join("hex.toml");
     if !path.is_file() {
         return Ok(None);

@@ -53,6 +53,9 @@ crate is watched too, so a change to its Rust sources rebuilds the
 program, and so are the files it reads with `Fs.embedText` and
 `Fs.embedBytes`.
 
+The programs for the browser that `[browser]` in `hex.toml` names are built
+first, and again when a file of theirs changed.
+
 The pages a program sends with `Http.html` reload by themselves after each
 rebuild: `hex dev` gives the program the address of a small event stream
 of its own in `HEX_DEV_RELOAD`, and `Http.serve` adds a script that
@@ -327,11 +330,22 @@ pub fn run(args: &[String]) -> ExitCode {
     for dep in &mounts.deps {
         watch.push(dep.src.clone());
     }
-    let native_dirs = if name.is_some() {
+    let mut native_dirs = if name.is_some() {
         crate::native::crate_dirs(root.parent().unwrap_or(Path::new(".")), &mounts.deps)
     } else {
         Vec::new()
     };
+    let mut browser = None;
+    if name.is_some() {
+        match crate::browser::programs(root.parent().unwrap_or(Path::new("."))) {
+            Ok(programs) => browser = programs.map(Browser::new),
+            Err(status) => return ExitCode::from(status),
+        }
+    }
+    if let Some(browser) = &browser {
+        watch.extend(browser.roots.iter().cloned());
+        native_dirs.extend(browser.crates.iter().cloned());
+    }
     // Without it the pages just do not reload, as the files still do.
     let reload = match Reload::start() {
         Ok(reload) => Some(reload),
@@ -353,11 +367,12 @@ pub fn run(args: &[String]) -> ExitCode {
         child: None,
         reload,
         guard,
+        browser,
     };
     dev.restart();
     // After the first build, so a generated `src/native.hex` is already
     // part of what we compare (T108).
-    let mut embedded = crate::embeds::wanted();
+    let mut embedded = dev.read_files();
     let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
     loop {
         std::thread::sleep(POLL);
@@ -380,10 +395,16 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("hex dev: change detected; rebuilding");
         dev.restart();
         // The rebuilt program may read other files.
-        let wanted = crate::embeds::wanted();
+        let wanted = dev.read_files();
         if wanted != embedded {
             embedded = wanted;
             seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
+        } else if let Some(browser) = &dev.browser {
+            // What the build itself wrote is no change to build again for.
+            let written = embedded.iter().filter(|path| browser.programs.writes(path));
+            for path in written {
+                seen.extend(snapshot_dev(&[], &[], std::slice::from_ref(path), below));
+            }
         }
     }
 }
@@ -405,13 +426,84 @@ struct Dev {
     reload: Option<Reload>,
     /// Stops the program should `hex dev` be killed.
     guard: Option<guard::Guard>,
+    browser: Option<Browser>,
+}
+
+/// The programs for the browser that are built with the program (D396).
+struct Browser {
+    programs: crate::browser::Programs,
+    roots: Vec<PathBuf>,
+    crates: Vec<PathBuf>,
+    scripts: Vec<PathBuf>,
+    /// The files that they read with `Fs.embedText` and `Fs.embedBytes`.
+    embedded: Vec<PathBuf>,
+    /// Their files as of the last build that worked.
+    built: Option<Snapshot>,
+}
+
+impl Browser {
+    fn new(programs: crate::browser::Programs) -> Browser {
+        let (roots, crates, scripts) = programs.sources();
+        Browser {
+            programs,
+            roots,
+            crates,
+            scripts,
+            embedded: Vec::new(),
+            built: None,
+        }
+    }
+
+    /// The files that are not found by walking folders.
+    fn files(&self) -> Vec<PathBuf> {
+        [&self.scripts[..], &self.embedded].concat()
+    }
+
+    /// Builds them, unless nothing of theirs changed. Whether that worked.
+    fn build(&mut self) -> bool {
+        // Taken before the build: a file saved meanwhile is a change.
+        let now = snapshot_dev(&self.roots, &self.crates, &self.files(), true);
+        if self.built.as_ref() == Some(&now) {
+            return true;
+        }
+        self.built = None;
+        let started = Instant::now();
+        let Ok(embedded) = self.programs.build() else {
+            return false;
+        };
+        // Other files are in the next snapshot, which so differs once.
+        eprintln!(
+            "hex dev: built {} for the browser in {} ms",
+            self.programs.names(),
+            started.elapsed().as_millis()
+        );
+        self.embedded = embedded;
+        self.built = Some(now);
+        true
+    }
 }
 
 impl Dev {
+    /// The files to watch that are not found by walking folders: those that
+    /// the last build read, and the JavaScript of packages.
+    fn read_files(&self) -> Vec<PathBuf> {
+        let mut files = crate::embeds::wanted();
+        files.extend(self.browser.iter().flat_map(Browser::files));
+        files
+    }
+
     /// Stops the program if it runs, rebuilds it, and starts it again.
     fn restart(&mut self) {
         self.stop();
         let started = Instant::now();
+        if self
+            .browser
+            .as_mut()
+            .is_some_and(|browser| !browser.build())
+        {
+            eprintln!("hex dev: the build failed; waiting for a change");
+            return;
+        }
         let binary = match &self.name {
             Some(name) => {
                 crate::build::build_named(&self.path, Opt::None, &self.out, name, &self.mounts)

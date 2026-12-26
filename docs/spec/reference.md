@@ -788,6 +788,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library, section 4) |
+| `[browser]` | `<member> = "<folder>"` | The programs for the browser that are built with this one ("Programs in the browser", below) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate`, `js` | Native code from Rust, and JavaScript for the browser (below) |
 
@@ -926,6 +927,14 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 
 - **Browsers:** those with WebAssembly tail calls: Chrome 112, Firefox 121, Safari 18.2 and later.
 - **Without `--release`** the build is an error: only the LLVM backend writes WebAssembly.
+- **With a server** (D396). A server and its program for the browser are two members of a workspace, and the server's `hex.toml` names the other, with a folder in its own package:
+
+  ```toml
+  [browser]
+  app = "public"
+  ```
+
+  `hex build` of the server then first builds the member `app` for the browser, with `--release` whatever the server is built with, and puts its files in `public/`, which is made when it is not there. A file that is the same is not written again, and one that `hex build` did not write is kept, with an error. The server may serve the folder, or hold the files with `Fs.embedBytes`. `hex build` in the root builds `app` only this way, not for the machine; `-p app` builds it as asked. `hex dev` of the server builds it again when a file of its own changed. `[browser]` of a dependency is not read, and `hex test` builds nothing for the browser.
 - **Linking** is done by `zig`, as for a Linux target, or else by the linker of an installed Rust. The runtime for the browser comes with `hex`.
 
 #### JavaScript of a package

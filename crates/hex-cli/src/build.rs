@@ -62,6 +62,11 @@ compile cache in it, so a function that two members have in common is
 compiled once. A build of one member keeps in that cache only the
 functions of that build.
 
+`[browser]` in `hex.toml` names members that are programs for the browser,
+each with a folder of the package: with `app = \"public\"`, a build of the
+package first builds `app` as `--release --target wasm32-browser` does,
+into `public/`. A build of every member then builds `app` only so.
+
 Options:
   --release          Optimize the build with LLVM; without it, Cranelift
                      builds quickly
@@ -104,15 +109,23 @@ pub fn run(args: &[String]) -> ExitCode {
             share_cache(root);
             let one = folders.len() == 1;
             let mut built = 0;
-            let status = workspace::each(&folders, |_| match package::program(Path::new(".")) {
-                // A library has no binary of its own: it is built into
-                // the members that use it.
-                Ok(false) if !one => ExitCode::SUCCESS,
-                _ => {
-                    built += 1;
-                    run_here(&args)
-                }
-            });
+            // A build that names the browser is for every program.
+            let for_browser = match browser_target(&args) {
+                true => Vec::new(),
+                false => crate::browser::named_by(&folders),
+            };
+            let status =
+                workspace::each(&folders, |member| match package::program(Path::new(".")) {
+                    // A library has no binary of its own: it is built into
+                    // the members that use it.
+                    Ok(false) if !one => ExitCode::SUCCESS,
+                    // Built with the member that has it in `[browser]`.
+                    _ if !one && for_browser.iter().any(|name| name == member) => ExitCode::SUCCESS,
+                    _ => {
+                        built += 1;
+                        run_here(&args)
+                    }
+                });
             if built == 0 && status == ExitCode::SUCCESS {
                 eprintln!(
                     "hex build: no member of the workspace has `src/main.hex`, so there is \
@@ -126,6 +139,13 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     finish_shared();
     status
+}
+
+/// Whether `args` name the browser as the target.
+fn browser_target(args: &[String]) -> bool {
+    let name = Target::browser().name();
+    args.iter()
+        .any(|arg| arg.strip_prefix("--target=").unwrap_or(arg) == name)
 }
 
 /// Whether `args` give a `.hex` file to build, not a package.
@@ -185,18 +205,29 @@ fn run_here(args: &[String]) -> ExitCode {
     let opt = opt_of(release);
     match files.as_slice() {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => finish(
-                named(
-                    &pkg.main,
-                    opt,
-                    target,
-                    Path::new(""),
-                    &pkg.name,
-                    &pkg.mounts,
-                    false,
+            Ok(Some(pkg)) => {
+                // First, as the package may hold their files
+                // (`Fs.embedBytes`).
+                if target.os != Os::Browser {
+                    let built = crate::browser::programs(Path::new("."))
+                        .and_then(|programs| programs.map_or(Ok(()), |p| p.build().map(|_| ())));
+                    if let Err(status) = built {
+                        return ExitCode::from(status);
+                    }
+                }
+                finish(
+                    named(
+                        &pkg.main,
+                        opt,
+                        target,
+                        Path::new(""),
+                        &pkg.name,
+                        &pkg.mounts,
+                        false,
+                    )
+                    .map(|(binary, _)| binary),
                 )
-                .map(|(binary, _)| binary),
-            ),
+            }
             Ok(None) => usage(
                 "give one file to build, as in `hex build hello.hex`, \
                  or run it in a directory with `hex.toml`",
@@ -265,6 +296,22 @@ pub(crate) fn build_named(
     mounts: &Mounts,
 ) -> Result<PathBuf, u8> {
     named(path, opt, Target::host(), dir, name, mounts, false).map(|(binary, _)| binary)
+}
+
+/// [`build_named`] for the browser: gives the `.wasm`, with its modules
+/// beside it.
+pub(crate) fn build_browser(
+    path: &Path,
+    dir: &Path,
+    name: &str,
+    mounts: &Mounts,
+) -> Result<PathBuf, u8> {
+    if !cfg!(feature = "llvm") {
+        eprintln!("hex: {NO_LLVM}");
+        return Err(FAILED);
+    }
+    let target = Target::browser();
+    named(path, Opt::Speed, target, dir, name, mounts, false).map(|(binary, _)| binary)
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
@@ -567,7 +614,7 @@ pub(crate) fn share_cache(root: PathBuf) {
     });
 }
 
-fn shared_root() -> Option<PathBuf> {
+pub(crate) fn shared_root() -> Option<PathBuf> {
     SHARED.with(|shared| shared.borrow().as_ref().map(|shared| shared.root.clone()))
 }
 

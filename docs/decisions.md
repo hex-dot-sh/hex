@@ -206,6 +206,7 @@ Masih di sini (2026-11-14):
 | D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
 | D395 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
+| D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
 
 ---
 
@@ -12986,3 +12987,35 @@ dijawab D377 (`0.1.0-pre.1`).
   mengurangi inlining IR (tidak lebih kecil).
 - **Nomor:** D395 belum dipakai di branch mana pun (diperiksa 2026-12-26).
 - **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-26] D396. Satu perintah untuk server dan program browsernya
+- **Konteks:** contoh `Ui` perlu skrip: build `app` untuk browser, pindahkan
+  tiga file ke `public/`, lalu build server. `hex dev` tidak tahu kode island
+  berubah.
+- **Keputusan:** `hex.toml` server menulis
+
+  ```toml
+  [browser]
+  app = "public"
+  ```
+
+  Nama adalah anggota workspace, nilainya folder di dalam paket server.
+  `hex build` membuat `app` lebih dulu untuk `wasm32-browser`, lalu server.
+- **Rincian yang dipilih saat membuat:**
+  1. Program browser selalu `--release` (satu-satunya bentuknya, D390), juga
+     untuk server yang dibuat dengan Cranelift dan di `hex dev`. Pada contoh
+     `Ui` sekitar 1 detik, karena unit yang tidak berubah diambil dari cache.
+  2. Browser dulu, supaya server bisa membawa filenya dengan
+     `Fs.embedBytes`.
+  3. `hex build` di root tidak lagi membuat `app` untuk mesin ini, karena
+     program itu tidak bisa jalan di luar browser. `-p app` tetap seperti
+     yang diminta.
+  4. File yang isinya sama tidak ditulis lagi, dan file buatan orang tidak
+     ditimpa.
+  5. `hex dev` membuat ulang program browser hanya kalau file miliknya
+     berubah: `.hex`, crate Rust, JavaScript paket, dan file yang di-embed.
+  6. `[browser]` milik dependency tidak dibaca; `hex test` tidak membuat
+     program browser.
+- **Nomor:** D396 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Status:** bentuknya diputuskan (Damaera, 2026-12-26); dibuat di branch
+  `wasm`.

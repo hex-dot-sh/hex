@@ -472,6 +472,9 @@ native tidak boleh berubah.
     modulnya jalan di Node. Suite test tidak dijalankan di sana.
 - [x] **WA11: Ukuran.** Selesai 2026-12-26 (D395). Contoh `Ui` 158,7 KB
   menjadi 88,7 KB gzip.
+- [x] **WA12: Satu perintah untuk server dan program browsernya.** Selesai
+  2026-12-26 (D396). `[browser] app = "public"` di `hex.toml` server;
+  `hex build` dan `hex dev` membuat `app` lebih dulu.
 
 Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan
 sesudahnya WA7 sampai WA9. Test memakai Node, bukan `wasmi` (Damaera,

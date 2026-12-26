@@ -548,3 +548,223 @@ fn a_build_for_the_browser_says_what_is_missing() {
     );
     insta::assert_snapshot!(transcript);
 }
+
+const WORKSPACE: &str = "[workspace]\nmembers = [\"pages\", \"server\", \"app\"]\n";
+
+/// A workspace whose server names the program `app` in `[browser]`, and
+/// prints what both know (D396).
+fn write_workspace(dir: &TempDir) {
+    let package = |name: &str, rest: &str| {
+        let toml =
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n{rest}");
+        dir.write(&format!("{name}/hex.toml"), &toml);
+    };
+    let pages = "\n[dependencies]\npages = { workspace = true }\n";
+    dir.write("hex.toml", WORKSPACE);
+    package("pages", "");
+    package("app", pages);
+    package(
+        "server",
+        &format!("{pages}\n[browser]\napp = \"public/js\"\n"),
+    );
+    dir.write("pages/src/greet.hex", "pub let text = \"hello\"\n");
+    dir.write("app/src/main.hex", &says("Pages.Greet.text"));
+    dir.write(
+        "server/src/main.hex",
+        &says("`server: ${Pages.Greet.text}`"),
+    );
+}
+
+fn says(what: &str) -> String {
+    format!(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+         Console.log({what})\n  Ok()\n}}\n"
+    )
+}
+
+#[test]
+fn a_server_is_built_with_its_program_for_the_browser() {
+    let Some(runtimes) = runtimes() else { return };
+    native_runtime();
+    let dir = TempDir::new("workspace");
+    write_workspace(&dir);
+    let server = TempDir(dir.0.join("server"));
+    let build = |at: &TempDir, args: &[&str]| {
+        let built = hex(at, runtimes, args);
+        (built.status.success(), text(&built.stderr))
+    };
+    let worked = (true, String::new());
+    let public = || {
+        let mut names: Vec<String> = std::fs::read_dir(server.0.join("public/js"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let hello = (true, "hello\n".to_string(), String::new());
+
+    // All of the workspace: `app` is no program of this machine.
+    assert_eq!(build(&dir, &[]), worked);
+    assert_eq!(public(), ["app.js", "app.wasm"]);
+    assert_eq!(
+        start(&server, "public/js/app.js", "application/wasm"),
+        hello
+    );
+    let ran = Command::new(server.0.join("server")).output().unwrap();
+    assert_eq!(text(&ran.stdout), "server: hello\n");
+    let left: Vec<_> = (std::fs::read_dir(dir.0.join("app")).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+
+    // The same files are not written again.
+    let wasm = server.0.join("public/js/app.wasm");
+    let changed = || std::fs::metadata(&wasm).unwrap().modified().unwrap();
+    let before = changed();
+    assert_eq!(build(&dir, &["-p", "server"]), worked);
+    assert_eq!(changed(), before);
+
+    // From its own folder, and with the program inside the server.
+    dir.write("pages/src/greet.hex", "pub let text = \"hello again\"\n");
+    dir.write(
+        "server/src/main.hex",
+        &says("Fs.embedBytes(\"public/js/app.wasm\")->Bytes.length"),
+    );
+    assert_eq!(build(&server, &[]), worked);
+    let (_, said, _) = start(&server, "public/js/app.js", "application/wasm");
+    assert_eq!(said, "hello again\n");
+    let ran = Command::new(server.0.join("server")).output().unwrap();
+    let size = std::fs::metadata(&wasm).unwrap().len();
+    assert_eq!(text(&ran.stdout), format!("{size}\n"));
+
+    // An error of the program names its file, and no server is built.
+    std::fs::remove_file(server.0.join("server")).unwrap();
+    dir.write("app/src/main.hex", &says("1 + true"));
+    let (built, errors) = build(&server, &[]);
+    assert!(!built && errors.contains("app/src/main.hex:2:"), "{errors}");
+    assert!(!server.0.join("server").exists());
+    dir.write("app/src/main.hex", &says("1"));
+
+    // A file that someone wrote is kept.
+    server.write("public/js/app.js", "let mine = 1;\n");
+    let (built, errors) = build(&server, &[]);
+    assert!(
+        !built && errors.contains("public/js/app.js`: a file that `hex build` did not write"),
+        "{errors}"
+    );
+    let kept = std::fs::read_to_string(server.0.join("public/js/app.js")).unwrap();
+    assert_eq!(kept, "let mine = 1;\n");
+}
+
+#[test]
+fn a_program_for_the_browser_is_another_member() {
+    let dir = TempDir::new("members");
+    let error = |browser: &str| {
+        write_workspace(&dir);
+        let path = dir.0.join("server/hex.toml");
+        let toml = std::fs::read_to_string(&path).unwrap();
+        dir.write("server/hex.toml", &toml.replace("app = ", browser));
+        let built = hex(&dir, Path::new("none"), &["-p", "server"]);
+        assert!(!built.status.success());
+        text(&built.stderr)
+    };
+    let mut errors = String::new();
+    for browser in ["ap = ", "shop = ", "server = "] {
+        errors.push_str(&format!("# {browser}\n{}\n", error(browser)));
+    }
+    write_workspace(&dir);
+    dir.write("hex.toml", "[workspace]\nmembers = [\"pages\"]\n");
+    let toml = "[package]\nname = \"server\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+                [browser]\napp = \"public\"\n";
+    dir.write("server/hex.toml", toml);
+    let alone = hex(&TempDir(dir.0.join("server")), Path::new("none"), &[]);
+    errors.push_str(&format!("# alone\n{}", text(&alone.stderr)));
+    let whole = dir.0.canonicalize().unwrap();
+    let errors = errors.replace(&whole.display().to_string(), "<dir>");
+    insta::assert_snapshot!(errors);
+}
+
+/// Kills `hex dev` when the test ends, even when it fails.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn hex_dev_builds_the_program_for_the_browser_again() {
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+    let Some(runtimes) = runtimes() else { return };
+    native_runtime();
+    let dir = TempDir::new("dev");
+    write_workspace(&dir);
+    // It holds the program too: what a build writes is no change by itself.
+    let server = |text: &str| {
+        let size = "Fs.embedBytes(\"public/js/app.wasm\")->Bytes.length > 0";
+        dir.write(
+            "server/src/main.hex",
+            &says(&format!("`{text} ${{{size}}}`")),
+        );
+    };
+    server("one");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("dev")
+        .current_dir(dir.0.join("server"))
+        .env("HEX_RUNTIME_DIR", runtimes)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let (send, lines) = std::sync::mpsc::channel();
+    let errors = BufReader::new(child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        for line in errors.lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let _running = Running(child);
+    // What it says until `text`, and whether it built for the browser.
+    let until = |text: &str| {
+        let mut said = Vec::new();
+        loop {
+            match lines.recv_timeout(Duration::from_secs(60)) {
+                Ok(line) => said.push(line),
+                Err(_) => panic!("no line with {text:?} in time; saw {said:#?}"),
+            }
+            if said.last().unwrap().contains(text) {
+                return said
+                    .iter()
+                    .any(|line| line.contains("built `app` for the browser"));
+            }
+        }
+    };
+    let page = TempDir(dir.0.join("server/public/js"));
+    let said = || start(&page, "app.js", "application/wasm").1;
+    let quiet = || {
+        let more = lines.recv_timeout(Duration::from_millis(1200));
+        assert!(more.is_err(), "built again: {more:?}");
+    };
+
+    assert!(until("exited with status 0"));
+    assert_eq!(said(), "hello\n");
+    quiet();
+    // What both use.
+    dir.write("pages/src/greet.hex", "pub let text = \"hello again\"\n");
+    assert!(until("exited with status 0"));
+    assert_eq!(said(), "hello again\n");
+    quiet();
+    // Only the server's: the other is not built again.
+    server("one more");
+    assert!(!until("exited with status 0"));
+    // An error is shown, and the next save repairs it.
+    dir.write("app/src/main.hex", &says("1 + true"));
+    assert!(!until("the build failed; waiting for a change"));
+    dir.write("app/src/main.hex", &says("\"repaired\""));
+    assert!(until("exited with status 0"));
+    assert_eq!(said(), "repaired\n");
+}
