@@ -1,0 +1,42 @@
+name: Set up a Hex build
+description: Rust, LLVM 19, and the build cache of this job.
+
+inputs:
+  cache:
+    description: The name of the cache; jobs that build the same things share it.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # RUSTUP_TOOLCHAIN (ci.yml) names the version, over rust-toolchain.toml.
+    - name: Rust
+      shell: bash
+      run: |
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+        rustc --version
+
+    - name: LLVM 19 (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -yq --no-install-recommends \
+          llvm-19-dev libpolly-19-dev libzstd-dev zlib1g-dev
+        echo "LLVM_SYS_191_PREFIX=/usr/lib/llvm-19" >>"$GITHUB_ENV"
+
+    # .cargo/config.toml already names Homebrew's folder.
+    - name: LLVM 19 (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_CLEANUP: 1
+      run: brew install --quiet llvm@19 zstd
+
+    # Only dependencies, never the crates of this repo; saved from `main`
+    # alone, so that branches do not push each other's caches out (10 GB).
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

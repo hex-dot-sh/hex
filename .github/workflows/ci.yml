@@ -1,0 +1,81 @@
+# The full checks of the repo (REL8): format, clippy, and every test on
+# macOS arm64, Linux arm64 and Linux x86-64. Benchmarks need a quiet
+# machine and are not here. `scripts/ci-test.sh <part>` runs a part anywhere.
+name: CI
+
+on:
+  push:
+    branches: [main, ci]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push of a branch stops the run of the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Every test binary carries its debug info, LLVM's users among them; line
+  # tables are enough for backtraces, and the runner's disk is small.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUSTUP_TOOLCHAIN: 1.101.0
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: lint
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  test:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04-arm, ubuntu-24.04]
+        part: [crates, cli, e2e, e2e-release]
+        include:
+          - os: ubuntu-24.04
+            part: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: test
+      # The grammars of the editors are tested with Node, and the TypeScript
+      # client with `tsc`; both tests skip without these packages.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Editor packages
+        run: |
+          npm ci --prefix editors/vscode --no-audit --no-fund
+          npm ci --prefix editors/tree-sitter-hex --no-audit --no-fund
+      - name: Tests
+        env:
+          HEX_REQUIRE_TEXTMATE: 1
+          HEX_REQUIRE_TREESITTER: 1
+        run: scripts/ci-test.sh ${{ matrix.part }}
+      - name: Licences of what is in hex
+        if: matrix.os == 'macos-15' && matrix.part == 'crates'
+        run: scripts/licenses.py "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
+      - name: Disk
+        if: always()
+        run: df -h . && du -sh target
