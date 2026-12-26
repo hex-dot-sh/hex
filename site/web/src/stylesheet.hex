@@ -423,38 +423,134 @@ let docs = (): array<Html.Css.rule> => [
   ),
 ]
 
-/** The landing page (WEB11): the large mark, the six ideas, and the room inside its closing panel. */
-let landing = (): array<Html.Css.rule> => {
-  // The six ideas sit as three by two, two by three, or one column.
-  let ideas = Id("ideas")->descendant(Class(Aurelle.Page.gridClass))
-  [
-    // The mark of Hex, large, above the title.
-    rule(Class("landing-mark")->child(Class("mark")), {
-      display: Display.Block,
-      width: Px(144),
-      height: Px(144),
-      // The room inside the box of the mark, so it lines up with the text.
-      marginLeft: Px(-9),
-    }),
-    rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+// The arm `n` of the mark inside `place`; the arms are its first six shapes.
+let arm = (place: Html.Css.Selector.t, n: int) =>
+  place->descendant(Class("mark"))->child(NthChild(0, n))
+
+// The six ideas around the mark, each at the end of its arm. An idea under the
+// pointer leaves only its own arm dark. On a narrower screen the ideas are a
+// plain list, and each has a small mark with its arm dark.
+let ideas = (): array<Html.Css.rule> => {
+  let list = Class("ideas")
+  let one = (n: int) => Class("idea")->with(NthChild(0, n))
+  // A solid grey: the arms overlap at the centre, where a see-through one
+  // would show the others.
+  let faint = Html.Css.unsafe(
+    {},
+    "fill",
+    "color-mix(in srgb, var(--ink) 18%, var(--bg))",
+  )
+  let mut wide = [
     rule(
-      Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
-      {margin: Zero},
+      list,
+      {
+        gridTemplateColumns: "minmax(0, 1fr) 360px minmax(0, 1fr)",
+        gridTemplateRows: "auto 1fr 1fr auto",
+        columnGap: Px(12),
+        rowGap: Px(20),
+      },
     ),
-    rule(ideas, {gridTemplateColumns: "repeat(3, minmax(0, 1fr))"}),
-    media(
-      Media.MaxWidth(Aurelle.Tokens.medium),
-      [rule(ideas, {gridTemplateColumns: "repeat(2, minmax(0, 1fr))"})],
+    rule(Class("idea")->child(Class("mark")), {display: Display.None}),
+    rule(
+      Class("ideas-mark"),
+      {display: Display.Block, gridColumn: "2", gridRow: "2 / 4"},
+    ),
+    rule(
+      Class("ideas-mark")->child(Class("mark")),
+      {display: Display.Block, width: Px(360), height: Px(360)},
+    ),
+  ]
+  // Clockwise from the top: the column, the row and the side the text is on.
+  for (n, column, row, side) in [
+    (1, "2", "1", TextAlign.Center),
+    (2, "3", "2", TextAlign.Left),
+    (3, "3", "3", TextAlign.Left),
+    (4, "2", "4", TextAlign.Center),
+    (5, "1", "3", TextAlign.Right),
+    (6, "1", "2", TextAlign.Right),
+  ] {
+    wide
+    ->Array.push(
+      rule(
+        one(n),
+        {
+          display: Display.Block,
+          gridColumn: column,
+          gridRow: row,
+          alignSelf: Align.Center,
+          textAlign: side,
+        },
+      ),
+    )
+    for other in Iter.range(1, 6) {
+      if other != n {
+        wide
+        ->Array.push(
+          rule(arm(list->with(Has(one(n)->with(Hover))), other), faint),
+        )
+      }
+    }
+  }
+  let mut small = [
+    rule(
+      list,
+      {
+        display: Display.Grid,
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        gap: Raw("32px 28px"),
+        margin: Raw("20px 0 0"),
+        padding: Zero,
+        listStyleType: ListStyleType.None,
+      },
+    ),
+    rule(Class("idea"), {display: Display.Flex, gap: Px(16)}),
+    rule(
+      Class("idea")->child(Class("mark")),
+      {width: Px(44), height: Px(44), flexShrink: 0.0},
+    ),
+    rule(
+      Class("idea")->descendant(Class(Aurelle.Card.titleClass)),
+      {margin: Raw("0 0 6px")},
+    ),
+    rule(Class("ideas-mark"), {display: Display.None}),
+    rule(
+      Class("ideas")->descendant(Class("mark"))->child(Universal),
+      {transition: Aurelle.Tokens.transition(["fill"])},
     ),
     media(
       Media.MaxWidth(Aurelle.Tokens.narrow),
-      [
-        rule(Class("landing-start"), {padding: Raw("28px 22px")}),
-        rule(ideas, {gridTemplateColumns: "minmax(0, 1fr)"}),
-      ],
+      [rule(list, {gridTemplateColumns: "minmax(0, 1fr)"})],
     ),
   ]
+  for n in Iter.range(1, 6) {
+    for other in Iter.range(1, 6) {
+      if other != n { small->Array.push(rule(arm(one(n), other), faint)) }
+    }
+  }
+  small->Array.push(media(Media.MinWidth(Px(901)), wide))
+  small
 }
+
+/** The landing page (WEB11): the large mark, the six ideas, and the room inside its closing panel. */
+pub let landing = (): array<Html.Css.rule> => Array.concat([
+  // The mark of Hex, large, above the title.
+  rule(Class("landing-mark")->child(Class("mark")), {
+    display: Display.Block,
+    width: Px(144),
+    height: Px(144),
+    // The room inside the box of the mark, so it lines up with the text.
+    marginLeft: Px(-9),
+  }),
+  rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+  rule(
+    Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
+    {margin: Zero},
+  ),
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [rule(Class("landing-start"), {padding: Raw("28px 22px")})],
+  ),
+], ideas())
 
 // An editor with Run (D352): the text, the button, and the output under it.
 let play = (): array<Html.Css.rule> => [

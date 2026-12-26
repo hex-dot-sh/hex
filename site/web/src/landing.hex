@@ -1,9 +1,8 @@
 // The landing page of hex.sh, `/` (WEB11). The pitch and the six ideas are
-// Damaera's (2026-12-02); "Easy to check" is the direction of
-// `docs/plan-formal.md`, a draft, so it says "built for", not "does". The
-// rest is in the spec (`docs/spec/overview.md`), and the two programs are the
-// files of `samples/`, read when the site is built (T447), which
-// `docs_site_builds` compiles.
+// Damaera's (2026-12-02; the ideas as they are now, 2026-12-26). The rest is
+// in the spec (`docs/spec/overview.md`), and the two programs are the files of
+// `samples/`, read when the site is built (T447), which `docs_site_builds`
+// compiles.
 
 open Html
 
@@ -70,7 +69,27 @@ let hero = () =>
     ],
   )
 
-// The six ideas of Hex, one per side.
+// One of the six ideas, at an arm of the mark. The small mark beside it, for a
+// screen too narrow for the large one, has only that arm dark.
+let idea = (title: string, body: string) =>
+  li(
+    [class("idea")],
+    [
+      Html.raw(Frame.mark),
+      div(
+        [],
+        [
+          h3([class(Aurelle.Card.titleClass)], [text(title)]),
+          Aurelle.Card.body([text(body)]),
+        ],
+      ),
+    ],
+  )
+
+// The six ideas of Hex, one per arm of the mark: the first is at the top, and
+// the others follow it clockwise, as the arms do in `Frame.mark`. Two ideas
+// that face each other are hard to have at once: small and complete, fast and
+// safe, strict and familiar.
 let goals = () =>
   Aurelle.Page.section(
     ~id="ideas",
@@ -79,31 +98,43 @@ let goals = () =>
         [
           Aurelle.Text.overline([text("Six ideas")]),
           Aurelle.Text.h2([text("What Hex is")]),
-          Aurelle.Page.grid(
+          Aurelle.Text.lead(
             [
-              point(
-                "Simple",
+              text(
+                "Six ideas, in pairs that are hard to have at once: small and complete, fast and safe, strict and familiar.",
+              ),
+            ],
+          ),
+          ul(
+            [class("ideas")],
+            [
+              idea(
+                "Small",
                 "One way to write each thing: no null, no exceptions, no async, no inheritance.",
               ),
-              point(
+              idea(
                 "Fast",
                 "One native binary, with no garbage collector and no pauses.",
               ),
-              point(
+              idea(
+                "Strict",
+                "Absence is option, failure is result, and every case is handled before it runs.",
+              ),
+              idea(
+                "Complete",
+                "HTTP, typed HTML, SQL, JSON, crypto and tests are in the standard library. Most apps install nothing.",
+              ),
+              idea(
                 "Safe",
                 "Memory safe and free of data races, with nothing to annotate.",
               ),
-              point(
-                "Honest types",
-                "Absence is option, failure is result, every case is handled, and data is immutable by default.",
+              idea(
+                "Familiar",
+                "Syntax close to JavaScript, and a library that uses the names you know: Math.floor, Array.map, Date.",
               ),
-              point(
-                "Batteries included",
-                "HTTP, typed HTML and htmx, SQL, JSON, crypto and tests come in the standard library. Most apps install nothing.",
-              ),
-              point(
-                "Easy to check",
-                "Pure functions and plain data, built for verifying your product's rules by machine.",
+              li(
+                [class("ideas-mark"), aria("hidden", "true")],
+                [Html.raw(Frame.mark)],
               ),
             ],
           ),
