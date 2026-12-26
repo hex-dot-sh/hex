@@ -263,6 +263,11 @@ dirinya; tidak ada jalur pencarian baru.
     `install.sh` dari `hex.sh` memasangnya di macOS, Debian 12 arm64 dan
     Ubuntu 22.04 x86-64; Alpine ditolak dengan pesan. Paket `htmx` dan
     `turso` bisa dipakai dengan `hex` dari arsip di macOS.
+  - **`0.1.0-pre.3` dibangun (2026-12-26):** dari commit d434d449, untuk
+    target yang sama. Membawa perbaikan `i128` di Linux x86-64 dan
+    `SIGKILL` pada `Process` di macOS. CI hijau di commit itu; uji asap 17
+    langkah lolos di macOS, Debian 12 dan Ubuntu 22.04 (x86-64
+    teremulasi).
 - [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
   `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
   `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil
