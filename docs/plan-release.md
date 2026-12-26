@@ -319,8 +319,12 @@ dirinya; tidak ada jalur pencarian baru.
   - **Yang ditemukan:** `hex build --release` untuk x86-64 membuat program
     yang crash kalau ada `i128` di record atau array (LLVM memakai
     `movaps` di alamat yang hanya sejajar 8 byte; emulasi tidak
-    menunjukkannya, dan `0.1.0-pre.2` kena); dan ekstensi Zed menunjuk
-    commit dari sebelum riwayat dibersihkan. Keduanya diperbaiki.
+    menunjukkannya, dan `0.1.0-pre.2` kena). Ekstensi Zed menunjuk
+    commit dari sebelum riwayat dibersihkan. Di macOS, koneksi yang
+    ditolak kadang dilaporkan `EINVAL`, bukan `ECONNREFUSED`. Semuanya
+    diperbaiki.
+  - **Kalau job macOS dibatalkan** dengan "not acquired by Runner", GitHub
+    kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
   - **Tidak ikut:** `scripts/cross.sh`, `bench/`, dan macOS Intel (REL9).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
