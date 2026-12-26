@@ -289,7 +289,8 @@ dirinya; tidak ada jalur pencarian baru.
   - **Catatan hasil (2026-12-24, sebagian):** `LICENSE-MIT`,
     `LICENSE-APACHE`, dan `scripts/licenses.py`, yang berhenti kalau ada
     lisensi di luar daftar. 257 crate, semuanya permisif. Damaera
-    menegaskan `MIT OR Apache-2.0` (2026-12-24). Belum: cek di CI.
+    menegaskan `MIT OR Apache-2.0` (2026-12-24). Cek di CI: dibuat di
+    REL8 (2026-12-26).
 - [ ] **REL7: Pemeriksaan sebelum dibuka.** Seluruh riwayat git
   diperiksa: rahasia (kunci, token), data pribadi dan nama mesin di
   hasil benchmark, file besar, dan `.claude/`; temuan dilaporkan ke
@@ -299,13 +300,28 @@ dirinya; tidak ada jalur pencarian baru.
   mem-build dari sumber, bahasa `docs/`), `CONTRIBUTING.md` pendek dan
   `SECURITY.md`. Test: pemindai rahasia jalan bersih di CI; tautan di
   README dicek.
-- [ ] **REL8: CI untuk test.** Workflow GitHub Actions: `cargo fmt
+- [x] **REL8: CI untuk test.** Workflow GitHub Actions: `cargo fmt
   --check`, `cargo clippy`, `cargo test` di macOS arm64 dan Linux
   x86-64 dan arm64, dengan LLVM 19 dan cache; `bench/` tidak ikut
   (butuh mesin tenang). Runner yang tersedia dan biayanya untuk repo
   terbuka diperiksa di tugas ini, bukan diandaikan. Dicoba dulu di repo
   privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
   dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
+  - **Dibuat (2026-12-26):** `.github/workflows/ci.yml`, dengan
+    `scripts/ci-test.sh <bagian>` yang juga bisa dijalankan di laptop.
+    Runner standar gratis untuk repo publik. Linux arm64 dan x86-64: lima
+    job masing-masing, ditambah PostgreSQL. macOS arm64: dua job, karena
+    runner-nya sedikit dan job yang terlalu lama menunggu dibatalkan
+    GitHub. Rust dikunci di 1.101.0. `scripts/licenses.py` (REL6) jalan di
+    job macOS. Cache hanya disimpan dari `main`.
+  - **Waktunya, tanpa cache:** job terlama 13 menit di Linux dan 18 menit
+    di macOS; seluruh run 25 menit, termasuk antrean.
+  - **Yang ditemukan:** `hex build --release` untuk x86-64 membuat program
+    yang crash kalau ada `i128` di record atau array (LLVM memakai
+    `movaps` di alamat yang hanya sejajar 8 byte; emulasi tidak
+    menunjukkannya, dan `0.1.0-pre.2` kena); dan ekstensi Zed menunjuk
+    commit dari sebelum riwayat dibersihkan. Keduanya diperbaiki.
+  - **Tidak ikut:** `scripts/cross.sh`, `bench/`, dan macOS Intel (REL9).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
