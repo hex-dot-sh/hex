@@ -7,12 +7,12 @@ description = "Hex: highlighting from the tree-sitter grammar, and `hex lsp` for
 repository = "https://github.com/hex-dot-sh/hex"
 
 # The grammar lives in the Hex repository (editors/tree-sitter-hex). To try
-# the extension from a checkout before the repository is public, point
+# a grammar that is not pushed yet, from a checkout, point
 # `repository` at it (`file:///path/to/hex`) and `rev` at a commit of it
 # (`git rev-parse HEAD`), then "zed: install dev extension" on this folder.
 [grammars.hex]
 repository = "https://github.com/hex-dot-sh/hex"
-rev = "eabfaae9afdc0940ccdd84e9cea488d839225083"
+rev = "8fbbf468eea6942cecbda157b261adce906797ff"
 path = "editors/tree-sitter-hex"
 
 [language_servers.hex-lsp]
