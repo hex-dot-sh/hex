@@ -17,6 +17,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::native::Native;
+
 use hex_codegen::target::{Arch, Os, Target};
 
 /// The runtime for `target`.
@@ -144,12 +146,12 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 }
 
 /// Links the program's objects with the runtime into `output` for
-/// `target`. `natives` are static libraries from `[native]` crates (T108).
+/// `target`. `natives` are what the `[native]` crates built (T108).
 pub(crate) fn link(
     target: Target,
     objects: &[PathBuf],
     runtime: &Path,
-    natives: &[PathBuf],
+    natives: &[Native],
     output: &Path,
 ) -> Result<(), String> {
     let kind = linker(target, Target::host());
@@ -160,8 +162,7 @@ pub(crate) fn link(
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
         }
-        // No native library: `native::prepare` refuses a crate.
-        Linker::Browser => return crate::browser::link(objects, runtime, output),
+        Linker::Browser => return crate::browser::link(objects, runtime, natives, output),
     };
     if kind == Linker::AppleArch {
         let arch = match target.arch {
@@ -183,8 +184,8 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos => cc.arg(native),
-            Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
+            Os::Macos => cc.arg(&native.lib),
+            Os::Linux => cc.arg(with_weak_personality(&native.lib, &objects[0], i)?),
             Os::Browser => unreachable!("linked by `browser::link`"),
         };
     }
@@ -324,7 +325,8 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
-    if target.os != Os::Linux && Target::host().os == Os::Macos {
+    let apple = target.os == Os::Macos && Target::host().os == Os::Macos;
+    if apple || target.os == Os::Browser {
         return Ok(());
     }
     zig(target)?;

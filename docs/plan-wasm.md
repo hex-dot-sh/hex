@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 sampai WA7 selesai. Cara menunggu
+selesai, di luar repo; WA3 sampai WA9 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -181,8 +181,8 @@ Browser minimum: tail call ada sejak Chrome 112, Firefox 121 dan Safari
 ## Draf spec (WA2)
 
 Teks untuk target dan "Programs in the browser" sudah pindah ke
-`docs/spec/` (WA6), dan yang berlaku adalah yang di sana. Sisanya (closure,
-JavaScript paket) pindah di WA9.
+`docs/spec/` (WA6), begitu juga closure dan JavaScript paket (WA9). Yang
+berlaku adalah yang di sana.
 Disetujui Damaera, 2026-12-25.
 
 ### Overview, "Non-goals for v1"
@@ -435,8 +435,23 @@ native tidak boleh berubah.
   - **Belum ada di browser:** `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`,
     dan hash, tanda tangan dan enkripsi `Crypto`. Memakainya adalah error
     build di baris program.
-- [ ] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,
-  library jadi, dan closure di `#[export]`.
+- [x] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,
+  library jadi, dan closure di `#[export]`. Selesai 2026-12-26.
+  - **`Callback<T>`, `bool` dan `()`** di `hex-ffi`, di semua target.
+    Compiler mengirim closure beserta fungsi C yang memanggilnya; nilainya
+    lewat di dalam satu objek, jadi satu fungsi runtime cukup untuk semua
+    tipe.
+  - **Di native,** task yang sedang dipanggil balik tetap di thread-nya
+    (`task::Pinned`), karena frame Rust di bawahnya bisa memegang kunci milik
+    thread itu. Kalau fungsinya menunggu, worker lain menggantikan.
+  - **Panic** dari fungsi Hex melewati frame Rust sebagai panic Rust, lalu
+    menjadi panic Hex yang sama, dengan tempatnya.
+  - **`js` di `[native]`** disalin menjadi `<nama>.<paket>.js`; fungsi
+    `#[no_mangle]` yang diawali nama crate diekspor, dan tidak dipanggil lagi
+    sesudah program berakhir.
+  - **`hex_ffi::Bytes` disalin** di browser: crate dan runtime bisa dibuat
+    oleh Rust yang berbeda, dan masing-masing lalu punya allocator sendiri.
+  - **`wasm32-browser` ikut `--native-targets all`.**
 - [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks
   dan daftar 1.000 baris jalan di tiga browser; ukuran dijaga test; Linux
   arm64 dan x86-64 menghasilkan modul yang jalan.

@@ -38,6 +38,8 @@ pub mod alloc;
 pub mod arena;
 #[cfg_attr(target_family = "wasm", path = "wasm/blocking.rs")]
 pub mod blocking;
+#[cfg_attr(target_family = "wasm", path = "wasm/callback.rs")]
+pub mod callback;
 #[cfg_attr(target_family = "wasm", path = "wasm/clock.rs")]
 pub mod clock;
 #[cfg_attr(target_family = "wasm", path = "wasm/crypto.rs")]

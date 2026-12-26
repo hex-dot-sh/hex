@@ -26,6 +26,7 @@ use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
 use crate::cli::{self, FAILED};
+use crate::native::Native;
 use crate::package;
 use crate::workspace::{self, Plan};
 
@@ -337,7 +338,7 @@ fn compile(
     dir: &Path,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[Native],
     listed: bool,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
@@ -366,7 +367,7 @@ fn compile(
     let mut output = dir.join(&stem);
     if target.os == Os::Browser {
         output = dir.join(format!("{stem}.wasm"));
-        crate::browser::check_output(&output).map_err(fail)?;
+        crate::browser::check_output(&output, natives).map_err(fail)?;
     } else if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),
@@ -431,7 +432,7 @@ fn compile_file(
     stem: &str,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[Native],
     listed: bool,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
@@ -681,7 +682,7 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[Native],
 ) -> Result<(), String> {
     emit_for(program, stem, opt, Target::host(), output, root, natives)
 }
@@ -694,7 +695,7 @@ pub(crate) fn emit_for(
     target: Target,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[Native],
 ) -> Result<(), String> {
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;
@@ -719,7 +720,7 @@ pub(crate) fn emit_for(
     }
     crate::link::link(target, &paths, &runtime, natives, output)?;
     if target.os == Os::Browser {
-        crate::browser::write_module(output)?;
+        crate::browser::write_modules(output, natives)?;
     }
     Ok(())
 }

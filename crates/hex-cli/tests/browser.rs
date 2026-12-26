@@ -219,6 +219,151 @@ fn time_and_random_come_from_the_page() {
     }
 }
 
+/// Copies the package `bells`, whose crate and JavaScript are for the
+/// browser, into `dir`.
+fn write_bells(dir: &TempDir) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/bells");
+    for file in [
+        "hex.toml",
+        "src/bells.hex",
+        "native/src/lib.rs",
+        "web/bells.js",
+    ] {
+        let text = std::fs::read_to_string(from.join(file)).unwrap();
+        dir.write(&format!("bells/{file}"), &text);
+    }
+    let hex_ffi = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    dir.write(
+        "bells/native/Cargo.toml",
+        &format!(
+            "[package]\nname = \"bells\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nhex-ffi = {{ path = \"{}\" }}\n",
+            hex_ffi.canonicalize().unwrap().display()
+        ),
+    );
+}
+
+#[test]
+fn a_package_brings_rust_and_javascript() {
+    let Some(runtimes) = runtimes() else { return };
+    let dir = TempDir::new("bells");
+    write_bells(&dir);
+    let toml = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+                [dependencies]\nbells = { path = \"../bells\" }\n";
+    dir.write("app/hex.toml", toml);
+    dir.write(
+        "app/src/main.hex",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Bells.kinds()\n  Bells.run()\n  Ok()\n}\n",
+    );
+    let app = TempDir(dir.0.join("app"));
+    // Twice: the second build replaces what the first wrote.
+    for _ in 0..2 {
+        let built = hex(&app, runtimes, &FOR_BROWSER);
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    let run = |events: &str| said_by(page(&app, "app.js", "application/wasm").arg(events));
+    let kinds = "1.5\n-170141183460469231731687303715884105728\ntrue\n[Some(1), None]\n\
+                 4 one and two, the longer one\n";
+    let (worked, said, errors) = run("bells.ring('door front é', 1); bells.ring('phone', 2);\n\
+         console.log(Object.keys(bells.exports).join());");
+    assert_eq!((worked, &*errors), (true, ""), "{said}");
+    assert_eq!(
+        said,
+        format!(
+            "{kinds}page: door [\"front\", \"é\"] false: 1\n1 so far\n\
+             page: phone [] true: 3\n3 so far\nbells_event\n"
+        )
+    );
+    // A panic ends the program: what comes after it does nothing.
+    let (worked, said, errors) = run("let stopped = 0;\n\
+         for (const name of ['broken', 'door']) {\n\
+           try { bells.ring(name, 1); } catch { stopped += 1; }\n\
+         }\n\
+         console.log(`stopped ${stopped}`);");
+    assert!(worked, "{errors}");
+    assert_eq!(said, format!("{kinds}stopped 1\n"));
+    assert!(
+        errors.starts_with("panic: a broken bell\n  at "),
+        "{errors}"
+    );
+    assert!(errors.ends_with("src/bells.hex:5:31\n"), "{errors}");
+
+    // A file with the name of the copy, which someone wrote, is kept.
+    app.write("app.bells.js", "let mine = 1;\n");
+    let built = hex(&app, runtimes, &FOR_BROWSER);
+    assert!(!built.status.success());
+    let errors = text(&built.stderr);
+    assert!(
+        errors.contains("app.bells.js`, the module of the package `bells`: a file that"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_published_package_needs_no_rust() {
+    // Its archive has the library for the browser and the JavaScript.
+    let Some(runtimes) = runtimes() else { return };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(zig) = std::env::split_paths(&path)
+        .map(|dir| dir.join("zig"))
+        .find(|zig| zig.is_file())
+    else {
+        eprintln!("browser: skipped, linking without Rust needs `zig`");
+        return;
+    };
+    let dir = TempDir::new("published");
+    write_bells(&dir);
+    let bells = TempDir(dir.0.join("bells"));
+    let command = |dir: &TempDir, args: &[&str]| {
+        let mut hex = Command::new(env!("CARGO_BIN_EXE_hex"));
+        hex.args(args)
+            .current_dir(&dir.0)
+            .env("HEX_RUNTIME_DIR", runtimes)
+            .env("HEX_CACHE", dir.0.join("cache"));
+        hex
+    };
+    let lock = Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "--manifest-path"])
+        .arg(bells.0.join("native/Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{}", text(&lock.stderr));
+    let publish = [
+        "publish",
+        "--registry",
+        "../registry",
+        "--name",
+        "test/bells",
+    ];
+    let publish = [&publish[..], &["--native-targets", "wasm32-browser"]].concat();
+    let (worked, _, errors) = said_by(&mut command(&bells, &publish));
+    assert!(worked, "{errors}");
+
+    let app = TempDir(dir.0.join("app"));
+    app.write(
+        "hex.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [registry]\npath = \"../registry\"\n\n[dependencies]\n\"test/bells\" = \"0.1\"\n",
+    );
+    app.write(
+        "src/main.hex",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Bells.Bells.kinds()\n  Ok()\n}\n",
+    );
+    // No Rust: only `zig` and the system's tools.
+    std::fs::create_dir(dir.0.join("tools")).unwrap();
+    std::os::unix::fs::symlink(zig, dir.0.join("tools/zig")).unwrap();
+    let build = [&["build"], &FOR_BROWSER[..]].concat();
+    let mut build = command(&app, &build);
+    let tools = format!("{}:/usr/bin:/bin", dir.0.join("tools").display());
+    let (worked, _, errors) = said_by(build.env("PATH", tools));
+    assert!(worked, "{errors}");
+    let (worked, said, errors) = start(&app, "app.js", "application/wasm");
+    assert!(worked, "{errors}");
+    assert!(said.ends_with("4 one and two, the longer one\n"), "{said}");
+}
+
 #[test]
 fn a_package_has_the_name_of_its_program() {
     let Some(runtimes) = runtimes() else { return };
@@ -305,7 +450,7 @@ fn a_build_for_the_browser_says_what_is_missing() {
     dir.write("runtimes/wasm32-browser/libhex_runtime.a", "");
     dir.write(
         "pkg/hex.toml",
-        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\njs = \"native/page.js\"\n",
     );
     dir.write("pkg/src/main.hex", hello);
     dir.write(

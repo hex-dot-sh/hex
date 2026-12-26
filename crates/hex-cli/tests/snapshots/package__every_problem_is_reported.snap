@@ -1,6 +1,6 @@
 ---
 source: crates/hex-cli/tests/package.rs
-expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"acme/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         extra = \\\"no\\\"\\n\")"
+expression: "manifest_error(\"e-all\",\n\"[package]\\n\\\n         name = \\\"a/b\\\"\\n\\\n         version = \\\"\\\"\\n\\\n         hex = \\\"9\\\"\\n\\\n         \\n\\\n         [dependencies]\\n\\\n         \\\"acme/postgres\\\" = \\\"2.3\\\"\\n\\\n         \\n\\\n         [native]\\n\\\n         extra = \\\"no\\\"\\n\\\n         js = \\\"../page.js\\\"\\n\")"
 ---
 error: `a/b` is not a valid package name
  --> hex.toml:2:8
@@ -40,6 +40,14 @@ error: unknown native field `extra`
 10 | extra = "no"
    | ^^^^^
    |
-   = help: `[native]` has `crate`, the Cargo package directory
+   = help: `[native]` has `crate`, the Cargo package directory, and `js`, a module for the browser
 
-hex: could not read `hex.toml` (5 errors)
+error: `js` is a JavaScript file in the package, not `../page.js`
+  --> hex.toml:11:6
+   |
+11 | js = "../page.js"
+   |      ^^^^^^^^^^^^
+   |
+   = help: write its path from `hex.toml`, as in `js = "native/ui.js"`
+
+hex: could not read `hex.toml` (6 errors)

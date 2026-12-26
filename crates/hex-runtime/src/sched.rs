@@ -545,6 +545,9 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
         let mut left = unsafe { resume(&mut *task) };
+        // Whether a spare runs in this worker's place already, while its
+        // task cannot go on elsewhere ([`crate::task::Pinned`]).
+        let mut replaced = false;
         // A blocking call the task switched back for: made here, on this
         // thread's stack, then the task goes on (D130).
         // SAFETY: the task switched back, so nothing runs on it now.
@@ -555,8 +558,13 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
             if !next.is_null() {
                 push_local(next);
             }
-            if shared.call(index, calls, call) {
-                // SAFETY: as above; its call is made.
+            if replaced {
+                call();
+            } else {
+                replaced = !shared.call(index, calls, call);
+            }
+            // SAFETY: as above; its call is made.
+            if !replaced || unsafe { (*task).pinned > 0 } {
                 left = unsafe { resume(&mut *task) };
                 continue;
             }
@@ -564,11 +572,7 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
             // the task goes on wherever a worker is free, and this one
             // waits as a spare.
             shared.inject(task);
-            LOCAL.with(|local| {
-                let local = local.borrow();
-                let (_, worker, _) = local.as_ref().expect("on a worker");
-                shared.step_aside(worker);
-            });
+            step_aside(shared);
             continue 'tasks;
         }
         // SAFETY: the task switched back, so nothing runs on it now.
@@ -603,8 +607,20 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 push_local(task);
             }
         }
+        if replaced {
+            step_aside(shared);
+        }
     }
     LOCAL.with(|local| local.replace(outer));
+}
+
+/// [`Shared::step_aside`] for the worker that runs here.
+fn step_aside(shared: &Shared) {
+    LOCAL.with(|local| {
+        let local = local.borrow();
+        let (_, worker, _) = local.as_ref().expect("on a worker");
+        shared.step_aside(worker);
+    });
 }
 
 /// Runs `main` and every task it spawns on `workers` threads (the current

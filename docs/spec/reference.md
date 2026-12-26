@@ -789,7 +789,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library, section 4) |
 | `[registry]` | `path` or `url` | A registry other than the default |
-| `[native]` | `crate` | Native code from Rust (below) |
+| `[native]` | `crate`, `js` | Native code from Rust, and JavaScript for the browser (below) |
 
 `hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
@@ -872,6 +872,9 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `Option<T>` | `option<T>` |
 | `Result<T, E>` | `result<T, E>` |
 | `i32`, `u8`, `f64` and other numbers | `i32`, `u8`, `float` and other numbers |
+| `bool` | `bool` |
+| `()`, as a result | `unit` |
+| `Callback<T>`, as a parameter | `T => unit` |
 | `#[record] struct` | Record |
 | `#[variant] enum` | Variant |
 | `#[opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
@@ -882,7 +885,20 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
-- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
+- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): those of `hex build --target`, `wasm32-browser` too, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
+- **Functions of Hex:** a `Callback<T>` is a Hex function that Rust keeps and calls later. `listener.call(value)` calls it, as often as wanted; Rust owns it, and dropping it releases the function and what it captured.
+
+  ```rust
+  #[export]
+  pub fn on_event(listener: Callback<String>) {   // onEvent: (string => unit) => unit
+      LISTENER.set(Some(listener));
+  }
+  ```
+
+  - It has one parameter, of any type that crosses the boundary; a `#[record]` or `#[variant]` carries more. It gives nothing back.
+  - Rust may store the function, so it cannot change a `let mut` variable (section 5).
+  - In the browser it is called at any time, on the page's main thread. In other programs only while a task is inside an export of the crate, on that task's thread; anywhere else, and in an `#[export(blocking)]`, `call` panics. The task stays on its thread until `call` returns: when the function waits, the thread waits, and another worker takes over its tasks.
+  - A panic of the function passes through `call`, and leaves the export as a Hex panic. In the browser it ends the program.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 
 ### Programs in the browser
@@ -911,6 +927,37 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Browsers:** those with WebAssembly tail calls: Chrome 112, Firefox 121, Safari 18.2 and later.
 - **Without `--release`** the build is an error: only the LLVM backend writes WebAssembly.
 - **Linking** is done by `zig`, as for a Linux target, or else by the linker of an installed Rust. The runtime for the browser comes with `hex`.
+
+#### JavaScript of a package
+
+A crate built for the browser may call JavaScript that its package brings:
+
+```toml
+[native]
+crate = "native"
+js = "native/ui.js"   # copied beside the program as <name>.ui.js, and loaded with it
+```
+
+```js
+// `program.memory` is the program's memory; `program.exports` has the
+// functions of the crate.
+export default (program) => ({
+  apply(address, length) { /* ... */ },
+});
+```
+
+```rust
+#[link(wasm_import_module = "ui")]   // the name of the Hex package
+extern "C" {
+    fn apply(address: *const u8, length: usize);
+}
+
+#[no_mangle]
+pub extern "C" fn ui_event(length: usize) { /* ... */ }   // program.exports.ui_event(5)
+```
+
+- **From JavaScript to Rust:** the crate's `#[no_mangle]` functions whose names start with the crate's name and `_`, such as `ui_event`. They exist once the program is loaded. After the program ended with a panic or an `Error`, calling one does nothing.
+- **`js`** is one ES module inside the package; other targets do not read it. `hex publish` puts it in the archive.
 
 ## 14. Design choices
 

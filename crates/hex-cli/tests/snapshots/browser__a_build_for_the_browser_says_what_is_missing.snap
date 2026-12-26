@@ -15,5 +15,5 @@ hex: building for `wasm32-browser` links with `zig wasm-ld`, and `zig` is not in
 [status 1]
 
 $ hex build --release --target wasm32-browser
-hex: the native crate `./native` cannot be built for `wasm32-browser` yet; a program for the browser uses packages without `[native]`
+hex: `js` in `[native]` of the package `pkg` is `./native/page.js`, which is no file
 [status 1]

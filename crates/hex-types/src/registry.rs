@@ -155,6 +155,17 @@ pub fn publish(
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
     let mut files = package_files(dir, parsed.native.as_deref())?;
+    // The module of the package for the browser (WA9), which may lie
+    // outside the crate.
+    if let Some(js) = &parsed.native_js {
+        let js = js.trim_start_matches("./").to_string();
+        if !dir.join(&js).is_file() {
+            return Err(format!("`[native] js = \"{js}\"` is no file"));
+        }
+        if !files.contains(&js) {
+            files.push(js);
+        }
+    }
     // The files the sources read when building (T447, D326).
     for rel in embedded_files(dir, &files) {
         if !files.contains(&rel) {

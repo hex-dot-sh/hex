@@ -1329,6 +1329,35 @@ impl super::Lowerer<'_> {
         code
     }
 
+    /// A function of the C convention that calls the closure it gets with
+    /// the `ty` that the object it gets holds, for a closure `'a => unit`
+    /// that a crate keeps (WA9): so one call fits every type.
+    pub(super) fn field_caller(&mut self, ty: Ty) -> crate::ir::FuncId {
+        let key = format!("field caller {ty:?}");
+        if let Some(code) = self.wrappers.get(&key) {
+            return *code;
+        }
+        let (closure, object, arg, result) = (VarId(0), VarId(1), VarId(2), VarId(3));
+        let code = self.add(Function {
+            name: key.clone(),
+            export: None,
+            conv: Conv::C,
+            params: vec![closure, object],
+            ret: Ty::Unit,
+            vars: vec![Ty::Obj, Ty::Obj, ty, Ty::Unit],
+            body: vec![
+                Stmt::Let(arg, Value::Field(object, 0)),
+                Stmt::Let(result, Value::CallClosure(closure, vec![arg])),
+                Stmt::Return(result),
+            ],
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.wrappers.insert(key, code);
+        code
+    }
+
     pub(super) fn closure_caller(&mut self, scope: bool) -> crate::ir::FuncId {
         let key = format!("closure caller {scope}");
         if let Some(code) = self.wrappers.get(&key) {

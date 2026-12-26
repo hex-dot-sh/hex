@@ -2606,7 +2606,19 @@ impl<'a, 'b> Builder<'a, 'b> {
             return self.let_(ret, Value::Call(func, args));
         }
         if let Some(symbol) = self.cx.native_symbol(id) {
-            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            let mut args = Vec::new();
+            for value in &values {
+                args.push(self.expr(value));
+                // A `Callback<T>` (WA9) also gets what calls the closure.
+                let ty = self.type_at(value.span);
+                if let Type::Fun(params, _) = self.cx.unfold(&ty) {
+                    if let [param] = &params[..] {
+                        let ty = self.cx.ty(&param.ty, value.span);
+                        let call = self.cx.field_caller(ty);
+                        args.push(self.let_(arrays::U64, Value::FuncAddr(call)));
+                    }
+                }
+            }
             let value = self.let_(ret, Value::Runtime(symbol, args));
             // A Rust panic was caught at the boundary and recorded. Unwind
             // this task; `Task.isolate` then sees it (T110).

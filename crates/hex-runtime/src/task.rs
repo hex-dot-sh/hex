@@ -519,6 +519,8 @@ pub(crate) struct Task {
     /// A call the task switched back to have its worker make, on the
     /// worker's own stack ([`call_on_worker`]).
     pub(crate) call: Option<Call>,
+    /// How many [`Pinned`] hold it to the worker it runs on.
+    pub(crate) pinned: u32,
 }
 
 /// A call a task has its worker make ([`call_on_worker`]).
@@ -647,6 +649,7 @@ pub(crate) fn new_task(
         panic: None,
         runtime,
         call: None,
+        pinned: 0,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -688,8 +691,8 @@ fn leave(state: u8) {
 /// switches back to its worker and waits, so nothing of it runs
 /// meanwhile; to a waker it stays runnable, so a wake during the call
 /// makes its next [`park`] return at once. It may go on on another
-/// thread, as after any switch. Outside a task of the M:N scheduler,
-/// `call` runs here.
+/// thread, as after any switch, unless it is [`Pinned`]. Outside a task of
+/// the M:N scheduler, `call` runs here.
 pub(crate) fn call_on_worker(call: Call) {
     let Some(running) = running().filter(|_| can_park()) else {
         return call();
@@ -711,8 +714,65 @@ pub fn can_park() -> bool {
     running().is_some_and(|running| unsafe { !(*running.task).runtime.is_null() })
 }
 
+/// Holds the running task to its thread, until it is dropped: for a call of
+/// Hex code from a crate's code ([`crate::callback`]), whose frames may
+/// hold what belongs to the thread, such as a lock. A task held so gives no
+/// turn to others, and waits by having its worker wait in a call
+/// ([`call_on_worker`]), so that a spare runs the other tasks.
+pub(crate) struct Pinned(*mut Task);
+
+impl Pinned {
+    pub(crate) fn new() -> Pinned {
+        let task = running().map_or(ptr::null_mut(), |running| running.task);
+        if !task.is_null() {
+            // SAFETY: the running task, whose own code alone uses this.
+            unsafe { (*task).pinned += 1 };
+        }
+        Pinned(task)
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: as in `new`; the task runs still.
+            unsafe { (*self.0).pinned -= 1 };
+        }
+    }
+}
+
+/// Whether the running task is held by [`Pinned`].
+fn pinned() -> bool {
+    // SAFETY: the running task is alive while it runs.
+    running().is_some_and(|running| unsafe { (*running.task).pinned > 0 })
+}
+
+/// [`park`] for a task that is held to its thread.
+fn park_here() {
+    let Some(running) = running() else {
+        return;
+    };
+    let task = running.task as usize;
+    call_on_worker(Box::new(move || {
+        // SAFETY: the task waits for this call, so it is alive.
+        let state = unsafe { &(*(task as *const Task)).state };
+        // Nothing tells a thread that its task was woken, so it looks:
+        // often at first, then every millisecond.
+        let mut wait = std::time::Duration::from_micros(10);
+        while state.load(Ordering::Acquire) != state::NOTIFIED {
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(std::time::Duration::from_millis(1));
+        }
+        // The notice is taken, as in `park`.
+        state.swap(state::RUNNABLE, Ordering::AcqRel);
+    }));
+}
+
 /// Lets the other tasks run; this one continues after them.
 pub fn yield_now() {
+    if pinned() {
+        return;
+    }
     leave(state::YIELDED);
 }
 
@@ -725,6 +785,9 @@ pub fn park() {
     // SAFETY: the running task, alive while it runs.
     let task = unsafe { &*running.task };
     assert!(!task.runtime.is_null(), "only a scheduler's task can park");
+    if task.pinned > 0 {
+        return park_here();
+    }
     match task.state.compare_exchange(
         state::RUNNABLE,
         state::PARKING,

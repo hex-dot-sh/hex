@@ -1,0 +1,24 @@
+// A page of bells: what happens in it comes as an event, and what it shows
+// goes back through the package's JavaScript.
+let rec listen = (rung: i64): unit => Native.onEvent(event => {
+  let now = rung + event.times
+  if event.name == "broken" { panic("a broken bell") }
+  Native.show(`${event.name} ${event.tags} ${event.loud}: ${now}`)
+  Console.log(`${now} so far`)
+  listen(now)
+})
+
+pub let run = (): unit => listen(0i64)
+
+pub let kinds = (): unit => {
+  Native.everyKind(
+    x => Console.log(`${x}`),
+    x => Console.log(`${x}`),
+    x => Console.log(`${x}`),
+    all => Console.log(`${all}`),
+  )
+  let whole = Native.twice("ab"->Bytes.fromString)
+  Console.log(
+    `${whole->Bytes.length} ${Native.join(["one", "two, the longer one"])}`,
+  )
+}

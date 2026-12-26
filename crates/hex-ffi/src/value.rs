@@ -13,6 +13,8 @@
 use std::ptr;
 use std::slice;
 
+use crate::callback::Unwound;
+
 /// What the runtime calls when an object's count reaches zero, when the
 /// object is shared, or when a copy promotes its fields.
 pub type DropFn = unsafe extern "C" fn(*mut Header, u64);
@@ -65,7 +67,10 @@ extern "C" {
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
+    #[cfg(not(target_family = "wasm"))]
     fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header;
+    #[cfg(target_family = "wasm")]
+    fn hex_bytes_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
@@ -94,7 +99,10 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
-            fail(panic_message(&payload));
+            match payload.downcast::<Unwound>() {
+                Ok(unwound) => unwound.raise(),
+                Err(payload) => fail(panic_message(&payload)),
+            }
             None
         }
     }
@@ -262,7 +270,7 @@ pub unsafe fn bytes_of<'a>(object: *const Header) -> &'a [u8] {
 }
 
 /// An owned byte buffer. Turning it into a Hex value takes the `Vec`'s
-/// allocation as it is; reading one back copies, because the caller keeps
+/// allocation as it is (in the browser, a copy); reading one back copies, because the caller keeps
 /// the Hex value (D90). `&[u8]` is the borrow that does not copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bytes {
@@ -408,6 +416,12 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
     object
 }
 
+/// An object that holds only `value`: the argument of a
+/// [`crate::Callback`].
+pub(crate) fn one_field<T: HexValue>(value: T) -> *mut Header {
+    alloc_payload(0, value)
+}
+
 /// An `#[opaque]` value Rust borrows from Hex for one call (D79).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an `#[opaque]` type, so Rust cannot borrow it from Hex",
@@ -504,6 +518,7 @@ macro_rules! number {
     };
 }
 
+number!(bool, 1, 8);
 number!(i8, 1, 8);
 number!(i16, 2, 8);
 number!(i32, 4, 8);
@@ -555,6 +570,14 @@ impl HexValue for Bytes {
         }
     }
 
+    /// A copy: the crate may have been built by another Rust than the
+    /// runtime, and in the browser each then has an allocator of its own.
+    #[cfg(target_family = "wasm")]
+    fn into_abi(self) -> *mut Header {
+        unsafe { hex_bytes_new(self.data.as_ptr(), self.data.len() as u64) }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn into_abi(self) -> *mut Header {
         let mut data = self.data;
         let ptr = data.as_mut_ptr();
@@ -765,6 +788,8 @@ mod tests {
     #[test]
     fn numbers_round_trip() {
         let _lock = lock();
+        word(true);
+        word(false);
         word(0i8);
         word(i8::MIN);
         word(i8::MAX);
@@ -824,6 +849,8 @@ mod tests {
         object(None::<i32>);
         object(Some(i32::MIN));
         object(Some(i128::MIN));
+        object(vec![true, false]);
+        object(Some(true));
         object(None::<String>);
         object(Some(String::from("yes")));
         object(Ok::<i32, String>(7));

@@ -17,13 +17,30 @@ use hex_types::native::{self, MARKER};
 use crate::cli;
 use hex_codegen::target::{Os, Target};
 
-/// Static libraries to link, one per native crate that built.
+/// What a package with `[native]` gives to the programs that use it.
+pub(crate) struct Native {
+    /// The static library to link.
+    pub(crate) lib: PathBuf,
+    /// The functions of the crate that JavaScript calls (WA9): those it
+    /// writes with `#[no_mangle]`, named `<crate>_...`.
+    pub(crate) entries: Vec<String>,
+    /// The package's own JavaScript, for a program in the browser.
+    pub(crate) script: Option<Script>,
+}
+
+/// `[native] js` of a package.
+pub(crate) struct Script {
+    pub(crate) package: String,
+    pub(crate) path: PathBuf,
+}
+
+/// What to link and to load, of each native crate that built.
 pub(crate) fn prepare(
     package_dir: &Path,
     deps: &[DepRoot],
     release: bool,
     target: Target,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<Vec<Native>, String> {
     let mut libs = Vec::new();
     libs.extend(prepare_one(package_dir, release, target)?);
     for dep in deps {
@@ -54,13 +71,16 @@ struct NativeCrate {
     dir: PathBuf,
     manifest: PathBuf,
     bindings: String,
+    entries: Vec<String>,
+    script: Option<Script>,
 }
 
 impl NativeCrate {
     /// The crate of the package in `package_dir`, if it has one; without
     /// one, bindings written before are removed.
     fn read(package_dir: &Path) -> Result<Option<NativeCrate>, String> {
-        let Some(spec) = read_spec(package_dir)? else {
+        let parsed = read_manifest(package_dir)?;
+        let Some((spec, parsed)) = parsed.and_then(|m| Some((m.native.clone()?, m))) else {
             clear_generated(package_dir);
             return Ok(None);
         };
@@ -73,11 +93,18 @@ impl NativeCrate {
             ));
         }
         let symbol = native::package_symbol(&cargo_package_name(&manifest)?);
-        let bindings = bindings(&symbol, &scan_crate(&dir)?);
+        let scanned = scan_crate(&dir)?;
+        let mut entries = scanned.entries.clone();
+        entries.retain(|name| name.starts_with(&format!("{symbol}_")));
         Ok(Some(NativeCrate {
             dir,
             manifest,
-            bindings,
+            bindings: bindings(&symbol, &scanned),
+            entries,
+            script: parsed.native_js.map(|js| Script {
+                package: parsed.name,
+                path: package_dir.join(js),
+            }),
         }))
     }
 
@@ -109,17 +136,17 @@ fn prepare_one(
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<Native>, String> {
     let Some(found) = NativeCrate::read(package_dir)? else {
         return Ok(None);
     };
     let crate_dir = &found.dir;
-    if target.os == Os::Browser {
+    let missing = (found.script.as_ref()).filter(|script| !script.path.is_file());
+    if let (Os::Browser, Some(script)) = (target.os, missing) {
         return Err(format!(
-            "the native crate `{}` cannot be built for `{}` yet; a program for the \
-             browser uses packages without `[native]`",
-            crate_dir.display(),
-            target.name()
+            "`js` in `[native]` of the package `{}` is `{}`, which is no file",
+            script.package,
+            script.path.display()
         ));
     }
     let lib = match prebuilt(crate_dir, target) {
@@ -151,7 +178,11 @@ fn prepare_one(
         }
     };
     found.write(package_dir)?;
-    Ok(Some(lib))
+    Ok(Some(Native {
+        lib,
+        entries: found.entries,
+        script: found.script,
+    }))
 }
 
 /// Where a native crate keeps its prebuilt libraries (D89, D128):
@@ -257,6 +288,10 @@ pub(crate) fn build_prebuilt(
 }
 
 fn read_spec(dir: &Path) -> Result<Option<String>, String> {
+    Ok(read_manifest(dir)?.and_then(|parsed| parsed.native))
+}
+
+fn read_manifest(dir: &Path) -> Result<Option<manifest::Parsed>, String> {
     let path = dir.join("hex.toml");
     if !path.is_file() {
         return Ok(None);
@@ -264,7 +299,7 @@ fn read_spec(dir: &Path) -> Result<Option<String>, String> {
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
     match manifest::parse(&text) {
-        Ok(parsed) => Ok(parsed.native),
+        Ok(parsed) => Ok(Some(parsed)),
         Err(diagnostics) => Err(diagnostics
             .first()
             .map(|d| format!("`{}`: {}", path.display(), d.message))
@@ -345,6 +380,8 @@ struct Export {
 struct Scanned {
     types: Vec<String>,
     exports: Vec<Export>,
+    /// The functions with `#[no_mangle]`.
+    entries: Vec<String>,
 }
 
 fn scan_crate(dir: &Path) -> Result<Scanned, String> {
@@ -364,7 +401,9 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     }
     let known = resolve_types(&raw_types)?;
     let mut exports = Vec::new();
+    let mut entries = Vec::new();
     for (file, clean) in &texts {
+        entries.extend(scan_entries(clean));
         exports.extend(scan_exports(file, clean, &known.names)?);
     }
     let mut seen: Vec<&Export> = Vec::new();
@@ -381,7 +420,24 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     Ok(Scanned {
         types: known.lines,
         exports,
+        entries,
     })
+}
+
+/// The names of the functions with `#[no_mangle]` in a Rust source.
+fn scan_entries(clean: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for token in ["#[no_mangle]", "#[unsafe(no_mangle)]"] {
+        for (at, _) in clean.match_indices(token) {
+            let header = &clean[skip_ws_and_attrs(clean, at + token.len())..];
+            let end = header.find(['(', '{', ';']).unwrap_or(header.len());
+            let words: Vec<&str> = header[..end].split_whitespace().collect();
+            if let [.., "fn", name] = words[..] {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 fn walk_rs(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -782,20 +838,20 @@ fn scan_exports(
         let header = skip_ws_and_attrs(clean, after);
         let parsed = parse_fn(clean, header)
             .map_err(|message| format!("`{}`: {message}", display_at(path, clean, abs)))?;
-        let ret = hex_type_known(&parsed.ret, known).map_err(|message| {
+        let cannot = |message: String| {
             format!(
-                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, \
+                 `Option<T>`, `Result<T, E>`, `Callback<T>` as a parameter, `bool`, or a number",
                 display_at(path, clean, parsed.name_at)
             )
-        })?;
+        };
+        let ret = match parsed.ret.as_str() {
+            "()" => "unit".to_string(),
+            ty => hex_type_known(ty, known).map_err(cannot)?,
+        };
         let mut params = Vec::new();
         for ty in &parsed.params {
-            params.push(hex_type_known(ty, known).map_err(|message| {
-                format!(
-                    "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
-                    display_at(path, clean, parsed.name_at)
-                )
-            })?);
+            params.push(hex_param(ty, known).map_err(cannot)?);
         }
         let hex_name = native::camel(&parsed.name);
         if hex_syntax::TokenKind::keyword(&hex_name).is_some() {
@@ -907,9 +963,13 @@ fn parse_fn(text: &str, mut i: usize) -> Result<FnHeader, String> {
         ));
     }
     if !text[i..].starts_with("->") {
-        return Err(format!(
-            "`{name}` needs a return type, such as `-> String` or `-> i32`"
-        ));
+        return Ok(FnHeader {
+            name,
+            name_at,
+            params,
+            ret: "()".to_string(),
+            end: i,
+        });
     }
     i = skip_ws(text, i + 2);
     let ret_start = i;
@@ -953,6 +1013,17 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 fn hex_type(ty: &str) -> Result<String, String> {
     hex_type_known(ty, &HashMap::new())
+}
+
+/// The Hex type of a parameter: a `Callback<T>` is a function there, and
+/// nowhere else.
+fn hex_param(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
+    match path_type(ty) {
+        ("Callback", argument) if !argument.is_empty() => {
+            Ok(format!("({} => unit)", hex_type_known(argument, known)?))
+        }
+        _ => hex_type_known(ty, known),
+    }
 }
 
 fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
@@ -1004,7 +1075,8 @@ fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, S
             let args = hex_args(2)?;
             format!("result<{}, {}>", args[0], args[1])
         }
-        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
+        "bool" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
+        | "f32"
             if args.is_empty() =>
         {
             name.to_string()
@@ -1628,7 +1700,23 @@ mod tests {
         assert_eq!(hex_type("Option<i32>").unwrap(), "option<i32>");
         assert_eq!(hex_type("f64").unwrap(), "float");
         assert_eq!(hex_type("std::string::String").unwrap(), "string");
-        assert!(hex_type("bool").is_err());
+        assert_eq!(hex_type("bool").unwrap(), "bool");
+        assert!(hex_type("char").is_err());
+        let parameter = |ty| hex_param(ty, &HashMap::new());
+        assert_eq!(
+            parameter("hex_ffi::Callback<Vec<u8>>").unwrap(),
+            "(array<u8> => unit)"
+        );
+        assert!(parameter("Callback<()>").is_err());
+        assert!(hex_type("Callback<bool>").is_err());
+        assert_eq!(
+            scan_entries(
+                "#[no_mangle]\npub extern \"C\" fn ui_event(n: usize) {}\n\
+                 #[unsafe(no_mangle)]\n#[inline(never)]\nextern \"C\" fn ui_b() {}\n\
+                 fn ui_c() {}\n#[no_mangle]\nstatic UI: u8 = 0;"
+            ),
+            ["ui_event", "ui_b"]
+        );
 
         let src = r#"
             /// docs

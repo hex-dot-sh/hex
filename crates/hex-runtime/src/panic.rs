@@ -152,6 +152,13 @@ pub unsafe extern "C" fn hex_native_panic(message: *const u8, len: u64) {
     record(message, None);
 }
 
+/// Has the compiled code that called an export unwind, with the failure
+/// that is in the task's header already ([`crate::callback`]).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn native_failed() {
+    NATIVE_FAILED.with(|failed| failed.set(true));
+}
+
 /// Whether [`hex_native_panic`] just recorded a panic on this thread.
 /// Clears the flag; the task's failure stays for the unwind.
 #[no_mangle]

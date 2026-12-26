@@ -1,6 +1,8 @@
 //! A program for the browser, `hex build --release --target wasm32-browser`
 //! (D390, D394): `<name>.wasm`, linked by `zig wasm-ld` or the `rust-lld`
-//! of an installed Rust, and `<name>.js`, the module that starts it.
+//! of an installed Rust, and `<name>.js`, the module that starts it. The
+//! JavaScript that a package brings (WA9) goes beside them, as
+//! `<name>.<package>.js`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,47 +10,101 @@ use std::process::Command;
 use hex_codegen::target::Target;
 
 use crate::cli::io_text;
+use crate::native::Native;
 
-/// The module that starts a program; `@PROGRAM@` is its file.
+/// The module that starts a program; `@PROGRAM@` is its file, and
+/// [`PACKAGES`] the modules of its packages.
 const MODULE: &str = include_str!("browser.js");
 
-/// How the first line of the module starts, which tells it from a file
-/// that someone wrote.
+/// The line of the module that names the modules of packages.
+const PACKAGES: &str = "const packages = {};\n";
+
+/// How the module starts, which tells it from a file that someone wrote.
 const MARK: &str = "// Written by `hex build";
+
+/// How the module of a package starts in its copy. On the first line of the
+/// original, so that a browser shows the numbers of its lines.
+const COPIED: &str = "/* Copied by `hex build";
 
 /// The module beside the program `wasm`.
 fn module_path(wasm: &Path) -> PathBuf {
     wasm.with_extension("js")
 }
 
-/// Whether the two files of the program can be written: a page may well
-/// have its own `app.js` beside `app.hex`, which is not to be lost.
-pub(crate) fn check_output(wasm: &Path) -> Result<(), String> {
-    let module = module_path(wasm);
-    for path in [wasm, &module] {
-        if path.is_dir() {
+/// The modules of the packages of the program `wasm`: the package, its own
+/// file, and the copy.
+fn scripts<'a>(
+    wasm: &'a Path,
+    natives: &'a [Native],
+) -> impl Iterator<Item = (&'a str, &'a Path, PathBuf)> {
+    (natives.iter().filter_map(|native| native.script.as_ref())).map(|script| {
+        let copy = wasm.with_extension(format!("{}.js", script.package));
+        (&*script.package, &*script.path, copy)
+    })
+}
+
+/// Whether the files of the program can be written: a page may well have
+/// its own `app.js` beside `app.hex`, which is not to be lost.
+pub(crate) fn check_output(wasm: &Path, natives: &[Native]) -> Result<(), String> {
+    let mut modules = vec![(
+        module_path(wasm),
+        MARK,
+        "the module that starts the program".to_string(),
+    )];
+    for (package, _, copy) in scripts(wasm, natives) {
+        modules.push((
+            copy,
+            COPIED,
+            format!("the module of the package `{package}`"),
+        ));
+    }
+    let all = std::iter::once(wasm).chain(modules.iter().map(|(path, ..)| path.as_path()));
+    if let Some(path) = all.into_iter().find(|path| path.is_dir()) {
+        return Err(format!(
+            "cannot write `{}`: a directory has that name; rename it",
+            path.display()
+        ));
+    }
+    for (path, mark, what) in modules {
+        if std::fs::read(&path).is_ok_and(|text| !text.starts_with(mark.as_bytes())) {
             return Err(format!(
-                "cannot write `{}`: a directory has that name; rename it",
+                "cannot write `{}`, {what}: a file that `hex build` did not write has that \
+                 name; rename that file",
                 path.display()
             ));
         }
     }
-    match std::fs::read(&module) {
-        Ok(text) if !text.starts_with(MARK.as_bytes()) => Err(format!(
-            "cannot write `{}`, the module that starts the program: a file that \
-             `hex build` did not write has that name; rename that file",
-            module.display()
-        )),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
-/// Writes the module that starts the program `wasm`.
-pub(crate) fn write_module(wasm: &Path) -> Result<(), String> {
-    let name = wasm.file_name().unwrap_or_default().to_string_lossy();
-    let path = module_path(wasm);
-    std::fs::write(&path, MODULE.replace("@PROGRAM@", &url(&name)))
-        .map_err(|e| format!("cannot write `{}`: {}", path.display(), io_text(&e)))
+/// Writes the module that starts the program `wasm`, and those of its
+/// packages.
+pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), String> {
+    let name = |path: &Path| url(&path.file_name().unwrap_or_default().to_string_lossy());
+    let write = |path: &Path, text: String| {
+        std::fs::write(path, text)
+            .map_err(|e| format!("cannot write `{}`: {}", path.display(), io_text(&e)))
+    };
+    let (mut imports, mut packages) = (String::new(), Vec::new());
+    for (i, (package, path, copy)) in scripts(wasm, natives).enumerate() {
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            format!(
+                "cannot read `{}`, the `js` of the package `{package}`: {}",
+                path.display(),
+                io_text(&e)
+            )
+        })?;
+        let mark = format!("{COPIED}` from the package `{package}`. */ ");
+        write(&copy, mark + &text)?;
+        imports.push_str(&format!("import package{i} from \"./{}\";\n", name(&copy)));
+        packages.push(format!("\"{package}\": package{i}"));
+    }
+    let mut module = MODULE.replace("@PROGRAM@", &name(wasm));
+    if !packages.is_empty() {
+        let line = format!("const packages = {{ {} }};\n", packages.join(", "));
+        module = module.replace(PACKAGES, &(imports + &line));
+    }
+    write(&module_path(wasm), module)
 }
 
 /// `name` as a part of a URL, in a JavaScript string.
@@ -98,8 +154,14 @@ fn rust_lld() -> Option<PathBuf> {
     lld.is_file().then_some(lld)
 }
 
-/// Links `objects` with the runtime into the module `output`.
-pub(crate) fn link(objects: &[PathBuf], runtime: &Path, output: &Path) -> Result<(), String> {
+/// Links `objects` with the runtime and the crates of packages into the
+/// module `output`.
+pub(crate) fn link(
+    objects: &[PathBuf],
+    runtime: &Path,
+    natives: &[Native],
+    output: &Path,
+) -> Result<(), String> {
     let mut command = linker()?;
     command
         // A warning is a function called with a signature not its own.
@@ -110,7 +172,14 @@ pub(crate) fn link(objects: &[PathBuf], runtime: &Path, output: &Path) -> Result
         .args(["--stack-first", "-z", "stack-size=262144"])
         // The debug info of Rust's standard library is most of 1.8 MB.
         .arg("--strip-all")
+        // What the packages' JavaScript calls. One that is not there is
+        // left out by a `cfg`.
+        .args(
+            (natives.iter().flat_map(|native| &native.entries))
+                .map(|name| format!("--export-if-defined={name}")),
+        )
         .args(objects)
+        .args(natives.iter().map(|native| &native.lib))
         .arg(runtime)
         .arg("-o")
         .arg(output);
@@ -136,6 +205,7 @@ mod tests {
         assert_eq!(url("a b#\"é.wasm"), "a%20b%23%22%C3%A9.wasm");
         assert!(MODULE.starts_with(MARK));
         assert_eq!(MODULE.matches("@PROGRAM@").count(), 1);
+        assert_eq!(MODULE.matches(PACKAGES).count(), 1);
     }
 
     #[test]
@@ -143,15 +213,15 @@ mod tests {
         let dir = crate::cli::TempDir::new("hex-browser").unwrap();
         let wasm = dir.path().join("app.wasm");
         let module = dir.path().join("app.js");
-        assert_eq!(check_output(&wasm), Ok(()));
-        write_module(&wasm).unwrap();
-        assert_eq!(check_output(&wasm), Ok(()));
+        assert_eq!(check_output(&wasm, &[]), Ok(()));
+        write_modules(&wasm, &[]).unwrap();
+        assert_eq!(check_output(&wasm, &[]), Ok(()));
         std::fs::write(&module, "let mine = 1;\n").unwrap();
-        let why = check_output(&wasm).unwrap_err();
+        let why = check_output(&wasm, &[]).unwrap_err();
         assert!(why.contains("app.js`, the module that starts"), "{why}");
         std::fs::remove_file(&module).unwrap();
         std::fs::create_dir(&wasm).unwrap();
-        let why = check_output(&wasm).unwrap_err();
+        let why = check_output(&wasm, &[]).unwrap_err();
         assert!(why.contains("app.wasm`: a directory"), "{why}");
     }
 }

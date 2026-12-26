@@ -163,15 +163,16 @@ impl Target {
     }
 
     /// The prebuilt libraries of a native package (D89, D128), one per
-    /// target: the machines of `--target`, and Linux with glibc, which a build
+    /// target: those of `--target`, and Linux with glibc, which a build
     /// on Linux without `--target` links.
-    pub const PREBUILT: [&'static str; 6] = [
+    pub const PREBUILT: [&'static str; 7] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-linux-gnu",
         "aarch64-linux-gnu",
         "x86_64-macos",
         "aarch64-macos",
+        "wasm32-browser",
     ];
 
     /// The name of the prebuilt library this target links.
@@ -193,7 +194,7 @@ impl Target {
                     ..target
                 })
             }
-            None => Target::parse(name).filter(|target| target.os != Os::Browser),
+            None => Target::parse(name),
         }
     }
 }
@@ -253,8 +254,6 @@ mod tests {
         assert_eq!(browser.rust_triple(), "wasm32-unknown-unknown");
         assert_eq!(Target::host().width(), Width::W64);
         assert_eq!(Target::parse(browser.name()), Some(browser));
-        // No prebuilt library is for it yet (WA9).
-        assert_eq!(Target::parse_prebuilt(browser.name()), None);
     }
 
     #[test]

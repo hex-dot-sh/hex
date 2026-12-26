@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "String::from_utf8_lossy(&built.stderr)"
+---
+error: cannot tell whether `Native.onRing` runs this closure on the spot
+ --> ./src/main.hex:3:24
+  |
+2 |   let mut n = 0
+  |           - declared outside the closure
+3 |   Native.onRing(_ => { n = n + 1 })
+  |   ------------- its body is not known here
+  |                        ^ so it cannot change `n` here
+  |
+  = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; Hex knows this only for a function declared as `let name = (...) => ...`
+
+hex: could not build `./src/main.hex` (1 error)

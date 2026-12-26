@@ -1,7 +1,10 @@
 // Written by `hex build --target wasm32-browser`; the next build writes it
 // again. `start` runs the program in the file beside this one.
 
-const program = new URL("./@PROGRAM@", import.meta.url);
+// The JavaScript that packages bring, by the name of the package.
+const packages = {};
+
+const file = new URL("./@PROGRAM@", import.meta.url);
 
 /**
  * Loads the program and runs its `main`, which stays in the page. Fails
@@ -12,6 +15,7 @@ export async function start() {
   const out = lines((text) => console.log(text));
   const err = lines((text) => console.error(text));
   let memory;
+  const exports = {};
   const hex = {
     write(stream, address, length) {
       const bytes = new Uint8Array(memory.buffer, address, length);
@@ -51,27 +55,60 @@ export async function start() {
   };
   const text = (address, length) =>
     new TextDecoder().decode(new Uint8Array(memory.buffer, address, length));
-  const { instance } = await load({ hex });
+  const program = {
+    get memory() {
+      return memory;
+    },
+    get exports() {
+      return exports;
+    },
+  };
+  const imports = { hex };
+  for (const name in packages) imports[name] = packages[name](program);
+  const { instance } = await load(imports);
   memory = instance.exports.memory;
-  let status;
-  try {
-    status = instance.exports.hex_start(0);
-  } catch (error) {
+
+  // Once the program has ended, nothing in its memory can be relied on, so
+  // it is not called again: an event does nothing then.
+  let ended = null;
+  let calls = 0;
+  const flush = () => {
     out.flush();
     err.flush();
-    const reason = trap(error);
-    if (reason !== null) console.error(reason);
-    throw new Error("the program panicked", { cause: error });
+  };
+  const enter = (call) => (...args) => {
+    if (ended !== null) return undefined;
+    calls += 1;
+    try {
+      return call(...args);
+    } catch (error) {
+      if (ended === null) {
+        flush();
+        const reason = trap(error);
+        if (reason !== null) console.error(reason);
+        ended = new Error("the program panicked", { cause: error });
+      }
+      throw ended;
+    } finally {
+      calls -= 1;
+      if (calls === 0) flush();
+    }
+  };
+  for (const [name, value] of Object.entries(instance.exports)) {
+    if (typeof value === "function" && !name.startsWith("hex_")) {
+      exports[name] = enter(value);
+    }
   }
-  out.flush();
-  err.flush();
-  if (status !== 0) throw new Error("the program ended with an error");
+  if (enter(instance.exports.hex_start)(0) !== 0) {
+    ended = new Error("the program ended with an error");
+    throw ended;
+  }
 }
 
 async function load(imports) {
-  const response = await fetch(program);
+  const response = await fetch(file);
   if (!response.ok) {
-    throw new Error(`cannot load ${program}: status ${response.status}`);
+    throw new Error(`cannot load ${file}: status ${response.status}`);
   }
   // Compiling while loading needs a server that names the type.
   const type = response.headers.get("content-type") ?? "";

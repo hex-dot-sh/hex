@@ -26,18 +26,19 @@ same checksum again does nothing. A different checksum for that version
 is an error: publish a new version.
 
 The archive is `hex.toml`, `src/`, the files its sources read with
-`Fs.embedText` and `Fs.embedBytes`, and the `[native]` crate, if there is
-one. Its sha256 is the checksum.
+`Fs.embedText` and `Fs.embedBytes`, and the crate and the `js` of
+`[native]`, if there is one. Its sha256 is the checksum.
 
 Options:
   --native-targets <targets>
       Also build the `[native]` crate for each target, comma-separated, or
       `all`: x86_64-linux, aarch64-linux (static, with musl, for
       `hex build --target`), x86_64-linux-gnu, aarch64-linux-gnu (for a
-      plain build on Linux), x86_64-macos, aarch64-macos. The archive keeps
-      them in `<crate>/prebuilt/`, and a program that uses the package
-      links the one for its target, so it needs no Rust toolchain. Linux
-      targets are built with `zig cc`; each needs `rustup target add`.
+      plain build on Linux), x86_64-macos, aarch64-macos, wasm32-browser.
+      The archive keeps them in `<crate>/prebuilt/`, and a program that
+      uses the package links the one for its target, so it needs no Rust
+      toolchain. Linux targets are built with `zig cc`; each needs
+      `rustup target add`.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {

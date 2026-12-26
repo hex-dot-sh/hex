@@ -121,6 +121,9 @@ pub struct Parsed {
     /// `[native] crate`, the Cargo package directory relative to this
     /// file, if the section is present (T108).
     pub native: Option<String>,
+    /// `[native] js`, the JavaScript module of the package for programs in
+    /// the browser (WA9), relative to this file.
+    pub native_js: Option<String>,
     /// `[build] tzdata = true`: the binary carries a copy of the time zone
     /// database (T165, D107).
     pub tzdata: bool,
@@ -2000,6 +2003,7 @@ struct Parser<'a> {
     registry_url: Option<(String, Span)>,
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
+    native_js: Option<(String, Span)>,
     opened_build: bool,
     tzdata: Option<bool>,
     /// Every dependency key, including lines that were rejected.
@@ -2037,6 +2041,7 @@ impl<'a> Parser<'a> {
             registry_url: None,
             native_header: None,
             native_crate: None,
+            native_js: None,
             opened_build: false,
             tzdata: None,
             dep_keys: Vec::new(),
@@ -2072,6 +2077,7 @@ impl<'a> Parser<'a> {
                 dependencies: self.deps,
                 modules: self.modules,
                 registry,
+                native_js: self.native_js.take().map(|(path, _)| path),
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
             })
@@ -3024,17 +3030,21 @@ impl<'a> Parser<'a> {
     }
 
     fn set_native(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
-        if key != "crate" {
+        if key != "crate" && key != "js" {
             self.error(
                 format!("unknown native field `{key}`"),
                 key_span,
-                "`[native]` has `crate`, the Cargo package directory",
+                "`[native]` has `crate`, the Cargo package directory, and `js`, a module for \
+                 the browser",
             );
             return;
         }
         let Some((text, span)) = value else {
             return;
         };
+        if key == "js" {
+            return self.set_native_js(key_span, text, span);
+        }
         if text.is_empty() {
             self.error(
                 "`crate` must not be empty",
@@ -3052,6 +3062,24 @@ impl<'a> Parser<'a> {
             return;
         }
         self.native_crate = Some((text, span));
+    }
+
+    /// `js = "native/ui.js"` of `[native]`.
+    fn set_native_js(&mut self, key_span: Span, text: String, span: Span) {
+        let inside = !text.starts_with('/') && text.split('/').all(|part| part != "..");
+        if !inside || !text.ends_with(".js") {
+            self.error(
+                format!("`js` is a JavaScript file in the package, not `{text}`"),
+                span,
+                "write its path from `hex.toml`, as in `js = \"native/ui.js\"`",
+            );
+            return;
+        }
+        if self.native_js.is_some() {
+            self.error("`js` is set twice", key_span, "keep a single `js` line");
+            return;
+        }
+        self.native_js = Some((text, span));
     }
 
     /// A line of `[build]`, from its value on: `tzdata`, `true` or

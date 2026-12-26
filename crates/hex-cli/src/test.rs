@@ -22,6 +22,7 @@ use hex_types::{check, resolve_program, resolve_tests_with, DirLoader, Modules, 
 
 use crate::build;
 use crate::cli::{self, FAILED};
+use crate::native::Native;
 use crate::package;
 use crate::workspace::{self, Plan};
 
@@ -562,7 +563,7 @@ pub(crate) fn build_tests(
     name: &str,
     binary: &Path,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[Native],
     build: Build,
     adjust: &mut dyn FnMut(&mut hex_types::Resolution) -> bool,
 ) -> Result<bool, u8> {

@@ -353,7 +353,8 @@ fn every_problem_is_reported() {
          \"acme/postgres\" = \"2.3\"\n\
          \n\
          [native]\n\
-         extra = \"no\"\n"
+         extra = \"no\"\n\
+         js = \"../page.js\"\n"
     ));
 }
 
@@ -2245,7 +2246,7 @@ fn native_build_errors_name_the_crate() {
     write_native_crate(
         &app.join("native"),
         "native",
-        "use hex_ffi::export;\n\n#[export]\npub fn flag(value: bool) -> bool { value }\n",
+        "use hex_ffi::export;\n\n#[export]\npub fn flag(value: char) -> bool { true }\n",
     );
     std::fs::write(
         app.join("hex.toml"),
@@ -2261,7 +2262,7 @@ fn native_build_errors_name_the_crate() {
     let stderr = String::from_utf8_lossy(&bad.stderr);
     assert!(!bad.status.success(), "{stderr}");
     assert!(
-        stderr.contains("cannot cross the bridge") && stderr.contains("bool"),
+        stderr.contains("cannot cross the bridge (`char`)"),
         "{stderr}"
     );
 
@@ -2478,6 +2479,86 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     let stderr = String::from_utf8_lossy(&by_value.stderr);
     assert!(!by_value.status.success(), "{stderr}");
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
+}
+
+#[test]
+fn rust_keeps_and_calls_hex_functions() {
+    // WA9: a `Callback<T>` outlives the arena its closure was made in, gets
+    // every kind of value, stays on its thread when the function waits, and
+    // carries a panic, a cancellation and a leak check through Rust.
+    runtime();
+    let root = TempDir::new("native-callback");
+    let app = root.path().join("app");
+    let lib = include_str!("testdata/callbacks/lib.rs");
+    write_native_crate(&app.join("native"), "native", lib);
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", include_str!("testdata/callbacks/main.hex"))],
+    );
+    let hex = || {
+        let mut hex = Command::new(env!("CARGO_BIN_EXE_hex"));
+        hex.arg("build")
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR");
+        hex.output().unwrap()
+    };
+    let built = hex();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let bindings = std::fs::read_to_string(app.join("src/native.hex")).unwrap();
+    for line in [
+        "pub let forgetAll: () => unit\n",
+        "pub let onRing: (string => unit) => unit\n",
+        "pub let stays: ((i64 => unit), i64) => bool\n",
+    ] {
+        assert!(bindings.contains(line), "{bindings}");
+    }
+    let elsewhere = "a `Callback` was called where no Hex task runs; call it on the thread of an \
+                     `#[export]` function, before that function returns";
+    // One worker too: another takes its place while a call waits.
+    for workers in ["1", "4"] {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .env("HEX_WORKERS", workers)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            format!(
+                "hello, Ana\na longer word, in an object, Ana\n2\n1.5\n\
+                 -170141183460469231731687303715884105728\ntrue\n\
+                 {{name: \"door\", at: 7}}\n[Some(1), None]\ntrue true 90\n\
+                 Error({{message: \"three\"}})\ntrue\n\
+                 Error({{message: \"{elsewhere}\"}})\nError(Timeout)\n0\n"
+            )
+        );
+    }
+
+    // Outside `Task.isolate` the panic is that of the program, with its
+    // place in the Hex function; and Rust may keep the function, so it
+    // cannot change a `let mut`.
+    let main = |body: &str| {
+        let text = format!(
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{body}\n  Ok()\n}}\n"
+        );
+        std::fs::write(app.join("src/main.hex"), text).unwrap();
+    };
+    main("  let _ = Native.stays(_ => panic(\"here\"), 1i64)");
+    assert!(hex().status.success());
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(ran.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "panic: here\n  at ./src/main.hex:2:29\n"
+    );
+    main("  let mut n = 0\n  Native.onRing(_ => { n = n + 1 })\n  Console.log(`${n}`)");
+    let built = hex();
+    assert!(!built.status.success());
+    insta::assert_snapshot!(String::from_utf8_lossy(&built.stderr));
 }
 
 /// A toolchain that `rustup` has here and that is not the one of this test.
