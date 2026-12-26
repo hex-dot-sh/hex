@@ -321,8 +321,9 @@ dirinya; tidak ada jalur pencarian baru.
     `movaps` di alamat yang hanya sejajar 8 byte; emulasi tidak
     menunjukkannya, dan `0.1.0-pre.2` kena). Ekstensi Zed menunjuk
     commit dari sebelum riwayat dibersihkan. Di macOS, koneksi yang
-    ditolak kadang dilaporkan `EINVAL`, bukan `ECONNREFUSED`. Semuanya
-    diperbaiki.
+    ditolak kadang dilaporkan `EINVAL`, bukan `ECONNREFUSED`. Dan di
+    macOS, proses dari `Process` kadang mati dengan `SIGKILL` sebelum
+    programnya jalan (D163). Semuanya diperbaiki.
   - **Kalau job macOS dibatalkan** dengan "not acquired by Runner", GitHub
     kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
   - **Tidak ikut:** `scripts/cross.sh`, `bench/`, dan macOS Intel (REL9).

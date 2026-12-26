@@ -6,12 +6,15 @@
 //! (the child's own `PATH` when `~env` replaces it, as Node does), and an
 //! `exec` that fails comes back as the error it was, so a program that is
 //! not there is `NotFound` and not a panic. For that the child is started
-//! with `fork` and `exec`, whose failure comes back through a close-on-exec
-//! pipe, not with glibc's `posix_spawn`: under x86-64 emulation (an amd64
-//! container on an arm64 Mac) `posix_spawn` cannot tell that `exec`
-//! failed, and a missing program would start and exit with 127. The child starts with no
-//! signal blocked and `SIGPIPE` back to its default, even though the
-//! runtime ignores `SIGPIPE` (Node does the same).
+//! on Linux with `fork` and `exec`, whose failure comes back through a
+//! close-on-exec pipe, not with glibc's `posix_spawn`: under x86-64
+//! emulation (an amd64 container on an arm64 Mac) `posix_spawn` cannot tell
+//! that `exec` failed, and a missing program would start and exit with 127.
+//! On macOS it is `posix_spawn`, always (`locate`): `fork` runs handlers of
+//! the system's libraries in the child, which abort it with `SIGKILL` when
+//! another thread was using one of them for the first time. The child
+//! starts with no signal blocked and `SIGPIPE` back to its default, even
+//! though the runtime ignores `SIGPIPE` (Node does the same).
 //!
 //! **Pipes.** The parent's ends of the child's stdin, stdout and stderr are
 //! non-blocking and registered with the reactor, so a task that waits for
@@ -391,6 +394,18 @@ pub fn process_spawn(
     // A child that closed its stdin is `EPIPE` for a write, as in Node,
     // not the end of this program.
     crate::net::ignore_sigpipe();
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let path = (env == 1).then(|| {
+            let last = env_names.iter().rposition(|name| name == "PATH");
+            last.and_then(|i| env_values.get(i)).map(String::as_str)
+        });
+        let file = locate(program, cwd, path).map_err(|code| failure(code, program))?;
+        let mut command = Command::new(file);
+        command.arg0(program);
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut command = Command::new(program);
     command
         .args(&args)
@@ -401,6 +416,7 @@ pub fn process_spawn(
     // `posix_spawn` (see the module's notes).
     // SAFETY: the closure does nothing, so it is safe between `fork` and
     // `exec`.
+    #[cfg(not(target_os = "macos"))]
     unsafe {
         command.pre_exec(|| Ok(()));
     }
@@ -492,6 +508,47 @@ pub fn process_spawn(
         OTHER,
         format!("{program}: {}", crate::fs::describe(&problem)),
     ))
+}
+
+/// The file to start for `program`, so that std has no reason to `fork`
+/// (see the module's notes). It would for a name to look up on the `PATH`
+/// of a replaced environment (`path`: `Some`, with the `PATH` it has, if
+/// any), and for a relative path with a `cwd`: both are found here, as
+/// `execvp` in the child finds them. Or the code of the failure.
+#[cfg(target_os = "macos")]
+fn locate(program: &str, cwd: &str, path: Option<Option<&str>>) -> Result<std::path::PathBuf, i64> {
+    let from_cwd = |file: &std::path::Path| {
+        let file = std::path::Path::new(cwd).join(file);
+        std::path::absolute(&file).unwrap_or(file)
+    };
+    if program.contains('/') {
+        return Ok(if cwd.is_empty() {
+            program.into()
+        } else {
+            from_cwd(program.as_ref())
+        });
+    }
+    let Some(path) = path else {
+        return Ok(program.into());
+    };
+    let mut code = NOT_FOUND;
+    // Without a `PATH`, the default of `execvp`.
+    for dir in path.unwrap_or("/usr/bin:/bin").split(':') {
+        // An empty entry is the folder the child runs in.
+        let file = from_cwd(&std::path::Path::new(dir).join(program));
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(name) = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()) else {
+            continue;
+        };
+        // SAFETY: a string that ends with NUL, which `access` only reads.
+        if unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0 {
+            return Ok(file);
+        }
+        code = PERMISSION_DENIED;
+    }
+    Err(code)
 }
 
 fn pipe_out(end: Option<std::process::ChildStdin>) -> std::io::Result<Option<Pipe<Sender>>> {
@@ -975,6 +1032,73 @@ mod tests {
         assert_eq!(lines[0], "/");
         assert!(lines.contains(&"HEX_A=1"), "{lines:?}");
         assert!(!lines.iter().any(|l| l.starts_with("HOME=")), "{lines:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_child_is_forked_on_macos() {
+        // A `fork` while another thread uses a library of the system for the
+        // first time leaves a child that aborts before its program runs.
+        // The handler counts the forks of this thread alone.
+        thread_local!(static FORKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        extern "C" fn before() {
+            FORKS.with(|n| n.set(n.get() + 1));
+        }
+        // SAFETY: the handler only counts, in the thread that forks.
+        assert_eq!(unsafe { libc::pthread_atfork(Some(before), None, None) }, 0);
+        let dir = std::env::temp_dir().join(format!("hex-process-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let file = |name: &str, text: &str, mode: u32| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(bin.join(name), text).unwrap();
+            std::fs::set_permissions(bin.join(name), PermissionsExt::from_mode(mode)).unwrap();
+        };
+        file("tool", "#!/bin/sh\necho tool; pwd -P\n", 0o755);
+        file("plain", "echo plain\n", 0o755);
+        file("closed", "echo closed\n", 0o644);
+        let at = dir.to_str().unwrap();
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let tool = format!("tool\n{}\n", real.display());
+        let run = |program: &str, args: &[&str], cwd: &str, path: Option<Option<&str>>| {
+            let args = args.iter().map(|a| a.to_string()).collect();
+            let set = path.flatten();
+            let names = set.iter().map(|_| "PATH".to_string()).collect();
+            let values = set.iter().map(|p| p.to_string()).collect();
+            let child = process_spawn(program, args, cwd, path.is_some() as i64, names, values);
+            child.map_err(|e| e.code).map(|child| {
+                let done = process_wait(&child, b"", 0).unwrap();
+                assert_eq!(done.status, Some(0), "{program}: {}", done.stderr);
+                done.stdout
+            })
+        };
+        let ok = |text: &str| Ok(text.to_string());
+        let own = format!("/hex-none:{}:/bin", bin.display());
+        assert_eq!(run("echo", &["hi"], "", None), ok("hi\n"));
+        assert_eq!(run("pwd", &[], "/", None), ok("/\n"));
+        // A name, on the `PATH` of the child: its own, none, and relative.
+        assert_eq!(run("tool", &[], at, Some(Some(&own))), ok(&tool));
+        assert_eq!(run("echo", &["hi"], "", Some(None)), ok("hi\n"));
+        assert_eq!(run("tool", &[], at, Some(Some("bin:/bin"))), ok(&tool));
+        // A script without `#!`, which `execvp` gives to `sh`.
+        assert_eq!(run("plain", &[], "", Some(Some(&own))), ok("plain\n"));
+        assert_eq!(run("tool", &[], at, None), Err(NOT_FOUND));
+        assert_eq!(run("none", &[], "", Some(Some(&own))), Err(NOT_FOUND));
+        assert_eq!(
+            run("closed", &[], "", Some(Some(&own))),
+            Err(PERMISSION_DENIED)
+        );
+        // A relative path is one from the child's folder.
+        assert_eq!(run("bin/tool", &[], at, None), ok(&tool));
+        assert_eq!(run("../bin/tool", &[], bin.to_str().unwrap(), None), {
+            ok(&format!("tool\n{}\n", real.join("bin").display()))
+        });
+        assert_eq!(run("bin/none", &[], at, None), Err(NOT_FOUND));
+        // The child sees the name it was started with.
+        let zero = run("sh", &["-c", "echo $0"], "", Some(Some("/bin")));
+        assert_eq!(zero, ok("sh\n"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(FORKS.with(|n| n.get()), 0);
     }
 
     #[test]
