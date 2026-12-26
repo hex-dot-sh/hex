@@ -273,3 +273,33 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
             .unwrap_or_else(|e| panic!("{target}: {e}"));
     }
 }
+
+#[test]
+fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
+    // Objects are aligned to 8 bytes. With the 16 that LLVM takes for an
+    // `i128`, x86-64 loads and stores it with `movaps`, which crashes at
+    // any other address; emulators do not.
+    let text = "type account = {name: string, mut total: i128}\n\
+                let add = (a: account, more: array<i128>): (account, array<i128>) => {\n  \
+                let mut a = a\n  let mut more = more\n  \
+                a.total = a.total + more->Array.unsafeGet(0)\n  \
+                more[1] = a.total\n  (a, more)\n}\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                let n = if args->Array.length > 1 { 1i128 } else { 5i128 }\n  \
+                let (a, more) = add({name: \"a\", total: n}, [n, 2i128])\n  \
+                Console.log(a.total)\n  Console.log(more->Array.unsafeGet(1))\n  Ok()\n}\n";
+    let ir = ir(text);
+    let (mut loads, mut stores) = (0, 0);
+    for line in ir.lines().map(str::trim) {
+        // The slots of variables (`%v`) are LLVM's own, and aligned to 16.
+        let load = line.contains("= load i128, ptr ");
+        let store = line.starts_with("store i128 ");
+        if !(load || store) || line.contains("ptr %v") {
+            continue;
+        }
+        assert!(line.ends_with("align 8"), "{line}");
+        loads += usize::from(load);
+        stores += usize::from(store);
+    }
+    assert!(loads >= 2 && stores >= 2, "{loads} loads, {stores} stores");
+}

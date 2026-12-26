@@ -10514,7 +10514,12 @@ fn test_std_cover_measures_the_standard_library() {
     let profile = std::fs::read_to_string(dir.join("std.out")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(covered.stderr, plain.stderr);
-    assert_eq!(covered.status, plain.status);
+    // The output names the example that failed in one run and not the other.
+    assert_eq!(
+        covered.status, plain.status,
+        "plain:\n{}\ncovered:\n{}",
+        plain.stdout, covered.stdout
+    );
     let package = |stdout: &str| stdout.lines().last().unwrap().to_string();
     let (head, share) = package(&covered.stdout)
         .split_once("  coverage: ")

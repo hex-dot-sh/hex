@@ -658,6 +658,17 @@ pub(crate) fn connect_to(host: &str, port: i64, timeout: i64) -> Option<Socket> 
     None
 }
 
+/// Why `stream` did not connect, when its peer's address gave `error`: the
+/// socket's own error if it has one. macOS answers `EINVAL` for the address
+/// once the other side refused, which may come after the socket was asked
+/// for its error.
+fn why_not(stream: &TcpStream, error: io::Error) -> io::Error {
+    match stream.take_error() {
+        Ok(Some(own)) => own,
+        _ => error,
+    }
+}
+
 /// Connects to `addr`; on failure, records it and gives `None`, or the
 /// wait that stopped it.
 pub(crate) fn connect_one(
@@ -680,7 +691,7 @@ pub(crate) fn connect_one(
             match stream.peer_addr() {
                 Ok(peer) => break (peer, stream.local_addr().ok()),
                 Err(e) if e.kind() == ErrorKind::NotConnected => {}
-                Err(e) => return Err(fail(e)),
+                Err(e) => return Err(fail(why_not(stream, e))),
             }
             match wait_for(registration, false, deadline) {
                 Wait::Ready => {}
@@ -1201,6 +1212,24 @@ mod tests {
         record_wait("read", Wait::Cancelled, "");
         assert_eq!(hex_net_status(), CANCELLED);
         assert_eq!(classify(&io::Error::other("x")), (OTHER, "EIO"));
+    }
+
+    #[test]
+    fn a_refusal_that_comes_late_is_still_a_refusal() {
+        // The port of a listener that is gone.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let error = match TcpStream::connect(addr) {
+            Ok(stream) => {
+                // Refused by now, and nobody has asked for the error yet.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let error = stream.peer_addr().unwrap_err();
+                why_not(&stream, error)
+            }
+            Err(error) => error,
+        };
+        assert_eq!(classify(&error), (REFUSED, "ECONNREFUSED"));
     }
 
     #[test]

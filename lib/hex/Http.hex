@@ -2331,7 +2331,7 @@ pub module Request = {
     | Some(dir) if dir != "" => dir
     | _ => "/tmp"
     }
-    let dest = Path.join([dir, "hex-form-example.bin"])
+    let dest = Path.join([dir, `hex-form-${Crypto.uuid()}.bin`])
     let saved = Form.saveTo(file, dest)
     let back = Fs.readBytes(dest)
     let _ = Fs.remove(dest)
@@ -4627,7 +4627,7 @@ pub module Sse = {
 ```hex
 let (tx, rx) = Channel.bounded(1)
 let res = Http.sse(rx, ~keepAlive=Duration.milliseconds(10), ~feed=() => {
-  Task.sleep(~ms=200)
+  Task.sleep(~ms=60000)
   tx->Channel.send(Http.Sse.message("late"))
 })
 Http.Response.parts(res, ~count=1) == [Bytes.fromString(": keepalive\n\n")]
