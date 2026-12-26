@@ -22,7 +22,35 @@ export async function start() {
         err.write(bytes);
       }
     },
+    now: () => Date.now(),
+    monotonic: () => performance.now(),
+    random(address, length) {
+      // The browser gives at most this much at once.
+      for (let at = 0; at < length; at += 65536) {
+        const size = Math.min(65536, length - at);
+        // A view of its own: the memory may not be filled in place.
+        const bytes = crypto.getRandomValues(new Uint8Array(size));
+        new Uint8Array(memory.buffer, address + at, size).set(bytes);
+      }
+    },
+    local_offset: (ms) => offset(ms, localOffset),
+    zone_name(address, length, out, room) {
+      let name;
+      try {
+        name = zone(text(address, length)).resolvedOptions().timeZone;
+      } catch {
+        return -1;
+      }
+      const bytes = new TextEncoder().encode(name);
+      if (bytes.length > room) return -1;
+      new Uint8Array(memory.buffer, out, bytes.length).set(bytes);
+      return bytes.length;
+    },
+    zone_offset: (address, length, ms) =>
+      offset(ms, (date) => zoneOffset(zone(text(address, length)), date)),
   };
+  const text = (address, length) =>
+    new TextDecoder().decode(new Uint8Array(memory.buffer, address, length));
   const { instance } = await load({ hex });
   memory = instance.exports.memory;
   let status;
@@ -73,6 +101,50 @@ function lines(print) {
       rest = "";
     },
   };
+}
+
+/** `find` of the date at `ms`, and 0 for a time that no `Date` can be. */
+function offset(ms, find) {
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? 0 : find(date);
+}
+
+const minute = 60000;
+const localOffset = (date) => Math.round(-date.getTimezoneOffset() * minute);
+
+const zones = new Map();
+
+/** What writes dates in the time zone `name`; throws when there is none. */
+function zone(name) {
+  let found = zones.get(name);
+  if (found === undefined) {
+    found = new Intl.DateTimeFormat("en-US", {
+      timeZone: name,
+      calendar: "gregory",
+      numberingSystem: "latn",
+      hourCycle: "h23",
+      era: "short",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    zones.set(name, found);
+  }
+  return found;
+}
+
+/** The offset of a zone from UTC at `date`: what its clocks show, less UTC. */
+function zoneOffset(zone, date) {
+  const shown = {};
+  for (const { type, value } of zone.formatToParts(date)) shown[type] = value;
+  const year = shown.era.startsWith("B") ? 1 - shown.year : Number(shown.year);
+  const clocks = new Date(0);
+  clocks.setUTCFullYear(year, shown.month - 1, shown.day);
+  clocks.setUTCHours(shown.hour, shown.minute, shown.second);
+  return clocks.getTime() - Math.floor(date.getTime() / 1000) * 1000;
 }
 
 /** What to say of the `error` that stopped the program, if it did not. */

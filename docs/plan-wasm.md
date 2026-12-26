@@ -422,8 +422,19 @@ native tidak boleh berubah.
   dicapai dari `main`. Daftarnya di `crates/hex-codegen/src/lower/browser.rs`;
   `tests/browser.rs` gagal kalau ada fungsi runtime yang belum
   digolongkan.
-- [ ] **WA8: Sisa `lib/core`:** `Math`, `Char`, `Bytes`, waktu, dan
-  acak.
+- [x] **WA8: Sisa `lib/core`:** waktu, tanggal, acak dan `Log`. Selesai
+  2026-12-26. `Math`, `Char` dan `Bytes` sudah jalan sejak WA4.
+  - **Fungsi yang diimpor** dari `<nama>.js`: jam, jam monoton, byte acak,
+    dan zona waktu dari `Intl`. Yang tidak dipakai program tidak ikut.
+  - **Kode bersama** native dan browser: `calendar.rs`, `random.rs` dan
+    `logline.rs`, jadi bentuk teksnya satu.
+  - **Elemen array objek** di `hex-ffi` sebesar pointer, seperti yang dibuat
+    compiler; di wasm32 itu 4 byte, bukan 8.
+  - **Test** membandingkan native dan Node di empat zona waktu, termasuk
+    sebelum 1900 dan jam yang dilewati atau berulang.
+  - **Belum ada di browser:** `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`,
+    dan hash, tanda tangan dan enkripsi `Crypto`. Memakainya adalah error
+    build di baris program.
 - [ ] **WA9: Crate `[native]` untuk wasm,** dengan JavaScript paket,
   library jadi, dan closure di `#[export]`.
 - [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks

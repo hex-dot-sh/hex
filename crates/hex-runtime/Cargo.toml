@@ -16,6 +16,9 @@ crate-type = ["rlib"]
 # One-byte `String.indexOf` and `includes` (T260): already here through
 # `regex`.
 memchr = "2"
+# `sqlite.rs`, `date.rs` and others are written with `#[export]`, as a
+# `[native]` crate is.
+hex-ffi = { path = "../hex-ffi" }
 
 # What a program in the browser has no use for (D390): the modules that
 # need these are not in the runtime for WebAssembly.
@@ -70,5 +73,3 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 # miniz_oxide backend, and brotli; both pure Rust.
 flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
-# `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
-hex-ffi = { path = "../hex-ffi" }

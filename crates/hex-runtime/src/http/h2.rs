@@ -811,7 +811,7 @@ fn head_of(
     }
     builder = builder.header(
         "date",
-        crate::clock::http_date(crate::clock::hex_time_wall()),
+        crate::calendar::http_date(crate::clock::hex_time_wall()),
     );
     if let (Some(n), false) = (length, matches!(status, 204 | 304)) {
         builder = builder.header("content-length", n);

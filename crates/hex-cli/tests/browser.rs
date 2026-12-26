@@ -107,15 +107,34 @@ fn build_runtime() -> Result<PathBuf, String> {
     Ok(runtimes)
 }
 
+/// Builds the runtime of native programs, which these are compared with.
+fn native_runtime() {
+    static NATIVE: Once = Once::new();
+    NATIVE.call_once(|| {
+        let built = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "hex-runtime"])
+            .status();
+        assert!(built.expect("cargo runs").success());
+    });
+}
+
 /// Starts the module `name` of `dir`: whether it worked, and what the
 /// console got.
 fn start(dir: &TempDir, name: &str, content_type: &str) -> (bool, String, String) {
+    said_by(&mut page(dir, name, content_type))
+}
+
+/// The command that starts the module `name` of `dir` in Node.
+fn page(dir: &TempDir, name: &str, content_type: &str) -> Command {
     let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/page.mjs");
-    let ran = (Command::new("node").arg(page))
-        .arg(dir.0.join(name))
-        .arg(content_type)
-        .output()
-        .expect("node runs");
+    let mut command = Command::new("node");
+    (command.arg(page)).arg(dir.0.join(name)).arg(content_type);
+    command
+}
+
+/// Runs `command`: whether it worked, and what it printed.
+fn said_by(command: &mut Command) -> (bool, String, String) {
+    let ran = command.output().expect("the program runs");
     (ran.status.success(), text(&ran.stdout), text(&ran.stderr))
 }
 
@@ -133,13 +152,7 @@ fn run(name: &str, source: &str) -> Option<(bool, String, String)> {
 #[test]
 fn the_m1_examples_do_what_native_programs_do() {
     let Some(runtimes) = runtimes() else { return };
-    static NATIVE: Once = Once::new();
-    NATIVE.call_once(|| {
-        let built = Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "hex-runtime"])
-            .status();
-        assert!(built.expect("cargo runs").success());
-    });
+    native_runtime();
     let dir = TempDir::new("m1");
     let mut count = 0;
     for entry in std::fs::read_dir("../../examples/m1").unwrap() {
@@ -167,6 +180,43 @@ fn the_m1_examples_do_what_native_programs_do() {
         }
     }
     assert!(count >= 5, "{count} examples");
+}
+
+#[test]
+fn time_and_random_come_from_the_page() {
+    let Some(runtimes) = runtimes() else { return };
+    native_runtime();
+    let dir = TempDir::new("time");
+    dir.write("clock.hex", include_str!("browser/clock.hex"));
+    for args in [&FOR_BROWSER[..], &[]] {
+        let built = hex(&dir, runtimes, &[args, &["clock.hex"]].concat());
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    // The line of `Log`, without the time that it starts with.
+    let logged = |errors: &str| {
+        let (time, rest) = errors.split_once(' ').expect("a line of the log");
+        assert!(time.starts_with("time=2") && time.ends_with('Z'), "{time}");
+        rest.to_string()
+    };
+    // With and without summer time, south of the equator too, and one that
+    // moves its clocks by half an hour.
+    for zone in [
+        "UTC",
+        "Asia/Jakarta",
+        "America/New_York",
+        "Australia/Lord_Howe",
+    ] {
+        let native = said_by(Command::new(dir.0.join("clock")).env("TZ", zone));
+        let browser = said_by(page(&dir, "clock.js", "application/wasm").env("TZ", zone));
+        assert!(native.0, "{zone}: {}", native.2);
+        assert_eq!((native.0, &native.1), (browser.0, &browser.1), "{zone}");
+        assert!(native.1.contains("asia/jakarta: 7/3/2024, 4:46:40 PM"));
+        assert_eq!(
+            logged(&native.2),
+            "level=INFO msg=\"two words\" a=\"b c\"\n"
+        );
+        assert_eq!(logged(&native.2), logged(&browser.2), "{zone}");
+    }
 }
 
 #[test]

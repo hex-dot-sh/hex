@@ -20,18 +20,27 @@ use crate::ir::FuncId;
 const MISSING: &[&str] = &[
     "hex_bench_",
     "hex_channel_",
-    "hex_crypto_",
-    "hex_date_",
+    "hex_crypto_digest",
+    "hex_crypto_ed25519_",
+    "hex_crypto_hmac",
+    "hex_crypto_open",
+    "hex_crypto_p256_",
+    "hex_crypto_pbkdf2",
+    "hex_crypto_rsa_",
+    "hex_crypto_seal",
+    "hex_crypto_seeded",
+    "hex_crypto_sign",
+    "hex_crypto_status",
+    "hex_crypto_verify",
     "hex_dgram_",
     "hex_dns_",
-    "hex_duration_",
     "hex_env_",
     // `Compress`, `Fs`, `Markdown`, `Process`, `Regex`, `Sqlite`, `Toml`.
     "hex_export_hex_runtime_",
     "hex_flag_",
     "hex_fs_",
     "hex_http_",
-    "hex_log_",
+    "hex_log_collect_run",
     "hex_net_",
     "hex_preempt",
     "hex_process_",
@@ -39,16 +48,26 @@ const MISSING: &[&str] = &[
     "hex_stack_overflow",
     "hex_task_",
     "hex_test_",
-    "hex_time_",
+    "hex_time_advance",
+    "hex_time_fixed_run",
     "hex_tls_",
     "hex_tzdata_",
     "hex_unwind",
     "hex_ws_",
 ];
 
+/// Of the functions of the runtime written with `hex-ffi`, those that the
+/// browser has too: `Date.zone` and `Log`.
+const EXPORTS: &[&str] = &[
+    "hex_export_hex_runtime_logKeep",
+    "hex_export_hex_runtime_zoneLoad",
+    "hex_export_hex_runtime_zoneName",
+    "hex_export_hex_runtime_zoneOffset",
+];
+
 /// Whether the runtime for the browser has the function `symbol`.
 pub fn has(symbol: &str) -> bool {
-    !MISSING.iter().any(|start| symbol.starts_with(start))
+    EXPORTS.contains(&symbol) || !MISSING.iter().any(|start| symbol.starts_with(start))
 }
 
 /// The code that uses something.
@@ -277,7 +296,6 @@ fn help(module: &str) -> &'static str {
         "Dgram" | "Dns" | "Http" | "Net" | "Postgres" | "Query" | "Sql" | "Sqlite" | "Tls" => {
             "a page has no sockets; do this on a server"
         }
-        "Log" => "write to the browser's console with `Console.log` or `Console.error`",
         "Bench" | "Fuzz" | "PageTest" | "Test" => "tests run with `hex test`, not in a page",
         _ => {
             "this part of the standard library is not made for the browser yet; do this on \

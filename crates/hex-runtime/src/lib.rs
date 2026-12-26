@@ -18,13 +18,16 @@
 
 pub mod array;
 pub mod bytes;
+pub mod calendar;
 pub mod codec;
 pub mod hash;
 pub mod json;
+pub mod logline;
 pub mod num;
 pub mod object;
 pub mod once;
 pub mod panic;
+pub mod random;
 pub mod show;
 pub mod stats;
 pub mod string;
@@ -35,33 +38,39 @@ pub mod alloc;
 pub mod arena;
 #[cfg_attr(target_family = "wasm", path = "wasm/blocking.rs")]
 pub mod blocking;
+#[cfg_attr(target_family = "wasm", path = "wasm/clock.rs")]
+pub mod clock;
+#[cfg_attr(target_family = "wasm", path = "wasm/crypto.rs")]
+pub mod crypto;
+#[cfg_attr(target_family = "wasm", path = "wasm/date.rs")]
+pub mod date;
 #[cfg_attr(target_family = "wasm", path = "wasm/entry.rs")]
 pub mod entry;
 #[cfg_attr(target_family = "wasm", path = "wasm/io.rs")]
 pub mod io;
 #[cfg_attr(target_family = "wasm", path = "wasm/json_parse.rs")]
 pub mod json_parse;
+#[cfg_attr(target_family = "wasm", path = "wasm/log.rs")]
+pub mod log;
 #[cfg_attr(target_family = "wasm", path = "wasm/prof.rs")]
 pub mod prof;
 #[cfg_attr(target_family = "wasm", path = "wasm/unwind.rs")]
 pub mod unwind;
+
+#[cfg(target_family = "wasm")]
+#[path = "wasm/host.rs"]
+pub mod host;
 
 #[cfg(not(target_family = "wasm"))]
 pub mod bench;
 #[cfg(not(target_family = "wasm"))]
 pub mod channel;
 #[cfg(not(target_family = "wasm"))]
-pub mod clock;
-#[cfg(not(target_family = "wasm"))]
 pub mod compress;
 #[cfg(not(target_family = "wasm"))]
 pub mod conns;
 #[cfg(not(target_family = "wasm"))]
 pub mod cover;
-#[cfg(not(target_family = "wasm"))]
-pub mod crypto;
-#[cfg(not(target_family = "wasm"))]
-pub mod date;
 #[cfg(not(target_family = "wasm"))]
 pub mod dir;
 #[cfg(not(target_family = "wasm"))]
@@ -76,8 +85,6 @@ pub mod fs;
 pub mod fuzz;
 #[cfg(not(target_family = "wasm"))]
 pub mod http;
-#[cfg(not(target_family = "wasm"))]
-pub mod log;
 #[cfg(not(target_family = "wasm"))]
 pub mod markdown;
 #[cfg(not(target_family = "wasm"))]

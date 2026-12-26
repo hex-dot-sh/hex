@@ -45,6 +45,11 @@ const ARRAY_ELEM: usize = HEADER + 32;
 #[cfg(test)]
 const ARRAY_OBJECTS: usize = HEADER + 36;
 
+/// The width of an array element that is an object: 8 bytes, and 4 in the
+/// browser, whose addresses have 32 bits.
+#[doc(hidden)]
+pub const OBJECT_ELEM: u64 = std::mem::size_of::<*mut Header>() as u64;
+
 /// `None` and `Ok`.
 const TAG_FIRST: u64 = 0;
 /// `Some` and `Error`.
@@ -80,7 +85,12 @@ pub unsafe fn placeholder() -> *mut Header {
 
 /// Runs `work` on this thread. A panic is recorded as a Hex panic and this
 /// returns `None`; the compiled code then unwinds the task.
+///
+/// In the browser nothing catches a panic: it ends the program, so its
+/// message is recorded where it starts.
 pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
+    #[cfg(target_family = "wasm")]
+    record_panics();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
@@ -93,6 +103,8 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// Runs `work` as a blocking call of this Hex task. `true` means
 /// the call panicked and the message is already recorded on this thread.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(target_family = "wasm")]
+    record_panics();
     match run_blocking(work) {
         Ok(()) => false,
         Err(message) => {
@@ -100,6 +112,19 @@ pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
             true
         }
     }
+}
+
+#[cfg(target_family = "wasm")]
+fn record_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let payload = info.payload();
+            let message = (payload.downcast_ref::<&str>().map(|m| m.to_string()))
+                .or_else(|| payload.downcast_ref::<String>().cloned());
+            fail(message.unwrap_or_else(|| "rust panic".to_string()));
+        }))
+    });
 }
 
 fn fail(message: String) {
@@ -495,7 +520,7 @@ number!(f64, 8, 8);
 impl HexValue for String {
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -521,7 +546,7 @@ impl HexValue for String {
 impl HexValue for Bytes {
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -552,7 +577,7 @@ impl<T: HexValue> HexValue for Vec<T> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -595,7 +620,7 @@ impl<T: HexValue> HexValue for Option<T> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
     const BARE_OPTIONS: u64 = if T::OBJECT { T::BARE_OPTIONS + 1 } else { 0 };
 
@@ -642,7 +667,7 @@ impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE || E::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {

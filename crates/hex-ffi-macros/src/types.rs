@@ -56,7 +56,7 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
             const OBJECT: bool = true;
-            const ELEM: u64 = 8;
+            const ELEM: u64 = ::hex_ffi::OBJECT_ELEM;
             const SLOT: u64 = 8;
             const HOLDS_OPAQUE: bool =
                 false #(|| <#field_types as ::hex_ffi::HexValue>::HOLDS_OPAQUE)*;
@@ -145,7 +145,7 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
             const OBJECT: bool = true;
-            const ELEM: u64 = 8;
+            const ELEM: u64 = ::hex_ffi::OBJECT_ELEM;
             const SLOT: u64 = 8;
             const HOLDS_OPAQUE: bool =
                 false #(|| <#payload_types as ::hex_ffi::HexValue>::HOLDS_OPAQUE)*;
@@ -225,7 +225,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
             const OBJECT: bool = true;
-            const ELEM: u64 = 8;
+            const ELEM: u64 = ::hex_ffi::OBJECT_ELEM;
             const SLOT: u64 = 8;
             const HOLDS_OPAQUE: bool = true;
 

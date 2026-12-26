@@ -56,7 +56,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let texts = ["a"]->Array.map(load)
   let waited = [1]->Array.map(waits)->Array.map(waits)
   let answers = ["a.example"]->Array.map(Dns.lookup)
-  Log.info(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)
+  Console.log(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)
   Ok()
 }
 "#
@@ -75,6 +75,10 @@ fn only_what_the_program_reaches_counts() {
         "  Console.log(\"a\")",
         "  let m = Map.fromEntries([(1, \"b\")])\n  Console.log(`${m}`)",
         "  Console.log(Html.toString(Html.p([], [Html.text(\"a < b\")])))",
+        "  Console.log(`${Date.make()} ${Time.now()->Time.since}`)",
+        "  Console.log(`${Date.zone(\"Asia/Jakarta\")->Result.isOk}`)",
+        "  Console.log(`${Crypto.uuid()} ${Bytes.length(Crypto.randomBytes(8))}`)",
+        "  Log.info(\"a\", ~fields=[(\"b\", \"c\")])",
         "  Console.log(Path.join([\"a\", \"b\"]))",
         "  Console.log(Json.print(Json.object([(\"a\", Json.int(1))])))",
         "  Console.log(`${Math.sqrt(2.0)} ${Float.toFixed(1.5, 2)}`)",
