@@ -84,12 +84,103 @@ pub let origin = "https://hex.sh"
 pub let repository = "https://github.com/hex-dot-sh/hex"
 
 // What a page says of itself when it has no description of its own.
-let about = "Hex is a small, strict language for whole apps: native binaries, no garbage collector, and a standard library that has what a web app needs."
+let about = "Hex is a small, strict programming language for whole apps: native binaries, no garbage collector, and a standard library that has what a web app needs."
+
+// `text` cut after a whole word, with an ellipsis, when it is longer than the
+// `most` bytes that a search engine shows.
+let shorten = (text: string, most: int): string => {
+  if String.length(text) <= most { return text }
+  let mut kept = ""
+  for word in String.split(text, " ") {
+    let next = if kept == "" { word } else { `${kept} ${word}` }
+    if String.length(next) > most - 3 { return `${kept}…` }
+    kept = next
+  }
+  kept
+}
+
+// The title of the tab and of a search result: it always says that Hex is a
+// language, for the name alone has many other meanings.
+let fullTitle = (title: string): string =>
+  if title->String.includes("Hex") { title } else { `${title} | Hex language` }
+
+// The section a page is in, as the name and the address of its first page.
+let sectionAt = (here: string): option<(string, string)> =>
+  [
+    ("Learn", Routes.Learn),
+    ("Guides", Routes.Guides),
+    ("Overview", Routes.Overview),
+    ("Language reference", Routes.Reference),
+    ("Standard library", Routes.StdIndex),
+    ("Library text", Routes.Stdlib),
+  ]
+  ->Array.map(((label, route)) => (label, Http.href(route)))
+  ->Array.find(((_, address)) => here->String.startsWith(`${address}/`))
+
+// What the page is, as data for search engines (schema.org): the site on the
+// home page, and on a page inside a section the way to it. The browser does
+// not run it, so the content security policy lets it be.
+let facts = (title: string, here: string): Html.t => {
+  let typed = (kind: string, fields: array<(string, Json.t)>) =>
+    Json.object(Array.concat([("@type", Json.string(kind))], fields))
+  let tag = (kind: string, fields: array<(string, Json.t)>) =>
+    script(
+      [type_("application/ld+json")],
+      [
+        Html.raw(
+          typed(
+            kind,
+            Array.concat(
+              [("@context", Json.string("https://schema.org"))],
+              fields,
+            ),
+          )
+          ->Json.print
+          ->String.replaceAll("<", "\\u003c"),
+        ),
+      ],
+    )
+  if here == Http.href(Routes.Home) {
+    return tag(
+      "WebSite",
+      [
+        ("name", Json.string("Hex")),
+        ("alternateName", Json.string("Hex programming language")),
+        ("url", Json.string(`${origin}/`)),
+        ("description", Json.string(about)),
+      ],
+    )
+  }
+  switch sectionAt(here) {
+  | None => fragment([])
+  | Some((label, address)) => {
+    let step = (position: int, name: string, at: string) =>
+      typed(
+        "ListItem",
+        [
+          ("position", Json.int(position)),
+          ("name", Json.string(name)),
+          ("item", Json.string(`${origin}${at}`)),
+        ],
+      )
+    let name = String.split(title, " (")->Array.get(0)->Option.getOr(title)
+    tag(
+      "BreadcrumbList",
+      [
+        (
+          "itemListElement",
+          Json.array([step(1, label, address), step(2, name, here)], x => x),
+        ),
+      ],
+    )
+  }
+  }
+}
 
 // What a search engine and a link in a chat show of the page. `here` is its
 // address, or "" for a page that is not at one (a 404).
 let summary = (title: string, description: string, here: string) => {
-  let said = if description == "" { about } else { description }
+  let said = shorten(if description == "" { about } else { description }, 160)
   let property = (name: string, value: string) =>
     meta([Attr.custom("property", name), content(value)])
   Array.concat(
@@ -141,8 +232,9 @@ pub let page = (
                 content("width=device-width, initial-scale=1"),
               ],
             ),
-            Html.title([], [text(`${title} | Hex`)]),
+            Html.title([], [text(fullTitle(title))]),
             fragment(summary(title, description, here)),
+            facts(title, here),
           ],
           [
             link([rel("icon"), type_("image/svg+xml"), href(favicon)]),

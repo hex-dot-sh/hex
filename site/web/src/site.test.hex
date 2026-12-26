@@ -221,10 +221,11 @@ let testAChapterPageHasTheFrame = () => {
       ),
       true,
     )
-    let header = String.split(home, "</header>")
-    ->Array.get(0)
-    ->Option.flatMap(top => String.split(top, "<header")->Array.get(1))
-    ->Option.getOr("")
+    let header =
+      String.split(home, "</header>")
+      ->Array.get(0)
+      ->Option.flatMap(top => String.split(top, "<header")->Array.get(1))
+      ->Option.getOr("")
     Test.equal(header->String.includes("/design"), false)
     Test.equal(header->String.includes("/docs"), false)
     Test.equal(
@@ -1179,7 +1180,18 @@ let testTheModulesAreListedInGroups = () => {
 let testAModulePageHasItsDocAndItsItems = () => {
   withSmallSpec(app => {
     let page = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
-    Test.equal(page->String.includes("<title>Option | Hex</title>"), true)
+    Test.equal(
+      page
+      ->String.includes("<title>Option module (Hex standard library)</title>"),
+      true,
+    )
+    Test.equal(
+      page
+      ->String.includes(
+        `{"@type":"ListItem","position":2,"name":"Option module","item":"https://hex.sh/std/Option"}`,
+      ),
+      true,
+    )
     Test.equal(page->String.includes("<h1>Option</h1>"), true)
     Test.equal(
       page
@@ -1818,4 +1830,10 @@ let testAPreloadedServerNeedsItsFiles = () => {
     () => Site.preloaded(sources)->Result.isError,
   )
   Test.equal(got, true)
+}
+
+let testTheSitemapLeavesOutTheListOfAllItems = () => {
+  let xml = App.sitemap(["/", "/std", "/std/all"])->Http.Response.text
+  Test.equal(xml->String.includes("<loc>https://hex.sh/std</loc>"), true)
+  Test.equal(xml->String.includes("/std/all"), false)
 }

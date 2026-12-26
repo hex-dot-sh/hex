@@ -63,6 +63,7 @@ pub let editor = (
 ): Html.t => {
   let mut area = [
     class("run-code"),
+    aria("label", `Code of ${path}`),
     spellcheck(false),
     data("path", path),
     rows(rowsOf(code)),
@@ -221,7 +222,7 @@ let tools = () =>
 /** `/play`: a small program, others to start from, and what Run will and will not do. */
 pub let page = (): Html.t =>
   Layout.page(
-    ~title="Playground",
+    ~title="Hex playground: run Hex in the browser",
     ~description="Write a Hex program in the browser and run it, start from an example, or share it with a link.",
     ~side=[],
     ~here=Http.href(Routes.Play),

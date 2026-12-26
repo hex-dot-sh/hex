@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Option | Hex</title>
-<meta name="description" content="Functions on options. They keep the code short.">
+<title>Option module (Hex standard library)</title>
+<meta name="description" content="The Option module of the Hex standard library: Functions on options. They keep the code short.">
 <meta property="og:site_name" content="Hex">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Option">
-<meta property="og:description" content="Functions on options. They keep the code short.">
+<meta property="og:title" content="Option module (Hex standard library)">
+<meta property="og:description" content="The Option module of the Hex standard library: Functions on options. They keep the code short.">
 <meta property="og:image" content="https://hex.sh/card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta property="og:url" content="https://hex.sh/std/Option">
 <link rel="canonical" href="https://hex.sh/std/Option">
+<script type="application/ld+json">{"@type":"BreadcrumbList","@context":"https://schema.org","itemListElement":[{"@type":"ListItem","position":1,"name":"Standard library","item":"https://hex.sh/std"},{"@type":"ListItem","position":2,"name":"Option module","item":"https://hex.sh/std/Option"}]}</script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
@@ -115,7 +116,7 @@
 
 </code>
 </pre>
-<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+<textarea class="run-code" aria-label="Code of example.hex" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
 </div>
 </div>
@@ -156,7 +157,7 @@
 
 </code>
 </pre>
-<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+<textarea class="run-code" aria-label="Code of example.hex" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
 </div>
 </div>

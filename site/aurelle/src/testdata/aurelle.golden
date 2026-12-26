@@ -138,6 +138,10 @@
 *, *::before, *::after {
   box-sizing: border-box;
 }
+:root {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 body {
   margin: 0;
   color: var(--ink);
@@ -708,7 +712,19 @@ a.au-card:hover {
   vertical-align: top;
   border-bottom: 1px solid var(--stroke-light);
 }
+.au-table tbody th {
+  padding: 12px 14px;
+  color: var(--ink-secondary);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  vertical-align: top;
+  border-bottom: 1px solid var(--stroke-light);
+}
 .au-table tr:last-child > td {
+  border-bottom: 0;
+}
+.au-table tbody > tr:last-child > th {
   border-bottom: 0;
 }
 .au-table tbody > tr:hover {

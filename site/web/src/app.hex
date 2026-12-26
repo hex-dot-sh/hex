@@ -118,10 +118,15 @@ pub let paths = (
   routes->Array.map(route => Http.href(route))
 }
 
-/** The answer of `/sitemap.xml`: the addresses `paths`, for search engines. */
+/**
+The answer of `/sitemap.xml`: the addresses `paths`, for search engines, but
+for the list of all items, which asks not to be indexed.
+*/
 pub let sitemap = (paths: array<string>): Http.response => {
-  let urls = paths
-  ->Array.map(p => `  <url><loc>${Frame.origin}${p}</loc></url>\n`)
+  let urls =
+    paths
+    ->Array.filter(p => p != Http.href(Routes.StdAll))
+    ->Array.map(p => `  <url><loc>${Frame.origin}${p}</loc></url>\n`)
   {
     ...Http.text(
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Array.join(urls, "")}</urlset>\n`,

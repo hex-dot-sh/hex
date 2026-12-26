@@ -504,7 +504,14 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   })
   let report = Linkcheck.checkAll(
     pages,
-    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    [
+      "/search.js",
+      "/page.js",
+      "/play.js",
+      "/favicon.svg",
+      "/install.sh",
+      "/aurelle.css",
+    ],
     extra,
   )
   Test.equal(report.problems, [])
@@ -512,7 +519,14 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   // The addresses were counted among the links of the pages.
   let withoutIndex = Linkcheck.check(
     pages,
-    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    [
+      "/search.js",
+      "/page.js",
+      "/play.js",
+      "/favicon.svg",
+      "/install.sh",
+      "/aurelle.css",
+    ],
   )
   Test.equal(
     report.summary.inside,
@@ -586,7 +600,10 @@ let testEveryPageHasTheSearchBox = () => {
       html->String.includes("<script src=\"/page.js\" defer></script>"),
       true,
     )
-    Test.equal(Array.length(String.split(html, "<script")), 4)
+    // The facts for search engines are data, which no browser runs.
+    let run = html
+    ->String.replaceAll("<script type=\"application/ld+json\">", "")
+    Test.equal(Array.length(String.split(run, "<script")), 4)
     for handler in [
       " onclick=",
       " onsubmit=",

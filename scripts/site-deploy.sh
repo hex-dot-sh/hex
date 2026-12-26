@@ -30,6 +30,7 @@ cd "$root/site/web"
 "$hex" doc --json
 "$hex" build
 RUN_URL=${RUN_URL:-https://run.hex.sh/run} ./web --build --out-dir "$dist"
+"$root/scripts/site-lastmod.py" "$dist/sitemap.xml"
 cp "$root/site/cloudflare/_headers" "$dist/_headers"
 # The lists install.sh reads (scripts/release-publish.sh).
 cp -R "$root/site/cloudflare/releases" "$dist/releases"

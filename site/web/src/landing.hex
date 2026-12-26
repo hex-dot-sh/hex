@@ -190,6 +190,7 @@ let compare = () =>
           Aurelle.Text.overline([text("Beside Go and Rust")]),
           Aurelle.Text.h2([text("Where Hex stands")]),
           Aurelle.Table.table(
+            ~rowHeads=true,
             ~head=["", "Go", "Rust", "Hex"],
             [
               row(
@@ -298,7 +299,7 @@ let start = () =>
 /** The landing page. */
 pub let page = () =>
   Frame.page(
-    ~title="A small, strict language for whole apps",
+    ~title="Hex: a small, strict programming language for whole apps",
     ~here=Http.href(Routes.Home),
     [hero(), goals(), errorsPart(), runtime(), compare(), start()],
   )

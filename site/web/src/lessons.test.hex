@@ -233,7 +233,7 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
   withFiles(app => {
     let html = get(app, "/learn/second")->Http.Response.text
     Test.equal(
-      html->String.includes("<title>Second (Learn) | Hex</title>"),
+      html->String.includes("<title>Second (Learn) | Hex language</title>"),
       true,
     )
     Test.equal(html->String.includes("<h1 id=\"second\">Second</h1>"), true)
