@@ -1148,7 +1148,35 @@ impl<'ctx> Emit<'_, 'ctx> {
         offset: u64,
     ) -> Result<BasicValueEnum<'ctx>> {
         let at = self.at(base, offset)?;
-        self.builder.build_load(ty, at, "").map_err(err)
+        self.load_at(ty, at)
+    }
+
+    /// Loads a value of an object or an array from `at`, which is aligned
+    /// to 8 bytes even for a 128-bit integer: an object's fields start 24
+    /// bytes after its start. LLVM takes 16 for one that says nothing, and
+    /// then loads it on x86-64 with instructions that crash (`movaps`).
+    fn load_at(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        at: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        let loaded = self.builder.build_load(ty, at, "").map_err(err)?;
+        if is_128_bits(ty) {
+            let load = loaded
+                .as_instruction_value()
+                .expect("a load is an instruction");
+            load.set_alignment(8).map_err(|e| e.to_string())?;
+        }
+        Ok(loaded)
+    }
+
+    /// Stores `value` in an object or an array, aligned as for `load_at`.
+    fn store_at(&self, at: PointerValue<'ctx>, value: BasicValueEnum<'ctx>) -> Result<()> {
+        let store = self.builder.build_store(at, value).map_err(err)?;
+        if is_128_bits(value.get_type()) {
+            store.set_alignment(8).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     /// Says of the integer `loaded` just now that it is from 0 to below
@@ -1171,8 +1199,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         offset: u64,
     ) -> Result<()> {
         let at = self.at(base, offset)?;
-        self.builder.build_store(at, value).map_err(err)?;
-        Ok(())
+        self.store_at(at, value)
     }
 
     /// The header of the running task, at the end of its region, which
@@ -1797,7 +1824,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let ty = self.function.vars[value.0 as usize];
                 if let Some(value) = self.get(*value)? {
                     let at = self.element(*array, *index, ty)?;
-                    self.builder.build_store(at, value).map_err(err)?;
+                    self.store_at(at, value)?;
                 }
             }
             Stmt::SetGlobal(g, var) => {
@@ -2377,7 +2404,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                     return Ok(None);
                 };
                 let at = self.element(*array, *index, ty)?;
-                let element = self.builder.build_load(t, at, "").map_err(err)?;
+                let element = self.load_at(t, at)?;
                 if ty == Ty::Obj && matches!(value, Value::Element(..)) {
                     // The variable owns a new reference.
                     self.inc(element.into_pointer_value())?;
@@ -2839,6 +2866,11 @@ impl<'ctx> Emit<'_, 'ctx> {
 fn min_words(bits: u32) -> [u64; 2] {
     let min = i128::MIN >> (128 - bits);
     [min as u64, (min >> 64) as u64]
+}
+
+/// Whether `ty` is a 128-bit integer.
+fn is_128_bits(ty: BasicTypeEnum) -> bool {
+    matches!(ty, BasicTypeEnum::IntType(int) if int.get_bit_width() == 128)
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a
