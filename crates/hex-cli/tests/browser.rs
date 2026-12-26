@@ -301,6 +301,42 @@ fn a_package_brings_rust_and_javascript() {
 }
 
 #[test]
+fn the_example_for_the_browser_works_and_is_small() {
+    // The same checks run in browsers with `scripts/browsers.mjs`.
+    let Some(runtimes) = runtimes() else { return };
+    let dir = TempDir::new("rows");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/browser");
+    for file in [
+        "hex.toml",
+        "src/dom.hex",
+        "src/main.hex",
+        "src/native.hex",
+        "native/src/lib.rs",
+        "web/rows.js",
+    ] {
+        dir.write(file, &std::fs::read_to_string(from.join(file)).unwrap());
+    }
+    let hex_ffi = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    let hex_ffi = hex_ffi.canonicalize().unwrap();
+    let toml = std::fs::read_to_string(from.join("native/Cargo.toml")).unwrap();
+    dir.write(
+        "native/Cargo.toml",
+        &toml.replace("../../../crates/hex-ffi", hex_ffi.to_str().unwrap()),
+    );
+    let built = hex(&dir, runtimes, &FOR_BROWSER);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/rows.mjs");
+    let (worked, said, errors) = said_by(Command::new("node").arg(page).arg(dir.0.join("rows.js")));
+    assert!(worked, "{errors}");
+    let (size, growth) = said.trim().split_once(' ').expect("two numbers");
+    // D101 allows 50 KB with gzip for a program without JSON. This one was
+    // 28 KB when it was written.
+    let size: usize = size.parse().unwrap();
+    assert!(size < 32_000, "rows.wasm is {size} bytes with gzip");
+    assert_eq!(growth, "0", "the memory grew in 1,000 events");
+}
+
+#[test]
 fn a_published_package_needs_no_rust() {
     // Its archive has the library for the browser and the JavaScript.
     let Some(runtimes) = runtimes() else { return };

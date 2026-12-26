@@ -20,6 +20,11 @@ editors/vscode/dist
 /examples/m6/web/web.db
 /examples/m6/web/uploads/
 /examples/m6/web/*.tar.gz
+# Written when the example for the browser is built in place.
+/examples/browser/rows.js
+/examples/browser/rows.rows.js
+/examples/browser/rows.wasm
+/examples/browser/native/Cargo.lock
 /bench/db/js/node_modules
 /bench/db/rust/target
 /bench/db/ocaml/_build

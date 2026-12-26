@@ -455,6 +455,14 @@ native tidak boleh berubah.
 - [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks
   dan daftar 1.000 baris jalan di tiga browser; ukuran dijaga test; Linux
   arm64 dan x86-64 menghasilkan modul yang jalan.
+  - **`examples/browser/`:** 28,3 KB gzip, dan test gagal di atas 32 KB
+    (batas D101 50 KB). Memori tidak bertambah dalam 1.000 event.
+  - **Browser (2026-12-26, macOS):** lolos di Chrome 159, Firefox 162 dan
+    WebKit macOS dengan `scripts/browsers.mjs`; satu event di daftar 1.000
+    baris dijawab dalam sekitar 1 ms atau kurang. Aplikasi Safari sendiri
+    dan browser di ponsel belum dicoba.
+  - **Linux arm64:** test browser lolos.
+  - **Belum:** Linux x86-64.
 
 Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan
 sesudahnya WA7 sampai WA9. Test memakai Node, bukan `wasmi` (Damaera,
