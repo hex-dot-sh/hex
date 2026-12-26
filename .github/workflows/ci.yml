@@ -48,17 +48,36 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04-arm, ubuntu-24.04]
-        part: [crates, cli, e2e, e2e-release]
+        part: [crates, cli, formal, e2e, e2e-release]
         include:
           - os: ubuntu-24.04
             part: postgres
     steps:
+      # With its history: a test looks for the commit that the Zed extension
+      # takes the grammar from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.part == 'cli' && 0 || 1 }}
       - uses: ./.github/actions/setup
         with:
           cache: test
+      # `hex publish --native-targets` links Linux libraries with it.
+      - name: Zig
+        if: matrix.part == 'cli' && runner.os == 'Linux'
+        env:
+          VERSION: 0.17.1
+          SHA256_X86_64: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          SHA256_AARCH64: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+        run: |
+          arch=$(uname -m)
+          sum=$([[ $arch == x86_64 ]] && echo "$SHA256_X86_64" || echo "$SHA256_AARCH64")
+          name=zig-$arch-linux-$VERSION
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o zig.tar.xz "https://ziglang.org/download/$VERSION/$name.tar.xz"
+          echo "$sum  zig.tar.xz" | sha256sum -c
+          tar -xJf zig.tar.xz
+          echo "$PWD/$name" >>"$GITHUB_PATH"
       # The grammars of the editors are tested with Node, and the TypeScript
       # client with `tsc`; both tests skip without these packages.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

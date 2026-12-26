@@ -4,7 +4,8 @@
 # need PostgreSQL:
 #
 #   scripts/ci-test.sh crates       # every crate but hex-cli
-#   scripts/ci-test.sh cli          # hex-cli, without its end-to-end tests
+#   scripts/ci-test.sh cli          # hex-cli, without formal.rs and e2e.rs
+#   scripts/ci-test.sh formal       # the tests of `Formal` and `hex verify`
 #   scripts/ci-test.sh e2e          # the end-to-end tests, debug builds
 #   scripts/ci-test.sh e2e-release  # the same tests, every build --release
 #   scripts/ci-test.sh postgres     # scripts/postgres.sh; needs Docker
@@ -17,16 +18,23 @@ cd "$(dirname "$0")/.."
 
 case "${1:-}" in
     crates)
-        cargo test --locked --workspace --exclude hex-cli --no-fail-fast
+        # Without hex-cli nothing turns `llvm` on, and the tests of that
+        # backend would be left out without a word.
+        cargo test --locked --workspace --exclude hex-cli \
+            --features hex-codegen/llvm --no-fail-fast
         ;;
     cli)
-        # Every file of tests/ but e2e.rs, so a new one is never left out.
+        # Every file of tests/ but the two with a part of their own, so a
+        # new one is never left out.
         tests=()
         for file in crates/hex-cli/tests/*.rs; do
             name=$(basename "$file" .rs)
-            [[ $name == e2e ]] || tests+=(--test "$name")
+            [[ $name == e2e || $name == formal ]] || tests+=(--test "$name")
         done
         cargo test --locked -p hex-cli --bins "${tests[@]}" --no-fail-fast
+        ;;
+    formal)
+        cargo test --locked -p hex-cli --test formal
         ;;
     e2e)
         cargo test --locked -p hex-cli --test e2e -- \
@@ -40,7 +48,7 @@ case "${1:-}" in
         scripts/postgres.sh
         ;;
     *)
-        echo "usage: scripts/ci-test.sh crates|cli|e2e|e2e-release|postgres" >&2
+        echo "usage: scripts/ci-test.sh crates|cli|formal|e2e|e2e-release|postgres" >&2
         exit 2
         ;;
 esac
