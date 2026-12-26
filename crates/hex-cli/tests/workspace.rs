@@ -537,7 +537,11 @@ fn a_member_shared_by_two_is_compiled_once() {
     assert!(api > 0, "{stderr}");
     // `web` has only what `api` does not: a few functions, not all.
     assert!(web * 2 < api, "api compiled {api}, web {web}\n{stderr}");
-    // A second build compiles nothing.
+    // A second build compiles nothing. Without the binaries, so that there
+    // is something to build (D395).
+    for name in ["api", "web"] {
+        std::fs::remove_file(root.path().join(name).join(name)).unwrap();
+    }
     let again = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("build")
         .current_dir(root.path())
@@ -579,6 +583,10 @@ fn members_built_by_turns_compile_nothing_again() {
         );
     }
     let build = |args: &[&str]| -> String {
+        // Without the binaries there is something to build (D395).
+        for name in ["api", "web"] {
+            let _ = std::fs::remove_file(root.path().join(name).join(name));
+        }
         let out = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(args)
             .current_dir(root.path())
