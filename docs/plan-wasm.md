@@ -2,7 +2,7 @@
 
 **Status: disetujui (Damaera, 2026-12-25) dan sedang dikerjakan di branch
 `wasm`, yang tidak digabung ke `main` sebelum v0.1.0 terbit (D393).** WA1
-selesai, di luar repo; WA3 sampai WA9 selesai. Cara menunggu
+selesai, di luar repo; WA3 sampai WA10 selesai. Cara menunggu
 event juga diputuskan: closure lewat `#[export]` (D390 butir 4). Draf
 spec-nya (WA2) di bawah, disetujui hari itu juga. Tugasnya berawalan `WA`, di luar milestone.
 Ditulis supaya paket `Ui` nanti bisa jalan di web.
@@ -452,7 +452,7 @@ native tidak boleh berubah.
   - **`hex_ffi::Bytes` disalin** di browser: crate dan runtime bisa dibuat
     oleh Rust yang berbeda, dan masing-masing lalu punya allocator sendiri.
   - **`wasm32-browser` ikut `--native-targets all`.**
-- [ ] **WA10: Penerimaan.** Program berbentuk Elm dengan tombol, input teks
+- [x] **WA10: Penerimaan.** Selesai 2026-12-26. Program berbentuk Elm dengan tombol, input teks
   dan daftar 1.000 baris jalan di tiga browser; ukuran dijaga test; Linux
   arm64 dan x86-64 menghasilkan modul yang jalan.
   - **`examples/browser/`:** 28,3 KB gzip, dan test gagal di atas 32 KB
@@ -467,7 +467,9 @@ native tidak boleh berubah.
     punya `rust_eh_personality`. Sekarang simbol itu lemah di crate, seperti
     di Linux (D379). Diuji dengan 1.99.1 dan 1.101.0: contoh di atas jalan,
     dan menjadi 34,9 KB gzip karena ada dua salinan pustaka standar.
-  - **Belum:** Linux x86-64.
+  - **Linux x86-64** (teremulasi): `hex` dari `scripts/release-linux.sh`
+    membuat `fib` dan contoh di atas dengan `rust-lld`, tanpa `zig`; kedua
+    modulnya jalan di Node. Suite test tidak dijalankan di sana.
 
 Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan
 sesudahnya WA7 sampai WA9. Test memakai Node, bukan `wasmi` (Damaera,
