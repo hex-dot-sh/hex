@@ -462,6 +462,11 @@ native tidak boleh berubah.
     baris dijawab dalam sekitar 1 ms atau kurang. Aplikasi Safari sendiri
     dan browser di ponsel belum dicoba.
   - **Linux arm64:** test browser lolos.
+  - **Crate dan runtime dari Rust yang berbeda,** seperti pada `hex` yang
+    dirilis (runtime dari 1.99.1), tadinya gagal ditaut karena keduanya
+    punya `rust_eh_personality`. Sekarang simbol itu lemah di crate, seperti
+    di Linux (D379). Diuji dengan 1.99.1 dan 1.101.0: contoh di atas jalan,
+    dan menjadi 34,9 KB gzip karena ada dua salinan pustaka standar.
   - **Belum:** Linux x86-64.
 
 Urutan: WA1, lalu WA2, lalu WA3 dan WA4 (boleh sejajar), WA5, WA6, dan

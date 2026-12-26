@@ -162,6 +162,10 @@ pub(crate) fn link(
     natives: &[Native],
     output: &Path,
 ) -> Result<(), String> {
+    // Built by any Rust, which need not be that of the runtime.
+    let crates = (natives.iter().enumerate())
+        .map(|(i, native)| crate::link::with_weak_personality(&native.lib, &objects[0], i))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut command = linker()?;
     command
         // A warning is a function called with a signature not its own.
@@ -179,7 +183,7 @@ pub(crate) fn link(
                 .map(|name| format!("--export-if-defined={name}")),
         )
         .args(objects)
-        .args(natives.iter().map(|native| &native.lib))
+        .args(crates)
         .arg(runtime)
         .arg("-o")
         .arg(output);

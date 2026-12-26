@@ -251,7 +251,11 @@ const PERSONALITY: &[u8] = b"rust_eh_personality";
 /// takes one; of two it takes both, whose names differ but for this one,
 /// and `ld` refuses the second. Weak, it gives way to the runtime's, which
 /// does the same. Every other name that is defined twice stays an error.
-fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathBuf, String> {
+pub(crate) fn with_weak_personality(
+    native: &Path,
+    object: &Path,
+    i: usize,
+) -> Result<PathBuf, String> {
     let failed = |what: &str, path: &Path, e: std::io::Error| {
         format!(
             "cannot {what} `{}`: {}",
@@ -262,8 +266,8 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
     let mut archive = std::fs::read(native).map_err(|e| failed("read", native, e))?;
     let found = personality_bindings(&archive)
         .map_err(|e| format!("cannot read `{}`: {e}", native.display()))?;
-    for at in found {
-        archive[at] = (object::elf::STB_WEAK.0 << 4) | (archive[at] & 0xf);
+    for (at, weak) in found {
+        archive[at] = weak;
     }
     let copy = object.with_file_name(format!("native-{i}.a"));
     std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
@@ -271,9 +275,9 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
 }
 
 /// Where in `archive` the symbols that define [`PERSONALITY`] globally keep
-/// their binding.
-fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
-    use object::elf::{FileHeader64, Sym64, SHN_UNDEF, SHT_SYMTAB, STB_GLOBAL};
+/// their binding, and the byte there that makes them weak.
+fn personality_bindings(archive: &[u8]) -> object::Result<Vec<(usize, u8)>> {
+    use object::elf::{FileHeader64, Sym64, SHN_UNDEF, SHT_SYMTAB, STB_GLOBAL, STB_WEAK};
     use object::read::archive::ArchiveFile;
     use object::read::elf::{FileHeader, SectionHeader, Sym};
     use object::Endianness;
@@ -282,11 +286,17 @@ fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
     for member in ArchiveFile::parse(archive)?.members() {
         let member = member?;
         let data = member.data(archive)?;
+        let start = member.file_range().0 as usize;
+        if data.starts_with(WASM) {
+            for (at, weak) in wasm_bindings(data).unwrap_or_default() {
+                found.push((start + at, weak));
+            }
+            continue;
+        }
         // Not only objects: rustc puts its metadata in an archive too.
         if !data.starts_with(&object::elf::ELFMAG) {
             continue;
         }
-        let start = member.file_range().0 as usize;
         let header = FileHeader64::<Endianness>::parse(data)?;
         let endian = header.endian()?;
         let sections = header.sections(endian, data)?;
@@ -301,11 +311,131 @@ fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
                 && symbol.name(endian, symbols.strings())? == PERSONALITY
             {
                 // `st_info` is after the 4 bytes of `st_name`.
-                found.push(start + table + i.0 * size_of::<Sym64<Endianness>>() + 4);
+                let at = start + table + i.0 * size_of::<Sym64<Endianness>>() + 4;
+                found.push((at, (STB_WEAK.0 << 4) | (archive[at] & 0xf)));
             }
         }
     }
     Ok(found)
+}
+
+/// How a WebAssembly file starts: its name, and version 1.
+const WASM: &[u8] = b"\0asm\x01\0\0\0";
+
+/// [`personality_bindings`] of the WebAssembly object `data`: the flags of
+/// the symbols in its section `linking`, which are described in
+/// `Linking.md` of WebAssembly's `tool-conventions`. `None` when it does
+/// not follow that.
+fn wasm_bindings(data: &[u8]) -> Option<Vec<(usize, u8)>> {
+    const CUSTOM: u8 = 0;
+    const SYMBOL_TABLE: u8 = 8;
+    const BINDING: u64 = 0x3;
+    const WEAK: u8 = 0x1;
+    const UNDEFINED: u64 = 0x10;
+    const EXPLICIT_NAME: u64 = 0x40;
+    const FUNCTION: u8 = 0;
+    const DATA: u8 = 1;
+    const SECTION: u8 = 3;
+
+    let mut found = Vec::new();
+    let mut file = Wasm {
+        data,
+        at: WASM.len(),
+    };
+    while file.at < data.len() {
+        let (kind, mut section) = file.section()?;
+        if kind != CUSTOM || section.bytes()? != b"linking" {
+            continue;
+        }
+        let _version = section.number()?;
+        while section.at < section.data.len() {
+            let (kind, mut table) = section.section()?;
+            if kind != SYMBOL_TABLE {
+                continue;
+            }
+            for _ in 0..table.number()? {
+                let kind = table.byte()?;
+                let at = table.at;
+                let flags = table.number()?;
+                let defined = flags & UNDEFINED == 0;
+                let name = match kind {
+                    SECTION => {
+                        table.number()?;
+                        continue;
+                    }
+                    DATA => {
+                        let name = table.bytes()?;
+                        if defined {
+                            // The segment, the offset in it, and the size.
+                            for _ in 0..3 {
+                                table.number()?;
+                            }
+                        }
+                        name
+                    }
+                    _ => {
+                        table.number()?;
+                        // What is imported may have the name of the import.
+                        if !defined && flags & EXPLICIT_NAME == 0 {
+                            continue;
+                        }
+                        table.bytes()?
+                    }
+                };
+                if kind == FUNCTION && defined && flags & BINDING == 0 && name == PERSONALITY {
+                    // The binding is in the lowest bits, so in the first
+                    // byte of the number.
+                    found.push((at, data[at] | WEAK));
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// Reads a WebAssembly file, or a section of it, whose end is that of
+/// `data`; `at` counts from the start of the file.
+struct Wasm<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Wasm<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        self.at += 1;
+        self.data.get(self.at - 1).copied()
+    }
+
+    /// An unsigned number in LEB128.
+    fn number(&mut self) -> Option<u64> {
+        let mut number = 0;
+        for shift in (0..64).step_by(7) {
+            let byte = self.byte()?;
+            number |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(number);
+            }
+        }
+        None
+    }
+
+    /// Bytes after their length, as a name is.
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let size = usize::try_from(self.number()?).ok()?;
+        let start = self.at;
+        self.at = start.checked_add(size)?;
+        self.data.get(start..self.at)
+    }
+
+    /// The kind of the next section, and what is in it.
+    fn section(&mut self) -> Option<(u8, Wasm<'a>)> {
+        let kind = self.byte()?;
+        let size = usize::try_from(self.number()?).ok()?;
+        let at = self.at;
+        self.at = at.checked_add(size)?;
+        let data = self.data.get(..self.at)?;
+        Some((kind, Wasm { data, at }))
+    }
 }
 
 /// The C compiler that cc-rs calls for another target: `zig cc` without
@@ -416,6 +546,47 @@ mod tests {
         let used = archive_of(&["?rust_eh_personality", "rust_eh_personality_2"]);
         assert!(personality_bindings(&used).unwrap().is_empty());
         assert!(personality_bindings(b"no archive").is_err());
+    }
+
+    #[test]
+    fn the_personality_of_a_crate_for_the_browser_gives_way() {
+        let name = |name: &str| [&[name.len() as u8], name.as_bytes()].concat();
+        let section = |kind: u8, inside: &[u8]| {
+            // The length in five bytes, as LLVM writes it.
+            let size = [inside.len() as u8 | 0x80, 0x80, 0x80, 0x80, 0];
+            [&[kind], &size[..], inside].concat()
+        };
+        // Data, a section, an import with no name of its own, a use and two
+        // definitions; hidden, as the flag 4 says.
+        let personality = name("rust_eh_personality");
+        let symbols = [
+            &[6][..],
+            &[&[1, 0][..], &name("data"), &[0, 0, 4]].concat(),
+            &[3, 2, 1],
+            &[0, 0x10, 0],
+            &[&[0, 0x50, 1][..], &personality].concat(),
+            &[&[0, 4, 2][..], &personality].concat(),
+            &[&[0, 4, 3][..], &name("rows_event")].concat(),
+        ]
+        .concat();
+        let linking = [&name("linking")[..], &[2], &section(8, &symbols)].concat();
+        let types = section(1, &[0]);
+        let wasm = [WASM, &types, &section(0, &linking)].concat();
+        let mut archive = b"!<arch>\n".to_vec();
+        archive.extend(format!("{:<48}{:<10}`\n", "a.o/", wasm.len()).bytes());
+        archive.extend(&wasm);
+
+        let found = personality_bindings(&archive).unwrap();
+        let [(at, 5)] = found[..] else {
+            panic!("{found:?}");
+        };
+        // The flags, before the index 2 and the name.
+        let expected = [&[0, 4, 2][..], &personality].concat();
+        assert_eq!(archive[at - 1..][..expected.len()], expected);
+        // One that is cut short is for the linker to refuse.
+        for end in WASM.len()..wasm.len() {
+            wasm_bindings(&wasm[..end]);
+        }
     }
 
     #[test]
