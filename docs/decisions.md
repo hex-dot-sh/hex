@@ -12954,5 +12954,5 @@ dijawab D377 (`0.1.0-pre.1`).
   5. **Runtime browser ikut di arsip setiap target,** sebagai
      `bin/runtimes/wasm32-browser/`. Runtime target lain tetap tidak ikut.
 - **Nomor:** D394 belum dipakai di branch mana pun (diperiksa 2026-12-26).
-- **Status:** diterapkan di branch `wasm`; butir 2 dan 3 menunggu tinjauan
-  Damaera.
+- **Status:** diterapkan di branch `wasm`; butir 2 dan 3 disetujui Damaera
+  2026-12-26.
