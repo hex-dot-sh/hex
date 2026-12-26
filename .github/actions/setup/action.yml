@@ -40,3 +40,7 @@ runs:
       with:
         shared-key: ${{ inputs.cache }}
         save-if: ${{ github.ref == 'refs/heads/main' }}
+    # The cache keeps the folders of `target/tmp` but not their files, and
+    # tests keep packages there.
+    - run: rm -rf target/tmp
+      shell: bash
