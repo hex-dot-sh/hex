@@ -106,6 +106,13 @@ pub mod socket {
     unsafe extern "system" {
         fn socket(family: i32, kind: i32, protocol: i32) -> RawSocket;
         fn setsockopt(s: RawSocket, level: i32, name: i32, value: *const c_void, len: i32) -> i32;
+        fn getsockopt(
+            s: RawSocket,
+            level: i32,
+            name: i32,
+            value: *mut c_void,
+            len: *mut i32,
+        ) -> i32;
         fn bind(s: RawSocket, address: *const c_void, len: i32) -> i32;
         fn listen(s: RawSocket, backlog: i32) -> i32;
     }
@@ -118,6 +125,7 @@ pub mod socket {
     const IPV6_V6ONLY: i32 = 27;
     const SOL_SOCKET: i32 = 0xffff;
     const SO_KEEPALIVE: i32 = 8;
+    const SO_CONNECT_TIME: i32 = 0x700c;
     const TCP_KEEPIDLE: i32 = 3;
 
     fn set(s: RawSocket, level: i32, name: i32, value: i32) -> io::Result<()> {
@@ -165,6 +173,25 @@ pub mod socket {
             }
             Ok(listener)
         }
+    }
+
+    /// Whether `s` is connected. Its peer's address does not tell, as it
+    /// does elsewhere: Windows gives it while the socket still connects.
+    pub fn connected(s: RawSocket) -> bool {
+        // The seconds since it connected, or all ones.
+        let mut seconds = u32::MAX;
+        let mut len = 4;
+        // SAFETY: an int option, written during the call.
+        let failed = unsafe {
+            getsockopt(
+                s,
+                SOL_SOCKET,
+                SO_CONNECT_TIME,
+                (&raw mut seconds).cast(),
+                &mut len,
+            )
+        } != 0;
+        !failed && seconds != u32::MAX
     }
 
     /// Keep-alive probes on `s`, the first after `seconds` idle if given.

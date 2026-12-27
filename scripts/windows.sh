@@ -15,9 +15,32 @@ set -euo pipefail
 # What every program is given: a space, and a letter outside ASCII.
 args=(--port "two words" "hé")
 
-# What Rust says of a panic, without the thread it was on.
-same_thread() {
-    sed -E "s/^thread '[^']*' \([0-9]+\)/thread/" "$1"
+# What is the same in every run: what Rust says of a panic without the
+# thread it was on, and a log without the time.
+same() {
+    sed -E "s/^thread '[^']*' \([0-9]+\)/thread/; s/^time=[^ ]* //" "$1"
+}
+
+# Runs the program $1 for a minute at most, its output in $2 and $3, and
+# gives its status. The server is ended once it says it is done.
+try() {
+    local status=0 pid i
+    HEX_LEAK_CHECK=1 "$1" "${args[@]}" >"$2" 2>"$3" &
+    pid=$!
+    for ((i = 0; i < 300; i++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" || status=$?
+            echo "$status"
+            return
+        fi
+        if [[ $1 == *server* ]] && grep -q '^done' "$2"; then
+            break
+        fi
+        sleep 0.2
+    done
+    kill -9 "$pid"
+    wait "$pid" 2>/dev/null || true
+    if ((i < 300)); then echo ended; else echo "stopped after a minute"; fi
 }
 
 build() {
@@ -43,8 +66,7 @@ build() {
             name=${file%.hex}
         fi
         "$hex" build ${file:+"$file"}
-        status=0
-        HEX_LEAK_CHECK=1 "./$name" "${args[@]}" >"$out/$name.out" 2>"$out/$name.err" || status=$?
+        status=$(try "./$name" "$out/$name.out" "$out/$name.err")
         echo "$status" >"$out/$name.status"
         for mode in debug release; do
             flags=()
@@ -62,9 +84,8 @@ run() {
     for exe in *.exe; do
         base=${exe%.exe}
         name=${base%-*}
-        status=0
-        HEX_LEAK_CHECK=1 timeout 60 "./$exe" "${args[@]}" >got.out 2>got.err || status=$?
-        if diff "$name.out" got.out && diff <(same_thread "$name.err") <(same_thread got.err) &&
+        status=$(try "./$exe" got.out got.err)
+        if diff "$name.out" got.out && diff <(same "$name.err") <(same got.err) &&
             [[ $status == "$(cat "$name.status")" ]]; then
             echo "ok      $base"
         else

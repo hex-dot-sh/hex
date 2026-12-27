@@ -679,6 +679,19 @@ fn why_not(stream: &TcpStream, error: io::Error) -> io::Error {
     }
 }
 
+/// The address `stream` is connected to, or `NotConnected` while it still
+/// connects.
+fn connected_to(stream: &TcpStream) -> io::Result<SocketAddr> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        if !crate::windows::socket::connected(stream.as_raw_socket()) {
+            return Err(ErrorKind::NotConnected.into());
+        }
+    }
+    stream.peer_addr()
+}
+
 /// Connects to `addr`; on failure, records it and gives `None`, or the
 /// wait that stopped it.
 pub(crate) fn connect_one(
@@ -698,7 +711,7 @@ pub(crate) fn connect_one(
             if let Ok(Some(error)) | Err(error) = stream.take_error() {
                 return Err(fail(error));
             }
-            match stream.peer_addr() {
+            match connected_to(stream) {
                 Ok(peer) => break (peer, stream.local_addr().ok()),
                 Err(e) if e.kind() == ErrorKind::NotConnected => {}
                 Err(e) => return Err(fail(why_not(stream, e))),
