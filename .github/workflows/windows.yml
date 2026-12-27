@@ -1,15 +1,13 @@
 # Programs built for Windows on Linux, run on Windows (D398). Hex has no
 # Windows target yet, so what runs is scripts/windows-probe: the parts of
 # the runtime that a port has to write again. Apart from CI, so that it
-# never makes `main` red. By hand once this file is on `main`:
+# never makes `main` red. Started by hand:
 #
 #   gh workflow run windows.yml --ref <branch>
 name: Windows
 
 on:
   workflow_dispatch:
-  push:
-    branches: [damaera/windows-ci]
 
 permissions:
   contents: read
