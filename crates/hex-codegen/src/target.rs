@@ -194,11 +194,15 @@ mod tests {
             Target::parse("arm64-macos").unwrap().zig_triple(),
             "aarch64-macos"
         );
+        assert_eq!(
+            Target::parse("x86_64-windows").unwrap().rust_triple(),
+            "x86_64-pc-windows-gnu"
+        );
         for bad in [
             "",
             "linux",
             "riscv64-linux",
-            "x86_64-windows",
+            "aarch64-windows",
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");
