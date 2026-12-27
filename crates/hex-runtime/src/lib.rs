@@ -53,6 +53,7 @@ pub mod shared;
 pub mod show;
 pub mod signal;
 pub mod sqlite;
+mod sqlite_lock;
 pub mod stats;
 pub mod string;
 pub mod task;

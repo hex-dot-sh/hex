@@ -12911,3 +12911,20 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** dibuat. Hitungan dan suite penuh jalan di ketiga runner
   (2026-12-27); suite penuh 29 menit di Linux arm64, 40 menit di macOS dan
   61 menit di Linux x86-64.
+
+## [2026-12-27] D398. Kunci SQLite menunggu sebentar sebelum tidur
+- **Konteks:** di CI, query SQLite dari 8 task di Linux hanya 0,50× sampai
+  0,73× Go (`docs/bench/m7.md`). Hampir semua waktu tunggu ada di kunci
+  memori bersama WAL di dalam SQLite, yang dipakai bersama semua koneksi.
+- **Pilihan:** (a) mengganti kunci SQLite lewat
+  `sqlite3_config(SQLITE_CONFIG_MUTEX)`, antarmuka resminya; (b) menambal
+  sumber SQLite; (c) dibiarkan.
+- **Dibuat:** (a), di `crates/hex-runtime/src/sqlite_lock.rs`. Tetap mutex
+  pthread, tetapi thread mencoba lagi paling banyak 10 kali, dengan jeda
+  yang memanjang, sebelum tidur; tidak di mesin satu core. Tanpa
+  dependency baru, dan perilaku `Sqlite` tidak berubah.
+- **Batas:** kalau kode native lain di program yang sama sudah memakai
+  SQLite lebih dulu, SQLite menolak penggantian dan memakai kuncinya
+  sendiri.
+- **Nomor:** D398 belum dipakai di branch mana pun (diperiksa 2026-12-27).
+- **Status:** dibuat; menunggu suite penuh di CI, terutama x86-64.

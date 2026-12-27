@@ -3342,7 +3342,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Angka akhir terhadap Go dan Rust (2026-12-27):** dari suite penuh
     di CI (D397), di `docs/bench/m7.md`, "Angka akhir M7". Run 2026-12-23
     di mesin sibuk tidak dipakai. Temuan: SQLite di Linux 0,50× sampai
-    0,73× Go; sebabnya belum dicari.
+    0,73× Go; diperbaiki sesudahnya (D398).
 
 ## Urutan dan ketergantungan
 
