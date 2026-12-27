@@ -25,6 +25,9 @@
 #   also works on a machine that is a different one each time.
 # - TOLERANCE is another percentage than 5. With REPORT=<dir>, the tables
 #   and the numbers of every run are kept there.
+# - With TIMINGS=report, a time or rate that is slower in both runs is
+#   printed and does not fail: for a machine too noisy to judge by. Counts
+#   and missing numbers still fail.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -129,4 +132,13 @@ if [[ -z $both ]]; then
 fi
 echo "regressed in both runs:" >&2
 echo "$both" >&2
+if [[ ${TIMINGS:-} == report ]]; then
+    # A row is `| name | baseline | now | change | verdict |`.
+    exact=$(awk -F' [|] ' '$NF ~ /^MISSING/ || ($NF ~ /^WORSE/ && $2 ~ / count$/) {
+        sub(/^[|] /, "", $1); print $1 }' "$work/second.txt" | sort)
+    if [[ -z $(comm -12 <(echo "$both") <(echo "$exact")) ]]; then
+        echo "only timings, which are reported here and do not fail"
+        exit 0
+    fi
+fi
 exit 1

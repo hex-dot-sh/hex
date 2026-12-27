@@ -44,6 +44,7 @@ pub mod object;
 pub mod once;
 pub mod panic;
 pub mod process;
+#[cfg_attr(windows, path = "windows/prof.rs")]
 pub mod prof;
 pub mod reactor;
 pub mod regex;
@@ -53,6 +54,7 @@ pub mod shared;
 pub mod show;
 pub mod signal;
 pub mod sqlite;
+#[cfg(unix)]
 mod sqlite_lock;
 pub mod stats;
 pub mod string;
@@ -61,3 +63,5 @@ pub mod test;
 pub mod tls;
 pub mod toml;
 pub mod unwind;
+#[cfg(windows)]
+pub(crate) mod windows;

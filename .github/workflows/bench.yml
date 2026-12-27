@@ -8,6 +8,8 @@
 #   same job builds an older commit too, and the two compilers take turns
 #   (`bench/check.sh --against`). What is slower in both rounds fails.
 #
+#   On macOS timings are only reported: its runners are too noisy.
+#
 #     gh workflow run bench.yml --ref <branch> -f base=<commit>
 name: Bench
 
@@ -132,6 +134,7 @@ jobs:
         env:
           REPORT: ${{ runner.temp }}/report
           TOLERANCE: ${{ inputs.tolerance }}
+          TIMINGS: ${{ runner.os == 'macOS' && 'report' || '' }}
           SKIP_DB: ${{ runner.os == 'macOS' && '1' || '' }}
           JS: 0
           OCAML: 0

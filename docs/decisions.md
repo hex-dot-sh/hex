@@ -203,6 +203,7 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
+| D398 | diputuskan; target sedang dibuat | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
 
 ---
 
@@ -12911,8 +12912,41 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** dibuat. Hitungan dan suite penuh jalan di ketiga runner
   (2026-12-27); suite penuh 29 menit di Linux arm64, 40 menit di macOS dan
   61 menit di Linux x86-64.
+- **Diubah (Damaera, 2026-12-27):** waktu di macOS hanya dilaporkan dan tidak
+  lagi menggagalkan suite (`TIMINGS=report`). Suite pertama yang benar
+  merah di sana pada tiga baris yang instruksinya sama di kedua commit;
+  waktu sort saja berkisar 242 sampai 489 ms dalam satu job. Hitungan dan
+  angka yang hilang tetap gagal, dan waktu di Linux tetap dijaga.
 
-## [2026-12-27] D398. Kunci SQLite menunggu sebentar sebelum tidur
+## [2026-12-27] D398. Windows sebagai target build (mengubah D113)
+- **Konteks:** D113 menunda Windows sampai ada keputusan baru. Yang
+  dibutuhkan adalah hasil build yang jalan di Windows, misalnya game yang
+  dibuat dengan Hex, bukan `hex` yang jalan di Windows.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `hex build --target x86_64-windows` dari macOS dan Linux, dengan ABI
+    mingw dan `zig cc` (seperti D88). `hex` untuk Windows, MSVC, dan
+    Windows arm64 tidak termasuk.
+  - Targetnya dibuat sekarang, di branch yang sama dengan CI-nya. (Semula
+    sesudah v0.1; diubah Damaera di hari yang sama.) Branch `wasm` (D390)
+    mengubah codegen dan runtime yang sama, jadi salah satunya harus
+    menyesuaikan saat digabung.
+  - CI-nya dibuat sekarang: `.github/workflows/windows.yml` mem-build di
+    Linux dan menjalankan `.exe` di runner Windows asli, jadi Wine (D88)
+    tidak dipakai. Workflow ini terpisah dari `ci.yml`.
+- **Yang diuji di Windows** (`scripts/windows.sh`): `examples/m1` dan
+  program di `crates/hex-cli/tests/windows`, debug dan `--release`; keluaran
+  dan statusnya harus sama dengan di mesin yang mem-build.
+- **Tahapan** (menggantikan T142–T144):
+  1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
+  2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
+  3. crate `[native]` untuk Windows;
+  4. program tanpa jendela konsol (cara menulisnya belum diputuskan),
+     server HTTP, dan `Process`, yang sekarang menjawab dengan error.
+- **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan; tahap 4 belum dibuat.
+
+## [2026-12-27] D401. Kunci SQLite menunggu sebentar sebelum tidur
 - **Konteks:** di CI, query SQLite dari 8 task di Linux hanya 0,50× sampai
   0,73× Go (`docs/bench/m7.md`). Hampir semua waktu tunggu ada di kunci
   memori bersama WAL di dalam SQLite, yang dipakai bersama semua koneksi.
@@ -12925,7 +12959,29 @@ dijawab D377 (`0.1.0-pre.1`).
   dependency baru, dan perilaku `Sqlite` tidak berubah.
 - **Batas:** kalau kode native lain di program yang sama sudah memakai
   SQLite lebih dulu, SQLite menolak penggantian dan memakai kuncinya
-  sendiri.
-- **Nomor:** D398 belum dipakai di branch mana pun (diperiksa 2026-12-27).
+  sendiri. Di program untuk Windows (D398) SQLite selalu memakai
+  kuncinya sendiri.
+- **Nomor:** pesan commit-nya menyebut D398, yang di `main` lebih dulu dipakai
+  untuk Windows; D399 dan D400 dipakai branch `wasm` (diperiksa 2026-12-27).
 - **Status:** dibuat. Di CI, Linux x86-64 250 → 542 ribu query/detik (Go
   517), Linux arm64 534 → 889 ribu (Go 724).
+
+## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
+- **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.
+  Diukur per tahap: cek tipe 451 ms, penyisipan hitungan referensi 440 ms,
+  Cranelift 416 ms, penurunan ke IR 229 ms. Hampir semuanya di satu core.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `rc::insert_all` mengerjakan fungsi di banyak thread
+    (`hex_codegen::threads`). `Modes::infer` dan `escape` tetap di satu
+    thread, karena melihat seluruh program. Program sampai 256 fungsi
+    tidak memulai thread. Stack tiap thread 1 GiB, seperti `hex` (D240).
+  - `hex` memakai mimalloc sebagai allocator, lewat
+    `hex_runtime::alloc::Mimalloc`, yang juga dipakai
+    `libhex_runtime.a` (D365). Tidak ada crate baru di pohon dependency.
+- **Hasil:** binary-nya sama byte demi byte dengan sebelumnya, debug dan
+  `--release`. Diukur bergantian di laptop yang sibuk (median 10 build):
+  2,70 s menjadi 1,90 s; memori puncak 459 MB menjadi 531 MB.
+- **Belum:** Cranelift masih menerjemahkan semua fungsi walau satu yang
+  berubah, dan cek tipe masih di satu thread.
+- **Nomor:** D399–D401 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.

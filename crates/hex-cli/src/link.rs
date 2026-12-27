@@ -9,6 +9,7 @@
 //!   - A Linux target, from any host, by `zig cc` with musl, statically.
 //!   - A macOS target from Linux by `zig cc` with the macOS SDK that
 //!     `SDKROOT` names, which Apple does not let anyone ship.
+//!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
 //!
 //! `[native]` crates built for another target compile their C code with
 //! `zig cc` too, through a wrapper this writes ([`cargo_for`]).
@@ -82,14 +83,17 @@ enum Linker {
     ZigLinux,
     /// `zig cc` with the macOS SDK at `SDKROOT`.
     ZigMacos,
+    /// `zig cc`, for Windows with the mingw ABI.
+    ZigWindows,
 }
 
 fn linker(target: Target, host: Target) -> Linker {
     match (target.native, target.os, host.os) {
         (true, _, _) => Linker::Host,
         (false, Os::Linux, _) => Linker::ZigLinux,
+        (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
-        (false, Os::Macos, Os::Linux) => Linker::ZigMacos,
+        (false, Os::Macos, _) => Linker::ZigMacos,
     }
 }
 
@@ -98,7 +102,7 @@ fn linker(target: Target, host: Target) -> Linker {
 pub(crate) fn check_linker(target: Target) -> Result<(), String> {
     match linker(target, Target::host()) {
         Linker::Host | Linker::AppleArch => Ok(()),
-        Linker::ZigLinux => zig(target).map(|_| ()),
+        Linker::ZigLinux | Linker::ZigWindows => zig(target).map(|_| ()),
         Linker::ZigMacos => {
             zig(target)?;
             sdk(target).map(|_| ())
@@ -150,7 +154,7 @@ pub(crate) fn link(
     let kind = linker(target, Target::host());
     let mut cc = match kind {
         Linker::Host | Linker::AppleArch => Command::new("cc"),
-        Linker::ZigLinux | Linker::ZigMacos => {
+        Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => {
             let mut zig = Command::new(zig(target)?);
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
@@ -175,11 +179,16 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos => cc.arg(native),
+            Os::Macos | Os::Windows => cc.arg(native),
             Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
         };
     }
-    cc.arg(runtime).arg("-o").arg(output);
+    if target.os == Os::Windows && !natives.is_empty() {
+        cc.arg(with_own_std(runtime, &objects[0])?);
+    } else {
+        cc.arg(runtime);
+    }
+    cc.arg("-o").arg(output);
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
@@ -192,6 +201,8 @@ pub(crate) fn link(
         // too, so a program built with `--target` has no symbol table. On
         // macOS debug info is never copied into the program.
         Os::Linux => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
+        // Without debug info zig writes no `.pdb` beside the program.
+        Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
     };
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
@@ -205,6 +216,12 @@ pub(crate) fn link(
         (Os::Linux, true) => {
             cc.args(["-static", "-lunwind"]);
         }
+        // The libraries of Windows that the runtime calls: the program
+        // loads only those it uses. The unwinder is zig's.
+        (Os::Windows, _) => {
+            cc.arg("-lunwind");
+            cc.args(WINDOWS_LIBRARIES.map(|name| format!("-l{name}")));
+        }
         // What the Rust standard library in the runtime needs.
         (Os::Linux, false) => {
             cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
@@ -212,7 +229,7 @@ pub(crate) fn link(
     }
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
-        Linker::ZigLinux | Linker::ZigMacos => "zig cc",
+        Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -227,6 +244,43 @@ pub(crate) fn link(
         ))
     }
 }
+
+/// What the Rust standard library, mimalloc and TLS need of Windows; then
+/// what a `[native]` crate calls for windows, drawing, sound and input.
+const WINDOWS_LIBRARIES: [&str; 32] = [
+    "kernel32",
+    "ntdll",
+    "userenv",
+    "ws2_32",
+    "dbghelp",
+    "api-ms-win-core-synch-l1-2-0",
+    "psapi",
+    "shell32",
+    "user32",
+    "advapi32",
+    "bcrypt",
+    "crypt32",
+    "gdi32",
+    "opengl32",
+    "d3d11",
+    "d3d12",
+    "d3dcompiler_47",
+    "dxgi",
+    "dxguid",
+    "dwmapi",
+    "uxtheme",
+    "imm32",
+    "winmm",
+    "ole32",
+    "oleaut32",
+    "uuid",
+    "shlwapi",
+    "comctl32",
+    "comdlg32",
+    "setupapi",
+    "hid",
+    "version",
+];
 
 /// The function that finds what to run when a panic unwinds: the one name
 /// of Rust's standard library that is the same in every version of it.
@@ -255,6 +309,84 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
     let copy = object.with_file_name(format!("native-{i}.a"));
     std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
     Ok(copy)
+}
+
+/// A copy of the archive `runtime`, beside `object`, that keeps the names of
+/// Rust's standard library to itself (D398). For Windows the runtime holds
+/// the library in one object with its own code, so the linker cannot leave
+/// it out for that of a `[native]` crate, as it does elsewhere.
+fn with_own_std(runtime: &Path, object: &Path) -> Result<PathBuf, String> {
+    let failed = |what: &str, path: &Path, e: std::io::Error| {
+        format!(
+            "cannot {what} `{}`: {}",
+            path.display(),
+            crate::cli::io_text(&e)
+        )
+    };
+    let mut archive = std::fs::read(runtime).map_err(|e| failed("read", runtime, e))?;
+    let found =
+        std_classes(&archive).map_err(|e| format!("cannot read `{}`: {e}", runtime.display()))?;
+    for at in found {
+        archive[at] = object::pe::IMAGE_SYM_CLASS_STATIC.0;
+    }
+    let copy = object.with_file_name("runtime.a");
+    std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
+    Ok(copy)
+}
+
+/// Where in `archive`, of objects for Windows, the names of Rust's standard
+/// library keep their storage class, in the objects of the runtime itself.
+fn std_classes(archive: &[u8]) -> object::Result<Vec<usize>> {
+    use object::pe::{AnonObjectHeaderBigobj, ImageFileHeader};
+    use object::read::archive::ArchiveFile;
+    use object::read::coff::CoffHeader;
+
+    /// The storage classes in the object `data` at `start`, each `class`
+    /// bytes into its symbol, or none if the object is not the runtime's.
+    fn classes<H: CoffHeader>(
+        data: &[u8],
+        start: usize,
+        class: usize,
+    ) -> object::Result<Vec<usize>> {
+        use object::read::coff::Symbol;
+        let header = H::parse(data, &mut 0)?;
+        let symbols = header.symbols(data)?;
+        let table = header.pointer_to_symbol_table() as usize;
+        let (mut found, mut runtime) = (Vec::new(), false);
+        for (i, symbol) in symbols.iter() {
+            if symbol.storage_class() != object::pe::IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.section_number().0 <= 0
+            {
+                continue;
+            }
+            let name = symbol.name(symbols.strings())?;
+            runtime |= name.starts_with(b"hex_");
+            // A name of the crate `std`, as rustc mangles it.
+            let of_std = name.starts_with(b"_R") && name.windows(5).any(|w| w == b"_3std");
+            if name == PERSONALITY || of_std {
+                found.push(start + table + i.0 * size_of::<H::SymbolBytes>() + class);
+            }
+        }
+        Ok(if runtime { found } else { Vec::new() })
+    }
+
+    let mut found = Vec::new();
+    for member in ArchiveFile::parse(archive)?.members() {
+        let member = member?;
+        let data = member.data(archive)?;
+        let start = member.file_range().0 as usize;
+        // Not only objects: import libraries are in it too.
+        match object::FileKind::parse(data) {
+            Ok(object::FileKind::Coff) => {
+                found.extend(classes::<ImageFileHeader>(data, start, 16)?);
+            }
+            Ok(object::FileKind::CoffBig) => {
+                found.extend(classes::<AnonObjectHeaderBigobj>(data, start, 18)?);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
 /// Where in `archive` the symbols that define [`PERSONALITY`] globally keep
@@ -304,6 +436,9 @@ const ZIG_CC: &str = include_str!("../../../scripts/zig-cc");
 /// writes archives that leave the target's objects out.
 const ZIG_AR: &str = include_str!("../../../scripts/zig-ar");
 
+/// The `dlltool` that rustc calls for Windows.
+const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
+
 /// Sets up `cargo` to build a `[native]` crate for `target`: `--target`,
 /// and `zig cc` as the C compiler of a Linux target (D127). `dir` is where
 /// the wrapper script is written.
@@ -312,24 +447,48 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
-    if target.os != Os::Linux && Target::host().os == Os::Macos {
+    if target.os == Os::Macos && Target::host().os == Os::Macos {
         return Ok(());
     }
     zig(target)?;
     std::fs::create_dir_all(dir).map_err(|e| crate::cli::io_text(&e))?;
     let key = target.rust_triple().replace('-', "_");
     for (name, text, var) in [("zig-cc", ZIG_CC, "CC"), ("zig-ar", ZIG_AR, "AR")] {
-        let wrapper = dir.join(name);
-        std::fs::write(&wrapper, text).map_err(|e| crate::cli::io_text(&e))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755));
-        }
+        let wrapper = script(dir, name, text)?;
         cmd.env(format!("{var}_{key}"), &wrapper);
+    }
+    if target.os == Os::Windows {
+        // rustc makes the import libraries of `raw-dylib` with a `dlltool`.
+        // With that `cfg` the crates of Microsoft's API, which draw windows
+        // and call Direct3D, use `raw-dylib` too, rather than a library of
+        // their own that the program's link would not find.
+        let dlltool = script(dir, "zig-dlltool", ZIG_DLLTOOL)?;
+        let dlltool = dlltool
+            .canonicalize()
+            .map_err(|e| crate::cli::io_text(&e))?;
+        let flags = [
+            format!("-Cdlltool={}", dlltool.display()),
+            "--cfg=windows_raw_dylib".to_string(),
+        ];
+        cmd.arg("--config").arg(format!(
+            "target.{}.rustflags={flags:?}",
+            target.rust_triple()
+        ));
     }
     cmd.env("HEX_ZIG_TARGET", target.zig_triple());
     Ok(())
+}
+
+/// Writes the program `text` as `name` in `dir`.
+fn script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| crate::cli::io_text(&e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -421,6 +580,8 @@ mod tests {
             ("aarch64-linux", linux, Linker::ZigLinux),
             ("x86_64-linux", linux, Linker::ZigLinux),
             ("aarch64-macos", linux, Linker::ZigMacos),
+            ("x86_64-windows", mac, Linker::ZigWindows),
+            ("x86_64-windows", linux, Linker::ZigWindows),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");

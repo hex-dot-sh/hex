@@ -29,7 +29,11 @@ pub struct Entry {
 /// A failure on a path.
 type Failed = (String, std::io::Error);
 
-fn os(code: i32) -> std::io::Error {
+/// The error of `code` (`libc::EISDIR`).
+pub(crate) fn os(code: i32) -> std::io::Error {
+    #[cfg(windows)]
+    return crate::windows::error(code);
+    #[cfg(not(windows))]
     std::io::Error::from_raw_os_error(code)
 }
 
@@ -277,7 +281,15 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
         if there.is_ok() {
             std::fs::remove_file(to).map_err(at(to))?;
         }
-        return std::os::unix::fs::symlink(target, to).map_err(at(to));
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, to);
+        // Windows has two kinds, by what the link leads to.
+        #[cfg(windows)]
+        let made = match std::fs::metadata(from).is_ok_and(|m| m.is_dir()) {
+            true => std::os::windows::fs::symlink_dir(target, to),
+            false => std::os::windows::fs::symlink_file(target, to),
+        };
+        return made.map_err(at(to));
     }
     std::fs::copy(from, to).map(|_| ()).map_err(at(to))
 }

@@ -6,12 +6,25 @@
 //! server. When no server is left to shut down, or a second signal comes
 //! while they are shutting down, the signal does what it does by default
 //! and ends the program, so Ctrl-C still works.
+//!
+//! On Windows Ctrl-C and closing the console do the same, through a handler
+//! that the system calls on a thread of its own.
 
+#[cfg(unix)]
 use std::sync::atomic::{AtomicI32, Ordering};
+#[cfg(unix)]
 use std::sync::Once;
 
+/// Installs the handler, once.
+#[cfg(windows)]
+pub fn install() {
+    crate::windows::on_console_end(crate::http::shutdown_all);
+}
+
+#[cfg(unix)]
 static PIPE: AtomicI32 = AtomicI32::new(-1);
 
+#[cfg(unix)]
 extern "C" fn on_signal(signal: libc::c_int) {
     let fd = PIPE.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -22,6 +35,7 @@ extern "C" fn on_signal(signal: libc::c_int) {
 }
 
 /// Installs the handlers, once.
+#[cfg(unix)]
 pub fn install() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
@@ -56,6 +70,7 @@ pub fn install() {
     });
 }
 
+#[cfg(unix)]
 fn watch(reader: libc::c_int) {
     loop {
         let mut byte = 0u8;

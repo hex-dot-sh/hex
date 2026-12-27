@@ -1,9 +1,12 @@
 //! The memory of heap objects and array buffers (T90, D67): mimalloc
 //! (overview, Toolchain: "an allocator such as mimalloc"), linked into the
 //! runtime. On binary trees it halves the cycles of the system's
-//! allocator. The runtime's own Rust values still use the system's.
+//! allocator. The runtime's own Rust values use it through [`Mimalloc`].
 
-use libmimalloc_sys::{mi_free, mi_malloc, mi_zalloc, mi_zalloc_aligned};
+use libmimalloc_sys::{
+    mi_free, mi_malloc, mi_malloc_aligned, mi_realloc_aligned, mi_zalloc, mi_zalloc_aligned,
+};
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The alignment of an array's buffer, enough for any element.
@@ -76,6 +79,16 @@ fn memory() -> usize {
     if known != 0 {
         return known;
     }
+    #[cfg(windows)]
+    let total = crate::windows::memory().unwrap_or(usize::MAX);
+    #[cfg(unix)]
+    let total = physical();
+    MEMORY.store(total, Ordering::Relaxed);
+    total
+}
+
+#[cfg(unix)]
+fn physical() -> usize {
     // SAFETY: `sysconf` only reads.
     let (pages, page) = unsafe {
         (
@@ -83,12 +96,10 @@ fn memory() -> usize {
             libc::sysconf(libc::_SC_PAGESIZE),
         )
     };
-    let total = match (usize::try_from(pages), usize::try_from(page)) {
+    match (usize::try_from(pages), usize::try_from(page)) {
         (Ok(pages), Ok(page)) if pages > 0 && page > 0 => pages.saturating_mul(page),
         _ => usize::MAX,
-    };
-    MEMORY.store(total, Ordering::Relaxed);
-    total
+    }
 }
 
 /// Gives back what [`object`] gave.
@@ -126,6 +137,35 @@ pub unsafe fn buffer(size: usize) -> *mut u8 {
 /// `memory` must come from [`buffer`], not null, and not be used again.
 pub unsafe fn free_buffer(memory: *mut u8) {
     mi_free(memory.cast());
+}
+
+/// mimalloc as the allocator of Rust code: of the runtime in a program
+/// (T459, D365), set by the package in `archive/`, and of `hex` itself
+/// (D402).
+pub struct Mimalloc;
+
+// SAFETY: mimalloc gives memory of the size and alignment asked for, or
+// null, and frees what it gave.
+unsafe impl GlobalAlloc for Mimalloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: a size and a power-of-two alignment from `Layout`.
+        unsafe { mi_malloc_aligned(layout.size(), layout.align()).cast() }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as in `alloc`.
+        unsafe { mi_zalloc_aligned(layout.size(), layout.align()).cast() }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+        // SAFETY: `ptr` came from this allocator.
+        unsafe { mi_free(ptr.cast()) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: `ptr` came from this allocator with `layout`'s alignment.
+        unsafe { mi_realloc_aligned(ptr.cast(), new_size, layout.align()).cast() }
+    }
 }
 
 #[cfg(test)]

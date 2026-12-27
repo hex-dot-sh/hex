@@ -1,4 +1,4 @@
-//! The locks SQLite uses inside `Sqlite` (D398).
+//! The locks SQLite uses inside `Sqlite` (D401).
 //!
 //! Every read of a WAL database takes the lock of its shared memory twice,
 //! for a few instructions each time, and all connections of a program
@@ -10,7 +10,8 @@
 //!
 //! They go in through `sqlite3_config(SQLITE_CONFIG_MUTEX)`, which works
 //! only before SQLite is first used. If other code of the program used it
-//! before, SQLite keeps the locks it has.
+//! before, SQLite keeps the locks it has. On Windows it always does: its
+//! locks there are not pthread mutexes.
 
 use std::cell::UnsafeCell;
 use std::ffi::c_int;

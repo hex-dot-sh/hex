@@ -41,15 +41,19 @@ pub extern "C" fn hex_hash_i64(value: i64) -> i64 {
     finish(mix(seed(), value as u64))
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_i128(value: i128) -> i64 {
-    let bits = value as u128;
-    finish(mix(mix(seed(), bits as u64), (bits >> 64) as u64))
+hex_ffi::wide_abi! {
+    #[no_mangle]
+    pub extern "C" fn hex_hash_i128(value: i128) -> i64 {
+        let bits = value as u128;
+        finish(mix(mix(seed(), bits as u64), (bits >> 64) as u64))
+    }
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_u128(value: u128) -> i64 {
-    finish(mix(mix(seed(), value as u64), (value >> 64) as u64))
+hex_ffi::wide_abi! {
+    #[no_mangle]
+    pub extern "C" fn hex_hash_u128(value: u128) -> i64 {
+        finish(mix(mix(seed(), value as u64), (value >> 64) as u64))
+    }
 }
 
 fn f64_bits(value: f64) -> u64 {

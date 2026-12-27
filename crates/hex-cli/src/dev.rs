@@ -65,6 +65,11 @@ const POLL: Duration = Duration::from_millis(200);
 /// What the watched files looked like: each one's last change and size.
 pub type Snapshot = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 
+/// How a file that is not there looks, and how no file does whose state
+/// when the build read it is not known.
+const MISSING: (Option<SystemTime>, u64) = (None, u64::MAX);
+const UNKNOWN: (Option<SystemTime>, u64) = (None, u64::MAX - 1);
+
 /// The `.hex` files under `root`, as they are now.
 #[cfg(test)]
 pub fn snapshot(root: &Path) -> Snapshot {
@@ -93,7 +98,7 @@ fn snapshot_dev(
     for path in embedded {
         let seen = match std::fs::metadata(path) {
             Ok(meta) => (meta.modified().ok(), meta.len()),
-            Err(_) => (None, u64::MAX),
+            Err(_) => MISSING,
         };
         files.insert(path.clone(), seen);
     }
@@ -111,6 +116,38 @@ fn snapshot_dev(
         walk(dir, &mut files, true, true);
     }
     files
+}
+
+/// What to compare with after a build that began at `start`: the files as
+/// they were `before` it, so that one saved, added or removed meanwhile is
+/// a change, but as they are `now` for what the build itself writes, a
+/// crate's `native.hex` (T108) and `Cargo.lock`, and for the `embedded`
+/// files it only just named. Of those, one saved since `start` is a change
+/// too, as the build may have read it before. The files named in `dropped`
+/// are embedded no more.
+fn after_build(
+    before: &Snapshot,
+    now: &Snapshot,
+    embedded: &[PathBuf],
+    dropped: &[PathBuf],
+    start: SystemTime,
+) -> Snapshot {
+    let written = |path: &Path| {
+        path.file_name()
+            .is_some_and(|name| name == "native.hex" || name == "Cargo.lock")
+    };
+    let mut seen = before.clone();
+    // A dropped one that is a source as well is still in `now`.
+    seen.retain(|path, _| !written(path) && (now.contains_key(path) || !dropped.contains(path)));
+    for (path, state) in now {
+        if written(path) {
+            seen.insert(path.clone(), *state);
+        } else if embedded.contains(path) && !before.contains_key(path) {
+            let saved = state.0.is_some_and(|at| at >= start);
+            seen.insert(path.clone(), if saved { UNKNOWN } else { *state });
+        }
+    }
+    seen
 }
 
 /// The `.sql` files under `dir`.
@@ -354,21 +391,28 @@ pub fn run(args: &[String]) -> ExitCode {
         reload,
         guard,
     };
-    dev.restart();
-    // After the first build, so a generated `src/native.hex` is already
-    // part of what we compare (T108).
-    let mut embedded = crate::embeds::wanted();
+    // Before the first build, so that a file saved while it runs is a
+    // change.
+    let mut embedded = Vec::new();
     let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
     loop {
-        std::thread::sleep(POLL);
-        dev.check_exit();
+        let start = SystemTime::now();
+        dev.restart();
+        // The program may read other files than the one before it.
+        let dropped = std::mem::replace(&mut embedded, crate::embeds::wanted());
         let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
-        if now == seen {
-            continue;
+        seen = after_build(&seen, &now, &embedded, &dropped, start);
+        loop {
+            std::thread::sleep(POLL);
+            dev.check_exit();
+            let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
+            if now != seen {
+                seen = now;
+                break;
+            }
         }
         // An editor may save in several writes: wait until the files are
         // still for one poll.
-        seen = now;
         loop {
             std::thread::sleep(POLL);
             let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
@@ -378,13 +422,6 @@ pub fn run(args: &[String]) -> ExitCode {
             seen = now;
         }
         eprintln!("hex dev: change detected; rebuilding");
-        dev.restart();
-        // The rebuilt program may read other files.
-        let wanted = crate::embeds::wanted();
-        if wanted != embedded {
-            embedded = wanted;
-            seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
-        }
     }
 }
 
@@ -536,6 +573,55 @@ mod tests {
             beside
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_saved_during_a_build_is_a_change() {
+        let time = |n: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(n);
+        let files = |list: &[(&str, u64)]| -> Snapshot {
+            (list.iter())
+                .map(|(path, n)| (path.into(), (Some(time(*n)), *n)))
+                .collect()
+        };
+        // The build begins at 2.
+        let after = |before: &Snapshot, now: &Snapshot, dropped: &[PathBuf]| {
+            after_build(before, now, &[PathBuf::from("note.txt")], dropped, time(2))
+        };
+        let before = files(&[("src/main.hex", 1), ("native/src/lib.rs", 1)]);
+
+        // What the build writes and names is no change.
+        let mut now = before.clone();
+        now.extend(files(&[
+            ("src/native.hex", 3),
+            ("native/Cargo.lock", 3),
+            ("note.txt", 1),
+        ]));
+        assert_eq!(after(&before, &now, &[]), now);
+
+        // A file saved, added or removed meanwhile is, and so is one the
+        // build only just named.
+        for path in ["native/src/lib.rs", "src/new.hex", "note.txt"] {
+            let mut saved = now.clone();
+            saved.extend(files(&[(path, 3)]));
+            assert_ne!(after(&before, &saved, &[]), saved, "{path}");
+            // Built again, it is no more.
+            assert_eq!(after(&saved, &saved, &[]), saved, "{path}");
+        }
+        let mut removed = now.clone();
+        removed.remove(Path::new("native/src/lib.rs"));
+        assert_ne!(after(&before, &removed, &[]), removed);
+
+        // An embedded file not there yet is a change when it comes.
+        let mut missing = now.clone();
+        missing.insert("note.txt".into(), MISSING);
+        assert_eq!(after(&before, &missing, &[]), missing);
+        assert_ne!(after(&missing, &now, &[]), now);
+
+        // One the program reads no more is none, a source too or not.
+        let dropped = ["old.txt".into(), "src/main.hex".into()];
+        let mut read = now.clone();
+        read.extend(files(&[("old.txt", 1)]));
+        assert_eq!(after(&read, &now, &dropped), now);
     }
 
     #[test]

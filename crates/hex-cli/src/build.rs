@@ -23,7 +23,8 @@ use std::process::ExitCode;
 
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
+use hex_codegen::threads;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
@@ -70,10 +71,11 @@ Options:
   --release          Optimize the build with LLVM; without it, Cranelift
                      builds quickly
   --target <target>  Build for another machine: x86_64-linux,
-                     aarch64-linux, x86_64-macos or aarch64-macos (arm64
-                     is aarch64). A Linux binary is linked statically
-                     with musl by `zig cc`, so it runs on any
-                     distribution; building for macOS on Linux needs
+                     aarch64-linux, x86_64-macos, aarch64-macos (arm64
+                     is aarch64) or x86_64-windows. A Linux binary is
+                     linked statically with musl by `zig cc`, so it runs
+                     on any distribution; a Windows one, also by `zig
+                     cc`, is an `.exe`; building for macOS on Linux needs
                      SDKROOT. The runtime for each target comes with
                      `hex` in `runtimes/`, or set HEX_RUNTIME_DIR.
 ";
@@ -390,7 +392,10 @@ fn compile(
             .to_string(),
     };
     // `cc -o src` cannot replace a directory, and says so badly (T59a).
-    let output = dir.join(&stem);
+    let output = dir.join(match target.os {
+        Os::Windows => format!("{stem}.exe"),
+        _ => stem.clone(),
+    });
     if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),
@@ -711,17 +716,6 @@ fn with_cache<T>(
     })
 }
 
-/// How many threads a build compiles on (T451, D383): as many
-/// as the machine has, or `HEX_BUILD_THREADS` when it is a number above 0.
-/// Not documented for users; the tests compare builds on one thread and
-/// on many, and a Linux machine with little memory can use fewer.
-fn threads() -> usize {
-    std::env::var("HEX_BUILD_THREADS")
-        .ok()
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 /// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
 /// or how many units with `--release`, which the tests of the cache read.
 fn stats(stem: &str, opt: Opt, cache: &Cache, before: usize) {
@@ -768,7 +762,7 @@ pub(crate) fn emit_for(
     crate::link::check_linker(target)?;
     let objects = match opt {
         Opt::None => vec![with_cache(stem, opt, root, target, |cache| {
-            backend::object_cached_on(program, stem, cache, target, threads())
+            backend::object_cached_on(program, stem, cache, target, threads::count())
         })?],
         Opt::Speed => release_objects(program, stem, root, target)?,
     };
@@ -801,7 +795,7 @@ fn release_objects(
     target: Target,
 ) -> Result<Vec<Vec<u8>>, String> {
     with_cache(stem, Opt::Speed, root, target, |cache| {
-        hex_codegen::llvm::objects_for(program, stem, target, cache, threads(), limits())
+        hex_codegen::llvm::objects_for(program, stem, target, cache, threads::count(), limits())
     })
 }
 

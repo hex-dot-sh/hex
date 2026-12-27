@@ -733,6 +733,7 @@ dependencies = [
  "flate2",
  "hex-codegen",
  "hex-lsp",
+ "hex-runtime-core",
  "hex-syntax",
  "hex-types",
  "insta",
@@ -798,7 +799,6 @@ name = "hex-runtime"
 version = "0.1.0-pre.3"
 dependencies = [
  "hex-runtime-core",
- "libmimalloc-sys",
 ]
 
 [[package]]

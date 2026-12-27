@@ -8,7 +8,8 @@
 #   scripts/runtimes.sh <dir> [targets]  # some targets, into <dir>
 #
 # Each needs `rustup target add` of its Rust triple. A Linux target is
-# built with `zig cc` as the C compiler (scripts/zig-cc), and musl. A macOS
+# built with `zig cc` as the C compiler (scripts/zig-cc), and musl; Windows
+# with `zig cc` too, and the mingw ABI. A macOS
 # target from Linux needs SDKROOT; without it, it is skipped.
 set -euo pipefail
 
@@ -22,7 +23,7 @@ out=${1:-$root/target/$profile}
 shift || true
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos)
+    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows)
 fi
 flags=()
 if [[ $profile == release ]]; then
@@ -35,6 +36,7 @@ for target in "${targets[@]}"; do
         aarch64-linux) rust=aarch64-unknown-linux-musl zig=aarch64-linux-musl ;;
         x86_64-macos) rust=x86_64-apple-darwin zig=x86_64-macos ;;
         aarch64-macos) rust=aarch64-apple-darwin zig=aarch64-macos ;;
+        x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -42,7 +44,7 @@ for target in "${targets[@]}"; do
     esac
     key=${rust//-/_}
     envs=()
-    if [[ $target == *-linux ]]; then
+    if [[ $target == *-linux || $target == *-windows ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     elif [[ $(uname -s) != Darwin ]]; then
         if [[ -z ${SDKROOT:-} ]]; then
@@ -51,9 +53,22 @@ for target in "${targets[@]}"; do
         fi
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     fi
+    if [[ $target == *-windows ]]; then
+        envs+=("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Cdlltool=$root/scripts/zig-dlltool")
+    fi
+    rustc=()
+    if [[ $target == *-windows && $profile == release ]]; then
+        # rustc puts all functions of an object for mingw in one section, so
+        # a program carries the whole runtime: 11 MB for hello world, and
+        # 0.7 MB with a section for each. The flag is not stable yet; with
+        # LTO it is needed for the last crate alone, and holds for the
+        # standard library too.
+        envs+=("CARGO_PROFILE_RELEASE_LTO=fat" "RUSTC_BOOTSTRAP=hex_runtime")
+        rustc=(-- -Zfunction-sections=yes)
+    fi
     echo "runtime for $target ($rust)" >&2
-    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo build --quiet "${flags[@]+"${flags[@]}"}" \
-        -p hex-runtime --target "$rust")
+    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo rustc --quiet "${flags[@]+"${flags[@]}"}" \
+        -p hex-runtime --target "$rust" "${rustc[@]+"${rustc[@]}"}")
     mkdir -p "$out/runtimes/$target"
     cp "$root/target/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
 done

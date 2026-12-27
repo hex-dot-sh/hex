@@ -261,6 +261,7 @@ pub(crate) fn path_of(url: &str) -> Result<String, Failure> {
 }
 
 fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
+    #[cfg(unix)]
     crate::sqlite_lock::install();
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.

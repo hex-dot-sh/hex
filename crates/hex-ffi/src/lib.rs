@@ -24,3 +24,24 @@ pub use value::{
     placeholder, read_field, read_ptr, release, str_of, tag_of, write_field, write_ptr, Bytes,
     DropFn, Header, HexOpaque, HexValue,
 };
+
+/// A function that Hex calls with 128-bit numbers, passed as LLVM and
+/// Cranelift pass them: in pairs of registers. The C convention of Windows
+/// passes them through memory, so there it has the System V one, and the
+/// compiler calls it with that (D398).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! wide_abi {
+    ($(#[$m:meta])* pub extern "C" fn $($rest:tt)*) => {
+        #[cfg(not(windows))]
+        $(#[$m])* pub extern "C" fn $($rest)*
+        #[cfg(windows)]
+        $(#[$m])* pub extern "sysv64" fn $($rest)*
+    };
+    ($(#[$m:meta])* pub unsafe extern "C" fn $($rest:tt)*) => {
+        #[cfg(not(windows))]
+        $(#[$m])* pub unsafe extern "C" fn $($rest)*
+        #[cfg(windows)]
+        $(#[$m])* pub unsafe extern "sysv64" fn $($rest)*
+    };
+}

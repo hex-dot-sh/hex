@@ -554,15 +554,14 @@ fn each_after(stmts: &[Stmt], flow: &Flow, f: &mut impl FnMut(&Stmt, &Live)) {
 /// (T86, [`crate::escape`]), then adds `inc` and `dec` to all but the
 /// uncounted functions.
 pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
-    for (i, function) in program.functions.iter_mut().enumerate() {
-        if !uncounted.contains(&FuncId(i as u32)) {
+    crate::threads::each(&mut program.functions, |id, function| {
+        if !uncounted.contains(&id) {
             reuse(function);
         }
-    }
+    });
     let modes = Modes::infer(program, uncounted);
     crate::escape::place_on_stack(program, &modes, uncounted);
-    for (i, function) in program.functions.iter_mut().enumerate() {
-        let id = FuncId(i as u32);
+    crate::threads::each(&mut program.functions, |id, function| {
         function.borrowed = (function.params.iter().enumerate())
             .filter(|(index, _)| !modes.owns(id, *index))
             .map(|(_, p)| *p)
@@ -571,7 +570,7 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
             insert(function, &modes);
         }
         lend(&mut function.body, &function.vars, &modes, uncounted);
-    }
+    });
 }
 
 /// Gives a reference to each object a borrowing call passes to a counted
