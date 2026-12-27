@@ -207,7 +207,8 @@ Masih di sini (2026-11-14):
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
 | D395 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
 | D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
-| D174 | terbuka; prototipe selesai | tumpukan gambar `Ui` di desktop: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
+| D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
+| D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 
 ---
 
@@ -13056,4 +13057,36 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Opsi:** (a) Skia; (b) `vello_gpu`, sesudah diukur; (c) `vello`.
 - **Usulan:** ukur (b) dulu, lalu pilih. Renderer tetap di balik antarmuka
   kecil (kotak, garis tepi, glyph, lapisan), sehingga bisa diganti.
-- **Status:** terbuka, menunggu Damaera.
+- **Status:** ditunda oleh D399 (2026-12-27). Pilihan ini hanya perlu
+  dijawab kalau Linux dan Windows jadi digambar sendiri.
+
+## [2026-12-27] D399. Penampil `Ui` per platform (mengubah D172, mengisi sebagian D175)
+
+- **Konteks:** D172 memutuskan desktop digambar sendiri, dan mobile belum
+  diputuskan. Sesudah prototipe desktop (D174), Damaera memilih memakai
+  UI bawaan platform.
+- **Keputusan** (Damaera, 2026-12-27):
+
+  | Platform | Penampil |
+  | --- | --- |
+  | Web | HTML dan CSS, seperti sekarang |
+  | macOS, iOS | SwiftUI |
+  | Android | Jetpack Compose |
+  | Linux, Windows | diputuskan sesudah Android |
+
+- **Yang tetap:** satu kode program dan satu API `Ui` untuk semua
+  platform, dengan nama dari React Native. Penampil menerima perubahan
+  yang sama dari `Ui.App` (`Scene.op`); prototipe desktop menunjukkan itu
+  cukup untuk penampil di luar web. Tetap tanpa WebView.
+- **Linux dan Windows:** sesudah penampil Android jadi, kodenya dicoba di
+  Compose Desktop, lalu diukur ukuran program, waktu buka dan memorinya,
+  karena Compose Desktop membawa Java dan Skia. Kalau terlalu berat,
+  prototipe yang digambar sendiri (D174) dilanjutkan.
+- **Yang harus dibuktikan dulu:** aturan flexbox `Ui` di SwiftUI dan
+  Compose (hasilnya harus sama dengan web), dan elemen yang masuk, keluar
+  dan pindah tempat. Contoh pertamanya halaman kartu yang sama, di macOS.
+- **Masih terbuka:** Hex belum bisa membuat aplikasi iOS atau Android;
+  jembatan Swift dan Kotlin ke Hex tanpa FFI ke C; dan kekurangan Hex
+  untuk jendela di D174 (thread utama, framework macOS).
+- **Status:** arah diputuskan. Tidak ada kode desktop atau mobile sebelum
+  aba-aba Damaera.

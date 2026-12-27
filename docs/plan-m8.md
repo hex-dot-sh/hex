@@ -12,6 +12,11 @@ web interaktif dan urutan target masih terbuka, dan jawabannya bisa
 mengubah fase F1, F3 dan F5. Nomor tugas dimulai dari T301 untuk memberi
 ruang pada M7; nomornya diatur ulang saat rencana disetujui.
 
+**Penampil per platform (D399, 2026-12-27):** SwiftUI di macOS dan iOS,
+Jetpack Compose di Android, Linux dan Windows diputuskan sesudah Android.
+D399 menang atas "desktop digambar sendiri", tabel library desktop dan
+mobile, serta fase F4 dan F5 di bawah. Kodenya menunggu aba-aba Damaera.
+
 Tinjauan 2026-11-25 menemukan empat masalah struktur dan sejumlah hal yang
 belum disebut; lihat "Tinjauan rencana". Semuanya harus dijawab sebelum
 rencana ini disetujui, dan daftar tugas di bawah belum mengikutinya.
@@ -74,7 +79,7 @@ mobile, masing-masing dengan penerimaan sendiri.
 | T309 halaman statis | ada (`Ui.Web.page`) |
 | T310, T311 web interaktif | jalan dengan compiler prototipe di Chrome 159 dan WebKit: contoh todos 87 KB gzip. Menunggu WA3–WA9 di `docs/plan-wasm.md` |
 | Island (D393) | jalan dengan compiler prototipe: server native menulis halaman, dan WASM memakai elemen yang ada; 136 KB gzip |
-| Berikutnya | prototipe desktop dengan contoh yang sama, lalu elemen lain |
+| Berikutnya | elemen lain di web; penampil desktop dan mobile (D399) menunggu aba-aba |
 | Lainnya | belum |
 
 ## Titik awal (perkiraan, saat M6 selesai)
@@ -154,8 +159,8 @@ Sama dengan M6, ditambah:
 | --- | --- | --- |
 | D172 | diputuskan, kecuali mobile | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Web interaktif lewat WASM (3), `role` menentukan tag (4), web lalu desktop lalu mobile (6): D392 |
 | D173 | belum ditulis | rincian web interaktif menurut D172 butir 3 (T310) |
-| D174 | belum ditulis | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
-| D175 | belum ditulis | mobile: iOS dulu atau Android dulu, gambar sendiri atau campuran dengan widget platform (D172 butir 1(d)), dan cangkang tanpa FFI ke C (T318) |
+| D174 | ditunda (D399); prototipe selesai | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
+| D175 | sebagian dijawab D399 | mobile: SwiftUI di iOS dan Compose di Android (D399); yang belum: mana yang dulu, dan cangkang tanpa FFI ke C (T318) |
 | D188 | diputuskan | test tingkat pohon untuk `Ui` di M8 (T305a, T317); pustaka test web cara Phoenix di M7 (`PageTest`). Kosakata bersama diputuskan di D333 (j) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile (bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis). Tidak dibuat di M8; syarat penjaga pintunya ada di "Cara kerja", T305, T313 dan T318 |
 
