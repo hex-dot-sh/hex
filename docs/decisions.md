@@ -207,6 +207,7 @@ Masih di sini (2026-11-14):
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
 | D395 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
 | D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
+| D174 | terbuka; prototipe selesai | tumpukan gambar `Ui` di desktop: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 
 ---
 
@@ -13019,3 +13020,40 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D396 belum dipakai di branch mana pun (diperiksa 2026-12-26).
 - **Status:** bentuknya diputuskan (Damaera, 2026-12-26); dibuat di branch
   `wasm`.
+
+## [2026-12-27] D174. Tumpukan gambar `Ui` di desktop: hasil prototipe
+
+- **Konteks:** D393 meminta prototipe desktop sebelum elemen `Ui` bertambah.
+  Prototipenya di luar repo (`~/hex-desktop-proto`): contoh kartu dari
+  `hex-ui`, tanpa mengubah kode programnya, di jendela macOS.
+- **Yang terbukti:**
+  1. Perubahan dari `Ui.App` (`Scene.op` sebagai JSON) cukup untuk renderer
+     lain. Tidak ada yang perlu diubah di `Ui`, termasuk untuk pegas, elemen
+     masuk dan keluar, dan pindah tempat.
+  2. `winit` 0.30, `taffy` 0.17 dan `parley` 0.14 cukup untuk contoh ini.
+  3. Animasi tidak menjalankan `update` atau `view`.
+- **Angka** (M3 Pro, 1000 x 1400 piksel, di luar layar, median 539 frame,
+  dua putaran sama; mesin tidak tenang, jadi hanya untuk perbandingan):
+
+  | Kartu | `vello` 0.12: CPU / sampai selesai | Skia 0.159 (Ganesh, Metal) |
+  | --- | --- | --- |
+  | 3 | 0,18 / 0,7 ms | 0,03 / 0,3 ms |
+  | 100 | 0,43 / 1,1 ms | 0,17 / 0,4 ms |
+  | 1000 | 3,5 / 5,2 ms | 1,4 / 1,8 ms |
+
+  Puncak memori 433 MB dan 277 MB. Program jadi dengan `vello` 13,5 MB.
+- **Yang belum diukur:** jarak antar-frame di jendela sungguhan (layar
+  terkunci saat diuji), ukuran program dengan Skia, dan Linux.
+- **`vello` atau yang lain:** README Vello menyebut `vello` (compute) masih
+  eksperimen, dan `vello_gpu` yang dituju untuk produksi. Pembandingnya
+  seharusnya `vello_gpu`, crate lain yang belum diizinkan.
+- **Kekurangan Hex yang ditemukan** (belum dikerjakan):
+  1. Jendela harus di thread utama. `main` baru pasti di sana dengan
+     `HEX_WORKERS=1`; perlu cara resmi untuk menahannya di thread utama.
+  2. `hex build` tidak meneruskan framework macOS dan library sistem yang
+     diminta crate Rust ke linker. Prototipe menyisipkannya lewat
+     `.linker_option`.
+- **Opsi:** (a) Skia; (b) `vello_gpu`, sesudah diukur; (c) `vello`.
+- **Usulan:** ukur (b) dulu, lalu pilih. Renderer tetap di balik antarmuka
+  kecil (kotak, garis tepi, glyph, lapisan), sehingga bisa diganti.
+- **Status:** terbuka, menunggu Damaera.
