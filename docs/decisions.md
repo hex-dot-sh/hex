@@ -203,7 +203,10 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
+| D397 | diputuskan dan dibuat | Damaera 2026-12-27: benchmark dijalankan di CI (mengubah D61); waktu di macOS hanya dilaporkan |
 | D398 | diputuskan; target sedang dibuat | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
+| D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
+| D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 
 ---
 
@@ -12965,6 +12968,19 @@ dijawab D377 (`0.1.0-pre.1`).
   untuk Windows; D399 dan D400 dipakai branch `wasm` (diperiksa 2026-12-27).
 - **Status:** dibuat. Di CI, Linux x86-64 250 → 542 ribu query/detik (Go
   517), Linux arm64 534 → 889 ribu (Go 724).
+
+## [2026-12-27] D404. Keaslian arsip rilis (REL9)
+- **Pertanyaan:** apa yang menyertai arsip rilis selain SHA-256.
+- **Opsi:** (a) attestation GitHub: catatan bertanda tangan bahwa arsip
+  dibangun workflow repo ini dari commit itu, diperiksa dengan `gh
+  attestation verify`; (b) tanda tangan `minisign` dengan kunci sendiri,
+  yang harus disimpan dan bisa hilang; (c) SHA-256 saja.
+- **Keputusan (Damaera, 2026-12-27):** (a), seperti di rencana rilis. Catatannya masuk log publik
+  Sigstore, jadi hanya dibuat untuk tag, tidak untuk latihan.
+- **Batas:** `install.sh` hanya memeriksa SHA-256; attestation untuk yang
+  ingin memeriksa sendiri.
+- **Status:** dibuat di workflow rilis; belum pernah jalan, menunggu tag
+  pertama.
 
 ## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
 - **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.

@@ -120,6 +120,7 @@ Sudah diputuskan:
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
 | D353 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
+| D404 | Arsip rilis disertai SHA-256 dan attestation GitHub, tanpa kunci sendiri |
 
 Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
 usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
@@ -131,7 +132,6 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
 | Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
-| Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
 | Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
 | Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
 | Paket mana yang masuk registry, dan siapa pemilik sebuah nama sebelum ada registry publik | `aurelle` saja; nama lain belum bisa dipesan | REL15 |
@@ -360,6 +360,17 @@ dirinya; tidak ada jalur pencarian baru.
   tidak sama dengan versi di `Cargo.toml`. Test: satu tag latihan di
   repo privat menghasilkan draf dengan keempat arsip, dan uji asapnya
   lolos di runner yang bukan pembuatnya.
+  - **Dibuat (2026-12-27, D404):** `.github/workflows/release.yml`. Pull
+    request yang mengubah skrip rilis, dan run dengan tangan, membangun
+    dan mencoba keempat arsip tanpa membuat draf. Rust 1.99.1, seperti
+    skripnya; tidak ada cache. Linux tetap dibangun di Debian 11. Uji
+    asap: macOS 26 (dibangun di 15), Debian 12 dan Ubuntu 22.04.
+  - **macOS Intel:** Homebrew tidak lagi punya LLVM 19 jadi untuk Intel,
+    jadi `scripts/release-macos-intel.sh` memakai build resmi LLVM dan
+    membangun zstd sendiri.
+  - **Belum:** run pertama di GitHub dan tag latihan. Arsip runtime untuk
+    `--target` menunggu REL14. Menerbitkan tetap langkah terpisah: arsip
+    di draf diunduh ke `target/dist/`, lalu `scripts/release-publish.sh`.
 - [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
   dari arsip yang diunduh `curl` dan dari Homebrew jalan tanpa
   peringatan, dan apa yang terjadi kalau arsip diunduh browser.
