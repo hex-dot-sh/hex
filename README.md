@@ -91,8 +91,8 @@ lists every command.
 ## Build from source
 
 You need [Rust](https://rustup.rs), a C compiler, and LLVM 19 for release
-builds (`brew install llvm@19` on macOS). Hex runs on macOS and Linux;
-Windows comes later.
+builds (`brew install llvm@19` on macOS). Hex runs on macOS and Linux,
+and builds programs for Windows too (`hex build --target x86_64-windows`).
 
 ```bash
 git clone https://github.com/hex-dot-sh/hex
