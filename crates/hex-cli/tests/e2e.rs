@@ -453,7 +453,9 @@ fn a_build_with_nothing_changed_does_nothing() {
     assert_eq!(build(), (true, last.clone()));
     assert_eq!(build(), (false, last.clone()));
 
-    // The binary: another in its place, and none.
+    // The binary: another in its place, and none. It is removed first, as
+    // Linux may refuse to write to a file that has just run (ETXTBSY).
+    std::fs::remove_file(dir.join("fresh")).unwrap();
     std::fs::write(dir.join("fresh"), "not it").unwrap();
     assert_eq!(build(), (true, last.clone()));
     std::fs::remove_file(dir.join("fresh")).unwrap();
