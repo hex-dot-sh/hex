@@ -58,9 +58,9 @@ sendiri, `Validate`, `Env.load`, kontrak route dan `PageTest` di atas
 SQLite, jalan persis seperti ditulis dengan kedua backend di macOS dan
 Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
 keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
-(`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go
-dan Rust, dari CI (T436, D397), dan penerbitan ekstensi editor (T439 dan
-pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
+dan angka akhirnya, dari CI, di `docs/bench/m7.md`. Yang tersisa dari M7:
+penerbitan ekstensi editor (T439 dan pengajuan T441), yang pindah ke
+REL21 di rencana rilis (D385).
 
 Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
 2026-12-23, tugas berawalan `REL`). Tidak ada M8: isi

@@ -3275,7 +3275,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     bersih. Hanya `hex-syntax`, `hex-types` dan grammar, jadi tanpa
     `--stats-only` dan Linux.
 
-- [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
+- [x] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
   ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
   - paket bersama dengan tipe, route, kontrak, dan satu derive buatan
     sendiri (misalnya baris CSV untuk ekspor);
@@ -3299,8 +3299,8 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   keputusan M7 yang selesai dipindah ke arsipnya.
 
   Catatan hasil (2026-12-23): contoh, test e2e, cek akhir dan dokumen
-  penutup selesai. Tugas ini terbuka hanya untuk angka akhir di mesin
-  tenang (butir terakhir).
+  penutup selesai. Angka akhirnya menyusul 2026-12-27 dari CI (butir
+  terakhir).
   - **`examples/m7/`:** Patungan, buku pengeluaran bersama. `contract`
     (tipe dengan aturan `Validate` dan `Http.Schema`, route, kontrak,
     derive `Csv.Row`/`Csv.Cell` buatan sendiri dengan atribut
@@ -3339,8 +3339,10 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Keputusan M7** yang selesai pindah ke `docs/decisions/m7.md` (D311
     dan seterusnya); D112, D150, D154 dan D156 ke `docs/decisions/m5.md`,
     menurut nomornya.
-  - **Belum:** angka akhir M7 terhadap Go dan Rust. Run penuh hari itu
-    di mesin sibuk (load median 27), jadi waktunya tidak dipakai.
+  - **Angka akhir terhadap Go dan Rust (2026-12-27):** dari suite penuh
+    di CI (D397), di `docs/bench/m7.md`, "Angka akhir M7". Run 2026-12-23
+    di mesin sibuk tidak dipakai. Temuan: SQLite di Linux 0,50× sampai
+    0,73× Go; sebabnya belum dicari.
 
 ## Urutan dan ketergantungan
 

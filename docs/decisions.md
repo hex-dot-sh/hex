@@ -12908,5 +12908,6 @@ dijawab D377 (`0.1.0-pre.1`).
   diubah menurut ini.
 - **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
   atau worktree mana pun (diperiksa 2026-12-27).
-- **Status:** dibuat. Hitungan lolos di ketiga runner (2026-12-27); suite penuh
-  menunggu workflow-nya ada di `main`.
+- **Status:** dibuat. Hitungan dan suite penuh jalan di ketiga runner
+  (2026-12-27); suite penuh 29 menit di Linux arm64, 40 menit di macOS dan
+  61 menit di Linux x86-64.
