@@ -12856,3 +12856,28 @@ dijawab D377 (`0.1.0-pre.1`).
   - Yang tetap: petunjuk compiler "`Turso` is a package now", rujukan ke
     paketnya di spec, dan catatan sejarah.
 - **Status:** dibuat.
+
+## [2026-12-27] D397. Benchmark dijalankan di CI (mengubah D61)
+- **Konteks:** suite penuh butuh mesin yang tenang, dan laptop ini hampir
+  tidak pernah tenang, jadi tabel angka akhir M7 (T436) tertunda sejak
+  2026-12-23. Runner GitHub tidak menjalankan pekerjaan lain selama satu
+  job, tetapi mesinnya berganti tiap kali dan hostnya dipakai bersama.
+- **Keputusan (Damaera, 2026-12-27):** benchmark di CI saja. Bentuknya
+  (`.github/workflows/bench.yml`):
+  - **Hitungan:** `bench/check.sh --stats-only` di setiap push ke `main`
+    dan pull request yang menyentuh kode, di macOS arm64, Linux arm64 dan
+    x86-64, dibandingkan persis dengan `bench/baseline/*-stats.tsv`.
+  - **Suite penuh:** dijalankan dengan tangan. Baseline waktu tidak bisa
+    dipakai di mesin yang berganti, jadi job yang sama mem-build commit
+    lama juga dan keduanya diukur bergantian (`bench/check.sh
+    --against`). Yang lebih lambat 10% di kedua putaran gagal.
+  - PostgreSQL dan SQLite hanya di Linux: runner macOS tidak punya Docker.
+- **Akibatnya:** angka req/s dan ms dari CI tidak dibandingkan dengan
+  angka M5 dan M6 di `docs/bench/`, yang dari Apple M3 Pro. Yang bisa
+  dibaca bersama adalah rasio terhadap Go dan Rust, dan itu pun
+  bergantung CPU-nya. `bench/baseline/darwin-arm64.tsv` tetap ada untuk
+  dijalankan di laptop. Kalimat di overview ("Benchmarks and targets")
+  diubah menurut ini.
+- **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** dibuat; belum pernah jalan di GitHub.
