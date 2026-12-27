@@ -98,7 +98,9 @@ jobs:
       - name: Tools of the database benchmark
         if: runner.os == 'Linux'
         run: sudo apt-get install -yq --no-install-recommends sqlite3 time
-      # One target folder for both: the dependencies are compiled once.
+      # In a target folder of its own: cargo tells sources apart by time and
+      # by their path in the workspace, so in a shared one it took the older
+      # commit's build for the newer one's.
       - name: Build the older commit
         env:
           BASE: ${{ inputs.base }}
@@ -110,10 +112,21 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
           mkdir "$RUNNER_TEMP/base-hex"
           (cd "$RUNNER_TEMP/base" &&
-            CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target cargo build --release --locked -p hex-cli -p hex-runtime)
-          cp target/release/hex target/release/libhex_runtime.a "$RUNNER_TEMP/base-hex/"
-          rm target/release/hex target/release/libhex_runtime.a
+            CARGO_TARGET_DIR=$RUNNER_TEMP/base-target cargo build --release --locked -p hex-cli -p hex-runtime)
+          mv "$RUNNER_TEMP"/base-target/release/{hex,libhex_runtime.a} "$RUNNER_TEMP/base-hex/"
+          rm -r "$RUNNER_TEMP/base-target"
       - run: cargo build --release --locked -p hex-cli -p hex-runtime
+      - name: Each hex is of its own commit
+        run: |
+          check() {
+            commit=$(git -C "$2" rev-parse HEAD)
+            version=$("$1" --version)
+            echo "$version, from $commit"
+            short=$(sed -n 's/.*(\([0-9a-f]\{7,\}\) .*/\1/p' <<<"$version")
+            [[ -n $short && $commit == "$short"* ]]
+          }
+          check "$RUNNER_TEMP/base-hex/hex" "$RUNNER_TEMP/base"
+          check target/release/hex .
       # macOS runners have no Docker, so no PostgreSQL.
       - name: Suite
         env:
