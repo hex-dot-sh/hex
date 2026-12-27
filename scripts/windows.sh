@@ -9,7 +9,8 @@
 # `build` needs target/debug/hex with its runtime beside it, and the runtime
 # for Windows (`scripts/runtimes.sh`), under HEX_RUNTIME_DIR if elsewhere.
 # The programs are those of examples/m1 and crates/hex-cli/tests/windows; a
-# directory there is a package, with a crate in Rust.
+# directory there is a package with a crate in Rust, `window` one that opens
+# a window and draws with Direct3D.
 set -euo pipefail
 
 # What every program is given: a space, and a letter outside ASCII.
@@ -44,7 +45,7 @@ try() {
 }
 
 build() {
-    local root hex out work
+    local root hex out work file name mode flags status
     root=$(cd "$(dirname "$0")/.." && pwd)
     hex=$root/target/debug/hex
     mkdir -p "$1"
@@ -53,13 +54,14 @@ build() {
     trap "rm -rf '$work'" EXIT
     cp "$root"/examples/m1/*.hex "$root"/crates/hex-cli/tests/windows/*.hex \
         "$root"/crates/hex-cli/tests/many_parts.hex "$work"
-    cp -R "$root/crates/hex-cli/tests/windows/native" "$work/package"
+    for file in "$root"/crates/hex-cli/tests/windows/*/hex.toml; do
+        cp -R "${file%/hex.toml}" "$work"
+    done
     cp "$0" "$out/windows.sh"
-    local file name mode flags status
-    for file in "$work"/*.hex native; do
-        if [[ $file == native ]]; then
-            cd "$work/package"
-            name=native file=
+    for file in "$work"/*.hex "$work"/*/hex.toml; do
+        if [[ $file == */hex.toml ]]; then
+            cd "${file%/hex.toml}"
+            name=${PWD##*/} file=
         else
             cd "$work"
             file=${file##*/}
