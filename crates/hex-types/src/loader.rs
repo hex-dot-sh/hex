@@ -659,6 +659,9 @@ pub struct Mounts {
     /// every build of the package puts in its binary, so it goes where
     /// the package's mounts go. A dependency's is not read.
     pub tzdata: bool,
+    /// The program's own `[build] windows-console = false` (D403), which
+    /// goes the same way.
+    pub windowed: bool,
 }
 
 impl Mounts {

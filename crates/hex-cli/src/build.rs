@@ -555,7 +555,11 @@ fn compile_file(
         program.embed_tzdata();
     }
     let root = cache_root(path, name);
-    emit_for(&program, stem, opt, target, output, &root, natives).map_err(fail)?;
+    let windowed = mounts.windowed;
+    emit_for(
+        &program, stem, opt, target, windowed, output, &root, natives,
+    )
+    .map_err(fail)?;
     // A warning is given again by every build, so that program is always
     // built.
     if let (Some(fresh), true) = (fresh, !warned) {
@@ -744,15 +748,19 @@ pub(crate) fn emit(
     root: &Path,
     natives: &[PathBuf],
 ) -> Result<(), String> {
-    emit_for(program, stem, opt, Target::host(), output, root, natives)
+    let host = Target::host();
+    emit_for(program, stem, opt, host, false, output, root, natives)
 }
 
 /// [`emit`] for `target` (T141). Another target keeps its own cache.
+/// `windowed` is for the linker ([`crate::link::link`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_for(
     program: &hex_codegen::ir::Program,
     stem: &str,
     opt: Opt,
     target: Target,
+    windowed: bool,
     output: &Path,
     root: &Path,
     natives: &[PathBuf],
@@ -778,7 +786,7 @@ pub(crate) fn emit_for(
             .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
         paths.push(path);
     }
-    crate::link::link(target, &paths, &runtime, natives, output)
+    crate::link::link(target, windowed, &paths, &runtime, natives, output)
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).
