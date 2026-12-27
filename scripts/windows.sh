@@ -8,11 +8,17 @@
 #
 # `build` needs target/debug/hex with its runtime beside it, and the runtime
 # for Windows (`scripts/runtimes.sh`), under HEX_RUNTIME_DIR if elsewhere.
-# The programs are those of examples/m1 and crates/hex-cli/tests/windows.
+# The programs are those of examples/m1 and crates/hex-cli/tests/windows; a
+# directory there is a package, with a crate in Rust.
 set -euo pipefail
 
 # What every program is given: a space, and a letter outside ASCII.
 args=(--port "two words" "hé")
+
+# What Rust says of a panic, without the thread it was on.
+same_thread() {
+    sed -E "s/^thread '[^']*' \([0-9]+\)/thread/" "$1"
+}
 
 build() {
     local root hex out work
@@ -24,19 +30,26 @@ build() {
     trap "rm -rf '$work'" EXIT
     cp "$root"/examples/m1/*.hex "$root"/crates/hex-cli/tests/windows/*.hex \
         "$root"/crates/hex-cli/tests/many_parts.hex "$work"
+    cp -R "$root/crates/hex-cli/tests/windows/native" "$work/package"
     cp "$0" "$out/windows.sh"
-    cd "$work"
     local file name mode flags status
-    for file in *.hex; do
-        name=${file%.hex}
-        "$hex" build "$file"
+    for file in "$work"/*.hex native; do
+        if [[ $file == native ]]; then
+            cd "$work/package"
+            name=native file=
+        else
+            cd "$work"
+            file=${file##*/}
+            name=${file%.hex}
+        fi
+        "$hex" build ${file:+"$file"}
         status=0
         HEX_LEAK_CHECK=1 "./$name" "${args[@]}" >"$out/$name.out" 2>"$out/$name.err" || status=$?
         echo "$status" >"$out/$name.status"
         for mode in debug release; do
             flags=()
             [[ $mode == debug ]] || flags=(--release)
-            "$hex" build ${flags[@]+"${flags[@]}"} --target x86_64-windows "$file"
+            "$hex" build ${flags[@]+"${flags[@]}"} --target x86_64-windows ${file:+"$file"}
             mv "$name.exe" "$out/$name-$mode.exe"
         done
         echo "built $name (status $status here)"
@@ -51,7 +64,7 @@ run() {
         name=${base%-*}
         status=0
         HEX_LEAK_CHECK=1 timeout 60 "./$exe" "${args[@]}" >got.out 2>got.err || status=$?
-        if diff "$name.out" got.out && diff "$name.err" got.err &&
+        if diff "$name.out" got.out && diff <(same_thread "$name.err") <(same_thread got.err) &&
             [[ $status == "$(cat "$name.status")" ]]; then
             echo "ok      $base"
         else

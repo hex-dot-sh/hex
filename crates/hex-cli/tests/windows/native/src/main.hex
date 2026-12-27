@@ -1,0 +1,14 @@
+// A program with a crate in Rust, as a game is.
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Native.doubleWide(85070591730234615865843651857942052863i128, 2u8))
+  Console.log(Native.mix(0.5, 2i64, 0.25f32, 4i64, 8.0, 16u8))
+  Console.log(Native.parseAll(["1", "-20", "300"]))
+  Console.log(Native.parseAll(["1", "two"]))
+  Console.log(Native.sumOnThreads(8i64))
+  Console.log(Native.deep(30i64))
+  Console.log(Native.bitsOfAPixel())
+  let screen = Native.openScreen(640i64)
+  Console.log(Native.widthOf(screen))
+  Console.log(Task.isolate(() => Native.fail("the crate panicked"))->Result.isError)
+  Ok()
+}

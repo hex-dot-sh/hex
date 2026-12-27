@@ -240,8 +240,9 @@ pub(crate) fn link(
     }
 }
 
-/// What the Rust standard library, mimalloc and TLS need of Windows.
-const WINDOWS_LIBRARIES: [&str; 12] = [
+/// What the Rust standard library, mimalloc and TLS need of Windows; then
+/// what a `[native]` crate calls for windows, drawing, sound and input.
+const WINDOWS_LIBRARIES: [&str; 32] = [
     "kernel32",
     "ntdll",
     "userenv",
@@ -254,6 +255,26 @@ const WINDOWS_LIBRARIES: [&str; 12] = [
     "advapi32",
     "bcrypt",
     "crypt32",
+    "gdi32",
+    "opengl32",
+    "d3d11",
+    "d3d12",
+    "d3dcompiler_47",
+    "dxgi",
+    "dxguid",
+    "dwmapi",
+    "uxtheme",
+    "imm32",
+    "winmm",
+    "ole32",
+    "oleaut32",
+    "uuid",
+    "shlwapi",
+    "comctl32",
+    "comdlg32",
+    "setupapi",
+    "hid",
+    "version",
 ];
 
 /// The function that finds what to run when a panic unwinds: the one name
@@ -332,6 +353,9 @@ const ZIG_CC: &str = include_str!("../../../scripts/zig-cc");
 /// writes archives that leave the target's objects out.
 const ZIG_AR: &str = include_str!("../../../scripts/zig-ar");
 
+/// The `dlltool` that rustc calls for Windows.
+const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
+
 /// Sets up `cargo` to build a `[native]` crate for `target`: `--target`,
 /// and `zig cc` as the C compiler of a Linux target (D127). `dir` is where
 /// the wrapper script is written.
@@ -347,17 +371,41 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
     std::fs::create_dir_all(dir).map_err(|e| crate::cli::io_text(&e))?;
     let key = target.rust_triple().replace('-', "_");
     for (name, text, var) in [("zig-cc", ZIG_CC, "CC"), ("zig-ar", ZIG_AR, "AR")] {
-        let wrapper = dir.join(name);
-        std::fs::write(&wrapper, text).map_err(|e| crate::cli::io_text(&e))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755));
-        }
+        let wrapper = script(dir, name, text)?;
         cmd.env(format!("{var}_{key}"), &wrapper);
+    }
+    if target.os == Os::Windows {
+        // rustc makes the import libraries of `raw-dylib` with a `dlltool`.
+        // With that `cfg` the crates of Microsoft's API, which draw windows
+        // and call Direct3D, use `raw-dylib` too, rather than a library of
+        // their own that the program's link would not find.
+        let dlltool = script(dir, "zig-dlltool", ZIG_DLLTOOL)?;
+        let dlltool = dlltool
+            .canonicalize()
+            .map_err(|e| crate::cli::io_text(&e))?;
+        let flags = [
+            format!("-Cdlltool={}", dlltool.display()),
+            "--cfg=windows_raw_dylib".to_string(),
+        ];
+        cmd.arg("--config").arg(format!(
+            "target.{}.rustflags={flags:?}",
+            target.rust_triple()
+        ));
     }
     cmd.env("HEX_ZIG_TARGET", target.zig_triple());
     Ok(())
+}
+
+/// Writes the program `text` as `name` in `dir`.
+fn script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| crate::cli::io_text(&e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
