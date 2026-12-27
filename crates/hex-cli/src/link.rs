@@ -183,7 +183,12 @@ pub(crate) fn link(
             Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
         };
     }
-    cc.arg(runtime).arg("-o").arg(output);
+    if target.os == Os::Windows && !natives.is_empty() {
+        cc.arg(with_own_std(runtime, &objects[0])?);
+    } else {
+        cc.arg(runtime);
+    }
+    cc.arg("-o").arg(output);
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
@@ -304,6 +309,84 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
     let copy = object.with_file_name(format!("native-{i}.a"));
     std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
     Ok(copy)
+}
+
+/// A copy of the archive `runtime`, beside `object`, that keeps the names of
+/// Rust's standard library to itself (D398). For Windows the runtime holds
+/// the library in one object with its own code, so the linker cannot leave
+/// it out for that of a `[native]` crate, as it does elsewhere.
+fn with_own_std(runtime: &Path, object: &Path) -> Result<PathBuf, String> {
+    let failed = |what: &str, path: &Path, e: std::io::Error| {
+        format!(
+            "cannot {what} `{}`: {}",
+            path.display(),
+            crate::cli::io_text(&e)
+        )
+    };
+    let mut archive = std::fs::read(runtime).map_err(|e| failed("read", runtime, e))?;
+    let found =
+        std_classes(&archive).map_err(|e| format!("cannot read `{}`: {e}", runtime.display()))?;
+    for at in found {
+        archive[at] = object::pe::IMAGE_SYM_CLASS_STATIC.0;
+    }
+    let copy = object.with_file_name("runtime.a");
+    std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
+    Ok(copy)
+}
+
+/// Where in `archive`, of objects for Windows, the names of Rust's standard
+/// library keep their storage class, in the objects of the runtime itself.
+fn std_classes(archive: &[u8]) -> object::Result<Vec<usize>> {
+    use object::pe::{AnonObjectHeaderBigobj, ImageFileHeader};
+    use object::read::archive::ArchiveFile;
+    use object::read::coff::CoffHeader;
+
+    /// The storage classes in the object `data` at `start`, each `class`
+    /// bytes into its symbol, or none if the object is not the runtime's.
+    fn classes<H: CoffHeader>(
+        data: &[u8],
+        start: usize,
+        class: usize,
+    ) -> object::Result<Vec<usize>> {
+        use object::read::coff::Symbol;
+        let header = H::parse(data, &mut 0)?;
+        let symbols = header.symbols(data)?;
+        let table = header.pointer_to_symbol_table() as usize;
+        let (mut found, mut runtime) = (Vec::new(), false);
+        for (i, symbol) in symbols.iter() {
+            if symbol.storage_class() != object::pe::IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.section_number().0 <= 0
+            {
+                continue;
+            }
+            let name = symbol.name(symbols.strings())?;
+            runtime |= name.starts_with(b"hex_");
+            // A name of the crate `std`, as rustc mangles it.
+            let of_std = name.starts_with(b"_R") && name.windows(5).any(|w| w == b"_3std");
+            if name == PERSONALITY || of_std {
+                found.push(start + table + i.0 * size_of::<H::SymbolBytes>() + class);
+            }
+        }
+        Ok(if runtime { found } else { Vec::new() })
+    }
+
+    let mut found = Vec::new();
+    for member in ArchiveFile::parse(archive)?.members() {
+        let member = member?;
+        let data = member.data(archive)?;
+        let start = member.file_range().0 as usize;
+        // Not only objects: import libraries are in it too.
+        match object::FileKind::parse(data) {
+            Ok(object::FileKind::Coff) => {
+                found.extend(classes::<ImageFileHeader>(data, start, 16)?);
+            }
+            Ok(object::FileKind::CoffBig) => {
+                found.extend(classes::<AnonObjectHeaderBigobj>(data, start, 18)?);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
 /// Where in `archive` the symbols that define [`PERSONALITY`] globally keep

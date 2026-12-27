@@ -56,9 +56,19 @@ for target in "${targets[@]}"; do
     if [[ $target == *-windows ]]; then
         envs+=("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Cdlltool=$root/scripts/zig-dlltool")
     fi
+    rustc=()
+    if [[ $target == *-windows && $profile == release ]]; then
+        # rustc puts all functions of an object for mingw in one section, so
+        # a program carries the whole runtime: 11 MB for hello world, and
+        # 0.7 MB with a section for each. The flag is not stable yet; with
+        # LTO it is needed for the last crate alone, and holds for the
+        # standard library too.
+        envs+=("CARGO_PROFILE_RELEASE_LTO=fat" "RUSTC_BOOTSTRAP=hex_runtime")
+        rustc=(-- -Zfunction-sections=yes)
+    fi
     echo "runtime for $target ($rust)" >&2
-    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo build --quiet "${flags[@]+"${flags[@]}"}" \
-        -p hex-runtime --target "$rust")
+    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo rustc --quiet "${flags[@]+"${flags[@]}"}" \
+        -p hex-runtime --target "$rust" "${rustc[@]+"${rustc[@]}"}")
     mkdir -p "$out/runtimes/$target"
     cp "$root/target/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
 done
