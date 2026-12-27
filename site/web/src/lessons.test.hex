@@ -47,7 +47,10 @@ let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
   Map.fromEntries(
     Array.concat(
       [
-        ("spec/overview.md", "# Overview\n\n## One\n\nText.\n"),
+        (
+          "spec/overview.md",
+          "# Overview\n\n## One\n\nText.\n\n## Memory model\n\nText.\n\n## Concurrency\n\nText.\n",
+        ),
         ("spec/reference.md", "# Reference\n\n## One\n\nText.\n"),
         ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
         ("target/doc/doc.json", docSmall()),

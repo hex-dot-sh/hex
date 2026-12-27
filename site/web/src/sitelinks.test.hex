@@ -37,6 +37,14 @@ let brokenOverview = lines(
     "## Second part",
     "",
     "Text of the second chapter.",
+    "",
+    "## Memory model",
+    "",
+    "The home page links here.",
+    "",
+    "## Concurrency",
+    "",
+    "And here.",
   ],
 )
 
@@ -132,10 +140,10 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 27)
+  Test.equal(summary.pages, 29)
   // Two in the spec; and each page has its canonical address (but the 404) and
   // GitHub in the footer, and one more on /docs. No font is loaded.
-  Test.equal(summary.outside, 2 + 26 + 27 + 1)
+  Test.equal(summary.outside, 2 + 28 + 29 + 1)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
   Test.equal(Map.has(written, "dist/overview/first/index.html"), true)
@@ -204,7 +212,14 @@ let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
   let report = Linkcheck.check(
     pages,
-    ["/search.js", "/page.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    [
+      "/search.js",
+      "/page.js",
+      "/play.js",
+      "/favicon.svg",
+      "/install.sh",
+      "/aurelle.css",
+    ],
   )
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,

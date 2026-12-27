@@ -321,7 +321,9 @@ fn docs_site_builds() {
     // WEB11: the programs the landing page and the playground show are the files of
     // `samples/` (a test of the site compares them), and each builds, alone
     // in a folder of its own.
-    for sample in ["hello", "errors", "shapes", "users", "tasks"] {
+    for sample in [
+        "api", "books", "tasks", "errors", "orders", "temps", "users",
+    ] {
         let alone = workdir(&format!("site-sample-{sample}"));
         let file = alone.join(format!("{sample}.hex"));
         std::fs::copy(dir.join(format!("samples/{sample}.hex")), &file).unwrap();

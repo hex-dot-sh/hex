@@ -531,6 +531,71 @@ let ideas = (): array<Html.Css.rule> => {
   small
 }
 
+// The examples of the landing page: a row of tabs, and the program of the tab
+// that is chosen. The program of the tab `n` is the child `n + 1` of the box,
+// after the row of tabs.
+let examples = (count: int): array<Html.Css.rule> => {
+  let tabs = Class("example-tabs")
+  let mut found = [
+    rule(
+      tabs,
+      {
+        display: Display.Flex,
+        flexWrap: FlexWrap.Wrap,
+        gap: Px(6),
+        margin: Raw("0 0 12px"),
+        padding: Zero,
+        border: "0",
+        minWidth: Zero,
+      },
+    ),
+    // The radio buttons are not drawn; the keys still move between them.
+    rule(
+      tabs->child(Label)->child(Input),
+      {position: Position.Absolute, width: Px(1), height: Px(1), opacity: 0.0},
+    ),
+    rule(
+      tabs->child(Label),
+      {
+        padding: Raw("6px 12px"),
+        borderRadius: Px(999),
+        border: "1px solid var(--stroke-hair)",
+        color: Var("ink-secondary"),
+        fontSize: Px(14),
+        cursor: Cursor.Pointer,
+      },
+    ),
+    rule(tabs->child(Label)->with(Hover), {borderColor: Var("ink")}),
+    rule(
+      tabs->child(Label)->with(Has(Input->with(Checked))),
+      {color: Var("bg"), backgroundColor: Var("ink"), borderColor: Var("ink")},
+    ),
+    rule(
+      tabs->child(Label)->with(Has(Input->with(FocusVisible))),
+      Html.Css.unsafe(
+        {outlineOffset: Px(2)},
+        "outline",
+        "2px solid var(--ink)",
+      ),
+    ),
+    rule(Class("example-pane"), {display: Display.None}),
+  ]
+  for n in Iter.range(1, count) {
+    let chosen =
+      tabs->child(Label->with(NthChild(0, n)))->child(Input->with(Checked))
+    found
+    ->Array.push(
+      rule(
+        Class("examples")
+        ->with(Has(chosen))
+        ->child(Class("example-pane")->with(NthChild(0, n + 1))),
+        {display: Display.Block},
+      ),
+    )
+  }
+  found
+}
+
 /** The landing page (WEB11): the large mark, the six ideas, and the room inside its closing panel. */
 pub let landing = (): array<Html.Css.rule> => Array.concat([
   // The mark of Hex, large, above the title.
@@ -550,7 +615,12 @@ pub let landing = (): array<Html.Css.rule> => Array.concat([
     Media.MaxWidth(Aurelle.Tokens.narrow),
     [rule(Class("landing-start"), {padding: Raw("28px 22px")})],
   ),
-], ideas())
+  // The tabs stay where they are when a longer program is chosen.
+  rule(
+    Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Page.splitClass)),
+    {alignItems: Align.Start},
+  ),
+], Array.concat(ideas(), examples(Array.length(Landing.examples()))))
 
 // An editor with Run (D352): the text, the button, and the output under it.
 let play = (): array<Html.Css.rule> => [

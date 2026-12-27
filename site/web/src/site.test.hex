@@ -20,6 +20,14 @@ let smallOverview = lines(
     "## Second part",
     "",
     "Text of the second chapter.",
+    "",
+    "## Memory model",
+    "",
+    "The home page links here.",
+    "",
+    "## Concurrency",
+    "",
+    "And here.",
   ],
 )
 
@@ -147,7 +155,7 @@ let expectPage = (
 let testEveryRouteAnswers = () => {
   withSmallSpec(app => {
     expectPage(app, Routes.Docs, "<h1>Documentation</h1>")
-    expectPage(app, Routes.Home, "Failure is a value")
+    expectPage(app, Routes.Home, "What Hex is")
     expectPage(app, Routes.Install, "<h1 id=\"install\">Install</h1>")
     expectPage(app, Routes.Overview, "<h1>Tiny overview</h1>")
     expectPage(app, Routes.OverviewChapter({chapter: "first"}), "First</h1>")
@@ -415,8 +423,10 @@ let testTheBuildWritesEveryPage = () => {
       "dist/learn/index.html",
       "dist/learn/project/index.html",
       "dist/learn/project/start/index.html",
+      "dist/overview/concurrency/index.html",
       "dist/overview/first/index.html",
       "dist/overview/index.html",
+      "dist/overview/memory-model/index.html",
       "dist/overview/second-part/index.html",
       "dist/page.js",
       "dist/play.js",
@@ -1836,4 +1846,14 @@ let testTheSitemapLeavesOutTheListOfAllItems = () => {
   let xml = App.sitemap(["/", "/std", "/std/all"])->Http.Response.text
   Test.equal(xml->String.includes("<loc>https://hex.sh/std</loc>"), true)
   Test.equal(xml->String.includes("/std/all"), false)
+}
+
+// The home page opens with programs, one tab each, and the first is shown.
+let testTheHomePageHasATabForEachExample = () => {
+  let page = Html.toString(Landing.page())
+  let count = (part: string) => Array.length(String.split(page, part)) - 1
+  let tabs = Array.length(Landing.examples())
+  Test.equal(count("name=\"example\""), tabs)
+  Test.equal(count("<div class=\"example-pane\">"), tabs)
+  Test.equal(count(" checked"), 1)
 }

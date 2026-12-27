@@ -9,7 +9,23 @@ let fence = "```"
 let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
 
 let smallOverview = lines(
-  ["# Tiny overview", "", "Short.", "", "## First", "", "Text."],
+  [
+    "# Tiny overview",
+    "",
+    "Short.",
+    "",
+    "## First",
+    "",
+    "Text.",
+    "",
+    "## Memory model",
+    "",
+    "The home page links here.",
+    "",
+    "## Concurrency",
+    "",
+    "And here.",
+  ],
 )
 
 let smallReference = lines(
@@ -121,11 +137,11 @@ let testTheSmallIndexHasOneEntryPerThing = () => {
   let items = api.modules->Array.reduce(0, (n, m) => n + Array.length(m.items))
   Test.equal(countOf(found, "module"), Array.length(api.modules))
   Test.equal(countOf(found, "item"), items)
-  // `Tiny overview` has one chapter, the reference two and the library one;
+  // `Tiny overview` has three chapters, the reference two and the library one;
   // the `###` in an introduction and in a block of code are not sections.
-  Test.equal(countOf(found, "chapter"), 4)
+  Test.equal(countOf(found, "chapter"), 6)
   Test.equal(countOf(found, "section"), 2)
-  Test.equal(Array.length(found), Array.length(api.modules) + items + 6)
+  Test.equal(Array.length(found), Array.length(api.modules) + items + 8)
   // The module of the package itself is not in it.
   Test.equal(found->Array.some(e => e.name == "Site"), false)
   Test.equal(found->Array.some(e => e.name == "page"), false)

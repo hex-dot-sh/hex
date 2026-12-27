@@ -1,0 +1,29 @@
+// A JSON API: its addresses and its answers are types.
+@deriving(Json)
+type drink = {name: string, price: float}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Menu
+  | @Http.Route.get("/drinks/:id") Drink({id: int})
+
+let menu = [
+  {name: "Espresso", price: 2.5},
+  {name: "Latte", price: 4.0},
+  {name: "Filter", price: 3.0},
+]
+
+let answer = (_: Http.request, route: route) =>
+  switch route {
+  | Menu => Ok(Http.json(menu))
+  | Drink({id}) =>
+    switch menu->Array.get(id) {
+    | Some(drink) => Ok(Http.json(drink))
+    | None => Ok(Http.text("no such drink", ~status=404))
+    }
+  }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let app = Http.router()->Http.routes(answer)
+  Http.serve(app, ~port=8080)->Error.context("serving")
+}

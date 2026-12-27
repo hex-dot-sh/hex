@@ -1,16 +1,23 @@
 // The landing page of hex.sh, `/` (WEB11). The pitch and the six ideas are
 // Damaera's (2026-12-02; the ideas as they are now, 2026-12-26). The rest is
-// in the spec (`docs/spec/overview.md`), and the two programs are the files of
+// in the spec (`docs/spec/overview.md`), and the programs are the files of
 // `samples/`, read when the site is built (T447), which `docs_site_builds`
 // compiles.
 
 open Html
 
-/** `samples/hello.hex`: a web server in one file. */
-pub let hello = Fs.embedText("samples/hello.hex")
-
-/** `samples/errors.hex`: failure as a value, and `?`. */
-pub let errors = Fs.embedText("samples/errors.hex")
+/**
+What Hex can do, as programs: the name of the tab and the file of each. The
+first one is open.
+*/
+pub let examples = (): array<(string, string, string)> => [
+  ("JSON API", "api.hex", Fs.embedText("samples/api.hex")),
+  ("SQL to HTML", "books.hex", Fs.embedText("samples/books.hex")),
+  ("Tasks", "tasks.hex", Fs.embedText("samples/tasks.hex")),
+  ("Errors", "errors.hex", Fs.embedText("samples/errors.hex")),
+  ("Types", "orders.hex", Fs.embedText("samples/orders.hex")),
+  ("Command", "temps.hex", Fs.embedText("samples/temps.hex")),
+]
 
 let code = (~title: string, source: string) =>
   Aurelle.Code.block(
@@ -19,9 +26,47 @@ let code = (~title: string, source: string) =>
     [Highlight.forLanguage("hex", source)],
   )
 
-// A point of the language: a title and a sentence or two.
-let point = (title: string, body: string) =>
-  Aurelle.Card.card(~title, [Aurelle.Card.body([text(body)])])
+// The examples as tabs. A tab is a radio button, so the keys work and no script
+// is needed: the style sheet shows the program of the one that is chosen.
+let exampleTabs = () => {
+  let shown = examples()
+  div(
+    [class("examples")],
+    [
+      fieldset(
+        [class("example-tabs"), aria("label", "Examples")],
+        shown
+        ->Array.mapWithIndex(
+          ((tab, _, _), i) =>
+            label(
+              [],
+              [
+                input(
+                  [
+                    type_("radio"),
+                    name("example"),
+                    checked(i == 0),
+                    autocomplete("off"),
+                  ],
+                ),
+                text(tab),
+              ],
+            ),
+        ),
+      ),
+      fragment(
+        shown
+        ->Array.map(
+          ((_, path, code)) =>
+            div(
+              [class("example-pane")],
+              [Play.editor(~mode="run", ~path, ~code)],
+            ),
+        ),
+      ),
+    ],
+  )
+}
 
 let hero = () =>
   Aurelle.Page.hero(
@@ -63,7 +108,7 @@ let hero = () =>
               ),
             ],
           ),
-          Play.editor(~mode="run", ~path="hello.hex", ~code=hello),
+          exampleTabs(),
         ],
       ),
     ],
@@ -143,73 +188,6 @@ let goals = () =>
     ],
   )
 
-let errorsPart = () =>
-  Aurelle.Page.section(
-    ~id="errors",
-    [
-      Aurelle.Page.split(
-        [
-          Aurelle.Page.stack(
-            [
-              Aurelle.Text.overline([text("Errors")]),
-              Aurelle.Text.h2([text("Failure is a value")]),
-              Aurelle.Text.lead(
-                [
-                  text("There is no null and no exception: absence is "),
-                  Aurelle.Text.code("option"),
-                  text(" and failure is "),
-                  Aurelle.Text.code("result"),
-                  text(". "),
-                  Aurelle.Text.code("?"),
-                  text(" returns an error early, converted through "),
-                  Aurelle.Text.code("From"),
-                  text("."),
-                ],
-              ),
-              Aurelle.Text.small(
-                [
-                  text(
-                    "panic is for bugs only: it stops its own task. In a server, that one request fails with a 500 and the rest keep running.",
-                  ),
-                ],
-              ),
-            ],
-          ),
-          Play.editor(~mode="run", ~path="errors.hex", ~code=errors),
-        ],
-      ),
-    ],
-  )
-
-let runtime = () =>
-  Aurelle.Page.section(
-    ~id="runtime",
-    [
-      Aurelle.Page.stack(
-        [
-          Aurelle.Text.overline([text("Memory and concurrency")]),
-          Aurelle.Text.h2([text("No pauses, no colors")]),
-          Aurelle.Page.grid(
-            [
-              point(
-                "Reference counting at compile time",
-                "Memory is reclaimed as Koka and Lean 4 do (Perceus): precise counts, and a value nothing else holds is reused in place, so pure updates compile to mutation.",
-              ),
-              point(
-                "let mut, copy on write",
-                "Data is immutable; a let mut variable changes in place, and is copied on its first write when it is held elsewhere, so a change is never visible through another name.",
-              ),
-              point(
-                "Green threads, no async",
-                "Code is written in direct style and the runtime suspends a task while it waits on io. Task, Shared and Channel, with no locks in sight, and no data races.",
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  )
-
 let row = (cells: array<string>) => cells->Array.map(c => text(c))
 
 let compare = () =>
@@ -256,6 +234,21 @@ let compare = () =>
               row(
                 ["Build speed", "Fast", "Slow", "Fast debug, slower release"],
               ),
+            ],
+          ),
+          Aurelle.Text.small(
+            [
+              text("How it works: "),
+              Aurelle.Text.link(
+                ~href=Http.href(Links.chapter(Spec.Overview, "memory-model")),
+                [text("memory without a garbage collector")],
+              ),
+              text(", and "),
+              Aurelle.Text.link(
+                ~href=Http.href(Links.chapter(Spec.Overview, "concurrency")),
+                [text("tasks without async")],
+              ),
+              text("."),
             ],
           ),
         ],
@@ -332,5 +325,5 @@ pub let page = () =>
   Frame.page(
     ~title="Hex: a small, strict programming language for whole apps",
     ~here=Http.href(Routes.Home),
-    [hero(), goals(), errorsPart(), runtime(), compare(), start()],
+    [hero(), goals(), compare(), start()],
   )

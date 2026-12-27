@@ -183,11 +183,13 @@ let noRun = () =>
 // The programs the playground can start from: a name, and the program.
 let samples = (): array<(string, string)> => [
   ("Hello", starter),
-  ("Cases and switch", Fs.embedText("samples/shapes.hex")),
+  ("Cases and switch", Fs.embedText("samples/orders.hex")),
   ("JSON", Fs.embedText("samples/users.hex")),
   ("Errors as values", Fs.embedText("samples/errors.hex")),
   ("Tasks", Fs.embedText("samples/tasks.hex")),
-  ("A web server", Fs.embedText("samples/hello.hex")),
+  ("A command with flags", Fs.embedText("samples/temps.hex")),
+  ("A JSON API", Fs.embedText("samples/api.hex")),
+  ("Routes, SQL and HTML", Fs.embedText("samples/books.hex")),
 ]
 
 // The list of programs and the Share button. `play.js` shows them: without
