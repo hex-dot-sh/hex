@@ -45,11 +45,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
     *LIMIT.get_or_init(|| {
+        // Windows has no such limit for sockets.
+        #[cfg(windows)]
+        let soft = 1u64 << 16;
+        #[cfg(unix)]
         let mut rlimit = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
         };
         // SAFETY: a plain call that fills `rlimit`.
+        #[cfg(unix)]
         let soft = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlimit) } == 0 {
             rlimit.rlim_cur
         } else {

@@ -33,6 +33,11 @@ fn zone() -> &'static TimeZone {
 /// reads only the system's.)
 fn zone_of(tz: Option<&str>) -> TimeZone {
     match tz {
+        #[cfg(windows)]
+        None => (crate::windows::time_zone())
+            .and_then(|rule| TimeZone::from_posix_tz(&rule).ok())
+            .unwrap_or_else(TimeZone::utc),
+        #[cfg(not(windows))]
         None => TimeZone::local().unwrap_or_else(|_| TimeZone::utc()),
         Some("") => TimeZone::utc(),
         Some(name) => {

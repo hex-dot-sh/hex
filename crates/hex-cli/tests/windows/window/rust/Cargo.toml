@@ -1,0 +1,15 @@
+[package]
+name = "windows_window"
+version = "0.1.0"
+edition = "2021"
+
+# Built by `hex build`, not as part of the compiler's workspace.
+[workspace]
+
+[dependencies]
+hex-ffi = "0.0.1"
+
+[target.'cfg(windows)'.dependencies]
+pollster = "0.4"
+wgpu = { version = "30", default-features = false, features = ["dx12", "std"] }
+winit = "0.30"

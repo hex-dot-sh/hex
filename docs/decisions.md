@@ -203,6 +203,7 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
+| D398 | diputuskan; target sedang dibuat | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
 
 ---
 
@@ -12910,3 +12911,31 @@ dijawab D377 (`0.1.0-pre.1`).
   atau worktree mana pun (diperiksa 2026-12-27).
 - **Status:** dibuat. Hitungan lolos di ketiga runner (2026-12-27); suite penuh
   menunggu workflow-nya ada di `main`.
+
+## [2026-12-27] D398. Windows sebagai target build (mengubah D113)
+- **Konteks:** D113 menunda Windows sampai ada keputusan baru. Yang
+  dibutuhkan adalah hasil build yang jalan di Windows, misalnya game yang
+  dibuat dengan Hex, bukan `hex` yang jalan di Windows.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `hex build --target x86_64-windows` dari macOS dan Linux, dengan ABI
+    mingw dan `zig cc` (seperti D88). `hex` untuk Windows, MSVC, dan
+    Windows arm64 tidak termasuk.
+  - Targetnya dibuat sekarang, di branch yang sama dengan CI-nya. (Semula
+    sesudah v0.1; diubah Damaera di hari yang sama.) Branch `wasm` (D390)
+    mengubah codegen dan runtime yang sama, jadi salah satunya harus
+    menyesuaikan saat digabung.
+  - CI-nya dibuat sekarang: `.github/workflows/windows.yml` mem-build di
+    Linux dan menjalankan `.exe` di runner Windows asli, jadi Wine (D88)
+    tidak dipakai. Workflow ini terpisah dari `ci.yml`.
+- **Yang diuji di Windows** (`scripts/windows.sh`): `examples/m1` dan
+  program di `crates/hex-cli/tests/windows`, debug dan `--release`; keluaran
+  dan statusnya harus sama dengan di mesin yang mem-build.
+- **Tahapan** (menggantikan T142–T144):
+  1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
+  2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
+  3. crate `[native]` untuk Windows;
+  4. program tanpa jendela konsol (cara menulisnya belum diputuskan),
+     server HTTP, dan `Process`, yang sekarang menjawab dengan error.
+- **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan; tahap 4 belum dibuat.

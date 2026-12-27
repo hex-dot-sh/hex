@@ -1,0 +1,5 @@
+// A window, drawn with Direct3D by a crate, as a game does.
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Native.drawFrames(3i32))
+  Ok()
+}

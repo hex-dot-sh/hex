@@ -85,6 +85,10 @@ pub struct TaskHeader {
     /// ([`crate::arena`]); 0 without one. Compiled code reads it: only an
     /// object with this tag can change in place.
     pub arena_tag: u64,
+    /// The lowest committed byte of the stack, below which it grows
+    /// (`windows::stack`), while no task runs on it.
+    #[cfg(windows)]
+    pub limit: usize,
 }
 
 const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
@@ -143,7 +147,12 @@ struct Kept(usize);
 impl Drop for Kept {
     fn drop(&mut self) {
         // SAFETY: a region `Stack::new` mapped; no task runs on it.
-        unsafe { libc::munmap(self.0 as *mut libc::c_void, STACK_ALIGN) };
+        unsafe {
+            #[cfg(unix)]
+            libc::munmap(self.0 as *mut libc::c_void, STACK_ALIGN);
+            #[cfg(windows)]
+            crate::windows::stack::unmap(self.0);
+        }
     }
 }
 
@@ -190,11 +199,28 @@ fn keep(region: Kept) {
     if shared_kept().len() >= KEPT_SHARED {
         return;
     }
-    // Fresh pages in place of the stack below the region's last
-    // KEPT_TOP bytes: the memory a deep task touched goes back to the
-    // system; the guard below and the page with the header stay.
-    let low = region.0 + STACK_FLOOR;
-    let high = region.0 + STACK_ALIGN - KEPT_TOP;
+    // SAFETY: no task runs on the region.
+    if !unsafe { shrink(region.0) } {
+        return;
+    }
+    let mut shared = shared_kept();
+    if shared.len() < KEPT_SHARED {
+        shared.push(region);
+    }
+}
+
+/// Puts fresh pages in place of the stack below the last [`KEPT_TOP`]
+/// bytes of the region at `base`: the memory a deep task touched goes back
+/// to the system; the guard below and the page with the header stay. False
+/// when the region is of no use then.
+///
+/// # Safety
+///
+/// `base` must be a region [`Stack::map`] made, on which no task runs.
+#[cfg(unix)]
+unsafe fn shrink(base: usize) -> bool {
+    let low = base + STACK_FLOOR;
+    let high = base + STACK_ALIGN - KEPT_TOP;
     // SAFETY: whole pages of the region's stack, above the guard and below
     // the header; no task runs on them.
     let fresh = unsafe {
@@ -207,15 +233,21 @@ fn keep(region: Kept) {
             0,
         )
     };
-    if fresh == libc::MAP_FAILED {
-        return;
-    }
-    let mut shared = shared_kept();
-    if shared.len() < KEPT_SHARED {
-        shared.push(region);
+    fresh != libc::MAP_FAILED
+}
+
+/// As on Unix, where the header then says how far the stack is committed.
+#[cfg(windows)]
+unsafe fn shrink(base: usize) -> bool {
+    use crate::windows::stack;
+    // SAFETY: as the caller promises; the header is committed.
+    unsafe {
+        (*((base + HEADER_AT) as *mut TaskHeader)).limit = base + stack::FRESH_LIMIT;
+        stack::shrink(base)
     }
 }
 
+#[cfg(unix)]
 fn map_flags() -> libc::c_int {
     // MAP_NORESERVE: Linux would otherwise count the whole megabyte
     // against overcommit for every task, though few pages are used.
@@ -238,6 +270,9 @@ impl Stack {
             }
             None => Stack::map()?,
         };
+        // SAFETY: the header of a kept or a fresh stack.
+        #[cfg(windows)]
+        let limit = unsafe { (*stack.header()).limit };
         // SAFETY: the header is at the end of the region, readable and
         // writable.
         unsafe {
@@ -248,12 +283,27 @@ impl Stack {
                 scope: ptr::null(),
                 arena: ptr::null_mut(),
                 arena_tag: 0,
+                #[cfg(windows)]
+                limit,
             })
         };
         Ok(stack)
     }
 
     /// Maps a fresh region with its guard.
+    #[cfg(windows)]
+    fn map() -> io::Result<Stack> {
+        let base = crate::windows::stack::map()?;
+        let stack = Stack {
+            base: base as *mut u8,
+        };
+        // SAFETY: the header of a fresh region, committed and zeroed.
+        unsafe { (*stack.header()).limit = base + crate::windows::stack::FRESH_LIMIT };
+        Ok(stack)
+    }
+
+    /// Maps a fresh region with its guard.
+    #[cfg(unix)]
     fn map() -> io::Result<Stack> {
         let flags = map_flags();
         // Twice the alignment, so an aligned region fits inside; the rest is
@@ -359,7 +409,11 @@ pub unsafe fn switch(from: *mut *mut u8, to: *mut u8) {
     unsafe { arch::hex_switch(from, to) }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(windows)]
+#[path = "windows/task_arch.rs"]
+mod arch;
+
+#[cfg(all(target_arch = "x86_64", not(windows)))]
 mod arch {
     use std::arch::naked_asm;
 
@@ -811,6 +865,12 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
             // SAFETY: as above.
             unsafe { (*task).panic = Some(panic) };
         }
+    }
+    // Where the stack is committed to, for the task that has it next.
+    // SAFETY: this task's own header.
+    #[cfg(windows)]
+    unsafe {
+        (*(*task).stack.header()).limit = crate::windows::stack::limit();
     }
     leave(state::DONE);
     // The scheduler drops a finished task and never switches back to it.

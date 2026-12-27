@@ -29,6 +29,18 @@ use crate::string::hex_string_new;
 ///
 /// `argv` must hold `argc` C strings.
 pub unsafe fn program_args(argc: i32, argv: *const *const std::ffi::c_char) -> *mut Header {
+    // The C library's are in the console's code page.
+    #[cfg(windows)]
+    let items: Vec<*mut Header> = {
+        let _ = (argc, argv);
+        (std::env::args_os().skip(1))
+            .map(|arg| {
+                let arg = arg.to_string_lossy();
+                hex_string_new(arg.as_ptr(), arg.len() as u64)
+            })
+            .collect()
+    };
+    #[cfg(not(windows))]
     let items: Vec<*mut Header> = (1..argc.max(1) as usize)
         .map(|i| {
             let arg = std::ffi::CStr::from_ptr(*argv.add(i)).to_bytes();

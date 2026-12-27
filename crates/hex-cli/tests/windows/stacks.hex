@@ -1,0 +1,40 @@
+// Deep and overflowing stacks, and thousands of tasks that use them again.
+let rec deep = (n: int): int => if n == 0 { 0 } else { 1 + deep(n - 1) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut ok = 0
+  let mut panicked = 0
+  let mut overflowed = 0
+  let mut timedOut = 0
+  let mut mapped = 0
+  for i in 0 to 199 {
+    switch Task.isolate(() => deep(1000) + i) {
+    | Ok(n) => ok = ok + n - 1000 - i + 1
+    | Error(_) => ()
+    }
+    switch Task.isolate(() => if i >= 0 { panic("boom") } else { i }) {
+    | Ok(_) => ()
+    | Error(p) => if p.message == "boom" { panicked = panicked + 1 }
+    }
+    if i % 4 == 0 {
+      switch Task.isolate(() => deep(100000000)) {
+      | Ok(_) => ()
+      | Error(p) => if p.message == "stack overflow" { overflowed = overflowed + 1 }
+      }
+    }
+    if i % 10 == 0 {
+      switch Task.timeout(~ms=1, () => {
+        Task.sleep(~ms=1000)
+        i
+      }) {
+      | Ok(_) => ()
+      | Error(Timeout) => timedOut = timedOut + 1
+      }
+    }
+    let ys = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+      ->Task.map(x => deep(x * 50) - x * 50 + 1)
+    mapped = mapped + ys->Array.reduce(0, (a, b) => a + b)
+  }
+  Console.log([ok, panicked, overflowed, timedOut, mapped])
+  Ok()
+}
