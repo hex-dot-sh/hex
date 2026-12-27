@@ -114,14 +114,15 @@ fn valid_manifests_name_the_package() {
 }
 
 #[test]
-fn build_section_sets_tzdata() {
-    // T165 (D107): `[build] tzdata` is `true` or `false`; a wrong value, a
-    // field `[build]` does not have, or the key in `[package]` is an
-    // error that says what to write.
+fn build_section_sets_tzdata_and_the_console() {
+    // T165 (D107), D401: `[build] tzdata` and `windows-console` are `true`
+    // or `false`; a wrong value, a field `[build]` does not have, or the
+    // key in `[package]` is an error that says what to write.
     let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
     for build in [
         "[build]\ntzdata = true # copy\n",
         "[build]\r\ntzdata = false\r\n",
+        "[build]\nwindows-console = false\ntzdata = true\n",
         "[build]\n",
     ] {
         assert_eq!(
@@ -151,6 +152,18 @@ fn build_section_sets_tzdata() {
             format!("{head}\n[build.release]\ntzdata = true\n"),
         ),
         ("e-build-package", format!("{head}tzdata = true\n")),
+        (
+            "e-build-console-string",
+            format!("{head}\n[build]\nwindows-console = \"no\"\n"),
+        ),
+        (
+            "e-build-console-twice",
+            format!("{head}\n[build]\nwindows-console = false\nwindows-console = false\n"),
+        ),
+        (
+            "e-build-console-package",
+            format!("{head}windows-console = false\n"),
+        ),
     ] {
         errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
     }
