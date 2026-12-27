@@ -12857,6 +12857,34 @@ dijawab D377 (`0.1.0-pre.1`).
     paketnya di spec, dan catatan sejarah.
 - **Status:** dibuat.
 
+## [2026-12-26] D395. `hex build` berhenti kalau tidak ada yang berubah (melengkapi D69 dan D383)
+- **Konteks:** cache fungsi (D69) dan cache unit (D383) hanya melewati
+  codegen. Build tanpa perubahan tetap mengecek, menurunkan ke IR dan menaut
+  seluruh program: 2,3–3 s untuk 100.000 baris, lawan 0,07 s di Go.
+- **Keputusan (Damaera, 2026-12-26):** build yang berhasil menulis
+  `target/cache/<binary>.stamp`. Build berikutnya berhenti di awal kalau
+  semuanya masih sama:
+  - isi setiap file yang dibaca: sumber, dependency, file `Fs.embed*` dan
+    migrasi;
+  - daftar file `.hex` di tiap `src/`, karena file baru bisa mengganti arti
+    nama modul;
+  - `hex.toml`, opsi build, `hex`, runtime, crate native, `cc`, dan variabel
+    lingkungan yang dibaca linker;
+  - binary-nya: ukuran, waktu tulis, inode dan izin.
+- **Rincian:**
+  - Yang dicatat adalah isi yang benar-benar dibaca build, bukan isi file
+    saat build selesai. File yang disimpan di tengah build tetap dianggap
+    perubahan.
+  - Program dengan peringatan tidak dicatat, supaya peringatannya muncul di
+    setiap build.
+  - Hanya `hex build`. `hex dev`, `hex test` dan `hex prof` tetap mem-build.
+  - Crate native tetap diperiksa `cargo` di setiap build.
+  - `HEX_BUILD_STATS` mencetak "up to date".
+- **Batas:** `cc` di macOS hanya perantara, jadi Xcode yang diperbarui tidak
+  terlihat. Hapus binary atau `target/` untuk menaut ulang.
+- **Nomor:** D392–D394 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
 ## [2026-12-27] D397. Benchmark dijalankan di CI (mengubah D61)
 - **Konteks:** suite penuh butuh mesin yang tenang, dan laptop ini hampir
   tidak pernah tenang, jadi tabel angka akhir M7 (T436) tertunda sejak
@@ -12880,4 +12908,5 @@ dijawab D377 (`0.1.0-pre.1`).
   diubah menurut ini.
 - **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
   atau worktree mana pun (diperiksa 2026-12-27).
-- **Status:** dibuat; belum pernah jalan di GitHub.
+- **Status:** dibuat. Hitungan lolos di ketiga runner (2026-12-27); suite penuh
+  menunggu workflow-nya ada di `main`.

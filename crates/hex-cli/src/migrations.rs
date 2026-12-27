@@ -47,6 +47,17 @@ pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(files)
 }
 
+/// The migrations of `dir`, in order: their names and their SQL.
+pub(crate) fn read(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut migrations = Vec::new();
+    for (name, path) in files(dir)? {
+        let sql = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
+        migrations.push((name, sql));
+    }
+    Ok(migrations)
+}
+
 /// The package of the file `path` given by name, when it is under the
 /// `src/` of one: its directory and `[package].name`.
 pub(crate) fn package_of(path: &Path) -> Option<(PathBuf, String)> {
@@ -58,7 +69,7 @@ pub(crate) fn package_of(path: &Path) -> Option<(PathBuf, String)> {
 }
 
 /// `[package].name` in `dir/hex.toml`.
-fn package_name(dir: &Path) -> Option<String> {
+pub(crate) fn package_name(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("hex.toml")).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     hex_types::manifest::parse(text)
@@ -70,12 +81,15 @@ fn package_name(dir: &Path) -> Option<String> {
 /// `<package>/<name>`, and its migrations: the program's own from
 /// `own`, its package's directory and name, and a dependency's from the
 /// package mounted under its module name. A program in no package has no
-/// migrations of its own.
+/// migrations of its own. Gives the folder of each schema it looked in,
+/// there or not, and what was there.
+#[allow(clippy::type_complexity)]
 pub(crate) fn embed(
     checked: &mut Checked,
     own: Option<(&Path, &str)>,
     mounts: &Mounts,
-) -> Result<(), String> {
+) -> Result<Vec<(PathBuf, Vec<(String, String)>)>, String> {
+    let mut read_from = Vec::new();
     for schema in &mut checked.schemas {
         let package = if schema.package.is_empty() {
             own.map(|(dir, name)| (dir.to_path_buf(), name.to_string()))
@@ -94,13 +108,8 @@ pub(crate) fn embed(
         };
         schema.key = format!("{name}/{}", schema.name);
         let folder = dir.join("migrations").join(&schema.name);
-        let mut migrations = Vec::new();
-        for (name, path) in files(&folder)? {
-            let sql = std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
-            migrations.push((name, sql));
-        }
-        schema.migrations = migrations;
+        schema.migrations = read(&folder)?;
+        read_from.push((folder, schema.migrations.clone()));
     }
-    Ok(())
+    Ok(read_from)
 }

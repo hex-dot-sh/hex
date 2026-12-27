@@ -13,6 +13,9 @@
 //! (T95, D69). A `--release` build keeps the objects of its units in
 //! `target/cache/<binary>.release` and compiles only the units that
 //! changed (FV34, D383).
+//!
+//! When nothing changed at all, `hex build` stops before it checks the
+//! program ([`crate::fresh`], D395).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +29,7 @@ use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
 use crate::cli::{self, FAILED};
+use crate::fresh::{Fresh, Inputs};
 use crate::package;
 use crate::workspace::{self, Plan};
 
@@ -51,7 +55,8 @@ A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
 the functions that changed. A `--release` build keeps the program it
 compiled there too, and compiles it again only when the program changed.
-Deleting `target/` is always safe.
+When nothing changed since the last build, there is nothing to do and the
+binary stays as it is. Deleting `target/` is always safe.
 
 In a workspace (a `hex.toml` with `[workspace]`), `hex build` in the root
 builds every member that has `src/main.hex`, each binary in its member's
@@ -184,7 +189,7 @@ fn run_here(args: &[String]) -> ExitCode {
                     Path::new(""),
                     &pkg.name,
                     &pkg.mounts,
-                    false,
+                    Purpose::Binary,
                 )
                 .map(|(binary, _)| binary),
             ),
@@ -203,12 +208,25 @@ fn run_here(args: &[String]) -> ExitCode {
                 None,
                 &Mounts::default(),
                 &[],
-                false,
+                Purpose::Binary,
             )
             .map(|(binary, _)| binary),
         ),
         _ => usage("give one file to build, as in `hex build hello.hex`"),
     }
+}
+
+/// What a build is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// The binary, which is left as it is when nothing changed: `hex
+    /// build`.
+    Binary,
+    /// The binary, always built: for the commands that build a program to
+    /// run it, in a folder of their own.
+    Run,
+    /// [`Purpose::Run`], with the names of the compiled functions.
+    Listed,
 }
 
 fn opt_of(release: bool) -> Opt {
@@ -240,7 +258,7 @@ pub fn build_into(path: &Path, opt: Opt, dir: &Path) -> Result<PathBuf, u8> {
         None,
         &Mounts::default(),
         &[],
-        false,
+        Purpose::Run,
     )
     .map(|(binary, _)| binary)
 }
@@ -255,7 +273,7 @@ pub(crate) fn build_named(
     name: &str,
     mounts: &Mounts,
 ) -> Result<PathBuf, u8> {
-    named(path, opt, Target::host(), dir, name, mounts, false).map(|(binary, _)| binary)
+    named(path, opt, Target::host(), dir, name, mounts, Purpose::Run).map(|(binary, _)| binary)
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
@@ -267,7 +285,15 @@ pub(crate) fn build_listed(
     name: &str,
     mounts: &Mounts,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
-    named(path, opt, Target::host(), dir, name, mounts, true)
+    named(
+        path,
+        opt,
+        Target::host(),
+        dir,
+        name,
+        mounts,
+        Purpose::Listed,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,7 +304,7 @@ fn named(
     dir: &Path,
     name: &str,
     mounts: &Mounts,
-    listed: bool,
+    purpose: Purpose,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let package_dir = path
         .parent()
@@ -289,7 +315,16 @@ fn named(
             eprintln!("hex: {message}");
             FAILED
         })?;
-    compile(path, opt, target, dir, Some(name), mounts, &natives, listed)
+    compile(
+        path,
+        opt,
+        target,
+        dir,
+        Some(name),
+        mounts,
+        &natives,
+        purpose,
+    )
 }
 
 /// [`build_into`], also giving the name of each compiled function by its
@@ -307,7 +342,7 @@ pub(crate) fn build_into_listed(
         None,
         &Mounts::default(),
         &[],
-        true,
+        Purpose::Listed,
     )
 }
 
@@ -320,7 +355,7 @@ pub(crate) fn alone(path: &Path) -> bool {
 }
 
 /// Builds `path` into a binary in the directory `dir`; gives its path and,
-/// when `listed`, the names of its compiled functions, by index.
+/// for [`Purpose::Listed`], the names of its compiled functions, by index.
 #[allow(clippy::too_many_arguments)]
 fn compile(
     path: &Path,
@@ -330,7 +365,7 @@ fn compile(
     name: Option<&str>,
     mounts: &Mounts,
     natives: &[PathBuf],
-    listed: bool,
+    purpose: Purpose,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
@@ -367,9 +402,27 @@ fn compile(
         )));
     }
 
+    let fresh = match purpose {
+        Purpose::Binary => {
+            let stamp = cache_path(
+                &cache_root(path, name),
+                &format!("{}.stamp", cache_name(&stem, opt, target)),
+            );
+            let alone = name.is_none() && alone(path);
+            Fresh::new(stamp, path, alone, opt, target, &output, mounts, natives)
+        }
+        _ => None,
+    };
+    if fresh.as_ref().is_some_and(Fresh::is_built) {
+        if std::env::var_os("HEX_BUILD_STATS").is_some() {
+            eprintln!("hex: {stem}: up to date");
+        }
+        return Ok((output, HashMap::new()));
+    }
+
     let file = SourceFile::new(path.display().to_string(), text);
     compile_file(
-        path, file, opt, target, &output, &stem, name, mounts, natives, listed,
+        path, file, opt, target, &output, &stem, name, mounts, natives, purpose, fresh,
     )
 }
 
@@ -404,7 +457,8 @@ pub(crate) fn build_source(
         Some(name),
         mounts,
         &natives,
-        false,
+        Purpose::Run,
+        None,
     )
     .map(|(binary, _)| binary)
 }
@@ -421,7 +475,8 @@ fn compile_file(
     name: Option<&str>,
     mounts: &Mounts,
     natives: &[PathBuf],
-    listed: bool,
+    purpose: Purpose,
+    fresh: Option<Fresh>,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
@@ -460,6 +515,7 @@ fn compile_file(
     if errors > 0 {
         return Err(failed(path, errors));
     }
+    let warned = !diagnostics.is_empty();
 
     // The migrations of each schema (T228): the package's own, from the
     // package of a file given by name too, and its dependencies'.
@@ -473,7 +529,7 @@ fn compile_file(
     let own = own
         .as_ref()
         .map(|(dir, name)| (dir.as_path(), name.as_str()));
-    crate::migrations::embed(&mut checked, own, mounts).map_err(fail)?;
+    let migrations = crate::migrations::embed(&mut checked, own, mounts).map_err(fail)?;
     // The files of `Fs.embedText` and `Fs.embedBytes` (T447).
     let embedded = crate::embeds::read(&mut checked, &file, &res);
     if !embedded.is_empty() {
@@ -493,24 +549,44 @@ fn compile_file(
     if mounts.tzdata {
         program.embed_tzdata();
     }
-    // A package's program is `src/main.hex` in the package's directory.
+    let root = cache_root(path, name);
+    emit_for(&program, stem, opt, target, output, &root, natives).map_err(fail)?;
+    // A warning is given again by every build, so that program is always
+    // built.
+    if let (Some(fresh), true) = (fresh, !warned) {
+        let mut inputs = Inputs::default();
+        inputs.source(&file);
+        // The standard library is in `hex` itself.
+        for file in &res.files {
+            if !res.stdlib_files.contains(&file.id) {
+                inputs.source(&file.file);
+            }
+        }
+        for (folder, files) in migrations {
+            inputs.migrations(folder, &files);
+        }
+        crate::embeds::inputs(&checked, &mut inputs);
+        fresh.keep(&inputs);
+    }
+    let names = match purpose {
+        Purpose::Listed => symbols(&program, opt),
+        _ => HashMap::new(),
+    };
+    Ok((output.to_path_buf(), names))
+}
+
+/// The folder whose `target/` holds the cache of the program at `path`:
+/// the package's directory, as its program is `src/main.hex` there, or the
+/// file's; the workspace's root for a member of one (T188).
+fn cache_root(path: &Path, name: Option<&str>) -> PathBuf {
+    if let (Some(shared), Some(_)) = (shared_root(), name) {
+        return shared;
+    }
     let root = match name {
         Some(_) => path.parent().and_then(Path::parent),
         None => path.parent(),
     };
-    // A member of a workspace keeps its cache in the root's `target/`
-    // (T188).
-    let shared = shared_root();
-    let root = match (&shared, name) {
-        (Some(shared), Some(_)) => shared.as_path(),
-        _ => root.unwrap_or(Path::new("")),
-    };
-    emit_for(&program, stem, opt, target, output, root, natives).map_err(fail)?;
-    let names = match listed {
-        true => symbols(&program, opt),
-        false => HashMap::new(),
-    };
-    Ok((output.to_path_buf(), names))
+    root.unwrap_or(Path::new("")).to_path_buf()
 }
 
 /// The name of each compiled function by its symbol, for `hex prof`.
@@ -583,6 +659,20 @@ fn save_cache(cache: &Cache, path: &Path, keep_unused: bool) {
     }
 }
 
+/// The name of the cache of the binary `stem`, for `opt` and `target`.
+fn cache_name(stem: &str, opt: Opt, target: Target) -> String {
+    let mut name = stem.to_string();
+    if !target.native {
+        name = format!("{name}-{}", target.name());
+    }
+    // Apart from the functions of the Cranelift builds, so that neither
+    // build pushes out what the other left (D383).
+    if opt == Opt::Speed {
+        name.push_str(".release");
+    }
+    name
+}
+
 /// Runs `build` with the cache of the binary `stem`, for `opt` and
 /// `target`, and keeps what it left there: a file of its own, or the one
 /// that the workspace at `root` shares.
@@ -594,16 +684,8 @@ fn with_cache<T>(
     build: impl FnOnce(&mut Cache) -> Result<T, String>,
 ) -> Result<T, String> {
     let shared = shared_root().as_deref() == Some(root);
-    let mut name = if shared { "workspace" } else { stem }.to_string();
-    if !target.native {
-        name = format!("{name}-{}", target.name());
-    }
-    // Apart from the functions of the Cranelift builds, so that neither
-    // build pushes out what the other left (D383).
-    if opt == Opt::Speed {
-        name.push_str(".release");
-    }
-    let path = cache_path(root, &name);
+    let name = if shared { "workspace" } else { stem };
+    let path = cache_path(root, &cache_name(name, opt, target));
     if !shared {
         let mut cache = Cache::load(&path);
         let built = build(&mut cache)?;

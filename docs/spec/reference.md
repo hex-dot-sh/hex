@@ -736,7 +736,7 @@ let publish = (subs: Shared.t<Map.t<string, Channel.sender<string>>>, text) =>
 ```
 - **Later versions** may add Go-style `select` over several channels; `Task.timeout` covers its most common use.
 
-**Task stacks.** Each task reserves 1 MB of virtual memory for its stack, with a guard page at the end; the operating system backs only the pages a task actually touches, so an idle task costs one page (4 KB on Linux, 16 KB on Apple silicon). A stack overflow panics that task alone, and tail calls never grow the stack. A later runtime may switch to small stacks that are copied as they grow, as Go does, without any change to Hex code.
+**Task stacks.** A task's stack takes RAM only for the pages it has touched, so a waiting task usually costs one page (4 KB on Linux, 16 KB on Apple silicon). The stack may grow to 1 MB, a limit on how deep calls go and not memory each task uses; it is reserved as addresses only, with a guard below it. A stack overflow panics that task alone, and tail calls never grow the stack. A later runtime may switch to small stacks that are copied as they grow, as Go does, without any change to Hex code.
 
 ## 13. Programs and packages
 
@@ -920,7 +920,7 @@ Choices made for v0.1, with the main alternative to each.
 | Foreign code | Rust only, through #\[export\] of hex\_ffi; no raw pointers in Hex | Direct C through @extern in unsafe modules |
 | Code generation | Native code through Cranelift and LLVM | Emit Rust source and let rustc compile it |
 | Float equality | NaN equals NaN and sorts last; 0.0 equals -0.0 (SameValueZero) | IEEE comparison, with floats excluded from Eq, Ord and Hash as in Rust |
-| Task stacks | 1 MB virtual reservation per task with a guard page; overflow panics the task | Small stacks copied as they grow, as in Go |
+| Task stacks | RAM only for the pages a task touches, usually one while it waits; overflow panics the task | Small stacks copied as they grow, as in Go |
 | Development reload | hex dev rebuilds and restarts on every save | Hot code swapping that keeps in-memory state |
 | Expressions that never finish | No named type; return, panic, break and continue fit any expected type | A never type, as in TypeScript and Rust |
 | Catching failures | No raise or try/catch; Task.isolate turns a panic into a result | Exceptions with try/catch, as in OCaml and JavaScript |
