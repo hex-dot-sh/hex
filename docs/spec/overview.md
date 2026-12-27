@@ -192,7 +192,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 ### Benchmarks and targets
 
-The suite is run before every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
+CI checks the allocation and reference counts of the suite on every change, exactly. The whole suite is run before a release and at the end of a phase, against an older commit on the same machine; a benchmark that is more than 10% slower in both of two runs blocks the change, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
 
 | Benchmark | Measures | Target |
 | --- | --- | --- |

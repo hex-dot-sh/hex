@@ -331,7 +331,8 @@ dirinya; tidak ada jalur pencarian baru.
     programnya jalan (D163). Semuanya diperbaiki.
   - **Kalau job macOS dibatalkan** dengan "not acquired by Runner", GitHub
     kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
-  - **Tidak ikut:** `scripts/cross.sh`, `bench/`, dan macOS Intel (REL9).
+  - **Tidak ikut:** `scripts/cross.sh` dan macOS Intel (REL9). `bench/`
+    punya workflow sendiri, `.github/workflows/bench.yml` (D397).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
@@ -464,8 +465,8 @@ dirinya; tidak ada jalur pencarian baru.
   lalu dihapus; tidak ada yang terbit. Selesai kalau latihan jalan dari
   awal sampai akhir tanpa langkah yang tidak tertulis.
 - [ ] **REL20: v0.1.0.** Versi dinaikkan, `cargo test` penuh,
-  `bench/check.sh` penuh di mesin tenang, cek Linux penuh arm64 dan
-  x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
+  suite benchmark penuh di CI terhadap rilis sebelumnya (D397), cek Linux
+  penuh arm64 dan x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
   dan menyetujui perubahan tap. Sesudahnya uji asap dari alamat
   sungguhan di keempat platform: skrip install, `brew install`,
   `hex upgrade --check`, `hex add aurelle`, dan ekstensi editor yang
