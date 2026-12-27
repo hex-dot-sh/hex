@@ -245,7 +245,11 @@ unsafe impl Send for Send_ {}
 
 #[no_mangle]
 extern "C" fn probe_main() -> i32 {
-    std::panic::set_hook(Box::new(|_| {}));
+    std::panic::set_hook(Box::new(|panic| {
+        if panic.payload_as_str() != Some("inner") {
+            eprintln!("{panic}");
+        }
+    }));
     if std::env::args().nth(1).as_deref() == Some("panic") {
         println!("before");
         if deep(1) == (None, 10) {
@@ -318,12 +322,14 @@ extern "C" fn probe_main() -> i32 {
 
     let mut panics = Task::new(|| unwound("raise in a task", deep(1)));
     let mut other = Task::new(|| {
-        let (result, released) = deep(0);
-        assert_eq!(released, 10);
+        // Not how many it released: the other task releases in between.
+        let (result, _) = deep(0);
         println!("other task: went on and returned {}", result.unwrap());
     });
+    let before = RELEASED.load(Ordering::Relaxed);
     assert!(panics.go() && other.go());
     assert!(!panics.go() && !other.go());
+    assert_eq!(RELEASED.load(Ordering::Relaxed) - before, 20);
 
     let mut task = Task::new(|| {
         let caught = catch_unwind(AssertUnwindSafe(|| {
