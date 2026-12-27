@@ -33,7 +33,9 @@
 #                                   # (bench/check.sh --stats-only, T81)
 #
 # Needs `go`, `cargo`, `docker` and a release `hex` (cargo build --release -p hex-cli
-# -p hex-runtime). Timings are medians of several runs on this machine.
+# -p hex-runtime), or HEX_BIN: the path of another `hex`, with its
+# libhex_runtime.a beside it. Timings are medians of several runs on this
+# machine.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -51,8 +53,8 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-hex=$root/target/release/hex
-export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$root/target/release/libhex_runtime.a}
+hex=${HEX_BIN:-$root/target/release/hex}
+export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$(dirname "$hex")/libhex_runtime.a}
 (cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools -p hex-bench-trees -p hex-bench-json -p hex-bench-records)
 tools=$root/bench/target/release
 timeit=$tools/timeit

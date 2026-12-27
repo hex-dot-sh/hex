@@ -296,10 +296,14 @@ fn rebuilds_use_the_build_cache() {
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
 
-    // From the cache, the same binary.
+    // From the cache, the same binary. Without the one that is there, so
+    // that there is something to build (D395).
+    let gone = || std::fs::remove_file(dir.join("app")).unwrap();
+    gone();
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
     if release() {
+        gone();
         let built = build_command()
             .arg("app.hex")
             .env("HEX_BUILD_STATS", "1")
@@ -315,6 +319,7 @@ fn rebuilds_use_the_build_cache() {
 
     // A damaged cache is ignored, then written again.
     std::fs::write(&cache, b"HEXCACH1 not really").unwrap();
+    gone();
     assert_eq!(build_and_run(&dir, "app.hex"), "goodbye cache\n");
     assert!(std::fs::read(&cache).unwrap().len() > 100);
     let _ = std::fs::remove_dir_all(&dir);
@@ -337,6 +342,158 @@ fn rebuilds_use_the_build_cache() {
     assert!(built.status.success(), "{}", text(&built).1);
     assert!(dir.join(format!("target/cache/cached{suffix}")).is_file());
     assert!(!dir.join("src/target").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_build_with_nothing_changed_does_nothing() {
+    // D395: `hex build` stops when what the program is made of and its
+    // binary are as the last build left them, and only then.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(Fs.embedText(\"note.txt\"))\n  \
+                Console.log(Greeting.word)\n  \
+                Console.log(Lib.Name.name)\n  Ok()\n}\n";
+    let dir = test_package(
+        "fresh",
+        &[
+            ("src/main.hex", main),
+            ("src/greeting.hex", "pub let word = \"hello\"\n"),
+            (
+                "src/tables.hex",
+                "@deriving(Query.Table)\n@name(\"notes\")\n\
+                 pub type note = {@primary id: int}\n\
+                 pub let schema = Sqlite.schema(\"main\", [notes])\n",
+            ),
+            ("note.txt", "first note"),
+            (
+                "lib/hex.toml",
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+            ),
+            ("lib/src/name.hex", "pub let name = \"lib one\"\n"),
+        ],
+    );
+    let write = |file: &str, text: &str| {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let manifest = std::fs::read_to_string(dir.join("hex.toml")).unwrap()
+        + "\n[dependencies]\nlib = { path = \"lib\" }\n";
+    write("hex.toml", &manifest);
+    let run_build = |args: &[&str]| {
+        let built = build_command()
+            .args(args)
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        (built.status.success(), text(&built).1)
+    };
+    // Whether the build had something to do, and what the program prints.
+    let build = || {
+        let (ok, stderr) = run_build(&[]);
+        assert!(ok, "{stderr}");
+        let ran = Command::new(dir.join("fresh")).output().unwrap();
+        (stderr != "hex: fresh: up to date\n", text(&ran).0)
+    };
+    let binary = || std::fs::metadata(dir.join("fresh")).unwrap().modified();
+    let first = "first note\nhello\nlib one\n".to_string();
+    assert_eq!(build(), (true, first.clone()));
+    let written = binary().unwrap();
+    assert_eq!(build(), (false, first.clone()));
+    assert_eq!(build(), (false, first.clone()));
+    assert_eq!(binary().unwrap(), written, "the binary stays as it is");
+
+    // Saved again with the same text, nothing changed.
+    write("src/main.hex", main);
+    assert_eq!(build(), (false, first.clone()));
+
+    // Each kind of file the build reads, a dependency's too.
+    write("src/greeting.hex", "pub let word = \"howdy\"\n");
+    assert_eq!(build(), (true, "first note\nhowdy\nlib one\n".into()));
+    write("note.txt", "other note");
+    assert_eq!(build(), (true, "other note\nhowdy\nlib one\n".into()));
+    write("lib/src/name.hex", "pub let name = \"lib two\"\n");
+    let last = "other note\nhowdy\nlib two\n".to_string();
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+
+    // A new migration of a schema the program has, then a changed one.
+    let migration = "migrations/main/0001_init.sql";
+    write(
+        "src/main.hex",
+        &main.replace("  Ok()", "  let _ = Tables.schema\n  Ok()"),
+    );
+    assert_eq!(build(), (true, last.clone()));
+    write(migration, "create table notes (id integer);\n");
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+    write(migration, "create table notes (id integer, x text);\n");
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+
+    // A new file may give its name to a module that is used: here, twice.
+    write("src/more/Greeting.hex", "pub let word = \"twice\"\n");
+    let (ok, stderr) = run_build(&[]);
+    assert!(!ok && stderr.contains("Greeting"), "{stderr}");
+    std::fs::remove_dir_all(dir.join("src/more")).unwrap();
+    assert_eq!(build(), (false, last.clone()));
+
+    // An error is given by each build, and undone it is as if never made.
+    write("src/greeting.hex", "pub let word: int = \"howdy\"\n");
+    for _ in 0..2 {
+        let (ok, stderr) = run_build(&[]);
+        assert!(!ok && stderr.contains("greeting.hex"), "{stderr}");
+    }
+    write("src/greeting.hex", "pub let word = \"howdy\"\n");
+    assert_eq!(build(), (false, last.clone()));
+
+    // A setting in `hex.toml`.
+    write("hex.toml", &format!("{manifest}\n[build]\ntzdata = true\n"));
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+
+    // The binary: another in its place, and none. It is removed first, as
+    // Linux may refuse to write to a file that has just run (ETXTBSY).
+    std::fs::remove_file(dir.join("fresh")).unwrap();
+    std::fs::write(dir.join("fresh"), "not it").unwrap();
+    assert_eq!(build(), (true, last.clone()));
+    std::fs::remove_file(dir.join("fresh")).unwrap();
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+
+    // A damaged stamp, and no `target/`.
+    let suffix = if release() { ".release" } else { "" };
+    let stamp = dir.join(format!("target/cache/fresh{suffix}.stamp"));
+    let whole = std::fs::read(&stamp).unwrap();
+    std::fs::write(&stamp, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(build(), (true, last.clone()));
+    std::fs::remove_dir_all(dir.join("target")).unwrap();
+    assert_eq!(build(), (true, last.clone()));
+    assert_eq!(build(), (false, last.clone()));
+
+    // A build of the other kind leaves its own binary in the same place.
+    if cfg!(feature = "llvm") {
+        let other = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args((!release()).then_some("--release"))
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(other.status.success(), "{}", text(&other).1);
+        assert_eq!(build(), (true, last.clone()));
+        assert_eq!(build(), (false, last));
+    }
+
+    // A warning is given each time.
+    write(
+        "src/greeting.hex",
+        "pub let word = switch 1 {\n| _ => \"one\"\n| 2 => \"two\"\n}\n",
+    );
+    for _ in 0..2 {
+        let (ok, stderr) = run_build(&[]);
+        assert!(ok && stderr.contains("unreachable case"), "{stderr}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -23854,6 +24011,7 @@ fn a_release_build_compiles_only_the_units_that_changed() {
     assert_eq!(again, all);
     assert!(alone == many, "the binary depends on the number of threads");
 
+    std::fs::remove_file(dir.join("app")).unwrap();
     let (none, cached, _) = build("40", "0");
     assert_eq!(none, 0);
     assert!(cached == many, "the binary from the cache is another one");
@@ -25186,6 +25344,7 @@ fn changing_a_derive_compiles_its_types_again() {
     let (first, printed) = build();
     assert!(first > 0);
     assert_eq!(printed, "{\"x\":1,\"y\":2}\n{\"width\":3}\n");
+    std::fs::remove_file(dir.join("shapes")).unwrap();
     assert_eq!(build(), (0, printed.clone()));
     std::fs::write(
         dir.join("src/codec.hex"),

@@ -19,6 +19,7 @@ mod doc;
 mod embeds;
 mod fetch;
 mod fmt;
+mod fresh;
 mod link;
 mod lsp;
 mod migrations;

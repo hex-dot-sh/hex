@@ -114,7 +114,7 @@ let testLoad = () => Fs.withMemory(files, () => loadConfig("app.toml"))
 Code is written in direct style, like Go, and runs on green threads. Data races cannot happen: shared data is immutable, `let mut` variables never leave their task, and data that many tasks change lives in `Shared`.
 
 - **No colored functions.** The runtime suspends a task whenever it waits on io, so there is no `async`/`await` split.
-- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using epoll or kqueue depending on the OS. Each task reserves 1 MB of virtual stack with a guard page; only touched pages use RAM, and an overflow panics that task alone.
+- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using epoll or kqueue depending on the OS. A waiting task usually holds one page of RAM for its stack (4 KB on Linux, 16 KB on Apple silicon), which grows only as the task goes deeper, and an overflow panics that task alone.
 - **Structured tasks.** `Task.scope` guarantees every task finishes before the scope returns; failure and cancellation propagate to siblings.
 - **Three tools.** `Task` runs work at the same time, `Shared` holds a value many tasks read and change, and `Channel` passes values between tasks. Immutable values cross threads freely, and there are no user-visible locks.
 - **Cheap counts.** Reference counts stay non-atomic until a value is first shared across threads, then switch to atomic, as in Lean 4.
@@ -192,7 +192,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 ### Benchmarks and targets
 
-The suite is run before every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
+CI checks the allocation and reference counts of the suite on every change, exactly. The whole suite is run before a release and at the end of a phase, against an older commit on the same machine; a benchmark that is more than 10% slower in both of two runs blocks the change, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
 
 | Benchmark | Measures | Target |
 | --- | --- | --- |

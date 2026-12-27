@@ -8,6 +8,11 @@
 #   bench/check.sh --update          # the run becomes the baseline
 #   bench/check.sh --stats-only      # HEX_STATS only: fast, no timing,
 #                                    # for Docker (D47) as for macOS
+#   bench/check.sh --against <dir>   # the whole suite, against the `hex` and
+#                                    # libhex_runtime.a in <dir>, here and now
+#
+# On GitHub it is .github/workflows/bench.yml: --stats-only for every push
+# to main, and --against by hand.
 #
 # - A time more than 5% slower, or requests per second more than 5% fewer,
 #   fails. Timings on a laptop are noisy, so a run that looks slower is run
@@ -15,39 +20,77 @@
 # - HEX_STATS counts are compared exactly: more allocations or count
 #   changes fail; fewer are an improvement, to record with --update.
 # - A baseline belongs to one machine: timings from another are not
-#   comparable. Stats depend only on the platform.
+#   comparable. Stats depend only on the platform. --against needs no
+#   baseline: both compilers build the same benchmarks and take turns, so it
+#   also works on a machine that is a different one each time.
+# - TOLERANCE is another percentage than 5. With REPORT=<dir>, the tables
+#   and the numbers of every run are kept there.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 update=
 stats=
-for arg in "$@"; do
-    case $arg in
+against=
+usage() {
+    echo "usage: bench/check.sh [--update] [--stats-only] | --against <dir>" >&2
+    exit 2
+}
+while [[ $# -gt 0 ]]; do
+    case $1 in
         --update) update=1 ;;
         --stats-only) stats=1 ;;
-        *)
-            echo "usage: bench/check.sh [--update] [--stats-only]" >&2
-            exit 2
+        --against)
+            [[ $# -ge 2 ]] || usage
+            against=$2
+            shift
             ;;
+        *) usage ;;
     esac
+    shift
 done
+[[ -z $against || -z $update$stats ]] || usage
+if [[ -n $against ]]; then
+    against=$(cd "$against" && pwd)
+    for file in hex libhex_runtime.a; do
+        if [[ ! -f $against/$file ]]; then
+            echo "there is no $file in $against" >&2
+            exit 2
+        fi
+    done
+fi
+tolerance=${TOLERANCE:-5}
 platform=$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
 baseline=$root/bench/baseline/$platform${stats:+-stats}.tsv
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
-run() {
-    if [[ -n $stats ]]; then
-        STATS_ONLY=1 RESULTS=$1 "$root/bench/suite.sh" >/dev/null
-    else
-        RESULTS=$1 "$root/bench/suite.sh" >/dev/null
+finish() {
+    if [[ -n ${REPORT:-} ]]; then
+        mkdir -p "$REPORT"
+        cp "$work"/*.tsv "$work"/*.md "$work"/*.txt "$REPORT/" 2>/dev/null || true
     fi
+    rm -rf "$work"
+}
+trap finish EXIT
+
+# One run of the suite: its numbers in $work/<name>.tsv, its table in
+# $work/<name>.md. A second argument is the folder of another `hex`.
+run() {
+    local name=$1 dir=${2:-}
+    (
+        if [[ -n $dir ]]; then
+            export HEX_BIN=$dir/hex HEX_RUNTIME_LIB=$dir/libhex_runtime.a
+        fi
+        STATS_ONLY=$stats RESULTS=$work/$name.tsv "$root/bench/suite.sh" >"$work/$name.md"
+    )
 }
 
 (cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools)
 compare=$root/bench/target/release/compare
 
-run "$work/first.tsv"
+if [[ -n $against ]]; then
+    baseline=$work/base-first.tsv
+    run base-first "$against"
+fi
+run first
 if [[ -n $update ]]; then
     mkdir -p "$(dirname "$baseline")"
     cp "$work/first.tsv" "$baseline"
@@ -60,9 +103,9 @@ if [[ ! -f $baseline ]]; then
 fi
 
 regressed() { sed -n '/^regressed:$/,$p' "$1" | tail -n +2 | sort; }
-if "$compare" "$baseline" "$work/first.tsv" >"$work/first.txt"; then
+if "$compare" "$baseline" "$work/first.tsv" "$tolerance" >"$work/first.txt"; then
     sed '/^regressed:$/,$d' "$work/first.txt"
-    echo "no regression against $baseline"
+    echo "no regression against ${against:-$baseline}"
     exit 0
 fi
 if [[ -n $stats ]]; then
@@ -72,12 +115,16 @@ if [[ -n $stats ]]; then
     exit 1
 fi
 echo "slower than the baseline; running the suite again to tell noise from a regression" >&2
-run "$work/second.tsv"
-"$compare" "$baseline" "$work/second.tsv" >"$work/second.txt" || true
+if [[ -n $against ]]; then
+    baseline=$work/base-second.tsv
+    run base-second "$against"
+fi
+run second
+"$compare" "$baseline" "$work/second.tsv" "$tolerance" >"$work/second.txt" || true
 sed '/^regressed:$/,$d' "$work/second.txt"
 both=$(comm -12 <(regressed "$work/first.txt") <(regressed "$work/second.txt"))
 if [[ -z $both ]]; then
-    echo "slower only once: noise, no regression against $baseline"
+    echo "slower only once: noise, no regression against ${against:-$baseline}"
     exit 0
 fi
 echo "regressed in both runs:" >&2

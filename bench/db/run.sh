@@ -53,7 +53,7 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 
-hex=$root/target/release/hex
+hex=${HEX_BIN:-$root/target/release/hex}
 [[ -x $hex ]] || hex=$root/target/debug/hex
 export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$(dirname "$hex")/libhex_runtime.a}
 
@@ -129,6 +129,10 @@ if [[ ${JS:-1} != 0 ]] && command -v bun >/dev/null; then
     langs+=(bun)
 fi
 
+# The long report of `time`: BSD's flag, or GNU's.
+time_flag=-l
+[[ $(uname -s) == Darwin ]] || time_flag=-v
+
 # Runs `$lang` once. Prints: queries, user seconds, system seconds, rss bytes.
 sample() {
     local lang=$1 engine=$2 test=$3
@@ -136,7 +140,7 @@ sample() {
     # A private copy, so one language's WAL cannot corrupt the next run.
     # bun:sqlite's workers sometimes crash while opening the file; try again.
     local dbcopy=$work/run.db
-    local runner=(/usr/bin/time -l)
+    local runner=(/usr/bin/time "$time_flag")
     case $lang in
         hex) runner+=("$work/hex/bench-db-hex") ;;
         hexq) runner+=("$work/hex-query/bench-db-hex-query") ;;

@@ -12858,6 +12858,60 @@ dijawab D377 (`0.1.0-pre.1`).
     paketnya di spec, dan catatan sejarah.
 - **Status:** dibuat.
 
+## [2026-12-26] D395. `hex build` berhenti kalau tidak ada yang berubah (melengkapi D69 dan D383)
+- **Konteks:** cache fungsi (D69) dan cache unit (D383) hanya melewati
+  codegen. Build tanpa perubahan tetap mengecek, menurunkan ke IR dan menaut
+  seluruh program: 2,3–3 s untuk 100.000 baris, lawan 0,07 s di Go.
+- **Keputusan (Damaera, 2026-12-26):** build yang berhasil menulis
+  `target/cache/<binary>.stamp`. Build berikutnya berhenti di awal kalau
+  semuanya masih sama:
+  - isi setiap file yang dibaca: sumber, dependency, file `Fs.embed*` dan
+    migrasi;
+  - daftar file `.hex` di tiap `src/`, karena file baru bisa mengganti arti
+    nama modul;
+  - `hex.toml`, opsi build, `hex`, runtime, crate native, `cc`, dan variabel
+    lingkungan yang dibaca linker;
+  - binary-nya: ukuran, waktu tulis, inode dan izin.
+- **Rincian:**
+  - Yang dicatat adalah isi yang benar-benar dibaca build, bukan isi file
+    saat build selesai. File yang disimpan di tengah build tetap dianggap
+    perubahan.
+  - Program dengan peringatan tidak dicatat, supaya peringatannya muncul di
+    setiap build.
+  - Hanya `hex build`. `hex dev`, `hex test` dan `hex prof` tetap mem-build.
+  - Crate native tetap diperiksa `cargo` di setiap build.
+  - `HEX_BUILD_STATS` mencetak "up to date".
+- **Batas:** `cc` di macOS hanya perantara, jadi Xcode yang diperbarui tidak
+  terlihat. Hapus binary atau `target/` untuk menaut ulang.
+- **Nomor:** D392–D394 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D397. Benchmark dijalankan di CI (mengubah D61)
+- **Konteks:** suite penuh butuh mesin yang tenang, dan laptop ini hampir
+  tidak pernah tenang, jadi tabel angka akhir M7 (T436) tertunda sejak
+  2026-12-23. Runner GitHub tidak menjalankan pekerjaan lain selama satu
+  job, tetapi mesinnya berganti tiap kali dan hostnya dipakai bersama.
+- **Keputusan (Damaera, 2026-12-27):** benchmark di CI saja. Bentuknya
+  (`.github/workflows/bench.yml`):
+  - **Hitungan:** `bench/check.sh --stats-only` di setiap push ke `main`
+    dan pull request yang menyentuh kode, di macOS arm64, Linux arm64 dan
+    x86-64, dibandingkan persis dengan `bench/baseline/*-stats.tsv`.
+  - **Suite penuh:** dijalankan dengan tangan. Baseline waktu tidak bisa
+    dipakai di mesin yang berganti, jadi job yang sama mem-build commit
+    lama juga dan keduanya diukur bergantian (`bench/check.sh
+    --against`). Yang lebih lambat 10% di kedua putaran gagal.
+  - PostgreSQL dan SQLite hanya di Linux: runner macOS tidak punya Docker.
+- **Akibatnya:** angka req/s dan ms dari CI tidak dibandingkan dengan
+  angka M5 dan M6 di `docs/bench/`, yang dari Apple M3 Pro. Yang bisa
+  dibaca bersama adalah rasio terhadap Go dan Rust, dan itu pun
+  bergantung CPU-nya. `bench/baseline/darwin-arm64.tsv` tetap ada untuk
+  dijalankan di laptop. Kalimat di overview ("Benchmarks and targets")
+  diubah menurut ini.
+- **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** dibuat. Hitungan lolos di ketiga runner (2026-12-27); suite penuh
+  menunggu workflow-nya ada di `main`.
+
 ## [2026-12-27] D398. Windows sebagai target build (mengubah D113)
 - **Konteks:** D113 menunda Windows sampai ada keputusan baru. Yang
   dibutuhkan adalah hasil build yang jalan di Windows, misalnya game yang
