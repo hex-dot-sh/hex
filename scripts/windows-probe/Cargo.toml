@@ -1,0 +1,16 @@
+# See build.sh. Not a member of the workspace: it goes away when Hex has a
+# Windows target.
+[package]
+name = "windows-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "probe"
+crate-type = ["staticlib"]
+
+[profile.release]
+debug = false
+
+[workspace]
