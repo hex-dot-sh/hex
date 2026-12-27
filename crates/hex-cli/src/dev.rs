@@ -113,6 +113,27 @@ fn snapshot_dev(
     files
 }
 
+/// What to compare with after a build: the files as they were `before` it,
+/// so that one saved, added or removed meanwhile is a change, but as they
+/// are `now` for what the build itself writes, a crate's `native.hex`
+/// (T108) and `Cargo.lock`, and for the `embedded` files it only just
+/// named.
+fn after_build(before: &Snapshot, now: Snapshot, embedded: &[PathBuf]) -> Snapshot {
+    let written = |path: &Path| {
+        path.file_name()
+            .is_some_and(|name| name == "native.hex" || name == "Cargo.lock")
+    };
+    let mut seen = before.clone();
+    seen.retain(|path, _| !written(path));
+    for (path, state) in now {
+        let named = embedded.contains(&path) && !before.contains_key(&path);
+        if written(&path) || named {
+            seen.insert(path, state);
+        }
+    }
+    seen
+}
+
 /// The `.sql` files under `dir`.
 fn walk_sql(dir: &Path, files: &mut Snapshot) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -354,11 +375,16 @@ pub fn run(args: &[String]) -> ExitCode {
         reload,
         guard,
     };
+    // Before the first build, so that a file saved while it runs is a
+    // change.
+    let before = snapshot_dev(&watch, &native_dirs, &[], below);
     dev.restart();
-    // After the first build, so a generated `src/native.hex` is already
-    // part of what we compare (T108).
     let mut embedded = crate::embeds::wanted();
-    let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
+    let mut seen = after_build(
+        &before,
+        snapshot_dev(&watch, &native_dirs, &embedded, below),
+        &embedded,
+    );
     loop {
         std::thread::sleep(POLL);
         dev.check_exit();
@@ -383,7 +409,11 @@ pub fn run(args: &[String]) -> ExitCode {
         let wanted = crate::embeds::wanted();
         if wanted != embedded {
             embedded = wanted;
-            seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
+            seen = after_build(
+                &seen,
+                snapshot_dev(&watch, &native_dirs, &embedded, below),
+                &embedded,
+            );
         }
     }
 }
@@ -536,6 +566,39 @@ mod tests {
             beside
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_saved_during_a_build_is_a_change() {
+        let at = |n: u64| (Some(SystemTime::UNIX_EPOCH + Duration::from_secs(n)), n);
+        let files = |list: &[(&str, u64)]| -> Snapshot {
+            list.iter().map(|(p, n)| (p.into(), at(*n))).collect()
+        };
+        let before = files(&[("src/main.hex", 1), ("native/src/lib.rs", 1)]);
+        let wrote = [("src/native.hex", 2), ("native/Cargo.lock", 2)];
+        let embedded = [PathBuf::from("note.txt")];
+
+        // What the build writes and names is no change.
+        let mut now = before.clone();
+        now.extend(files(&wrote));
+        now.extend(files(&[("note.txt", 1)]));
+        assert_eq!(after_build(&before, now.clone(), &embedded), now);
+
+        // A file saved, added or removed meanwhile is.
+        for (path, n) in [("native/src/lib.rs", 2), ("src/new.hex", 2)] {
+            let mut saved = now.clone();
+            saved.extend(files(&[(path, n)]));
+            assert_ne!(after_build(&before, saved.clone(), &embedded), saved);
+        }
+        let mut removed = now.clone();
+        removed.remove(Path::new("native/src/lib.rs"));
+        assert_ne!(after_build(&before, removed.clone(), &embedded), removed);
+
+        // An embedded file it knew before is as any other.
+        let known = now.clone();
+        let mut saved = now;
+        saved.extend(files(&[("note.txt", 2)]));
+        assert_ne!(after_build(&known, saved.clone(), &embedded), saved);
     }
 
     #[test]
