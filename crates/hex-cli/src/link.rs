@@ -9,6 +9,7 @@
 //!   - A Linux target, from any host, by `zig cc` with musl, statically.
 //!   - A macOS target from Linux by `zig cc` with the macOS SDK that
 //!     `SDKROOT` names, which Apple does not let anyone ship.
+//!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
 //!
 //! `[native]` crates built for another target compile their C code with
 //! `zig cc` too, through a wrapper this writes ([`cargo_for`]).
@@ -82,14 +83,17 @@ enum Linker {
     ZigLinux,
     /// `zig cc` with the macOS SDK at `SDKROOT`.
     ZigMacos,
+    /// `zig cc`, for Windows with the mingw ABI.
+    ZigWindows,
 }
 
 fn linker(target: Target, host: Target) -> Linker {
     match (target.native, target.os, host.os) {
         (true, _, _) => Linker::Host,
         (false, Os::Linux, _) => Linker::ZigLinux,
+        (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
-        (false, Os::Macos, Os::Linux) => Linker::ZigMacos,
+        (false, Os::Macos, _) => Linker::ZigMacos,
     }
 }
 
@@ -98,7 +102,7 @@ fn linker(target: Target, host: Target) -> Linker {
 pub(crate) fn check_linker(target: Target) -> Result<(), String> {
     match linker(target, Target::host()) {
         Linker::Host | Linker::AppleArch => Ok(()),
-        Linker::ZigLinux => zig(target).map(|_| ()),
+        Linker::ZigLinux | Linker::ZigWindows => zig(target).map(|_| ()),
         Linker::ZigMacos => {
             zig(target)?;
             sdk(target).map(|_| ())
@@ -150,7 +154,7 @@ pub(crate) fn link(
     let kind = linker(target, Target::host());
     let mut cc = match kind {
         Linker::Host | Linker::AppleArch => Command::new("cc"),
-        Linker::ZigLinux | Linker::ZigMacos => {
+        Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => {
             let mut zig = Command::new(zig(target)?);
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
@@ -175,7 +179,7 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos => cc.arg(native),
+            Os::Macos | Os::Windows => cc.arg(native),
             Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
         };
     }
@@ -192,6 +196,8 @@ pub(crate) fn link(
         // too, so a program built with `--target` has no symbol table. On
         // macOS debug info is never copied into the program.
         Os::Linux => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
+        // Without debug info zig writes no `.pdb` beside the program.
+        Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
     };
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
@@ -205,6 +211,12 @@ pub(crate) fn link(
         (Os::Linux, true) => {
             cc.args(["-static", "-lunwind"]);
         }
+        // The libraries of Windows that the runtime calls: the program
+        // loads only those it uses. The unwinder is zig's.
+        (Os::Windows, _) => {
+            cc.arg("-lunwind");
+            cc.args(WINDOWS_LIBRARIES.map(|name| format!("-l{name}")));
+        }
         // What the Rust standard library in the runtime needs.
         (Os::Linux, false) => {
             cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
@@ -212,7 +224,7 @@ pub(crate) fn link(
     }
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
-        Linker::ZigLinux | Linker::ZigMacos => "zig cc",
+        Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -227,6 +239,22 @@ pub(crate) fn link(
         ))
     }
 }
+
+/// What the Rust standard library, mimalloc and TLS need of Windows.
+const WINDOWS_LIBRARIES: [&str; 12] = [
+    "kernel32",
+    "ntdll",
+    "userenv",
+    "ws2_32",
+    "dbghelp",
+    "api-ms-win-core-synch-l1-2-0",
+    "psapi",
+    "shell32",
+    "user32",
+    "advapi32",
+    "bcrypt",
+    "crypt32",
+];
 
 /// The function that finds what to run when a panic unwinds: the one name
 /// of Rust's standard library that is the same in every version of it.
@@ -312,7 +340,7 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
-    if target.os != Os::Linux && Target::host().os == Os::Macos {
+    if target.os == Os::Macos && Target::host().os == Os::Macos {
         return Ok(());
     }
     zig(target)?;
@@ -421,6 +449,8 @@ mod tests {
             ("aarch64-linux", linux, Linker::ZigLinux),
             ("x86_64-linux", linux, Linker::ZigLinux),
             ("aarch64-macos", linux, Linker::ZigMacos),
+            ("x86_64-windows", mac, Linker::ZigWindows),
+            ("x86_64-windows", linux, Linker::ZigWindows),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");

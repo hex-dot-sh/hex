@@ -30,7 +30,7 @@
 //! verifier runs in a debug `hex`, which the compiler's tests use, and
 //! not in the release `hex` that users build with.
 
-use crate::target::Target;
+use crate::target::{Os, Target};
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex};
 
@@ -309,6 +309,14 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
+    // A stack on Windows grows page by page as it is touched, so a large
+    // frame touches each of its pages in order (D398).
+    if target.os == Os::Windows {
+        flags
+            .set("enable_probestack", "true")
+            .and_then(|()| flags.set("probestack_strategy", "inline"))
+            .map_err(|e| e.to_string())?;
+    }
     let isa = if target.native {
         cranelift_native::builder().map_err(|e| e.to_string())?
     } else {
@@ -520,6 +528,14 @@ impl Backend {
     fn signature(&self, params: &[Ty], ret: Ty, parts: &[Ty], conv: Conv) -> Signature {
         let pointer = self.pointer();
         let mut signature = Signature::new(self.call_conv(conv));
+        // The runtime's functions with 128-bit numbers (`wide_abi` in
+        // `hex-ffi`).
+        let wide = |ty: &Ty| matches!(ty, Ty::Int { bits: 128, .. });
+        if signature.call_conv == CallConv::WindowsFastcall
+            && (wide(&ret) || params.iter().any(wide))
+        {
+            signature.call_conv = CallConv::SystemV;
+        }
         // Across the C convention a narrow integer or `bool` is extended by
         // the caller, as arm64 macOS asks and as rustc assumes for an
         // exported Rust function (T108); the LLVM backend does the same.

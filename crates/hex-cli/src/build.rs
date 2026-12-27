@@ -23,7 +23,7 @@ use std::process::ExitCode;
 
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
@@ -70,10 +70,11 @@ Options:
   --release          Optimize the build with LLVM; without it, Cranelift
                      builds quickly
   --target <target>  Build for another machine: x86_64-linux,
-                     aarch64-linux, x86_64-macos or aarch64-macos (arm64
-                     is aarch64). A Linux binary is linked statically
-                     with musl by `zig cc`, so it runs on any
-                     distribution; building for macOS on Linux needs
+                     aarch64-linux, x86_64-macos, aarch64-macos (arm64
+                     is aarch64) or x86_64-windows. A Linux binary is
+                     linked statically with musl by `zig cc`, so it runs
+                     on any distribution; a Windows one, also by `zig
+                     cc`, is an `.exe`; building for macOS on Linux needs
                      SDKROOT. The runtime for each target comes with
                      `hex` in `runtimes/`, or set HEX_RUNTIME_DIR.
 ";
@@ -390,7 +391,10 @@ fn compile(
             .to_string(),
     };
     // `cc -o src` cannot replace a directory, and says so badly (T59a).
-    let output = dir.join(&stem);
+    let output = dir.join(match target.os {
+        Os::Windows => format!("{stem}.exe"),
+        _ => stem.clone(),
+    });
     if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),

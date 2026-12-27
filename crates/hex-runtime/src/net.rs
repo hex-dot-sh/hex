@@ -75,6 +75,8 @@ pub(crate) fn record(call: &str, error: &io::Error, address: &str) {
 /// The status and Node's code for `error`.
 pub(crate) fn classify(error: &io::Error) -> (i64, &'static str) {
     if let Some(errno) = error.raw_os_error() {
+        #[cfg(windows)]
+        let errno = crate::windows::socket_code(errno);
         let found = match errno {
             libc::ECONNREFUSED => Some((REFUSED, "ECONNREFUSED")),
             libc::ECONNRESET => Some((RESET, "ECONNRESET")),
@@ -159,6 +161,14 @@ pub(crate) fn wait_for(registration: &Registration, read: bool, deadline: Option
 
 /// Writing to a socket the peer closed must give `EPIPE`, not end the
 /// program, as in Node.
+///
+/// Windows has no such signal.
+#[cfg(windows)]
+pub(crate) fn ignore_sigpipe() {}
+
+/// Writing to a socket the peer closed must give `EPIPE`, not end the
+/// program, as in Node.
+#[cfg(unix)]
 pub(crate) fn ignore_sigpipe() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: setting a signal's disposition to ignore.
@@ -871,21 +881,35 @@ pub unsafe extern "C" fn hex_net_set_no_delay(socket: *const Header, on: bool) {
 /// `socket` must be a live socket.
 #[no_mangle]
 pub unsafe extern "C" fn hex_net_set_keep_alive(socket: *const Header, on: bool, delay_ns: i64) {
-    use std::os::fd::AsRawFd;
     let socket = inner_of::<Socket>(socket);
     let Some(stream) = &socket.stream else {
         return;
     };
+    set_keep_alive(stream, on, delay_ns);
+}
+
+#[cfg(windows)]
+fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
+    use std::os::windows::io::AsRawSocket;
+    let seconds = (on && delay_ns > 0).then(|| (delay_ns / 1_000_000_000).max(1) as i32);
+    crate::windows::socket::keep_alive(stream.as_raw_socket(), on, seconds);
+}
+
+#[cfg(unix)]
+fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
+    use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
     let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| {
-        // SAFETY: an int option on a socket this object owns.
-        libc::setsockopt(
-            fd,
-            level,
-            name,
-            (&raw const value).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        );
+        // SAFETY: an int option on the socket of a live stream.
+        unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                name,
+                (&raw const value).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
     };
     set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, on as libc::c_int);
     if on && delay_ns > 0 {

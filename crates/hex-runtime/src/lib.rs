@@ -44,6 +44,7 @@ pub mod object;
 pub mod once;
 pub mod panic;
 pub mod process;
+#[cfg_attr(windows, path = "windows/prof.rs")]
 pub mod prof;
 pub mod reactor;
 pub mod regex;
@@ -60,3 +61,5 @@ pub mod test;
 pub mod tls;
 pub mod toml;
 pub mod unwind;
+#[cfg(windows)]
+pub(crate) mod windows;

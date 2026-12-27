@@ -76,6 +76,16 @@ fn memory() -> usize {
     if known != 0 {
         return known;
     }
+    #[cfg(windows)]
+    let total = crate::windows::memory().unwrap_or(usize::MAX);
+    #[cfg(unix)]
+    let total = physical();
+    MEMORY.store(total, Ordering::Relaxed);
+    total
+}
+
+#[cfg(unix)]
+fn physical() -> usize {
     // SAFETY: `sysconf` only reads.
     let (pages, page) = unsafe {
         (
@@ -83,12 +93,10 @@ fn memory() -> usize {
             libc::sysconf(libc::_SC_PAGESIZE),
         )
     };
-    let total = match (usize::try_from(pages), usize::try_from(page)) {
+    match (usize::try_from(pages), usize::try_from(page)) {
         (Ok(pages), Ok(page)) if pages > 0 && page > 0 => pages.saturating_mul(page),
         _ => usize::MAX,
-    };
-    MEMORY.store(total, Ordering::Relaxed);
-    total
+    }
 }
 
 /// Gives back what [`object`] gave.

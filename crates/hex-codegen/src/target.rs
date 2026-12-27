@@ -6,6 +6,8 @@
 //! Linux target given that way is linked statically with musl, so the
 //! binary runs on any distribution; a build for the host itself stays
 //! dynamic with the host's C library.
+//!
+//! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
 
 /// A processor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,6 +21,8 @@ pub enum Arch {
 pub enum Os {
     Linux,
     Macos,
+    /// With the mingw ABI.
+    Windows,
 }
 
 /// A machine to build for.
@@ -34,11 +38,12 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 4] = [
+    pub const ALL: [&'static str; 5] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
         "aarch64-macos",
+        "x86_64-windows",
     ];
 
     /// The machine `hex` runs on.
@@ -70,6 +75,7 @@ impl Target {
         let os = match os {
             "linux" => Os::Linux,
             "macos" => Os::Macos,
+            "windows" if arch == Arch::X86_64 => Os::Windows,
             _ => return None,
         };
         Some(Target {
@@ -87,6 +93,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux) => "aarch64-linux",
             (Arch::X86_64, Os::Macos) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos) => "aarch64-macos",
+            (_, Os::Windows) => "x86_64-windows",
         }
     }
 
@@ -99,6 +106,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-darwin",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
+            (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
         }
     }
 
@@ -111,6 +119,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-unknown-linux-gnu",
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-macosx11.0.0",
             (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
+            (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
         }
     }
 
@@ -124,6 +133,7 @@ impl Target {
             (Arch::Aarch64, Os::Linux, false) => "aarch64-linux-gnu.2.28",
             (Arch::X86_64, Os::Macos, _) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
+            (_, Os::Windows, _) => "x86_64-windows-gnu",
         }
     }
 

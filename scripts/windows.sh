@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Programs built with `hex build --target x86_64-windows` (D398), and run on
+# Windows, where they must do what they do here.
+#
+#   scripts/windows.sh build <dir>   # on macOS or Linux: the programs, debug
+#                                    # and --release, with what each prints
+#   scripts/windows.sh run <dir>     # on Windows (Git Bash): runs and compares
+#
+# `build` needs target/debug/hex with its runtime beside it, and the runtime
+# for Windows (`scripts/runtimes.sh`), under HEX_RUNTIME_DIR if elsewhere.
+# The programs are those of examples/m1 and crates/hex-cli/tests/windows.
+set -euo pipefail
+
+# What every program is given: a space, and a letter outside ASCII.
+args=(--port "two words" "hé")
+
+build() {
+    local root hex out work
+    root=$(cd "$(dirname "$0")/.." && pwd)
+    hex=$root/target/debug/hex
+    mkdir -p "$1"
+    out=$(cd "$1" && pwd)
+    work=$(mktemp -d)
+    trap "rm -rf '$work'" EXIT
+    cp "$root"/examples/m1/*.hex "$root"/crates/hex-cli/tests/windows/*.hex \
+        "$root"/crates/hex-cli/tests/many_parts.hex "$work"
+    cp "$0" "$out/windows.sh"
+    cd "$work"
+    local file name mode flags status
+    for file in *.hex; do
+        name=${file%.hex}
+        "$hex" build "$file"
+        status=0
+        HEX_LEAK_CHECK=1 "./$name" "${args[@]}" >"$out/$name.out" 2>"$out/$name.err" || status=$?
+        echo "$status" >"$out/$name.status"
+        for mode in debug release; do
+            flags=()
+            [[ $mode == debug ]] || flags=(--release)
+            "$hex" build ${flags[@]+"${flags[@]}"} --target x86_64-windows "$file"
+            mv "$name.exe" "$out/$name-$mode.exe"
+        done
+        echo "built $name (status $status here)"
+    done
+}
+
+run() {
+    cd "$1"
+    local failed=() exe base name status
+    for exe in *.exe; do
+        base=${exe%.exe}
+        name=${base%-*}
+        status=0
+        HEX_LEAK_CHECK=1 timeout 60 "./$exe" "${args[@]}" >got.out 2>got.err || status=$?
+        if diff "$name.out" got.out && diff "$name.err" got.err &&
+            [[ $status == "$(cat "$name.status")" ]]; then
+            echo "ok      $base"
+        else
+            echo "FAILED  $base: status $status, not $(cat "$name.status")"
+            failed+=("$base")
+        fi
+    done
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        echo "failed: ${failed[*]}" >&2
+        exit 1
+    fi
+}
+
+case "${1:-} ${2:+dir}" in
+    "build dir") build "$2" ;;
+    "run dir") run "$2" ;;
+    *)
+        echo "usage: scripts/windows.sh build|run <dir>" >&2
+        exit 2
+        ;;
+esac

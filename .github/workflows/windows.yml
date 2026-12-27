@@ -1,13 +1,15 @@
-# Programs built for Windows on Linux, run on Windows (D398). Hex has no
-# Windows target yet, so what runs is scripts/windows-probe: the parts of
-# the runtime that a port has to write again. Apart from CI, so that it
-# never makes `main` red. Started by hand:
+# Programs built with `hex build --target x86_64-windows` on Linux, run on
+# Windows (D398; scripts/windows.sh). Apart from CI, so that it never makes
+# `main` red. Started by hand:
 #
 #   gh workflow run windows.yml --ref <branch>
 name: Windows
 
 on:
   workflow_dispatch:
+  # Until this is on `main`.
+  push:
+    branches: [damaera/windows-ci]
 
 permissions:
   contents: read
@@ -20,17 +22,20 @@ jobs:
   build:
     name: Build on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       RUSTUP_TOOLCHAIN: 1.101.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
-            --component rustfmt,clippy --target x86_64-pc-windows-gnu
+      - uses: ./.github/actions/setup
+        with:
+          cache: windows
+      - run: rustup target add x86_64-pc-windows-gnu
       # The same version as in ci.yml.
       - name: Zig
         env:
@@ -43,12 +48,22 @@ jobs:
           echo "$SHA256  zig.tar.xz" | sha256sum -c
           tar -xJf zig.tar.xz
           echo "$PWD/$name" >>"$GITHUB_PATH"
-      - name: Format and clippy
-        working-directory: scripts/windows-probe
+      - name: hex, and the runtimes of Linux and Windows
         run: |
-          cargo fmt -- --check
-          cargo clippy --locked --target x86_64-pc-windows-gnu -- -D warnings
-      - run: scripts/windows-probe/build.sh "$RUNNER_TEMP/out"
+          cargo build --locked -p hex-cli -p hex-runtime
+          scripts/runtimes.sh target/debug x86_64-windows
+      - name: Clippy for Windows
+        env:
+          CC_x86_64_pc_windows_gnu: ${{ github.workspace }}/scripts/zig-cc
+          AR_x86_64_pc_windows_gnu: ${{ github.workspace }}/scripts/zig-ar
+          HEX_ZIG_TARGET: x86_64-windows-gnu
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: -Cdlltool=${{ github.workspace }}/scripts/zig-dlltool
+        run: |
+          cargo clippy --locked --release -p hex-runtime \
+            --target x86_64-pc-windows-gnu -- -D warnings
+          cargo clippy --locked --release -p hex-runtime-core \
+            --target x86_64-pc-windows-gnu -- -D warnings
+      - run: scripts/windows.sh build "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-programs
@@ -57,38 +72,14 @@ jobs:
           retention-days: 7
 
   run:
-    name: Run on Windows (${{ matrix.profile }})
+    name: Run on Windows
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [debug, release]
-    defaults:
-      run:
-        shell: bash
-    env:
-      EXE: ./probe-${{ matrix.profile }}.exe
+    timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-programs
-      # Twice over: what it prints, byte for byte, and its status. `timeout`
-      # ends a program that hangs, with status 124.
-      - name: Prints what it should
-        run: |
-          status=0
-          timeout 60 "$EXE" >out.txt 2>err.txt || status=$?
-          cat out.txt err.txt
-          echo "status $status"
-          diff expected.txt out.txt
-          [[ $status == 0 ]]
-      - name: A panic in main ends with status 101
-        if: ${{ !cancelled() }}
-        run: |
-          status=0
-          timeout 60 "$EXE" panic >out.txt 2>err.txt || status=$?
-          cat out.txt err.txt
-          echo "status $status"
-          [[ $status == 101 && $(cat out.txt) == before && $(cat err.txt) == "panic: from main" ]]
+          path: programs
+      - shell: bash
+        run: programs/windows.sh run programs

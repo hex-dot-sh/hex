@@ -96,12 +96,12 @@ pub(crate) fn failure(path: &str, e: &std::io::Error) -> Failure {
 /// The error the system gives for a file not opened for this use
 /// (`EBADF`), from a memory file.
 fn bad_descriptor() -> std::io::Error {
-    std::io::Error::from_raw_os_error(libc::EBADF)
+    crate::dir::os(libc::EBADF)
 }
 
 /// The error the system gives for a position before the start (`EINVAL`).
 fn invalid_argument() -> std::io::Error {
-    std::io::Error::from_raw_os_error(libc::EINVAL)
+    crate::dir::os(libc::EINVAL)
 }
 
 /// Opens the file at `path` in `mode`.
@@ -117,8 +117,11 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
         APPEND => options.append(true).create(true),
         READ_WRITE => options.read(true).write(true),
         PRIVATE => {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.write(true).create_new(true).mode(0o600)
+            // On Windows a file has the rights of its folder, and that of
+            // temporary files is the user's own.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.write(true).create_new(true)
         }
         _ => options.read(true),
     };

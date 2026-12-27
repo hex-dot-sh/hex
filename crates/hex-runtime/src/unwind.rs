@@ -112,12 +112,14 @@ impl Code {
 
 /// Reads the table now, so [`in_hex_code`] can answer from a signal
 /// handler (T139).
+#[cfg(unix)]
 pub(crate) fn load_code() {
     code();
 }
 
 /// Whether `address` is in Hex code; false before [`load_code`]. Safe in a
 /// signal handler: it neither allocates nor locks.
+#[cfg(unix)]
 pub(crate) fn in_hex_code(address: usize) -> bool {
     CODE.get().is_some_and(|code| code.contains(address))
 }
@@ -305,7 +307,11 @@ fn fail(why: &str) -> ! {
     std::process::exit(PANIC_STATUS)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(windows)]
+#[path = "windows/unwind_arch.rs"]
+mod arch;
+
+#[cfg(all(target_arch = "x86_64", not(windows)))]
 mod arch {
     use std::arch::{asm, naked_asm};
 
