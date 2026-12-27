@@ -787,7 +787,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only |
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
-| `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D401) |
+| `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate` | Native code from Rust (below) |
 

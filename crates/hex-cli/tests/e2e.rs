@@ -2420,10 +2420,16 @@ fn long_flat_chains_build_and_run() {
         .join(" || ");
     let all = vec!["n >= 0"; shorter].join(" && ");
     let piped = "->inc".repeat(shorter);
+    // Functions enough for the compiler to work on them on several threads
+    // (D402), each of which needs that room too.
+    let mut many = String::from("let f0 = (x: int): int => x + 1\n");
+    for i in 1..600 {
+        many.push_str(&format!("let f{i} = (x: int): int => f{}(x) + 1\n", i - 1));
+    }
     let run = run(
         "long-chains",
         &format!(
-            r#"let inc = (x: int): int => x + 1
+            r#"{many}let inc = (x: int): int => x + 1
 let sum = (): int => {sum}
 let pick = (n: int): int => {pick}
 let any = (n: int): bool => {any}
@@ -2435,6 +2441,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {{
   Console.log(`pick ${{pick(n)}}`)
   Console.log(`any ${{any(n)}} all ${{all(n)}}`)
   Console.log(`piped ${{piped(n)}}`)
+  Console.log(`many ${{f599(n)}}`)
   Ok()
 }}
 "#
@@ -2444,7 +2451,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {{
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "sum 10000\npick 3\nany false all true\npiped 3003\n"
+        "sum 10000\npick 3\nany false all true\npiped 3003\nmany 603\n"
     );
     assert_eq!(run.status, 0);
 }

@@ -204,7 +204,7 @@ Masih di sini (2026-11-14):
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 | D398 | diputuskan; target dibuat, `Process` belum | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
-| D401 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
+| D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
 
 ---
 
@@ -12935,13 +12935,33 @@ dijawab D377 (`0.1.0-pre.1`).
   1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
   2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
   3. crate `[native]` untuk Windows;
-  4. program tanpa jendela konsol (dibuat, D401), server HTTP (dibuat), dan
+  4. program tanpa jendela konsol (dibuat, D403), server HTTP (dibuat), dan
      `Process`, yang sekarang menjawab dengan error.
 - **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
   atau worktree mana pun (diperiksa 2026-12-27).
 - **Status:** diputuskan dan dibuat, kecuali `Process`.
 
-## [2026-12-27] D401. Program Windows tanpa jendela konsol (melengkapi D398)
+## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
+- **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.
+  Diukur per tahap: cek tipe 451 ms, penyisipan hitungan referensi 440 ms,
+  Cranelift 416 ms, penurunan ke IR 229 ms. Hampir semuanya di satu core.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `rc::insert_all` mengerjakan fungsi di banyak thread
+    (`hex_codegen::threads`). `Modes::infer` dan `escape` tetap di satu
+    thread, karena melihat seluruh program. Program sampai 256 fungsi
+    tidak memulai thread. Stack tiap thread 1 GiB, seperti `hex` (D240).
+  - `hex` memakai mimalloc sebagai allocator, lewat
+    `hex_runtime::alloc::Mimalloc`, yang juga dipakai
+    `libhex_runtime.a` (D365). Tidak ada crate baru di pohon dependency.
+- **Hasil:** binary-nya sama byte demi byte dengan sebelumnya, debug dan
+  `--release`. Diukur bergantian di laptop yang sibuk (median 10 build):
+  2,70 s menjadi 1,90 s; memori puncak 459 MB menjadi 531 MB.
+- **Belum:** Cranelift masih menerjemahkan semua fungsi walau satu yang
+  berubah, dan cek tipe masih di satu thread.
+- **Nomor:** D399–D401 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D403. Program Windows tanpa jendela konsol (melengkapi D398)
 - **Konteks:** program Windows biasanya membuka jendela konsol hitam di
   belakang jendelanya sendiri, yang tidak diinginkan untuk game.
 - **Opsi:** (a) kunci di `hex.toml`; (b) flag `hex build`, yang harus
@@ -12952,6 +12972,6 @@ dijawab D377 (`0.1.0-pre.1`).
   program itu sendiri, bukan milik dependency (seperti `tzdata`, D170).
 - **Akibat:** yang dicetak program, juga pesan `panic`, hanya terlihat
   kalau keluarannya dialihkan (`game.exe > log.txt`).
-- **Nomor:** D399 dan D400 dipakai branch lain; D401 belum dipakai di
+- **Nomor:** D399–D402 dipakai branch lain; D403 belum dipakai di
   branch atau worktree mana pun (diperiksa 2026-12-27).
 - **Status:** diputuskan dan dibuat.

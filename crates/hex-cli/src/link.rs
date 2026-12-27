@@ -144,7 +144,7 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 
 /// Links the program's objects with the runtime into `output` for
 /// `target`. `natives` are static libraries from `[native]` crates (T108).
-/// A `windowed` program for Windows opens no console window (D401).
+/// A `windowed` program for Windows opens no console window (D403).
 pub(crate) fn link(
     target: Target,
     windowed: bool,

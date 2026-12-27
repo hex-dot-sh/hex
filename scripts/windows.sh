@@ -10,7 +10,7 @@
 # for Windows (`scripts/runtimes.sh`), under HEX_RUNTIME_DIR if elsewhere.
 # The programs are those of examples/m1 and crates/hex-cli/tests/windows; a
 # directory there is a package with a crate in Rust, `window` one that opens
-# a window and draws with Direct3D. That one has no console (D401), so `run`
+# a window and draws with Direct3D. That one has no console (D403), so `run`
 # also starts it as a double click does, with nowhere to print.
 set -euo pipefail
 

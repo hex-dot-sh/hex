@@ -115,7 +115,7 @@ fn valid_manifests_name_the_package() {
 
 #[test]
 fn build_section_sets_tzdata_and_the_console() {
-    // T165 (D107), D401: `[build] tzdata` and `windows-console` are `true`
+    // T165 (D107), D403: `[build] tzdata` and `windows-console` are `true`
     // or `false`; a wrong value, a field `[build]` does not have, or the
     // key in `[package]` is an error that says what to write.
     let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";

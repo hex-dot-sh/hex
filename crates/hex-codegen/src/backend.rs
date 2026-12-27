@@ -115,7 +115,7 @@ pub fn object_cached_on(
     threads: usize,
 ) -> Result<Vec<u8>, String> {
     let threads = match threads {
-        0 => default_threads(),
+        0 => crate::threads::count(),
         n => n,
     };
     build_on(program, name, Opt::None, Some(cache), target, threads)
@@ -131,11 +131,6 @@ pub fn object_on(
     build_on(program, name, opt, None, Target::host(), threads.max(1))
 }
 
-/// As many threads as the machine runs at once.
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
-}
-
 /// The stack of a thread that compiles functions: Cranelift's passes keep
 /// their own work lists, so this is room to spare. It is only reserved.
 const WORKER_STACK: usize = 32 << 20;
@@ -147,7 +142,7 @@ fn build(
     cache: Option<&mut Cache>,
     target: Target,
 ) -> Result<Vec<u8>, String> {
-    build_on(program, name, opt, cache, target, default_threads())
+    build_on(program, name, opt, cache, target, crate::threads::count())
 }
 
 /// Builds the object, compiling functions on up to `threads` threads

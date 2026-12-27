@@ -9,7 +9,7 @@
 //! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
 //! goes into the binary: `tzdata = true` adds the time zone database
 //! (T165, D107), and with `windows-console = false` a program for Windows
-//! opens no console window (D401). The scope `hex/` belongs to the compiler, so no
+//! opens no console window (D403). The scope `hex/` belongs to the compiler, so no
 //! dependency is in it (D136).
 
 use std::collections::HashMap;
@@ -126,7 +126,7 @@ pub struct Parsed {
     /// database (T165, D107).
     pub tzdata: bool,
     /// `[build] windows-console = false`: a program for Windows opens no
-    /// console window (D401).
+    /// console window (D403).
     pub windowed: bool,
 }
 
@@ -3075,7 +3075,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A line of `[build]`, from its value on: `tzdata` (T165) or
-    /// `windows-console` (D401), `true` or `false`.
+    /// `windows-console` (D403), `true` or `false`.
     fn set_build(&mut self, key: &str, key_span: Span) {
         let Some(example) = build_example(key) else {
             self.skip_line();
