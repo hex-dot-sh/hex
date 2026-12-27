@@ -368,7 +368,13 @@ dirinya; tidak ada jalur pencarian baru.
   - **macOS Intel:** Homebrew tidak lagi punya LLVM 19 jadi untuk Intel,
     jadi `scripts/release-macos-intel.sh` memakai build resmi LLVM dan
     membangun zstd sendiri.
-  - **Belum:** run pertama di GitHub dan tag latihan. Arsip runtime untuk
+  - **Run pertama di GitHub (2026-12-27):** keempat arsip jadi: macOS
+    arm64 43,5 MB, macOS Intel 52,9 MB, Linux arm64 49,1 MB, Linux x86-64
+    52,1 MB. Build 3 sampai 5 menit, Intel 28 menit. Uji asap keempatnya
+    lolos semua langkahnya. Kalau job macOS tidak kebagian
+    runner, jalankan ulang (`gh run rerun <id> --failed`); arsip yang
+    sudah jadi dipakai lagi.
+  - **Belum:** tag latihan. Arsip runtime untuk
     `--target` menunggu REL14. Menerbitkan tetap langkah terpisah: arsip
     di draf diunduh ke `target/dist/`, lalu `scripts/release-publish.sh`.
 - [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
