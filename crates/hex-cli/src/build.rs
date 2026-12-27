@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use hex_codegen::backend::{self, Opt};
 use hex_codegen::cache::Cache;
 use hex_codegen::target::{Os, Target};
+use hex_codegen::threads;
 use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
@@ -715,17 +716,6 @@ fn with_cache<T>(
     })
 }
 
-/// How many threads a build compiles on (T451, D383): as many
-/// as the machine has, or `HEX_BUILD_THREADS` when it is a number above 0.
-/// Not documented for users; the tests compare builds on one thread and
-/// on many, and a Linux machine with little memory can use fewer.
-fn threads() -> usize {
-    std::env::var("HEX_BUILD_THREADS")
-        .ok()
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 /// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
 /// or how many units with `--release`, which the tests of the cache read.
 fn stats(stem: &str, opt: Opt, cache: &Cache, before: usize) {
@@ -772,7 +762,7 @@ pub(crate) fn emit_for(
     crate::link::check_linker(target)?;
     let objects = match opt {
         Opt::None => vec![with_cache(stem, opt, root, target, |cache| {
-            backend::object_cached_on(program, stem, cache, target, threads())
+            backend::object_cached_on(program, stem, cache, target, threads::count())
         })?],
         Opt::Speed => release_objects(program, stem, root, target)?,
     };
@@ -805,7 +795,7 @@ fn release_objects(
     target: Target,
 ) -> Result<Vec<Vec<u8>>, String> {
     with_cache(stem, Opt::Speed, root, target, |cache| {
-        hex_codegen::llvm::objects_for(program, stem, target, cache, threads(), limits())
+        hex_codegen::llvm::objects_for(program, stem, target, cache, threads::count(), limits())
     })
 }
 

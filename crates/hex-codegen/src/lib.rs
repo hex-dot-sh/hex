@@ -25,6 +25,7 @@ pub mod once;
 pub mod parts;
 pub mod rc;
 pub mod target;
+pub mod threads;
 pub mod unique;
 pub mod units;
 

@@ -143,7 +143,7 @@ pub fn objects_for(
     let cpu = Cpu::of(goal);
     let count = units.units.len();
     let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => crate::threads::count(),
         n => n,
     };
     let next = AtomicUsize::new(0);
@@ -203,11 +203,10 @@ pub fn objects_for(
     Ok(objects)
 }
 
-/// The stack of a thread that compiles units: as much as `hex` itself
-/// runs on, since this backend and LLVM's passes recurse as deep as the
-/// code they work on, and a chain of 10,000 `else if` is that deep (B4,
-/// D240). Only what is used is ever real memory.
-const WORKER_STACK: usize = 1 << 30;
+/// The stack of a thread that compiles units: this backend and LLVM's
+/// passes recurse as deep as the code they work on, and a chain of 10,000
+/// `else if` is that deep (B4, D240).
+const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.

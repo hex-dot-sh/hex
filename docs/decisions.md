@@ -12939,3 +12939,23 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
   atau worktree mana pun (diperiksa 2026-12-27).
 - **Status:** diputuskan; tahap 4 belum dibuat.
+
+## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
+- **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.
+  Diukur per tahap: cek tipe 451 ms, penyisipan hitungan referensi 440 ms,
+  Cranelift 416 ms, penurunan ke IR 229 ms. Hampir semuanya di satu core.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `rc::insert_all` mengerjakan fungsi di banyak thread
+    (`hex_codegen::threads`). `Modes::infer` dan `escape` tetap di satu
+    thread, karena melihat seluruh program. Program sampai 256 fungsi
+    tidak memulai thread. Stack tiap thread 1 GiB, seperti `hex` (D240).
+  - `hex` memakai mimalloc sebagai allocator, lewat
+    `hex_runtime::alloc::Mimalloc`, yang juga dipakai
+    `libhex_runtime.a` (D365). Tidak ada crate baru di pohon dependency.
+- **Hasil:** binary-nya sama byte demi byte dengan sebelumnya, debug dan
+  `--release`. Diukur bergantian di laptop yang sibuk (median 10 build):
+  2,70 s menjadi 1,90 s; memori puncak 459 MB menjadi 531 MB.
+- **Belum:** Cranelift masih menerjemahkan semua fungsi walau satu yang
+  berubah, dan cek tipe masih di satu thread.
+- **Nomor:** D399–D401 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
