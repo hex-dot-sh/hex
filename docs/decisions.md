@@ -12927,4 +12927,5 @@ dijawab D377 (`0.1.0-pre.1`).
   SQLite lebih dulu, SQLite menolak penggantian dan memakai kuncinya
   sendiri.
 - **Nomor:** D398 belum dipakai di branch mana pun (diperiksa 2026-12-27).
-- **Status:** dibuat; menunggu suite penuh di CI, terutama x86-64.
+- **Status:** dibuat. Di CI, Linux x86-64 250 → 542 ribu query/detik (Go
+  517), Linux arm64 534 → 889 ribu (Go 724).
