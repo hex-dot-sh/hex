@@ -10,7 +10,8 @@
 # for Windows (`scripts/runtimes.sh`), under HEX_RUNTIME_DIR if elsewhere.
 # The programs are those of examples/m1 and crates/hex-cli/tests/windows; a
 # directory there is a package with a crate in Rust, `window` one that opens
-# a window and draws with Direct3D.
+# a window and draws with Direct3D. That one has no console (D403), so `run`
+# also starts it as a double click does, with nowhere to print.
 set -euo pipefail
 
 # What every program is given: a space, and a letter outside ASCII.
@@ -42,6 +43,23 @@ try() {
     kill -9 "$pid"
     wait "$pid" 2>/dev/null || true
     if ((i < 300)); then echo ended; else echo "stopped after a minute"; fi
+}
+
+# What the header of the program $1 says it is: 2 opens no console, 3 does.
+subsystem() {
+    local pe
+    pe=$(od -An -tu4 -j60 -N4 "$1")
+    echo $(($(od -An -tu2 -j$((pe + 92)) -N2 "$1")))
+}
+
+# Starts the program $1 without a console or a place to print, and gives its
+# status.
+click() {
+    powershell -NoProfile -Command "
+        \$p = Start-Process -FilePath './$1' -PassThru
+        \$null = \$p.Handle
+        if (\$p.WaitForExit(60000)) { \$p.ExitCode } else { \$p.Kill(); 'stopped after a minute' }
+    " | tr -d '\r'
 }
 
 build() {
@@ -82,7 +100,7 @@ build() {
 
 run() {
     cd "$1"
-    local failed=() exe base name status
+    local failed=() exe base name status wanted
     for exe in *.exe; do
         base=${exe%.exe}
         name=${base%-*}
@@ -93,6 +111,20 @@ run() {
         else
             echo "FAILED  $base: status $status, not $(cat "$name.status")"
             failed+=("$base")
+        fi
+        wanted=3
+        [[ $name != window ]] || wanted=2
+        if [[ $(subsystem "$exe") != "$wanted" ]]; then
+            echo "FAILED  $base: subsystem $(subsystem "$exe"), not $wanted"
+            failed+=("$base")
+        elif [[ $wanted == 2 ]]; then
+            status=$(click "$exe")
+            if [[ $status == 0 ]]; then
+                echo "ok      $base without a console"
+            else
+                echo "FAILED  $base without a console: status $status"
+                failed+=("$base")
+            fi
         fi
     done
     if [[ ${#failed[@]} -gt 0 ]]; then

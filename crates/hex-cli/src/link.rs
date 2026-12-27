@@ -144,8 +144,10 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 
 /// Links the program's objects with the runtime into `output` for
 /// `target`. `natives` are static libraries from `[native]` crates (T108).
+/// A `windowed` program for Windows opens no console window (D403).
 pub(crate) fn link(
     target: Target,
+    windowed: bool,
     objects: &[PathBuf],
     runtime: &Path,
     natives: &[PathBuf],
@@ -204,6 +206,9 @@ pub(crate) fn link(
         // Without debug info zig writes no `.pdb` beside the program.
         Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
     };
+    if windowed && target.os == Os::Windows {
+        cc.arg("-Wl,--subsystem,windows");
+    }
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
         // (T122): programs that do not use it do not load the frameworks.

@@ -203,7 +203,8 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
-| D398 | diputuskan; target sedang dibuat | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
+| D398 | diputuskan; target dibuat, `Process` belum | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
+| D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
 
 ---
 
@@ -12940,11 +12941,11 @@ dijawab D377 (`0.1.0-pre.1`).
   1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
   2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
   3. crate `[native]` untuk Windows;
-  4. program tanpa jendela konsol (cara menulisnya belum diputuskan),
-     server HTTP, dan `Process`, yang sekarang menjawab dengan error.
+  4. program tanpa jendela konsol (dibuat, D403), server HTTP (dibuat), dan
+     `Process`, yang sekarang menjawab dengan error.
 - **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
   atau worktree mana pun (diperiksa 2026-12-27).
-- **Status:** diputuskan; tahap 4 belum dibuat.
+- **Status:** diputuskan dan dibuat, kecuali `Process`.
 
 ## [2026-12-27] D401. Kunci SQLite menunggu sebentar sebelum tidur
 - **Konteks:** di CI, query SQLite dari 8 task di Linux hanya 0,50× sampai
@@ -12985,3 +12986,18 @@ dijawab D377 (`0.1.0-pre.1`).
   berubah, dan cek tipe masih di satu thread.
 - **Nomor:** D399–D401 dipakai branch lain.
 - **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D403. Program Windows tanpa jendela konsol (melengkapi D398)
+- **Konteks:** program Windows biasanya membuka jendela konsol hitam di
+  belakang jendelanya sendiri, yang tidak diinginkan untuk game.
+- **Opsi:** (a) kunci di `hex.toml`; (b) flag `hex build`, yang harus
+  diingat di setiap build.
+- **Keputusan (Damaera, 2026-12-27):** (a), `[build] windows-console =
+  false`. Bawaannya `true`. Berlaku untuk build debug dan `--release`,
+  tidak berpengaruh di sistem lain, dan yang dibaca hanya `hex.toml`
+  program itu sendiri, bukan milik dependency (seperti `tzdata`, D170).
+- **Akibat:** yang dicetak program, juga pesan `panic`, hanya terlihat
+  kalau keluarannya dialihkan (`game.exe > log.txt`).
+- **Nomor:** D399–D402 dipakai branch lain; D403 belum dipakai di
+  branch atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan dan dibuat.

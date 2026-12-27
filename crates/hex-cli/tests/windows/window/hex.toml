@@ -5,3 +5,6 @@ hex = "0.1"
 
 [native]
 crate = "rust"
+
+[build]
+windows-console = false
