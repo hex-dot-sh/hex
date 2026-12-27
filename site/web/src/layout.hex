@@ -126,11 +126,12 @@ let sectionOf = (here: string): Routes.t =>
   }
 
 /**
-A page: its `title`, the `side` links of its section (`here` is the address
+A page: its `title` and `description` (`Frame.page`), the `side` links of its section (`here` is the address
 of the page among them), the `contents` of the page, and its content.
 */
 pub let page = (
   ~title: string,
+  ~description: string="",
   ~side: array<(string, Routes.t)>,
   ~parts: array<(int, string)>=[],
   ~here: string="",
@@ -139,6 +140,8 @@ pub let page = (
 ): Html.t =>
   Frame.page(
     ~title,
+    ~description,
+    ~here,
     ~section=sectionOf(here),
     ~main=[class("docs")],
     [

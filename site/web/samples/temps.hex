@@ -1,0 +1,19 @@
+// A command: temps --start 0 --stop 100 --step 25
+@deriving(Flag)
+type options = {
+  @Flag.help("the first temperature") start: int,
+  @Flag.help("the last one") stop: int,
+  @Flag.help("from one to the next") step: int,
+}
+
+let defaults = {start: 0, stop: 100, step: 25}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let options = Flag.parse(args, ~defaults)?
+  let mut celsius = options.start
+  while celsius <= options.stop {
+    Console.log(`${celsius} C is ${celsius * 9 / 5 + 32} F`)
+    celsius = celsius + options.step
+  }
+  Ok()
+}

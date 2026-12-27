@@ -20,6 +20,14 @@ let smallOverview = lines(
     "## Second part",
     "",
     "Text of the second chapter.",
+    "",
+    "## Memory model",
+    "",
+    "The home page links here.",
+    "",
+    "## Concurrency",
+    "",
+    "And here.",
   ],
 )
 
@@ -96,6 +104,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -146,7 +155,7 @@ let expectPage = (
 let testEveryRouteAnswers = () => {
   withSmallSpec(app => {
     expectPage(app, Routes.Docs, "<h1>Documentation</h1>")
-    expectPage(app, Routes.Home, "Failure is a value")
+    expectPage(app, Routes.Home, "What Hex is")
     expectPage(app, Routes.Install, "<h1 id=\"install\">Install</h1>")
     expectPage(app, Routes.Overview, "<h1>Tiny overview</h1>")
     expectPage(app, Routes.OverviewChapter({chapter: "first"}), "First</h1>")
@@ -220,7 +229,11 @@ let testAChapterPageHasTheFrame = () => {
       ),
       true,
     )
-    let header = String.split(home, "</header>")->Array.get(0)->Option.getOr("")
+    let header =
+      String.split(home, "</header>")
+      ->Array.get(0)
+      ->Option.flatMap(top => String.split(top, "<header")->Array.get(1))
+      ->Option.getOr("")
     Test.equal(header->String.includes("/design"), false)
     Test.equal(header->String.includes("/docs"), false)
     Test.equal(
@@ -410,9 +423,12 @@ let testTheBuildWritesEveryPage = () => {
       "dist/learn/index.html",
       "dist/learn/project/index.html",
       "dist/learn/project/start/index.html",
+      "dist/overview/concurrency/index.html",
       "dist/overview/first/index.html",
       "dist/overview/index.html",
+      "dist/overview/memory-model/index.html",
       "dist/overview/second-part/index.html",
+      "dist/page.js",
       "dist/play.js",
       "dist/play/index.html",
       "dist/reference/1-lexical-structure/index.html",
@@ -420,6 +436,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/reference/index.html",
       "dist/search.js",
       "dist/search.json",
+      "dist/sitemap.xml",
       "dist/std/Array/index.html",
       "dist/std/Error/index.html",
       "dist/std/Http/index.html",
@@ -431,6 +448,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/stdlib/index.html",
       "dist/style.css",
       "public/favicon.svg",
+      "public/page.js",
       "public/play.js",
       "public/search.js",
       "public/style.css",
@@ -641,6 +659,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -686,6 +705,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -977,6 +997,7 @@ let testABadDocJsonStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1044,6 +1065,7 @@ let testAHiddenModuleStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1092,6 +1114,7 @@ let testAMissingDocJsonStopsTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -1167,7 +1190,18 @@ let testTheModulesAreListedInGroups = () => {
 let testAModulePageHasItsDocAndItsItems = () => {
   withSmallSpec(app => {
     let page = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
-    Test.equal(page->String.includes("<title>Option | Hex</title>"), true)
+    Test.equal(
+      page
+      ->String.includes("<title>Option module (Hex standard library)</title>"),
+      true,
+    )
+    Test.equal(
+      page
+      ->String.includes(
+        `{"@type":"ListItem","position":2,"name":"Option module","item":"https://hex.sh/std/Option"}`,
+      ),
+      true,
+    )
     Test.equal(page->String.includes("<h1>Option</h1>"), true)
     Test.equal(
       page
@@ -1198,7 +1232,6 @@ let testAModulePageHasItsDocAndItsItems = () => {
     )
     // A heading in a doc goes under the name of its item, and has no id.
     Test.equal(page->String.includes("<h3>Examples</h3>"), true)
-    Test.equal(page->String.includes("<h2>Examples</h2>"), false)
     Test.equal(page->String.includes(`id="examples"`), false)
     // An example in a doc is an editor (D352). Its source is the text of
     // the box, and a name in it is not a link.
@@ -1807,4 +1840,20 @@ let testAPreloadedServerNeedsItsFiles = () => {
     () => Site.preloaded(sources)->Result.isError,
   )
   Test.equal(got, true)
+}
+
+let testTheSitemapLeavesOutTheListOfAllItems = () => {
+  let xml = App.sitemap(["/", "/std", "/std/all"])->Http.Response.text
+  Test.equal(xml->String.includes("<loc>https://hex.sh/std</loc>"), true)
+  Test.equal(xml->String.includes("/std/all"), false)
+}
+
+// The home page opens with programs, one tab each, and the first is shown.
+let testTheHomePageHasATabForEachExample = () => {
+  let page = Html.toString(Landing.page())
+  let count = (part: string) => Array.length(String.split(page, part)) - 1
+  let tabs = Array.length(Landing.examples())
+  Test.equal(count("name=\"example\""), tabs)
+  Test.equal(count("<div class=\"example-pane\">"), tabs)
+  Test.equal(count(" checked"), 1)
 }

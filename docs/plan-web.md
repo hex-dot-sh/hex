@@ -168,6 +168,11 @@ Fast, Safe, Honest types, Batteries included, Easy to check), tiga kali
 dua. "Easy to check" menunjuk arah `docs/plan-formal.md` (draf), jadi
 ditulis "built for". Bagian "Goals" di spec overview tidak diubah; kalau
 filosofi ini mau masuk spec, itu keputusan baru.
+Diganti Damaera (2026-12-26): enam gagasan di ujung enam kaki logo, yang
+berhadapan berpasangan: Small dan Complete, Fast dan Safe, Strict dan
+Familiar.
+Sejak 2026-12-27 halaman dibuka dengan enam program di tab (`samples/`),
+dan bagian "Failure is a value" serta "Memory and concurrency" dihapus.
 - [x] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
   `docs_site.rs` (atau penggantinya) menjaga daftar file dan kedua
   backend, README `site/web` dan `site/aurelle`, pemeriksaan browser

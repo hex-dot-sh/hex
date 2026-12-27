@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 base = sys.argv[1].rstrip("/")
 dist = pathlib.Path(__file__).resolve().parent.parent / "site/cloudflare/dist"
 TYPES = {".html": "text/html", ".css": "text/css", ".json": "application/json",
-         ".svg": "image/svg+xml", ".js": "javascript", ".sh": "text/plain"}
+         ".svg": "image/svg+xml", ".js": "javascript", ".sh": "text/plain",
+         ".xml": "application/xml", ".txt": "text/plain", ".png": "image/png"}
 # The lists of the releases have no suffix, or that of a version.
 
 
@@ -40,6 +41,9 @@ def check(file):
         return f"{path}: {status} at {url}"
     if TYPES.get(file.suffix, "text/plain") not in kind:
         return f"{path}: is {kind}"
+    # Cloudflare writes its own lines before those of the site.
+    if path == "/robots.txt" and body.endswith(file.read_bytes()):
+        return None
     if body != file.read_bytes():
         return f"{path}: differs from the build"
     return None

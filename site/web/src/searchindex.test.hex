@@ -9,7 +9,23 @@ let fence = "```"
 let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
 
 let smallOverview = lines(
-  ["# Tiny overview", "", "Short.", "", "## First", "", "Text."],
+  [
+    "# Tiny overview",
+    "",
+    "Short.",
+    "",
+    "## First",
+    "",
+    "Text.",
+    "",
+    "## Memory model",
+    "",
+    "The home page links here.",
+    "",
+    "## Concurrency",
+    "",
+    "And here.",
+  ],
 )
 
 let smallReference = lines(
@@ -64,6 +80,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/page.js", "page()"),
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
@@ -120,11 +137,11 @@ let testTheSmallIndexHasOneEntryPerThing = () => {
   let items = api.modules->Array.reduce(0, (n, m) => n + Array.length(m.items))
   Test.equal(countOf(found, "module"), Array.length(api.modules))
   Test.equal(countOf(found, "item"), items)
-  // `Tiny overview` has one chapter, the reference two and the library one;
+  // `Tiny overview` has three chapters, the reference two and the library one;
   // the `###` in an introduction and in a block of code are not sections.
-  Test.equal(countOf(found, "chapter"), 4)
+  Test.equal(countOf(found, "chapter"), 6)
   Test.equal(countOf(found, "section"), 2)
-  Test.equal(Array.length(found), Array.length(api.modules) + items + 6)
+  Test.equal(Array.length(found), Array.length(api.modules) + items + 8)
   // The module of the package itself is not in it.
   Test.equal(found->Array.some(e => e.name == "Site"), false)
   Test.equal(found->Array.some(e => e.name == "page"), false)
@@ -503,7 +520,14 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   })
   let report = Linkcheck.checkAll(
     pages,
-    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    [
+      "/search.js",
+      "/page.js",
+      "/play.js",
+      "/favicon.svg",
+      "/install.sh",
+      "/aurelle.css",
+    ],
     extra,
   )
   Test.equal(report.problems, [])
@@ -511,7 +535,14 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   // The addresses were counted among the links of the pages.
   let withoutIndex = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    [
+      "/search.js",
+      "/page.js",
+      "/play.js",
+      "/favicon.svg",
+      "/install.sh",
+      "/aurelle.css",
+    ],
   )
   Test.equal(
     report.summary.inside,
@@ -581,7 +612,14 @@ let testEveryPageHasTheSearchBox = () => {
       html->String.includes("<script src=\"/search.js\" defer></script>"),
       true,
     )
-    Test.equal(Array.length(String.split(html, "<script")), 3)
+    Test.equal(
+      html->String.includes("<script src=\"/page.js\" defer></script>"),
+      true,
+    )
+    // The facts for search engines are data, which no browser runs.
+    let run = html
+    ->String.replaceAll("<script type=\"application/ld+json\">", "")
+    Test.equal(Array.length(String.split(run, "<script")), 4)
     for handler in [
       " onclick=",
       " onsubmit=",

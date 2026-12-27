@@ -740,7 +740,7 @@ let publish = (subs: Shared.t<Map.t<string, Channel.sender<string>>>, text) =>
 
 ## 13. Programs and packages
 
-A program is a package whose `src/main.hex` exports `main`, and `hex build` turns it into one static binary.
+A program is a package whose `src/main.hex` exports `main`, and `hex build` turns it into one native binary.
 
 ```
 myapp/

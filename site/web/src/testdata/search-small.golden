@@ -1,4 +1,6 @@
 [{"kind":"chapter","name":"First","parent":"Overview","url":"/overview/first"},
+{"kind":"chapter","name":"Memory model","parent":"Overview","url":"/overview/memory-model"},
+{"kind":"chapter","name":"Concurrency","parent":"Overview","url":"/overview/concurrency"},
 {"kind":"chapter","name":"1. Lexical structure","parent":"Language reference","url":"/reference/1-lexical-structure"},
 {"kind":"section","name":"Comments","parent":"1. Lexical structure","url":"/reference/1-lexical-structure#comments"},
 {"kind":"section","name":"Names","parent":"1. Lexical structure","url":"/reference/1-lexical-structure#names"},

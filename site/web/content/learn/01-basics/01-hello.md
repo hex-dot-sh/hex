@@ -15,7 +15,7 @@ To get `hex`, see [Install](/install). Save the program as `hello.hex`. Build it
 Hello, Hex!
 ```
 
-`hex build` makes one static binary.
+`hex build` makes one native binary.
 
 ## What main is
 

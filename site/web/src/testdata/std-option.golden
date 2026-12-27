@@ -3,10 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Option | Hex</title>
+<title>Option module (Hex standard library)</title>
+<meta name="description" content="The Option module of the Hex standard library: Functions on options. They keep the code short.">
+<meta property="og:site_name" content="Hex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Option module (Hex standard library)">
+<meta property="og:description" content="The Option module of the Hex standard library: Functions on options. They keep the code short.">
+<meta property="og:image" content="https://hex.sh/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:url" content="https://hex.sh/std/Option">
+<link rel="canonical" href="https://hex.sh/std/Option">
+<script type="application/ld+json">{"@type":"BreadcrumbList","@context":"https://schema.org","itemListElement":[{"@type":"ListItem","position":1,"name":"Standard library","item":"https://hex.sh/std"},{"@type":"ListItem","position":2,"name":"Option module","item":"https://hex.sh/std/Option"}]}</script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
+</script>
+<script src="/page.js" defer>
 </script>
 <script src="/play.js" defer>
 </script>
@@ -89,7 +101,7 @@
 <p class="origin">Core module, in scope in every file.</p>
 <div class="doc">
 <p>Functions on options. They keep the code short.</p>
-<h3>Examples</h3>
+<h2>Examples</h2>
 <figure class="example run" data-mode="expr">
 <div class="run-bar">
 <span class="file">example.hex</span>
@@ -104,7 +116,7 @@
 
 </code>
 </pre>
-<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+<textarea class="run-code" aria-label="Code of example.hex" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
 </div>
 </div>
@@ -145,7 +157,7 @@
 
 </code>
 </pre>
-<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+<textarea class="run-code" aria-label="Code of example.hex" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
 </div>
 </div>
@@ -175,6 +187,7 @@
 <div class="au-container">
 <div class="au-row">Written in Hex.<a class="au-link" href="/docs">Docs</a>
 <a class="au-link" href="/design">Design system</a>
+<a class="au-link" href="https://github.com/hex-dot-sh/hex">GitHub</a>
 </div>
 </div>
 </footer>

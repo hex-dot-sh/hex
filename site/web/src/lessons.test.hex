@@ -47,11 +47,15 @@ let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
   Map.fromEntries(
     Array.concat(
       [
-        ("spec/overview.md", "# Overview\n\n## One\n\nText.\n"),
+        (
+          "spec/overview.md",
+          "# Overview\n\n## One\n\nText.\n\n## Memory model\n\nText.\n\n## Concurrency\n\nText.\n",
+        ),
         ("spec/reference.md", "# Reference\n\n## One\n\nText.\n"),
         ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
         ("target/doc/doc.json", docSmall()),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
       ],
@@ -232,7 +236,7 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
   withFiles(app => {
     let html = get(app, "/learn/second")->Http.Response.text
     Test.equal(
-      html->String.includes("<title>Second (Learn) | Hex</title>"),
+      html->String.includes("<title>Second (Learn) | Hex language</title>"),
       true,
     )
     Test.equal(html->String.includes("<h1 id=\"second\">Second</h1>"), true)

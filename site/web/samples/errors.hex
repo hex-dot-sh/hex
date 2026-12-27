@@ -1,20 +1,21 @@
-@deriving(From)
-type loadError = ReadFailed(Fs.fsError) | NotANumber(string)
+// What can fail is in the type, and `?` hands it on.
+type portError = NotANumber(string) | OutOfRange(int)
 
-// `?` returns the error early, made a loadError by `From`.
-let readPort = (path: string): result<int, loadError> => {
-  let text = Fs.readText(path)?
-  switch Int.parse(String.trim(text)) {
-  | Some(port) => Ok(port)
-  | None => Error(NotANumber(text))
-  }
+let readPort = (text: string): result<int, portError> => {
+  let port = Int.parse(text)->Option.okOr(NotANumber(text))?
+  if port < 1 || port > 65535 { return Error(OutOfRange(port)) }
+  Ok(port)
 }
 
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  switch readPort("port.txt") {
-  | Ok(port) => Console.log(`port ${port}`)
-  | Error(ReadFailed(_)) => Console.log("no port.txt")
-  | Error(NotANumber(text)) => Console.log(`not a port: ${text}`)
+let describe = (text: string): string =>
+  switch readPort(text) {
+  | Ok(port) => `listening on ${port}`
+  | Error(NotANumber(text)) => `"${text}" is not a number`
+  | Error(OutOfRange(port)) => `${port} is not a port`
   }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let inputs = ["8080", "http", "70000"]
+  for text in inputs { Console.log(describe(text)) }
   Ok()
 }

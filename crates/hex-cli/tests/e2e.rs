@@ -10669,7 +10669,12 @@ fn test_std_cover_measures_the_standard_library() {
     let profile = std::fs::read_to_string(dir.join("std.out")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(covered.stderr, plain.stderr);
-    assert_eq!(covered.status, plain.status);
+    // The output names the example that failed in one run and not the other.
+    assert_eq!(
+        covered.status, plain.status,
+        "plain:\n{}\ncovered:\n{}",
+        plain.stdout, covered.stdout
+    );
     let package = |stdout: &str| stdout.lines().last().unwrap().to_string();
     let (head, share) = package(&covered.stdout)
         .split_once("  coverage: ")
@@ -16257,6 +16262,9 @@ fn websockets_over_the_wire() {
     // A chat room: each connection passes on what the others say.
     let room = || body(&served.get("GET", "/room"));
     let mut ada = WsClient::open(port, "/chat", "");
+    // The handler takes its number after the `101`: Ada is in before Bob
+    // comes, or he may be number 1.
+    assert!(eventually(|| room() == "1"), "{}", room());
     let mut bob = WsClient::open(port, "/chat", "");
     assert!(eventually(|| room() == "2"), "{}", room());
     ada.send(1, b"hi");

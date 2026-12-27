@@ -83,7 +83,7 @@ another version, two chapters with one address, a link between the spec files
 that goes nowhere, a link in a page to an address or an `#id` that no page
 has, and an id that a page has twice, all stop the build before anything is
 written. It writes `search.json` too, after checking each address in it, and
-`404.html`, the page that the router answers for an address it does not have,
+`sitemap.xml`, and `404.html`, the page that the router answers for an address it does not have,
 which is checked as the pages are. It gives the size of the check of the links.
 */
 pub let build = (
@@ -158,12 +158,17 @@ pub let build = (
       _ => Ok(Http.json(Search.json(found))),
     )
     ->Http.get(Http.href(Routes.Stylesheet), _ => Ok(Stylesheet.response()))
+    ->Http.get(Http.href(Routes.Sitemap), _ => Ok(App.sitemap(paths)))
     ->Http.notFound(_ => Ok(Http.html(missing.html, ~status=404)))
   Http.prerender(
     checked,
     ~paths=Array.concat(
       paths,
-      [Http.href(Routes.SearchJson), Http.href(Routes.Stylesheet)],
+      [
+        Http.href(Routes.SearchJson),
+        Http.href(Routes.Stylesheet),
+        Http.href(Routes.Sitemap),
+      ],
     ),
     ~outDir,
     ~notFound=notFoundFile,

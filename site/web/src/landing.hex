@@ -1,17 +1,23 @@
 // The landing page of hex.sh, `/` (WEB11). The pitch and the six ideas are
-// Damaera's (2026-12-02); "Easy to check" is the direction of
-// `docs/plan-formal.md`, a draft, so it says "built for", not "does". The
-// rest is in the spec (`docs/spec/overview.md`), and the two programs are the
-// files of `samples/`, read when the site is built (T447), which
-// `docs_site_builds` compiles.
+// Damaera's (2026-12-02; the ideas as they are now, 2026-12-26). The rest is
+// in the spec (`docs/spec/overview.md`), and the programs are the files of
+// `samples/`, read when the site is built (T447), which `docs_site_builds`
+// compiles.
 
 open Html
 
-/** `samples/hello.hex`: a web server in one file. */
-pub let hello = Fs.embedText("samples/hello.hex")
-
-/** `samples/errors.hex`: failure as a value, and `?`. */
-pub let errors = Fs.embedText("samples/errors.hex")
+/**
+What Hex can do, as programs: the name of the tab and the file of each. The
+first one is open.
+*/
+pub let examples = (): array<(string, string, string)> => [
+  ("JSON API", "api.hex", Fs.embedText("samples/api.hex")),
+  ("SQL to HTML", "books.hex", Fs.embedText("samples/books.hex")),
+  ("Tasks", "tasks.hex", Fs.embedText("samples/tasks.hex")),
+  ("Errors", "errors.hex", Fs.embedText("samples/errors.hex")),
+  ("Types", "orders.hex", Fs.embedText("samples/orders.hex")),
+  ("Command", "temps.hex", Fs.embedText("samples/temps.hex")),
+]
 
 let code = (~title: string, source: string) =>
   Aurelle.Code.block(
@@ -20,9 +26,47 @@ let code = (~title: string, source: string) =>
     [Highlight.forLanguage("hex", source)],
   )
 
-// A point of the language: a title and a sentence or two.
-let point = (title: string, body: string) =>
-  Aurelle.Card.card(~title, [Aurelle.Card.body([text(body)])])
+// The examples as tabs. A tab is a radio button, so the keys work and no script
+// is needed: the style sheet shows the program of the one that is chosen.
+let exampleTabs = () => {
+  let shown = examples()
+  div(
+    [class("examples")],
+    [
+      fieldset(
+        [class("example-tabs"), aria("label", "Examples")],
+        shown
+        ->Array.mapWithIndex(
+          ((tab, _, _), i) =>
+            label(
+              [],
+              [
+                input(
+                  [
+                    type_("radio"),
+                    name("example"),
+                    checked(i == 0),
+                    autocomplete("off"),
+                  ],
+                ),
+                text(tab),
+              ],
+            ),
+        ),
+      ),
+      fragment(
+        shown
+        ->Array.map(
+          ((_, path, code)) =>
+            div(
+              [class("example-pane")],
+              [Play.editor(~mode="run", ~path, ~code)],
+            ),
+        ),
+      ),
+    ],
+  )
+}
 
 let hero = () =>
   Aurelle.Page.hero(
@@ -64,13 +108,33 @@ let hero = () =>
               ),
             ],
           ),
-          Play.editor(~mode="run", ~path="hello.hex", ~code=hello),
+          exampleTabs(),
         ],
       ),
     ],
   )
 
-// The six ideas of Hex, one per side.
+// One of the six ideas, at an arm of the mark. The small mark beside it, for a
+// screen too narrow for the large one, has only that arm dark.
+let idea = (title: string, body: string) =>
+  li(
+    [class("idea")],
+    [
+      Html.raw(Frame.mark),
+      div(
+        [],
+        [
+          h3([class(Aurelle.Card.titleClass)], [text(title)]),
+          Aurelle.Card.body([text(body)]),
+        ],
+      ),
+    ],
+  )
+
+// The six ideas of Hex, one per arm of the mark: the first is at the top, and
+// the others follow it clockwise, as the arms do in `Frame.mark`. Two ideas
+// that face each other are hard to have at once: small and complete, fast and
+// safe, strict and familiar.
 let goals = () =>
   Aurelle.Page.section(
     ~id="ideas",
@@ -79,98 +143,43 @@ let goals = () =>
         [
           Aurelle.Text.overline([text("Six ideas")]),
           Aurelle.Text.h2([text("What Hex is")]),
-          Aurelle.Page.grid(
+          Aurelle.Text.lead(
             [
-              point(
-                "Simple",
+              text(
+                "Six ideas, in pairs that are hard to have at once: small and complete, fast and safe, strict and familiar.",
+              ),
+            ],
+          ),
+          ul(
+            [class("ideas")],
+            [
+              idea(
+                "Small",
                 "One way to write each thing: no null, no exceptions, no async, no inheritance.",
               ),
-              point(
+              idea(
                 "Fast",
                 "One native binary, with no garbage collector and no pauses.",
               ),
-              point(
+              idea(
+                "Strict",
+                "Absence is option, failure is result, and every case is handled before it runs.",
+              ),
+              idea(
+                "Complete",
+                "HTTP, typed HTML, SQL, JSON, crypto and tests are in the standard library. Most apps install nothing.",
+              ),
+              idea(
                 "Safe",
                 "Memory safe and free of data races, with nothing to annotate.",
               ),
-              point(
-                "Honest types",
-                "Absence is option, failure is result, every case is handled, and data is immutable by default.",
+              idea(
+                "Familiar",
+                "Syntax close to JavaScript, and a library that uses the names you know: Math.floor, Array.map, Date.",
               ),
-              point(
-                "Batteries included",
-                "HTTP, typed HTML and htmx, SQL, JSON, crypto and tests come in the standard library. Most apps install nothing.",
-              ),
-              point(
-                "Easy to check",
-                "Pure functions and plain data, built for verifying your product's rules by machine.",
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  )
-
-let errorsPart = () =>
-  Aurelle.Page.section(
-    ~id="errors",
-    [
-      Aurelle.Page.split(
-        [
-          Aurelle.Page.stack(
-            [
-              Aurelle.Text.overline([text("Errors")]),
-              Aurelle.Text.h2([text("Failure is a value")]),
-              Aurelle.Text.lead(
-                [
-                  text("There is no null and no exception: absence is "),
-                  Aurelle.Text.code("option"),
-                  text(" and failure is "),
-                  Aurelle.Text.code("result"),
-                  text(". "),
-                  Aurelle.Text.code("?"),
-                  text(" returns an error early, converted through "),
-                  Aurelle.Text.code("From"),
-                  text("."),
-                ],
-              ),
-              Aurelle.Text.small(
-                [
-                  text(
-                    "panic is for bugs only: it stops its own task. In a server, that one request fails with a 500 and the rest keep running.",
-                  ),
-                ],
-              ),
-            ],
-          ),
-          Play.editor(~mode="run", ~path="errors.hex", ~code=errors),
-        ],
-      ),
-    ],
-  )
-
-let runtime = () =>
-  Aurelle.Page.section(
-    ~id="runtime",
-    [
-      Aurelle.Page.stack(
-        [
-          Aurelle.Text.overline([text("Memory and concurrency")]),
-          Aurelle.Text.h2([text("No pauses, no colors")]),
-          Aurelle.Page.grid(
-            [
-              point(
-                "Reference counting at compile time",
-                "Memory is reclaimed as Koka and Lean 4 do (Perceus): precise counts, and a value nothing else holds is reused in place, so pure updates compile to mutation.",
-              ),
-              point(
-                "let mut, copy on write",
-                "Data is immutable; a let mut variable changes in place, and is copied on its first write when it is held elsewhere, so a change is never visible through another name.",
-              ),
-              point(
-                "Green threads, no async",
-                "Code is written in direct style and the runtime suspends a task while it waits on io. Task, Shared and Channel, with no locks in sight, and no data races.",
+              li(
+                [class("ideas-mark"), aria("hidden", "true")],
+                [Html.raw(Frame.mark)],
               ),
             ],
           ),
@@ -190,6 +199,7 @@ let compare = () =>
           Aurelle.Text.overline([text("Beside Go and Rust")]),
           Aurelle.Text.h2([text("Where Hex stands")]),
           Aurelle.Table.table(
+            ~rowHeads=true,
             ~head=["", "Go", "Rust", "Hex"],
             [
               row(
@@ -226,6 +236,21 @@ let compare = () =>
               ),
             ],
           ),
+          Aurelle.Text.small(
+            [
+              text("How it works: "),
+              Aurelle.Text.link(
+                ~href=Http.href(Links.chapter(Spec.Overview, "memory-model")),
+                [text("memory without a garbage collector")],
+              ),
+              text(", and "),
+              Aurelle.Text.link(
+                ~href=Http.href(Links.chapter(Spec.Overview, "concurrency")),
+                [text("tasks without async")],
+              ),
+              text("."),
+            ],
+          ),
         ],
       ),
     ],
@@ -246,7 +271,7 @@ let start = () =>
                   Aurelle.Text.lead(
                     [
                       text(
-                        "Until the first release, the install command has nothing to fetch. The install page has the build from the repository.",
+                        "The preview installs with one command, on Linux and on Macs with Apple silicon. The source is on GitHub.",
                       ),
                     ],
                   ),
@@ -279,6 +304,11 @@ let start = () =>
                         ~href=Http.href(Routes.StdIndex),
                         [text("Standard library")],
                       ),
+                      Aurelle.Button.link(
+                        ~kind=Aurelle.Button.Ghost,
+                        ~href=Frame.repository,
+                        [text("GitHub")],
+                      ),
                     ],
                   ),
                 ],
@@ -293,6 +323,7 @@ let start = () =>
 /** The landing page. */
 pub let page = () =>
   Frame.page(
-    ~title="A small, strict language for whole apps",
-    [hero(), goals(), errorsPart(), runtime(), compare(), start()],
+    ~title="Hex: a small, strict programming language for whole apps",
+    ~here=Http.href(Routes.Home),
+    [hero(), goals(), compare(), start()],
   )

@@ -12,7 +12,8 @@
 // install Hex, from `content/install.md` (WEB12). `/install.sh` is the
 // file `public/install.sh`, the command `curl -fsSL https://hex.sh/install.sh | sh`. `/design` shows every component of the
 // design system (WEB9), and `/aurelle.css` is its style sheet, with the
-// site's own rules; like `search.json`, it is a file, not a page.
+// site's own rules; like `search.json` and `sitemap.xml` (every page, for search engines), it is
+// a file, not a page.
 //
 // `/play` is the playground and `POST /run` builds and runs a program (D352).
 // `/learn` is the tour and `/learn/:lesson` one lesson of it;
@@ -46,3 +47,4 @@ pub type t =
   | @Http.Route.get("/guides") Guides
   | @Http.Route.get("/guides/:area") Guide({area: string})
   | @Http.Route.get("/search.json") SearchJson
+  | @Http.Route.get("/sitemap.xml") Sitemap

@@ -1,6 +1,6 @@
 # Install Hex
 
-**This is a preview, `0.1.0-pre.2`.** It is not stable, and can change
+**This is a preview, `0.1.0-pre.3`.** It is not stable, and can change
 without notice. It is built for:
 
 - **macOS** on Apple silicon.
@@ -30,7 +30,7 @@ A C compiler (`cc`) is what `hex build` uses to link programs. On macOS,
 A particular version:
 
 ```bash
-curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.2
+curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.3
 ```
 
 Run the same command again to put a newer release in place of the old one.
@@ -38,7 +38,13 @@ Remove Hex with `rm -rf ~/.hex`.
 
 ## Build from a checkout
 
-On macOS or Linux. Windows comes later.
+The source is [on GitHub](https://github.com/hex-dot-sh/hex). It builds on
+macOS and Linux; Windows comes later.
+
+```bash
+git clone https://github.com/hex-dot-sh/hex.git
+cd hex
+```
 
 ### What you need
 
@@ -61,7 +67,8 @@ both to `~/.hex/bin`, with the commit it was built from in
 
 ## Your first program
 
-A file is a program when it has a `pub let main`:
+A file is a program when it has a `pub let main`. Save this one as
+`hello.hex`:
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -69,6 +76,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Ok()
 }
 ```
+
+Then build it and run it:
 
 ```bash
 hex build hello.hex   # writes ./hello

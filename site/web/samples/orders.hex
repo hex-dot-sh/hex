@@ -1,0 +1,26 @@
+// Each state of an order holds only what it has.
+type order =
+  | Cart({items: int})
+  | Paid({items: int, total: float})
+  | Sent({tracking: string})
+  | Cancelled
+
+let status = (order: order): string =>
+  switch order {
+  | Cart({items: 0}) => "The cart is empty"
+  | Cart({items}) => `${items} in the cart`
+  | Paid({items, total}) => `${items} paid for, $${total}`
+  | Sent({tracking}) => `On its way: ${tracking}`
+  | Cancelled => "Cancelled"
+  }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let orders = [
+    Cart({items: 0}),
+    Paid({items: 2, total: 6.5}),
+    Sent({tracking: "HX-1042"}),
+    Cancelled,
+  ]
+  for order in orders { Console.log(status(order)) }
+  Ok()
+}

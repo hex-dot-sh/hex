@@ -4137,6 +4137,14 @@ Masih di sini (2026-11-14):
     `NotFound` hilang. Program Rust biasa dengan `Command` kena hal yang
     sama, jadi ini bukan kesalahan Hex. Harganya: `fork` sedikit lebih
     mahal daripada `posix_spawn` untuk proses yang memorinya besar.
+  - **Di macOS dengan `posix_spawn`** (perbaikan, 2026-12-26): `fork`
+    menjalankan handler pustaka sistem di child, dan child mati dengan
+    `SIGKILL` sebelum programnya jalan kalau saat itu thread lain sedang
+    memakai pustaka itu untuk pertama kali. Program C tanpa Hex
+    menunjukkannya juga (44 dari 1500 child mati, nol dengan
+    `posix_spawn`). Alasan memakai `fork` di atas hanya berlaku di Linux.
+    Nama program di `PATH` dari `~env`, dan path relatif dengan `~cwd`,
+    dicari runtime sendiri, karena std memakai `fork` untuk keduanya.
 - **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
   dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
   Dikerjakan di T161.
