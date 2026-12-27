@@ -209,6 +209,7 @@ Masih di sini (2026-11-14):
 | D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
+| D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
 
 ---
 
@@ -13090,3 +13091,25 @@ dijawab D377 (`0.1.0-pre.1`).
   untuk jendela di D174 (thread utama, framework macOS).
 - **Status:** arah diputuskan. Tidak ada kode desktop atau mobile sebelum
   aba-aba Damaera.
+
+## [2026-12-27] D400. Satu state per program `Ui`, tanpa state lokal
+
+- **Konteks:** component di React bisa menyimpan state sendiri
+  (`useState`). Di `Ui` belum ada, dan pertanyaannya apakah perlu.
+- **Opsi:**
+  - (a) Satu state per program. Component adalah fungsi yang
+    mengembalikan elemen; bagian dengan logika sendiri punya `model`,
+    `msg`, `update` dan `view`, dan induknya menyimpan `model` itu dan
+    membungkus pesannya dengan `Ui.map`.
+  - (b) Tambah state lokal, misalnya `Ui.local(~key, ~init, ~update,
+    ~view)`, yang disimpan `Ui` selama elemennya ada di layar.
+- **Usulan:** (a).
+- **Keputusan** (Damaera, 2026-12-27): (a), karena lebih mudah ditebak:
+  state dan urutan pesan yang sama selalu memberi layar yang sama, dan
+  test melihat semuanya.
+- **Akibatnya:** setiap bagian yang punya state butuh satu field, satu
+  pesan dan satu cabang `update` di induknya. Untuk banyak bagian kecil,
+  satu nilai di induk sering cukup (`openMenu: option<int>`). Di web
+  setiap island tetap program sendiri dengan state sendiri.
+- **Status:** diputuskan. API `Ui` tidak berubah; polanya ditulis di
+  README paket `Ui`, bagian "Components".
