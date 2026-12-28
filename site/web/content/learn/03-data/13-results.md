@@ -2,7 +2,7 @@
 
 A `result` says that something went wrong, and why; an `option` only says that a value is missing. It has two cases: `Ok(value)` when it worked and `Error(reason)` when it did not.
 
-Hex has no exceptions, no `try` and no `catch`. A function that can fail says so in its type, so the caller sees it and has to deal with it.
+Hex has no exceptions. A function that can fail says so in its type, so the caller sees it and has to deal with it. There is a `try` and a `catch`, and they work on results: nothing is thrown.
 
 ```hex
 type parseError = Empty | NotNumber(string)
@@ -268,6 +268,34 @@ panic: index 10 out of bounds for array of length 3
 ```
 
 Reading with `xs[10]` gives an `option` instead, so a missing index is not a bug.
+
+`catch` alone does not see a panic. Where the program must go on after a bug, run that part with `Task.isolate`: a panic in it becomes an `Error` with the message, and `catch` handles that like any other error.
+
+```hex
+let third = (xs: array<int>): int => xs->Array.unsafeGet(2)
+
+let thirdOr = (xs: array<int>, fallback: int): int =>
+  try Task.isolate(() => third(xs)) catch {
+  | bug => {
+      Console.log(`a bug: ${bug.message}`)
+      fallback
+    }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(thirdOr([1, 2, 3], 0))
+  Console.log(thirdOr([1, 2], 0))
+  Ok()
+}
+```
+
+```text
+3
+a bug: index 2 out of bounds for array of length 2
+0
+```
+
+What the code did before the panic stays done: a line it printed, a file it wrote. Keep `Task.isolate` for the edges of a program, such as a runner of jobs. A `result` is better for a failure you expect.
 
 A later lesson covers panics in programs with several tasks.
 

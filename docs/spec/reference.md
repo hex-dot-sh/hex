@@ -675,6 +675,16 @@ switch Task.isolate(() => runJob(job)) {
 }
 ```
 
+Its `result` works with `try` and `catch` too, for a value to go on with:
+
+```rescript
+let output = try Task.isolate(() => runJob(job)) catch {
+| panic => `job ${job.id} panicked: ${panic.message}`
+}
+```
+
+What the code did before it panicked is not undone, except a change inside `Shared.update` or `Shared.modify`, which leaves the old value (section 12).
+
 Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `try`, and `Error.context` adds what the program was doing, as in `try Fs.readText(path)->Error.context("reading config")`. The Standard library, section 3, covers the full module.
 
 ## 12. Concurrency
@@ -936,5 +946,5 @@ Choices made for v0.1, with the main alternative to each.
 | Task stacks | RAM only for the pages a task touches, usually one while it waits; overflow panics the task | Small stacks copied as they grow, as in Go |
 | Development reload | hex dev rebuilds and restarts on every save | Hot code swapping that keeps in-memory state |
 | Expressions that never finish | No named type; return, panic, break and continue fit any expected type | A never type, as in TypeScript and Rust |
-| Catching failures | No raise or try/catch; Task.isolate turns a panic into a result | Exceptions with try/catch, as in OCaml and JavaScript |
+| Catching failures | No exceptions: `catch` handles the error of one `result`, and Task.isolate turns a panic into a `result` | Exceptions with try/catch, as in OCaml and JavaScript |
 | Closures and let mut | Closures that run on the spot may change let mut; inferred, no annotation | Closures never change let mut variables, or an @escaping marker as in Swift |

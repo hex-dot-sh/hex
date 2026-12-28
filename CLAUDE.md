@@ -16,7 +16,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   D70–D82 di m4, D83–D310 di m5, D311 dan seterusnya di m7).
 
 ## Keputusan penting (ringkasan; detailnya di spec)
-- Tidak ada: null, exception/try-catch, effects (`! io`), async/await,
+- Tidak ada: null, exception (`try`/`catch` hanya untuk `result`), effects (`! io`), async/await,
   functor, polymorphic variant, list bawaan, operator `++`, tipe `never`,
   `unique`/`local`, pointer mentah, FFI ke C, `import` (modul dipakai
   dengan namanya: paket sendiri, `hex.toml`, lalu bawaan `hex/...`; D138).

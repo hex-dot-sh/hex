@@ -170,6 +170,11 @@ it is there.
     pub let runJob = (job: job): string => `job ${job.id} is done`
     pub let save = (output: string) => Console.log(output)
 
++ let output = try Task.isolate(() => runJob(job)) catch {
+    pub type job = {id: int}
+    pub let job = {id: 7}
+    pub let runJob = (job: job): string => `job ${job.id} is done`
+
 + let (user, orders) = Task.both(() => Db.findUser(id), () => Db.findOrders(id))
     pub let id = 7
     pub let url = "http://127.0.0.1:9/"
