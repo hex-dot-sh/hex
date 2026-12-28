@@ -13,9 +13,9 @@ let parseAge = (s: string): result<int, parseError> => {
 type appError = BadAge(parseError)
 
 let run = (): result<unit, appError> => {
-  let age = parseAge(" 42 ")?
+  let age = try parseAge(" 42 ")
   Console.log(`age: ${age}`)
-  let _ = parseAge("abc")?          // gagal di sini: kembali dengan BadAge(NotANumber("abc"))
+  let _ = try parseAge("abc")          // gagal di sini: kembali dengan BadAge(NotANumber("abc"))
   Ok()
 }
 

@@ -365,7 +365,7 @@ impl Checker<'_> {
             ExprKind::Template(_) => NodeKind::Other("a template string"),
             ExprKind::Index { .. } => NodeKind::Other("indexing"),
             ExprKind::Array(_) => NodeKind::Other("an array"),
-            ExprKind::Try(_) => NodeKind::Other("`?`"),
+            ExprKind::Try(_) | ExprKind::TryCatch { .. } => NodeKind::Other("`try`"),
             _ => NodeKind::Other("this expression"),
         }
     }
@@ -803,7 +803,7 @@ pub fn children(expr: &Expr) -> Vec<&Expr> {
             out.push(then_block);
             out.extend(else_branch.as_deref());
         }
-        ExprKind::Switch { value, arms } => {
+        ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
             out.push(value);
             for arm in arms {
                 out.extend(arm.guard.as_ref());

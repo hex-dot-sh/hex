@@ -23,7 +23,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let ada = {userId: 1, name: "Ada", password: "x", admin: true, big: 7}
   Console.log(Json.print(Json.toJson(ada)))
   let text = `{"user_id": 2, "full_name": "Eve", "big": "9"}`
-  let read: user = Json.fromJson(Json.parse(text)?)?
+  let read: user = try Json.fromJson(try Json.parse(text))
   Console.log(read)
   Ok()
 }
@@ -134,7 +134,7 @@ Lesson: [Files and flags](/learn/files-and-flags).
 
 | Derive | Gives |
 | --- | --- |
-| `@deriving(From)` | the conversion of errors that `?` does |
+| `@deriving(From)` | the conversion of errors that `try` does |
 | `@deriving(Http.Contract)` | the body and the answer of each route, and a client with types: [Http](/std/Http) |
 | `@deriving(Http.Schema)` | the schema of a type's JSON, for `hex api` |
 | `@deriving(Values)` | every small value of a type: [Values](/std/Values) |

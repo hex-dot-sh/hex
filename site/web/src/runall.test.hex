@@ -168,7 +168,7 @@ let testEveryRunOfTheSite = () => {
     }
   }
   // The spec is not on the site, and its programs have to work all the same.
-  for (place, blocks) in spec()? {
+  for (place, blocks) in try spec() {
     let nodes = Html.nodes(
       Html.fragment(Pages.content(~place, ~play=true, blocks)),
     )
@@ -241,7 +241,7 @@ let testTheListHasNoOldEntries = () => {
       | Markdown.CodeBlock({text}) => Some(text)
       | _ => None
       })
-  for (place, parsed) in spec()? {
+  for (place, parsed) in try spec() {
     for code in codeOf(parsed) { blocks->Array.push((place, code)) }
   }
   for (group, pages) in Content.grouped(content) {

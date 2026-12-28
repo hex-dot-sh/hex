@@ -1,0 +1,60 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"f(x?)\\nx->f?->g\\nf(x)?.y\\nx? ?? y\\ntry x catch 0\\ntry\\ncatch\")"
+---
+(let e0 (call f (try x)))
+(let e1 (-> (try (-> x f)) g))
+(let e2 (. (try (call f x)) y))
+(let e3 (?? (try x) y))
+
+error: `?` after a value is written `try` before it
+ --> test.hex:1:13
+  |
+1 | let e0 = f(x?)
+  |             ^ not an operator
+  |
+  = help: to take the `Ok` value, or return the error, write `try x`
+
+error: `?` after a value is written `try` before it
+ --> test.hex:2:14
+  |
+2 | let e1 = x->f?->g
+  |              ^ not an operator
+  |
+  = help: to take the `Ok` value, or return the error, write `(try x->f)`
+
+error: `?` after a value is written `try` before it
+ --> test.hex:3:14
+  |
+3 | let e2 = f(x)?.y
+  |              ^ not an operator
+  |
+  = help: to take the `Ok` value, or return the error, write `(try f(x))`
+
+error: `?` after a value is written `try` before it
+ --> test.hex:4:11
+  |
+4 | let e3 = x? ?? y
+  |           ^ not an operator
+  |
+  = help: to take the `Ok` value, or return the error, write `try x`
+
+error: expected `{` to start the cases of the error, found `0`
+ --> test.hex:5:22
+  |
+5 | let e4 = try x catch 0
+  |                      ^ expected `{` to start the cases of the error
+  |
+  = help: write the cases in braces: `try x catch { | NotFound => 0 }`
+
+error: expected an expression, found end of line
+ --> test.hex:6:13
+  |
+6 | let e5 = try
+  |             ^ expected an expression
+
+error: expected an expression, found `catch`
+ --> test.hex:7:10
+  |
+7 | let e6 = catch
+  |          ^^^^^ expected an expression

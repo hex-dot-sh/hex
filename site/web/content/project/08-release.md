@@ -7,11 +7,10 @@ The settings of a server change from place to place: the database file and the p
 ```hex file=src/main.hex
 // A first note, so a new database has something to show.
 let welcome = (db: Sql.t<'d>): result<unit, Error.t> => {
-  let notes = Store.all(db)->Error.context("reading the notes")?
+  let notes = try Store.all(db)->Error.context("reading the notes")
   if Array.length(notes) == 0 {
-    let _ =
-      Store.add(db, "Welcome", "Your first note.")
-      ->Error.context("writing the first note")?
+    let _ = try Store.add(db, "Welcome", "Your first note.")
+    ->Error.context("writing the first note")
   }
   Ok()
 }
@@ -27,12 +26,12 @@ let port = (): result<int, Error.t> =>
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let file = Env.get("NOTES_DB")->Option.getOr("notes.db")
-  let db = Sqlite.connect(file)->Error.context(`opening ${file}`)?
-  db->Query.migrate(Schemas.notes)->Error.context("migrating")?
-  welcome(db)?
-  let port = port()?
+  let db = try Sqlite.connect(file)->Error.context(`opening ${file}`)
+  try db->Query.migrate(Schemas.notes)->Error.context("migrating")
+  try welcome(db)
+  let port = try port()
   Console.log(`listening on http://localhost:${port}`)
-  Http.serve(App.routes(db), ~port)?
+  try Http.serve(App.routes(db), ~port)
   Ok()
 }
 ```

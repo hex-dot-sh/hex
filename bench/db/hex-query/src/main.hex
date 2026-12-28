@@ -80,11 +80,11 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   if engine == "postgres" {
     let base = Env.get("DATABASE_URL")->Option.getOr("")
     let db =
-      Postgres.connect(`${base}?max=${workers}`)->Error.context("connecting")?
+      try Postgres.connect(`${base}?max=${workers}`)->Error.context("connecting")
     Console.log(run(db, per, seconds, workers))
   } else {
     let path = Env.get("SQLITE_PATH")->Option.getOr("")
-    let db = Sqlite.connect(`sqlite:${path}`)->Error.context("connecting")?
+    let db = try Sqlite.connect(`sqlite:${path}`)->Error.context("connecting")
     Console.log(run(db, per, seconds, workers))
   }
   Ok()

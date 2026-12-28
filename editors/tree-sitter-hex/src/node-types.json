@@ -419,6 +419,10 @@
             "named": false
           },
           {
+            "type": "??",
+            "named": false
+          },
+          {
             "type": "||",
             "named": false
           }
@@ -2145,6 +2149,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "switch_arm",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -2546,6 +2560,10 @@
     "named": false
   },
   {
+    "type": "??",
+    "named": false
+  },
+  {
     "type": "@",
     "named": false
   },
@@ -2581,6 +2599,10 @@
   {
     "type": "break_expression",
     "named": true
+  },
+  {
+    "type": "catch",
+    "named": false
   },
   {
     "type": "character",
@@ -2718,6 +2740,10 @@
   },
   {
     "type": "true",
+    "named": false
+  },
+  {
+    "type": "try",
     "named": false
   },
   {

@@ -68,7 +68,7 @@ fn operators_and_punctuation() {
 #[test]
 fn longest_match_without_spaces() {
     insta::assert_snapshot!(dump(
-        "x->f(a)? {...u, id: v} a<=b!=c a+%b-%c*%d ~port=? option<option<int>>"
+        "try x->f(a) {...u, id: v} a<=b!=c a+%b-%c*%d ~port=? option<option<int>>"
     ));
 }
 

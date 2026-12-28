@@ -23,12 +23,12 @@ let answer = (db: Sql.t<'d>, route: route) =>
   switch route {
   | Home => {
     let recent = books->Query.filter(b => b.year > 1950)
-    let found = db->Query.all(recent)?
+    let found = try db->Query.all(recent)
     Ok(Http.html(ul([], found->Array.map(item))))
   }
   | Book({id}) => {
     let one = books->Query.filter(b => b.id == id)
-    switch db->Query.first(one)? {
+    switch try db->Query.first(one) {
     | Some(b) => Ok(Http.html(h1([], [text(b.title)])))
     | None => Ok(Http.text("no such book", ~status=404))
     }
@@ -36,12 +36,12 @@ let answer = (db: Sql.t<'d>, route: route) =>
   }
 
 pub let main = (_: array<string>): result<unit, Error.t> => {
-  let db = Sqlite.connect("sqlite::memory:")?
+  let db = try Sqlite.connect("sqlite::memory:")
   let table = "create table books (id integer primary key, title, year)"
-  db->Sql.executeMultiple(table)?
+  try db->Sql.executeMultiple(table)
   let all = [("Emma", 1815), ("Dune", 1965), ("Beloved", 1987)]
   for (title, year) in all {
-    let _ = db->Query.run(Query.insert(books, {title, year}))?
+    let _ = try db->Query.run(Query.insert(books, {title, year}))
   }
   let app = Http.router()->Http.routes((_, r) => answer(db, r))
   Http.serve(app, ~port=8080)->Error.context("serving")

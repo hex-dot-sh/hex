@@ -96,11 +96,11 @@ let failed = (r: result<'a, Sql.sqlError>): bool =>
 pub let crud = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
   let mut out = []
   let tables = if db.dialect == "postgres" { postgresTables } else { sqliteTables }
-  Sql.executeMultiple(db, tables)?
+  try Sql.executeMultiple(db, tables)
 
   // What the database fills in: a UUID, a default and the time now.
-  let ana = db->Query.first(Query.insert(users, {email: "ana@example.com", name: "Ana"}))?
-  let ana = one(ana, "ana")?
+  let ana = try db->Query.first(Query.insert(users, {email: "ana@example.com", name: "Ana"}))
+  let ana = try one(ana, "ana")
   let age = Date.now() - Date.getTime(ana.joined)
   let fresh = age > -60000 && age < 60000
   out->Array.push(`ana: ${ana.name} ${ana.status} ${String.length(ana.id)} ${fresh}`)
@@ -111,7 +111,7 @@ pub let crud = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
     status: Deleted,
     joined: Date.fromTime(1700000000123),
   }
-  let bo = one(db->Query.first(users->Query.insert(row))?, "bo")?
+  let bo = try one(try db->Query.first(users->Query.insert(row)), "bo")
   out->Array.push(`bo: ${bo.name} ${bo.status} ${Date.toISOString(bo.joined)}`)
 
   // Numbered by the database.
@@ -120,9 +120,9 @@ pub let crud = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
     posts,
     {author: ana.id, title: "Hi", score: 1.5, draft: false, editor: bo.id, seenAt: seen},
   )
-  let p1 = one(db->Query.first(first)?, "p1")?
-  let p2 = one(db->Query.first(Query.insert(posts, {author: bo.id, title: "Yo", likes: 7, score: 0.0, draft: true}))?, "p2")?
-  let added = db->Query.run(Query.insert(posts, {author: ana.id, title: "Hm", score: -2.25, draft: false}))?
+  let p1 = try one(try db->Query.first(first), "p1")
+  let p2 = try one(try db->Query.first(Query.insert(posts, {author: bo.id, title: "Yo", likes: 7, score: 0.0, draft: true})), "p2")
+  let added = try db->Query.run(Query.insert(posts, {author: ana.id, title: "Hm", score: -2.25, draft: false}))
   out->Array.push(`posts: ${p1.id} ${p2.id} ${added} ${p1.likes} ${p2.likes}`)
   out->Array.push(`seen: ${p1.seenAt->Option.map(Date.toISOString)} ${p2.seenAt->Option.map(Date.toISOString)}`)
 
@@ -133,21 +133,21 @@ pub let crud = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
   out->Array.push(`refused: ${failed(again)} ${failed(orphan)}`)
 
   // Updates, with `...`, a value from outside and the old values.
-  let renamed = db->Query.all(
+  let renamed = try db->Query.all(
     users->Query.filter(u => u.id == ana.id)->Query.update(u => {...u, name: "Anna"}),
-  )?
+  )
   out->Array.push(`renamed: ${renamed->Array.map(u => u.name)}`)
-  let liked = db->Query.run(
+  let liked = try db->Query.run(
     posts->Query.filter(p => p.likes < 10)->Query.update(p => {...p, likes: p.likes + 1, draft: !p.draft}),
-  )?
-  let cleared = db->Query.all(
+  )
+  let cleared = try db->Query.all(
     posts->Query.filter(p => p.seenAt != None)->Query.update(p => {...p, seenAt: ?None, score: p.score * 2.0}),
-  )?
+  )
   out->Array.push(`updated: ${liked} ${cleared->Array.map(p => (p.id, p.seenAt, p.score))}`)
 
   // A transaction rolled back by an `Error`, and one committed.
   let undone = Sql.transaction(db, tx => {
-    let n = tx->Query.run(posts->Query.delete)?
+    let n = try tx->Query.run(posts->Query.delete)
     if n > 0 {
       Error(Sql.Decode(`deleted ${n}, then changed my mind`))
     } else {
@@ -155,23 +155,23 @@ pub let crud = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
     }
   })
   let kept = Sql.transaction(db, tx => {
-    let p = tx->Query.first(Query.insert(posts, {author: bo.id, title: "Tx", score: 0.5, draft: false}))?
+    let p = try tx->Query.first(Query.insert(posts, {author: bo.id, title: "Tx", score: 0.5, draft: false}))
     Ok(p->Option.map(p => p.title))
   })
-  let count = db->Query.first(posts->Query.count)?
+  let count = try db->Query.first(posts->Query.count)
   out->Array.push(`transactions: ${undone} ${kept} ${count}`)
 
   // Deleting a user deletes their posts and clears what they edited.
-  let gone = db->Query.all(users->Query.filter(u => u.status == Deleted)->Query.delete)?
-  let left = db->Query.all(posts->Query.sortBy(p => p.id, Query.Asc)->Query.map(p => (p.id, p.title, p.editor)))?
+  let gone = try db->Query.all(users->Query.filter(u => u.status == Deleted)->Query.delete)
+  let left = try db->Query.all(posts->Query.sortBy(p => p.id, Query.Asc)->Query.map(p => (p.id, p.title, p.editor)))
   out->Array.push(`deleted: ${gone->Array.map(u => u.email)} ${left}`)
 
   // Reading: a `Date.t` from outside, `exists`, and `run` on a select.
   let since = Date.fromTime(1700000000000)
-  let recent = db->Query.all(users->Query.filter(u => u.joined > since)->Query.map(u => u.email))?
-  let anyBo = db->Query.first(users->Query.filter(u => u.email == "bo@example.com")->Query.exists)?
-  let read = db->Query.run(users)?
-  let none = db->Query.run(posts->Query.filter(p => p.likes > 100)->Query.delete)?
+  let recent = try db->Query.all(users->Query.filter(u => u.joined > since)->Query.map(u => u.email))
+  let anyBo = try db->Query.first(users->Query.filter(u => u.email == "bo@example.com")->Query.exists)
+  let read = try db->Query.run(users)
+  let none = try db->Query.run(posts->Query.filter(p => p.likes > 100)->Query.delete)
   out->Array.push(`read: ${recent} ${anyBo} ${read} ${none}`)
   Ok(out)
 }

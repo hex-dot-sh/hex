@@ -153,9 +153,9 @@ Linus
 Grace
 ```
 
-## Errors that `?` converts
+## Errors that `try` converts
 
-`?` turns one error type into another through `From`. `@deriving(From)` writes the `impl` when the new error only wraps the old one. Write it by hand when it does more.
+`try` turns one error type into another through `From`. `@deriving(From)` writes the `impl` when the new error only wraps the old one. Write it by hand when it does more.
 
 ```hex
 type parseError = Empty | NotANumber(string)
@@ -178,7 +178,7 @@ let parse = (text: string): result<int, parseError> =>
   }
 
 let double = (text: string): result<int, appError> => {
-  let n = parse(text)?
+  let n = try parse(text)
   Ok(n * 2)
 }
 
@@ -196,7 +196,7 @@ Error(BadInput("\"x\" is not a number"))
 Error(BadInput("nothing to read"))
 ```
 
-`parse` fails with a `parseError`. The `?` in `double` calls `from`, so `double` fails with an `appError`.
+`parse` fails with a `parseError`. The `try` in `double` calls `from`, so `double` fails with an `appError`.
 
 ## Turning one off
 

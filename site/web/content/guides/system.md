@@ -13,12 +13,12 @@ The lesson [Files and flags](/learn/files-and-flags) comes first.
 ```hex
 let report = (): result<string, Fs.fsError> => {
   let mut lines = []
-  for entry in Fs.readDir("notes")? {
-    let text = Fs.readText(entry.path)?
+  for entry in try Fs.readDir("notes") {
+    let text = try Fs.readText(entry.path)
     lines->Array.push(`${entry.name}: ${String.length(text)} bytes`)
   }
   let summary = Array.join(lines, "\n")
-  Fs.writeText("summary.txt", summary)?
+  try Fs.writeText("summary.txt", summary)
   Ok(summary)
 }
 
@@ -75,7 +75,7 @@ Build a path with `Path.join`, not with a template. It drops the `..` and the do
 
 ```hex
 let commit = (): result<string, Process.processError> => {
-  let out = Process.run("git", ["rev-parse", "--short", "HEAD"])?
+  let out = try Process.run("git", ["rev-parse", "--short", "HEAD"])
   Ok(String.trim(out.stdout))
 }
 

@@ -1,0 +1,62 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let dropped = (r: result<int, string>) => r ?? 0\\n\\\n         let old = (r: result<result<int, string>, string>, n: int) => r?? n\\n\\\n         let always = (n: int) => n ?? 0\\n\\\n         let both = (a: option<int>, b: option<int>) => a ?? b\\n\\\n         let grown = (age: option<int>) => age ?? 0 > 17\\n\\\n         let other = (n: option<int>) => n ?? \\\"zero\\\"\\n\")"
+---
+dropped: result<int, string> => _
+old: (result<result<int, string>, string>, int) => _
+always: int => int
+both: (option<int>, option<int>) => int
+grown: option<int> => int
+other: option<int> => int
+
+error: `??` works on `option`, not `result`
+ --> test.hex:1:43
+  |
+1 | let dropped = (r: result<int, string>) => r ?? 0
+  |                                           ^ this is a `result`
+  |                                             -- `??` needs an `option`
+  |
+  = help: `??` would drop the error without a trace: use `Result.getOr(fallback)` to do that, or `try` to return the error
+
+error: `??` works on `option`, not `result`
+ --> test.hex:2:63
+  |
+2 | let old = (r: result<result<int, string>, string>, n: int) => r?? n
+  |                                                               ^ this is a `result`
+  |                                                                -- `??` needs an `option`
+  |
+  = help: `??` would drop the error without a trace: use `Result.getOr(fallback)` to do that, or `try` to return the error
+
+error: `??` works on `option` values
+ --> test.hex:3:26
+  |
+3 | let always = (n: int) => n ?? 0
+  |                          ^ this is `int`
+  |                            -- `??` needs an `option`
+  |
+  = help: this always has a value, so it needs no fallback
+
+error: mismatched types
+ --> test.hex:4:53
+  |
+4 | let both = (a: option<int>, b: option<int>) => a ?? b
+  |                                                - the fallback stands in for what this holds
+  |                                                     ^ expected `int`, found `option<int>`
+  |
+  = help: this fallback is an `option` too: end with a value, as in `a ?? b ?? value`, or keep an `option` with `Option.orElse`
+
+error: mismatched types
+ --> test.hex:5:42
+  |
+5 | let grown = (age: option<int>) => age ?? 0 > 17
+  |                                   --- the fallback stands in for what this holds
+  |                                          ^^^^^^ expected `int`, found `bool`
+  |
+  = help: `??` takes the whole comparison as its fallback: write `(age ?? 0) > 17`
+
+error: mismatched types
+ --> test.hex:6:38
+  |
+6 | let other = (n: option<int>) => n ?? "zero"
+  |                                 - the fallback stands in for what this holds
+  |                                      ^^^^^^ expected `int`, found `string`

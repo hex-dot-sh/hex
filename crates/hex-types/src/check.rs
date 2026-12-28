@@ -37,7 +37,7 @@
 //! `let ... else` must never finish (§4). `for` loops over arrays and
 //! integer ranges (D20).
 //!
-//! `x?` gives the `Ok` value of a `result`, or returns its error converted
+//! `try x` gives the `Ok` value of a `result`, or returns its error converted
 //! into the function's error type: the same type, or through a constructor
 //! of a `@deriving(From)` variant (§11, D16). A `result` thrown away in
 //! statement position is an error (D11).
@@ -56,7 +56,7 @@
 //! D32).
 //!
 //! The stdlib's signatures are read like other files (see
-//! [`crate::stdlib`]); `?` also converts any error into `Error.t` (D16),
+//! [`crate::stdlib`]); `try` also converts any error into `Error.t` (D16),
 //! and the arguments a stdlib function changes in place must be places
 //! that can change (D9). Features of later milestones are reported as not
 //! supported yet, and [`check_main`] checks a program's `main` (D33).
@@ -531,7 +531,7 @@ struct Checker<'a> {
     /// While checking the array of `Array.sort` or `Array.reverse`, the
     /// function that returns a new array instead (D92), for the help.
     new_form: Option<&'static str>,
-    /// Variants with `@deriving(From)`, which `?` converts errors into
+    /// Variants with `@deriving(From)`, which `try` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
@@ -2872,7 +2872,7 @@ impl Checker<'_> {
             .with_label(format!("its type is `{shown}`"))
             .with_help(
                 "a function named `test...` in a `.test.hex` file is a test: write it as \
-                     `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)",
+                     `() => { ... }`, or return `Ok()` and use `try` (stdlib §7)",
             ),
         );
     }
@@ -3614,11 +3614,31 @@ impl Checker<'_> {
     /// unreachable arms.
     fn switch(&mut self, value: &Expr, arms: &[Arm], hint: Option<Type>) -> Type {
         let value_ty = self.expr(value);
+        self.arms(value, &value_ty, arms, None, hint)
+    }
+
+    /// The arms of a `switch` over `value`, or of the `catch` for the error
+    /// in it: `value_ty` is what they match. `ok` is the type a `catch`
+    /// already has, and where from.
+    fn arms(
+        &mut self,
+        value: &Expr,
+        value_ty: &Type,
+        arms: &[Arm],
+        ok: Option<(Type, Span)>,
+        hint: Option<Type>,
+    ) -> Type {
+        let catch = ok.is_some();
+        let sets_type = if catch {
+            "the `Ok` value here sets the type of each case"
+        } else {
+            "the first case sets the type of the `switch`"
+        };
         let mut pattern_errors = false;
-        let mut result: Option<(Type, Span)> = None;
+        let mut result: Option<(Type, Span)> = ok;
         for arm in arms {
             let errors = self.out.diagnostics.len();
-            self.pattern(&arm.pattern, &value_ty);
+            self.pattern(&arm.pattern, value_ty);
             pattern_errors |= self.out.diagnostics.len() != errors;
             if let Some(guard) = &arm.guard {
                 let ty = self.expr(guard);
@@ -3630,15 +3650,15 @@ impl Checker<'_> {
             match &result {
                 None => result = Some((ty, body_span)),
                 Some((first, first_span)) => {
-                    let origin =
-                        Origin::new(*first_span, "the first case sets the type of the `switch`");
+                    let origin = Origin::new(*first_span, sets_type);
                     let first = first.clone();
                     self.expect(&ty, body_span, &first, origin);
                 }
             }
         }
-        if !pattern_errors {
-            self.check_arms(value, arms);
+        let unknown = catch && matches!(self.subst.shallow(value_ty), Type::Error);
+        if !pattern_errors && !unknown {
+            self.check_arms(value, value_ty, arms, catch);
             self.keep_wildcards(arms);
         }
         match result {
@@ -3647,7 +3667,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_arms(&mut self, value: &Expr, arms: &[Arm]) {
+    fn check_arms(&mut self, value: &Expr, value_ty: &Type, arms: &[Arm], catch: bool) {
         let Some(patterns) = arms
             .iter()
             .map(|arm| self.lower(&arm.pattern))
@@ -3670,10 +3690,15 @@ impl Checker<'_> {
         }
         let mut missing = self.missing_cases(rows);
         if !missing.is_empty() {
-            self.name_shared_types(value, &mut missing);
+            self.name_shared_types(value_ty, &mut missing);
             let plural = if missing.len() == 1 { "case" } else { "cases" };
+            let (word, what) = if catch {
+                ("catch", "error")
+            } else {
+                ("switch", "case")
+            };
             self.report(
-                Diagnostic::error("`switch` does not handle every case", value.span)
+                Diagnostic::error(format!("`{word}` does not handle every {what}"), value.span)
                     .with_label(format!("missing {plural}: {}", and_list(&missing)))
                     .with_help("add a case for each, or `| _ => ...` for everything else"),
             );
@@ -4422,7 +4447,7 @@ impl Checker<'_> {
 
     /// Registers a variant with `@deriving(From)`. Each constructor with
     /// exactly one payload converts that payload's type; two of them with
-    /// one payload type would make `?` ambiguous (D16).
+    /// one payload type would make `try` ambiguous (D16).
     fn derive_from(&mut self, type_item: &TypeItem, derived: Span) {
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
@@ -4471,7 +4496,7 @@ impl Checker<'_> {
                         .with_label(format!("`{}` also wraps `{shown}`", constructor.name.text))
                         .with_secondary(first.name.span, "first wrapped here")
                         .with_help(
-                            "`@deriving(From)` needs one constructor per error type, so `?` \
+                            "`@deriving(From)` needs one constructor per error type, so `try` \
                              knows which to use; remove one, or wrap a different type",
                         ),
                     );
@@ -4518,51 +4543,26 @@ impl Checker<'_> {
         }
     }
 
-    /// `value?` (§11): the `Ok` value, or a return of the error, converted
+    /// `try value` (§11): the `Ok` value, or a return of the error, converted
     /// into the function's error type (D16).
     fn try_expr(&mut self, span: Span, value: &Expr) -> Type {
         let ty = self.expr(value);
         let test = self.frames.last().is_some_and(|f| f.test);
         let Some((ret, set_by)) = self.frames.last().and_then(|f| f.function.clone()) else {
             self.report(
-                Diagnostic::error("`?` outside a function", span)
+                Diagnostic::error("`try` outside a function", span)
                     .with_label("there is no function to return the error from")
-                    .with_help("use `?` inside a function that returns `result`"),
+                    .with_help(
+                        "use `try` inside a function that returns `result`, or handle the \
+                                error here with `try ... catch { ... }`",
+                    ),
             );
             return Type::Error;
         };
-        let ok = self.subst.fresh();
-        let err = self.subst.fresh();
-        let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
-        match self.subst.shallow(&ty) {
-            Type::Error => return Type::Error,
-            Type::Con(TyCon::Option, args) => {
-                self.report(
-                    Diagnostic::error("`?` works on `result`, not `option`", span)
-                        .with_label("this is an `option`")
-                        .with_help(
-                            "use `let Some(x) = value else { return ... }`, or turn it into a \
-                             `result` with `Option.okOr(error)?`",
-                        ),
-                );
-                return args[0].clone();
-            }
-            Type::Con(TyCon::Result, _) | Type::Var(_) => {
-                let origin = Origin::new(span, "`?` needs a `result`");
-                if !self.expect(&ty, value.span, &result, origin) {
-                    return Type::Error;
-                }
-            }
-            other => {
-                let [shown] = self.show(&[&other]).try_into().expect("one");
-                self.report(
-                    Diagnostic::error("`?` works on `result` values", span)
-                        .with_label(format!("this is `{shown}`"))
-                        .with_help("`x?` gives the `Ok` value of `x`, or returns its error"),
-                );
-                return Type::Error;
-            }
-        }
+        let (ok, err) = match self.result_parts(&ty, value) {
+            Ok(parts) => parts,
+            Err(ty) => return ty,
+        };
         let target = match self.subst.shallow(&ret) {
             Type::Error => return ok,
             Type::Con(TyCon::Result, args) => args[1].clone(),
@@ -4588,15 +4588,15 @@ impl Checker<'_> {
             other => {
                 let [shown] = self.show(&[&other]).try_into().expect("one");
                 let mut diagnostic =
-                    Diagnostic::error("`?` needs the function to return a `result`", span)
+                    Diagnostic::error("`try` needs the function to return a `result`", span)
                         .with_label("this may return an error");
                 if let Some((ret_span, _)) = set_by {
                     diagnostic = diagnostic
                         .with_secondary(ret_span, format!("the function returns `{shown}`"));
                 }
                 self.report(diagnostic.with_help(
-                    "return `result<..., error>` from the function, or handle the error with \
-                     `switch`",
+                    "return `result<..., error>` from the function, or handle the error here \
+                     with `try ... catch { ... }`",
                 ));
                 return ok;
             }
@@ -4605,7 +4605,58 @@ impl Checker<'_> {
         ok
     }
 
-    /// Whether `?` can turn an error of type `from` into `to` (D16): the
+    /// The `Ok` type and the error type of `value`, of type `ty`, which
+    /// `try` needs to be a `result`; or, reported, the type `try` has.
+    fn result_parts(&mut self, ty: &Type, value: &Expr) -> Result<(Type, Type), Type> {
+        let ok = self.subst.fresh();
+        let err = self.subst.fresh();
+        let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
+        let span = value.span;
+        match self.subst.shallow(ty) {
+            Type::Error => return Err(Type::Error),
+            Type::Con(TyCon::Option, args) => {
+                self.report(
+                    Diagnostic::error("`try` works on `result`, not `option`", span)
+                        .with_label("this is an `option`")
+                        .with_help(
+                            "use `value ?? fallback` or `let Some(x) = value else { return ... }`, \
+                             or turn it into a `result`: `try value->Option.okOr(error)`",
+                        ),
+                );
+                return Err(args[0].clone());
+            }
+            Type::Con(TyCon::Result, _) | Type::Var(_) => {
+                let origin = Origin::new(span, "`try` needs a `result`");
+                if !self.expect(ty, span, &result, origin) {
+                    return Err(Type::Error);
+                }
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`try` works on `result` values", span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_help("`try x` gives the `Ok` value of `x`, or returns its error"),
+                );
+                return Err(Type::Error);
+            }
+        }
+        Ok((ok, err))
+    }
+
+    /// `try value catch { arms }` (§11, D410): the `Ok` value, or the arm
+    /// that matches the error. Nothing leaves the function by itself.
+    fn catch(&mut self, value: &Expr, arms: &[Arm], hint: Option<Type>) -> Type {
+        let ty = self.expr(value);
+        let (ok, err) = match self.result_parts(&ty, value) {
+            Ok(parts) => parts,
+            Err(ty) => (ty, Type::Error),
+        };
+        let hint = hint.unwrap_or_else(|| ok.clone());
+        self.arms(value, &err, arms, Some((ok, value.span)), Some(hint))
+    }
+
+    /// Whether `try` can turn an error of type `from` into `to` (D16): the
     /// same type, or a constructor of `to` derived with `@deriving(From)`.
     /// Conversion into `Error.t` comes with the stdlib (T33).
     fn convert_error(
@@ -4662,7 +4713,7 @@ impl Checker<'_> {
             _ => "convert the error with `switch` before returning it".to_string(),
         };
         let mut diagnostic = Diagnostic::error(
-            format!("`?` cannot turn `{from_shown}` into `{to_shown}`"),
+            format!("`try` cannot turn `{from_shown}` into `{to_shown}`"),
             span,
         )
         .with_label(format!("the error here is `{from_shown}`"));
@@ -4718,7 +4769,9 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error("unused `result`", span)
                     .with_label("this `result` is thrown away, with any error in it")
-                    .with_help("handle it with `?` or `switch`, or write `let _ = ...` to drop it"),
+                    .with_help(
+                        "handle it with `try` or `switch`, or write `let _ = ...` to drop it",
+                    ),
             );
         }
     }
@@ -6063,6 +6116,12 @@ impl Checker<'_> {
                 op_span,
                 lhs,
                 rhs,
+            } if *op == BinaryOp::Coalesce => self.coalesce(*op_span, lhs, rhs, hint),
+            ExprKind::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
             } => self.binary(*op, *op_span, lhs, rhs),
             ExprKind::Assign { target, value } => {
                 let saved = self.in_place;
@@ -6098,6 +6157,7 @@ impl Checker<'_> {
                 self.subst.fresh()
             }
             ExprKind::Try(value) => self.try_expr(expr.span, value),
+            ExprKind::TryCatch { value, arms } => self.catch(value, arms, hint),
             ExprKind::Record { spread, fields } => {
                 self.record(expr.span, spread.as_deref(), fields, hint)
             }
@@ -7568,6 +7628,104 @@ impl Checker<'_> {
         );
     }
 
+    /// `lhs ?? rhs` (§3, D409): what the `option` holds, or `rhs`.
+    fn coalesce(&mut self, op_span: Span, lhs: &Expr, rhs: &Expr, hint: Option<Type>) -> Type {
+        let lhs_hint = hint.map(|t| Type::Con(TyCon::Option, vec![t]));
+        let lhs_ty = self.maybe_hinted(lhs, lhs_hint.as_ref());
+        let inner = match self.subst.shallow(&lhs_ty) {
+            Type::Con(TyCon::Option, args) => args[0].clone(),
+            Type::Var(_) => {
+                let inner = self.subst.fresh();
+                let option = Type::Con(TyCon::Option, vec![inner.clone()]);
+                let origin = Origin::new(op_span, "`??` needs an `option`");
+                if self.expect(&lhs_ty, lhs.span, &option, origin) {
+                    inner
+                } else {
+                    Type::Error
+                }
+            }
+            Type::Error => Type::Error,
+            Type::Con(TyCon::Result, _) => {
+                let help = "`??` would drop the error without a trace: use \
+                            `Result.getOr(fallback)` to do that, or `try` to return the error";
+                self.report(
+                    Diagnostic::error("`??` works on `option`, not `result`", lhs.span)
+                        .with_label("this is a `result`")
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help(help),
+                );
+                self.expr(rhs);
+                return Type::Error;
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`??` works on `option` values", lhs.span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help("this always has a value, so it needs no fallback"),
+                );
+                self.expr(rhs);
+                return other;
+            }
+        };
+        let rhs_ty = self.expr_hinted(rhs, &inner);
+        let known = !matches!(self.subst.shallow(&inner), Type::Var(_) | Type::Error);
+        if known && self.fallback_mismatch(lhs, rhs, &inner, &rhs_ty) {
+            return inner;
+        }
+        let origin = Origin::new(lhs.span, "the fallback stands in for what this holds");
+        self.expect(&rhs_ty, rhs.span, &inner, origin);
+        inner
+    }
+
+    /// The two mistakes of `??` with a help of their own: a fallback that
+    /// is an `option` too, and `a ?? 0 > 5`, which is `a ?? (0 > 5)`.
+    /// Whether it reported one.
+    fn fallback_mismatch(&mut self, lhs: &Expr, rhs: &Expr, inner: &Type, rhs_ty: &Type) -> bool {
+        let (want, found) = (self.subst.shallow(inner), self.subst.shallow(rhs_ty));
+        let text = |e: &Expr, other: &str| written(e).unwrap_or_else(|| other.to_string());
+        let help = match (&found, &rhs.kind) {
+            (Type::Con(TyCon::Option, _), _) if !matches!(want, Type::Con(TyCon::Option, _)) => {
+                format!(
+                    "this fallback is an `option` too: end with a value, as in `{} ?? {} ?? \
+                     value`, or keep an `option` with `Option.orElse`",
+                    text(lhs, "a"),
+                    text(rhs, "b"),
+                )
+            }
+            (
+                Type::Con(TyCon::Bool, _),
+                ExprKind::Binary {
+                    op,
+                    lhs: first,
+                    rhs: second,
+                    ..
+                },
+            ) if op.is_comparison()
+                && !matches!(want, Type::Con(TyCon::Bool, _))
+                && first.span.start == rhs.span.start =>
+            {
+                format!(
+                    "`??` takes the whole comparison as its fallback: write `({} ?? {}) {} {}`",
+                    text(lhs, "a"),
+                    text(first, "b"),
+                    op.as_str(),
+                    text(second, "c"),
+                )
+            }
+            _ => return false,
+        };
+        let [want, found] = self.show(&[&want, &found]).try_into().expect("two");
+        self.report(
+            Diagnostic::error("mismatched types", rhs.span)
+                .with_label(format!("expected `{want}`, found `{found}`"))
+                .with_secondary(lhs.span, "the fallback stands in for what this holds")
+                .with_help(help),
+        );
+        true
+    }
+
     /// Operators. Their trait constraints (`Num`, `Eq`, `Ord`) come in
     /// T22; for now both sides just have one type.
     fn binary(&mut self, op: BinaryOp, op_span: Span, lhs: &Expr, rhs: &Expr) -> Type {
@@ -7625,6 +7783,21 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// A name, a field of one or a plain literal as it is written, for a help
+/// that shows how to write the code.
+fn written(expr: &Expr) -> Option<String> {
+    Some(match &expr.kind {
+        ExprKind::Var(path) => {
+            let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+            names.join(".")
+        }
+        ExprKind::Field { value, name } => format!("{}.{}", written(value)?, name.text),
+        ExprKind::Int { digits, .. } | ExprKind::Float { digits, .. } => digits.clone(),
+        ExprKind::Bool(value) => value.to_string(),
+        _ => return None,
+    })
 }
 
 fn int_type(suffix: Option<IntSuffix>) -> TyCon {

@@ -957,7 +957,7 @@ struct Builder<'a, 'b> {
     cx: &'b mut Lowerer<'a>,
     /// The function's name, which its closures' names start with.
     name: String,
-    /// The function's return type, which `?` converts errors to.
+    /// The function's return type, which `try` converts errors to.
     ret: Type,
     /// The concrete type of each type variable of the function.
     subst: HashMap<TyVar, Type>,
@@ -1164,6 +1164,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.push(Stmt::If { cond, then, else_ });
                 self.dead = true;
             }
+            // `a ?? f(x)` calls `f` last, when `a` is `None`.
+            ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.coalesce(
+                    lhs,
+                    |s, value| {
+                        s.return_(value);
+                    },
+                    |s| s.tail(rhs),
+                );
+                self.dead = true;
+            }
             ExprKind::If {
                 cond,
                 then_block,
@@ -1186,6 +1202,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             ExprKind::Switch { value, arms } => {
                 self.switch(expr, value, arms, true);
+            }
+            ExprKind::TryCatch { value, arms } => {
+                self.catch(expr, value, arms, true);
             }
             ExprKind::Block(stmts) if matches!(stmts.last(), Some(s) if matches!(s.kind, StmtKind::Expr(_))) =>
             {
@@ -1491,6 +1510,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
             ExprKind::Try(value) => self.try_(expr, value),
+            ExprKind::TryCatch { value, arms } => self.catch(expr, value, arms, false),
         }
     }
 
@@ -1822,6 +1842,39 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
+    /// The branches of `lhs ?? rhs` (§3, D409): `some` with what the
+    /// option holds, and `none`, which evaluates `rhs`.
+    fn coalesce(
+        &mut self,
+        lhs: &Expr,
+        some: impl FnOnce(&mut Self, VarId),
+        none: impl FnOnce(&mut Self),
+    ) {
+        let option = self.expr(lhs);
+        let ty = self.type_at(lhs.span);
+        let stored = match self.cx.unfold(&ty) {
+            Type::Con(TyCon::Option, args) => self.cx.ty(&args[0], lhs.span),
+            _ => Ty::Unit,
+        };
+        let tag = self.tag_of(option, &ty, lhs.span);
+        let i32 = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let zero = self.let_(i32, Value::Const(Const::Int(0)));
+        let missing = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
+        let (then, _) = self.nested(none);
+        let (else_, _) = self.nested(|s| {
+            let value = s.payload_of(option, &ty, stored, lhs.span);
+            some(s, value);
+        });
+        self.push(Stmt::If {
+            cond: missing,
+            then,
+            else_,
+        });
+    }
+
     /// Arithmetic and comparisons; `&&` and `||` come with control flow.
     fn binary(
         &mut self,
@@ -1851,6 +1904,19 @@ impl<'a, 'b> Builder<'a, 'b> {
             BinaryOp::GtEq => Some(CmpOp::Ge),
             _ => None,
         };
+        if op == BinaryOp::Coalesce {
+            let ty = self.ty_at(expr.span);
+            let result = self.var(ty);
+            self.coalesce(
+                lhs,
+                |s, value| s.push(Stmt::Assign(result, value)),
+                |s| {
+                    let value = s.expr(rhs);
+                    s.push(Stmt::Assign(result, value));
+                },
+            );
+            return result;
+        }
         if arith.is_none() && cmp.is_none() {
             // `a && b` is `if a { b } else { false }`, `a || b` is
             // `if a { true } else { b }`.
@@ -2370,6 +2436,25 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn switch(&mut self, expr: &Expr, value: &Expr, arms: &[Arm], tail: bool) -> VarId {
         let scrutinee = self.expr(value);
         let ty = self.type_at(value.span);
+        let result_ty = if tail {
+            Ty::Unit
+        } else {
+            self.ty_at(expr.span)
+        };
+        let result = self.var(result_ty);
+        self.arms(scrutinee, &ty, arms, (!tail).then_some(result));
+        result
+    }
+
+    /// The arms of a `switch` or a `catch`, matched against `scrutinee`:
+    /// the value of each is assigned to `result`, or returned without one.
+    pub(super) fn arms(
+        &mut self,
+        scrutinee: VarId,
+        ty: &Type,
+        arms: &[Arm],
+        result: Option<VarId>,
+    ) {
         let cases: Vec<Case> = arms
             .iter()
             .map(|arm| Case {
@@ -2377,28 +2462,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 guard: arm.guard.as_ref(),
             })
             .collect();
-        let result_ty = if tail {
-            Ty::Unit
-        } else {
-            self.ty_at(expr.span)
-        };
-        let result = self.var(result_ty);
         self.match_cases(
             scrutinee,
-            &ty,
+            ty,
             &cases,
             &mut |s, i| {
                 s.cover_body(&arms[i].body);
-                if tail {
-                    s.tail(&arms[i].body);
-                } else {
-                    let value = s.expr(&arms[i].body);
-                    s.push(Stmt::Assign(result, value));
+                match result {
+                    None => s.tail(&arms[i].body),
+                    Some(result) => {
+                        let value = s.expr(&arms[i].body);
+                        s.push(Stmt::Assign(result, value));
+                    }
                 }
             },
             None,
         );
-        result
     }
 
     /// A constructor with its payload: `Ok()`, `Some(x)`, `None`,

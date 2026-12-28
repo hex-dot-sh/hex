@@ -66,7 +66,7 @@ fn numbers_and_comparisons_compile() {
     compile(program, Opt::Speed);
 }
 
-/// The M1 examples in one program: generics, closures, `?`, mutation and
+/// The M1 examples in one program: generics, closures, `try`, mutation and
 /// panics, so landing pads too.
 fn m1_examples() -> Vec<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");

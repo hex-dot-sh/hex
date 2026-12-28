@@ -80,7 +80,7 @@ The result is one file, with the runtime in it. It needs nothing else on the mac
 | Left out | In its place |
 | --- | --- |
 | `null` | `option` |
-| exceptions | `result` and `?` |
+| exceptions | `result` and `try` |
 | `async` and `await` | functions that wait |
 | `import` | the name of the module |
 | operators of your own | functions |

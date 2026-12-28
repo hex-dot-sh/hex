@@ -201,6 +201,7 @@ let endsOpen = (line: string): bool => {
     || String.endsWith(t, "!=")
     || String.endsWith(t, "&&")
     || String.endsWith(t, "||")
+    || String.endsWith(t, "??")
     || String.endsWith(t, "=")
     || String.endsWith(t, ",")
     || String.endsWith(t, "|")

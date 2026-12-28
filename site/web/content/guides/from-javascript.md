@@ -16,8 +16,8 @@ The library uses the names of JavaScript: `Array.map`, `String.trim`, `Math.floo
 | `a === b` | `a == b` |
 | `for (const x of xs)` | `for x in xs` |
 | `null`, `undefined` | `None`, in an `option` |
-| `a ?? b` | `a->Option.getOr(b)` |
-| `throw`, `try`, `catch` | `Error(e)` in a `result`, and `?` |
+| `a ?? b` | `a ?? b`, where `a` is an `option` |
+| `throw`, `try`, `catch` | `Error(e)` in a `result`, and `try` and `catch` for one `result` |
 | `import {f} from "./geometry"` | `Geometry.f`, with no import |
 | `await f()` | `f()` |
 | `Promise.all([a(), b()])` | `Task.both(a, b)` |
@@ -40,7 +40,7 @@ parseInt("abc")       // NaN
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let names = ["Ada", "Linus"]
   Console.log(names[5])
-  Console.log(names[5]->Option.getOr("nobody"))
+  Console.log(names[5] ?? "nobody")
   Console.log(names[0]->Option.map(String.length))
   Console.log(Int.parse("abc"))
   Console.log(String.indexOf("hex", "z"))
@@ -60,7 +60,7 @@ An `option<int>` is not an `int`. The program does not build until you say what 
 
 ## An error is a result
 
-There is no `throw`. A function that can fail returns a `result`, and its type says so. `?` gives the value, or returns the error from your function.
+There is no `throw`. A function that can fail returns a `result`, and its type says so. `try` before a call gives the value, or returns the error from your function. `try x catch { ... }` handles the error there; it is for that one `result`, not for a whole block.
 
 ```js
 function url(text) {
@@ -75,7 +75,7 @@ let port = (text: string): result<int, string> =>
   Int.parse(text)->Option.okOr(`not a number: ${text}`)
 
 let url = (text: string): result<string, string> => {
-  let n = port(text)?
+  let n = try port(text)
   Ok(`http://localhost:${n}`)
 }
 

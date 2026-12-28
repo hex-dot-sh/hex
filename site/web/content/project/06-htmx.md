@@ -17,7 +17,7 @@ version = "0.1.0"
 hex = "0.1"
 
 [dependencies]
-htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.1" }
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.2" }
 ```
 
 The module of the package is `Htmx`. Two things change on the server. The answer to `AddNote` is only the new note, and there is a route to delete one.
@@ -44,14 +44,14 @@ pub let add = (
   title: string,
   body: string,
 ): result<Tables.note, Sql.sqlError> => {
-  let saved = db->Query.first(Query.insert(Tables.notes, {title, body}))?
+  let saved = try db->Query.first(Query.insert(Tables.notes, {title, body}))
   saved->Option.okOr(Sql.Decode(`${title} was not saved`))
 }
 
 /** Removes the note with `id`; nothing happens when there is none. */
 pub let remove = (db: Sql.t<'d>, id: int): result<unit, Sql.sqlError> => {
   let doomed = Tables.notes->Query.filter(n => n.id == id)->Query.delete
-  let _ = db->Query.run(doomed)?
+  let _ = try db->Query.run(doomed)
   Ok()
 }
 ```
@@ -80,7 +80,7 @@ let database = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
   r->Result.mapError(e => Database(e))
 
 let home = (db: Sql.t<'d>): result<Http.response, appError> => {
-  let notes = Store.all(db)->database?
+  let notes = try Store.all(db)->database
   Ok(Http.html(Pages.home(notes)))
 }
 
@@ -99,16 +99,16 @@ let addNote = (
   db: Sql.t<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
-  let title = validTitle(form->Form.get("title")->Option.getOr(""))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
+  let title = try validTitle(form->Form.get("title")->Option.getOr(""))
   let body = form->Form.get("body")->Option.getOr("")->String.trim
-  let saved = Store.add(db, title, body)->database?
+  let saved = try Store.add(db, title, body)->database
   Ok(Http.html(Pages.added(saved)))
 }
 
 // An empty answer: htmx takes the note out of the page.
 let deleteNote = (db: Sql.t<'d>, id: int): result<Http.response, appError> => {
-  Store.remove(db, id)->database?
+  try Store.remove(db, id)->database
   Ok(Http.text(""))
 }
 

@@ -160,7 +160,7 @@ pub(super) fn walk<'e>(expr: &'e Expr, f: &mut dyn FnMut(Node<'e>)) {
                 walk(e, f);
             }
         }
-        ExprKind::Switch { value, arms } => {
+        ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
             walk(value, f);
             for arm in arms {
                 if let Some(guard) = &arm.guard {

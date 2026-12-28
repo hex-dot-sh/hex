@@ -193,7 +193,7 @@ pub let run = (
   ~env: option<Map.t<string, string>>=?,
   ~stdin: string="",
 ): result<output, processError> => {
-  let c = start(cmd, args, cwd, env)?
+  let c = try start(cmd, args, cwd, env)
   finish(waitRaw(c.native, Bytes.fromString(stdin), 1))->Result.flatMap(checked)
 }
 
@@ -208,10 +208,10 @@ with `readStderr`, and `wait` for it to end. `~cwd` and `~env` are as in
 
 ```hex
 let echoed = Process.spawn("cat", [])->Result.flatMap(cat => {
-  cat->Process.write("ping\n")?
-  let line = cat->Process.read?
+  try cat->Process.write("ping\n")
+  let line = try cat->Process.read
   cat->Process.end
-  let _ = cat->Process.wait?
+  let _ = try cat->Process.wait
   Ok(line)
 })
 echoed == Ok(Some(Bytes.fromString("ping\n")))
@@ -246,7 +246,7 @@ the pipe is full. A process that has closed its stdin, or ended, is an
 ```hex
 let programs = [("cat", Process.output(""))]
 let (_, calls) = Process.withMock(programs, () => {
-  let cat = Process.spawn("cat", [])?
+  let cat = try Process.spawn("cat", [])
   cat->Process.write("hello")
 })
 calls->Array.unsafeGet(0).stdin == "hello"
@@ -264,7 +264,7 @@ writes text.
 ```hex
 let programs = [("cat", Process.output(""))]
 let (_, calls) = Process.withMock(programs, () => {
-  let cat = Process.spawn("cat", [])?
+  let cat = try Process.spawn("cat", [])
   cat->Process.writeBytes(Bytes.fromString("hi"))
 })
 calls->Array.unsafeGet(0).stdin == "hi"
@@ -281,7 +281,7 @@ as Node's `stdin.end()`.
 
 ```hex
 let counted = Process.spawn("wc", ["-c"])->Result.flatMap(wc => {
-  wc->Process.write("abc")?
+  try wc->Process.write("abc")
   wc->Process.end
   Process.wait(wc)
 })
@@ -301,9 +301,9 @@ to 64 KiB, or `None` once it has closed its stdout.
 ```hex
 let programs = [("git", Process.output("abc\n"))]
 let (got, _) = Process.withMock(programs, () => {
-  let git = Process.spawn("git", ["rev-parse", "HEAD"])?
-  let first = git->Process.read?
-  let after = git->Process.read?
+  let git = try Process.spawn("git", ["rev-parse", "HEAD"])
+  let first = try git->Process.read
+  let after = try git->Process.read
   Ok((first, after))
 })
 got == Ok((Some(Bytes.fromString("abc\n")), None))

@@ -130,7 +130,7 @@ type größe2 = Ünï
 a long chain
 ========================================
 
-let a = x.b.c(d)[e]?.f
+let a = (try x.b.c(d)[e]).f
 
 ----------------------------------------
 
@@ -138,17 +138,18 @@ let a = x.b.c(d)[e]?.f
   (let_declaration
     (identifier)
     (member_expression
-      (try_expression
-        (index_expression
-          (call_expression
-            (member_expression
+      (parenthesized_expression
+        (try_expression
+          (index_expression
+            (call_expression
               (member_expression
-                (identifier)
+                (member_expression
+                  (identifier)
+                  (identifier))
                 (identifier))
-              (identifier))
-            (arguments
-              (identifier)))
-          (identifier)))
+              (arguments
+                (identifier)))
+            (identifier))))
       (identifier))))
 
 ========================================

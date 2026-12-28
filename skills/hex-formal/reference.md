@@ -210,7 +210,7 @@ pub let step = (app: t, a: action): outcome =>
   switch a {
   | Browser(id, InSession(sa)) => inSession(app, id, sa)
   | Browser(id, OnOrder(order, r)) =>
-    onOrder(app, browserActor(app, id)?, order, r)
+    onOrder(app, try browserActor(app, id), order, r)
   ...
 ```
 

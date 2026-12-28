@@ -17,7 +17,7 @@ value is only checked, never changed.
 ```hex ignore
 @deriving(Json, Validate)
 type create = {@minLength(1) title: string, @min(0) @max(5) priority: int}
-let input: create = req->Http.Request.jsonAs?->Validate.check?
+let input: create = try (try req->Http.Request.jsonAs)->Validate.check
 ```
 */
 
@@ -486,7 +486,7 @@ each field. `Validate.errors` has `Json.Codec`, so it can be the body of a
 @deriving(Json, Validate)
 type create = {@minLength(1) title: string, @min(0) @max(5) priority: int}
 
-let input: create = req->Http.Request.jsonAs?->Validate.check?
+let input: create = try (try req->Http.Request.jsonAs)->Validate.check
 Validate.check({title: "", priority: 9}) == Error([
   {path: "$.title", rule: "minLength",
    message: "must have at least 1 character"},

@@ -150,37 +150,37 @@ let search = (
 pub let joins = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
   let mut out = []
   let tables = if db.dialect == "postgres" { postgresTables } else { sqliteTables }
-  Sql.executeMultiple(db, tables)?
+  try Sql.executeMultiple(db, tables)
 
-  let ana = one(db->Query.first(Query.insert(people, {email: "ana@example.com", name: "Ana"}))?, "ana")?
-  let bo = one(db->Query.first(Query.insert(people, {email: "bo@example.com", managerId: ana.id}))?, "bo")?
-  let cy = one(db->Query.first(Query.insert(people, {email: "cy@example.com", name: "Cy", managerId: bo.id}))?, "cy")?
+  let ana = try one(try db->Query.first(Query.insert(people, {email: "ana@example.com", name: "Ana"})), "ana")
+  let bo = try one(try db->Query.first(Query.insert(people, {email: "bo@example.com", managerId: ana.id})), "bo")
+  let cy = try one(try db->Query.first(Query.insert(people, {email: "cy@example.com", name: "Cy", managerId: bo.id})), "cy")
   let expires = Date.fromTime(1735689600000)
-  let ten = one(db->Query.first(Query.insert(coupons, {code: "TEN", percent: 10, expires}))?, "ten")?
-  let _ = db->Query.run(Query.insert(coupons, {code: "HALF", percent: 50, expires}))?
+  let ten = try one(try db->Query.first(Query.insert(coupons, {code: "TEN", percent: 10, expires})), "ten")
+  let _ = try db->Query.run(Query.insert(coupons, {code: "HALF", percent: 50, expires}))
   let buyers = [ana, bo, cy]
   for i in 1 to 9 {
     let couponId = if i % 4 == 0 { Some(ten.id) } else { None }
     let at = Date.fromTime(1700000000000 + i * 60000)
     let row: saleInsert = {buyer: buyers->Array.unsafeGet(i % 3).id, couponId: ?couponId, total: i * 10, at}
-    let _ = db->Query.run(Query.insert(sales, row))?
+    let _ = try db->Query.run(Query.insert(sales, row))
   }
 
   // Every sale with its buyer and coupon: one statement for all rows.
   let n = Shared.make(0)
   let counted = counting(db, n)
-  let all = counted->Query.all(sales->Query.sortBy(s => s.id, Query.Asc)->withRows)?
+  let all = try counted->Query.all(sales->Query.sortBy(s => s.id, Query.Asc)->withRows)
   out->Array.push(`all: ${Array.length(all)} rows in ${Shared.get(n)} statement`)
   for r in all {
     out->Array.push(shown(r))
   }
 
   // A person and their manager, from the same table.
-  let managers = counted->Query.all(
+  let managers = try counted->Query.all(
     people
     ->Query.sortBy(p => p.email, Query.Asc)
     ->Query.map(p => {email: p.email, manager: people->Query.find(m => Some(m.id) == p.managerId)}),
-  )?
+  )
   let names = managers->Array.map(m => {
     let manager = m.manager->Option.map(p => `${p.email} ${p.name}`)->Option.getOr("-")
     `${m.email} -> ${manager}`
@@ -189,12 +189,12 @@ pub let joins = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
 
   // Looked up by a unique column and a value from outside.
   let code = "HALF"
-  let half = counted->Query.all(
+  let half = try counted->Query.all(
     sales
     ->Query.filter(s => s.total >= 80)
     ->Query.sortBy(s => s.total, Query.Desc)
     ->Query.map(s => {total: s.total, code: coupons->Query.find(c => c.code == code)}),
-  )?
+  )
   let halves = half->Array.map(h => (h.total, h.code->Option.map(c => c.percent)))
   out->Array.push(`by code: ${halves}`)
   out->Array.push(`statements: ${Shared.get(n)}`)
@@ -209,31 +209,31 @@ pub let joins = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
     search(~buyer=None, ~min=Some(50), ~newest=true, ~page=1),
   ]
   for page in pages {
-    let rows = counted->Query.all(page)?
+    let rows = try counted->Query.all(page)
     out->Array.push(`page: ${rows->Array.map(r => (r.id, r.total, r.buyer->Option.map(p => p.email)))}`)
   }
   let mut q: Query.query<sale> = sales
   if ana.name != None {
     q = q->Query.filter(s => s.couponId != None)
   }
-  let counts = counted->Query.first(q->Query.count)?
-  let any = counted->Query.first(q->Query.filter(s => s.total > 1000)->Query.exists)?
-  let firstOne = counted->Query.first(withRows(q->Query.sortBy(s => s.total, Query.Desc)))?
+  let counts = try counted->Query.first(q->Query.count)
+  let any = try counted->Query.first(q->Query.filter(s => s.total > 1000)->Query.exists)
+  let firstOne = try counted->Query.first(withRows(q->Query.sortBy(s => s.total, Query.Desc)))
   out->Array.push(`built: ${counts} ${any} ${firstOne->Option.map(shown)}`)
   out->Array.push(`statements: ${Shared.get(n) - before} for ${Array.length(pages) + 3} queries`)
   let cheap = if ana.name == None { sales } else { sales->Query.filter(s => s.total < 30) }
-  let inline = counted->Query.all(
+  let inline = try counted->Query.all(
     (if ana.name == None { sales } else { cheap })->Query.sortBy(s => s.id, Query.Desc)->Query.map(s => s.total),
-  )?
+  )
   out->Array.push(`inline: ${inline}`)
 
   // Deleting a buyer deletes their sales; a manager's people keep theirs.
-  let _ = db->Query.run(people->Query.filter(p => p.id == bo.id)->Query.delete)?
-  let left = db->Query.all(withRows(sales->Query.sortBy(s => s.id, Query.Asc)))?
+  let _ = try db->Query.run(people->Query.filter(p => p.id == bo.id)->Query.delete)
+  let left = try db->Query.all(withRows(sales->Query.sortBy(s => s.id, Query.Asc)))
   out->Array.push(`left: ${left->Array.map(r => (r.id, r.buyer->Option.map(p => p.email)))}`)
-  let orphans = db->Query.all(
+  let orphans = try db->Query.all(
     people->Query.map(p => {email: p.email, manager: people->Query.find(m => Some(m.id) == p.managerId)}),
-  )?
+  )
   let alone = orphans->Array.filter(m => m.manager == None)->Array.map(m => m.email)
   out->Array.push(`without manager: ${alone->Array.toSorted(compare)}`)
 

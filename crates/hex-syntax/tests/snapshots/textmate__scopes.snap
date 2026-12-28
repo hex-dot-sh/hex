@@ -1,6 +1,5 @@
 ---
 source: crates/hex-syntax/tests/textmate.rs
-assertion_line: 356
 expression: out
 ---
 1:1     "// Every kind of token of reference section 1, for the TextMate grammar of the" comment.line.double-slash.hex
@@ -365,52 +364,58 @@ expression: out
 67:18   "self"                                       variable.language.hex
 68:1    "let"                                        keyword.other.hex
 68:7    "="                                          keyword.operator.hex
-68:10   "?"                                          keyword.operator.hex
-68:12   "=="                                         keyword.operator.hex
-68:15   "true"                                       constant.language.hex
-68:23   "false"                                      constant.language.hex
-68:29   "and"                                        keyword.other.hex
-68:35   "<="                                         keyword.operator.hex
-68:40   "%"                                          keyword.operator.hex
-68:44   "/"                                          keyword.operator.hex
+68:11   "??"                                         keyword.operator.hex
+68:14   "try"                                        keyword.control.hex
+68:20   "??"                                         keyword.operator.hex
+68:23   "0"                                          constant.numeric.integer.hex
 69:1    "let"                                        keyword.other.hex
-69:5    "Some"                                       entity.name.type.hex
-69:13   "="                                          keyword.operator.hex
-69:21   "else"                                       keyword.control.hex
-69:28   "return"                                     keyword.control.hex
-69:35   "Error"                                      entity.name.type.hex
-69:41   "Failed"                                     entity.name.type.hex
-69:48   "\""                                         string.quoted.double.hex
-69:49   "no"                                         string.quoted.double.hex
-69:51   "\""                                         string.quoted.double.hex
-70:1    "impl"                                       keyword.other.hex
-70:6    "Show"                                       entity.name.type.hex
-70:11   "for"                                        keyword.control.hex
-71:1    "let"                                        keyword.other.hex
-71:7    "="                                          keyword.operator.hex
-71:10   "1"                                          constant.numeric.integer.hex
-71:13   "\""                                         string.quoted.double.hex
-71:14   "a"                                          string.quoted.double.hex
-71:15   "\""                                         string.quoted.double.hex
-71:18   "0"                                          constant.numeric.integer.hex
-72:1    "type"                                       keyword.other.hex
-72:6    "status"                                     entity.name.type.hex
-72:13   "="                                          keyword.operator.hex
-73:3    "/**"                                        comment.block.documentation.hex
-73:6    " Nothing is paid yet. "                     comment.block.documentation.hex
-73:28   "*/"                                         comment.block.documentation.hex
-74:3    "|"                                          keyword.operator.hex
-74:5    "Cart"                                       entity.name.type.hex
-75:3    "/**"                                        comment.block.documentation.hex
-75:6    ""                                           comment.block.documentation.hex
-76:1    "   * Asked to charge."                      comment.block.documentation.hex
-77:1    "   "                                        comment.block.documentation.hex
-77:4    "*/"                                         comment.block.documentation.hex
-78:3    "|"                                          keyword.operator.hex
-78:5    "@"                                          punctuation.definition.decorator.hex
-78:6    "Http.Route.get"                             entity.name.function.decorator.hex
-78:21   "\""                                         string.quoted.double.hex
-78:22   "/"                                          string.quoted.double.hex
-78:23   "\""                                         string.quoted.double.hex
-78:26   "Paying"                                     entity.name.type.hex
-78:33   "int"                                        support.type.hex
+69:7    "="                                          keyword.operator.hex
+69:9    "try"                                        keyword.control.hex
+69:15   "=="                                         keyword.operator.hex
+69:18   "true"                                       constant.language.hex
+69:26   "false"                                      constant.language.hex
+69:32   "and"                                        keyword.other.hex
+69:38   "<="                                         keyword.operator.hex
+69:43   "%"                                          keyword.operator.hex
+69:47   "/"                                          keyword.operator.hex
+70:1    "let"                                        keyword.other.hex
+70:5    "Some"                                       entity.name.type.hex
+70:13   "="                                          keyword.operator.hex
+70:21   "else"                                       keyword.control.hex
+70:28   "return"                                     keyword.control.hex
+70:35   "Error"                                      entity.name.type.hex
+70:41   "Failed"                                     entity.name.type.hex
+70:48   "\""                                         string.quoted.double.hex
+70:49   "no"                                         string.quoted.double.hex
+70:51   "\""                                         string.quoted.double.hex
+71:1    "impl"                                       keyword.other.hex
+71:6    "Show"                                       entity.name.type.hex
+71:11   "for"                                        keyword.control.hex
+72:1    "let"                                        keyword.other.hex
+72:7    "="                                          keyword.operator.hex
+72:10   "1"                                          constant.numeric.integer.hex
+72:13   "\""                                         string.quoted.double.hex
+72:14   "a"                                          string.quoted.double.hex
+72:15   "\""                                         string.quoted.double.hex
+72:18   "0"                                          constant.numeric.integer.hex
+73:1    "type"                                       keyword.other.hex
+73:6    "status"                                     entity.name.type.hex
+73:13   "="                                          keyword.operator.hex
+74:3    "/**"                                        comment.block.documentation.hex
+74:6    " Nothing is paid yet. "                     comment.block.documentation.hex
+74:28   "*/"                                         comment.block.documentation.hex
+75:3    "|"                                          keyword.operator.hex
+75:5    "Cart"                                       entity.name.type.hex
+76:3    "/**"                                        comment.block.documentation.hex
+76:6    ""                                           comment.block.documentation.hex
+77:1    "   * Asked to charge."                      comment.block.documentation.hex
+78:1    "   "                                        comment.block.documentation.hex
+78:4    "*/"                                         comment.block.documentation.hex
+79:3    "|"                                          keyword.operator.hex
+79:5    "@"                                          punctuation.definition.decorator.hex
+79:6    "Http.Route.get"                             entity.name.function.decorator.hex
+79:21   "\""                                         string.quoted.double.hex
+79:22   "/"                                          string.quoted.double.hex
+79:23   "\""                                         string.quoted.double.hex
+79:26   "Paying"                                     entity.name.type.hex
+79:33   "int"                                        support.type.hex

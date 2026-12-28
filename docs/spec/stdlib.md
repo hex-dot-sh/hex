@@ -76,13 +76,13 @@ Primitive modules use the JavaScript name and behaviour for everything JavaScrip
 
 ### Errors
 
-Libraries report failures with their own variants, like `Fs.fsError`, so callers can `switch` on each case. Applications usually only need to report what went wrong, and use `Error.t`: a message plus a chain of causes. Any error converts into `Error.t` through `?`, because every type implements `Show`.
+Libraries report failures with their own variants, like `Fs.fsError`, so callers can `switch` on each case. Applications usually only need to report what went wrong, and use `Error.t`: a message plus a chain of causes. Any error converts into `Error.t` through `try`, because every type implements `Show`.
 
 ```rescript
 let loadConfig = (path: string): result<config, Error.t> => {
-  let text = Fs.readText(path)->Error.context(`reading ${path}`)?
-  let config = Config.parse(text)->Error.context("parsing config")?
-  if config.port <= 0 { Error.fail(`port ${config.port} must be positive`)? }
+  let text = try Fs.readText(path)->Error.context(`reading ${path}`)
+  let config = try Config.parse(text)->Error.context("parsing config")
+  if config.port <= 0 { try Error.fail(`port ${config.port} must be positive`) }
   Ok(config)
 }
 
@@ -95,7 +95,7 @@ let loadConfig = (path: string): result<config, Error.t> => {
 | Function | Does |
 | --- | --- |
 | `Error.make(msg)` | Builds an `Error.t` from text |
-| `Error.fail(msg)` | Shorthand for `Error(Error.make(msg))`, usually followed by `?` |
+| `Error.fail(msg)` | Shorthand for `Error(Error.make(msg))`, usually after `try` |
 | `Error.context(r, msg)` | If `r` failed, wraps its error with a description of what was being done |
 | `Error.contextWith(r, f)` | Same, but builds the text only on failure |
 | `Error.message(e)` | The outermost description |
@@ -123,17 +123,17 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 - **When `Console.log` is written:** to a terminal, at the end of every line. To a pipe or a file, in larger pieces, but no later than 100 ms after it was printed (D380), so the log of a server shows as it runs. It is always written before the program ends by itself, also with an error or a panic, and before anything goes to standard error. A signal that ends the program at once, as `SIGKILL` always does and `SIGTERM` does when no server runs, may lose the last 100 ms. `Console.error` is written at once.
 
 ```rescript
-let config = Fs.readText("config.toml")?
-Fs.writeText("report.txt", report)?
+let config = try Fs.readText("config.toml")
+try Fs.writeText("report.txt", report)
 
-for entry in Fs.readDir("logs")? {
-  if entry.name->String.endsWith(".gz") { Fs.remove(entry.path)? }
+for entry in try Fs.readDir("logs") {
+  if entry.name->String.endsWith(".gz") { try Fs.remove(entry.path) }
 }
 
-let log = Fs.openFile("app.log", ~mode=Fs.Append)?
-log->File.write("started\n")?        // closed when log is dropped
+let log = try Fs.openFile("app.log", ~mode=Fs.Append)
+try log->File.write("started\n")        // closed when log is dropped
 
-let commit = Process.run("git", ["rev-parse", "HEAD"])?.stdout
+let commit = (try Process.run("git", ["rev-parse", "HEAD"])).stdout
 let home = Env.get("HOME")->Option.getOr("/tmp")
 let started = Time.now()
 Log.info(`ready at ${commit} in ${Time.since(started)}`)
@@ -144,7 +144,7 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 ```
 
 - **`Fs.openFile`**, not `open`: `open` is a keyword (D25). The mode is `Read` (the default), `Write`, `Append` or `ReadWrite`, as Node's `'r'`, `'w'`, `'a'` and `'r+'`. A `File` has `read` (up to `n` bytes), `write` and `writeBytes`, `seek` (from `Start`, `Current` or `End`, as Go's `Seek`) and `sync`, and closes when its last reference drops; tasks may share one, and their writes never mix (D161). Inside `Fs.withMemory` it opens a memory file.
-- **`Process.run`** writes `~stdin` to the program, reads its stdout and stderr together, and returns its `output` (`stdout`, `stderr`, and `status` or `signal`, as Node's `spawnSync`); an exit code other than 0, or a signal, is `Failed(output)`, so `?` stops there. A signal is named as on every system (`"SIGKILL"`). `Process.spawn` gives a running process with `write` and `end` for its stdin, `read` and `readStderr`, `kill` and `wait`; it is always waited for, also when it is dropped (D163).
+- **`Process.run`** writes `~stdin` to the program, reads its stdout and stderr together, and returns its `output` (`stdout`, `stderr`, and `status` or `signal`, as Node's `spawnSync`); an exit code other than 0, or a signal, is `Failed(output)`, so `try` stops there. A signal is named as on every system (`"SIGKILL"`). `Process.spawn` gives a running process with `write` and `end` for its stdin, `read` and `readStderr`, `kill` and `wait`; it is always waited for, also when it is dropped (D163).
 - **Named time zones** (D107, D170): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone (`Date.getHours(d, ~timeZone=z)`, with `z` from `Date.zone("Asia/Jakarta")`) read the system's zone database, `TZDIR` or `/usr/share/zoneinfo`. Names are read as `Intl` reads them: IANA names in any case, `UTC`, and offsets such as `+07:00`. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` (`Date.NoDatabase`) that suggests it.
 - **`Path` and `Process`** follow POSIX and Unix for now. In a program for Windows (D398) `Path` keeps the rules of POSIX, and `Process` starts no programs: it gives an `Error`.
 
@@ -159,14 +159,14 @@ type config = {
 }
 
 pub let main = _ => {
-  let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG
+  let config: config = try Env.load()   // PORT, DATABASE_URL and DEBUG
   Server.run(config)
 }
 ```
 
 - **Names:** a field is read from the variable of its name in upper snake case: `databaseUrl` from `DATABASE_URL`, `http2Port` from `HTTP2_PORT`. Only names in upper snake case are read, so `database_url` is not. A variable that is empty (`PORT=`) is taken as not set.
 - **Text, strictly:** an integer is plain decimal (`"8080"`, `"-1"`; not `"08080"`, `"1e3"` or `"8080 "`), and one outside its type's range is refused, not cut or turned into a float (`"300"` for a `u8`); a float is a JSON number, and NaN, infinity and a number too large for a float are refused, while `"-0"` is valid; a `bool` is `"true"` or `"false"`; a `string` is taken as it is. A missing optional field is `None`, a missing required one an error. An array, a nested record or a variant cannot be read from a variable, and is an error that says so. The `Json.Codec` of the built-in types reads these texts (Language reference, section 8), so the type's own `@deriving(Json)` reads the variables as it reads JSON.
-- **Errors:** `Env.load()` gives `result<'a, Env.loadError>`. Reading stops at the first variable that is missing or malformed, `Unreadable({variable, message})`; once all are read, every rule of `Validate` that fails is reported, `Invalid(errors)`, each `Validate.error` with its variable's name as its `path`. Its Show is one line, as `environment: PORT: must be at least 1; DATABASE_URL: must be an http or https URL`, so with `?` in `main` the program prints it and stops with a status other than 0 before it serves anything; a `panic` stays for bugs.
+- **Errors:** `Env.load()` gives `result<'a, Env.loadError>`. Reading stops at the first variable that is missing or malformed, `Unreadable({variable, message})`; once all are read, every rule of `Validate` that fails is reported, `Invalid(errors)`, each `Validate.error` with its variable's name as its `path`. Its Show is one line, as `environment: PORT: must be at least 1; DATABASE_URL: must be an http or https URL`, so with `try` in `main` the program prints it and stops with a status other than 0 before it serves anything; a `panic` stays for bugs.
 - **Tests:** `Env.load` reads `Env.all`, so `Env.withVars` (section 7) sets what it sees.
 
 ## 5. Network modules
@@ -191,18 +191,18 @@ let app =
   ->Http.use(Http.Middleware.logger)
   ->Http.get("/health", _ => Ok(Http.text("ok")))
   ->Http.get("/users/:id", req => {
-      let id = req->Http.param("id")->Int.parse->Option.okOr(BadRequest)?
-      Ok(Http.json(Db.findUser(id)?))
+      let id = try req->Http.param("id")->Int.parse->Option.okOr(BadRequest)
+      Ok(Http.json(try Db.findUser(id)))
     })
 
 pub let main = _ => {
-  let tls = Tls.fromFiles("cert.pem", "key.pem")?
+  let tls = try Tls.fromFiles("cert.pem", "key.pem")
   Http.serve(app, ~port=8443, ~tls)
 }
 
 // Client
-let res = Http.fetch("https://hex.sh/api/version", ~timeout=Duration.seconds(5))?
-let version: Version.t = res->Http.Response.json?->Json.fromJson?
+let res = try Http.fetch("https://hex.sh/api/version", ~timeout=Duration.seconds(5))
+let version: Version.t = try (try res->Http.Response.json)->Json.fromJson
 ```
 
 - **Handler errors:** a handler returns `result<response, 'e>`; `Error` values go to the router's `~onError` function, which turns them into responses, and unmapped errors are logged and become a 500.
@@ -214,7 +214,7 @@ let version: Version.t = res->Http.Response.json?->Json.fromJson?
   - `Http.Cookie.set(res, name, value, ~maxAge, ~path="/", ~domain, ~sameSite=Lax, ~secure=false, ~httpOnly=true)` returns the response with one more `set-cookie` header, `HttpOnly` and `SameSite=Lax` unless told otherwise; the value is written with `Url.encodeURIComponent`, `~maxAge` is a `Duration`, and `~sameSite` is `Lax`, `Strict` or `CrossSite` (`SameSite=None`, which needs `~secure=true`). `Http.Cookie.delete(res, name, ~path, ~domain, ~secure)` makes the browser drop it. Setting a name again with the same path and domain replaces the earlier header; another name adds one.
   - What a browser would drop is a panic: a name that is not a token, `CrossSite` or a `__Secure-` or `__Host-` name without `~secure=true` (and `__Host-` with a `~domain` or a path other than `/`), a negative `~maxAge`, a `;` or control character in `~path` or `~domain`.
   - A signed cookie (`Http.Cookie.setSigned(res, key, name, value, ...)` and `Http.Cookie.getSigned(req, key, name)`, an `option`) is written `exp.value.mac`: `exp` is the second the cookie ends (from `~maxAge`, empty without one), and `mac` is the HMAC-SHA-256 under the key of its name and the rest, in base64url, compared in constant time. `getSigned` gives `None` for a cookie that is missing, changed, signed by another key, moved to another name, or past `exp`, and says no more than that.
-  - A key is `Http.Cookie.key(secret, ~previous=[...])`, a secret of 32 bytes at least (else `Error(WeakKey)`), or `Http.Cookie.keyFromEnv(~name="HEX_COOKIE_KEY")`, which reads the variable's text; `Error(MissingKey(name))` when it is not set, so a server stops at its start with `?` in `main`. A key is changed by writing the new secret first, then the old ones, separated by commas: the first signs, all of them check. `Http.Cookie.sign(key, ~context, text)` and `unsign` make and check `text.mac` for any other use (`context` is part of the HMAC, so a text signed for one use is refused in another).
+  - A key is `Http.Cookie.key(secret, ~previous=[...])`, a secret of 32 bytes at least (else `Error(WeakKey)`), or `Http.Cookie.keyFromEnv(~name="HEX_COOKIE_KEY")`, which reads the variable's text; `Error(MissingKey(name))` when it is not set, so a server stops at its start with `try` in `main`. A key is changed by writing the new secret first, then the old ones, separated by commas: the first signs, all of them check. `Http.Cookie.sign(key, ~context, text)` and `unsign` make and check `text.mac` for any other use (`context` is part of the HMAC, so a text signed for one use is refused in another).
 - **Streaming and server-sent events (D199):** `Http.stream(ch, ~status, ~headers, ~feed)` answers with what the `Channel.receiver<bytes>` `ch` gives, each part sent as it comes, until the channel ends; the body is `Body.Stream`, never compressed, and to `HEAD` only the head goes out.
   - **Who sends:** `~feed` is a function the server runs on a task of its own while the answer is written, and that sends to the channel: a handler cannot start a task that outlives it. Once the answer has ended, because the channel ended, the client went away or the server shut down, the feed is cancelled at its next wait (`Channel.send`, `Channel.receive`, `Task.sleep`). Without `~feed` the sender is elsewhere, such as a publisher started in `main` around `Http.serve`, which forgets a subscriber once `Channel.trySend` gives `Error(Closed)`. A client that went away is noticed at the next part the server writes.
   - **Events:** `Http.sse(ch, ~feed, ~keepAlive)` answers with the `Http.Sse.event`s of `ch` (`text/event-stream`, with `cache-control: no-cache` and `x-accel-buffering: no`). An event is `{event, data, id, retry}`, made with `Http.Sse.message(data, ~event, ~id, ~retry)` or `Http.Sse.html(page, ~event, ~id)`; data of several lines is sent as several `data:` lines, and a name or an id with a line break, an id with NUL and a negative `retry` panic. When no event came for `~keepAlive` (15 s unless given), a comment is sent, which keeps proxies from closing the connection and finds a client that went away. `Http.Sse.lastEventId(req)` is the `Last-Event-ID` a reconnecting client sends, so it goes on where it was.
@@ -271,10 +271,10 @@ type t =
 let handle = (req: Http.request, route: Routes.t) =>
   switch route {
   | Home => Ok(Http.html(todoPage(store->Store.all)))
-  | User({id}) => Ok(Http.html(userPage(store->Store.find(id)->Option.okOr(NotFound)?)))
+  | User({id}) => Ok(Http.html(userPage(try store->Store.find(id)->Option.okOr(NotFound))))
   | Search({q}) => Ok(Http.html(results(store->Store.search(q))))
   | AddTodo => {
-      let title = req->Http.Request.formData?->Form.get("title")->Option.okOr(BadRequest)?
+      let title = try (try req->Http.Request.formData)->Form.get("title")->Option.okOr(BadRequest)
       Ok(Http.html(todoItem(store->Store.add(title))))   // a fragment for htmx to insert
     }
   }
@@ -321,8 +321,8 @@ let app = Http.router(~onError=AppError.toResponse)->Http.contract(handlers)->Ht
 
 // web
 let api: Api.client = Http.client("http://api:8080")
-let user = api.user({id: 3})?             // from result<Note.user, Http.callError>
-let added = api.addTodo({title: "Milk"})? // result<Todo.t, Todo.rejected>
+let user = try api.user({id: 3})             // from result<Note.user, Http.callError>
+let added = try api.addTodo({title: "Milk"}) // result<Todo.t, Todo.rejected>
 ```
 
 - **The table.** A field is named after a constructor of the routes, with its first letter in lower case, and its type is what the route answers; a function type means the route takes a body, and gives the body's type, then the answer's. A constructor without a field is a route without a contract, answered as any typed route is. The derive checks that every field has its constructor (``no route `Usr` in `Routes.t` ``, with the nearest name), that a `GET` takes no body, and that every type of the table has `Json.Codec` and `Http.Schema`; a type without `Http.Schema` is an error at its field, which suggests adding it, as a derive turns on no other. The variant of the routes is not touched.
@@ -424,9 +424,9 @@ type options = {port: int, verbose: bool, config: option<string>}
 type user = {id: int, name: string}
 
 pub let main = args => {
-  let opts = Flag.parse(args)?            // --port 8080 --verbose
-  let db = Postgres.connect(Env.get("DATABASE_URL")->Option.okOr(MissingDb)?)?
-  let users: array<user> = db->Sql.execute("select id, name from users", [])?->Sql.rows?
+  let opts = try Flag.parse(args)            // --port 8080 --verbose
+  let db = try Postgres.connect(try Env.get("DATABASE_URL")->Option.okOr(MissingDb))
+  let users: array<user> = try (try db->Sql.execute("select id, name from users", []))->Sql.rows
   Console.log(`${users->Array.length} users, port ${opts.port}`)
   Ok()
 }
@@ -458,7 +458,7 @@ pub type create = {
 }
 
 let add = (req: Http.request) => {
-  let input: create = req->Http.Request.jsonAs?->Validate.check?
+  let input: create = try (try req->Http.Request.jsonAs)->Validate.check
   Ok(Http.json(Todos.add(input)))
 }
 ```
@@ -512,7 +512,7 @@ type t = array<block>
 ```rescript
 open Markdown
 
-let doc = Markdown.parse(Fs.readText("docs/spec/stdlib.md")?)
+let doc = Markdown.parse(try Fs.readText("docs/spec/stdlib.md"))
 
 // The table of contents: each `##` heading, with the id toHtml gives it
 let toc = doc->Array.filterMap(b =>
@@ -582,11 +582,11 @@ Below it, `Crypto.P256` has `keyPair`, `sign` (r and s, 64 bytes), `verify`, `ve
 A database is opened by its driver, and its type says which driver that was (D140). Nothing about it is written in `hex.toml`.
 
 ```rescript
-let db = Postgres.connect(url)?                  // Postgres.t
-let cache = Sqlite.connect("sqlite:cache.db")?   // Sqlite.t, in the same program
+let db = try Postgres.connect(url)                  // Postgres.t
+let cache = try Sqlite.connect("sqlite:cache.db")   // Sqlite.t, in the same program
 
 let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any database
-  db->Sql.execute("select id, name from users", [])?->Sql.rows
+  (try db->Sql.execute("select id, name from users", []))->Sql.rows
 ```
 
 - **`Sql.t<'d>`** is one type for every database, with the driver's dialect as `'d`: `Postgres.t` is `Sql.t<Postgres.dialect>`, and `Sqlite.t` is `Sql.t<Sqlite.dialect>`. `Sql` and `Query` take any of them; a function that belongs to one driver takes only its own.
@@ -661,8 +661,8 @@ pub let schema = Postgres.schema("tenant", [projects, tasks])
 
 // A database made while the program runs: one per client
 let onboard = (url: string): result<unit, Sql.sqlError> => {
-  let db = Postgres.connect(url)?
-  db->Query.migrate(schema)?
+  let db = try Postgres.connect(url)
+  try db->Query.migrate(schema)
   seed(db)
 }
 ```

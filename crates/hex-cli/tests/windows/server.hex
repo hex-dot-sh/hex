@@ -6,21 +6,21 @@ type score = {id: int, name: string, points: float}
 
 let scores = (): result<array<score>, Error.t> => {
   let _ = Fs.remove("scores.db")
-  let db = Sqlite.connect("sqlite:scores.db")?
-  db->Sql.executeMultiple("create table score (id integer primary key, name text, points real)")?
-  db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("hé"), Sql.Float(1.5)])?
-  db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("b"), Sql.Float(2.0)])?
-  let found = db->Sql.execute("select id, name, points from score order by id", [])?->Sql.rows?
+  let db = try Sqlite.connect("sqlite:scores.db")
+  try db->Sql.executeMultiple("create table score (id integer primary key, name text, points real)")
+  try db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("hé"), Sql.Float(1.5)])
+  try db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("b"), Sql.Float(2.0)])
+  let found = try (try db->Sql.execute("select id, name, points from score order by id", []))->Sql.rows
   db->Sql.close
-  Fs.remove("scores.db")?
+  try Fs.remove("scores.db")
   Ok(found)
 }
 
 let asked = (base: string): result<unit, Error.t> => {
   Task.sleep(~ms=200)
-  let hello = Http.fetch(`${base}/hello/w%C3%B6rld`)?
+  let hello = try Http.fetch(`${base}/hello/w%C3%B6rld`)
   Console.log(`${hello.status} ${hello->Http.Response.text}`)
-  let big = Http.fetch(`${base}/big`)?
+  let big = try Http.fetch(`${base}/big`)
   Console.log(big->Http.Response.text->String.length)
   let sizes = Array.make(20, 0)->Task.map(_ =>
     switch Http.fetch(`${base}/big`) {
@@ -29,16 +29,16 @@ let asked = (base: string): result<unit, Error.t> => {
     }
   )
   Console.log(sizes->Array.every(n => n == 200000))
-  let broken = Http.fetch(`${base}/broken`)?
-  Console.log(`${broken.status} ${Http.fetch(`${base}/none`)?.status}`)
-  let secure = Http.fetch("https://example.com/", ~timeout=Duration.seconds(20))?
+  let broken = try Http.fetch(`${base}/broken`)
+  Console.log(`${broken.status} ${(try Http.fetch(`${base}/none`)).status}`)
+  let secure = try Http.fetch("https://example.com/", ~timeout=Duration.seconds(20))
   Console.log(secure.status)
   Ok()
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Console.log(scores()?)
-  let port = Net.listen(~port=0, ~host="127.0.0.1")?->Net.Server.address.port
+  Console.log(try scores())
+  let port = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address.port
   let app: Http.router<Error.t> =
     Http.router()
     ->Http.get("/hello/:name", req => Ok(Http.text(`hello ${req->Http.param("name")}`)))

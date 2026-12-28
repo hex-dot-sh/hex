@@ -43,20 +43,20 @@ against which the folder of uploads is resolved (`Path.resolve`). Only
 `uploads.folder` is `uploads` and `uploads.step_ms` 100.
 */
 pub let parse = (text: string, ~dir: string): result<t, string> => {
-  let toml = Toml.parse(text)->Result.mapError(Toml.message)?
-  let port = int(toml, "server.port", 8080)?
+  let toml = try Toml.parse(text)->Result.mapError(Toml.message)
+  let port = try int(toml, "server.port", 8080)
   if port < 0 || port > 65535 {
     return Error(`server.port must be a port, not ${port}`)
   }
-  let database = string(toml, "database.url", None)?
-  let folder = string(toml, "uploads.folder", Some("uploads"))?
-  let stepMs = int(toml, "uploads.step_ms", 100)?
+  let database = try string(toml, "database.url", None)
+  let folder = try string(toml, "uploads.folder", Some("uploads"))
+  let stepMs = try int(toml, "uploads.step_ms", 100)
   Ok({port, database, uploads: Path.resolve([dir, folder]), stepMs})
 }
 
 /** Reads the settings in the file `path`. */
 pub let load = (path: string): result<t, Error.t> => {
-  let text = Fs.readText(path)->Error.context(`reading ${path}`)?
+  let text = try Fs.readText(path)->Error.context(`reading ${path}`)
   let dir = Path.dirname(Path.resolve([path]))
   parse(text, ~dir)->Result.mapError(why => Error.make(`${path}: ${why}`))
 }

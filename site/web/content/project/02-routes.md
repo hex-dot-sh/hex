@@ -54,7 +54,7 @@ pub let home = () =>
 ```hex file=src/main.hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log("listening on http://localhost:8080")
-  Http.serve(App.routes(), ~port=8080)?
+  try Http.serve(App.routes(), ~port=8080)
   Ok()
 }
 ```

@@ -8,11 +8,11 @@ let testCreateThenFetch = () => {
     Http.Request.post("/todos", ~body=`{"title": "Write the parser"}`))
   Test.equal(created.status, 201)
 
-  let todo: Todo.t = created->Http.Response.json?->Json.fromJson?
+  let todo: Todo.t = try (try created->Http.Response.json)->Json.fromJson
   Test.equal(todo, {id: 1, title: "Write the parser", done: false})
 
   let fetched = Http.test(app, Http.Request.get("/todos/1"))
-  let again: Todo.t = fetched->Http.Response.json?->Json.fromJson?
+  let again: Todo.t = try (try fetched->Http.Response.json)->Json.fromJson
   Test.equal(again, todo)
   Ok()
 }
@@ -21,7 +21,7 @@ let testPatchMarksDone = () => {
   let app = app()
   let _ = Http.test(app, Http.Request.post("/todos", ~body=`{"title": "Ship v0.1"}`))
   let res = Http.test(app, Http.Request.patch("/todos/1", ~body=`{"done": true}`))
-  let patched: Todo.t = res->Http.Response.json?->Json.fromJson?
+  let patched: Todo.t = try (try res->Http.Response.json)->Json.fromJson
   Test.equal(patched.done, true)
   Ok()
 }

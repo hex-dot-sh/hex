@@ -12,4 +12,4 @@ error: the test `testBad` must take nothing and give `unit` or a `result`
 9 | let testBad = (n: int) => n
   |     ^^^^^^^ its type is `int => int`
   |
-  = help: a function named `test...` in a `.test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)
+  = help: a function named `test...` in a `.test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `try` (stdlib §7)

@@ -65,7 +65,7 @@ let left = (db: Sql.t<'d>): result<array<(int, string, int)>, Sql.sqlError> =>
 pub let limited = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
   let mut out = []
   let tables = if db.dialect == "postgres" { postgresTables } else { sqliteTables }
-  Sql.executeMultiple(db, tables)?
+  try Sql.executeMultiple(db, tables)
 
   // Titles whose order by bytes differs from a dictionary's: "B" < "a" < "b".
   let rows = [
@@ -79,54 +79,54 @@ pub let limited = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
     ("g", 8, None),
   ]
   for (title, likes, seen) in rows {
-    let _ = db->Query.run(Query.insert(notes, {title, likes, seenAt: ?seen->Option.map(Date.fromTime)}))?
+    let _ = try db->Query.run(Query.insert(notes, {title, likes, seenAt: ?seen->Option.map(Date.fromTime)}))
   }
 
   // The first by title, by bytes: "B".
-  let first = db->Query.all(notes->Query.sortBy(n => n.title, Query.Asc)->Query.take(1)->Query.delete)?
+  let first = try db->Query.all(notes->Query.sortBy(n => n.title, Query.Asc)->Query.take(1)->Query.delete)
   out->Array.push(`by bytes: ${first->Array.map(n => n.title)}`)
 
   // `None` sorts first: the two not seen, then by id (the last `sortBy`
   // sorts first).
-  let unseen = db->Query.all(
+  let unseen = try db->Query.all(
     notes
     ->Query.sortBy(n => n.id, Query.Asc)
     ->Query.sortBy(n => n.seenAt, Query.Asc)
     ->Query.take(2)
     ->Query.update(n => {...n, likes: n.likes + 100}),
-  )?
-  out->Array.push(`none first: ${ids(unseen)} ${left(db)?}`)
+  )
+  out->Array.push(`none first: ${ids(unseen)} ${try left(db)}`)
 
   // Descending, `None` comes last: the latest seen.
-  let latest = db->Query.first(notes->Query.sortBy(n => n.seenAt, Query.Desc)->Query.take(1)->Query.delete)?
+  let latest = try db->Query.first(notes->Query.sortBy(n => n.seenAt, Query.Desc)->Query.take(1)->Query.delete)
   out->Array.push(`latest: ${latest->Option.map(n => n.title)}`)
 
   // A filter, then a page from a number from outside, counted by `run`.
   let skip = 1
-  let paged = db->Query.run(
+  let paged = try db->Query.run(
     notes->Query.filter(n => n.likes < 100)->Query.sortBy(n => n.likes, Query.Desc)->Query.skip(skip)->Query.take(2)->Query.update(n => {...n, likes: n.likes * 10}),
-  )?
-  out->Array.push(`paged: ${paged} ${left(db)?}`)
+  )
+  out->Array.push(`paged: ${paged} ${try left(db)}`)
 
   // A filter after `take`: of the first three by id, those liked over 100.
-  let inside = db->Query.all(
+  let inside = try db->Query.all(
     notes->Query.sortBy(n => n.id, Query.Asc)->Query.take(3)->Query.filter(n => n.likes > 100)->Query.delete,
-  )?
-  out->Array.push(`inside: ${ids(inside)} ${left(db)?}`)
+  )
+  out->Array.push(`inside: ${ids(inside)} ${try left(db)}`)
 
   // Rolled back by an `Error`.
   let undone = Sql.transaction(db, tx => {
-    let n = tx->Query.run(notes->Query.sortBy(n => n.likes, Query.Asc)->Query.take(10)->Query.delete)?
+    let n = try tx->Query.run(notes->Query.sortBy(n => n.likes, Query.Asc)->Query.take(10)->Query.delete)
     Error(Sql.Decode(`deleted ${n}, then changed my mind`))
   })
-  out->Array.push(`undone: ${undone} ${left(db)?}`)
+  out->Array.push(`undone: ${undone} ${try left(db)}`)
 
   // A UUID key, and `skip` alone.
   for (email, rank) in [("x@example.com", 3), ("y@example.com", 1), ("z@example.com", 2)] {
-    let _ = db->Query.run(Query.insert(members, {email, rank}))?
+    let _ = try db->Query.run(Query.insert(members, {email, rank}))
   }
-  let lowest = db->Query.all(members->Query.sortBy(m => m.rank, Query.Desc)->Query.skip(2)->Query.delete)?
-  let kept = db->Query.all(members->Query.sortBy(m => m.email, Query.Asc)->Query.map(m => m.email))?
+  let lowest = try db->Query.all(members->Query.sortBy(m => m.rank, Query.Desc)->Query.skip(2)->Query.delete)
+  let kept = try db->Query.all(members->Query.sortBy(m => m.email, Query.Asc)->Query.map(m => m.email))
   out->Array.push(`members: ${lowest->Array.map(m => m.email)} ${kept}`)
   Ok(out)
 }

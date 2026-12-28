@@ -207,7 +207,7 @@ effects to run, or why the action is rejected. Every pair of status and
 action is written, without `_`.
 */
 pub let step = (s: t, a: action): outcome => {
-  allowed(s, a)?
+  try allowed(s, a)
   switch (s.status, a) {
   // (spec/archive/003).
   | (Cart, Checkout(_)) =>

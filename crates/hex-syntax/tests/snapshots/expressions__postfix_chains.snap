@@ -1,12 +1,12 @@
 ---
 source: crates/hex-syntax/tests/expressions.rs
-expression: "dump(\"u.name\\nu.address.city\\nitems[0]\\nitems[i + 1].done\\nmatrix[i][j]\\nparse(s)?\\nx?.y\\nf(x)?[0]\")"
+expression: "dump(\"u.name\\nu.address.city\\nitems[0]\\nitems[i + 1].done\\nmatrix[i][j]\\ntry parse(s)\\n(try x).y\\n(try f(x))[0]\")"
 ---
 (let e0 (. u name))
 (let e1 (. (. u address) city))
 (let e2 (index items 0))
 (let e3 (. (index items (+ i 1)) done))
 (let e4 (index (index matrix i) j))
-(let e5 (? (call parse s)))
-(let e6 (. (? x) y))
-(let e7 (index (? (call f x)) 0))
+(let e5 (try (call parse s)))
+(let e6 (. (try x) y))
+(let e7 (index (try (call f x)) 0))

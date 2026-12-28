@@ -763,6 +763,7 @@ impl Lexer<'_> {
             (b">=", GtEq),
             (b"&&", AndAnd),
             (b"||", OrOr),
+            (b"??", QuestionQuestion),
         ];
         for &(spelling, kind) in three.iter().chain(two) {
             if rest.starts_with(spelling) {

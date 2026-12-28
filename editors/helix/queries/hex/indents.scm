@@ -30,8 +30,9 @@
   ")"
 ] @outdent
 
-; The `}` of a `switch` closes nothing that was indented.
+; The `}` of a `switch` or a `catch` closes nothing that was indented.
 (switch_expression "}" @indent)
+(try_expression "}" @indent)
 
 ; A value on the line after its `=`, `=>` or `:`.
 ((let_declaration "=" @head value: (_) @indent)

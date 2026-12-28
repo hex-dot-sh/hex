@@ -8,8 +8,8 @@ let at = Date.utc(2026, 11, ~day=4, ~hours=9)
 // A database in memory, migrated, with the first notes.
 let database = (): Sqlite.t => {
   let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
-    db->Query.migrate(Api.Schemas.sqlite)?
-    let _ = Api.Seed.run(db, ~at)?
+    try db->Query.migrate(Api.Schemas.sqlite)
+    let _ = try Api.Seed.run(db, ~at)
     Ok(db)
   })
   switch made {
@@ -617,11 +617,11 @@ let testTheNotesAsJsonWithGzip = (): result<unit, Error.t> => {
   Test.equal(plain.headers->Http.Headers.get("vary"), Some("accept-encoding"))
   // The same JSON either way, which a client reads as the contract says.
   let unzipped =
-    Compress.gunzip(zipped->Http.Response.bytes)->Error.context("gunzip")?
+    try Compress.gunzip(zipped->Http.Response.bytes)->Error.context("gunzip")
   Test.equal(unzipped, plain->Http.Response.bytes)
-  let parsed = Json.parse(plain->Http.Response.text)->Error.context("the JSON")?
+  let parsed = try Json.parse(plain->Http.Response.text)->Error.context("the JSON")
   let list: Contract.Note.list =
-    Json.Codec.fromJson(parsed)->Error.context("the notes")?
+    try Json.Codec.fromJson(parsed)->Error.context("the notes")
   Test.equal(
     list.notes->Array.map(n => (n.id, n.title, n.author, n.added)),
     [(4, "WebSockets", "hex", "2026-12-04T09:00:00.000Z")],

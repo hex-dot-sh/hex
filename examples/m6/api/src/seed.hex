@@ -50,12 +50,12 @@ pub let run = (
   db: Sql.t<'d>,
   ~at: option<Date.t>=?,
 ): result<int, Sql.sqlError> => {
-  if Store.count(db)? > 0 { return Ok(0) }
-  let hex = Store.signIn(db, "hex")?
+  if try Store.count(db) > 0 { return Ok(0) }
+  let hex = try Store.signIn(db, "hex")
   for (title, body) in notes {
     let _ = switch at {
-    | Some(at) => Store.add(db, hex, title, body, ~at)?
-    | None => Store.add(db, hex, title, body)?
+    | Some(at) => try Store.add(db, hex, title, body, ~at)
+    | None => try Store.add(db, hex, title, body)
     }
   }
   Ok(Array.length(notes))

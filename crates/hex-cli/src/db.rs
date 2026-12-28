@@ -1253,7 +1253,7 @@ let text = (v: Sql.value): string =>
   }
 
 let rows = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> => {
-  let found = Sql.execute(db, sql, [])?
+  let found = try Sql.execute(db, sql, [])
   for row in found.rows {
     Console.log(`row\t${row->Array.map(text)->Array.join("\t")}`)
   }
@@ -1272,7 +1272,7 @@ let changing = (
   | Some(begin) => begin
   | None => db.begin
   }
-  let (tx, finish) = begin()?
+  let (tx, finish) = try begin()
   let done = if lite {
     f(tx)
   } else {
@@ -1283,7 +1283,7 @@ let changing = (
   }
   switch done {
   | Ok(v) => {
-    finish(true)?
+    try finish(true)
     Ok(v)
   }
   | Error(e) => {
@@ -1306,11 +1306,11 @@ let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sq
   let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
   let find = `select "name" from "hex_migrations" where "schema" = ${one} and "name" = ${two}`
   changing(db, tx => {
-    let found = Sql.execute(tx, find, [Sql.Text(key), Sql.Text(name)])?
+    let found = try Sql.execute(tx, find, [Sql.Text(key), Sql.Text(name)])
     if found.rows->Array.length > 0 {
       Console.log("row\tskipped")
     } else {
-      Sql.executeMultiple(tx, sql)?
+      try Sql.executeMultiple(tx, sql)
       Console.log("row\tran")
     }
     Ok()

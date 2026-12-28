@@ -358,8 +358,8 @@ let testASiteThatWasReadNeedsNoFile = () => {
     smallFiles(),
     () => (Api.load(sources.docJson), Content.loadAll(Content.root)),
   )
-  let api = api?
-  let content = content?
+  let api = try api
+  let content = try content
   let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
   let (answer, _) = Fs.withMemory(
     Map.make(),
@@ -1255,7 +1255,7 @@ let testEveryLinkIntoTheLibraryPointsAtAnId = () => {
     checked = checked + n
     fromText = fromText + text
   }
-  for (group, found) in Content.grouped(Content.loadAll(Content.root)?) {
+  for (group, found) in Content.grouped(try Content.loadAll(Content.root)) {
     for p in found {
       let route = Links.page(group, p.slug)
       let (n, text) = check(p.title, ask(app, route)->Http.Response.text)
@@ -1378,7 +1378,7 @@ let testTheInstallPageIsTheMarkdownOfItsFile = () => {
 
 let testAPreloadedServerAnswersWhatTheOtherAnswers = () => {
   let (got, _) = Fs.withMemory(smallFiles(), () => {
-    let app = Site.preloaded(sources)?
+    let app = try Site.preloaded(sources)
     let paths = ["/", "/learn/types", "/std/Http", "/learn", "/search.json"]
     Ok(paths->Array.filter(path => {
       let ask = Http.Request.get(path)

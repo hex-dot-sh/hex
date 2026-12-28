@@ -31,6 +31,9 @@
 (switch_expression
   "}" @indent.branch)
 
+(try_expression
+  "}" @indent.branch)
+
 [
   (block_comment)
   (doc_comment)

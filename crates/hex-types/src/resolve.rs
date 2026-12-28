@@ -4693,7 +4693,7 @@ impl<'a> Resolver<'a> {
                     self.expr(else_branch);
                 }
             }
-            ExprKind::Switch { value, arms } => {
+            ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
                 self.expr(value);
                 for arm in arms {
                     self.scopes.push(Scope::default());
