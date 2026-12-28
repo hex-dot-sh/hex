@@ -63,6 +63,24 @@ let a = x < y && y <= z || !done
         (identifier)))))
 
 ========================================
+fallback of an option
+========================================
+
+let a = b ?? c? ?? 0
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (try_expression
+          (identifier))
+        (integer)))))
+
+========================================
 unary minus
 ========================================
 

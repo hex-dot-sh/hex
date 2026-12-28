@@ -69,10 +69,13 @@ Operators are trait methods (section 8): `+` works on every type that implements
 | 5 | `==` `!=` `<` `<=` `>` `>=` | None | Structural comparison through `Eq` and `Ord` |
 | 6 | `&&` | Left | Short-circuit and |
 | 7 | `\|\|` | Left | Short-circuit or |
-| 8 | `=` | Right | Assign to a `let mut` variable, or to a `mut` field or an index through one |
+| 8 | `??` | Right | Value of an `option`, or a fallback for `None` |
+| 9 | `=` | Right | Assign to a `let mut` variable, or to a `mut` field or an index through one |
 
 - Level 1 forms chain strictly left to right, so `x->f(a)?` applies `?` to the whole call. Comparisons do not chain: `a < b < c` is a syntax error.
 - Operands, arguments, fields and elements are evaluated left to right, and a variable read gives its value at that point. In `place = value`, the indexes in `place` are evaluated before `value` (D203).
+- `a ?? b` is what the `option` `a` holds, or `b` when it is `None` (D409). `b` is evaluated only then, so it can also be a `return`, as in `age ?? return None`, and a call in it can be a tail call; `Option.getOr` is an ordinary function, whose fallback is always evaluated. `b` has the type of the value, not an `option`, and `??` groups from the right: in `a ?? b ?? 0` both `a` and `b` are options. As in JavaScript, `??` next to `&&` or `||` is a syntax error without parentheses. It does not work on a `result`, whose error it would drop: use `Result.getOr`, or `?`, as in `find(id)? ?? guest`.
+- `??` is always one operator, so `?` twice on a `result` in a `result` is written `(x?)?`.
 - There is no reference equality. `==` always compares structure, and functions cannot be compared.
 - `=` assigns to a `let mut` variable, or to a field or index through one; names bound with plain `let` are never reassigned (section 4).
 - v0.1 has no user-defined operators, but implementing `Num` gives the arithmetic operators new types. There is no concatenation operator: build strings with interpolation (`` `${a}${b}` ``) or `Array.join`, and join arrays with `Array.concat`.

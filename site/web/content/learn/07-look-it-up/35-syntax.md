@@ -118,7 +118,7 @@ Lessons: [Values](/learn/values), [Changing data](/learn/changing-data).
 ```hex
 let area = (w: float, h: float): float => w * h
 let greet = (~name, ~greeting="Hello") => `${greeting}, ${name}`
-let size = (~unit: option<string>=?) => `10 ${unit->Option.getOr("px")}`
+let size = (~unit: option<string>=?) => `10 ${unit ?? "px"}`
 let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
 let add = (a: int, b: int): int => a + b
 let doubled = (mut xs: array<int>): array<int> => {

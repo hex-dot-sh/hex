@@ -1164,6 +1164,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.push(Stmt::If { cond, then, else_ });
                 self.dead = true;
             }
+            // `a ?? f(x)` calls `f` last, when `a` is `None`.
+            ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.coalesce(
+                    lhs,
+                    |s, value| {
+                        s.return_(value);
+                    },
+                    |s| s.tail(rhs),
+                );
+                self.dead = true;
+            }
             ExprKind::If {
                 cond,
                 then_block,
@@ -1822,6 +1838,39 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
+    /// The branches of `lhs ?? rhs` (§3, D409): `some` with what the
+    /// option holds, and `none`, which evaluates `rhs`.
+    fn coalesce(
+        &mut self,
+        lhs: &Expr,
+        some: impl FnOnce(&mut Self, VarId),
+        none: impl FnOnce(&mut Self),
+    ) {
+        let option = self.expr(lhs);
+        let ty = self.type_at(lhs.span);
+        let stored = match self.cx.unfold(&ty) {
+            Type::Con(TyCon::Option, args) => self.cx.ty(&args[0], lhs.span),
+            _ => Ty::Unit,
+        };
+        let tag = self.tag_of(option, &ty, lhs.span);
+        let i32 = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        let zero = self.let_(i32, Value::Const(Const::Int(0)));
+        let missing = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
+        let (then, _) = self.nested(none);
+        let (else_, _) = self.nested(|s| {
+            let value = s.payload_of(option, &ty, stored, lhs.span);
+            some(s, value);
+        });
+        self.push(Stmt::If {
+            cond: missing,
+            then,
+            else_,
+        });
+    }
+
     /// Arithmetic and comparisons; `&&` and `||` come with control flow.
     fn binary(
         &mut self,
@@ -1851,6 +1900,19 @@ impl<'a, 'b> Builder<'a, 'b> {
             BinaryOp::GtEq => Some(CmpOp::Ge),
             _ => None,
         };
+        if op == BinaryOp::Coalesce {
+            let ty = self.ty_at(expr.span);
+            let result = self.var(ty);
+            self.coalesce(
+                lhs,
+                |s, value| s.push(Stmt::Assign(result, value)),
+                |s| {
+                    let value = s.expr(rhs);
+                    s.push(Stmt::Assign(result, value));
+                },
+            );
+            return result;
+        }
         if arith.is_none() && cmp.is_none() {
             // `a && b` is `if a { b } else { false }`, `a || b` is
             // `if a { true } else { b }`.

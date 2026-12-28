@@ -677,6 +677,8 @@ pub enum BinaryOp {
     GtEq,
     And,
     Or,
+    /// `a ?? b`: what the option `a` holds, or `b` (D409).
+    Coalesce,
 }
 
 impl BinaryOp {
@@ -699,23 +701,30 @@ impl BinaryOp {
             GtEq => ">=",
             And => "&&",
             Or => "||",
+            Coalesce => "??",
         }
     }
 
-    /// Binding strength: higher binds tighter. Levels 3–7 of reference §3.
+    /// Binding strength: higher binds tighter. Levels 3–8 of reference §3.
     pub fn precedence(self) -> u8 {
         use BinaryOp::*;
         match self {
-            Mul | Div | Rem | WrappingMul => 5,
-            Add | Sub | WrappingAdd | WrappingSub => 4,
-            Eq | NotEq | Lt | LtEq | Gt | GtEq => 3,
-            And => 2,
-            Or => 1,
+            Mul | Div | Rem | WrappingMul => 6,
+            Add | Sub | WrappingAdd | WrappingSub => 5,
+            Eq | NotEq | Lt | LtEq | Gt | GtEq => 4,
+            And => 3,
+            Or => 2,
+            Coalesce => 1,
         }
+    }
+
+    /// `&&` and `||`, which need parentheses next to `??` (D409).
+    pub fn is_logical(self) -> bool {
+        matches!(self, BinaryOp::And | BinaryOp::Or)
     }
 
     /// Comparisons do not chain: `a < b < c` is an error.
     pub fn is_comparison(self) -> bool {
-        self.precedence() == 3
+        self.precedence() == 4
     }
 }

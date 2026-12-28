@@ -77,7 +77,7 @@ fn precedence_and_associativity() {
 fn operators_continue_across_lines() {
     let file = SourceFile::new(
         "test.hex",
-        "let a = 1 +\n  2\nlet b = 1\n  + 2\nlet c = xs\n  ->Array.map(f)\n  ->Array.length\n",
+        "let a = 1 +\n  2\nlet b = 1\n  + 2\nlet c = xs\n  ->Array.map(f)\n  ->Array.length\nlet d = x\n  ?? y ??\n  0\n",
     );
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -87,6 +87,24 @@ fn operators_continue_across_lines() {
 #[test]
 fn chained_comparisons() {
     insta::assert_snapshot!(dump("a < b < c\nx == y == z\n0 <= i < n && ok"));
+}
+
+#[test]
+fn coalesce() {
+    // `??` is the loosest operator above `=` and groups from the right; a
+    // `?` before it is still the `?` of `result` (D409).
+    insta::assert_snapshot!(dump(
+        "a ?? b\na ?? b ?? 0\n(a ?? b) ?? 0\nf(x)? ?? b\n(x?)?\na ?? b + 1 == c\n\
+         a ?? return x\na ?? return\nx = a ?? b\n(a ?? b) || c\na ?? (b && c)"
+    ));
+}
+
+#[test]
+fn coalesce_errors() {
+    insta::assert_snapshot!(dump(
+        "a ?? b || c\na && b ?? c\na || b && c ?? d\na ?? b || c || d\n\
+         a && (b || c) ?? d\na || b ?? c || d\nf(x??)\nx??->f"
+    ));
 }
 
 #[test]

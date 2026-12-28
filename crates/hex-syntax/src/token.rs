@@ -123,6 +123,8 @@ pub enum TokenKind {
     AndAnd,
     /// `||`
     OrOr,
+    /// `??`
+    QuestionQuestion,
     /// `=`
     Eq,
 

@@ -1834,6 +1834,112 @@ fn tail_calls_on_the_right_of_or_and_and() {
 }
 
 #[test]
+fn coalesce_gives_the_value_or_the_fallback() {
+    // D409: the fallback runs only for `None`, may leave with `return` or
+    // `continue`, and a call in it is a tail call (`down`).
+    let run = run(
+        "coalesce",
+        r#"type user = {name: string, nickname?: string, age?: int}
+type color = Red | Blue
+
+let loud = (n: int): int => {
+  Console.log(`fallback ${n}`)
+  n
+}
+let early = (o: option<int>): string => {
+  let v = o ?? return "none"
+  `got ${v}`
+}
+let find = (id: int): result<option<string>, string> =>
+  switch id {
+  | 0 => Error("db down")
+  | 1 => Ok(None)
+  | _ => Ok(Some(`user ${id}`))
+  }
+let name = (id: int): result<string, string> => Ok(find(id)? ?? "guest")
+let nested = (r: result<result<int, string>, string>): result<int, string> =>
+  Ok((r?)?)
+let infer = o => o ?? 0
+let rec down = (n: int, o: option<int>): int =>
+  o ?? down(n - 1, if n == 0 { Some(42) } else { None })
+let keep = (o: option<array<int>>): array<int> => o ?? [9]
+let sum = (xs: array<option<int>>): int => {
+  let mut t = 0
+  for x in xs {
+    let v = x ?? continue
+    t = t + v
+  }
+  t
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Some(1) ?? loud(2))
+  Console.log(None ?? loud(3))
+  Console.log(early(None))
+  Console.log(early(Some(5)))
+  Console.log((name(0), name(1), name(2)))
+  Console.log(nested(Ok(Error("in"))))
+  Console.log(nested(Ok(Ok(7))))
+  let a: option<int> = None
+  let b: option<int> = Some(2)
+  Console.log((a ?? b ?? 3, a ?? a ?? 3, b ?? a ?? 3))
+  Console.log(infer(a))
+  Console.log(down(10000000, None))
+  Console.log(keep(None)->Array.concat(keep(Some([1, 2]))))
+  Console.log(sum([Some(1), None, Some(3)]))
+  let ada = {name: "Ada", nickname: "ada", age: 36}
+  let bob = {name: "Bob"}
+  Console.log(`${ada.nickname ?? ada.name} ${bob.nickname ?? bob.name}`)
+  Console.log((ada.age ?? 0) > 17)
+  Console.log((a ?? 0) == 0 || (b ?? 0) == 1)
+  let deep: option<option<string>> = Some(None)
+  Console.log((deep ?? Some("x"), (deep ?? None) ?? "y"))
+  let c: option<color> = None
+  Console.log(c ?? Blue)
+  let u: option<unit> = None
+  Console.log(u ?? ())
+  let xs = ["p", "q"]
+  Console.log(xs[5] ?? xs[1] ?? "z")
+  let f: option<int => int> = None
+  Console.log((f ?? (x => x + 1))(4))
+  Console.log((None ?? 1.5, Some(2.5) ?? 0.0))
+  let s: option<string> = None
+  Console.log(s ?? "continued")
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        r#"1
+fallback 3
+3
+none
+got 5
+(Error("db down"), Ok("guest"), Ok("user 2"))
+Error("in")
+Ok(7)
+(2, 3, 2)
+0
+42
+[9, 1, 2]
+4
+ada Bob
+true
+true
+(None, "y")
+Blue
+()
+q
+5
+(1.5, 2.5)
+continued
+"#
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
 fn a_let_keeps_what_a_let_mut_held() {
     // B1 (D203): `let` never changes (section 4), also when its value is a
     // block, an `if` or a `switch` that ends with a `let mut` variable. A

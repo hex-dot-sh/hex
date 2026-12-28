@@ -16,7 +16,7 @@ The library uses the names of JavaScript: `Array.map`, `String.trim`, `Math.floo
 | `a === b` | `a == b` |
 | `for (const x of xs)` | `for x in xs` |
 | `null`, `undefined` | `None`, in an `option` |
-| `a ?? b` | `a->Option.getOr(b)` |
+| `a ?? b` | `a ?? b`, where `a` is an `option` |
 | `throw`, `try`, `catch` | `Error(e)` in a `result`, and `?` |
 | `import {f} from "./geometry"` | `Geometry.f`, with no import |
 | `await f()` | `f()` |
@@ -40,7 +40,7 @@ parseInt("abc")       // NaN
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let names = ["Ada", "Linus"]
   Console.log(names[5])
-  Console.log(names[5]->Option.getOr("nobody"))
+  Console.log(names[5] ?? "nobody")
   Console.log(names[0]->Option.map(String.length))
   Console.log(Int.parse("abc"))
   Console.log(String.indexOf("hex", "z"))

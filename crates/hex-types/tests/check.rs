@@ -131,6 +131,34 @@ fn mismatches_point_at_both_sides() {
 }
 
 #[test]
+fn coalesce() {
+    // D409. `f(x)? ?? b`: the error of a `result` leaves the function, and
+    // `??` gives the value for its `None`.
+    insta::assert_snapshot!(dump(
+        "let infer = o => o ?? 0\n\
+         let pick = (a, b) => a ?? b\n\
+         let chain = (a: option<int>, b: option<int>) => a ?? b ?? 0\n\
+         let find = (id: int): result<option<string>, string> => if id > 0 { Ok(None) } else { Error(\"no\") }\n\
+         let name = (id: int): result<string, string> => Ok(find(id)? ?? \"guest\")\n\
+         let twice = (r: result<result<int, string>, string>): result<int, string> => Ok((r?)?)\n\
+         let early = (o: option<int>): string => {\n  let n = o ?? return \"none\"\n  `${n}`\n}\n\
+         let inner = (o: option<option<int>>) => o ?? None\n"
+    ));
+}
+
+#[test]
+fn coalesce_errors() {
+    insta::assert_snapshot!(dump(
+        "let dropped = (r: result<int, string>) => r ?? 0\n\
+         let old = (r: result<result<int, string>, string>, n: int) => r?? n\n\
+         let always = (n: int) => n ?? 0\n\
+         let both = (a: option<int>, b: option<int>) => a ?? b\n\
+         let grown = (age: option<int>) => age ?? 0 > 17\n\
+         let other = (n: option<int>) => n ?? \"zero\"\n"
+    ));
+}
+
+#[test]
 fn call_errors() {
     insta::assert_snapshot!(dump(
         "let add = (a: int, b: int) => a + b\n\

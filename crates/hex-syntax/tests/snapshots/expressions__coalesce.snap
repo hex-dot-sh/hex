@@ -1,0 +1,15 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"a ?? b\\na ?? b ?? 0\\n(a ?? b) ?? 0\\nf(x)? ?? b\\n(x?)?\\na ?? b + 1 == c\\n\\\n         a ?? return x\\na ?? return\\nx = a ?? b\\n(a ?? b) || c\\na ?? (b && c)\")"
+---
+(let e0 (?? a b))
+(let e1 (?? a (?? b 0)))
+(let e2 (?? (?? a b) 0))
+(let e3 (?? (? (call f x)) b))
+(let e4 (? (? x)))
+(let e5 (?? a (== (+ b 1) c)))
+(let e6 (?? a (return x)))
+(let e7 (?? a (return)))
+(let e8 (= x (?? a b)))
+(let e9 (|| (?? a b) c))
+(let e10 (?? a (&& b c)))

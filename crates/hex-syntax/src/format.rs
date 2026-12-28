@@ -150,8 +150,8 @@ fn template_text(
 
 /// How tightly an expression binds: it needs parentheses where less is
 /// needed (reference §3).
-const POSTFIX: u8 = 7;
-const UNARY: u8 = 6;
+const POSTFIX: u8 = 8;
+const UNARY: u8 = 7;
 
 fn level(expr: &Expr) -> u8 {
     match &expr.kind {
@@ -163,7 +163,7 @@ fn level(expr: &Expr) -> u8 {
         | ExprKind::Index { .. }
         | ExprKind::Pipe { .. }
         | ExprKind::Try(_) => POSTFIX,
-        _ => 8,
+        _ => 9,
     }
 }
 
@@ -947,6 +947,10 @@ impl Formatter<'_> {
                 text("]"),
             ]),
             ExprKind::Pipe { .. } => self.pipe(expr, ctx),
+            // `(x?)?`: without parentheses it would be the operator `??`.
+            ExprKind::Try(value) if matches!(value.kind, ExprKind::Try(_)) => {
+                concat(vec![text("("), self.expr(value, TOP), text(")?")])
+            }
             ExprKind::Try(value) => concat(vec![self.expr(value, base), text("?")]),
             ExprKind::Unary { op, operand } => {
                 let op = text(match op {
@@ -1148,6 +1152,9 @@ impl Formatter<'_> {
         let ExprKind::Binary { op, .. } = &expr.kind else {
             unreachable!("a binary expression");
         };
+        if *op == BinaryOp::Coalesce {
+            return self.coalesce(expr, ctx);
+        }
         let precedence = op.precedence();
         let mut rest = Vec::new();
         let mut first = expr;
@@ -1175,6 +1182,37 @@ impl Formatter<'_> {
                 ])
             })
             .collect();
+        group(concat(vec![first, nest(concat(rest))]))
+    }
+
+    /// `a ?? b ?? c`, which groups from the right. An operand with `&&` or
+    /// `||` needs parentheses, and a `return` at the end needs none:
+    /// nothing can follow it (D409).
+    fn coalesce(&mut self, expr: &Expr, ctx: Ctx) -> Doc {
+        let mut operands = Vec::new();
+        let mut last = expr;
+        while let ExprKind::Binary {
+            op: BinaryOp::Coalesce,
+            lhs,
+            rhs,
+            ..
+        } = &last.kind
+        {
+            operands.push(&**lhs);
+            last = rhs;
+        }
+        let ctx = ctx.at(BinaryOp::And.precedence() + 1);
+        let first = self.expr(operands[0], ctx);
+        let mut rest = Vec::new();
+        for operand in &operands[1..] {
+            rest.push(concat(vec![line(), text("?? "), self.expr(operand, ctx)]));
+        }
+        let last = if matches!(last.kind, ExprKind::Return(_)) {
+            self.expr(last, ctx.at(0))
+        } else {
+            self.expr(last, ctx)
+        };
+        rest.push(concat(vec![line(), text("?? "), last]));
         group(concat(vec![first, nest(concat(rest))]))
     }
 

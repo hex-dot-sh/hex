@@ -1640,6 +1640,10 @@ impl Parser<'_> {
                 break;
             }
             let op_token = self.bump();
+            if op == BinaryOp::Coalesce {
+                lhs = self.coalesce(lhs, op_token.span)?;
+                continue;
+            }
             let rhs = self.binary(op.precedence() + 1)?;
             if op.is_comparison() {
                 if let Some((first_op, first_rhs)) = comparison {
@@ -1658,6 +1662,81 @@ impl Parser<'_> {
             };
         }
         Ok(lhs)
+    }
+
+    /// `lhs ?? ...`, after the `??` at `op`. It groups from the right, so
+    /// in `a ?? b ?? 0` both `a` and `b` are options, and it does not mix
+    /// with `&&` and `||` without parentheses, as in JavaScript (D409).
+    fn coalesce(&mut self, lhs: Expr, op: Span) -> PResult<Expr> {
+        use TokenKind::*;
+        // `x??` was `?` twice before `??` was an operator.
+        if matches!(
+            self.peek().kind,
+            RParen | RBracket | RBrace | Comma | Dot | Arrow | Question | Pipe | Eof
+        ) {
+            let value = self.file.slice(lhs.span);
+            let help = format!(
+                "`??` takes a fallback for `None`, as in `{value} ?? 0`; to return the error of \
+                 a `result` in a `result`, write `({value}?)?`"
+            );
+            let diagnostic = self
+                .expected_error("a value after `??`")
+                .with_secondary(op, "for this `??`")
+                .with_help(help);
+            return Err(self.report(diagnostic));
+        }
+        let rhs = self.nested(|p| p.binary(BinaryOp::Coalesce.precedence()))?;
+        let coalesce = |lhs: Expr, rhs: Expr| Expr {
+            span: lhs.span.to(rhs.span),
+            kind: ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                op_span: op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+        };
+        // Parsing goes on as if the operand next to `??` belonged to it.
+        if let Some(mixed) = bare_logical(&lhs) {
+            let whole = regroup_last(lhs, |last| {
+                regroup_first(rhs, |first| coalesce(last, first))
+            });
+            self.mixed_with_logical(op, mixed, &whole);
+            return Ok(whole);
+        }
+        if let Some(mixed) = bare_logical(&rhs) {
+            let whole = regroup_first(rhs, |first| coalesce(lhs, first));
+            self.mixed_with_logical(op, mixed, &whole);
+            return Ok(whole);
+        }
+        Ok(coalesce(lhs, rhs))
+    }
+
+    /// Reports `a ?? b || c` and suggests `(a ?? b) || c`; `whole` is the
+    /// expression grouped that way.
+    fn mixed_with_logical(&mut self, op: Span, (other, at): (BinaryOp, Span), whole: &Expr) {
+        fn find(expr: &Expr, op: Span) -> Option<Span> {
+            match &expr.kind {
+                ExprKind::Binary { op_span, .. } if *op_span == op => Some(expr.span),
+                ExprKind::Binary { lhs, rhs, .. } => find(lhs, op).or_else(|| find(rhs, op)),
+                _ => None,
+            }
+        }
+        let inner = find(whole, op).unwrap_or(whole.span);
+        let (from, to) = (whole.span.start, whole.span.end);
+        let text = |from: u32, to: u32| self.file.slice(Span::new(from, to)).to_string();
+        let suggestion = format!(
+            "{}({}){}",
+            text(from, inner.start),
+            text(inner.start, inner.end),
+            text(inner.end, to),
+        );
+        let other = other.as_str();
+        let diagnostic =
+            Diagnostic::error(format!("`??` and `{other}` need parentheses together"), op)
+                .with_label(format!("mixed with `{other}`"))
+                .with_secondary(at, format!("this `{other}`"))
+                .with_help(format!("say which one comes first: `{suggestion}`"));
+        self.report(diagnostic);
     }
 
     /// Reports `a < b < c` and suggests `a < b && b < c`. Parsing goes on
@@ -2731,6 +2810,59 @@ fn bracket_depth(depth: usize, kind: TokenKind) -> usize {
     }
 }
 
+/// The operator of `a && b` or `a || b`, unless it is in parentheses,
+/// which the span of an expression includes.
+fn bare_logical(expr: &Expr) -> Option<(BinaryOp, Span)> {
+    match &expr.kind {
+        ExprKind::Binary {
+            op, op_span, lhs, ..
+        } if op.is_logical() && lhs.span.start == expr.span.start => Some((*op, *op_span)),
+        _ => None,
+    }
+}
+
+/// `expr` with its last operand of `&&` or `||` outside parentheses
+/// replaced by what `f` makes of it: `a || b` becomes `a || f(b)`.
+fn regroup_last(expr: Expr, f: impl FnOnce(Expr) -> Expr) -> Expr {
+    match bare_logical(&expr) {
+        Some(_) => regroup(expr, |lhs, rhs| (lhs, Box::new(regroup_last(*rhs, f)))),
+        None => f(expr),
+    }
+}
+
+/// As [`regroup_last`] for the first operand: `a || b || c` becomes
+/// `f(a) || b || c`.
+fn regroup_first(expr: Expr, f: impl FnOnce(Expr) -> Expr) -> Expr {
+    match bare_logical(&expr) {
+        Some(_) => regroup(expr, |lhs, rhs| (Box::new(regroup_first(*lhs, f)), rhs)),
+        None => f(expr),
+    }
+}
+
+/// The binary expression `expr` with the operands `f` gives.
+fn regroup(expr: Expr, f: impl FnOnce(Box<Expr>, Box<Expr>) -> (Box<Expr>, Box<Expr>)) -> Expr {
+    match expr.kind {
+        ExprKind::Binary {
+            op,
+            op_span,
+            lhs,
+            rhs,
+        } => {
+            let (lhs, rhs) = f(lhs, rhs);
+            Expr {
+                span: lhs.span.to(rhs.span),
+                kind: ExprKind::Binary {
+                    op,
+                    op_span,
+                    lhs,
+                    rhs,
+                },
+            }
+        }
+        _ => expr,
+    }
+}
+
 fn binary_op(kind: TokenKind) -> Option<BinaryOp> {
     use BinaryOp::*;
     Some(match kind {
@@ -2750,6 +2882,7 @@ fn binary_op(kind: TokenKind) -> Option<BinaryOp> {
         TokenKind::GtEq => GtEq,
         TokenKind::AndAnd => And,
         TokenKind::OrOr => Or,
+        TokenKind::QuestionQuestion => Coalesce,
         _ => return None,
     })
 }

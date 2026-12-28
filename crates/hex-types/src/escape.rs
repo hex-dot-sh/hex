@@ -405,6 +405,16 @@ impl Walker<'_> {
                 self.expr(index, READ);
             }
             ExprKind::Try(value) | ExprKind::Unary { operand: value, .. } => self.expr(value, READ),
+            // The value of `a ?? b` is a part of `a`, or `b` (D409).
+            ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.expr(lhs, KEPT);
+                self.expr(rhs, KEPT);
+            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, READ);
                 self.expr(rhs, READ);

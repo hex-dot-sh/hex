@@ -5901,6 +5901,12 @@ impl Checker<'_> {
                 op_span,
                 lhs,
                 rhs,
+            } if *op == BinaryOp::Coalesce => self.coalesce(*op_span, lhs, rhs, hint),
+            ExprKind::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
             } => self.binary(*op, *op_span, lhs, rhs),
             ExprKind::Assign { target, value } => {
                 let saved = self.in_place;
@@ -7347,6 +7353,112 @@ impl Checker<'_> {
         );
     }
 
+    /// `lhs ?? rhs` (§3, D409): what the `option` holds, or `rhs`.
+    fn coalesce(&mut self, op_span: Span, lhs: &Expr, rhs: &Expr, hint: Option<Type>) -> Type {
+        let lhs_hint = hint.map(|t| Type::Con(TyCon::Option, vec![t]));
+        let lhs_ty = self.maybe_hinted(lhs, lhs_hint.as_ref());
+        let inner = match self.subst.shallow(&lhs_ty) {
+            Type::Con(TyCon::Option, args) => args[0].clone(),
+            Type::Var(_) => {
+                let inner = self.subst.fresh();
+                let option = Type::Con(TyCon::Option, vec![inner.clone()]);
+                let origin = Origin::new(op_span, "`??` needs an `option`");
+                if self.expect(&lhs_ty, lhs.span, &option, origin) {
+                    inner
+                } else {
+                    Type::Error
+                }
+            }
+            Type::Error => Type::Error,
+            Type::Con(TyCon::Result, args) => {
+                let value = written(lhs).unwrap_or_else(|| "x".to_string());
+                let nested = matches!(self.subst.shallow(&args[0]), Type::Con(TyCon::Result, _));
+                // `x??` at the end of a line, from when it was `?` twice.
+                let help = if nested && lhs.span.end == op_span.start {
+                    format!("to return the error of a `result` in a `result`, write `({value}?)?`")
+                } else {
+                    "`??` would drop the error without a trace: use `Result.getOr(fallback)` to \
+                     do that, or `?` to return the error"
+                        .to_string()
+                };
+                self.report(
+                    Diagnostic::error("`??` works on `option`, not `result`", lhs.span)
+                        .with_label("this is a `result`")
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help(help),
+                );
+                self.expr(rhs);
+                return Type::Error;
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`??` works on `option` values", lhs.span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help("this always has a value, so it needs no fallback"),
+                );
+                self.expr(rhs);
+                return other;
+            }
+        };
+        let rhs_ty = self.expr_hinted(rhs, &inner);
+        let known = !matches!(self.subst.shallow(&inner), Type::Var(_) | Type::Error);
+        if known && self.fallback_mismatch(lhs, rhs, &inner, &rhs_ty) {
+            return inner;
+        }
+        let origin = Origin::new(lhs.span, "the fallback stands in for what this holds");
+        self.expect(&rhs_ty, rhs.span, &inner, origin);
+        inner
+    }
+
+    /// The two mistakes of `??` with a help of their own: a fallback that
+    /// is an `option` too, and `a ?? 0 > 5`, which is `a ?? (0 > 5)`.
+    /// Whether it reported one.
+    fn fallback_mismatch(&mut self, lhs: &Expr, rhs: &Expr, inner: &Type, rhs_ty: &Type) -> bool {
+        let (want, found) = (self.subst.shallow(inner), self.subst.shallow(rhs_ty));
+        let text = |e: &Expr, other: &str| written(e).unwrap_or_else(|| other.to_string());
+        let help = match (&found, &rhs.kind) {
+            (Type::Con(TyCon::Option, _), _) if !matches!(want, Type::Con(TyCon::Option, _)) => {
+                format!(
+                    "this fallback is an `option` too: end with a value, as in `{} ?? {} ?? \
+                     value`, or keep an `option` with `Option.orElse`",
+                    text(lhs, "a"),
+                    text(rhs, "b"),
+                )
+            }
+            (
+                Type::Con(TyCon::Bool, _),
+                ExprKind::Binary {
+                    op,
+                    lhs: first,
+                    rhs: second,
+                    ..
+                },
+            ) if op.is_comparison()
+                && !matches!(want, Type::Con(TyCon::Bool, _))
+                && first.span.start == rhs.span.start =>
+            {
+                format!(
+                    "`??` takes the whole comparison as its fallback: write `({} ?? {}) {} {}`",
+                    text(lhs, "a"),
+                    text(first, "b"),
+                    op.as_str(),
+                    text(second, "c"),
+                )
+            }
+            _ => return false,
+        };
+        let [want, found] = self.show(&[&want, &found]).try_into().expect("two");
+        self.report(
+            Diagnostic::error("mismatched types", rhs.span)
+                .with_label(format!("expected `{want}`, found `{found}`"))
+                .with_secondary(lhs.span, "the fallback stands in for what this holds")
+                .with_help(help),
+        );
+        true
+    }
+
     /// Operators. Their trait constraints (`Num`, `Eq`, `Ord`) come in
     /// T22; for now both sides just have one type.
     fn binary(&mut self, op: BinaryOp, op_span: Span, lhs: &Expr, rhs: &Expr) -> Type {
@@ -7404,6 +7516,21 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// A name, a field of one or a plain literal as it is written, for a help
+/// that shows how to write the code.
+fn written(expr: &Expr) -> Option<String> {
+    Some(match &expr.kind {
+        ExprKind::Var(path) => {
+            let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+            names.join(".")
+        }
+        ExprKind::Field { value, name } => format!("{}.{}", written(value)?, name.text),
+        ExprKind::Int { digits, .. } | ExprKind::Float { digits, .. } => digits.clone(),
+        ExprKind::Bool(value) => value.to_string(),
+        _ => return None,
+    })
 }
 
 fn int_type(suffix: Option<IntSuffix>) -> TyCon {

@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let infer = o => o ?? 0\\n\\\n         let pick = (a, b) => a ?? b\\n\\\n         let chain = (a: option<int>, b: option<int>) => a ?? b ?? 0\\n\\\n         let find = (id: int): result<option<string>, string> => if id > 0 { Ok(None) } else { Error(\\\"no\\\") }\\n\\\n         let name = (id: int): result<string, string> => Ok(find(id)? ?? \\\"guest\\\")\\n\\\n         let twice = (r: result<result<int, string>, string>): result<int, string> => Ok((r?)?)\\n\\\n         let early = (o: option<int>): string => {\\n  let n = o ?? return \\\"none\\\"\\n  `${n}`\\n}\\n\\\n         let inner = (o: option<option<int>>) => o ?? None\\n\")"
+---
+infer: option<int> => int
+pick: (option<'a>, 'a) => 'a
+chain: (option<int>, option<int>) => int
+find: int => result<option<string>, string>
+name: int => result<string, string>
+twice: result<result<int, string>, string> => result<int, string>
+early: option<int> => string
+inner: option<option<int>> => option<int>
