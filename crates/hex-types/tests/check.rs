@@ -4167,3 +4167,57 @@ derive Enc for record = {
 "#
     ));
 }
+
+#[test]
+fn an_attribute_is_read_at_the_type_it_was_written_at() {
+    // Each use of an attribute chooses its type variables, so the derive
+    // cannot read a value of one: `'field` is known on a field, and on the
+    // type it is the type itself. The derive read `@min(3)` as a string.
+    insta::assert_snapshot!(dump(
+        r#"trait Chk = { let chk: self => string }
+derive Chk for record = {
+  @attribute(Field)
+  let min = (n: 'b): 'b => n
+  let chk = value => {
+    let xs = Fields.map(value, f => switch f.attrs.min {
+      | Some(m) => {
+        let s: string = m
+        s
+      }
+      | None => ""
+    })
+    xs->Array.join(",")
+  }
+}
+
+trait Low = { let low: self => string }
+derive Low for record = {
+  @attribute(Type)
+  let least = (n: 'field): 'field => n
+  let low = _ => switch self.attrs.least {
+    | Some(m) => {
+      let s: string = m
+      s
+    }
+    | None => ""
+  }
+}
+
+trait Test = { let test: self => bool }
+derive Test for record = {
+  @attribute(Type)
+  let rule = (f: 'field => bool): ('field => bool) => f
+  let test = value => switch self.attrs.rule {
+    | Some(f) => f(value)
+    | None => true
+  }
+}
+@deriving(Test)
+@rule(v => v.a > 1)
+type fine = {a: int}
+@deriving(Test)
+@rule((v: string) => v == "x")
+type wrong = {a: int}
+"#
+    ));
+}

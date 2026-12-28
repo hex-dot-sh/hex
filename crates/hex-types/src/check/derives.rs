@@ -16,8 +16,8 @@ use crate::reflect::is_language_decorator;
 use crate::resolve::{AttrPlace, Ns, Place};
 use crate::resolve::{Derive, DeriveDecl};
 use crate::types::{
-    substitute, CtorPayload, DeclBody, ImplHead, JsonField, Mismatch, Param, Scheme, Traits, TyCon,
-    TyVar, Type, TypeDecl,
+    collect_vars, substitute, CtorPayload, DeclBody, ImplHead, JsonField, Mismatch, Param, Scheme,
+    Traits, TyCon, TyVar, Type, TypeDecl,
 };
 use crate::DefId;
 
@@ -1560,8 +1560,9 @@ impl Checker<'_> {
             if !fits {
                 continue;
             }
-            // The field's type, as the attribute sees it.
-            let mut field_ty = None;
+            // The field's type, as the attribute sees it; on the type, the
+            // type itself, as `@Validate.with` takes the whole record.
+            let mut field_ty = matches!(owner, AttrOwner::Type).then(|| for_type.clone());
             if let AttrOwner::Field { ctor, field } = owner {
                 let Some(found) = self.field_of_owner(type_decl, ctor.as_deref(), field) else {
                     continue;
@@ -1623,7 +1624,10 @@ impl Checker<'_> {
                 let wanted = fresh.get(var).cloned().unwrap_or(Type::Var(*var));
                 let origin = super::Origin::new(
                     attr.span,
-                    "the attribute's `'field` is the type of the field it is on",
+                    match owner {
+                        AttrOwner::Type => "on a type, the attribute's `'field` is that type",
+                        _ => "the attribute's `'field` is the type of the field it is on",
+                    },
                 );
                 self.expect(field_ty, decorator.span, &wanted, origin);
             }
@@ -2001,13 +2005,20 @@ impl Checker<'_> {
             return Some(Type::Error);
         }
         let scheme = self.out.def_types.get(&attr.def).cloned()?;
+        // The variables the place it is read at decides.
+        let mut decided = Vec::new();
         let mut fresh = self.subst.fresh_map(&scheme, None);
         if let Some(&var) = self.derive_selves.get(&decl.self_type) {
             fresh.insert(var, Type::Var(state.self_var));
+            decided.push(var);
         }
-        if let (Some((var, optional)), Some(attr_var)) =
-            (field, self.derive_attr_vars.get(&attr.def).copied())
-        {
+        let attr_var = self.derive_attr_vars.get(&attr.def).copied();
+        if let (AttrPlace::Type, Some(attr_var)) = (place, attr_var) {
+            // On the type, `'field` is the type itself.
+            fresh.insert(attr_var, Type::Var(state.self_var));
+            decided.push(attr_var);
+        }
+        if let (Some((var, optional)), Some(attr_var)) = (field, attr_var) {
             // As where the attribute is written: on an optional field, one
             // that may go there sees the type inside the `option`, and one
             // only for fields the whole `option` (T458).
@@ -2018,6 +2029,33 @@ impl Checker<'_> {
                 held
             };
             fresh.insert(attr_var, seen);
+            decided.push(attr_var);
+        }
+        // Any other is a type each use of the attribute chose, which nothing
+        // here tells: read as a type of its own, an `int` would be taken for
+        // a `string`.
+        let mut open = Vec::new();
+        collect_vars(
+            match &scheme.ty {
+                Type::Fun(_, ret) => ret,
+                other => other,
+            },
+            &mut open,
+        );
+        open.retain(|var| scheme.vars.contains(var) && !decided.contains(var));
+        if let Some(&var) = open.first() {
+            let [shown] = self.show(&[&Type::Var(var)]).try_into().expect("one");
+            self.report(
+                Diagnostic::error(format!("`{text}` cannot be read here"), name.span)
+                    .with_label(format!(
+                        "its value has a type `{shown}` that is not known here"
+                    ))
+                    .with_help(
+                        "each use of the attribute chooses that type: give the attribute a \
+                         result of one type, or, on a field, of the type `'field`",
+                    ),
+            );
+            return Some(Type::Error);
         }
         let ty = substitute(&scheme.ty, &fresh);
         let given = match ty {
