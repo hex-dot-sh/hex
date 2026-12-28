@@ -13017,3 +13017,28 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D399–D402 dipakai branch lain; D403 belum dipakai di
   branch atau worktree mana pun (diperiksa 2026-12-27).
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-27] D406. Cache debug berkunci IR: fungsi yang sama tidak diterjemahkan lagi (mengubah D69)
+- **Konteks:** cache fungsi (D69) memakai kunci dari CLIF, jadi setiap build
+  menerjemahkan semua fungsi ke Cranelift dulu, walau satu yang berubah:
+  sekitar 0,33 s dari build 100.000 baris sesudah D402.
+- **Keputusan (Damaera, 2026-12-27):** kuncinya hash IR fungsi
+  (`hex_codegen::key`), dihitung di banyak thread. Fungsi yang ada di cache
+  tidak diterjemahkan; yang disimpan kode jadinya dan relokasinya
+  (`backend/stored.rs`).
+- **Rincian:**
+  - Kunci tidak memuat nomor milik program. Fungsi, string panjang, nilai
+    top-level dan tabel dinomori menurut urutan muncul di fungsi itu, jadi
+    perubahan di tempat lain tidak mengubahnya.
+  - Kunci memuat identitas berkas `hex` (jalur, ukuran, waktu tulis), karena
+    perubahan cara menerjemahkan tidak terlihat di IR. `hex` yang diganti
+    mengompilasi ulang sekali.
+  - `hex` debug, yang dipakai test, mengompilasi ulang setiap fungsi dari
+    cache dan membandingkannya.
+  - Fitur `incremental-cache` Cranelift tidak dipakai lagi.
+- **Hasil:** 100.000 baris sesudah satu edit, median: 2,08 s sebelum D402,
+  1,43 s sesudahnya, 1,17 s sekarang; build pertama 1,57 s menjadi 1,50 s.
+  Object file sama byte demi byte dengan sebelumnya. File cache
+  `examples/m6` 2,44 MB menjadi 1,79 MB.
+- **Nomor:** D405 dipakai branch lain.
+- **Status:** diputuskan dan dibuat.

@@ -1,12 +1,12 @@
 //! The cache of compiled functions between Cranelift builds (T95, D69).
 //!
 //! Every function a build compiles, each generic instantiation among them,
-//! is kept under a key that Cranelift computes from the function's body
-//! after monomorphization (its CLIF, so its types too), the target ISA and
-//! its flags, and Cranelift's version. A rebuild translates every function
-//! to CLIF again, but compiles only the ones whose key is new. A key
-//! does not depend on where a function or what it calls is numbered, so
-//! a change elsewhere in the program leaves it as it was.
+//! is kept under a key computed from the function's IR after
+//! monomorphization (so its types too), the target ISA and its flags, and
+//! the `hex` that compiles it (D406). A rebuild translates and compiles
+//! only the ones whose key is new. A key does not depend on where a
+//! function or what it calls is numbered, so a change elsewhere in the
+//! program leaves it as it was.
 //!
 //! The cache of one binary is one file, `target/cache/<binary>` at the
 //! program's root (D69). Its header names the version of `hex`; a file
@@ -19,12 +19,9 @@
 //! them ([`Cache::save_keeping`], T262, D310). The entries are in the file
 //! most recently used first, and what does not fit is dropped from the end.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-
-use cranelift_codegen::incremental_cache::CacheKvStore;
 
 /// The start of a cache file, with the format's version.
 const MAGIC: &[u8; 8] = b"HEXCACH1";
@@ -184,13 +181,13 @@ impl Cache {
 }
 
 impl Cache {
-    /// What the last build left, for the [`Lookup`]s of one build.
+    /// What the last build left, for the functions of one build.
     pub(crate) fn old(&self) -> &HashMap<Key, Vec<u8>> {
         &self.old
     }
 
-    /// Adds what one function's [`Lookup`] took and compiled, as if that
-    /// function had used the cache itself: a build that compiles on
+    /// Adds what one function took and compiled, as if that function had
+    /// used the cache itself: a build that compiles on
     /// several threads records its functions in their order, so the cache
     /// ends as a build on one thread leaves it (T451).
     pub(crate) fn record(&mut self, taken: Taken) {
@@ -203,61 +200,20 @@ impl Cache {
     }
 }
 
-/// One function's use of a [`Cache`] on a thread of its own (T451): it
-/// reads what the last build left, and keeps what it took and what it
-/// compiled for [`Cache::record`].
-pub(crate) struct Lookup<'a> {
-    old: &'a HashMap<Key, Vec<u8>>,
-    hit: std::cell::Cell<Option<Key>>,
-    new: Option<(Key, Vec<u8>)>,
-}
-
-impl<'a> Lookup<'a> {
-    pub(crate) fn new(old: &'a HashMap<Key, Vec<u8>>) -> Lookup<'a> {
-        Lookup {
-            old,
-            hit: std::cell::Cell::new(None),
-            new: None,
-        }
-    }
-
-    /// What it took and what it compiled.
-    pub(crate) fn taken(self) -> Taken {
-        Taken {
-            hit: self.hit.get(),
-            new: self.new,
-        }
-    }
-}
-
-/// What one function took from a [`Cache`] and added to it, from its
-/// [`Lookup`].
+/// What one function took from a [`Cache`] and added to it, which the
+/// thread that compiled it keeps for [`Cache::record`] (T451).
 pub(crate) struct Taken {
-    hit: Option<Key>,
-    new: Option<(Key, Vec<u8>)>,
+    pub hit: Option<Key>,
+    pub new: Option<(Key, Vec<u8>)>,
 }
 
-impl CacheKvStore for Lookup<'_> {
-    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
-        let key: &Key = key.try_into().ok()?;
-        let blob = self.old.get(key)?;
-        self.hit.set(Some(*key));
-        Some(Cow::Borrowed(blob))
-    }
-
-    fn insert(&mut self, key: &[u8], val: Vec<u8>) {
-        if let Ok(key) = <Key>::try_from(key) {
-            self.new = Some((key, val));
-        }
-    }
-}
-
-impl CacheKvStore for Cache {
-    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
+impl Cache {
+    #[cfg(test)]
+    fn get(&self, key: &[u8]) -> Option<&[u8]> {
         let key: &Key = key.try_into().ok()?;
         let blob = self.old.get(key)?;
         self.used.borrow_mut().insert(*key);
-        Some(Cow::Borrowed(blob))
+        Some(blob)
     }
 
     fn insert(&mut self, key: &[u8], val: Vec<u8>) {
@@ -319,8 +275,8 @@ mod tests {
         cache.save(&path).unwrap();
 
         let loaded = Cache::load(&path);
-        assert_eq!(loaded.get(&[1; 32]).as_deref(), Some(&[1u8, 2, 3][..]));
-        assert_eq!(loaded.get(&[2; 32]).as_deref(), Some(&[][..]));
+        assert_eq!(loaded.get(&[1; 32]), Some(&[1u8, 2, 3][..]));
+        assert_eq!(loaded.get(&[2; 32]), Some(&[][..]));
         assert_eq!(loaded.get(&[3; 32]), None);
         assert_eq!((loaded.hits(), loaded.misses()), (2, 0));
         let _ = std::fs::remove_dir_all(temp("roundtrip"));
@@ -513,7 +469,7 @@ mod tests {
         second.save_keeping(&path, 1 << 20).unwrap();
         assert_eq!(keys_in(&path), vec![1]);
         let third = Cache::load(&path);
-        assert_eq!(third.get(&[1; 32]).as_deref(), Some(&[9u8][..]));
+        assert_eq!(third.get(&[1; 32]), Some(&[9u8][..]));
         let _ = std::fs::remove_file(&path);
     }
 }

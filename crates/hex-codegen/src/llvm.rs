@@ -59,10 +59,8 @@ use inkwell::{
     OptimizationLevel,
 };
 
-use cranelift_codegen::incremental_cache::CacheKvStore;
-
 use crate::backend::{element_size, table_bytes};
-use crate::cache::{Cache, Lookup, Taken};
+use crate::cache::{Cache, Taken};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
     TableId, Ty, Value, VarId,
@@ -234,17 +232,19 @@ fn unit_object(
     // The target's triple is in the module.
     hash.update(gen.module.write_bitcode_to_memory().as_slice());
     let key: [u8; 32] = hash.finalize().into();
-    let mut lookup = Lookup::new(old);
-    let found = lookup.get(&key).map(|object| object.into_owned());
-    let object = match found {
-        Some(object) => object,
-        None => {
-            let object = compile(&gen, &machine)?;
-            lookup.insert(&key, object.clone());
-            object
-        }
+    if let Some(object) = old.get(&key) {
+        let taken = Taken {
+            hit: Some(key),
+            new: None,
+        };
+        return Ok((object.clone(), taken));
+    }
+    let object = compile(&gen, &machine)?;
+    let taken = Taken {
+        hit: None,
+        new: Some((key, object.clone())),
     };
-    Ok((object, lookup.taken()))
+    Ok((object, taken))
 }
 
 /// Optimizes the module and compiles it to an object file.
