@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the archive of a release as someone who has only that (REL5).
 #
-#   scripts/release-smoke.sh target/dist/hex-0.1.0-pre.4-aarch64-macos.tar.gz
+#   scripts/release-smoke.sh target/dist/hex-0.1.0-pre.5-aarch64-macos.tar.gz
 #
 # The programs run with an empty home and the PATH of a new machine. On
 # macOS they also cannot read Homebrew, Rust, or this checkout, so a binary
