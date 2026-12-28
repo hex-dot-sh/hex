@@ -3,9 +3,7 @@
 // links to one with `Http.href(Routes.Std({name: "Array"}))`, so a link to a
 // route that does not exist does not compile.
 //
-// Each of the three spec files is a book: its own address is the page with
-// its introduction and the list of its chapters, and `.../:chapter` is one
-// `##` of it (DOC8). `/std/all` lists every item of the library (DOC12, for a
+// `/std` lists the modules of the library, and `/std/all` lists every item of the library (DOC12, for a
 // reader without JavaScript), and `/search.json` is what the script of the
 // search box reads. `/` is the landing page of hex.sh (WEB11), `/docs` the
 // start of the documentation (D288 (b)) and `/install` how to build and
@@ -17,9 +15,11 @@
 //
 // `/play` is the playground and `POST /run` builds and runs a program (D352).
 // `/learn` is the tour and `/learn/:lesson` one lesson of it;
-// `/learn/project` and `/learn/project/:step` are the guided project; a guide
-// to one area of the library is `/guides/:area`, and `/guides` opens them (LRN1, D304 (b), D351). Their text
-// is in `content/` (`Content`).
+// `/learn/project` and `/learn/project/:step` are the guided project, and a guide is
+// `/guides/:area`; `/learn` lists them all (LRN1, D304 (b), D351). Their text is
+// in `content/` (`Content`). The language books that were at `/overview`,
+// `/reference` and `/stdlib` are gone; `site/cloudflare/_redirects` sends their
+// addresses to the lessons.
 
 /** The routes of the site. */
 @deriving(Http.Route)
@@ -31,12 +31,6 @@ pub type t =
   | @Http.Route.get("/play") Play
   | @Http.Route.post("/run") Run
   | @Http.Route.get("/aurelle.css") Stylesheet
-  | @Http.Route.get("/overview") Overview
-  | @Http.Route.get("/overview/:chapter") OverviewChapter({chapter: string})
-  | @Http.Route.get("/reference") Reference
-  | @Http.Route.get("/reference/:chapter") ReferenceChapter({chapter: string})
-  | @Http.Route.get("/stdlib") Stdlib
-  | @Http.Route.get("/stdlib/:chapter") StdlibChapter({chapter: string})
   | @Http.Route.get("/std") StdIndex
   | @Http.Route.get("/std/all") StdAll
   | @Http.Route.get("/std/:name") Std({name: string})
@@ -44,7 +38,6 @@ pub type t =
   | @Http.Route.get("/learn/project") Project
   | @Http.Route.get("/learn/project/:step") ProjectStep({step: string})
   | @Http.Route.get("/learn/:lesson") Lesson({lesson: string})
-  | @Http.Route.get("/guides") Guides
   | @Http.Route.get("/guides/:area") Guide({area: string})
   | @Http.Route.get("/search.json") SearchJson
   | @Http.Route.get("/sitemap.xml") Sitemap

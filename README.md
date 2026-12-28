@@ -6,7 +6,7 @@ system, and compiles to one native binary with no garbage collector.
 
 [Website](https://hex.sh) ·
 [Install](https://hex.sh/install) ·
-[Language reference](https://hex.sh/reference) ·
+[Learn](https://hex.sh/learn) ·
 [Standard library](https://hex.sh/std)
 
 > **This is a preview.** Hex is not stable, and can change without notice.

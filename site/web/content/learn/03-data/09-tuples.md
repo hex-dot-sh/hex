@@ -56,6 +56,6 @@ true
 false
 ```
 
-The exact rules are in the reference: [Data types](/reference/7-data-types).
+To look it up later: [Types](/learn/syntax#types).
 
 Next: records.

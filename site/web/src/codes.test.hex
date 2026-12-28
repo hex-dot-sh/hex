@@ -4,11 +4,13 @@ let testCodesAloneGoWithTheirBrackets = () => {
   Test.equal(Codes.strip("**Forms (D205–D207):** a"), "**Forms:** a")
   Test.equal(Codes.strip("read (D267 (aq)): x"), "read: x")
   Test.equal(Codes.strip("optional (D267 (d), (l)): x"), "optional: x")
+  Test.equal(Codes.strip("it (reference §8, D329)."), "it.")
+  Test.equal(Codes.strip("it (stdlib §3), so"), "it, so")
   Test.equal(Codes.strip("(FV15, D267 (aa), (ab)) is"), " is")
 }
 
 let testCodesBesideWordsLeaveTheWords = () => {
-  Test.equal(Codes.strip("it (reference §8, D329)."), "it (reference §8).")
+  Test.equal(Codes.strip("it (see §8 below)."), "it (see §8 below).")
   Test.equal(Codes.strip("optional, D186, and"), "optional, and")
   Test.equal(Codes.strip("s (D347: a trait) t"), "s (a trait) t")
 }

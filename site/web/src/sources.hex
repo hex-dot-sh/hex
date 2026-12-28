@@ -1,5 +1,4 @@
-// Where the pages read from: the language pages read the spec files in
-// `specDir` (`Spec`, DOC8), and the module pages read the file
-// `docJson` that `hex doc --json` writes (`Api`, DOC9).
+// Where the pages read from: the module pages read the file `docJson` that
+// `hex doc --json` writes (`Api`, DOC9).
 
-pub type t = {specDir: string, docJson: string}
+pub type t = {docJson: string}

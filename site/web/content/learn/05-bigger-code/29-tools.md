@@ -153,6 +153,4 @@ The Hex extension for VS Code, Cursor, VSCodium and Windsurf starts it for you a
 | `hex db` | write and run the migrations of a database |
 | `hex lsp` | the language server for editors |
 
-The exact rules are in the reference: [Programs and packages](/reference/13-programs-and-packages).
-
 Next: tasks.

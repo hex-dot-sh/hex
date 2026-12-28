@@ -1,7 +1,8 @@
 the pages have broken links or repeated ids:
-  /overview/first: "no such chapter" -> /reference/3-nothing: no page or file of the site has this address
-  /overview/first: "no such id" -> /std/Option#nope: /std/Option has no element with the id "nope"
-  /overview/first: "no such file" -> /missing.css: no page or file of the site has this address
-  /overview/first: "no such heading" -> /reference/2-types#nope: /reference/2-types has no element with the id "nope"
-  /stdlib/1-principles: "one that is wrong" -> /stdlib/2-principles: no page or file of the site has this address
-5 broken links in 29 pages; nothing was written
+  /learn/hello: "no such lesson" -> /learn/nothing: no page or file of the site has this address
+  /learn/hello: "no such id" -> /std/Option#nope: /std/Option has no element with the id "nope"
+  /learn/hello: "no such file" -> /missing.css: no page or file of the site has this address
+  /learn/hello: "no such heading" -> /guides/web#nope: /guides/web has no element with the id "nope"
+  /guides/web: "that is wrong" -> /guides/nothing: no page or file of the site has this address
+  /guides/web: "a file" -> notes.md: a relative address; the pages of the site are linked by their address from the root, such as /learn
+6 broken links in 19 pages; nothing was written

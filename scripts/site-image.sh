@@ -48,7 +48,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Built in a copy: `hex build` writes `web` beside hex.toml, where the
 # binary for this machine is.
-mkdir -p "$work/src" "$work/context/site/spec"
+mkdir -p "$work/src" "$work/context/site"
 for package in web aurelle; do
     mkdir "$work/src/$package"
     (cd "$root/site/$package" && tar -cf - --exclude ./target --exclude ./dist --exclude ./web .) |
@@ -61,7 +61,6 @@ cd "$work/src/web"
 context="$work/context"
 cp web "$context/site/web"
 cp -R content public "$context/site/"
-cp "$root"/docs/spec/{overview,reference,stdlib}.md "$context/site/spec/"
 cp target/doc/doc.json "$context/site/doc.json"
 chmod -R a+rX "$context/site"
 

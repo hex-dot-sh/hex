@@ -1,29 +1,5 @@
-// The route of a book of the spec and of one of its chapters, so that the
-// code that has a `Spec.kind` does not have to `switch` on it again.
-
-/** The route of the page of a book: its introduction and its chapters. */
-pub let book = (kind: Spec.kind): Routes.t =>
-  switch kind {
-  | Spec.Overview => Routes.Overview
-  | Spec.Reference => Routes.Reference
-  | Spec.Stdlib => Routes.Stdlib
-  }
-
-/** The route of the chapter at the address `slug` of a book. */
-pub let chapter = (kind: Spec.kind, slug: string): Routes.t =>
-  switch kind {
-  | Spec.Overview => Routes.OverviewChapter({chapter: slug})
-  | Spec.Reference => Routes.ReferenceChapter({chapter: slug})
-  | Spec.Stdlib => Routes.StdlibChapter({chapter: slug})
-  }
-
-/** What the site calls a book. */
-pub let label = (kind: Spec.kind): string =>
-  switch kind {
-  | Spec.Overview => "Overview"
-  | Spec.Reference => "Language reference"
-  | Spec.Stdlib => "Library text"
-  }
+// The addresses that need more than a route: an item of a module, a name in
+// the text, and a page of `content/`.
 
 /** The address of the item `name` on the page of the module `moduleName`. */
 pub let item = (moduleName: string, name: string): string =>
@@ -70,10 +46,10 @@ pub let page = (group: Content.group, slug: string): Routes.t =>
   | Content.Guides => Routes.Guide({area: slug})
   }
 
-/** The route of the page that opens a group: `/learn`, `/learn/project` or `/guides`. */
+/** The route of the page that opens a group: `/learn`, `/learn/project`, or none for the guides, which `/learn` lists. */
 pub let groupIndex = (group: Content.group): option<Routes.t> =>
   switch group {
   | Content.Learn => Some(Routes.Learn)
   | Content.Project => Some(Routes.Project)
-  | Content.Guides => Some(Routes.Guides)
+  | Content.Guides => None
   }

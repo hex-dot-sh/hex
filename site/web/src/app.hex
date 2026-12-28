@@ -1,9 +1,9 @@
 // The routes, answered once for the server and for the build. `Http.serve`
 // runs them, and `Http.prerender` writes what they answer.
 //
-// The books come from a `Spec.loader` and the library from an `Api.loader`:
-// a server gives ones that read the files at each request (a change to a
-// spec file or to `doc.json` shows at the next reload: reading and parsing
+// The library comes from an `Api.loader`, and the lessons from a
+// `Content.loader`: a server gives ones that read the files at each request (a
+// change to a lesson or to `doc.json` shows at the next reload: reading and parsing
 // `doc.json` takes a few milliseconds), and a build gives ones that hold
 // what it read once.
 
@@ -12,30 +12,8 @@ let page = (html: Html.t): result<Http.response, string> => Ok(Http.html(html))
 let notFound = (): result<Http.response, string> =>
   Ok(Http.html(Pages.notFound(), ~status=404))
 
-// The page of a book, and the page of one of its chapters. Both link the
-// names of the library in their text, so both read it.
-let bookPage = (load: Spec.loader, loadApi: Api.loader, kind: Spec.kind) => {
-  let api = loadApi()?
-  let book = load(kind)?
-  page(Pages.book(api, book))
-}
-
-let chapterPage = (
-  load: Spec.loader,
-  loadApi: Api.loader,
-  kind: Spec.kind,
-  slug: string,
-) => {
-  let api = loadApi()?
-  let book = load(kind)?
-  switch Spec.find(book, slug) {
-  | Some(found) => page(Pages.chapter(api, book, found))
-  | None => notFound()
-  }
-}
-
 // The page of a lesson, a step or a guide: its text links the names of the
-// library, as a chapter does.
+// library.
 let contentPage = (
   loadContent: Content.loader,
   loadApi: Api.loader,
@@ -44,19 +22,12 @@ let contentPage = (
 ) => {
   let api = loadApi()?
   let pages = loadContent(group)?
-  // Everything under Learn has one side column: the lessons, the steps, and
-  // the guides for readers of another language.
-  let around = if group != Content.Guides || String.startsWith(slug, "from-") {
-    Some(
-      Pages.learnSide(
-        loadContent(Content.Learn)?,
-        loadContent(Content.Project)?,
-        loadContent(Content.Guides)?,
-      ),
-    )
-  } else {
-    None
-  }
+  // Everything under Learn has one side column.
+  let around = Pages.learnSide(
+    loadContent(Content.Learn)?,
+    loadContent(Content.Project)?,
+    loadContent(Content.Guides)?,
+  )
   // A guide stands among the guides of its kind: an area of the library, or
   // a language the reader comes from.
   let beside = if group != Content.Guides {
@@ -72,18 +43,11 @@ let contentPage = (
   }
 }
 
-// The routes of a book: its own page, then each chapter.
-let bookRoutes = (book: Spec.book): array<Routes.t> =>
-  Array.concat(
-    [Links.book(book.kind)],
-    book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
-  )
-
 // The routes of the pages of `content/`: those that open the tour and the
 // project, then each page.
 let contentRoutes = (all: Content.all): array<Routes.t> =>
   Array.concat(
-    [Routes.Learn, Routes.Project, Routes.Guides],
+    [Routes.Learn, Routes.Project],
     Array.concat(
       Array.concat(
         all.learn->Array.map(p => Links.page(Content.Learn, p.slug)),
@@ -95,20 +59,13 @@ let contentRoutes = (all: Content.all): array<Routes.t> =>
 
 /** Every page the build writes, as the address of its route. `search.json` is not one: it is a file of data. */
 pub let paths = (
-  books: Spec.books,
   api: Api.t,
   ~content: Content.all=Content.none(),
 ): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
-      Array.concat(
-        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
-        contentRoutes(content),
-      ),
-      Array.concat(
-        bookRoutes(books.overview),
-        Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),
-      ),
+      [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
+      contentRoutes(content),
     ),
     Array.concat(
       [Routes.StdIndex, Routes.StdAll],
@@ -143,8 +100,6 @@ from: the files of `content/` on every call unless a build gives pages it
 has read.
 */
 pub let routes = (
-  _sources: Sources.t,
-  load: Spec.loader,
   loadApi: Api.loader,
   ~content: Content.loader=Content.reader(Content.root),
 ): Http.router<string> => {
@@ -170,18 +125,9 @@ pub let routes = (
         notFound()
       }
     | Routes.Stylesheet => Ok(Stylesheet.response())
-    | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
-    | Routes.OverviewChapter({chapter: slug}) =>
-      chapterPage(load, loadApi, Spec.Overview, slug)
-    | Routes.Reference => bookPage(load, loadApi, Spec.Reference)
-    | Routes.ReferenceChapter({chapter: slug}) =>
-      chapterPage(load, loadApi, Spec.Reference, slug)
-    | Routes.Stdlib => bookPage(load, loadApi, Spec.Stdlib)
-    | Routes.StdlibChapter({chapter: slug}) =>
-      chapterPage(load, loadApi, Spec.Stdlib, slug)
     | Routes.StdIndex => {
       let api = loadApi()?
-      page(Pages.stdIndex(api))
+      page(Pages.stdIndex(api, ~guides=content(Content.Guides)?))
     }
     | Routes.StdAll => {
       let api = loadApi()?
@@ -200,39 +146,28 @@ pub let routes = (
       let steps = content(Content.Project)?
       let guides = content(Content.Guides)?
       page(
-        Pages.project(
-          steps,
-          ~around=Some(Pages.learnSide(lessons, steps, guides)),
-        ),
+        Pages.project(steps, ~around=Pages.learnSide(lessons, steps, guides)),
       )
     }
     | Routes.ProjectStep({step: slug}) =>
       contentPage(content, loadApi, Content.Project, slug)
-    | Routes.Guides => page(Pages.guides(content(Content.Guides)?))
     | Routes.Guide({area: slug}) =>
       contentPage(content, loadApi, Content.Guides, slug)
     | Routes.SearchJson => {
       let api = loadApi()?
-      let mut books = []
-      for kind in Spec.kinds() { books->Array.push(load(kind)?) }
       let mut pages = []
       for group in Content.groups() {
         pages->Array.push((group, content(group)?))
       }
-      Ok(Http.json(Search.json(Search.all(books, pages, api))))
+      Ok(Http.json(Search.json(Search.all(pages, api))))
     }
     | Routes.Sitemap => {
-      let books: Spec.books = {
-        overview: load(Spec.Overview)?,
-        reference: load(Spec.Reference)?,
-        stdlib: load(Spec.Stdlib)?,
-      }
       let all: Content.all = {
         learn: content(Content.Learn)?,
         project: content(Content.Project)?,
         guides: content(Content.Guides)?,
       }
-      Ok(sitemap(paths(books, loadApi()?, ~content=all)))
+      Ok(sitemap(paths(loadApi()?, ~content=all)))
     }
     | Routes.Std({name: name}) => {
       let api = loadApi()?

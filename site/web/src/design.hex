@@ -43,7 +43,8 @@ let swatch = (name: string) =>
   )
 
 // A size of heading, shown as a sample: it is no heading of this page.
-let specimen = (look: string, words: string) => div([class(look)], [text(words)])
+let specimen = (look: string, words: string) =>
+  div([class(look)], [text(words)])
 
 // A section of the page: its name as a small label, a title, then the rest.
 let part = (

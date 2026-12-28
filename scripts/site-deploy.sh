@@ -19,8 +19,8 @@ case $action in
     "" | --serve | --publish) ;;
     *) echo "usage: scripts/site-deploy.sh [--serve | --publish]" >&2; exit 2 ;;
 esac
-if [[ $action == --publish && -n $(git -C "$root" status --porcelain -- site docs/spec lib crates) ]]; then
-    echo "site-deploy.sh: commit the changes in site/, docs/spec/, lib/ and crates/ first" >&2
+if [[ $action == --publish && -n $(git -C "$root" status --porcelain -- site lib crates) ]]; then
+    echo "site-deploy.sh: commit the changes in site/, lib/ and crates/ first" >&2
     exit 1
 fi
 
@@ -31,7 +31,7 @@ cd "$root/site/web"
 "$hex" build
 RUN_URL=${RUN_URL:-https://run.hex.sh/run} ./web --build --out-dir "$dist"
 "$root/scripts/site-lastmod.py" "$dist/sitemap.xml"
-cp "$root/site/cloudflare/_headers" "$dist/_headers"
+cp "$root/site/cloudflare/_headers" "$root/site/cloudflare/_redirects" "$dist/"
 # The lists install.sh reads (scripts/release-publish.sh).
 cp -R "$root/site/cloudflare/releases" "$dist/releases"
 

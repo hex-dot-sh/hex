@@ -18,71 +18,34 @@ let docSmall = (): string =>
 
 // ---- A site with broken links --------------------------------------------
 
-let brokenOverview = lines(
+let brokenLesson = lines(
   [
-    "# Tiny overview",
-    "",
-    "The overview in short. See [the language reference](reference.md) and",
-    "[its types](reference.md#2-types), and [a heading here](#second-part).",
-    "",
-    "## First",
+    "# Hello",
     "",
     "Good: [the style](/style.css), [Hex](https://example.com/hex),",
-    "[mail](mailto:hi@example.com), [a module](/std/Option#map) and",
-    "[the types](/reference/2-types).",
+    "[mail](mailto:hi@example.com), [a module](/std/Option#map),",
+    "[a heading here](#part) and [one of the guide](/guides/web#routes).",
     "",
-    "Broken: [no such chapter](/reference/3-nothing), [no such id](/std/Option#nope),",
-    "[no such file](/missing.css) and [no such heading](/reference/2-types#nope).",
+    "## Part",
     "",
-    "## Second part",
-    "",
-    "Text of the second chapter.",
-    "",
-    "## Memory model",
-    "",
-    "The home page links here.",
-    "",
-    "## Concurrency",
-    "",
-    "And here.",
+    "Broken: [no such lesson](/learn/nothing), [no such id](/std/Option#nope),",
+    "[no such file](/missing.css) and [no such heading](/guides/web#nope).",
   ],
 )
 
-let tinyReference = lines(
+let tinyGuide = lines(
   [
-    "# Tiny reference",
+    "# Web",
     "",
-    "Introduction of the reference.",
+    "## Routes",
     "",
-    "## 1. Lexical structure",
-    "",
-    "Source is text.",
-    "",
-    "## 2. Types",
-    "",
-    "Types are strict.",
+    "One more [that is wrong](/guides/nothing), and [a file](notes.md).",
   ],
 )
 
-let tinyStdlib = lines(
-  [
-    "# Tiny library",
-    "",
-    "Introduction of the library: see [the overview](overview.md#first).",
-    "",
-    "## 1. Principles",
-    "",
-    "Six rules, and [one that is wrong](/stdlib/2-principles).",
-  ],
-)
+let sources: Sources.t = {docJson: "target/doc/doc.json"}
 
-let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
-
-let site = (
-  overview: string,
-  reference: string,
-  stdlib: string,
-): Map.t<string, string> =>
+let site = (lesson: string, guide: string): Map.t<string, string> =>
   Map.fromEntries(
     [
       ("public/style.css", "body {}"),
@@ -91,12 +54,10 @@ let site = (
       ("public/play.js", "run()"),
       ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
-      ("content/learn/01-hello.md", Learnfiles.lesson),
+      ("content/learn/01-hello.md", lesson),
+      ("content/learn/37-how-hex-works.md", Learnfiles.howItWorks),
       ("content/project/01-start.md", Learnfiles.step),
-      ("content/guides/web.md", Learnfiles.guide),
-      ("spec/overview.md", overview),
-      ("spec/reference.md", reference),
-      ("spec/stdlib.md", stdlib),
+      ("content/guides/web.md", guide),
       ("target/doc/doc.json", docSmall()),
     ],
   )
@@ -109,7 +70,7 @@ let failure = (built: result<Linkcheck.summary, Error.t>): string =>
 
 let testABuildWithBrokenLinksListsThemAllAndWritesNothing = () => {
   let (built, written) = Fs.withMemory(
-    site(brokenOverview, tinyReference, tinyStdlib),
+    site(brokenLesson, tinyGuide),
     () => Site.build(sources, "dist"),
   )
   Test.equal(Result.isOk(built), false)
@@ -125,37 +86,36 @@ let testABuildWithBrokenLinksListsThemAllAndWritesNothing = () => {
 // The same site with its links mended passes, and says what it checked.
 let testTheMendedSiteBuilds = () => {
   let mended =
-    brokenOverview
-    ->String.replaceAll(
-      "/reference/3-nothing",
-      "/reference/1-lexical-structure",
-    )
+    brokenLesson
+    ->String.replaceAll("/learn/nothing", "/learn/how-hex-works")
     ->String.replaceAll("/std/Option#nope", "/std/Option#map")
     ->String.replaceAll("/missing.css", "/style.css")
-    ->String.replaceAll("/reference/2-types#nope", "/reference/2-types")
-  let stdlib = tinyStdlib->String.replaceAll("/stdlib/2-principles", "/stdlib")
+    ->String.replaceAll("/guides/web#nope", "/guides/web#routes")
+  let guide =
+    tinyGuide
+    ->String.replaceAll("/guides/nothing", "/guides/web")
+    ->String.replaceAll("notes.md", "/learn")
   let (built, written) = Fs.withMemory(
-    site(mended, tinyReference, stdlib),
+    site(mended, guide),
     () => Site.build(sources, "dist"),
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 29)
-  // Two in the spec; and each page has its canonical address (but the 404) and
+  Test.equal(summary.pages, 19)
+  // Two in the lesson; and each page has its canonical address (but the 404) and
   // GitHub in the footer, and one more on /docs. No font is loaded.
-  Test.equal(summary.outside, 2 + 28 + 29 + 1)
+  Test.equal(summary.outside, 2 + 18 + 19 + 1)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
-  Test.equal(Map.has(written, "dist/overview/first/index.html"), true)
+  Test.equal(Map.has(written, "dist/learn/hello/index.html"), true)
   Ok()
 }
 
 // A `public/` with a file in a folder is a file of the site at that path.
 let testAFileOfAFolderOfPublicIsLinkable = () => {
   let mut files = site(
-    "# Overview\n\n## First\n\n[font](/fonts/a.css) and [none](/fonts/b.css) and [a folder](/fonts)\n",
-    tinyReference,
-    tinyStdlib,
+    "# Hello\n\n[font](/fonts/a.css) and [none](/fonts/b.css) and [a folder](/fonts)\n",
+    Learnfiles.guide,
   )
   files->Map.set("public/fonts/a.css", "a {}")
   let (built, _) = Fs.withMemory(files, () => Site.build(sources, "dist"))
@@ -178,15 +138,8 @@ let treeOf = (app: Http.router<string>, path: string): Html.t =>
   }
   }
 
-// The pages of the real spec and the real `doc.json`, as a build asks them.
+// The pages of the real lessons and the real `doc.json`, as a build asks them.
 let realPages = (): array<Linkcheck.page> => {
-  let books = switch Speclinks.loadAll("../../docs/spec") {
-  | Ok(books) => books
-  | Error(message) => {
-    Test.fatal(message)
-    return []
-  }
-  }
   let api = switch Api.load("target/doc/doc.json") {
   | Ok(api) => api
   | Error(message) => {
@@ -201,8 +154,8 @@ let realPages = (): array<Linkcheck.page> => {
     return []
   }
   }
-  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  App.paths(books, api, ~content=content)->Array.map(path => {
+  let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
+  App.paths(api, ~content=content)->Array.map(path => {
     let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })
@@ -230,34 +183,5 @@ let testTheRealSitePassesTheCheck = () => {
   Test.equal(report.summary.inside > 5000, true)
   Test.equal(report.problems, [])
   Test.equal(report.repeated, [])
-  Ok()
-}
-
-// The two links of `overview.md` to the other spec files are the addresses
-// of their books, not the names of files.
-let testTheOverviewLinksToTheOtherBooks = () => {
-  let pages = realPages()
-  let overview = pages->Array.find(p => p.path == "/overview/overview")
-  switch overview {
-  | None => Test.fatal("no page /overview/overview")
-  | Some(found) => {
-    let links = Linkcheck.scan(found.html).links
-    let linksTo = (target: string) =>
-      links->Array.filter(l => l.target == target)
-    Test.equal(
-      linksTo("/reference")
-      ->Array.map(l => l.text)
-      ->Array.includes("Language reference"),
-      true,
-    )
-    Test.equal(
-      linksTo("/stdlib")
-      ->Array.map(l => l.text)
-      ->Array.includes("Standard library"),
-      true,
-    )
-    Test.equal(links->Array.some(l => String.endsWith(l.target, ".md")), false)
-  }
-  }
   Ok()
 }

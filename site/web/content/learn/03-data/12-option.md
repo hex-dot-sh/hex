@@ -125,6 +125,6 @@ Error("not a number")
 
 An optional field of a record, `age?: int`, is read as an `option` too.
 
-The exact rules are in the reference: [Data types](/reference/7-data-types) and [Early return](/reference/4-bindings-and-blocks#early-return). Every function is in the library: [Option](/std/Option).
+To look it up later: [Types](/learn/syntax#types) and [Errors](/learn/syntax#errors). Every function is in the library: [Option](/std/Option).
 
 Next: results and errors.
