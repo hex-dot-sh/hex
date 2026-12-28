@@ -34,8 +34,10 @@ on `PATH`. The queries (`queries/hex`) are a link to those of the grammar,
 
 ## With nvim-treesitter and nvim-lspconfig
 
-Hex is not in either yet; entries go to both once the Hex repository is
-public. Until then, this folder is the way.
+Hex is in neither: nvim-lspconfig takes servers that many people use, and
+nvim-treesitter languages whose filetype Neovim knows, while Neovim takes
+`.hex` for Intel HEX files. This folder needs neither plugin, and makes
+`.hex` files Hex.
 
 ## Checked
 

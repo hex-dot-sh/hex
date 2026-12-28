@@ -8,14 +8,13 @@ type, hover, go to definition, rename, completion and formatting.
 
 Zed builds the extension itself, so it needs Rust from rustup.
 
-1. In `extension.toml`, point the grammar at your checkout:
-   `repository = "file:///path/to/hex"` and `rev` the output of
-   `git rev-parse HEAD` there. The grammar is read from
-   `editors/tree-sitter-hex` of that commit.
-2. In Zed, run **zed: install dev extension** and choose this folder.
+In Zed, run **zed: install dev extension** and choose this folder. The
+grammar comes from GitHub, at the `rev` in `extension.toml`. To try a grammar
+that is not pushed yet, point `repository` at your checkout
+(`file:///path/to/hex`) and `rev` at a commit of it.
 
-Once the Hex repository is public, the extension goes to Zed's list of
-extensions, and is installed from **zed: extensions** instead.
+Once the extension is in Zed's list, it is installed from **zed: extensions**
+instead.
 
 ## `hex`
 

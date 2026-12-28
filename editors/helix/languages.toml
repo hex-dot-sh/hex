@@ -1,16 +1,16 @@
 # Hex in Helix (T441): add these tables to ~/.config/helix/languages.toml,
 # and copy queries/hex to ~/.config/helix/runtime/queries/hex. Then
+#   hx --grammar fetch
 #   hx --grammar build
 #   hx --health hex
 #
-# The grammar is read from a checkout of the Hex repository: replace
-# /path/to/hex with its folder. Once the repository is public, the source
-# becomes a git one, as other grammars have:
-#   source = { git = "https://github.com/hex-dot-sh/hex", rev = "<commit>", subpath = "editors/tree-sitter-hex" }
+# To try a grammar that is not pushed yet, the source can be a folder:
+#   source = { path = "/path/to/hex/editors/tree-sitter-hex" }
 
 [[language]]
 name = "hex"
 scope = "source.hex"
+injection-regex = "hex"
 file-types = ["hex"]
 roots = ["hex.toml"]
 comment-tokens = ["//"]
@@ -25,4 +25,4 @@ args = ["lsp"]
 
 [[grammar]]
 name = "hex"
-source = { path = "/path/to/hex/editors/tree-sitter-hex" }
+source = { git = "https://github.com/hex-dot-sh/hex", rev = "8fbbf468eea6942cecbda157b261adce906797ff", subpath = "editors/tree-sitter-hex" }

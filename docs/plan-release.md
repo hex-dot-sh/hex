@@ -130,7 +130,7 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
 | Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
-| Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
+| Runtime target Linux dan macOS (Windows sudah ikut di setiap arsip, D407): keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
 | Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
 | Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
@@ -349,7 +349,19 @@ dirinya; tidak ada jalur pencarian baru.
     dijalankan Damaera pada `examples/m1/`.
 
   Selesai kalau ekstensi VS Code terpasang dari kedua tempat, dan
-  keempat pengajuan terkirim dengan alamatnya dicatat di sini.
+  pengajuan Zed dan Helix terkirim dengan alamatnya dicatat di sini
+  (Neovim menunggu pemakaian, D408).
+
+  - **Disiapkan (2026-12-28, D408):** penerbit `hex-dot-sh`,
+    `scripts/vscode-publish.sh` (dengan `--dry-run` dan test), lisensi di
+    `editors/zed`, dan grammar untuk Helix dari GitHub.
+  - **Dicoba di Helix `master`:** `query-check`, `indent-check` dan
+    `highlight-check` lolos. Indentasi Helix dulu salah di 9.388 dari
+    45.280 baris `examples/` dan `lib/hex/`, sekarang 415.
+  - **Diperbaiki:** nama dekorator (`@deriving`) berwarna seperti
+    variabel atau konstruktor di Zed, Neovim dan Helix.
+  - **Belum:** akun penerbit dan unggahan pertama, daftar periksa tangan,
+    dan kedua pengajuan. Halaman `/install` berubah sesudah terbit.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 
@@ -435,6 +447,8 @@ dirinya; tidak ada jalur pencarian baru.
   itu memeriksa SHA-256. Test: `--target` dari pemasangan baru, dengan
   host rilis lokal, di macOS dan Linux; `zig` yang tidak ada tetap
   dijawab pesan REL5.
+  - **Windows (2026-12-28, D407):** runtime-nya ikut di setiap arsip
+    (+7,3 MB). Target Linux dan macOS belum.
 
 ### F5. Registry statis (sesudah REL0; sejajar dengan F3 dan F4)
 

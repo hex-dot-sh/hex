@@ -6,10 +6,14 @@
 #                                                   # packs a `hex` and a
 #                                                   # libhex_runtime.a built elsewhere
 #
+# The runtime for Windows, which every archive has (D407), is the one that
+# scripts/release-windows.sh left in target/dist/runtimes/; run that first.
+#
 # It writes hex-<version>-<target>.tar.gz and SHA256SUMS to target/dist/,
 # as site/web/public/install.sh reads them:
 #
-#   bin/hex  bin/libhex_runtime.a  bin/hex-ffi/  bin/hex-ffi-macros/  VERSION
+#   bin/hex  bin/libhex_runtime.a  bin/hex-ffi/  bin/hex-ffi-macros/
+#   bin/runtimes/x86_64-windows/libhex_runtime.a  VERSION
 #   LICENSE-MIT  LICENSE-APACHE  THIRD-PARTY-LICENSES
 #
 # The build is of the commit, in a clean copy outside this checkout, so that
@@ -53,6 +57,9 @@ date=$(TZ=UTC0 git log -1 --date=format-local:%Y-%m-%d --format=%cd)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 dist=$root/target/dist
 mkdir -p "$dist"
+windows=$dist/runtimes/x86_64-windows
+[[ -f $windows/libhex_runtime.a && $(cat "$windows/COMMIT" 2>/dev/null) == $(git rev-parse HEAD) ]] ||
+    fail "no runtime for Windows of this commit in $windows; run scripts/release-windows.sh first"
 
 if [[ -z $from ]]; then
     source=${TMPDIR:-/tmp}/hex-release-source
@@ -77,7 +84,8 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/bin"
+mkdir -p "$work/bin/runtimes/x86_64-windows"
+install -m 644 "$windows/libhex_runtime.a" "$work/bin/runtimes/x86_64-windows/"
 cp "$from/hex" "$from/libhex_runtime.a" "$work/bin/"
 chmod 755 "$work/bin/hex"
 chmod 644 "$work/bin/libhex_runtime.a"
@@ -93,7 +101,7 @@ if [[ $target == "$host" ]]; then
     said=$("$work/bin/hex" --version)
     [[ $said == "hex $version ($commit $date, $target)" ]] || fail "hex says \"$said\", not $version of $commit"
 fi
-if LC_ALL=C grep -qF -e "$HOME" "$work/bin/hex" "$work/bin/libhex_runtime.a"; then
+if LC_ALL=C grep -qF -e "$HOME" "$work/bin/hex" "$work/bin/libhex_runtime.a" "$work/bin/runtimes/x86_64-windows/libhex_runtime.a"; then
     fail "the binaries hold paths of $HOME"
 fi
 # The crates a `[native]` package is built with, which `hex` looks for beside
@@ -126,7 +134,7 @@ else
 fi
 # GNU tar warns about the attributes that macOS keeps.
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" "${owner[@]}" -cf - \
-    bin/hex bin/libhex_runtime.a bin/hex-ffi bin/hex-ffi-macros VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
+    bin/hex bin/libhex_runtime.a bin/hex-ffi bin/hex-ffi-macros bin/runtimes VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
     gzip -9n >"$dist/$name"
 cd "$dist"
 if command -v sha256sum >/dev/null; then sha256sum hex-"$version"-*.tar.gz; else shasum -a 256 hex-"$version"-*.tar.gz; fi >SHA256SUMS

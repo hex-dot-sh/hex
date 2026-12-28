@@ -20,6 +20,9 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/release*'
+      - 'scripts/runtimes.sh'
+      - 'scripts/zig-*'
+      - '.github/actions/zig/**'
       - 'scripts/licenses.py'
       - 'crates/hex-cli/build.rs'
   workflow_dispatch:
@@ -58,9 +61,29 @@ jobs:
           fi
           echo "version=$version" | tee -a "$GITHUB_OUTPUT"
 
+  # The runtime for programs for Windows, the same in every archive (D407).
+  windows:
+    name: build the runtime for Windows
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu
+      - uses: ./.github/actions/zig
+      - run: scripts/release-windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-x86_64-windows
+          path: target/dist/runtimes/x86_64-windows
+          if-no-files-found: error
+
   build:
     name: build ${{ matrix.target }}
-    needs: version
+    needs: [version, windows]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
@@ -97,6 +120,10 @@ jobs:
       - name: LLVM 19 (Intel)
         if: matrix.target == 'x86_64-macos'
         run: scripts/release-macos-intel.sh "$RUNNER_TEMP/llvm" >>"$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-x86_64-windows
+          path: target/dist/runtimes/x86_64-windows
       - name: Archive
         env:
           TARGET: ${{ matrix.target }}
@@ -140,26 +167,63 @@ jobs:
         with:
           name: hex-${{ matrix.target }}
           path: dist
+      - id: zig
+        uses: ./.github/actions/zig
       - name: On macOS
         if: runner.os == 'macOS'
+        env:
+          HEX_SMOKE_ZIG: ${{ steps.zig.outputs.folder }}
+          HEX_SMOKE_WINDOWS: exes
         run: scripts/release-smoke.sh "dist/$ARCHIVE"
       # The oldest of each that Hex supports, with a C compiler and no more;
       # `curl` is for the script.
       - name: On Debian 12 and Ubuntu 22.04
         if: runner.os == 'Linux'
+        env:
+          ZIG: ${{ steps.zig.outputs.folder }}
         run: |
+          mkdir exes
           for image in debian:12 ubuntu:22.04; do
             echo "== $image =="
-            docker run --rm -v "$PWD:/hex:ro" "$image" sh -euc '
+            docker run --rm -v "$PWD:/hex:ro" -v "$PWD/exes:/exes" -v "$ZIG:/zig:ro" \
+              -e HEX_SMOKE_ZIG=/zig -e HEX_SMOKE_WINDOWS=/exes "$image" sh -euc '
               apt-get update -q >/dev/null
               apt-get install -yq --no-install-recommends gcc libc6-dev curl >/dev/null
               /hex/scripts/release-smoke.sh "/hex/dist/$1"' sh "$ARCHIVE"
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exes-${{ matrix.target }}
+          path: exes
+          if-no-files-found: error
+          retention-days: 7
+
+  # What the `hex` of each archive built for Windows.
+  smoke-windows:
+    name: try the programs for Windows
+    needs: smoke
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: exes-*
+      - shell: bash
+        run: |
+          count=0
+          for exe in exes-*/*.exe; do
+            "./$exe" >got.out
+            diff "${exe%-*}.out" got.out
+            echo "ok   $exe"
+            count=$((count + 1))
+          done
+          # Three programs, debug and --release, from four archives.
+          [[ $count == 24 ]]
 
   draft:
     name: draft release
     if: github.ref_type == 'tag'
-    needs: [version, smoke]
+    needs: [version, smoke, smoke-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -171,6 +235,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: hex-*
           path: dist
           merge-multiple: true
       - name: Checksums

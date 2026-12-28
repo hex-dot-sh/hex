@@ -1,9 +1,18 @@
 {
-  "name": "hex",
-  "displayName": "Hex",
+  "name": "hex-lang",
+  "displayName": "Hex Language",
   "description": "Language support for Hex: syntax highlighting, and with the hex compiler installed, types on hover, diagnostics, go to definition, references, outline, completion and formatting.",
   "version": "0.1.0",
-  "publisher": "hex",
+  "publisher": "hex-dot-sh",
+  "homepage": "https://hex.sh",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hex-dot-sh/hex.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/hex-dot-sh/hex/issues"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },

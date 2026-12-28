@@ -6,19 +6,18 @@ completion and formatting. Helix 25.07 or later.
 
 ## Set it up
 
-1. Add the tables of `languages.toml` to `~/.config/helix/languages.toml`,
-   with `/path/to/hex` replaced by the folder of a checkout of the Hex
-   repository.
-2. Copy the queries:
+1. Add the tables of `languages.toml` to `~/.config/helix/languages.toml`.
+2. Copy the queries, from a checkout of the Hex repository:
 
    ```sh
    mkdir -p ~/.config/helix/runtime/queries
    cp -R editors/helix/queries/hex ~/.config/helix/runtime/queries/
    ```
 
-3. Build the grammar and check:
+3. Fetch and build the grammar, and check:
 
    ```sh
+   hx --grammar fetch
    hx --grammar build
    hx --health hex
    ```
@@ -30,12 +29,11 @@ with `hex lsp` when a file is saved.
 
 `queries/hex/highlights.scm` and `locals.scm` are those of the grammar
 (`editors/tree-sitter-hex/queries`) with Helix's capture names, in the same
-order; `indents.scm` and `textobjects.scm` are Helix's own (`mif`, `mat`,
-`mia`, `mic`). `cargo test -p hex-cli --test editors` checks that the
+order; `indents.scm`, `textobjects.scm` (`mif`, `mat`, `mia`, `mic`) and
+`rainbows.scm` (for a Helix newer than 25.07) are Helix's own. `cargo test -p hex-cli --test editors` checks that the
 translation still holds, that every query compiles, and, where `hx` is
 installed, that `hx --health hex` finds the parser, the queries and
 `hex lsp`.
 
-Once the Hex repository is public, Hex goes to Helix's own
-`languages.toml`, with a git source for the grammar, and these steps are no
-longer needed.
+Once Hex is in Helix's own `languages.toml`, these steps are no longer
+needed.

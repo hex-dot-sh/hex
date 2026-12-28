@@ -116,3 +116,9 @@ impl Show for point where 'a: Ord = {
 let f = (x: 'a): int where 'a: Show => x
 //          ^ @type.parameter
 //               ^ @type.builtin
+
+@Json.rename("a")
+// ^ @attribute
+//    ^ @attribute
+//            ^ @string
+type renamed = {id: int}
