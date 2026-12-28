@@ -21,10 +21,14 @@ syntax that compiles to native binaries.
 
 ## Getting `hex`
 
-Hex has no public release yet, so there is nothing to download. `hex` is
-built from a checkout of the repository with `scripts/install.sh`, which
-puts it in `~/.hex/bin`. See [hex.sh/install](https://hex.sh/install) for
-the steps and what they need.
+Hex is a preview, for macOS and Linux:
+
+```bash
+curl -fsSL https://hex.sh/install.sh | sh
+```
+
+That puts `hex` in `~/.hex/bin`. [hex.sh/install](https://hex.sh/install)
+says what it needs.
 
 The extension looks for the compiler in this order:
 
@@ -32,7 +36,7 @@ The extension looks for the compiler in this order:
    that path, the extension says so and does not try the others.
 2. `target/debug/hex`, then `target/release/hex`, when the open folder is
    a checkout of the Hex repository itself (only in a trusted workspace).
-3. `~/.hex/bin/hex`, where `scripts/install.sh` puts it.
+3. `~/.hex/bin/hex`, where the installer puts it.
 4. `hex` on your `PATH`, if it is the Hex compiler. Other programs are
    called `hex` too, so the extension asks it before using it.
 

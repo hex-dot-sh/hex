@@ -208,6 +208,7 @@ Masih di sini (2026-11-14):
 | D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
 | D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
+| D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 
 ---
 
@@ -13042,3 +13043,24 @@ dijawab D377 (`0.1.0-pre.1`).
   `examples/m6` 2,44 MB menjadi 1,79 MB.
 - **Nomor:** D405 dipakai branch lain.
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D408. Nama ekstensi VS Code, dan editor mana yang diajukan sekarang (REL21)
+- **Penerbit (Damaera, 2026-12-28):** `hex-dot-sh`, sama dengan organisasi
+  GitHub-nya. Kosong di Marketplace dan Open VSX hari itu; id penerbit
+  tidak bisa diganti sesudah dibuat.
+- **Nama ekstensi:** `hex-lang`, dengan nama tampilan "Hex Language".
+  Marketplace meminta keduanya unik, sedangkan nama `hex` dan nama tampilan
+  "hex" sudah dipakai ekstensi lain. Dipilih saat mengerjakan; masih bisa
+  diganti sebelum terbit pertama.
+- **Token:** Microsoft menghentikan token untuk semua organisasi pada
+  2027-01-27. Unggahan pertama lewat halaman penerbit tanpa token;
+  berikutnya `scripts/vscode-publish.sh`, yang di GitHub Actions memakai
+  Trusted Publishing.
+- **Zed dan Helix diajukan sekarang.** Pengajuan Zed dibuka dan ditulis
+  Damaera sendiri: `AI_POLICY.md` mereka melarang agen mengajukan.
+- **Neovim menunggu.** nvim-lspconfig meminta sekitar 100 bintang atau
+  bukti pemakaian lain. nvim-treesitter meminta filetype yang dikenal
+  Neovim, dan di sana `.hex` adalah Intel HEX. `editors/neovim/` jalan
+  tanpa keduanya.
+- **Nomor:** D405 dan D407 dipakai branch lain.
+- **Status:** diputuskan; belum terbit dan belum diajukan.

@@ -349,7 +349,19 @@ dirinya; tidak ada jalur pencarian baru.
     dijalankan Damaera pada `examples/m1/`.
 
   Selesai kalau ekstensi VS Code terpasang dari kedua tempat, dan
-  keempat pengajuan terkirim dengan alamatnya dicatat di sini.
+  pengajuan Zed dan Helix terkirim dengan alamatnya dicatat di sini
+  (Neovim menunggu pemakaian, D408).
+
+  - **Disiapkan (2026-12-28, D408):** penerbit `hex-dot-sh`,
+    `scripts/vscode-publish.sh` (dengan `--dry-run` dan test), lisensi di
+    `editors/zed`, dan grammar untuk Helix dari GitHub.
+  - **Dicoba di Helix `master`:** `query-check`, `indent-check` dan
+    `highlight-check` lolos. Indentasi Helix dulu salah di 9.388 dari
+    45.280 baris `examples/` dan `lib/hex/`, sekarang 415.
+  - **Diperbaiki:** nama dekorator (`@deriving`) berwarna seperti
+    variabel atau konstruktor di Zed, Neovim dan Helix.
+  - **Belum:** akun penerbit dan unggahan pertama, daftar periksa tangan,
+    dan kedua pengajuan. Halaman `/install` berubah sesudah terbit.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 

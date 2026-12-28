@@ -31,7 +31,7 @@ npm run build       # dist/extension.js: the client and its library in one file
 
 The extension runs from `dist/extension.js` (bundled by esbuild, not tsc), so
 a checkout linked into an editor by hand
-(`ln -sfn "$PWD" ~/.cursor/extensions/hex.hex-0.1.0`) needs `npm run build`
+(`ln -sfn "$PWD" ~/.cursor/extensions/hex-dot-sh.hex-lang-0.1.0`) needs `npm run build`
 once, and again after a change in `src/`.
 
 | What | Where | Checked by |
@@ -70,7 +70,55 @@ scripts/vscode-check-vsix.sh some.vsix
 The first bundles, packs with `vsce` and runs the second, which fails when
 the package lacks the grammar, the configuration, the bundled client, the
 icon or the documents, or holds a source file, `node_modules` or anything
-else. Nothing here publishes (T439).
+else. Nothing here publishes.
+
+## Publish
+
+The extension is `hex-dot-sh.hex-lang` in both stores (D408).
+
+```bash
+scripts/vscode-publish.sh --dry-run        # package, check, and say what would be sent
+VSCE_PAT=... OVSX_PAT=... scripts/vscode-publish.sh
+```
+
+The script sends one `.vsix` to the Visual Studio Marketplace and to Open
+VSX, and stops before the first when a token is missing. A new version needs
+its number in `package.json` and a section in `CHANGELOG.md`.
+
+Once, by hand:
+
+- **Marketplace:** make the publisher `hex-dot-sh` at
+  <https://marketplace.visualstudio.com/manage>. Its id can never change.
+  The first `.vsix` can be uploaded on that page, without a token.
+  Microsoft retires the tokens for all organizations on 2027-01-27; after
+  that, publish from GitHub Actions with a Trusted Publishing policy, which
+  the script uses there by itself.
+- **Open VSX:** log in at <https://open-vsx.org> with GitHub, link an
+  Eclipse account and sign the Publisher Agreement, make a token, then
+  `OVSX_PAT=... npx ovsx@1.5.0 create-namespace hex-dot-sh`.
+
+## Send to the editors
+
+- **Zed:** one pull request to `zed-industries/extensions`, from a personal
+  fork, with this repository as the submodule `extensions/hex`, at a commit
+  of `main`, and in `extensions.toml`:
+
+  ```toml
+  [hex]
+  submodule = "extensions/hex"
+  path = "editors/zed"
+  version = "0.1.0"
+  ```
+
+  Zed asks for a test in Zed at that commit (the checklist below), and that a
+  person opens the pull request and writes its text (their `AI_POLICY.md`).
+- **Helix:** the tables of `helix/languages.toml` and `helix/queries/hex` in
+  a pull request to `helix-editor/helix`, with `"scope" "all"` in
+  `indents.scm` written `"scope" "header"`. There, `cargo xtask docgen`,
+  `query-check hex`, `indent-check hex` and `highlight-check hex`.
+- **Neovim:** not yet. nvim-lspconfig asks for about 100 stars or other
+  signs of use. nvim-treesitter asks for a filetype that Neovim knows, and
+  Neovim takes `.hex` for Intel HEX. `neovim/` works without either.
 
 ## Checklist for a release by hand
 
@@ -88,7 +136,7 @@ cursor --extensions-dir /tmp/hex-cu --user-data-dir /tmp/hex-cu-data examples/m1
 
 In each editor, with `hex` installed (`~/.hex/bin/hex`):
 
-- [ ] The extension is listed as Hex 0.1.0, and `errors.hex` opens in the Hex language.
+- [ ] The extension is listed as Hex Language 0.1.0, and `errors.hex` opens in the Hex language.
 - [ ] Highlighting: keywords, strings, a template with `${ }`, numbers, comments, `@deriving`.
 - [ ] No message about `hex` not found; the **Hex** output panel shows the server started.
 - [ ] Introduce a type error: a diagnostic appears with its line.

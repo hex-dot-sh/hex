@@ -99,7 +99,7 @@
 (constructor_path (upper_identifier) @constructor .)
 
 (decorator "@" @attribute)
-(decorator_name) @attribute
+(decorator_name (_) @attribute)
 
 (member_expression property: (identifier) @variable.other.member)
 (field_declaration name: (identifier) @variable.other.member)
