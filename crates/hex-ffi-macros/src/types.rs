@@ -49,12 +49,16 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
         }
     }
     let name = &strukt.ident;
+    let shape_name = shape_name(name);
+    let checks = field_types.iter().map(|ty| shape_check(ty));
     let drop_expr = drop_expr(name, &drops, None);
     Ok(quote! {
         #strukt
+        #(#checks)*
         #drop_expr
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
+            const SHAPE: u64 = ::hex_ffi::shape(#shape_name, &[]);
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
@@ -139,11 +143,15 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     };
+    let shape_name = shape_name(name);
+    let checks = payload_types.iter().map(|ty| shape_check(ty));
     Ok(quote! {
         #enm
+        #(#checks)*
         #drop_expr
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
+            const SHAPE: u64 = ::hex_ffi::shape(#shape_name, &[]);
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
@@ -185,6 +193,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
     let name = &strukt.ident;
     let drop_name = format_ident!("__hex_drop_{}", name);
     let type_name = name.to_string();
+    let shape_name = shape_name(name);
     Ok(quote! {
         #strukt
 
@@ -224,6 +233,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
 
         impl ::hex_ffi::HexValue for #name {
             type Abi = *mut ::hex_ffi::Header;
+            const SHAPE: u64 = ::hex_ffi::shape(#shape_name, &[]);
             const OBJECT: bool = true;
             const ELEM: u64 = 8;
             const SLOT: u64 = 8;
@@ -252,6 +262,63 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     })
+}
+
+/// The name a type declared here has in its shape (`HexValue::SHAPE`): with
+/// the package, whose types `hex build` knows by name.
+fn shape_name(name: &syn::Ident) -> String {
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    format!("{package}::{name}")
+}
+
+/// The shape of `ty` as `hex build` reads it: by the last name of its path.
+fn expected_shape(ty: &syn::Type) -> TokenStream {
+    let path = match ty {
+        syn::Type::Paren(inner) => return expected_shape(&inner.elem),
+        syn::Type::Group(inner) => return expected_shape(&inner.elem),
+        syn::Type::Path(path) => path,
+        // Refused where the type is classified.
+        _ => return quote!(<#ty as ::hex_ffi::HexValue>::SHAPE),
+    };
+    let Some(seg) = path.path.segments.last() else {
+        return quote!(<#ty as ::hex_ffi::HexValue>::SHAPE);
+    };
+    let name = seg.ident.to_string();
+    let args: Vec<TokenStream> = match &seg.arguments {
+        syn::PathArguments::AngleBracketed(args) => (args.args.iter())
+            .filter_map(|arg| match arg {
+                syn::GenericArgument::Type(ty) => Some(expected_shape(ty)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    match name.as_str() {
+        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
+        | "f64" | "String" | "Vec" | "Option" | "Result" => {
+            quote!(::hex_ffi::shape(#name, &[#(#args),*]))
+        }
+        "Bytes" => {
+            let own = shape_name(&seg.ident);
+            quote!(::hex_ffi::bytes_shape(<#ty as ::hex_ffi::HexValue>::SHAPE, #own))
+        }
+        _ => {
+            let own = shape_name(&seg.ident);
+            quote!(::hex_ffi::shape(#own, &[]))
+        }
+    }
+}
+
+/// Stops the build where the name of `ty` stands for another type than the
+/// one `hex build` takes it for: Hex would give the function a value of
+/// one type, and Rust would read it as the other.
+pub(crate) fn shape_check(ty: &syn::Type) -> TokenStream {
+    let expected = expected_shape(ty);
+    quote::quote_spanned! {syn::spanned::Spanned::span(ty)=>
+        const _: () = if <#ty as ::hex_ffi::HexValue>::SHAPE != #expected {
+            panic!("a name in this type stands for another type here, by a `type` or a `use ... as`, and Hex reads types by name: write the type's own name");
+        };
+    }
 }
 
 fn drop_expr(

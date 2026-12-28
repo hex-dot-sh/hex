@@ -2426,6 +2426,58 @@ fn dev_sees_a_file_saved_while_the_first_build_runs() {
 }
 
 #[test]
+fn a_native_name_that_stands_for_another_type_does_not_build() {
+    // Hex takes the types of an export from the text of the crate, by
+    // name, and Rust takes them from what the name stands for. Where the
+    // two differed, the program read a `string` as an array and crashed.
+    runtime();
+    let root = TempDir::new("native-names");
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    let types = "\
+mod shapes {
+    use hex_ffi::record;
+    #[record]
+    pub struct Point { pub x: i64 }
+    #[record]
+    pub struct Label { pub text: String }
+}
+use hex_ffi::export;
+";
+    let cases = [
+        ("type String = Vec<u8>;\n#[export]\npub fn f(p: String) -> i64 { p.len() as i64 }\n", false),
+        ("use shapes::Label as Point;\n#[export]\npub fn f(p: Point) -> String { p.text }\n", false),
+        ("use shapes::Label as Point;\n#[export]\npub fn f() -> Vec<Option<Point>> { Vec::new() }\n", false),
+        ("use shapes::{Label, Point};\nuse hex_ffi::Bytes;\n#[export]\npub fn f(p: Vec<Option<Point>>, _b: Bytes, _r: Result<Label, std::string::String>) -> i64 { p.len() as i64 }\n", true),
+    ];
+    for (body, builds) in cases {
+        write_native_crate(&app.join("native"), "native", &format!("{types}{body}"));
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(built.status.success(), builds, "{body}\n{stderr}");
+        assert!(
+            builds || stderr.contains("a name in this type stands for another type here"),
+            "{body}\n{stderr}"
+        );
+    }
+}
+
+#[test]
 fn native_records_variants_and_opaque_drop_once() {
     // T109: a record and a variant use the runtime layout, and an opaque
     // value's Rust Drop runs once, when Hex releases it.

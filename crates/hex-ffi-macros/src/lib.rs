@@ -122,6 +122,14 @@ fn expand_in(
         let name = param_name(&typed.pat)?;
         let abi = classify(&typed.ty, Place::Param)?;
         let c_ty = c_type(&typed.ty, abi);
+        match (abi, strip(&typed.ty)) {
+            // Rust checks these itself: they are passed as they are.
+            (Abi::Str | Abi::Bytes, _) => {}
+            (Abi::Borrow, syn::Type::Reference(refer)) => {
+                checks.push(types::shape_check(&refer.elem));
+            }
+            _ => checks.push(types::shape_check(&typed.ty)),
+        }
         let binding = format_ident!("__hex_arg{index}");
         let raw = format_ident!("__hex_raw{index}");
         c_args.push(quote!(#name: #c_ty));
@@ -205,6 +213,7 @@ fn expand_in(
         }
         syn::ReturnType::Type(_, ty) => {
             let abi = classify(ty, Place::Return)?;
+            checks.push(types::shape_check(ty));
             (c_type(ty, abi), ty, abi)
         }
     };

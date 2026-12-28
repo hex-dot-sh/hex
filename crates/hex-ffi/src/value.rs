@@ -431,6 +431,12 @@ pub trait HexValue: Sized {
     /// type 0. It tells the `None`s of nested options apart (D132; as the
     /// compiler counts it).
     const BARE_OPTIONS: u64 = 0;
+    /// Which type this is, as [`shape`] of the name `hex build` reads in
+    /// the source and of its arguments. `hex build` tells Hex the types of
+    /// an export from the text of the crate, where a name may stand for
+    /// another type (`type String = Vec<u8>`, `use a::B as C`): the macros
+    /// compare this with the name, so such a crate does not build.
+    const SHAPE: u64;
 
     /// # Safety
     ///
@@ -452,10 +458,49 @@ pub trait HexValue: Sized {
     unsafe fn write_elem(ptr: *mut u8, value: Self);
 }
 
+/// A number for the type written `name` with the arguments whose shapes are
+/// `args` ([`HexValue::SHAPE`]): FNV-1a over them.
+pub const fn shape(name: &str, args: &[u64]) -> u64 {
+    const fn add(hash: u64, byte: u8) -> u64 {
+        (hash ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        hash = add(hash, bytes[i]);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < args.len() {
+        // A byte no name has: an argument is not more of the name.
+        hash = add(hash, 0xff);
+        let arg = args[i].to_le_bytes();
+        let mut k = 0;
+        while k < arg.len() {
+            hash = add(hash, arg[k]);
+            k += 1;
+        }
+        i += 1;
+    }
+    hash
+}
+
+/// The shape a type written `Bytes` has: [`Bytes`], or the type `own` that
+/// the crate declares with that name. 0, no type's, when it is neither.
+pub const fn bytes_shape(found: u64, own: &str) -> u64 {
+    if found == shape("Bytes", &[]) || found == shape(own, &[]) {
+        found
+    } else {
+        0
+    }
+}
+
 macro_rules! number {
     ($ty:ty, $elem:expr, $slot:expr) => {
         impl HexValue for $ty {
             type Abi = $ty;
+            const SHAPE: u64 = shape(stringify!($ty), &[]);
             const OBJECT: bool = false;
             const ELEM: u64 = $elem;
             const SLOT: u64 = $slot;
@@ -494,6 +539,7 @@ number!(f64, 8, 8);
 
 impl HexValue for String {
     type Abi = *mut Header;
+    const SHAPE: u64 = shape("String", &[]);
     const OBJECT: bool = true;
     const ELEM: u64 = 8;
     const SLOT: u64 = 8;
@@ -520,6 +566,7 @@ impl HexValue for String {
 
 impl HexValue for Bytes {
     type Abi = *mut Header;
+    const SHAPE: u64 = shape("Bytes", &[]);
     const OBJECT: bool = true;
     const ELEM: u64 = 8;
     const SLOT: u64 = 8;
@@ -549,6 +596,7 @@ impl HexValue for Bytes {
 }
 
 impl<T: HexValue> HexValue for Vec<T> {
+    const SHAPE: u64 = shape("Vec", &[T::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
@@ -592,6 +640,7 @@ impl<T: HexValue> HexValue for Vec<T> {
 }
 
 impl<T: HexValue> HexValue for Option<T> {
+    const SHAPE: u64 = shape("Option", &[T::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
@@ -639,6 +688,7 @@ impl<T: HexValue> HexValue for Option<T> {
 }
 
 impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
+    const SHAPE: u64 = shape("Result", &[T::SHAPE, E::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE || E::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
