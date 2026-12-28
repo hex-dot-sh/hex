@@ -811,6 +811,8 @@ impl Subst {
                 if info.origin.is_none() {
                     info.origin = origin;
                 }
+                let level = info.level;
+                args.iter().for_each(|arg| self.lower(arg, level));
                 Ok(())
             }
             _ => {
@@ -1121,8 +1123,7 @@ impl Subst {
     fn occurs(&mut self, var: TyVar, level: u32, ty: &Type) -> bool {
         match self.shallow(ty) {
             Type::Var(other) => {
-                let info = self.var_mut(other.0 as usize);
-                info.level = info.level.min(level);
+                self.lower(&Type::Var(other), level);
                 other == var
             }
             Type::Con(_, args) => args.iter().any(|t| self.occurs(var, level, t)),
@@ -1132,6 +1133,33 @@ impl Subst {
                     || self.occurs(var, level, &ret)
             }
             Type::Error => false,
+        }
+    }
+
+    /// Keeps `ty`, the type of a `let` that is not generalized, at the
+    /// current level: its unbound variables are one type each, still to be
+    /// found, so a later `let` that names the value, as in `let t = s`,
+    /// must not take them for its own and generalize them.
+    pub fn keep_mono(&mut self, ty: &Type) {
+        self.lower(ty, self.level);
+    }
+
+    /// Lowers every unbound variable in `ty` to `level`, with the arguments
+    /// of the declared traits it must implement: the type found for the
+    /// variable decides those (T100), so they are generic only where it is.
+    fn lower(&mut self, ty: &Type, level: u32) {
+        let mut vars = Vec::new();
+        collect_vars(&self.resolve(ty), &mut vars);
+        while let Some(var) = vars.pop() {
+            if self.level_of(var) <= level {
+                continue;
+            }
+            self.var_mut(var.0 as usize).level = level;
+            for (_, args) in self.declared(var).to_vec() {
+                for arg in &args {
+                    collect_vars(&self.resolve(arg), &mut vars);
+                }
+            }
         }
     }
 

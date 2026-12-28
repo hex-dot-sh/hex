@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let used = () => {\n  let s = Shared.make([])\n  let t = s\n  let get = () => t->Shared.get\n  let pair = x => (x, get())\n  let _ = s->Shared.update(_ => [7])\n  (pair(\"a\"), pair(true))\n}\nlet make = () => {\n  let s = Shared.make([])\n  let get = () => s->Shared.get\n  (s, get)\n}\nlet two = () => {\n  let (a, _) = make()\n  let (b, _) = make()\n  (a->Shared.update(_ => [1]), b->Shared.update(_ => [\"b\"]))\n}\nlet empty = []\nlet both = (empty->Array.concat([1]), empty->Array.concat([\"a\"]))\n\"#)"
+---
+used: () => ((string, array<int>), (bool, array<int>))
+make: () => (Shared.t<array<'a>>, () => array<'a>)
+two: () => (array<int>, array<string>)
+empty: array<'a>
+both: (array<int>, array<string>)

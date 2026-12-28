@@ -614,6 +614,51 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_shared_value_read_through_another_name_keeps_its_type() {
+    // The element type of `Shared.make([])` comes from a later use. An alias
+    // or a closure made before it once became generic: these stopped the
+    // build with an internal error, and at another type they compiled and
+    // read an `int` as a `string`.
+    let source = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let s = Shared.make([])
+  let t = s
+  let get = () => t->Shared.get
+  let _ = t->Shared.update(_ => ["a"])
+  Console.log(`${get()}`)
+
+  let (tx, rx) = Channel.bounded(4)
+  let send = x => tx->Channel.send(x)
+  let receive = () => rx->Channel.receive
+  send(7)
+  Console.log(`${receive()}`)
+
+  let mut xs = []
+  let before = xs
+  xs->Array.push(1.5)
+  Console.log(`${before} ${xs}`)
+  Ok()
+}
+"#;
+    let ran = run("mono_alias", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, "[\"a\"]\nSome(7)\n[] [1.5]\n", "")
+    );
+
+    let wrong = source.replace("Console.log(`${get()}`)", "let n: array<int> = get()");
+    let dir = workdir("mono_alias_wrong");
+    let file = dir.join("wrong.hex");
+    std::fs::write(&file, wrong).unwrap();
+    let output = hex_build(&dir, &file);
+    let (_, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("expected `array<int>`, found `array<string>`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn annotated_local_functions_are_generic() {
     // B11, D220: a local function with its own type variables runs for
     // every type it is given: with `where`, `let rec`, an enclosing

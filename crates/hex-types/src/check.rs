@@ -2825,8 +2825,11 @@ impl Checker<'_> {
             self.generalize(&names);
             // Also variables no name holds, as in `let _ = (a, b) => a + b`.
             self.generalize_type(&value);
-        } else if let Some(annotation) = &binding.annotation {
-            self.not_generic(&value, annotation, &binding.value);
+        } else {
+            self.subst.keep_mono(&value);
+            if let Some(annotation) = &binding.annotation {
+                self.not_generic(&value, annotation, &binding.value);
+            }
         }
     }
 
@@ -3059,18 +3062,20 @@ impl Checker<'_> {
                 ty
             })
             .collect();
-        for (binding, expected) in bindings.iter().zip(types) {
-            let value = self.expr_hinted(&binding.value, &expected);
+        for (binding, expected) in bindings.iter().zip(&types) {
+            let value = self.expr_hinted(&binding.value, expected);
             let origin = binding
                 .annotation
                 .as_ref()
                 .and_then(|a| Origin::new(a.span, "expected because of this annotation"));
-            self.expect(&value, binding.value.span, &expected, origin);
+            self.expect(&value, binding.value.span, expected, origin);
         }
         self.subst.leave();
         if bindings.iter().all(|binding| is_value(&binding.value)) {
             let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
             self.generalize(&names);
+        } else {
+            types.iter().for_each(|ty| self.subst.keep_mono(ty));
         }
     }
 

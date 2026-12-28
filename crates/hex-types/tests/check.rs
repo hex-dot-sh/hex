@@ -1424,6 +1424,129 @@ fn local_lets_are_generic_in_their_own_type_variables() {
 }
 
 #[test]
+fn a_let_computed_once_has_one_type_through_every_name() {
+    // `Shared.make([])` runs once, so its element type is one type, still
+    // to be found. A later `let` that names the value, in a closure, an
+    // alias, a pattern or a `let rec`, must not become generic in it:
+    // reading an `int` back as a `string` through one crashed.
+    insta::assert_snapshot!(dump(
+        r#"let closure = () => {
+  let s = Shared.make([])
+  let get = () => s->Shared.get
+  let _ = s->Shared.update(_ => [7])
+  let n: array<string> = get()
+  n
+}
+let alias = () => {
+  let s = Shared.make([])
+  let t = s
+  let _ = t->Shared.update(_ => ["a"])
+  let n: array<int> = t->Shared.get
+  n
+}
+let channel = () => {
+  let (tx, rx) = Channel.bounded(4)
+  let receive = () => rx->Channel.receive
+  tx->Channel.send(7)
+  let n: option<string> = receive()
+  n
+}
+let mutable = () => {
+  let mut xs = []
+  let ys = xs
+  xs->Array.push("a")
+  let n: array<int> = ys
+  n
+}
+let recursive = () => {
+  let rec s = Shared.make([])
+  let get = () => s->Shared.get
+  let _ = s->Shared.update(_ => [7])
+  let n: array<string> = get()
+  n
+}
+let top = Shared.make([])
+let getTop = () => top->Shared.get
+let putTop = () => top->Shared.update(_ => [7])
+let wrongTop = (): array<string> => getTop()
+"#
+    ));
+}
+
+#[test]
+fn what_a_trait_gives_has_one_type_for_one_value() {
+    // The type of `x` decides what `Holder.held(x)` gives, so a local
+    // function that reads it is not generic in that, whether `x` is known
+    // to be a `Holder` before the function or from it. A function that
+    // takes the holder itself still is.
+    insta::assert_snapshot!(dump(
+        r#"trait Holder<'a> = {
+  let held: self => 'a
+}
+type box = {n: int}
+type label = {s: string}
+impl Holder<int> for box = {
+  let held = b => b.n
+}
+impl Holder<string> for label = {
+  let held = l => l.s
+}
+let wrong = x => {
+  let g = () => Holder.held(x)
+  let a: int = g()
+  let b: string = g()
+  (a, b)
+}
+let wrongLater = x => {
+  let y = x
+  let g = () => Holder.held(y)
+  let a: int = g()
+  let b: string = g()
+  (a, b)
+}
+let right = x => {
+  let g = () => Holder.held(x)
+  (g(), g())
+}
+let generic = () => {
+  let g = x => Holder.held(x)
+  (g({n: 1}), g({s: "a"}))
+}
+let used = right({n: 1})
+"#
+    ));
+}
+
+#[test]
+fn a_let_computed_once_can_be_read_through_other_names() {
+    // The same shapes used at one type, and a function that is still
+    // generic beside them.
+    insta::assert_snapshot!(dump(
+        r#"let used = () => {
+  let s = Shared.make([])
+  let t = s
+  let get = () => t->Shared.get
+  let pair = x => (x, get())
+  let _ = s->Shared.update(_ => [7])
+  (pair("a"), pair(true))
+}
+let make = () => {
+  let s = Shared.make([])
+  let get = () => s->Shared.get
+  (s, get)
+}
+let two = () => {
+  let (a, _) = make()
+  let (b, _) = make()
+  (a->Shared.update(_ => [1]), b->Shared.update(_ => ["b"]))
+}
+let empty = []
+let both = (empty->Array.concat([1]), empty->Array.concat(["a"]))
+"#
+    ));
+}
+
+#[test]
 fn integer_modules_have_one_shape() {
     // T149 (D92): every integer module is written from one template; the
     // conversions to and from `int` are total or an `option` by width, and
