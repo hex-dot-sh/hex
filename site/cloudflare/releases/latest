@@ -1,4 +1,5 @@
-version 0.1.0-pre.3
-aarch64-macos f2095c874bd16654714f330bfae63c33c7928ec89f56fc4716b1bec1a10c5939 https://dl.hex.sh/hex-0.1.0-pre.3-aarch64-macos.tar.gz
-aarch64-linux 9c7b057401c8e412066aa7a1e7ed4557864e01cf1de8364e84c99564d591cbc2 https://dl.hex.sh/hex-0.1.0-pre.3-aarch64-linux.tar.gz
-x86_64-linux 33b0505594b3cc361e3c07b72fdc2a2cd8b379fe9ccb7750624fd446cc4f5433 https://dl.hex.sh/hex-0.1.0-pre.3-x86_64-linux.tar.gz
+version 0.1.0-pre.4
+aarch64-macos 6d42e40545b1e142b399218e2cab6ac8a8c955f9b923cc6562999edc8241ac51 https://dl.hex.sh/hex-0.1.0-pre.4-aarch64-macos.tar.gz
+x86_64-macos df029a1ea6fc8d4caf320a4d45ea9fd30a2718c7c76b24b336a74eac3f781fb1 https://dl.hex.sh/hex-0.1.0-pre.4-x86_64-macos.tar.gz
+aarch64-linux ec049832ffcfbae0bbdf4e49dfa1621c49c360eba2ee3a2c0dbaf2de1876a526 https://dl.hex.sh/hex-0.1.0-pre.4-aarch64-linux.tar.gz
+x86_64-linux 40f4a3aaa734cc68318f1c85e57d426c6ddf5e5ace3c4c9c986ce32667fcf658 https://dl.hex.sh/hex-0.1.0-pre.4-x86_64-linux.tar.gz
