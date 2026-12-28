@@ -1784,7 +1784,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let part = self.let_(stored, Value::Element(object, index));
                     self.push(Stmt::DecElement(object, index));
                     if stored == Ty::Obj {
-                        let hole = self.let_(arrays::U64, Value::Const(Const::Int(HOLE)));
+                        // As wide as the element it stands for: a field
+                        // has 8 bytes on every machine, an element only
+                        // those of an address.
+                        let address = Ty::Int {
+                            bits: self.cx.program.width.bytes() as u8 * 8,
+                            signed: false,
+                        };
+                        let hole = self.let_(address, Value::Const(Const::Int(HOLE)));
                         self.push(Stmt::StoreElement(object, index, hole));
                     }
                     part

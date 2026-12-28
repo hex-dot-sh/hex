@@ -200,6 +200,31 @@ fn a_tail_call_never_grows_the_stack() {
 }
 
 #[test]
+fn a_change_inside_an_element_leaves_the_others() {
+    // The hole that the part leaves is as wide as an element, which is 4
+    // bytes here: one of 8 wrote over the next element, or past the array.
+    prints(
+        "inside_elements",
+        "type frame = {name: string, mut parts: array<string>}\n\
+         let make = (n: int): array<frame> => Array.fromInitializer(n, i => \
+         {name: `the frame with number ${i}`, parts: []})\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let mut kept = []\n  \
+         for size in 1 to 5 {\n    \
+         let mut frames = make(size)\n    \
+         for round in 1 to 9 {\n      \
+         for i in 0 to size - 1 {\n        \
+         frames[i].parts->Array.push(`part ${round} of ${i}`)\n      }\n    }\n    \
+         kept->Array.push(frames)\n  }\n  \
+         let good = kept->Array.every(frames => frames->Array.entries->Array.every(((i, f)) => \
+         f.name == `the frame with number ${i}` && f.parts->Array.length == 9 && \
+         f.parts->Array.at(-1) == Some(`part 9 of ${i}`)))\n  \
+         Console.log(`${good}`)\n  Ok()\n}\n",
+        "true\n",
+    );
+}
+
+#[test]
 fn a_panic_stops_the_program_with_its_message() {
     let text = "let half = (n: int): int => 100 / n\n\
                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
