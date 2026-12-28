@@ -115,7 +115,10 @@ Once, by hand:
 - **Helix:** the tables of `helix/languages.toml` and `helix/queries/hex` in
   a pull request to `helix-editor/helix`, with `"scope" "all"` in
   `indents.scm` written `"scope" "header"`. There, `cargo xtask docgen`,
-  `query-check hex`, `indent-check hex` and `highlight-check hex`.
+  `query-check hex`, `indent-check hex` and `highlight-check hex`. Helix has
+  no AI policy yet; its maintainers like Ghostty's (their discussion 15408):
+  say which AI tool was used and how much, and the person who sends it
+  understands every line and edits the text.
 - **Neovim:** not yet. nvim-lspconfig asks for about 100 stars or other
   signs of use. nvim-treesitter asks for a filetype that Neovim knows, and
   Neovim takes `.hex` for Intel HEX. `neovim/` works without either.

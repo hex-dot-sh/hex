@@ -13077,7 +13077,9 @@ dijawab D377 (`0.1.0-pre.1`).
   berikutnya `scripts/vscode-publish.sh`, yang di GitHub Actions memakai
   Trusted Publishing.
 - **Zed dan Helix diajukan sekarang.** Pengajuan Zed dibuka dan ditulis
-  Damaera sendiri: `AI_POLICY.md` mereka melarang agen mengajukan.
+  Damaera sendiri: `AI_POLICY.md` mereka melarang agen mengajukan. Helix
+  belum punya kebijakan, tapi pengelolanya menyukai kebijakan Ghostty
+  (diskusi 15408): pemakaian AI disebut, dan pengirimnya memahami isinya.
 - **Neovim menunggu.** nvim-lspconfig meminta sekitar 100 bintang atau
   bukti pemakaian lain. nvim-treesitter meminta filetype yang dikenal
   Neovim, dan di sana `.hex` adalah Intel HEX. `editors/neovim/` jalan
