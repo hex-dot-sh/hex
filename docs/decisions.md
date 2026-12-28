@@ -13113,3 +13113,26 @@ dijawab D377 (`0.1.0-pre.1`).
   setiap island tetap program sendiri dengan state sendiri.
 - **Status:** diputuskan. API `Ui` tidak berubah; polanya ditulis di
   README paket `Ui`, bagian "Components".
+
+## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
+
+- **Konteks:** di Cloudflare Workers, membuat memori WebAssembly memakan
+  CPU sebanding dengan batas maksimum yang tertulis di modulnya. Modul Hex
+  tidak menulis batas (artinya 4 GB): 2,4 ms per program, dan 0,6 ms dengan
+  128 MB. Request yang datang bersamaan masing-masing memakai satu
+  program, jadi request yang perlu program baru turun dari 6 ke 3 ms
+  (median). Di komputer sendiri selisihnya tidak terasa. Batas ini hanya
+  bisa ditulis linker; JavaScript di Worker tidak bisa mengubahnya.
+- **Opsi:**
+  - (a) `memory = "128 MB"` di `[native]` sebuah paket. Paket `cloudflare`
+    menulisnya, dan aplikasi pemakainya tidak perlu apa-apa. Kalau
+    beberapa paket menulisnya, yang terkecil berlaku.
+  - (b) Bagian baru untuk program itu sendiri; setiap aplikasi menulisnya.
+  - (c) Skrip di paket yang menambal `.wasm` sesudah `hex build`.
+- **Keputusan** (Damaera, 2026-12-28): dipasang di `hex build` lewat
+  `hex.toml`, bukan (c). Bentuknya (a), karena paketnya yang tahu di mana
+  programnya berjalan.
+- **Yang berubah:** `hex-types` (manifest), `hex-cli` (`--max-memory` saat
+  menaut untuk browser), reference §13. Tanpa `memory`, modulnya sama
+  seperti sebelumnya.
+- **Status:** diputuskan; dikerjakan.

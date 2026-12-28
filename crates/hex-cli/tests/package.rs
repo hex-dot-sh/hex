@@ -374,7 +374,8 @@ fn every_problem_is_reported() {
          \n\
          [native]\n\
          extra = \"no\"\n\
-         js = \"../page.js\"\n"
+         js = \"../page.js\"\n\
+         memory = \"128\"\n"
     ));
 }
 

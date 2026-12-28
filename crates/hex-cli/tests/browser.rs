@@ -263,6 +263,36 @@ fn write_bells(dir: &TempDir) {
     );
 }
 
+/// The most pages of 64 KB that the memory of a module can have, if the
+/// module says so.
+fn most_memory(wasm: &Path) -> Option<u32> {
+    let bytes = std::fs::read(wasm).unwrap();
+    let mut at = 8;
+    let number = |at: &mut usize| {
+        let (mut n, mut shift) = (0, 0);
+        loop {
+            let byte = bytes[*at];
+            *at += 1;
+            n |= u32::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte < 0x80 {
+                return n;
+            }
+        }
+    };
+    loop {
+        let section = number(&mut at);
+        let length = number(&mut at) as usize;
+        if section == 5 {
+            assert_eq!(number(&mut at), 1, "one memory");
+            let limited = number(&mut at) == 1;
+            number(&mut at);
+            return limited.then(|| number(&mut at));
+        }
+        at += length;
+    }
+}
+
 #[test]
 fn a_package_brings_rust_and_javascript() {
     let Some(runtimes) = runtimes() else { return };
@@ -295,6 +325,17 @@ fn a_package_brings_rust_and_javascript() {
              page: phone [] true: 3\n3 so far\nbells_event\n"
         )
     );
+    // The memory a package asks for is written in the program.
+    assert_eq!(most_memory(&app.0.join("app.wasm")), None);
+    let manifest = std::fs::read_to_string(dir.0.join("bells/hex.toml")).unwrap();
+    dir.write(
+        "bells/hex.toml",
+        &manifest.replace("[native]\n", "[native]\nmemory = \"8 MB\"\n"),
+    );
+    let built = hex(&app, runtimes, &FOR_BROWSER);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    assert_eq!(most_memory(&app.0.join("app.wasm")), Some(8 * 16));
+
     // A panic ends the program: what comes after it does nothing.
     let (worked, said, errors) = run("let stopped = 0;\n\
          for (const name of ['broken', 'door']) {\n\

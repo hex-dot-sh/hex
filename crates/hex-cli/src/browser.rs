@@ -193,6 +193,11 @@ pub(crate) fn link(
             (natives.iter().flat_map(|native| &native.entries))
                 .map(|name| format!("--export-if-defined={name}")),
         )
+        // The least that a package asks for (D405); 4 GB without one.
+        .args(
+            (natives.iter().filter_map(|native| native.memory).min())
+                .map(|mb| format!("--max-memory={}", u64::from(mb) << 20)),
+        )
         .args(objects)
         .args(crates)
         .arg(runtime)

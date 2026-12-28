@@ -790,7 +790,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library, section 4) |
 | `[browser]` | `<member> = "<folder>"` | The programs for the browser that are built with this one ("Programs in the browser", below) |
 | `[registry]` | `path` or `url` | A registry other than the default |
-| `[native]` | `crate`, `js` | Native code from Rust, and JavaScript for the browser (below) |
+| `[native]` | `crate`, `js`, `memory` | Native code from Rust, and what it needs in the browser (below) |
 
 `hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
@@ -967,6 +967,7 @@ pub extern "C" fn ui_event(length: usize) { /* ... */ }   // program.exports.ui_
 
 - **From JavaScript to Rust:** the crate's `#[no_mangle]` functions whose names start with the crate's name and `_`, such as `ui_event`. They exist once the program is loaded. After the program ended with a panic or an `Error`, calling one does nothing.
 - **`js`** is one ES module inside the package; other targets do not read it. `hex publish` puts it in the archive.
+- **`memory = "128 MB"`** is the most memory that a program with the package can have, from `1 MB` to `4096 MB`; without it that is 4 GB. It is for a package whose programs run where there is less, or where a program costs more to start the more it may grow. The smallest of all packages counts, and other targets do not read it. A program that needs more stops with `panic: out of memory`.
 
 ## 14. Design choices
 

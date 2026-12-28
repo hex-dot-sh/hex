@@ -26,6 +26,8 @@ pub(crate) struct Native {
     pub(crate) entries: Vec<String>,
     /// The package's own JavaScript, for a program in the browser.
     pub(crate) script: Option<Script>,
+    /// `[native] memory`, in MB.
+    pub(crate) memory: Option<u32>,
 }
 
 /// `[native] js` of a package.
@@ -73,6 +75,7 @@ struct NativeCrate {
     bindings: String,
     entries: Vec<String>,
     script: Option<Script>,
+    memory: Option<u32>,
 }
 
 impl NativeCrate {
@@ -105,6 +108,7 @@ impl NativeCrate {
                 package: parsed.name,
                 path: package_dir.join(js),
             }),
+            memory: parsed.native_memory,
         }))
     }
 
@@ -191,6 +195,7 @@ fn prepare_one(
         lib,
         entries: found.entries,
         script: found.script,
+        memory: found.memory,
     }))
 }
 

@@ -125,6 +125,9 @@ pub struct Parsed {
     /// `[native] js`, the JavaScript module of the package for programs in
     /// the browser (WA9), relative to this file.
     pub native_js: Option<String>,
+    /// `[native] memory`: how many MB of memory a program in the browser
+    /// can have at most (D405).
+    pub native_memory: Option<u32>,
     /// `[build] tzdata = true`: the binary carries a copy of the time zone
     /// database (T165, D107).
     pub tzdata: bool,
@@ -2018,6 +2021,7 @@ struct Parser<'a> {
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
     native_js: Option<(String, Span)>,
+    native_memory: Option<u32>,
     opened_build: bool,
     tzdata: Option<bool>,
     opened_browser: bool,
@@ -2060,6 +2064,7 @@ impl<'a> Parser<'a> {
             native_header: None,
             native_crate: None,
             native_js: None,
+            native_memory: None,
             opened_build: false,
             tzdata: None,
             opened_browser: false,
@@ -2099,6 +2104,7 @@ impl<'a> Parser<'a> {
                 modules: self.modules,
                 registry,
                 native_js: self.native_js.take().map(|(path, _)| path),
+                native_memory: self.native_memory,
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
                 browser: self.browser,
@@ -3074,12 +3080,12 @@ impl<'a> Parser<'a> {
     }
 
     fn set_native(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
-        if key != "crate" && key != "js" {
+        if !matches!(key, "crate" | "js" | "memory") {
             self.error(
                 format!("unknown native field `{key}`"),
                 key_span,
-                "`[native]` has `crate`, the Cargo package directory, and `js`, a module for \
-                 the browser",
+                "`[native]` has `crate`, the Cargo package directory, and for the browser `js`, \
+                 a module, and `memory`, the most that a program can have",
             );
             return;
         }
@@ -3088,6 +3094,9 @@ impl<'a> Parser<'a> {
         };
         if key == "js" {
             return self.set_native_js(key_span, text, span);
+        }
+        if key == "memory" {
+            return self.set_native_memory(key_span, &text, span);
         }
         if text.is_empty() {
             self.error(
@@ -3124,6 +3133,31 @@ impl<'a> Parser<'a> {
             return;
         }
         self.native_js = Some((text, span));
+    }
+
+    /// `memory = "128 MB"` of `[native]` (D405).
+    fn set_native_memory(&mut self, key_span: Span, text: &str, span: Span) {
+        let size = (text.strip_suffix(" MB"))
+            .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|n| n.parse().ok())
+            .filter(|n| (1..=4096).contains(n));
+        if size.is_none() {
+            self.error(
+                format!("`memory` is a size from `1 MB` to `4096 MB`, not `{text}`"),
+                span,
+                "write it as in `memory = \"128 MB\"`",
+            );
+            return;
+        }
+        if self.native_memory.is_some() {
+            self.error(
+                "`memory` is set twice",
+                key_span,
+                "keep a single `memory` line",
+            );
+            return;
+        }
+        self.native_memory = size;
     }
 
     /// A line of `[build]`, from its value on: `tzdata`, `true` or
