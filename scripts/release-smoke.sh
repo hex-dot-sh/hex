@@ -16,6 +16,11 @@ set -euo pipefail
 archive=${1:?usage: scripts/release-smoke.sh <archive>}
 archive=$(cd "$(dirname "$archive")" && pwd -P)/$(basename "$archive")
 root=$(cd "$(dirname "$0")/.." && pwd -P)
+if [[ -n ${HEX_SMOKE_ZIG:-} ]]; then
+    exes=${HEX_SMOKE_WINDOWS:?a folder for the programs for Windows}
+    mkdir -p "$exes"
+    exes=$(cd "$exes" && pwd -P)
+fi
 work=$(cd "$(mktemp -d)" && pwd -P)
 server=''
 trap '[[ -z $server ]] || kill "$server" 2>/dev/null; rm -rf "$work"' EXIT
@@ -89,9 +94,6 @@ if "${clean[@]}" hex build --target x86_64-windows fib.hex >"$work/out" 2>&1 ||
 fi
 echo "ok   --target x86_64-windows asks for zig"
 [[ -n ${HEX_SMOKE_ZIG:-} ]] || exit 0
-exes=${HEX_SMOKE_WINDOWS:?a folder for the programs for Windows}
-mkdir -p "$exes"
-exes=$(cd "$exes" && pwd -P)
 clean+=(env "PATH=$work/hex/bin:$HEX_SMOKE_ZIG:/usr/bin:/bin:/usr/sbin:/sbin")
 for program in fib shapes mutation; do
     "${clean[@]}" "./$program" >"$exes/$program.out"
