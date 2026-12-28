@@ -30,8 +30,7 @@ flags="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefi
 flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust --remap-path-prefix=$build=/build"
 rm -rf "$out"
 CARGO_TARGET_DIR=$build HEX_RUNTIME_RUSTFLAGS=$flags "$source/scripts/runtimes.sh" "$root/target/dist" "$target"
-if LC_ALL=C grep -qF -e "$HOME" "$out/libhex_runtime.a"; then
-    fail "the runtime holds paths of $HOME"
-fi
+paths=$(LC_ALL=C grep -aoE -e "$HOME[[:alnum:]_./-]*" "$out/libhex_runtime.a" | sort -u | head -n 5 || true)
+[[ -z $paths ]] || fail "the runtime holds paths of this machine:"$'\n'"$paths"
 git rev-parse HEAD >"$out/COMMIT"
 ls -l "$out/libhex_runtime.a" | awk '{ printf "%s: %.1f MB\n", $NF, $5 / 1000000 }'
