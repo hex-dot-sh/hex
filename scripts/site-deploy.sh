@@ -23,6 +23,15 @@ if [[ $action == --publish && -n $(git -C "$root" status --porcelain -- site lib
     echo "site-deploy.sh: commit the changes in site/, lib/ and crates/ first" >&2
     exit 1
 fi
+# Publishing from behind main takes back what others published: once it put an
+# older release in releases/latest.
+if [[ $action == --publish ]]; then
+    git -C "$root" fetch --quiet origin main
+    if [[ -n $(git -C "$root" diff --name-only HEAD...FETCH_HEAD -- site lib) ]]; then
+        echo "site-deploy.sh: main has changes in site/ or lib/ that are not here; merge it first" >&2
+        exit 1
+    fi
+fi
 
 dist=$root/site/cloudflare/dist
 rm -rf "$dist"
