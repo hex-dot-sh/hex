@@ -438,6 +438,9 @@ def arena_or_task(scope, t, depth):
     if random.random() < .5:
         body, run = expression(inner, t, depth - 1)
         return f"Arena.scope(() => {braced(body)})", run
+    # Two tasks run the body, in any order: it may read a `Shared` from
+    # outside, through a closure, but not change it.
+    inner.variables = [v for v in inner.variables if not is_shared(v.type)]
     name = fresh("p")
     inner.add(name, t)
     body, body_run = expression(inner, t, depth - 1)

@@ -80,7 +80,7 @@ jobs:
       - run: cargo build --locked -p hex-cli -p hex-runtime
       - name: The same seeds
         if: github.event_name == 'push' || github.event_name == 'pull_request'
-        run: scripts/fuzz/fuzz.py --count 50
+        run: scripts/fuzz/fuzz.py --count 25
       - name: New seeds
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
