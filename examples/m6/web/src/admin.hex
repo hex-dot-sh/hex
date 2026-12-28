@@ -13,8 +13,8 @@ pub let backup = (
   // `tar -C` changes its folder before it reads the files, so the archive
   // is named by its whole path.
   let out = Path.resolve([archive])
-  let _ = Process.run("tar", ["-czf", out, "-C", folder, "."])?
-  let listed = Process.run("tar", ["-tzf", out])?
+  let _ = try Process.run("tar", ["-czf", out, "-C", folder, "."])
+  let listed = try Process.run("tar", ["-tzf", out])
   Ok(
     listed.stdout
     ->String.split("\n")

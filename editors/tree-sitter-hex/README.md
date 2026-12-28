@@ -57,7 +57,7 @@ scanner reports them:
   (`_value_start`).
 
 An operator at the end or at the start of a line continues the expression, and
-a `.`, `?` or `->` is level 1 as in reference section 3, with no scanner.
+a `.` or `->` is level 1 as in reference section 3, with no scanner.
 
 A syntax change in a task of M7 (T406, T429, T430) updates `grammar.js`, the
 corpus and the TextMate grammar together.

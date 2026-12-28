@@ -157,14 +157,28 @@ fn level(expr: &Expr) -> u8 {
     match &expr.kind {
         ExprKind::Assign { .. } | ExprKind::Function(_) | ExprKind::Return(Some(_)) => 0,
         ExprKind::Binary { op, .. } => op.precedence(),
-        ExprKind::Unary { .. } => UNARY,
+        ExprKind::Unary { .. } | ExprKind::Try(_) | ExprKind::TryCatch { .. } => UNARY,
         ExprKind::Call { .. }
         | ExprKind::Field { .. }
         | ExprKind::Index { .. }
-        | ExprKind::Pipe { .. }
-        | ExprKind::Try(_) => POSTFIX,
+        | ExprKind::Pipe { .. } => POSTFIX,
         _ => 9,
     }
+}
+
+/// What a `try` is before, or the expression itself: `try f(x)` breaks as
+/// `f(x)` does.
+fn tried(expr: &Expr) -> &Expr {
+    match &expr.kind {
+        ExprKind::Try(value) => tried(value),
+        _ => expr,
+    }
+}
+
+/// Whether `expr` is a chain of more than one `->`.
+fn is_chain(expr: &Expr) -> bool {
+    matches!(&tried(expr).kind,
+        ExprKind::Pipe { value, .. } if matches!(value.kind, ExprKind::Pipe { .. }))
 }
 
 /// Where an expression is printed.
@@ -856,6 +870,7 @@ impl Formatter<'_> {
                     | ExprKind::For { .. }
                     | ExprKind::While { .. }
                     | ExprKind::Switch { .. }
+                    | ExprKind::TryCatch { .. }
                     | ExprKind::Block(_)
             ),
             [Stmt {
@@ -947,11 +962,7 @@ impl Formatter<'_> {
                 text("]"),
             ]),
             ExprKind::Pipe { .. } => self.pipe(expr, ctx),
-            // `(x?)?`: without parentheses it would be the operator `??`.
-            ExprKind::Try(value) if matches!(value.kind, ExprKind::Try(_)) => {
-                concat(vec![text("("), self.expr(value, TOP), text(")?")])
-            }
-            ExprKind::Try(value) => concat(vec![self.expr(value, base), text("?")]),
+            ExprKind::Try(value) => concat(vec![text("try "), self.expr(value, ctx.at(UNARY))]),
             ExprKind::Unary { op, operand } => {
                 let op = text(match op {
                     UnaryOp::Neg => "-",
@@ -971,16 +982,21 @@ impl Formatter<'_> {
                 self.after_eq(value),
             ]),
             ExprKind::If { .. } => self.if_(expr),
-            ExprKind::Switch { value, arms } => {
-                let value = self.expr(value, HEAD);
+            ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
+                let switch = matches!(expr.kind, ExprKind::Switch { .. });
+                let (head, value, open) = if switch {
+                    (text("switch "), self.expr(value, HEAD), " {")
+                } else {
+                    (text("try "), self.expr(value, base), " catch {")
+                };
                 if arms.is_empty() {
-                    return concat(vec![text("switch "), value, text(" {}")]);
+                    return concat(vec![head, value, text(format!("{open}}}"))]);
                 }
                 let body = self.lines(arms, |a| a.span, Self::arm, expr.span.end);
                 group(concat(vec![
-                    text("switch "),
+                    head,
                     value,
-                    text(" {"),
+                    text(open),
                     hard(),
                     body,
                     hard(),
@@ -1281,15 +1297,19 @@ impl Formatter<'_> {
     fn after_arrow(&mut self, body: &Expr, force: bool) -> Doc {
         match &body.kind {
             ExprKind::Block(stmts) => concat(vec![text(" "), self.block(stmts, body.span, force)]),
-            ExprKind::Switch { .. } => nest(concat(vec![hard(), self.expr(body, TOP)])),
+            ExprKind::Switch { .. } | ExprKind::TryCatch { .. } => {
+                nest(concat(vec![hard(), self.expr(body, TOP)]))
+            }
             ExprKind::Record { .. } | ExprKind::Array(_) | ExprKind::Tuple(_) => {
                 concat(vec![text(" "), self.expr(body, TOP)])
             }
             // A chain of `->` goes to the next line when it breaks.
-            ExprKind::Pipe { value, .. } if matches!(value.kind, ExprKind::Pipe { .. }) => {
-                group(nest(concat(vec![line(), self.expr(body, TOP)])))
-            }
-            ExprKind::Call { .. } | ExprKind::Pipe { .. } => {
+            _ if is_chain(body) => group(nest(concat(vec![line(), self.expr(body, TOP)]))),
+            _ if matches!(
+                tried(body).kind,
+                ExprKind::Call { .. } | ExprKind::Pipe { .. }
+            ) =>
+            {
                 let body = self.expr(body, TOP);
                 hug(if_break(
                     nest(concat(vec![line(), body.clone()])),
@@ -1304,12 +1324,11 @@ impl Formatter<'_> {
     /// break, as a call or a record, and otherwise on the next line when it
     /// does not fit.
     fn after_eq(&mut self, value: &Expr) -> Doc {
-        match &value.kind {
-            ExprKind::Pipe { value: first, .. } if matches!(first.kind, ExprKind::Pipe { .. }) => {
-                group(nest(concat(vec![line(), self.expr(value, TOP)])))
-            }
+        match &tried(value).kind {
+            _ if is_chain(value) => group(nest(concat(vec![line(), self.expr(value, TOP)]))),
             ExprKind::Function(_)
             | ExprKind::Switch { .. }
+            | ExprKind::TryCatch { .. }
             | ExprKind::If { .. }
             | ExprKind::Block(_)
             | ExprKind::Record { .. }
@@ -1693,7 +1712,7 @@ fn strip_expr(expr: &mut Expr) {
                 strip_expr(e);
             }
         }
-        ExprKind::Switch { value, arms } => {
+        ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
             strip_expr(value);
             for arm in arms {
                 if let Some(guard) = &mut arm.guard {

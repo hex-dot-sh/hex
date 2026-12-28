@@ -70,7 +70,7 @@ error: expected a value after `??`, found `)`
   |             -- for this `??`
   |               ^ expected a value after `??`
   |
-  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result` in a `result`, write `(x?)?`
+  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result`, write `try x`
 
 error: expected a value after `??`, found `->`
  --> test.hex:8:13
@@ -79,4 +79,4 @@ error: expected a value after `??`, found `->`
   |           -- for this `??`
   |             ^^ expected a value after `??`
   |
-  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result` in a `result`, write `(x?)?`
+  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result`, write `try x`

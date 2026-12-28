@@ -2,7 +2,7 @@
 
 The project is a small web app: a page of notes. You add a note with a form and delete one with a button, and the page does not reload. The notes live in a database. At the end the app is one file that you can copy to a server.
 
-The project uses what the tour taught: packages, the web server, `result` and `?`, tests. Each step ends with a program that builds, and the next step adds to it.
+The project uses what the tour taught: packages, the web server, `result` and `try`, tests. Each step ends with a program that builds, and the next step adds to it.
 
 ## A new package
 

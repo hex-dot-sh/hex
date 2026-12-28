@@ -12,7 +12,7 @@ it is there.
 
 # learn
 
-+ Http.serve(app, ~port=8080)?
++ try Http.serve(app, ~port=8080)
     pub let app = Http.router()
       ->Http.get("/", _ => Ok(Http.text("Hello from Hex")))
       ->Http.get("/hello/:name", req => Ok(Http.text(`Hello, ${Http.param(req, "name")}!`)))
@@ -43,7 +43,7 @@ it is there.
     pub let app = Http.router()
       ->Http.get("/", _ => Ok(Http.text("The front page")))
 
-+ Http.serve(app, ~port=443, ~tls=context)?
++ try Http.serve(app, ~port=443, ~tls=context)
     pub let app = Http.router()
       ->Http.get("/", _ => Ok(Http.text("The front page")))
 
@@ -180,7 +180,7 @@ it is there.
       pub let findOrders = (_id: int): array<string> => ["tea", "milk"]
     }
 
-+ let config = Config.load(args)?
++ let config = try Config.load(args)
     pub type appError = BadArgument(string)
     pub type config = {port: int}
 
@@ -197,6 +197,7 @@ it is there.
     }
 
 - let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
+- let user = try loadUser(id) catch {
 
 # Constructors
 
@@ -220,7 +221,7 @@ it is there.
 
 - type config = {
 - let loadConfig = (path: string): result<config, Error.t> => {
-- let config = Fs.readText("config.toml")?
+- let config = try Fs.readText("config.toml")
 - Http.router(~onError=AppError.toResponse)
 - let handle = (req: Http.request, route: Routes.t) =>
 - @deriving(Http.Contract)
@@ -229,7 +230,7 @@ it is there.
 - @deriving(Flag)
 - @with((c: create) => if c.priority < 4 || Option.isSome(c.contact) { Ok() } else { Error("an urgent todo needs a contact") })
 - open Markdown
-- let db = Postgres.connect(url)?                  // Postgres.t
+- let db = try Postgres.connect(url)                  // Postgres.t
 - pub let schema = Postgres.schema("tenant", [projects, tasks])
 - let testRemovesCompressedLogs = () => {
 - let signIn = (app: Http.router<appError>, name: string): PageTest.t =>
@@ -300,12 +301,12 @@ it is there.
 - let withUsers = orders->Query.map(o => {
 - let adults = users->Query.filter(u => u.age >= 18)->Query.count
 - let taken = users->Query.filter(u => u.email == email)->Query.exists
-- let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
+- let ana = try db->Query.first(Query.insert(users, {email: "ana@example.com"}))
 - let renamed =
-- let gone = db->Query.all(
-- let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
-- let user = db->Query.first(users->Query.filter(u => u.id == id))?
-- let removed = db->Query.run(
+- let gone = try db->Query.all(
+- let list = try db->Query.all(users->Query.filter(u => u.age >= 18))
+- let user = try db->Query.first(users->Query.filter(u => u.id == id))
+- let removed = try db->Query.run(
 - let onboard = (url: string): result<unit, Sql.sqlError> => {
 
 # Symmetry
@@ -335,5 +336,5 @@ it is there.
 
 # Validate
 
-- let input: create = req->Http.Request.jsonAs?->Validate.check?
+- let input: create = try (try req->Http.Request.jsonAs)->Validate.check
 - @with((s: signup) =>

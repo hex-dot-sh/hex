@@ -136,7 +136,7 @@ pub let make = (
   let i = if ignoreCase { "i" } else { "" }
   let m = if multiline { "m" } else { "" }
   let s = if dotAll { "s" } else { "" }
-  let native = compileRaw(pattern, bits)?
+  let native = try compileRaw(pattern, bits)
   Ok({source: pattern, flags: `${i}${m}${s}`, native, names: namesRaw(native)})
 }
 

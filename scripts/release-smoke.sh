@@ -23,7 +23,7 @@ cat >"$work/try/serve.hex" <<'H'
 let app = Http.router()->Http.get("/", _ => Ok(Http.text("Hello from Hex")))
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Http.serve(app, ~port=38417)->Error.context("serving")?
+  try Http.serve(app, ~port=38417)->Error.context("serving")
   Ok()
 }
 H

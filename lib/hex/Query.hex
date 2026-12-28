@@ -282,7 +282,7 @@ pub let exists: query<'a> => query<bool>
 ## Examples
 
 ```hex ignore
-let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
+let ana = try db->Query.first(Query.insert(users, {email: "ana@example.com"}))
 ```
 */
 pub let insert: (table<'a>, 'r) => query<'a>
@@ -307,9 +307,9 @@ pub let update: (query<'a>, 'a => 'a) => query<'a>
 ## Examples
 
 ```hex ignore
-let gone = db->Query.all(
+let gone = try db->Query.all(
   users->Query.filter(u => u.status == Some(Deleted))->Query.delete,
-)?
+)
 ```
 */
 pub let delete: query<'a> => query<'a>
@@ -325,7 +325,7 @@ let execute = (
   if Array.length(q.queryInner) == 0 {
     return Sql.execute(db, sqlOf(db, q.queryNumber, mode), q.queryArgs)
   }
-  let (text, args) = textOf(db, q, mode)?
+  let (text, args) = try textOf(db, q, mode)
   Sql.execute(db, text, args)
 }
 
@@ -335,11 +335,11 @@ let execute = (
 ## Examples
 
 ```hex ignore
-let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
+let list = try db->Query.all(users->Query.filter(u => u.age >= 18))
 ```
 */
 pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => {
-  let found = execute(db, q, 0)?
+  let found = try execute(db, q, 0)
   rowsOf(found)
 }
 
@@ -349,12 +349,12 @@ pub let all = (db: Sql.t<'d>, q: query<'a>): result<array<'a>, Sql.sqlError> => 
 ## Examples
 
 ```hex ignore
-let user = db->Query.first(users->Query.filter(u => u.id == id))?
+let user = try db->Query.first(users->Query.filter(u => u.id == id))
 ```
 */
 pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> => {
-  let found = execute(db, q, 1)?
-  let rows: array<'a> = rowsOf(found)?
+  let found = try execute(db, q, 1)
+  let rows: array<'a> = try rowsOf(found)
   Ok(rows->Array.at(0))
 }
 
@@ -364,13 +364,13 @@ pub let first = (db: Sql.t<'d>, q: query<'a>): result<option<'a>, Sql.sqlError> 
 ## Examples
 
 ```hex ignore
-let removed = db->Query.run(
+let removed = try db->Query.run(
   sessions->Query.filter(s => s.expires < now)->Query.delete,
-)?
+)
 ```
 */
 pub let run = (db: Sql.t<'d>, q: query<'a>): result<int, Sql.sqlError> => {
-  let done = execute(db, q, 2)?
+  let done = try execute(db, q, 2)
   Ok(done.rowsAffected)
 }
 
@@ -418,18 +418,18 @@ let nextMigration = (
   let postgres = tx.dialect == "postgres"
   let (one, two) = if postgres { ("$1", "$2") } else { ("?", "?") }
   if postgres {
-    Sql.executeMultiple(tx, migrationLock)?
+    try Sql.executeMultiple(tx, migrationLock)
   }
-  Sql.executeMultiple(tx, historyTable(postgres))?
+  try Sql.executeMultiple(tx, historyTable(postgres))
   let key = schema.schemaKey
   let pushed = if postgres {
     "select count(*) from pg_catalog.pg_tables where tablename = 'hex_push' and schemaname = current_schema()"
   } else {
     "select count(*) from sqlite_master where type = 'table' and name = 'hex_push'"
   }
-  let push = Sql.execute(tx, pushed, [])?
+  let push = try Sql.execute(tx, pushed, [])
   if push.rows->Array.at(0)->Option.flatMap(row => row->Array.at(0)) != Some(Sql.Int(0)) {
-    let made = Sql.execute(tx, `select "schema" from "hex_push" where "schema" = ${one}`, [Sql.Text(key)])?
+    let made = try Sql.execute(tx, `select "schema" from "hex_push" where "schema" = ${one}`, [Sql.Text(key)])
     if Array.length(made.rows) > 0 {
       let name = quoted(schema.schemaName)
       let hint = "migrate a database that push never touched"
@@ -437,7 +437,7 @@ let nextMigration = (
     }
   }
   let history = `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`
-  let ran = firstTexts(Sql.execute(tx, history, [Sql.Text(key)])?)
+  let ran = firstTexts(try Sql.execute(tx, history, [Sql.Text(key)]))
   let names = schema.schemaMigrations->Array.map(((name, _)) => name)
   let unknown = ran->Array.filter(name => !(names->Array.includes(name)))
   if Array.length(unknown) > 0 {
@@ -470,7 +470,7 @@ let nextMigration = (
   }
   }
   let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
-  let _ = Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])?
+  let _ = try Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])
   Ok(true)
 }
 
@@ -481,8 +481,8 @@ let nextMigration = (
 
 ```hex ignore
 let onboard = (url: string): result<unit, Sql.sqlError> => {
-  let db = Postgres.connect(url)?
-  db->Query.migrate(Tenant.schema)?
+  let db = try Postgres.connect(url)
+  try db->Query.migrate(Tenant.schema)
   db->Tenant.seed
 }
 ```
@@ -507,7 +507,7 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
   }
   let mut more = true
   while more {
-    more = switch Sql.transactionWith(begin, tx => nextMigration(tx, schema))? {
+    more = switch try Sql.transactionWith(begin, tx => nextMigration(tx, schema)) {
     | Ok(ran) => ran
     | Error(e) => return Error(e)
     }

@@ -401,8 +401,14 @@ pub enum ExprKind {
         func: Box<Expr>,
         args: Option<Vec<Arg>>,
     },
-    /// `value?`
+    /// `try x`: the `Ok` value of `x`, or a return of its error (§11).
     Try(Box<Expr>),
+    /// `try x catch { | E => ... }`: the `Ok` value of `x`, or the case that
+    /// matches its error (D410).
+    TryCatch {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+    },
     Unary {
         op: UnaryOp,
         operand: Box<Expr>,

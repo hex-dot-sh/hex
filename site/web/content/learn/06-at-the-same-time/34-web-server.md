@@ -69,7 +69,7 @@ To serve for real, give the router and a port to `Http.serve`. It runs until the
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log("listening on http://localhost:8080")
-  Http.serve(app, ~port=8080)?
+  try Http.serve(app, ~port=8080)
   Ok()
 }
 ```

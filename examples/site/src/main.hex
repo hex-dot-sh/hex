@@ -10,10 +10,10 @@ type options = {build: bool, port: int, outDir: string}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let defaults = {build: false, port: 8080, outDir: "dist"}
-  let opts =
-    Flag.parse(args, ~defaults)->Error.context("reading the arguments")?
+  let opts = try Flag.parse(args, ~defaults)
+  ->Error.context("reading the arguments")
   if opts.build {
-    Site.build(opts.outDir)?
+    try Site.build(opts.outDir)
     Console.log(`wrote ${opts.outDir}/`)
     Ok()
   } else {

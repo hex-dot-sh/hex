@@ -28,9 +28,9 @@ pub type status =
 Reserved keywords:
 
 ```
-and as break continue derive downto else false for if impl in include let
-module mut opaque open pub rec return self switch to trait true type where
-while
+and as break catch continue derive downto else false for if impl in include
+let module mut opaque open pub rec return self switch to trait true try type
+where while
 ```
 
 ## 2. Primitive types and literals
@@ -62,8 +62,8 @@ Operators are trait methods (section 8): `+` works on every type that implements
 
 | Level | Operators | Associativity | Meaning |
 | --- | --- | --- | --- |
-| 1 | `f(x)` `a.b` `a[i]` `x->f(a)` `x?` | Left | Call, field, index, pipe first (`x->f(a)` is `f(x, a)`), error propagation |
-| 2 | `-x` `!x` | Prefix | Negate, logical not |
+| 1 | `f(x)` `a.b` `a[i]` `x->f(a)` | Left | Call, field, index, pipe first (`x->f(a)` is `f(x, a)`) |
+| 2 | `-x` `!x` `try x` | Prefix | Negate, logical not, error propagation (section 11) |
 | 3 | `*` `/` `%` `*%` | Left | Multiply, divide, remainder, wrapping multiply |
 | 4 | `+` `-` `+%` `-%` | Left | Add, subtract, wrapping forms |
 | 5 | `==` `!=` `<` `<=` `>` `>=` | None | Structural comparison through `Eq` and `Ord` |
@@ -72,10 +72,9 @@ Operators are trait methods (section 8): `+` works on every type that implements
 | 8 | `??` | Right | Value of an `option`, or a fallback for `None` |
 | 9 | `=` | Right | Assign to a `let mut` variable, or to a `mut` field or an index through one |
 
-- Level 1 forms chain strictly left to right, so `x->f(a)?` applies `?` to the whole call. Comparisons do not chain: `a < b < c` is a syntax error.
+- Level 1 forms chain strictly left to right, and `try` takes the whole chain, as `await` does in JavaScript: `try x->f(a)` is `try (x->f(a))`. To go on with the value, use parentheses: `(try x->f(a))->g`. Comparisons do not chain: `a < b < c` is a syntax error.
 - Operands, arguments, fields and elements are evaluated left to right, and a variable read gives its value at that point. In `place = value`, the indexes in `place` are evaluated before `value` (D203).
-- `a ?? b` is what the `option` `a` holds, or `b` when it is `None` (D409). `b` is evaluated only then, so it can also be a `return`, as in `age ?? return None`, and a call in it can be a tail call; `Option.getOr` is an ordinary function, whose fallback is always evaluated. `b` has the type of the value, not an `option`, and `??` groups from the right: in `a ?? b ?? 0` both `a` and `b` are options. As in JavaScript, `??` next to `&&` or `||` is a syntax error without parentheses. It does not work on a `result`, whose error it would drop: use `Result.getOr`, or `?`, as in `find(id)? ?? guest`.
-- `??` is always one operator, so `?` twice on a `result` in a `result` is written `(x?)?`.
+- `a ?? b` is what the `option` `a` holds, or `b` when it is `None` (D409). `b` is evaluated only then, so it can also be a `return`, as in `age ?? return None`, and a call in it can be a tail call; `Option.getOr` is an ordinary function, whose fallback is always evaluated. `b` has the type of the value, not an `option`, and `??` groups from the right: in `a ?? b ?? 0` both `a` and `b` are options. As in JavaScript, `??` next to `&&` or `||` is a syntax error without parentheses. It does not work on a `result`, whose error it would drop: use `Result.getOr`, or `try`, as in `try find(id) ?? guest`, which is `(try find(id)) ?? guest`.
 - There is no reference equality. `==` always compares structure, and functions cannot be compared.
 - `=` assigns to a `let mut` variable, or to a field or index through one; names bound with plain `let` are never reassigned (section 4).
 - v0.1 has no user-defined operators, but implementing `Num` gives the arithmetic operators new types. There is no concatenation operator: build strings with interpolation (`` `${a}${b}` ``) or `Array.join`, and join arrays with `Array.concat`.
@@ -322,7 +321,7 @@ type appError = Database(dbError) | Network(netError)
 | `Show` | `${}` interpolation, `Console.log` | Automatically; functions print as `<function>` |
 | `Num` | `+`, `-`, `*`, `/`, `%`, unary `-` | Built-in numeric types; other types by `impl` |
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
-| `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
+| `From<'a>` | Error conversion used by `try` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
 | `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
@@ -353,7 +352,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | Annotation | Writes |
 | --- | --- |
 | `@deriving(Json)` | The trait `Json.Codec`, so `Json.toJson(value)`, `Json.fromJson(json)` (its type from an annotation), `Http.json` and `Http.Request.jsonAs` take the type (D207, D329); written in Hex, in `Json` |
-| `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
+| `@deriving(From)` | `From` implementations for each wrapped error, so `try` converts errors |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
@@ -405,7 +404,7 @@ type user = {
 - `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type, and on an `option` of one.
 - A number outside its type's range, a fraction for an integer type, or a number beyond the range of `f32` does not decode: the error names the type, its range and the number, as in `expected u8 (0 to 255) at $.age, found 300` (D209).
 
-**`Json.Codec` for the built-in types** (D323). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. A `Map.t<string, 'a>` is an object whose members are its entries, in the map's order, and an `option` that is not a field is its value or `null`. `Set`, tuples and `result` have none.
+**`Json.Codec` for the built-in types** (D323). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = try Json.fromJson(json)` reads one. A `Map.t<string, 'a>` is an object whose members are its entries, in the map's order, and an `option` that is not a field is its value or `null`. `Set`, tuples and `result` have none.
 
 ```rescript
 @deriving(Json)
@@ -428,8 +427,8 @@ type user = {
 }
 
 let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
-  let _ = db->Sql.execute("insert into users values (:id, :full_name, :seen)", [], ~named=userToSql(ann))?
-  db->Sql.execute("select * from users", [])?->Sql.rows
+  let _ = try db->Sql.execute("insert into users values (:id, :full_name, :seen)", [], ~named=userToSql(ann))
+  (try db->Sql.execute("select * from users", []))->Sql.rows
 }
 ```
 
@@ -641,25 +640,33 @@ type dbError = NotFound(int) | Timeout
 type appError = Database(dbError) | Config(configError)
 
 let loadUser = (id: int): result<user, dbError> => {
-  let row = Db.queryOne("select * from users where id = $1", [id])?
+  let row = try Db.queryOne("select * from users where id = $1", [id])
   let Some(user) = row->User.fromRow else { return Error(NotFound(id)) }
   Ok(user)
 }
 
 let start = (): result<unit, appError> => {
-  let config = Config.load("app.toml")?    // configError becomes appError
-  let admin = loadUser(config.adminId)?    // dbError becomes appError
+  let config = try Config.load("app.toml")    // configError becomes appError
+  let admin = try loadUser(config.adminId)    // dbError becomes appError
   Console.log(`admin: ${admin.name}`)
   Ok()
 }
 ```
 
-- **`x?`** on a `result` is shorthand for `switch x { | Ok(v) => v | Error(e) => return Error(From.from(e)) }`: it gives the `Ok` value, or returns the error converted through `From`. For an `option`, use `let ... else` or `Option.okOr(err)?`.
+- **`try x`** on a `result` is shorthand for `switch x { | Ok(v) => v | Error(e) => return Error(From.from(e)) }`: it gives the `Ok` value, or returns the error converted through `From`. For an `option`, use `??`, `let ... else` or `try x->Option.okOr(err)`.
+- **`try x catch { | pattern => value }`** handles the error in place (D410). It is shorthand for a `switch` whose `| Ok(v) => v` is left out: the cases match the error, `x`'s own and not converted, and must cover all of it. A case gives a value of the `Ok` type, or leaves with `return`, `break` or `continue`.
 - **`return Error(e)`** leaves a function early with an error of its own; `return` works the same way with any value (section 4).
 - **Collections:** mapping a function that can fail gives `array<result<...>>`; `Result.all` turns it into one `result` and stops at the first error.
 - **`panic(msg)`** is for bugs. It stops only the current task and is not tracked in types: in a server, that one request fails with a 500 while the others keep running; it makes the surrounding `Task.scope` fail; and a panic in `main` exits the program with status 101.
 
-There is no `raise` and no `try`/`catch`: expected failures are `result` values, and a bug panics its task. Code that must survive bugs elsewhere, such as a job runner, runs the risky part with `Task.isolate`, which turns a panic into an `Error` (section 12).
+```rescript
+let user = try loadUser(id) catch {
+| NotFound(_) => guest
+| Timeout => return Error(Busy)
+}
+```
+
+There is no `raise`, and `try` and `catch` are not those of JavaScript: `catch` handles the error of the one `result` after `try`, not whatever fails in a block, and never a panic. Expected failures are `result` values, and a bug panics its task. Code that must survive bugs elsewhere, such as a job runner, runs the risky part with `Task.isolate`, which turns a panic into an `Error` (section 12).
 
 ```rescript
 switch Task.isolate(() => runJob(job)) {
@@ -668,7 +675,7 @@ switch Task.isolate(() => runJob(job)) {
 }
 ```
 
-Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `?`, and `Error.context` adds what the program was doing, as in `Fs.readText(path)->Error.context("reading config")?`. The Standard library, section 3, covers the full module.
+Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `try`, and `Error.context` adds what the program was doing, as in `try Fs.readText(path)->Error.context("reading config")`. The Standard library, section 3, covers the full module.
 
 ## 12. Concurrency
 
@@ -771,7 +778,7 @@ slugify = "1.2"
 ```rescript
 // src/main.hex
 pub let main = (args: array<string>): result<unit, appError> => {
-  let config = Config.load(args)?
+  let config = try Config.load(args)
   Server.run(config)
 }
 ```
@@ -900,7 +907,8 @@ Choices made for v0.1, with the main alternative to each.
 | `a[i]` out of bounds | Returns `option`; `Array.unsafeGet` and `a[i] = v` panic | Panics on a read, as Rust's `[]` does |
 | `String.slice` inside a character | Returns `option`; `String.unsafeSlice` panics | Panics, as a byte offset that is not a boundary |
 | `Array.with` out of bounds | Returns `option`; `Array.unsafeWith` panics | Panics, as JavaScript throws `RangeError` |
-| Early exit | `return`, `?`, `let ... else`, `break` | No `return`; early errors written as `Error(e)?` |
+| Early exit | `return`, `try`, `let ... else`, `break` | No `return`; early errors written as `try Error(e)` |
+| Passing an error on | `try x`, and `try x catch { ... }` to handle it | `x?` after the value, as in Rust |
 | Ad-hoc polymorphism | Small traits, without dyn or associated types | Built-in capabilities only |
 | Custom operators | None | User-defined operators |
 | Bitwise operators | None; bit operations are library functions | Bitwise operators, as in C and Rust |

@@ -2,7 +2,7 @@
 
 `@deriving(...)` above a type asks for code that is written from the shape of the type: its fields, or its cases. You do not write that code, and it follows the type when the type changes.
 
-You have met one. `@deriving(From)`, in the lesson on results, writes the conversion of errors for `?`. `Eq`, `Ord`, `Hash` and `Show` are not asked for: every type has them.
+You have met one. `@deriving(From)`, in the lesson on results, writes the conversion of errors for `try`. `Eq`, `Ord`, `Hash` and `Show` are not asked for: every type has them.
 
 ## Checking a value
 
@@ -49,8 +49,8 @@ A type can ask for several derives. Here one reads the value from JSON, which is
 type signup = {@minLength(3) name: string, @min(18) age: int}
 
 let read = (text: string): result<signup, Error.t> => {
-  let form: signup = Json.fromJson(Json.parse(text)?)?
-  let checked = Validate.check(form)?
+  let form: signup = try Json.fromJson(try Json.parse(text))
+  let checked = try Validate.check(form)
   Ok(checked)
 }
 
@@ -76,7 +76,7 @@ The order does not matter: `@deriving(Validate, Json)` is the same. A derive nev
 
 | Derive | What it writes | Lesson |
 | --- | --- | --- |
-| `@deriving(From)` | the conversion of errors for `?` | [Results and errors](/learn/results) |
+| `@deriving(From)` | the conversion of errors for `try` | [Results and errors](/learn/results) |
 | `@deriving(Json)` | to JSON and back | [JSON](/learn/json) |
 | `@deriving(Validate)` | the checks of a value | this one |
 | `@deriving(Flag)` | a reader of command line flags | [Files and flags](/learn/files-and-flags) |

@@ -56,18 +56,18 @@ let apply = (
   action: App.action,
 ): result<Http.response, appError> => {
   let outcome =
-    Sql.transaction(config.db, tx => {
-      let app = Store.load(tx)?
+    try Sql.transaction(config.db, tx => {
+      let app = try Store.load(tx)
       switch App.step(app, action) {
       | Ok((next, effects)) => {
-        Store.save(tx, next)?
+        try Store.save(tx, next)
         Ok(Ok(effects))
       }
       | Error(e) => Ok(Error(e))
       }
     })
     ->Result.flatMap(r => r)
-    ->Result.mapError(e => Database(e))?
+    ->Result.mapError(e => Database(e))
   switch outcome {
   | Ok(effects) => {
     for e in effects { config.payments.run(e) }
@@ -85,19 +85,19 @@ let browser = (
   req: Http.request,
   r: App.request,
 ): result<Http.response, appError> =>
-  apply(config, App.Browser(sessionOf(req)?, r))
+  apply(config, App.Browser(try sessionOf(req), r))
 
 let login = (
   config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
   let form =
-    req->Http.Request.formData->Result.mapError(e => BadRequest(`${e}`))?
+    try req->Http.Request.formData->Result.mapError(e => BadRequest(`${e}`))
   let member =
-    form
+    try form
     ->Form.get("member")
     ->Option.flatMap(Int.parse(_))
-    ->Option.okOr(BadRequest("member: a number"))?
+    ->Option.okOr(BadRequest("member: a number"))
   // The password would be checked here, before `Login` is sent.
   browser(config, req, App.InSession(Session.Login(member)))
 }
@@ -107,7 +107,7 @@ let webhook = (
   req: Http.request,
 ): result<Http.response, appError> => {
   let w: webhook =
-    req->Http.Request.jsonAs->Result.mapError(e => BadRequest(`${e}`))?
+    try req->Http.Request.jsonAs->Result.mapError(e => BadRequest(`${e}`))
   let r = switch w.event {
   | "confirmed" => App.PaymentConfirmed
   | "failed" => App.PaymentFailed

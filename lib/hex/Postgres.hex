@@ -594,8 +594,8 @@ module Connection = {
     net: Net.socket,
     c: Config.t,
   ): result<Wire.stream, Sql.sqlError> => {
-    send(Wire.Plain(net), Wire.sslRequest())?
-    if sslAnswer(net)? != 83 {
+    try send(Wire.Plain(net), Wire.sslRequest())
+    if try sslAnswer(net) != 83 {
       return Error(
         Sql.Connection(
           `${c.host}:${c.port} does not accept TLS; connect with sslmode=disable, or turn ssl on in the server`,
@@ -661,7 +661,7 @@ module Connection = {
     net->Net.Socket.setNoDelay(true)
     let stream = switch c.tls {
     | Config.Off => Wire.Plain(net)
-    | _ => secured(net, c)?
+    | _ => try secured(net, c)
     }
     let mut params = [
       ("user", c.user),
@@ -671,18 +671,18 @@ module Connection = {
     if c.applicationName != "" {
       params->Array.push(("application_name", c.applicationName))
     }
-    send(stream, Wire.startup(params))?
+    try send(stream, Wire.startup(params))
     let mut box = Wire.inbox(stream, Bytes.alloc(0))
     let mut scram = None
     let mut proof = None
     let mut ready = false
     while !ready {
-      let (kind, body, after) = io(Wire.next(box))?
+      let (kind, body, after) = try io(Wire.next(box))
       box = after
       if kind == 82 {
         let code = body->Bytes.readInt32BE(0)->Option.getOr(-1)
         if code == 3 {
-          send(stream, Wire.password(Wire.cstring(c.password)))?
+          try send(stream, Wire.password(Wire.cstring(c.password)))
         } else if code == 5 {
           return Error(
             Sql.Connection(
@@ -699,7 +699,7 @@ module Connection = {
           }
           let s = Scram.start()
           scram = Some(s)
-          send(stream, saslInitial("SCRAM-SHA-256", s.message))?
+          try send(stream, saslInitial("SCRAM-SHA-256", s.message))
         } else if code == 11 {
           let s = switch scram {
           | Some(s) => s
@@ -708,9 +708,9 @@ module Connection = {
               Sql.Connection("the server sent SASLContinue before SASL"),
             )
           }
-          let p = io(Scram.prove(s, afterCode(body), c.password))?
+          let p = try io(Scram.prove(s, afterCode(body), c.password))
           proof = Some(p)
-          send(stream, Wire.password(Bytes.fromString(p.message)))?
+          try send(stream, Wire.password(Bytes.fromString(p.message)))
         } else if code == 12 {
           let trusted = switch proof {
           | Some(p) => Scram.verify(p, afterCode(body))
@@ -889,7 +889,7 @@ module Connection = {
     )
     out->Bytes.append(Wire.execute())
     out->Bytes.append(Wire.sync())
-    send(conn.stream, out)?
+    try send(conn.stream, out)
     let mut columns = switch cached {
     | Some(p) => p.columns
     | None => []
@@ -900,7 +900,7 @@ module Connection = {
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
     while !ready {
-      let (kind, body, after) = io(Wire.next(box))?
+      let (kind, body, after) = try io(Wire.next(box))
       box = after
       if kind == 68 {
         rows->Array.push(row(body, columns))
@@ -945,12 +945,12 @@ module Connection = {
   protocol, such as a schema or `BEGIN`.
   */
   pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> => {
-    send(conn.stream, Wire.query(sql))?
+    try send(conn.stream, Wire.query(sql))
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
     while !ready {
-      let (kind, body, after) = io(Wire.next(box))?
+      let (kind, body, after) = try io(Wire.next(box))
       box = after
       if kind == 69 && failed->Option.isNone {
         failed = Some(Wire.failure(body))
@@ -1055,7 +1055,7 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     },
   begin: () => {
     if shut->Shared.get { return Error(closed()) }
-    let conn = pool->Sql.Pool.connect?
+    let conn = try pool->Sql.Pool.connect
     let started = Connection.simple(conn, "BEGIN")
     switch started {
     | Ok() => {
@@ -1105,7 +1105,7 @@ pub let connect = (url: string): result<t, Sql.sqlError> => {
   | Error(m) => return Error(Sql.Connection(m))
   }
   let pool = Sql.Pool.make(~max=config.max, () => Connection.connect(config))
-  let first = pool->Sql.Pool.connect?
+  let first = try pool->Sql.Pool.connect
   pool->Sql.Pool.release(first)
   Ok(database(pool, Shared.make(false)))
 }

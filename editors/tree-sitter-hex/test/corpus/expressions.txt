@@ -63,10 +63,56 @@ let a = x < y && y <= z || !done
         (identifier)))))
 
 ========================================
+try and catch
+========================================
+
+let a = (try f(x)->g).y
+let b = try f(x) catch {
+| A(n) if n > 1 => n
+| _ => 0
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (member_expression
+      (parenthesized_expression
+        (try_expression
+          (pipe_expression
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)))
+            (identifier))))
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (try_expression
+      (call_expression
+        (identifier)
+        (arguments
+          (identifier)))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier))
+          (identifier))
+        (guard
+          (binary_expression
+            (identifier)
+            (integer)))
+        (identifier))
+      (switch_arm
+        (wildcard)
+        (integer)))))
+
+========================================
 fallback of an option
 ========================================
 
-let a = b ?? c? ?? 0
+let a = b ?? try c ?? 0
 
 ----------------------------------------
 
@@ -101,7 +147,7 @@ let a = -x * -1
 call, field, index, try
 ========================================
 
-let a = f(x).y[0]?
+let a = try f(x).y[0]
 let b = Http.get("/")
 let c = Float.pi
 
@@ -161,7 +207,7 @@ pipes
 
 let a = xs->Array.map(f)->Array.length
 let b = x->f
-let c = x->f(1, 2)?
+let c = try x->f(1, 2)
 let d = x->Some
 
 ----------------------------------------

@@ -1,5 +1,5 @@
 // Setiap handler mengembalikan result<Http.response, error>.
-// `?` mengubah Http.httpError, Json.decodeError dan Todo.invalid menjadi `error` lewat From.
+// `try` mengubah Http.httpError, Json.decodeError dan Todo.invalid menjadi `error` lewat From.
 
 @deriving(From)
 pub type error =
@@ -36,25 +36,25 @@ pub let routes = (store: Store.t): Http.router<error> =>
 
   // GET /todos/:id
   ->Http.get("/todos/:id", req => {
-      let id = idParam(req)?
+      let id = try idParam(req)
       let Some(todo) = store->Store.get(id) else { return Error(NotFound(id)) }
       Ok(Http.json(todo))
     })
 
   // POST /todos  {"title": "..."}
   ->Http.post("/todos", req => {
-      let input: Todo.create = req->Http.Request.json?->Json.fromJson?
-      let title = Todo.validTitle(input.title)?
+      let input: Todo.create = try (try req->Http.Request.json)->Json.fromJson
+      let title = try Todo.validTitle(input.title)
       let todo = store->Store.add(title)
       Ok(Http.json(todo, ~status=201))
     })
 
   // PATCH /todos/:id  {"title": "...", "done": true}, keduanya opsional
   ->Http.patch("/todos/:id", req => {
-      let id = idParam(req)?
-      let changes: Todo.patch = req->Http.Request.json?->Json.fromJson?
+      let id = try idParam(req)
+      let changes: Todo.patch = try (try req->Http.Request.json)->Json.fromJson
       let title = switch changes.title {
-      | Some(t) => Some(Todo.validTitle(t)?)
+      | Some(t) => Some(try Todo.validTitle(t))
       | None => None
       }
       let updated = store->Store.update(id, todo => {
@@ -68,7 +68,7 @@ pub let routes = (store: Store.t): Http.router<error> =>
 
   // DELETE /todos/:id
   ->Http.delete("/todos/:id", req => {
-      let id = idParam(req)?
+      let id = try idParam(req)
       if !(store->Store.remove(id)) { return Error(NotFound(id)) }
       Ok(Http.noContent())
     })

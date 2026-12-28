@@ -3,7 +3,7 @@ let docs = "url=https%3A%2F%2Fhex.sh%2Fdocs"
 
 // The router with no socket (`Http.test`), on a database in memory.
 let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
-  let db = Store.connect("sqlite::memory:")?
+  let db = try Store.connect("sqlite::memory:")
   let secret = Bytes.fromString("a test secret of 32 bytes or more")
   let Ok(key) = Http.Cookie.key(secret) else { return Ok() }
   let app = routes({db, key})

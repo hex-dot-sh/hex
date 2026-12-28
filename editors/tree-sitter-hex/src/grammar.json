@@ -2815,11 +2815,15 @@
       }
     },
     "try_expression": {
-      "type": "PREC_LEFT",
-      "value": 9,
+      "type": "PREC_RIGHT",
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [
+          {
+            "type": "STRING",
+            "value": "try"
+          },
           {
             "type": "FIELD",
             "name": "value",
@@ -2829,8 +2833,36 @@
             }
           },
           {
-            "type": "STRING",
-            "value": "?"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "catch"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "{"
+                  },
+                  {
+                    "type": "REPEAT",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "switch_arm"
+                    }
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "}"
+                  }
+                ]
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
           }
         ]
       }

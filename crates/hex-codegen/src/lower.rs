@@ -957,7 +957,7 @@ struct Builder<'a, 'b> {
     cx: &'b mut Lowerer<'a>,
     /// The function's name, which its closures' names start with.
     name: String,
-    /// The function's return type, which `?` converts errors to.
+    /// The function's return type, which `try` converts errors to.
     ret: Type,
     /// The concrete type of each type variable of the function.
     subst: HashMap<TyVar, Type>,
@@ -1202,6 +1202,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             ExprKind::Switch { value, arms } => {
                 self.switch(expr, value, arms, true);
+            }
+            ExprKind::TryCatch { value, arms } => {
+                self.catch(expr, value, arms, true);
             }
             ExprKind::Block(stmts) if matches!(stmts.last(), Some(s) if matches!(s.kind, StmtKind::Expr(_))) =>
             {
@@ -1507,6 +1510,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
             ExprKind::Try(value) => self.try_(expr, value),
+            ExprKind::TryCatch { value, arms } => self.catch(expr, value, arms, false),
         }
     }
 
@@ -2432,6 +2436,25 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn switch(&mut self, expr: &Expr, value: &Expr, arms: &[Arm], tail: bool) -> VarId {
         let scrutinee = self.expr(value);
         let ty = self.type_at(value.span);
+        let result_ty = if tail {
+            Ty::Unit
+        } else {
+            self.ty_at(expr.span)
+        };
+        let result = self.var(result_ty);
+        self.arms(scrutinee, &ty, arms, (!tail).then_some(result));
+        result
+    }
+
+    /// The arms of a `switch` or a `catch`, matched against `scrutinee`:
+    /// the value of each is assigned to `result`, or returned without one.
+    pub(super) fn arms(
+        &mut self,
+        scrutinee: VarId,
+        ty: &Type,
+        arms: &[Arm],
+        result: Option<VarId>,
+    ) {
         let cases: Vec<Case> = arms
             .iter()
             .map(|arm| Case {
@@ -2439,28 +2462,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 guard: arm.guard.as_ref(),
             })
             .collect();
-        let result_ty = if tail {
-            Ty::Unit
-        } else {
-            self.ty_at(expr.span)
-        };
-        let result = self.var(result_ty);
         self.match_cases(
             scrutinee,
-            &ty,
+            ty,
             &cases,
             &mut |s, i| {
                 s.cover_body(&arms[i].body);
-                if tail {
-                    s.tail(&arms[i].body);
-                } else {
-                    let value = s.expr(&arms[i].body);
-                    s.push(Stmt::Assign(result, value));
+                match result {
+                    None => s.tail(&arms[i].body),
+                    Some(result) => {
+                        let value = s.expr(&arms[i].body);
+                        s.push(Stmt::Assign(result, value));
+                    }
                 }
             },
             None,
         );
-        result
     }
 
     /// A constructor with its payload: `Ok()`, `Some(x)`, `None`,

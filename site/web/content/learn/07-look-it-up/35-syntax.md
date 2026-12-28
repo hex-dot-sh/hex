@@ -21,9 +21,9 @@ There are no semicolons. A line ends an expression, unless the line ends with an
 These words are taken:
 
 ```text
-and as break continue derive downto else false for if
-impl in include let module mut opaque open pub rec return
-self switch to trait true type where while
+and as break catch continue derive downto else false for
+if impl in include let module mut opaque open pub rec
+return self switch to trait true try type where while
 ```
 
 ## Literals
@@ -55,7 +55,7 @@ From the tightest to the loosest:
 
 | Operators | Meaning |
 | --- | --- |
-| `f(x)` `a.b` `a[i]` `x->f(a)` `x?` | call, field, index, pipe, pass an error on |
+| `f(x)` `a.b` `a[i]` `x->f(a)` | call, field, index, pipe |
 | `-x` `!x` | minus, not |
 | `*` `/` `%` `*%` | times, divide, remainder, times that wraps |
 | `+` `-` `+%` `-%` | plus, minus, and the two that wrap |
@@ -64,7 +64,7 @@ From the tightest to the loosest:
 | `\|\|` | or |
 | `=` | change a `let mut` name, a `mut` field or an index |
 
-- `x->f(a)` is `f(x, a)`. The first row goes left to right, so `x->f(a)?` applies `?` to the whole call.
+- `x->f(a)` is `f(x, a)`. The first row goes left to right, and `try` takes the whole chain: `try x->f(a)` is `try (x->f(a))`.
 - Both sides of an operator have the same type. Nothing converts on its own.
 - There is no operator that joins text or arrays: write `` `${a}${b}` `` or `Array.concat`.
 - There are no operators on bits: `Int` has functions for them.
@@ -245,13 +245,14 @@ Lessons: [Records](/learn/records), [Variants](/learn/variants).
 
 | Written | Does |
 | --- | --- |
-| `x?` | gives the value of an `Ok`, or returns the error from this function |
-| `opt->Option.okOr(err)?` | the same for an `option` |
+| `try x` | gives the value of an `Ok`, or returns the error from this function |
+| `try x catch { \| E => v }` | gives the value of an `Ok`, or the case for the error |
+| `try opt->Option.okOr(err)` | the same for an `option` |
 | `return Error(e)` | leaves with an error |
-| `r->Error.context("reading")?` | adds what the program was doing |
+| `try r->Error.context("reading")` | adds what the program was doing |
 | `panic("why")` | stops this task: for bugs only |
 
-`?` turns the error into the error type of the function, when `@deriving(From)` or an `impl From` says how. `main` that returns an `Error` prints it and ends with status 1, and a panic in `main` with status 101.
+`try` turns the error into the error type of the function, when `@deriving(From)` or an `impl From` says how. `main` that returns an `Error` prints it and ends with status 1, and a panic in `main` with status 101.
 
 Lessons: [Results and errors](/learn/results), [Panics](/learn/panics).
 
@@ -305,7 +306,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 | `Show` | `${}` and `Console.log` | every type |
 | `Num` | `+`, `-`, `*`, `/`, `%` | the numbers, and types with an `impl` |
 | `Iterable` | `for x in` | collections, and types with an `impl` |
-| `From` | the conversion that `?` does | `@deriving(From)`, or an `impl` |
+| `From` | the conversion that `try` does | `@deriving(From)`, or an `impl` |
 
 An `impl` lives in the module of the trait or of the type. `@noEq`, `@noShow` and `@noWildcard` above a type take away its comparing, its printing, and the `_` in a `switch` over it.
 

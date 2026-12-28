@@ -93,7 +93,7 @@ Mutable state shared between tasks lives in `Shared` values. Cycles can form onl
 Hex has no exceptions and no effect annotations: failure is a value of type `result`, and io needs no marking, because the runtime suspends a task whenever it waits.
 
 - There is no null and no exception: absence is `option<'a>` and failure is `result<'a, 'e>`.
-- `?` returns early with a `result`'s error, converting it through the `From` trait; `@deriving(From)` writes those conversions for wrapper error types.
+- `try x` gives the `Ok` value of a `result` or returns early with its error, converting it through the `From` trait; `@deriving(From)` writes those conversions for wrapper error types. `try x catch { ... }` handles the error in place.
 - `panic` is for bugs only: it stops the current task and is not tracked in types. In a server, that one request fails with a 500 and the rest keep running; in `main`, the program exits with status 101.
 
 ```rescript
@@ -101,8 +101,8 @@ Hex has no exceptions and no effect annotations: failure is a value of type `res
 type loadError = ReadFailed(Fs.fsError) | ParseFailed(configError)
 
 let loadConfig = (path: string): result<config, loadError> => {
-  let text = Fs.readText(path)?     // Fs.fsError becomes loadError via From
-  Ok(Config.parse(text)?)
+  let text = try Fs.readText(path)     // Fs.fsError becomes loadError via From
+  Ok(try Config.parse(text))
 }
 
 // Tests swap real files for an in-memory override

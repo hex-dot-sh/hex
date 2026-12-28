@@ -2,7 +2,7 @@
 type portError = NotANumber(string) | OutOfRange(int)
 
 let readPort = (text: string): result<int, portError> => {
-  let port = Int.parse(text)->Option.okOr(NotANumber(text))?
+  let port = try Int.parse(text)->Option.okOr(NotANumber(text))
   if port < 1 || port > 65535 { return Error(OutOfRange(port)) }
   Ok(port)
 }

@@ -1,0 +1,47 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type e = Empty | Bad(string)\\n\\\n         let missing = (r: result<int, e>) => try r catch {\\n| Empty => 0\\n}\\n\\\n         let other = (r: result<int, e>) => try r catch {\\n| Empty => \\\"zero\\\"\\n| _ => 1\\n}\\n\\\n         let option = (o: option<int>) => try o catch {\\n| Empty => 0\\n}\\n\\\n         let useless = (r: result<int, e>) => try r catch {\\n| _ => 0\\n| Empty => 1\\n}\\n\\\n         let whole = (r: result<int, e>) => try r catch {\\n| Error(_) => 0\\n}\\n\")"
+---
+missing: result<int, e> => int
+other: result<int, e> => int
+option: option<int> => int
+useless: result<int, e> => int
+whole: result<int, e> => int
+
+error: `catch` does not handle every error
+ --> test.hex:2:42
+  |
+2 | let missing = (r: result<int, e>) => try r catch {
+  |                                          ^ missing case: `Bad(_)`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: mismatched types
+ --> test.hex:6:12
+  |
+5 | let other = (r: result<int, e>) => try r catch {
+  |                                        - the `Ok` value here sets the type of each case
+6 | | Empty => "zero"
+  |            ^^^^^^ expected `int`, found `string`
+
+error: `try` works on `result`, not `option`
+ --> test.hex:9:38
+  |
+9 | let option = (o: option<int>) => try o catch {
+  |                                      ^ this is an `option`
+  |
+  = help: use `value ?? fallback` or `let Some(x) = value else { return ... }`, or turn it into a `result`: `try value->Option.okOr(error)`
+
+warning: unreachable case
+  --> test.hex:14:3
+   |
+14 | | Empty => 1
+   |   ^^^^^ the cases above already match every value this matches
+   |
+   = help: remove it, or move it above the cases that cover it
+
+error: mismatched types
+  --> test.hex:17:3
+   |
+17 | | Error(_) => 0
+   |   ^^^^^^^^ expected `e`, found `result<'a, 'b>`

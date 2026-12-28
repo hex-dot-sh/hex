@@ -2,7 +2,7 @@
 
 Hex adalah bahasa baru: sintaks ReScript, compile ke binary native, data
 immutable dengan `let mut` (copy-on-write), reference counting tanpa GC,
-error lewat `result` dan `?`, concurrency dengan `Task`/`Shared`/`Channel`
+error lewat `result` dan `try`, concurrency dengan `Task`/`Shared`/`Channel`
 tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 
 ## Sumber kebenaran
@@ -21,7 +21,8 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   `unique`/`local`, pointer mentah, FFI ke C, `import` (modul dipakai
   dengan namanya: paket sendiri, `hex.toml`, lalu bawaan `hex/...`; D138).
 - Ada: `let` (immutable), `let mut` dan field `mut` (copy-on-write),
-  `return`, `?` (singkatan return + From), `let ... else`, trait kecil
+  `return`, `try` (singkatan return + From) dengan `catch`, `??` untuk
+  `option`, `let ... else`, trait kecil
   (Eq/Ord/Hash/Show otomatis), `@deriving(Json, From)`, `pub`, `opaque`.
 - `panic` hanya menghentikan task-nya; di `main` keluar dengan status 101.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).

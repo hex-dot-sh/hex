@@ -25,8 +25,8 @@ pub let prepare = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
 
 /** Opens the SQLite database at `url`, with the table of links in it. */
 pub let connect = (url: string): result<Sqlite.t, Sql.sqlError> => {
-  let db = Sqlite.connect(url)?
-  prepare(db)?
+  let db = try Sqlite.connect(url)
+  try prepare(db)
   Ok(db)
 }
 
@@ -44,31 +44,29 @@ pub let add = (
     ("host", Sql.Text(url->Url.hostname)),
     ("added", Sql.Text(at->Date.toISOString)),
   ]
-  let _ =
-    db
-    ->Sql.execute(
-      "insert into links (url, title, host, added) values (:url, :title, :host, :added)",
-      [],
-      ~named=fields,
-    )?
-  let saved: array<link> =
-    db
-    ->Sql.execute(
-      "select id, url, title, host, added from links where url = :url",
-      [],
-      ~named=[("url", Sql.Text(href))],
-    )?
-    ->Sql.rows?
+  let _ = try db
+  ->Sql.execute(
+    "insert into links (url, title, host, added) values (:url, :title, :host, :added)",
+    [],
+    ~named=fields,
+  )
+  let saved: array<link> = try (try db
+  ->Sql.execute(
+    "select id, url, title, host, added from links where url = :url",
+    [],
+    ~named=[("url", Sql.Text(href))],
+  ))
+  ->Sql.rows
   saved->Array.at(0)->Option.okOr(Sql.Decode(`${href} was not saved`))
 }
 
 /** Every link, oldest first. */
 pub let all = (db: Sql.t<'d>): result<array<link>, Sql.sqlError> =>
-  db
+  (try db
   ->Sql.execute(
     "select id, url, title, host, added from links order by id",
     [],
-  )?
+  ))
   ->Sql.rows
 
 /** The links of each host: hosts by name, a host's links newest first. */

@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 /// The version, which `examples/` and the site use too.
-const TAG: &str = "v0.0.1";
+const TAG: &str = "v0.0.2";
 
 /// The text of `src/htmx.hex`.
 pub fn source() -> &'static str {

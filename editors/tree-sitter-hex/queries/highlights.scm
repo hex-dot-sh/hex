@@ -64,6 +64,8 @@
 "if" @keyword.conditional
 "else" @keyword.conditional
 "switch" @keyword.conditional
+"try" @keyword.conditional
+"catch" @keyword.conditional
 
 ; Literals
 (integer) @number

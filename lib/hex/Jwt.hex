@@ -331,7 +331,7 @@ pub let verify = (
   let [first, second, third] = parts else {
     return Error(Malformed("a token is three parts with a dot between them"))
   }
-  let header = objectOf(partJson(first, "header")?, "header")?
+  let header = try objectOf(try partJson(first, "header"), "header")
   if header->Map.get("crit") != None {
     return Error(
       Malformed("the token has critical headers, which are not known"),
@@ -348,7 +348,7 @@ pub let verify = (
     | None => return Error(Malformed("the key id of the token is not a text"))
     }
   }
-  let key = keyFor(entries, kid, alg)?
+  let key = try keyFor(entries, kid, alg)
   let Some(signature) = decode(third) else {
     return Error(Malformed("the signature of the token is not base64url"))
   }
@@ -356,16 +356,16 @@ pub let verify = (
     return Error(BadSignature)
   }
 
-  let payload = partJson(second, "payload")?
-  let claims = objectOf(payload, "payload")?
+  let payload = try partJson(second, "payload")
+  let claims = try objectOf(payload, "payload")
   if textIn(claims, "iss") != Some(issuer) { return Error(WrongIssuer) }
   if !isFor(claims, audience) { return Error(WrongAudience) }
   let now = Int.toFloat(Date.now()) / 1000.0
-  let Some(exp) = timeIn(claims, "exp")? else {
+  let Some(exp) = try timeIn(claims, "exp") else {
     return Error(Malformed("the token has no expiry"))
   }
   if now >= exp { return Error(Expired) }
-  switch timeIn(claims, "nbf")? {
+  switch try timeIn(claims, "nbf") {
   | Some(nbf) if now < nbf => return Error(NotYetValid)
   | _ => ()
   }

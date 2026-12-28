@@ -82,7 +82,7 @@ Env.withVars(vars, () =&gt; Env.all()-&gt;Map.get(&quot;B&quot;)) == Some(&quot;
 <p>Why <code>load</code> could not give a configuration (D156, D339): a variable that
 is missing or cannot be read as its field's type, the first one found; or
 every rule of <code>Validate</code> that the values break, each with the name of its
-variable as its <code>path</code>. Shown one per line after <code>environment:</code>, as <code>?</code>
+variable as its <code>path</code>. Shown one per line after <code>environment:</code>, as <code>try</code>
 in <code>main</code> prints it.</p>
 <h4>Examples</h4>
 <pre><code class="language-hex">let missing = Env.Unreadable({variable: &quot;PORT&quot;, message: &quot;missing&quot;})
@@ -118,7 +118,7 @@ type config = {
 }
 
 pub let main = _ =&gt; {
-  let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG
+  let config: config = try Env.load()   // PORT, DATABASE_URL and DEBUG
   Server.run(config)
 }
 </code></pre>

@@ -13122,6 +13122,13 @@ dijawab D377 (`0.1.0-pre.1`).
     ekspresi, dan tipe error-nya tetap satu dan dicek lengkap. `panic`
     tidak tertangkap. (c) harus menyatukan beberapa tipe error.
   - **Keputusan (Damaera, 2026-12-28):** (b).
-- **Yang belum:** prioritas `try` terhadap `->` dan `??`, dan nasib `?`
-  lama (hilang, atau error yang menyarankan `try`). Dikerjakan sesudah D409.
-- **Status:** diputuskan, belum dibuat.
+- **Prioritas (pilihan saat dibuat):** awalan setingkat `-` dan `!`, seperti
+  `await` di JS. `try a->f(b) ?? c` berarti `(try a->f(b)) ?? c`; untuk
+  meneruskan rantai ditulis `(try x)->g`.
+- **`?` lama (Damaera, 2026-12-28):** dihapus. `x?` menjadi error yang
+  menyarankan `try x`. `try` dan `catch` menjadi kata kunci. Bentuk
+  `x??` dan `x? ?? b` di D409 karena itu tidak ada lagi: tulis
+  `try try x` dan `try x ?? b`.
+- **Di luar repo ini:** paket htmx, Turso, Ui dan Cloudflare masih memakai
+  `?` dan harus diubah sebelum memakai versi ini.
+- **Status:** diputuskan dan dibuat.

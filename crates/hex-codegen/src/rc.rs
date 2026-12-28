@@ -64,7 +64,7 @@
 //! # Releases of a known shape (T83)
 //!
 //! Where lowering tells the shape of an object (`shape`: after a `switch`
-//! tested its constructor, for a record, a `?`, a closure's environment),
+//! tested its constructor, for a record, a `try`, a closure's environment),
 //! its `dec` checks whether it is unique and, if so, releases its fields
 //! and frees it itself, without the drop function. A field read just
 //! before is moved out instead, so the read's `inc` and the release's

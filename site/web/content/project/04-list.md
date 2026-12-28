@@ -20,7 +20,7 @@ let toResponse = (e: appError): Http.response =>
   }
 
 let home = (db: Sql.t<'d>): result<Http.response, appError> => {
-  let notes = Store.all(db)->Result.mapError(e => Database(e))?
+  let notes = try Store.all(db)->Result.mapError(e => Database(e))
   Ok(Http.html(Pages.home(notes)))
 }
 
@@ -71,21 +71,20 @@ pub let home = (notes: array<Tables.note>) =>
 ```hex file=src/main.hex
 // A first note, so a new database has something to show.
 let welcome = (db: Sql.t<'d>): result<unit, Error.t> => {
-  let notes = Store.all(db)->Error.context("reading the notes")?
+  let notes = try Store.all(db)->Error.context("reading the notes")
   if Array.length(notes) == 0 {
-    let _ =
-      Store.add(db, "Welcome", "Your first note.")
-      ->Error.context("writing the first note")?
+    let _ = try Store.add(db, "Welcome", "Your first note.")
+    ->Error.context("writing the first note")
   }
   Ok()
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let db = Sqlite.connect("notes.db")->Error.context("opening notes.db")?
-  db->Query.migrate(Schemas.notes)->Error.context("migrating")?
-  welcome(db)?
+  let db = try Sqlite.connect("notes.db")->Error.context("opening notes.db")
+  try db->Query.migrate(Schemas.notes)->Error.context("migrating")
+  try welcome(db)
   Console.log("listening on http://localhost:8080")
-  Http.serve(App.routes(db), ~port=8080)?
+  try Http.serve(App.routes(db), ~port=8080)
   Ok()
 }
 ```

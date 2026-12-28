@@ -74,6 +74,7 @@ fn is_keyword(kind: TokenKind) -> bool {
         kind,
         And | As
             | Break
+            | Catch
             | Continue
             | Derive
             | Downto
@@ -94,6 +95,7 @@ fn is_keyword(kind: TokenKind) -> bool {
             | Return
             | SelfValue
             | Switch
+            | Try
             | To
             | Trait
             | True

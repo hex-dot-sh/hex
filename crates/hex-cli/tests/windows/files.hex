@@ -2,14 +2,14 @@
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let dir = "hex-files-test"
   let _ = Fs.remove(dir, ~recursive=true)
-  Fs.mkdir(`${dir}/a/b`, ~recursive=true)?
-  Fs.writeText(`${dir}/a/b/héllo.txt`, "satu\ndua\n")?
-  Fs.copy(`${dir}/a`, `${dir}/c`)?
-  Console.log(Fs.readText(`${dir}/c/b/héllo.txt`)?)
-  Console.log(Fs.readDir(`${dir}/c/b`)?->Array.map(e => (e.name, e.isDir)))
+  try Fs.mkdir(`${dir}/a/b`, ~recursive=true)
+  try Fs.writeText(`${dir}/a/b/héllo.txt`, "satu\ndua\n")
+  try Fs.copy(`${dir}/a`, `${dir}/c`)
+  Console.log(try Fs.readText(`${dir}/c/b/héllo.txt`))
+  Console.log((try Fs.readDir(`${dir}/c/b`))->Array.map(e => (e.name, e.isDir)))
   Console.log(Fs.readText(`${dir}/none`))
   Console.log(Fs.mkdir(`${dir}/a`)->Result.isOk)
-  Fs.remove(dir, ~recursive=true)?
+  try Fs.remove(dir, ~recursive=true)
   Console.log(Fs.readDir(dir)->Result.isOk)
   let start = Time.now()
   Task.sleep(~ms=20)

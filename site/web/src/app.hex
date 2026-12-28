@@ -20,13 +20,13 @@ let contentPage = (
   group: Content.group,
   slug: string,
 ) => {
-  let api = loadApi()?
-  let pages = loadContent(group)?
+  let api = try loadApi()
+  let pages = try loadContent(group)
   // Everything under Learn has one side column.
   let around = Pages.learnSide(
-    loadContent(Content.Learn)?,
-    loadContent(Content.Project)?,
-    loadContent(Content.Guides)?,
+    try loadContent(Content.Learn),
+    try loadContent(Content.Project),
+    try loadContent(Content.Guides),
   )
   // A guide stands among the guides of its kind: an area of the library, or
   // a language the reader comes from.
@@ -126,25 +126,25 @@ pub let routes = (
       }
     | Routes.Stylesheet => Ok(Stylesheet.response())
     | Routes.StdIndex => {
-      let api = loadApi()?
-      page(Pages.stdIndex(api, ~guides=content(Content.Guides)?))
+      let api = try loadApi()
+      page(Pages.stdIndex(api, ~guides=try content(Content.Guides)))
     }
     | Routes.StdAll => {
-      let api = loadApi()?
+      let api = try loadApi()
       page(Listing.page(api))
     }
     | Routes.Learn => {
-      let lessons = content(Content.Learn)?
-      let steps = content(Content.Project)?
-      let guides = content(Content.Guides)?
+      let lessons = try content(Content.Learn)
+      let steps = try content(Content.Project)
+      let guides = try content(Content.Guides)
       page(Pages.learn(lessons, steps, guides))
     }
     | Routes.Lesson({lesson: slug}) =>
       contentPage(content, loadApi, Content.Learn, slug)
     | Routes.Project => {
-      let lessons = content(Content.Learn)?
-      let steps = content(Content.Project)?
-      let guides = content(Content.Guides)?
+      let lessons = try content(Content.Learn)
+      let steps = try content(Content.Project)
+      let guides = try content(Content.Guides)
       page(
         Pages.project(steps, ~around=Pages.learnSide(lessons, steps, guides)),
       )
@@ -154,23 +154,23 @@ pub let routes = (
     | Routes.Guide({area: slug}) =>
       contentPage(content, loadApi, Content.Guides, slug)
     | Routes.SearchJson => {
-      let api = loadApi()?
+      let api = try loadApi()
       let mut pages = []
       for group in Content.groups() {
-        pages->Array.push((group, content(group)?))
+        pages->Array.push((group, try content(group)))
       }
       Ok(Http.json(Search.json(Search.all(pages, api))))
     }
     | Routes.Sitemap => {
       let all: Content.all = {
-        learn: content(Content.Learn)?,
-        project: content(Content.Project)?,
-        guides: content(Content.Guides)?,
+        learn: try content(Content.Learn),
+        project: try content(Content.Project),
+        guides: try content(Content.Guides),
       }
-      Ok(sitemap(paths(loadApi()?, ~content=all)))
+      Ok(sitemap(paths(try loadApi(), ~content=all)))
     }
     | Routes.Std({name: name}) => {
-      let api = loadApi()?
+      let api = try loadApi()
       switch Api.find(api, name) {
       | Some(found) => page(Pages.std(api, found))
       | None => notFound()

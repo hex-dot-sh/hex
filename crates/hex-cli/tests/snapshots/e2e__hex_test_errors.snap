@@ -8,6 +8,6 @@ error: the test `testTwo` must take nothing and give `unit` or a `result`
 1 | let testTwo = (n: int) => Test.equal(n, 2)
   |     ^^^^^^^ its type is `int => unit`
   |
-  = help: a function named `test...` in a `.test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)
+  = help: a function named `test...` in a `.test.hex` file is a test: write it as `() => { ... }`, or return `Ok()` and use `try` (stdlib §7)
 
 hex: could not build `calcbad` (1 error)

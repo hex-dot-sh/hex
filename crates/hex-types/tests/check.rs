@@ -139,8 +139,8 @@ fn coalesce() {
          let pick = (a, b) => a ?? b\n\
          let chain = (a: option<int>, b: option<int>) => a ?? b ?? 0\n\
          let find = (id: int): result<option<string>, string> => if id > 0 { Ok(None) } else { Error(\"no\") }\n\
-         let name = (id: int): result<string, string> => Ok(find(id)? ?? \"guest\")\n\
-         let twice = (r: result<result<int, string>, string>): result<int, string> => Ok((r?)?)\n\
+         let name = (id: int): result<string, string> => Ok(try find(id) ?? \"guest\")\n\
+         let twice = (r: result<result<int, string>, string>): result<int, string> => Ok(try (try r))\n\
          let early = (o: option<int>): string => {\n  let n = o ?? return \"none\"\n  `${n}`\n}\n\
          let inner = (o: option<option<int>>) => o ?? None\n"
     ));
@@ -155,6 +155,32 @@ fn coalesce_errors() {
          let both = (a: option<int>, b: option<int>) => a ?? b\n\
          let grown = (age: option<int>) => age ?? 0 > 17\n\
          let other = (n: option<int>) => n ?? \"zero\"\n"
+    ));
+}
+
+#[test]
+fn catch() {
+    // D410: the cases match the error, and give the type of `Ok` or leave.
+    insta::assert_snapshot!(dump(
+        "type e = Empty | Bad(string)\n\
+         type color = Red | Blue\n\
+         let all = (r: result<int, e>) => try r catch {\n| Empty => 0\n| Bad(s) => String.length(s)\n}\n\
+         let leave = (r: result<int, e>): option<int> => {\n  let n = try r catch {\n  | _ => return None\n  }\n  Some(n)\n}\n\
+         let infer = r => try r catch {\n| Empty => 1\n| Bad(_) => 2\n}\n\
+         let hint = (r: result<color, string>) => try r catch {\n| _ => Blue\n}\n\
+         let top = try Int.parse(\"1\")->Option.okOr(\"no\") catch {\n| _ => 0\n}\n"
+    ));
+}
+
+#[test]
+fn catch_errors() {
+    insta::assert_snapshot!(dump(
+        "type e = Empty | Bad(string)\n\
+         let missing = (r: result<int, e>) => try r catch {\n| Empty => 0\n}\n\
+         let other = (r: result<int, e>) => try r catch {\n| Empty => \"zero\"\n| _ => 1\n}\n\
+         let option = (o: option<int>) => try o catch {\n| Empty => 0\n}\n\
+         let useless = (r: result<int, e>) => try r catch {\n| _ => 0\n| Empty => 1\n}\n\
+         let whole = (r: result<int, e>) => try r catch {\n| Error(_) => 0\n}\n"
     ));
 }
 
@@ -644,30 +670,30 @@ fn divergence_errors() {
          let j = (xs: array<option<int>>) => {\n  for Some(x) in xs { () }\n}\n\
          let k = () => {\n  for i in 0 to 9u8 { () }\n}\n\
          let l = (o: option<int>) => {\n  let Some(v) = o else {\n    if true { return 1 }\n  }\n  v\n}\n\
-         let m = Some(1)?\n\
+         let m = try Some(1)\n\
          let n = (): int => {\n  return\n}\n"
     ));
 }
 
 #[test]
-fn question_mark() {
+fn try_gives_or_returns() {
     insta::assert_snapshot!(dump(
         "type dbError = NotFound(int) | Timeout\n\
          type configError = Missing(string)\n\
          @deriving(From)\ntype appError = Database(dbError) | Config(configError) | Other\n\
          let load = (id: int): result<string, dbError> =>\n  if id > 0 { Ok(\"ada\") } else { Error(NotFound(id)) }\n\
          let config = (): result<int, configError> => Ok(1)\n\
-         let start = (): result<unit, appError> => {\n  let id = config()?\n  let name = load(id)?\n  Ok()\n}\n\
-         let same = (): result<string, dbError> => {\n  let name = load(1)?\n  Ok(name)\n}\n\
-         let inferred = () => {\n  let name = load(1)?\n  Ok(name)\n}\n\
-         let inner = (f: () => result<int, dbError>) => () => {\n  let n = f()?\n  Ok(n + 1)\n}\n\
+         let start = (): result<unit, appError> => {\n  let id = try config()\n  let name = try load(id)\n  Ok()\n}\n\
+         let same = (): result<string, dbError> => {\n  let name = try load(1)\n  Ok(name)\n}\n\
+         let inferred = () => {\n  let name = try load(1)\n  Ok(name)\n}\n\
+         let inner = (f: () => result<int, dbError>) => () => {\n  let n = try f()\n  Ok(n + 1)\n}\n\
          let dropped = () => {\n  let _ = load(1)\n  ()\n}\n\
-         let generic = (r: result<int, 'e>): result<int, 'e> => {\n  let n = r?\n  Ok(n)\n}\n"
+         let generic = (r: result<int, 'e>): result<int, 'e> => {\n  let n = try r\n  Ok(n)\n}\n"
     ));
 }
 
 #[test]
-fn question_mark_errors() {
+fn try_errors() {
     insta::assert_snapshot!(dump(
         "type dbError = NotFound(int)\n\
          type netError = Down\n\
@@ -676,12 +702,12 @@ fn question_mark_errors() {
          @deriving(From)\ntype dup = A(dbError) | B(dbError)\n\
          let load = (): result<int, dbError> => Ok(1)\n\
          let net = (): result<int, netError> => Ok(1)\n\
-         let a = (o: option<int>): result<int, string> => {\n  let v = o?\n  Ok(v)\n}\n\
-         let b = (): int => {\n  let v = load()?\n  v\n}\n\
-         let c = (): result<int, appError> => {\n  let v = net()?\n  Ok(v)\n}\n\
-         let d = (): result<int, plain> => {\n  let v = load()?\n  Ok(v)\n}\n\
-         let e = (): result<int, string> => {\n  let v = load()?\n  Ok(v)\n}\n\
-         let f = (n: int): result<int, string> => {\n  let v = n?\n  Ok(v)\n}\n\
+         let a = (o: option<int>): result<int, string> => {\n  let v = try o\n  Ok(v)\n}\n\
+         let b = (): int => {\n  let v = try load()\n  v\n}\n\
+         let c = (): result<int, appError> => {\n  let v = try net()\n  Ok(v)\n}\n\
+         let d = (): result<int, plain> => {\n  let v = try load()\n  Ok(v)\n}\n\
+         let e = (): result<int, string> => {\n  let v = try load()\n  Ok(v)\n}\n\
+         let f = (n: int): result<int, string> => {\n  let v = try n\n  Ok(v)\n}\n\
          let g = () => {\n  load()\n  ()\n}\n\
          let h = (xs: array<int>) => {\n  for x in xs { load() }\n}\n"
     ));
@@ -1314,14 +1340,14 @@ fn stdlib_errors() {
 }
 
 #[test]
-fn question_mark_into_error_t() {
+fn try_into_error_t() {
     insta::assert_snapshot!(dump(
         "type myError = Bad(int)\n\
          let load = (): result<int, myError> => Ok(1)\n\
-         let run = (): result<int, Error.t> => {\n  let n = load()?\n  let _ = Fs.readText(\"x\")?\n  Ok(n)\n}\n\
-         let inferred = (): result<string, Error.t> => {\n  let text = Fs.readText(\"x\")->Error.context(\"reading x\")?\n  Ok(text)\n}\n\
-         let failing = (n: int): result<int, Error.t> => {\n  if n < 0 { Error.fail(\"negative\")? }\n  Ok(n)\n}\n\
-         let noShow = (r: result<int, int => int>): result<int, Error.t> => {\n  let v = r?\n  Ok(v)\n}\n"
+         let run = (): result<int, Error.t> => {\n  let n = try load()\n  let _ = try Fs.readText(\"x\")\n  Ok(n)\n}\n\
+         let inferred = (): result<string, Error.t> => {\n  let text = try Fs.readText(\"x\")->Error.context(\"reading x\")\n  Ok(text)\n}\n\
+         let failing = (n: int): result<int, Error.t> => {\n  if n < 0 { try Error.fail(\"negative\") }\n  Ok(n)\n}\n\
+         let noShow = (r: result<int, int => int>): result<int, Error.t> => {\n  let v = try r\n  Ok(v)\n}\n"
     ));
 }
 
@@ -1600,7 +1626,7 @@ let scheme = (u: Url.t) => u.scheme
 fn builtin_impls_are_checked() {
     // T101 (D77, D78): `impl`s of the built-in traits. Eq gives `==` to a
     // type that holds a function; Ord alone keeps the structural Eq; Num
-    // gives the operators; Iterable gives `for`; From gives `?`. Calls
+    // gives the operators; Iterable gives `for`; From gives `try`. Calls
     // through the built-in traits need the trait, as an operator does.
     insta::assert_snapshot!(dump(
         r#"type user = {id: int, name: string}
@@ -1668,8 +1694,8 @@ let firstWord = (s: stack<string>) => {
   None
 }
 let both = (): result<int, appError> => {
-  let a = load()?
-  let b = code()?
+  let a = try load()
+  let b = try code()
   Ok(a + b)
 }
 let shown = x => Show.show(x)
@@ -1816,7 +1842,7 @@ fn impls_live_with_their_trait_or_type() {
 #[test]
 fn opt_outs_keep_show() {
     // T102: `@noShow` still has Show and Eq. `@noEq` still has Show, and an
-    // `impl Eq` gives equality back. `?` can convert a hidden error.
+    // `impl Eq` gives equality back. `try` can convert a hidden error.
     insta::assert_snapshot!(dump(
         "@noShow\n\
          type secret = {value: string}\n\
@@ -1833,7 +1859,7 @@ fn opt_outs_keep_show() {
          let paid = (a: money, b: money) => a == b\n\
          let person = (u: user) => u == u\n\
          let fail = (s: secret): result<int, secret> => Error(s)\n\
-         let run = (): result<int, Error.t> => {\n  let n = fail({value: \"x\"})?\n  Ok(n)\n}\n"
+         let run = (): result<int, Error.t> => {\n  let n = try fail({value: \"x\"})\n  Ok(n)\n}\n"
     ));
 }
 
@@ -2796,15 +2822,15 @@ let shown = `${Flag.MissingFlag("--port")}`
 #[test]
 fn closure_hints_take_the_arguments_before_them() {
     // T75: in `router->Http.post(path, req => ...)` the closure's error type
-    // is the router's, so its first `?` converts an `httpError` with From
+    // is the router's, so its first `try` converts an `httpError` with From
     // rather than fixing the type to `httpError`.
     insta::assert_snapshot!(dump(
         "@deriving(From)\ntype error = BadJson(Http.httpError) | Missing(string)\n\
          let toResponse = (e: error): Http.response => Http.text(\"bad\", ~status=400)\n\
          let need = (s: string): result<string, error> => if s == \"\" { Error(Missing(s)) } else { Ok(s) }\n\
          let app = () =>\n  Http.router(~onError=toResponse)\n  \
-         ->Http.post(\"/\", req => {\n    let body = req->Http.Request.json?\n    \
-         let _ = need(\"x\")?\n    Ok(Http.json(body))\n  })\n"
+         ->Http.post(\"/\", req => {\n    let body = try req->Http.Request.json\n    \
+         let _ = try need(\"x\")\n    Ok(Http.json(body))\n  })\n"
     ));
 }
 
@@ -2812,7 +2838,7 @@ fn closure_hints_take_the_arguments_before_them() {
 fn test_files_see_private_items_and_default_to_error_t() {
     // T76 (stdlib §7, D42): `calc.test.hex` is read with `calc.hex`, and
     // sees its private items; a test without an annotation returns
-    // `Error.t`, so `?` converts any error; `tester` is not a test; a test
+    // `Error.t`, so `try` converts any error; `tester` is not a test; a test
     // must take nothing.
     let mut loader = hex_types::MemoryLoader::default();
     loader.files.insert(
@@ -2821,8 +2847,8 @@ fn test_files_see_private_items_and_default_to_error_t() {
     );
     loader.files.insert(
         "calc.test.hex".into(),
-        "let testTwoErrors = () => {\n  let n = Int.parse(\"x\")->Option.okOr(\"not a number\")?\n  \
-         let text = Fs.readText(\"f\")?\n  Test.equal(add(n, secret), String.length(text))\n  Ok()\n}\n\
+        "let testTwoErrors = () => {\n  let n = try Int.parse(\"x\")->Option.okOr(\"not a number\")\n  \
+         let text = try Fs.readText(\"f\")\n  Test.equal(add(n, secret), String.length(text))\n  Ok()\n}\n\
          let testPlain = () => Test.equal(secret, 2)\n\
          let tester = (n: int) => n\n\
          let testBad = (n: int) => n\n"
@@ -3035,11 +3061,11 @@ fn the_driver_opens_the_database() {
 let listen = (db: Postgres.t, channel: string) => db->Sql.executeMultiple(`listen ${channel}`)
 
 let both = (): result<unit, Sql.sqlError> => {
-  let pg = Postgres.connect("postgres://localhost/app")?
-  let lite = Sqlite.connect("sqlite:cache.db")?
-  let _ = count(pg)?
-  let _ = count(lite)?
-  listen(pg, "jobs")?
+  let pg = try Postgres.connect("postgres://localhost/app")
+  let lite = try Sqlite.connect("sqlite:cache.db")
+  let _ = try count(pg)
+  let _ = try count(lite)
+  try listen(pg, "jobs")
   listen(lite, "jobs")
 }
 

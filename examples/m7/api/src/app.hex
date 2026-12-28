@@ -36,14 +36,14 @@ let added = (
   db: Sqlite.t,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let form = req->Http.Request.formData->Result.mapError(e => Request(e))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Request(e))
   let sent = Map.fromEntries(Form.entries(form))
   let input: Contract.Expense.create =
-    req->Http.Request.formAs->Result.mapError(e => Request(e))?
+    try req->Http.Request.formAs->Result.mapError(e => Request(e))
   switch Validate.check(input) {
   | Error(errors) => Ok(Http.html(Pages.form(sent, errors), ~status=422))
   | Ok(input) => {
-    let e = db_(Store.add(db, input))?
+    let e = try db_(Store.add(db, input))
     Ok(Http.html(Html.p([Html.id("add")], [Html.text(`Added ${e.title}.`)])))
   }
   }
@@ -54,19 +54,19 @@ pub let app = (db: Sqlite.t, ~writes: bool): Http.router<appError> => {
   let pages = (req: Http.request, r: Contract.Routes.t) =>
     switch r {
     | Home({q}) => {
-      let found = db_(Store.list(db, ~q=q->Option.getOr("")))?
+      let found = try db_(Store.list(db, ~q=q->Option.getOr("")))
       Ok(Http.html(Pages.home(found, ~writes)))
     }
     | Add => if writes { added(db, req) } else { Error(ReadOnly) }
     | About => Ok(Http.html(Pages.aboutPage()))
     | Export => {
-      let all = db_(Store.list(db))?
+      let all = try db_(Store.list(db))
       let res = Http.text(Contract.Csv.text(all))
       let mut headers = res.headers
       headers->Http.Headers.set("content-type", "text/csv; charset=utf-8")
       Ok({...res, headers})
     }
-    | Totals => Ok(Http.json(db_(Store.totals(db))?))
+    | Totals => Ok(Http.json(try db_(Store.totals(db))))
     | List | Create => Http.Contract.handle(contract, req, r)
     }
   Http.router(~onError=toResponse)->Http.contract(contract)->Http.routes(pages)

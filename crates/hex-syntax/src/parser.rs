@@ -1669,7 +1669,6 @@ impl Parser<'_> {
     /// with `&&` and `||` without parentheses, as in JavaScript (D409).
     fn coalesce(&mut self, lhs: Expr, op: Span) -> PResult<Expr> {
         use TokenKind::*;
-        // `x??` was `?` twice before `??` was an operator.
         if matches!(
             self.peek().kind,
             RParen | RBracket | RBrace | Comma | Dot | Arrow | Question | Pipe | Eof
@@ -1677,7 +1676,7 @@ impl Parser<'_> {
             let value = self.file.slice(lhs.span);
             let help = format!(
                 "`??` takes a fallback for `None`, as in `{value} ?? 0`; to return the error of \
-                 a `result` in a `result`, write `({value}?)?`"
+                 a `result`, write `try {value}`"
             );
             let diagnostic = self
                 .expected_error("a value after `??`")
@@ -1769,11 +1768,38 @@ impl Parser<'_> {
         self.report(diagnostic);
     }
 
-    /// `-x`, `!x`, or a postfix expression.
+    /// `try x`, or `try x catch { | E => ... }` (§11, D410). It takes what
+    /// `-` and `!` take, as `await` in JavaScript: `try a->f ?? b` is
+    /// `(try a->f) ?? b`.
+    fn try_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let value = Box::new(self.unary()?);
+        if self.eat(TokenKind::Catch).is_none() {
+            return Ok(Expr {
+                kind: ExprKind::Try(value),
+                span: self.since(start),
+            });
+        }
+        if !self.at(TokenKind::LBrace) {
+            let diagnostic = self
+                .expected_error("`{` to start the cases of the error")
+                .with_help("write the cases in braces: `try x catch { | NotFound => 0 }`");
+            return Err(self.report(diagnostic));
+        }
+        let open = self.bump();
+        let arms = self.with_newlines(true, |p| p.arms(open));
+        Ok(Expr {
+            kind: ExprKind::TryCatch { value, arms },
+            span: self.since(start),
+        })
+    }
+
+    /// `-x`, `!x`, `try x`, or a postfix expression.
     fn unary(&mut self) -> PResult<Expr> {
         let op = match self.peek().kind {
             TokenKind::Minus => UnaryOp::Neg,
             TokenKind::Bang => UnaryOp::Not,
+            TokenKind::Try => return self.nested(Self::try_expr),
             _ => return self.postfix(),
         };
         let op_token = self.bump();
@@ -1787,7 +1813,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Calls, fields, indexing, `?` and pipes, strictly left to right
+    /// Calls, fields, indexing and pipes, strictly left to right
     /// (level 1 of reference §3). Only `->` may start a new line.
     fn postfix(&mut self) -> PResult<Expr> {
         let mut expr = self.primary()?;
@@ -1832,8 +1858,25 @@ impl Parser<'_> {
                         name,
                     }
                 }
+                // `x?` was `try x` before D410.
                 TokenKind::Question if same_line => {
-                    self.bump();
+                    let question = self.bump();
+                    let value = self.file.slice(expr.span);
+                    let written = match self.peek().kind {
+                        TokenKind::Dot | TokenKind::Arrow | TokenKind::LBracket => {
+                            format!("(try {value})")
+                        }
+                        _ => format!("try {value}"),
+                    };
+                    let diagnostic = Diagnostic::error(
+                        "`?` after a value is written `try` before it",
+                        question.span,
+                    )
+                    .with_label("not an operator")
+                    .with_help(format!(
+                        "to take the `Ok` value, or return the error, write `{written}`"
+                    ));
+                    self.report(diagnostic);
                     ExprKind::Try(Box::new(expr))
                 }
                 TokenKind::Arrow => {
@@ -2448,7 +2491,7 @@ impl Parser<'_> {
             }
             if self.at(TokenKind::Eof) {
                 self.report(
-                    Diagnostic::error("unclosed switch", open.span)
+                    Diagnostic::error("unclosed cases", open.span)
                         .with_label("this `{` is never closed")
                         .with_help("close the cases with `}`"),
                 );

@@ -434,7 +434,7 @@ impl Walker<'_> {
                     self.expr(else_branch, KEPT);
                 }
             }
-            ExprKind::Switch { value, arms } => {
+            ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
                 self.expr(value, KEPT);
                 for arm in arms {
                     self.bind(&arm.pattern);

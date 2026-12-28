@@ -502,8 +502,16 @@ module.exports = grammar({
         ),
       ),
 
+    // `try x`, or `try x catch { | E => ... }` (D410).
     try_expression: ($) =>
-      prec.left(PREC.postfix, seq(field('value', $._expression), '?')),
+      prec.right(
+        PREC.unary,
+        seq(
+          'try',
+          field('value', $._expression),
+          optional(seq('catch', '{', repeat($.switch_arm), '}')),
+        ),
+      ),
 
     // `x->f(a)`: the arguments are the pipe's own, so a `(` after the target
     // shifts instead of calling the pipe.

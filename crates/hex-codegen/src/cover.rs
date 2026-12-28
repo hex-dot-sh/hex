@@ -12,7 +12,7 @@
 //! What is measured is the body of each function and closure:
 //! - each body is a block, or several: a `{ ... }` body is split after
 //!   each statement that holds a branch (`if`, `switch`, a loop,
-//!   `let ... else`, a closure, a block), or that may leave early (`?`,
+//!   `let ... else`, a closure, a block), or that may leave early (`try`,
 //!   `return`, `break`, `continue`, `panic`), since what follows it may
 //!   not run;
 //! - each branch is a body: `if` and `else`, a case of `switch`, the
@@ -345,7 +345,7 @@ impl Planner<'_, '_> {
                     self.body(e);
                 }
             }
-            ExprKind::Switch { value, arms } => {
+            ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
                 self.inner(value);
                 for arm in arms {
                     if let Some(guard) = &arm.guard {
@@ -398,6 +398,7 @@ fn branches(expr: &Expr) -> bool {
         | ExprKind::Function(_)
         | ExprKind::Block(_)
         | ExprKind::Try(_)
+        | ExprKind::TryCatch { .. }
         | ExprKind::Return(_)
         | ExprKind::Break
         | ExprKind::Continue => true,
@@ -429,7 +430,7 @@ fn first_branch(expr: &Expr, file: &SourceFile) -> Option<u32> {
         ExprKind::If {
             cond, then_block, ..
         } => first_branch(cond, file).or(Some(then_block.span.start)),
-        ExprKind::Switch { value, .. } => {
+        ExprKind::Switch { value, .. } | ExprKind::TryCatch { value, .. } => {
             first_branch(value, file).or_else(|| Some(brace_after(file, value.span.end)))
         }
         ExprKind::For { iter, body, .. } => {
@@ -550,7 +551,7 @@ fn children(expr: &Expr) -> Vec<&Expr> {
             out.extend([&**cond, &**then_block]);
             out.extend(else_branch.as_deref());
         }
-        ExprKind::Switch { value, arms } => {
+        ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
             out.push(value);
             for arm in arms {
                 out.extend(arm.guard.as_ref());
@@ -589,13 +590,13 @@ mod tests {
 
     #[test]
     fn blocks_end_at_branches_and_early_exits() {
-        // A run of statements is one block, cut after the `?` and after
+        // A run of statements is one block, cut after the `try` and after
         // the `if`, whose block ends at its `{`; each branch is a block,
         // and a case that is not a block is one statement.
         let text = "\
 let area = (s: int): result<int, string> => {
   let a = s * 2
-  let b = check(a)?
+  let b = try check(a)
   if b > 3 {
     Console.log(\"big\")
   } else {
@@ -621,7 +622,7 @@ let limit = 3
         f	src/shapes.hex	12	name
         f	src/shapes.hex	20	handlers
         f	src/shapes.hex	21	limit
-        b	0	2.3,3.20	2
+        b	0	2.3,3.23	2
         b	0	4.3,4.12	1
         b	0	5.5,5.23	1
         b	0	7.5,7.25	1

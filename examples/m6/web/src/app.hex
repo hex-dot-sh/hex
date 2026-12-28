@@ -67,7 +67,7 @@ let home = (
   let token = Http.Request.csrfToken(req)
   switch user(config, req) {
   | Some(name) => {
-    let notes = Api.Store.search(config.db, "")->db?
+    let notes = try Api.Store.search(config.db, "")->db
     let uploads = Uploads.all(config.uploads)
     Ok(Http.html(Pages.room(~user=name, ~token, ~notes, ~uploads)))
   }
@@ -92,14 +92,14 @@ let login = (
   config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
   let name = form->Form.get("name")->Option.getOr("")->String.trim
   if !validName(name) {
     let token = Http.Request.csrfToken(req)
     let error = "a name is a letter, then up to 19 letters, digits, - or _"
     return Ok(Http.html(Pages.login(~token, ~error), ~status=400))
   }
-  let _ = Api.Store.signIn(config.db, name)->db?
+  let _ = try Api.Store.signIn(config.db, name)->db
   Ok(
     seeOther(Http.href(Contract.Routes.Home))
     ->Http.Cookie.setSigned(
@@ -120,7 +120,7 @@ let search = (
   req: Http.request,
   q: option<string>,
 ): result<Http.response, appError> => {
-  let found = Api.Store.search(config.db, q->Option.getOr(""))->db?
+  let found = try Api.Store.search(config.db, q->Option.getOr(""))->db
   if Htmx.Request.isHtmx(req) {
     Ok(Http.html(Pages.foundNotes(found)))
   } else {
@@ -134,7 +134,7 @@ let note = (
   req: Http.request,
   id: int,
 ): result<Http.response, appError> => {
-  let n = Api.Store.find(config.db, id)->db?->Option.okOr(NotFound)?
+  let n = try (try Api.Store.find(config.db, id)->db)->Option.okOr(NotFound)
   if Htmx.Request.isHtmx(req) {
     Ok(Http.html(Pages.note(n)))
   } else {
@@ -147,15 +147,15 @@ let addNote = (
   config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let name = signedIn(config, req)?
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let name = try signedIn(config, req)
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
   let title = form->Form.get("title")->Option.getOr("")->String.trim
   let body = form->Form.get("body")->Option.getOr("")->String.trim
   if title == "" || String.length(title) > 80 {
     return Error(BadRequest("give a title of 1 to 80 characters"))
   }
-  let author = Api.Store.signIn(config.db, name)->db?
-  let added = Api.Store.add(config.db, author, title, body)->db?
+  let author = try Api.Store.signIn(config.db, name)->db
+  let added = try Api.Store.add(config.db, author, title, body)->db
   Ok(Http.html(Pages.added(added)))
 }
 
@@ -166,22 +166,24 @@ let upload = (
   config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let owner = signedIn(config, req)?
+  let owner = try signedIn(config, req)
   let form =
-    req
+    try req
     ->Http.Request.formData(~maxBytes=1048576, ~maxFiles=1)
-    ->Result.mapError(e => Form(e))?
+    ->Result.mapError(e => Form(e))
   let file = switch form->Form.getFile("file") {
   | Some(f) if f.filename != "" => f
   | _ => return Error(BadRequest("choose a file to upload"))
   }
   let data =
-    file->Form.bytes->Result.mapError(e => BadRequest(`cannot read it: ${e}`))?
+    try file
+    ->Form.bytes
+    ->Result.mapError(e => BadRequest(`cannot read it: ${e}`))
   let u = Uploads.add(config.uploads, file.filename, owner, data)
-  Fs.mkdir(config.folder, ~recursive=true)->Result.mapError(e => Saving(e))?
-  file
+  try Fs.mkdir(config.folder, ~recursive=true)->Result.mapError(e => Saving(e))
+  try file
   ->Form.saveTo(Path.join([config.folder, Uploads.fileName(u)]))
-  ->Result.mapError(e => Saving(e))?
+  ->Result.mapError(e => Saving(e))
   Ok(Http.html(Pages.uploaded(u)))
 }
 
@@ -194,8 +196,8 @@ let progress = (
   req: Http.request,
   id: int,
 ): result<Http.response, appError> => {
-  let _ = signedIn(config, req)?
-  let u = Uploads.find(config.uploads, id)->Option.okOr(NotFound)?
+  let _ = try signedIn(config, req)
+  let u = try Uploads.find(config.uploads, id)->Option.okOr(NotFound)
   let after =
     Http.Sse.lastEventId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
   let (tx, rx) = Channel.bounded(1)
@@ -219,7 +221,7 @@ let chat = (
   config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let name = signedIn(config, req)?
+  let name = try signedIn(config, req)
   Ok(Http.WebSocket.upgrade(req, conn => Chat.talk(config.hub, name, conn)))
 }
 

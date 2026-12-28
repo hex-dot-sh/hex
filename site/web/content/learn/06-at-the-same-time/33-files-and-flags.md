@@ -8,12 +8,12 @@ A program often reads and writes files, and takes options from the command line.
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Fs.writeText("learn-demo.txt", "hello\nfiles\n")?
-  let text = Fs.readText("learn-demo.txt")?
+  try Fs.writeText("learn-demo.txt", "hello\nfiles\n")
+  let text = try Fs.readText("learn-demo.txt")
   Console.log(String.length(text))
   Console.log(text->String.split("\n"))
   Console.log(Fs.readText("nope.txt"))
-  Fs.remove("learn-demo.txt")?
+  try Fs.remove("learn-demo.txt")
   Ok()
 }
 ```
@@ -24,7 +24,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 Error(NotFound("nope.txt"))
 ```
 
-The `?` after `writeText` means: if the write fails, `main` fails with that error. The last `readText` is not followed by `?` because we want to look at its result.
+The `try` before `writeText` means: if the write fails, `main` fails with that error. The last `readText` has no `try` before it, because we want to look at its result.
 
 The error says what went wrong: `NotFound`, or a permission error.
 
@@ -91,9 +91,9 @@ type options = {
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let defaults = {port: 8080, verbose: false, files: []}
   let args = ["-p", "9000", "--verbose", "a.txt", "b.txt"]
-  let opts: options = Flag.parse(args, ~defaults=defaults)?
+  let opts: options = try Flag.parse(args, ~defaults=defaults)
   Console.log(opts)
-  let none: options = Flag.parse([], ~defaults=defaults)?
+  let none: options = try Flag.parse([], ~defaults=defaults)
   Console.log(none.port)
   Console.log(Flag.parse(["--prot", "1"], ~defaults=defaults)->Result.isError)
   Ok()

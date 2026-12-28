@@ -11,7 +11,7 @@ let shown = (d: Date.t, z: Date.zone): string => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let text = Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))?
+  let text = try Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))
   let mut checked = 0
   for line in text->String.split("\n") {
     if line != "" && !(line->String.startsWith("#")) {

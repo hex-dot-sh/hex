@@ -2149,6 +2149,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "switch_arm",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -2591,6 +2601,10 @@
     "named": true
   },
   {
+    "type": "catch",
+    "named": false
+  },
+  {
     "type": "character",
     "named": true
   },
@@ -2726,6 +2740,10 @@
   },
   {
     "type": "true",
+    "named": false
+  },
+  {
+    "type": "try",
     "named": false
   },
   {

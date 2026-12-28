@@ -16,7 +16,7 @@ error: `??` works on `option`, not `result`
   |                                           ^ this is a `result`
   |                                             -- `??` needs an `option`
   |
-  = help: `??` would drop the error without a trace: use `Result.getOr(fallback)` to do that, or `?` to return the error
+  = help: `??` would drop the error without a trace: use `Result.getOr(fallback)` to do that, or `try` to return the error
 
 error: `??` works on `option`, not `result`
  --> test.hex:2:63
@@ -25,7 +25,7 @@ error: `??` works on `option`, not `result`
   |                                                               ^ this is a `result`
   |                                                                -- `??` needs an `option`
   |
-  = help: to return the error of a `result` in a `result`, write `(r?)?`
+  = help: `??` would drop the error without a trace: use `Result.getOr(fallback)` to do that, or `try` to return the error
 
 error: `??` works on `option` values
  --> test.hex:3:26

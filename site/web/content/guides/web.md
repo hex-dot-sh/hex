@@ -96,7 +96,7 @@ type route = | @Http.Route.post("/signup") Signup
 let handle = (req: Http.request, r: route): result<Http.response, Http.httpError> =>
   switch r {
   | Signup => {
-    let input: signup = req->Http.Request.formAs?
+    let input: signup = try req->Http.Request.formAs
     switch Validate.check(input) {
     | Ok(s) => Ok(Http.text(`Welcome, ${s.name}!`))
     | Error(errors) => Ok(Http.json(errors, ~status=422))
@@ -127,7 +127,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 400 JsonBody(expected int at $.age, found "old")
 ```
 
-The first form is good. The second breaks two rules, and the answer names both. The third has an age that is not a number: `formAs` fails, `?` returns the error, and `~onError` answers with the status `Http.errorStatus` gives it.
+The first form is good. The second breaks two rules, and the answer names both. The third has an age that is not a number: `formAs` fails, `try` returns the error, and `~onError` answers with the status `Http.errorStatus` gives it.
 
 ## Without a reload
 
@@ -217,7 +217,7 @@ Some("hex")
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let site = app->Http.static("public")
   Console.log("listening on http://localhost:8080")
-  Http.serve(site, ~port=8080)?
+  try Http.serve(site, ~port=8080)
   Ok()
 }
 ```

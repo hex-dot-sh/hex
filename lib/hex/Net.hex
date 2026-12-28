@@ -195,7 +195,7 @@ pub let listen = (~port: int, ~host: option<string>=?): result<server, netError>
 
 ```hex ignore
 let echo = socket => {
-  let Some(data) = Net.Socket.read(socket)? else { return Ok() }
+  let Some(data) = try Net.Socket.read(socket) else { return Ok() }
   Net.Socket.write(socket, data)
 }
 let served = Net.serve(echo, ~port=7000)

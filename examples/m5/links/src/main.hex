@@ -6,8 +6,8 @@
 //                    session cookie is signed with LINKS_COOKIE_KEY
 
 let report = (): result<unit, Error.t> => {
-  let db =
-    Store.connect("sqlite::memory:")->Error.context("opening the database")?
+  let db = try Store.connect("sqlite::memory:")
+  ->Error.context("opening the database")
   let at = Date.utc(2026, 10, ~day=19, ~hours=8)
   let seeds = [
     ("https://hex.sh/docs/overview", "Overview"),
@@ -15,16 +15,16 @@ let report = (): result<unit, Error.t> => {
     ("https://hex.sh/blog", "Blog"),
   ]
   for (url, title) in seeds {
-    let parsed = Url.parse(url)->Error.context(`reading ${url}`)?
-    let _ = Store.add(db, parsed, title, at)->Error.context(`saving ${url}`)?
+    let parsed = try Url.parse(url)->Error.context(`reading ${url}`)
+    let _ = try Store.add(db, parsed, title, at)->Error.context(`saving ${url}`)
   }
-  let links = Store.all(db)->Error.context("reading the links")?
+  let links = try Store.all(db)->Error.context("reading the links")
   for (host, found) in Store.byHost(links) {
     Console.log(`${host}: ${found->Array.map(l => l.title)->Array.join(", ")}`)
   }
   Console.log(links->Array.map(l => l.url)->Array.at(1))
   let secret = Bytes.fromString("a secret of 32 bytes, not for use")
-  let key = Http.Cookie.key(secret)->Error.context("making the key")?
+  let key = try Http.Cookie.key(secret)->Error.context("making the key")
   let now = Date.getTime(at)
   let session = Http.text("")
   ->Http.Cookie.setSigned(
@@ -44,9 +44,10 @@ let report = (): result<unit, Error.t> => {
   Console.log(
     Http.Cookie.getSigned(back, key, "session", ~now=now + 3600 * 1000),
   )
-  let another =
-    Http.Cookie.key(Bytes.fromString("another secret of 32 bytes, too!"))
-    ->Error.context("making the key")?
+  let another = try Http.Cookie.key(
+    Bytes.fromString("another secret of 32 bytes, too!"),
+  )
+  ->Error.context("making the key")
   Console.log(Http.Cookie.getSigned(back, another, "session", ~now))
   db->Sql.close
   Ok()
@@ -65,18 +66,17 @@ let signingKey = (): result<Http.Cookie.key, Error.t> =>
 
 let serve = (port: int): result<unit, Error.t> => {
   let url = Env.get("LINKS_DB")->Option.getOr("sqlite:links.db")
-  let db = Store.connect(url)->Error.context(`opening ${url}`)?
-  let key = signingKey()?
+  let db = try Store.connect(url)->Error.context(`opening ${url}`)
+  let key = try signingKey()
   let app = App.routes({db, key})
   Console.log(`listening on :${port}`)
   switch Env.get("LINKS_TLS") {
   | Some(dir) => {
-    let tls =
-      Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
-      ->Error.context("reading the certificate")?
-    Http.serve(app, ~port, ~tls)->Error.context("serving")?
+    let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+    ->Error.context("reading the certificate")
+    try Http.serve(app, ~port, ~tls)->Error.context("serving")
   }
-  | None => Http.serve(app, ~port)->Error.context("serving")?
+  | None => try Http.serve(app, ~port)->Error.context("serving")
   }
   db->Sql.close
   Ok()
