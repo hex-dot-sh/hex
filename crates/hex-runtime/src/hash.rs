@@ -18,10 +18,26 @@ fn seed() -> u64 {
         if crate::stats::enabled() {
             return 0x6865785f6d32_u64 | 1;
         }
-        use std::collections::hash_map::RandomState;
-        use std::hash::BuildHasher;
-        RandomState::new().hash_one(0x6865785f6d32_u64) | 1
+        random() | 1
     })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn random() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    RandomState::new().hash_one(0x6865785f6d32_u64)
+}
+
+/// From two addresses, as Rust's `RandomState` has it in a browser, but
+/// without the SipHash that it brings. Not from the page: Cloudflare gives no
+/// random numbers outside a request, where a program starts (D415).
+#[cfg(target_family = "wasm")]
+fn random() -> u64 {
+    let stack = 0u8;
+    let heap = Box::new(0u8);
+    let address = |of: &u8| std::ptr::from_ref(std::hint::black_box(of)).addr() as u64;
+    mix(address(&stack), address(&heap))
 }
 
 fn mix(acc: u64, value: u64) -> u64 {

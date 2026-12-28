@@ -359,7 +359,11 @@ pub unsafe extern "C" fn hex_array_remove(object: *mut Header, index: i64) {
 /// The panic message for `index` outside an array of length `len` (D7).
 #[no_mangle]
 pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
-    let text = format!("index {index} out of bounds for array of length {len}");
+    // Without `format!`, as `panic_text`.
+    let mut text = String::from("index ");
+    text.push_str(&index.to_string());
+    text.push_str(" out of bounds for array of length ");
+    text.push_str(&len.to_string());
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 

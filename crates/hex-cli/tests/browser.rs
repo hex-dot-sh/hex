@@ -232,7 +232,7 @@ fn numbers_and_letters_are_those_of_native_programs() {
     let native = said_by(&mut Command::new(dir.0.join("numbers")));
     let browser = start(&dir, "numbers.js", "application/wasm");
     assert!(native.0, "{}", native.2);
-    assert!(native.1.lines().count() > 7000);
+    assert!(native.1.lines().count() > 10_000);
     for (native, browser) in native.1.lines().zip(browser.1.lines()) {
         assert_eq!(native, browser);
     }

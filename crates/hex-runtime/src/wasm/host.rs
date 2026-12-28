@@ -104,7 +104,11 @@ pub fn digits(x: f64, form: Digits, places: i32) -> String {
     let mut out = [0u8; DIGITS];
     // SAFETY: the page writes at most the bytes of `out`.
     let len = unsafe { hex_digits(x, form as u32, places, out.as_mut_ptr()) };
-    String::from_utf8_lossy(&out[..len.min(DIGITS)]).into_owned()
+    // ASCII, as said.
+    out[..len.min(DIGITS)]
+        .iter()
+        .map(|b| char::from(*b))
+        .collect()
 }
 
 pub fn number(text: &str) -> f64 {

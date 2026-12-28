@@ -1,6 +1,6 @@
-//! The decimal text of a `float`, both ways, and the case of a text: what
-//! every browser has too, in `wasm/decimal.rs`, where the code and the
-//! tables for it would be a tenth of a small program.
+//! The decimal text of a `float`, both ways, the case of a text and what
+//! is looked for in one: in a browser from `wasm/decimal.rs`, where the
+//! code and the tables of Rust for it would be a tenth of a small program.
 
 /// D6's form of `x`, the shortest that reads back as it.
 pub fn shown(x: f64) -> String {
@@ -30,6 +30,30 @@ pub fn find(whole: &str, part: &str) -> Option<usize> {
     // the empty part at 0. A valid UTF-8 part found in valid UTF-8 starts
     // at a character boundary (T254).
     memchr::memmem::find(whole.as_bytes(), part.as_bytes())
+}
+
+/// The byte offset of the last `part` in `whole`.
+pub fn find_last(whole: &str, part: &str) -> Option<usize> {
+    whole.rfind(part)
+}
+
+/// Where each `part` in `whole` starts, one after the end of another; an
+/// empty part is at every character boundary.
+pub fn places<'a>(whole: &'a str, part: &'a str) -> impl Iterator<Item = usize> + 'a {
+    whole.match_indices(part).map(|(at, _)| at)
+}
+
+/// `whole` between each `separator`, which is not empty.
+pub fn split<'a>(whole: &'a str, separator: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    whole.split(separator)
+}
+
+/// `whole` with `with` in place of every `part`, or only of the first.
+pub fn replace(whole: &str, part: &str, with: &str, all: bool) -> String {
+    match all {
+        true => whole.replace(part, with),
+        false => whole.replacen(part, with, 1),
+    }
 }
 
 /// The exact decimal value of `x`, which must be finite and not negative:

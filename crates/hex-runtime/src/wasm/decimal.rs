@@ -1,5 +1,8 @@
 //! The decimal text of a `float` and the case of a text, by the page: what
-//! Rust has for them is 40 KB of code and tables.
+//! Rust has for them is 40 KB of code and tables. And what is looked for in
+//! a text, as simply as can be: `str::find` brings a search that is fast
+//! for the worst of texts, and messages with tables of Unicode for its own
+//! mistakes, which together are 6 KB (D415).
 
 use crate::host::Digits;
 
@@ -52,9 +55,82 @@ pub fn lower(text: &str) -> String {
 }
 
 pub fn find(whole: &str, part: &str) -> Option<usize> {
-    // Not `memmem`, a second search beside the one of `split` and
-    // `replace`.
-    whole.find(part)
+    find_from(whole, part, 0)
+}
+
+/// The first `part` in `whole` that starts at `from` or later. As both are
+/// UTF-8, it starts and ends between characters.
+fn find_from(whole: &str, part: &str, from: usize) -> Option<usize> {
+    let (whole, part) = (whole.as_bytes(), part.as_bytes());
+    let Some((first, rest)) = part.split_first() else {
+        return Some(from);
+    };
+    let mut at = from;
+    loop {
+        at += memchr::memchr(*first, whole.get(at..)?)?;
+        if whole.get(at + 1..)?.starts_with(rest) {
+            return Some(at);
+        }
+        at += 1;
+    }
+}
+
+pub fn find_last(whole: &str, part: &str) -> Option<usize> {
+    let (whole, part) = (whole.as_bytes(), part.as_bytes());
+    let last = whole.len().checked_sub(part.len())?;
+    (0..=last).rfind(|at| whole[*at..].starts_with(part))
+}
+
+pub fn places<'a>(whole: &'a str, part: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let mut next = Some(0);
+    std::iter::from_fn(move || {
+        let at = find_from(whole, part, next?)?;
+        next = match part.len() {
+            // To the next character, or past the end.
+            0 => (whole.as_bytes().get(at)).map(|b| at + width(*b)),
+            length => Some(at + length),
+        };
+        Some(at)
+    })
+}
+
+/// How many bytes the character has that begins with `first`.
+fn width(first: u8) -> usize {
+    match first {
+        0..0x80 => 1,
+        0x80..0xe0 => 2,
+        0xe0..0xf0 => 3,
+        _ => 4,
+    }
+}
+
+/// `text[from..to]`, whose bounds are where a part was found.
+fn between(text: &str, from: usize, to: usize) -> &str {
+    let bytes = text.as_bytes().get(from..to).unwrap_or_default();
+    // SAFETY: a part that is UTF-8 starts and ends between characters.
+    unsafe { std::str::from_utf8_unchecked(bytes) }
+}
+
+pub fn split<'a>(whole: &'a str, separator: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let mut start = Some(0);
+    std::iter::from_fn(move || {
+        let from = start?;
+        let found = find_from(whole, separator, from);
+        start = found.map(|at| at + separator.len());
+        Some(between(whole, from, found.unwrap_or(whole.len())))
+    })
+}
+
+pub fn replace(whole: &str, part: &str, with: &str, all: bool) -> String {
+    let mut out = String::with_capacity(whole.len() + with.len());
+    let mut last = 0;
+    for at in places(whole, part).take(if all { usize::MAX } else { 1 }) {
+        out.push_str(between(whole, last, at));
+        out.push_str(with);
+        last = at + part.len();
+    }
+    out.push_str(between(whole, last, whole.len()));
+    out
 }
 
 pub fn js_string(x: f64) -> String {

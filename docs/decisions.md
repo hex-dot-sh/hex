@@ -212,6 +212,7 @@ Masih di sini (2026-11-14):
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
+| D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
 
 ---
 
@@ -13217,4 +13218,25 @@ dijawab D377 (`0.1.0-pre.1`).
   menjadi 65,8 KB, contoh 19 halaman (memakai hampir semua fitur) 119,5
   menjadi 117,5 KB.
 - **Harga:** program diturunkan beberapa kali, jadi build browser lebih lama.
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D415. Runtime browser yang lebih kecil
+
+- **Konteks:** sesudah D414, runtime masih 28 dari 68 KB gzip kode
+  penghitung `Ui`. Sebagian isinya pustaka standar Rust yang besar untuk
+  pekerjaan kecil.
+- **Yang dibuat,** hanya untuk `wasm32-browser`; di native kodenya sama:
+  1. **Pencarian teks sendiri** untuk `split`, `replace`, `replaceAll`,
+     `indexOf` dan `lastIndexOf` (`wasm/decimal.rs`). `str::find` membawa
+     pencarian dua arah dan tabel Unicode untuk pesan panic-nya. Hasilnya
+     dibandingkan dengan native untuk 3.000 teks acak di test
+     `numbers_and_letters_are_those_of_native_programs`. Untuk teks yang
+     sengaja dibuat berulang (`aaaa...`) waktunya panjang teks kali panjang
+     bagian yang dicari, bukan jumlahnya.
+  2. **Daftar biasa, bukan `HashSet`,** untuk menghitung isi nilai yang
+     disimpan sekali (paling banyak 1.024 objek).
+  3. **Kunci hash tanpa SipHash.** Sama seperti Rust di target ini, asalnya
+     dua alamat memori, jadi tetap bisa ditebak. Angka acak dari browser
+     tidak dipakai: Cloudflare Workers melarangnya di luar request.
+- **Hasil** (WASM, brotli): penghitung 63,6 KB menjadi 57,6 KB.
 - **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.

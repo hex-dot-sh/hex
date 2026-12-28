@@ -582,7 +582,7 @@ pub unsafe extern "C" fn hex_string_split(
             .map(|c| string(c.encode_utf8(&mut [0; 4])))
             .collect()
     } else {
-        whole.split(sep).map(string).collect()
+        crate::decimal::split(whole, sep).map(string).collect()
     };
     crate::array::of_objects(&parts)
 }
@@ -753,7 +753,7 @@ pub unsafe extern "C" fn hex_string_last_index_of(
     object: *const Header,
     part: *const Header,
 ) -> i64 {
-    text(&object).rfind(text(&part)).map_or(-1, |at| at as i64)
+    crate::decimal::find_last(text(&object), text(&part)).map_or(-1, |at| at as i64)
 }
 
 /// `object` with the first `pattern` replaced by `with`, taken as it is
@@ -768,7 +768,12 @@ pub unsafe extern "C" fn hex_string_replace(
     pattern: *const Header,
     with: *const Header,
 ) -> *mut Header {
-    string(&text(&object).replacen(text(&pattern), text(&with), 1))
+    string(&crate::decimal::replace(
+        text(&object),
+        text(&pattern),
+        text(&with),
+        false,
+    ))
 }
 
 /// `object` with every `pattern` replaced by `with`; an empty pattern
@@ -787,7 +792,8 @@ pub unsafe extern "C" fn hex_string_replace_all(
     if !pattern.is_empty() && with.len() <= pattern.len() {
         // No longer than `object`, which is in memory already; and
         // `str::replace` has a fast path for one byte in place of another.
-        return string(&whole.replace(pattern, std::str::from_utf8_unchecked(with)));
+        let with = std::str::from_utf8_unchecked(with);
+        return string(&crate::decimal::replace(whole, pattern, with, true));
     }
     // A longer result can be far larger than the strings it comes from,
     // and the `String` of `str::replace` aborts the process when it cannot
@@ -798,7 +804,7 @@ pub unsafe extern "C" fn hex_string_replace_all(
     let mut out = Vec::new();
     put(&mut out, &[], whole.len().saturating_add(with.len()));
     let mut last = 0;
-    for (start, _) in whole.match_indices(pattern) {
+    for start in crate::decimal::places(whole, pattern) {
         put(&mut out, &whole.as_bytes()[last..start], with.len());
         out.extend_from_slice(with);
         last = start + pattern.len();

@@ -536,6 +536,30 @@ thread_local! {
     static TO_REACH: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
 }
 
+#[cfg(not(target_family = "wasm"))]
+type Seen = std::collections::HashSet<*mut Header>;
+
+/// The same for a browser, where a hash table is 3 KB of code and `limit`
+/// is small.
+#[cfg(target_family = "wasm")]
+#[derive(Default)]
+struct Seen(Vec<*mut Header>);
+
+#[cfg(target_family = "wasm")]
+impl Seen {
+    fn insert(&mut self, object: *mut Header) -> bool {
+        let new = !self.0.contains(&object);
+        if new {
+            self.0.push(object);
+        }
+        new
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 /// Whether `object` reaches at most `limit` objects, itself included, that
 /// are not static or immortal already: what making it immortal would visit
 /// (T261). It stops looking past `limit`, and changes nothing.
@@ -544,7 +568,7 @@ thread_local! {
 ///
 /// `object` must be a live object that no other thread changes.
 pub unsafe fn reaches_at_most(object: *mut Header, limit: usize) -> bool {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = Seen::default();
     let mut next = vec![object];
     REACHING.with(|r| r.set(true));
     while let Some(object) = next.pop() {

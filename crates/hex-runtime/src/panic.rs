@@ -134,9 +134,10 @@ pub unsafe extern "C" fn hex_panic_string(
     line: u32,
     col: u32,
 ) {
-    let message = String::from_utf8_lossy(string::bytes(&message)).into_owned();
+    // A string is UTF-8, so nothing in it is to be replaced.
+    let message = std::str::from_utf8_unchecked(string::bytes(&message));
     let file = text(file, file_len);
-    record(&message, Some((file, line, col)))
+    record(message, Some((file, line, col)))
 }
 
 /// Records a panic caught at the Rust boundary (T110). The compiled code
