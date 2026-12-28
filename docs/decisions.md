@@ -210,6 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
+| D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 
 ---
 
@@ -13159,3 +13160,37 @@ dijawab D377 (`0.1.0-pre.1`).
   dari `Shared`, jadi ikut ada.
 - **Status:** dikerjakan di branch `wasm`, dengan izin Damaera untuk mengubah
   runtime WASM di branch itu; bentuknya menunggu tinjauan Damaera.
+
+## [2026-12-28] D413. Unduhan program browser yang lebih kecil
+
+- **Konteks:** contoh `Ui` sekarang punya 20 island dan 19 halaman, dan
+  programnya 584 KB (164 KB gzip) dengan 109 KB JavaScript. Damaera minta
+  ukurannya dikecilkan (lanjutan D395).
+- **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
+  1. **Letak field ditulis di instruksinya.** LLVM menulis `i32.load
+     offset=40` hanya kalau tahu alamatnya tetap di dalam objek; sebelumnya
+     selalu `i32.const 40; i32.add; i32.load`. Sekarang alamat field ditulis
+     `inbounds`, yang memang benar. Program 584 KB menjadi 522 KB, dan
+     penjumlahannya 21.700 menjadi 3.400.
+  2. **Salinan brotli di samping setiap file** (`app.wasm.br`) untuk program
+     di `[browser]`, dibuat sekali oleh `hex build` dengan kualitas 11.
+     `Http.static` sudah mengirim salinan seperti itu (D222). Sebelumnya
+     `~compress=true` mengompres 522 KB di setiap permintaan, dengan
+     kualitas 4. `hex dev` tidak membuatnya, dan menghapus yang sudah tidak
+     cocok.
+  3. **JavaScript tanpa komentar dan spasi yang tidak perlu** (`script.rs`).
+     Setiap baris tetap di nomornya, jadi pesan browser tetap cocok dengan
+     aslinya. Nama variabel tidak dipendekkan. Yang tidak bisa dipastikan
+     tanpa parser (`/` sesudah `}`) membuat file itu dipakai apa adanya.
+     Dicek pada 3.000 file JavaScript lain: pohon sintaksnya sama.
+- **Dependency:** `brotli` menjadi dependency biasa `hex-cli`; runtime sudah
+  memakainya, jadi tidak ada crate baru.
+- **Pembanding** (aplikasi tabel js-framework-benchmark, brotli, WASM dengan
+  JavaScript-nya; angka lain dari hasil resminya, `Ui` diukur sendiri):
+  Sycamore 47 KB, Leptos 49, Yew 57, Sauron 81, **`Ui` 101**, Dioxus 115,
+  Blazor 1.377; React 51. Penghitung sederhana dengan `Ui` 100 KB, jadi
+  hampir semuanya isi tetap: 77 KB program dan 21 KB `ui.js`.
+- **Tidak dipakai:** runtime dengan `opt-level = "z"` (hanya 1 KB lebih kecil
+  dalam brotli, dan lebih lambat); pemendek JavaScript dari luar (dependency
+  baru).
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.

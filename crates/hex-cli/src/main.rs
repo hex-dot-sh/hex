@@ -28,6 +28,7 @@ mod new;
 mod package;
 mod prof;
 mod publish;
+mod script;
 mod test;
 mod verify;
 mod version;

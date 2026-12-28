@@ -468,7 +468,7 @@ impl Browser {
         }
         self.built = None;
         let started = Instant::now();
-        let Ok(embedded) = self.programs.build() else {
+        let Ok(embedded) = self.programs.build(false) else {
             return false;
         };
         // Other files are in the next snapshot, which so differs once.

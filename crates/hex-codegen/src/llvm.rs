@@ -1207,15 +1207,22 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
-    /// The address `offset` bytes into `base`.
+    /// The address `offset` bytes into `base`. WebAssembly has the offset in
+    /// the load or store itself, which LLVM uses only when it is told that
+    /// the sum stays inside the object: else it adds, 17,000 times in a page
+    /// of `Ui` (D413).
     fn at(&self, base: PointerValue<'ctx>, offset: u64) -> Result<PointerValue<'ctx>> {
         let i8 = self.gen.context.i8_type();
+        let offset = [self.i64(offset)];
         // SAFETY: an offset into an object of the runtime's layout.
-        unsafe {
-            self.builder
-                .build_gep(i8, base, &[self.i64(offset)], "")
-                .map_err(err)
-        }
+        let at = unsafe {
+            if self.browser() {
+                self.builder.build_in_bounds_gep(i8, base, &offset, "")
+            } else {
+                self.builder.build_gep(i8, base, &offset, "")
+            }
+        };
+        at.map_err(err)
     }
 
     /// The address of the coverage counters (T164).

@@ -647,7 +647,19 @@ fn a_server_is_built_with_its_program_for_the_browser() {
 
     // All of the workspace: `app` is no program of this machine.
     assert_eq!(build(&dir, &[]), worked);
-    assert_eq!(public(), ["app.js", "app.wasm"]);
+    let all = ["app.js", "app.js.br", "app.wasm", "app.wasm.br"];
+    assert_eq!(public(), all);
+    let file = |name: &str| std::fs::read(server.0.join("public/js").join(name)).unwrap();
+    // What a browser that takes brotli gets is the same program (D413).
+    let opens = || {
+        for name in ["app.js", "app.wasm"] {
+            let mut out = Vec::new();
+            let small = file(&format!("{name}.br"));
+            brotli::BrotliDecompress(&mut &small[..], &mut out).unwrap();
+            assert!(out == file(name), "{name}.br is of another");
+        }
+    };
+    opens();
     assert_eq!(
         start(&server, "public/js/app.js", "application/wasm"),
         hello
@@ -675,6 +687,7 @@ fn a_server_is_built_with_its_program_for_the_browser() {
     assert_eq!(build(&server, &[]), worked);
     let (_, said, _) = start(&server, "public/js/app.js", "application/wasm");
     assert_eq!(said, "hello again\n");
+    opens();
     let ran = Command::new(server.0.join("server")).output().unwrap();
     let size = std::fs::metadata(&wasm).unwrap().len();
     assert_eq!(text(&ran.stdout), format!("{size}\n"));
@@ -794,6 +807,8 @@ fn hex_dev_builds_the_program_for_the_browser_again() {
     assert!(until("exited with status 0"));
     assert_eq!(said(), "hello\n");
     quiet();
+    // Its own time goes to no copies in brotli.
+    assert!(!page.0.join("app.wasm.br").exists());
     // What both use.
     dir.write("pages/src/greet.hex", "pub let text = \"hello again\"\n");
     assert!(until("exited with status 0"));

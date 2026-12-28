@@ -25,6 +25,9 @@ serde_json = "1"
 # version and dialect as `Markdown` in the runtime, without its `html`
 # feature, which would add a crate; the HTML is written in `doc.rs`.
 pulldown-cmark = { version = "0.13.6", default-features = false }
+# The copy of a program for the browser that a server sends (D413). The
+# runtime has it already.
+brotli = { version = "9.1", default-features = false, features = ["std"] }
 
 [features]
 # `hex build --release` through LLVM 19 (D60, T92); `--no-default-features`
@@ -43,6 +46,5 @@ serde_json = "1"
 # resolver of its own, as the schemas it needs are given to it.
 jsonschema = { version = "0.66", default-features = false }
 # Reading what `Http.serve(app, ~compress=true)` sends (T159): the crates
-# the runtime compresses with.
+# the runtime compresses with, and `brotli` above.
 flate2 = "1.1"
-brotli = { version = "9.1", default-features = false, features = ["std"] }

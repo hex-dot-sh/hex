@@ -914,10 +914,10 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 ```
 
 - **`main`** runs once, with an empty array of arguments. The program stays when `main` returns `Ok()`, with its top-level values, so that events can call it. An `Error` is written to the console, and ends the program.
-- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other.
+- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `<name>.js` has no comments and few spaces, and every line is where it was (D413).
 - **`Console` and `Log`** write to the browser's console. `Time`, `Date`, time zones, and `randomBytes`, `randomInt` and `uuid` of `Crypto` ask the browser; the zones are those of its `Intl`. The case of letters beyond ASCII (`String.toUpperCase`, `toLowerCase`) is the browser's too, which may know another version of Unicode.
 - **Panics** end the whole program: the message goes to the console, and what the page shows stays as it is. Later events do nothing. A stack overflow does the same. The place in the message leaves out the folders above the package, as everyone can read the program: `shop/src/main.hex:12:3`.
-- **Not available:** `Task`, `Shared`, `SharedMap`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). Not there yet: `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`, and the hashes, signatures and encryption of `Crypto`. A program that reaches one of them does not build:
+- **Not available:** `Task`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). Not there yet: `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`, and the hashes, signatures and encryption of `Crypto`. A program that reaches one of them does not build:
 
   ```
   error: `Task.spawn` is not available in the browser
@@ -934,7 +934,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
   app = "public"
   ```
 
-  `hex build` of the server then first builds the member `app` for the browser, with `--release` whatever the server is built with, and puts its files in `public/`, which is made when it is not there. A file that is the same is not written again, and one that `hex build` did not write is kept, with an error. The server may serve the folder, or hold the files with `Fs.embedBytes`. `hex build` in the root builds `app` only this way, not for the machine; `-p app` builds it as asked. `hex dev` of the server builds it again when a file of its own changed. `[browser]` of a dependency is not read, and `hex test` builds nothing for the browser.
+  `hex build` of the server then first builds the member `app` for the browser, with `--release` whatever the server is built with, and puts its files in `public/`, which is made when it is not there. Beside each is a copy in brotli (`app.wasm.br`, D413), which `Http.static` sends to a browser that takes it; `hex dev` makes none. A file that is the same is not written again, and one that `hex build` did not write is kept, with an error. The server may serve the folder, or hold the files with `Fs.embedBytes`. `hex build` in the root builds `app` only this way, not for the machine; `-p app` builds it as asked. `hex dev` of the server builds it again when a file of its own changed. `[browser]` of a dependency is not read, and `hex test` builds nothing for the browser.
 - **Linking** is done by `zig`, as for a Linux target, or else by the linker of an installed Rust. The runtime for the browser comes with `hex`.
 
 #### JavaScript of a package

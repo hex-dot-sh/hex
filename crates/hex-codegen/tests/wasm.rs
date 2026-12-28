@@ -308,6 +308,23 @@ fn nothing_asks_the_browser_for_what_it_lacks() {
 }
 
 #[test]
+fn a_field_is_read_with_its_place_in_the_load() {
+    // `local.get; i32.const 40; i32.add; i32.load 0` otherwise, which LLVM
+    // writes when it is not told that the sum stays in the object (D413).
+    let ir = ir_for(&browser(VALUES), "main", Target::browser()).expect("compiles");
+    let plain = (ir.lines())
+        .filter(|line| line.contains("getelementptr i8, ptr"))
+        .find(|line| {
+            line.trim_end()
+                .rsplit(' ')
+                .next()
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+        });
+    assert_eq!(plain, None);
+    assert!(ir.contains("getelementptr inbounds i8, ptr"));
+}
+
+#[test]
 fn a_program_is_compiled_for_the_width_it_was_lowered_for() {
     let hello = include_str!("../../../examples/m1/hello.hex");
     let wide = object_for(&program(hello, Width::W64), "main", Target::browser());

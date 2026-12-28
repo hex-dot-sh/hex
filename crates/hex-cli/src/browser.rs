@@ -19,6 +19,7 @@ use hex_types::suggest::closest;
 
 use crate::cli::{self, io_text, FAILED};
 use crate::native::{self, Native};
+use crate::script;
 
 /// The module that starts a program; `@PROGRAM@` is its file, and
 /// [`PACKAGES`] the modules of its packages.
@@ -30,8 +31,9 @@ const PACKAGES: &str = "const packages = {};\n";
 /// How the module starts, which tells it from a file that someone wrote.
 const MARK: &str = "// Written by `hex build";
 
-/// How the module of a package starts in its copy. On the first line of the
-/// original, so that a browser shows the numbers of its lines.
+/// How the module of a package starts in its copy, which has no comments and
+/// few spaces (D413). On the first line of the original, so that a browser
+/// shows the numbers of its lines.
 const COPIED: &str = "/* Copied by `hex build";
 
 /// The module beside the program `wasm`.
@@ -103,7 +105,7 @@ pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), Strin
             )
         })?;
         let mark = format!("{COPIED}` from the package `{package}`. */ ");
-        write(&copy, mark + &text)?;
+        write(&copy, mark + &script::smaller(&text))?;
         imports.push_str(&format!("import package{i} from \"./{}\";\n", name(&copy)));
         packages.push(format!("\"{package}\": package{i}"));
     }
@@ -112,7 +114,12 @@ pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), Strin
         let line = format!("const packages = {{ {} }};\n", packages.join(", "));
         module = module.replace(PACKAGES, &(imports + &line));
     }
-    write(&module_path(wasm), module)
+    // Its first lines say what wrote it, and stay.
+    let (head, code) = module.split_once("\n\n").expect("a head and the code");
+    write(
+        &module_path(wasm),
+        format!("{head}\n\n{}", script::smaller(code)),
+    )
 }
 
 /// `name` as a part of a URL, in a JavaScript string.
@@ -337,15 +344,17 @@ pub(crate) fn named_by(folders: &[(String, PathBuf)]) -> Vec<String> {
 
 impl Programs {
     /// Builds each and puts its files in its folder. Gives the files that
-    /// they read with `Fs.embedText` and `Fs.embedBytes`.
-    pub(crate) fn build(&self) -> Result<Vec<PathBuf>, u8> {
+    /// they read with `Fs.embedText` and `Fs.embedBytes`. With `compress`,
+    /// each has a copy in brotli beside it, `<file>.br` (D413), which
+    /// `Http.static` sends to a browser that takes it.
+    pub(crate) fn build(&self, compress: bool) -> Result<Vec<PathBuf>, u8> {
         // `hex build` has set the shared cache already, `hex dev` has not.
         let own_cache = crate::build::shared_root().is_none();
         if own_cache {
             crate::build::share_cache(self.root.clone());
         }
         let built = self.all.iter().try_fold(Vec::new(), |mut files, program| {
-            program.build()?;
+            program.build(compress)?;
             files.extend(crate::embeds::wanted());
             Ok(files)
         });
@@ -386,6 +395,7 @@ impl Programs {
         self.all.iter().any(|program| {
             let rest = name.strip_prefix(&*program.name);
             rest.is_some_and(|rest| {
+                let rest = rest.strip_suffix(".br").unwrap_or(rest);
                 rest == ".wasm" || rest.starts_with('.') && rest.ends_with(".js")
             }) && path.parent().and_then(folder) == folder(&program.folder)
         })
@@ -393,7 +403,7 @@ impl Programs {
 }
 
 impl Program {
-    fn build(&self) -> Result<(), u8> {
+    fn build(&self, compress: bool) -> Result<(), u8> {
         let fail = |message: String| {
             eprintln!("hex: {message}");
             FAILED
@@ -405,14 +415,14 @@ impl Program {
             ))
         })?;
         crate::build::build_browser(&self.main, temp.path(), &self.name, &self.mounts)?;
-        install(temp.path(), &self.folder).map_err(fail)
+        install(temp.path(), &self.folder, compress).map_err(fail)
     }
 }
 
 /// Puts the files of the program built in `from` into the folder `to`,
 /// which is made when it is not there. A file that is the same already is
 /// not touched, and one that someone wrote is kept.
-fn install(from: &Path, to: &Path) -> Result<(), String> {
+fn install(from: &Path, to: &Path, compress: bool) -> Result<(), String> {
     let cannot = |what: &str, path: &Path, e: std::io::Error| {
         format!("cannot {what} `{}`: {}", path.display(), io_text(&e))
     };
@@ -432,15 +442,44 @@ fn install(from: &Path, to: &Path) -> Result<(), String> {
                 path.display()
             ));
         }
-        if old.as_ref() != Some(&text) {
-            files.push((path, text));
+        let changed = old.as_ref() != Some(&text);
+        files.push((path, text, changed));
+    }
+    let time = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    // Only once all of them may be written.
+    for (path, text, changed) in files {
+        if changed {
+            std::fs::write(&path, &text).map_err(|e| cannot("write", &path, e))?;
+        }
+        let mut copy = path.clone().into_os_string();
+        copy.push(".br");
+        let copy = PathBuf::from(copy);
+        // As `Http.static` has it: older than its file, it is of another.
+        let fresh = !changed && time(&copy).is_some_and(|copy| Some(copy) >= time(&path));
+        if fresh {
+            continue;
+        }
+        if compress {
+            let small = brotli(&text).map_err(|e| cannot("compress", &path, e))?;
+            std::fs::write(&copy, small).map_err(|e| cannot("write", &copy, e))?;
+        } else if copy.exists() {
+            std::fs::remove_file(&copy).map_err(|e| cannot("remove", &copy, e))?;
         }
     }
-    // Only once all of them may be written.
-    for (path, text) in files {
-        std::fs::write(&path, text).map_err(|e| cannot("write", &path, e))?;
-    }
     Ok(())
+}
+
+/// `data` in brotli, as small as it gets: a second for a program, once,
+/// where a server that does it for each request has only milliseconds.
+fn brotli(data: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 11,
+        size_hint: data.len(),
+        ..Default::default()
+    };
+    brotli::BrotliCompress(&mut &*data, &mut out, &params)?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -454,6 +493,33 @@ mod tests {
         assert!(MODULE.starts_with(MARK));
         assert_eq!(MODULE.matches("@PROGRAM@").count(), 1);
         assert_eq!(MODULE.matches(PACKAGES).count(), 1);
+    }
+
+    #[test]
+    fn a_program_has_a_copy_in_brotli() {
+        let (from, to) = ("hex-from", "hex-to");
+        let from = crate::cli::TempDir::new(from).unwrap();
+        let to = crate::cli::TempDir::new(to).unwrap();
+        let (built, copy) = (from.path().join("app.wasm"), to.path().join("app.wasm.br"));
+        let install = |compress| install(from.path(), to.path(), compress).unwrap();
+        let opened = || {
+            let mut out = Vec::new();
+            let small = std::fs::read(&copy).unwrap();
+            brotli::BrotliDecompress(&mut &small[..], &mut out).unwrap();
+            out
+        };
+        std::fs::write(&built, "one ".repeat(500)).unwrap();
+        install(true);
+        assert_eq!(opened(), "one ".repeat(500).as_bytes());
+        assert!(std::fs::metadata(&copy).unwrap().len() < 100);
+        // `hex dev` makes none, and leaves none of another program.
+        install(false);
+        assert!(copy.exists(), "it is of the same program");
+        std::fs::write(&built, "two").unwrap();
+        install(false);
+        assert!(!copy.exists());
+        install(true);
+        assert_eq!(opened(), b"two");
     }
 
     #[test]

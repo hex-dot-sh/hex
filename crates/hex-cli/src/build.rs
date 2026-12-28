@@ -209,8 +209,9 @@ fn run_here(args: &[String]) -> ExitCode {
                 // First, as the package may hold their files
                 // (`Fs.embedBytes`).
                 if target.os != Os::Browser {
-                    let built = crate::browser::programs(Path::new("."))
-                        .and_then(|programs| programs.map_or(Ok(()), |p| p.build().map(|_| ())));
+                    let built = crate::browser::programs(Path::new(".")).and_then(|programs| {
+                        programs.map_or(Ok(()), |p| p.build(true).map(|_| ()))
+                    });
                     if let Err(status) = built {
                         return ExitCode::from(status);
                     }
