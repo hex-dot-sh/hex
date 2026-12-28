@@ -1259,7 +1259,7 @@ pub let installFile = "content/install.md"
 pub let install = (markdown: string) =>
   Frame.page(
     ~title="Install the Hex programming language",
-    ~description="Install Hex with one command on Linux and on Macs with Apple silicon, set up your editor, and build a first program.",
+    ~description="Install Hex with one command on macOS and Linux, set up your editor, and build a first program.",
     ~here=Http.href(Routes.Install),
     ~section=Routes.Docs,
     [

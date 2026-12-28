@@ -90,9 +90,7 @@ let hero = () =>
               Aurelle.Code.block(
                 [text("curl -fsSL https://hex.sh/install.sh | sh")],
               ),
-              Aurelle.Text.small(
-                [text("A preview, for Linux and for Macs with Apple silicon.")],
-              ),
+              Aurelle.Text.small([text("A preview, for macOS and Linux.")]),
               Aurelle.Page.row(
                 [
                   Aurelle.Button.link(
@@ -271,7 +269,7 @@ let start = () =>
                   Aurelle.Text.lead(
                     [
                       text(
-                        "The preview installs with one command, on Linux and on Macs with Apple silicon. The source is on GitHub.",
+                        "The preview installs with one command, on macOS and Linux. The source is on GitHub.",
                       ),
                     ],
                   ),
