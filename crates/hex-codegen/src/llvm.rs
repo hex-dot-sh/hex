@@ -259,12 +259,17 @@ fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
 /// The LLVM IR of `program` for the host, as the backend writes it and
 /// before LLVM optimizes it: for tests of what is written.
 pub fn ir(program: &Program, name: &str) -> Result<String> {
+    ir_for(program, name, HexTarget::host())
+}
+
+/// As [`ir`], for the machine `goal`.
+pub fn ir_for(program: &Program, name: &str, goal: HexTarget) -> Result<String> {
     let context = Context::create();
     let (gen, _) = module(
         &context,
         program,
         name,
-        &Cpu::of(HexTarget::host()),
+        &Cpu::of(goal),
         &Units::whole(program),
         0,
     )?;
@@ -517,16 +522,42 @@ impl<'ctx> Gen<'ctx> {
         types.iter().map(&mut carry).collect()
     }
 
-    fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
-        self.fn_type_parts(params, ret, &[])
+    /// The types of the parameters that carry a value of type `ty` to a
+    /// function of convention `conv`: none for a `unit`, and on x86-64 two
+    /// halves for a 128-bit integer to Hex code. LLVM 19 aligns such an
+    /// integer to 16 bytes when it goes on the stack, and then a `tailcc`
+    /// caller may count 16 bytes more of arguments than the callee removes:
+    /// the stack moved with each call, until a return went astray.
+    fn param_types(&self, ty: Ty, conv: Conv) -> Vec<BasicTypeEnum<'ctx>> {
+        match self.ty(ty) {
+            Some(t) if self.halves(t, conv) => vec![self.i64().into(); 2],
+            Some(t) => vec![t],
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether a value of type `ty` goes to a function of convention `conv`
+    /// in two halves ([`Gen::param_types`]).
+    fn halves(&self, ty: BasicTypeEnum<'ctx>, conv: Conv) -> bool {
+        self.arch == Arch::X86_64 && conv == Conv::Hex && is_128_bits(ty)
+    }
+
+    fn fn_type(&self, params: &[Ty], ret: Ty, conv: Conv) -> FunctionType<'ctx> {
+        self.fn_type_parts(params, ret, &[], conv)
     }
 
     /// The type of a function that returns `ret` and then `parts`, as one
     /// struct when there are parts (D309).
-    fn fn_type_parts(&self, params: &[Ty], ret: Ty, parts: &[Ty]) -> FunctionType<'ctx> {
+    fn fn_type_parts(
+        &self,
+        params: &[Ty],
+        ret: Ty,
+        parts: &[Ty],
+        conv: Conv,
+    ) -> FunctionType<'ctx> {
         let params: Vec<BasicMetadataTypeEnum> = params
             .iter()
-            .filter_map(|t| self.ty(*t))
+            .flat_map(|t| self.param_types(*t, conv))
             .map(Into::into)
             .collect();
         if !parts.is_empty() {
@@ -609,7 +640,7 @@ impl<'ctx> Gen<'ctx> {
             .iter()
             .map(|p| function.vars[p.0 as usize])
             .collect();
-        let fn_type = self.fn_type_parts(&params, function.ret, &function.parts);
+        let fn_type = self.fn_type_parts(&params, function.ret, &function.parts, function.conv);
         let name = &units.symbols[index];
         let value = self.module.add_function(name, fn_type, Some(linkage));
         value.as_global_value().set_alignment(FUNCTION_ALIGN);
@@ -623,12 +654,12 @@ impl<'ctx> Gen<'ctx> {
             value.set_call_conventions(TAILCC);
             // Only these: what the runtime calls takes what the
             // runtime gives it.
-            let objects = (params.iter())
-                .filter(|ty| self.ty(**ty).is_some())
-                .enumerate()
-                .filter(|(_, ty)| **ty == Ty::Obj);
-            for (index, _) in objects {
-                self.object_attributes(value, AttributeLoc::Param(index as u32));
+            let mut index = 0;
+            for ty in &params {
+                if *ty == Ty::Obj {
+                    self.object_attributes(value, AttributeLoc::Param(index));
+                }
+                index += self.param_types(*ty, function.conv).len() as u32;
             }
             if function.ret == Ty::Obj {
                 self.object_attributes(value, AttributeLoc::Return);
@@ -814,7 +845,7 @@ impl<'ctx> Gen<'ctx> {
         if let Some(f) = self.runtime.get(symbol) {
             return *f;
         }
-        let fn_type = self.fn_type(params, ret);
+        let fn_type = self.fn_type(params, ret, Conv::C);
         let f = self
             .module
             .add_function(symbol, fn_type, Some(Linkage::External));
@@ -991,8 +1022,12 @@ impl<'ctx> Gen<'ctx> {
         }
         let mut params = value.get_param_iter();
         for p in &function.params {
-            if let Some((slot, _)) = vars[p.0 as usize] {
-                let param = params.next().expect("a parameter per value");
+            if let Some((slot, ty)) = vars[p.0 as usize] {
+                let mut param = params.next().expect("a parameter per value");
+                if self.halves(ty, function.conv) {
+                    let high = params.next().expect("the other half");
+                    param = joined(&builder, param.into_int_value(), high.into_int_value())?.into();
+                }
                 builder
                     .build_store(slot, param)
                     .map_err(|e| e.to_string())?;
@@ -1469,6 +1504,15 @@ impl<'ctx> Emit<'_, 'ctx> {
         callee: Callee<'ctx>,
         args: &[BasicValueEnum<'ctx>],
     ) -> Result<CallSiteValue<'ctx>> {
+        let mut given = Vec::new();
+        for arg in args {
+            if self.gen.halves(arg.get_type(), Conv::Hex) {
+                given.extend(self.halved(arg.into_int_value())?);
+            } else {
+                given.push(*arg);
+            }
+        }
+        let args = &given;
         if self.held.is_empty() {
             let args: Vec<BasicMetadataValueEnum> = args.iter().map(|v| (*v).into()).collect();
             let call = match callee {
@@ -1674,6 +1718,18 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
+    /// The low and the high 64 bits of a 128-bit integer
+    /// ([`Gen::param_types`]).
+    fn halved(&self, value: IntValue<'ctx>) -> Result<[BasicValueEnum<'ctx>; 2]> {
+        let (b, i64) = (&self.builder, self.gen.i64());
+        let by = value.get_type().const_int(64, false);
+        let high = b.build_right_shift(value, by, false, "").map_err(err)?;
+        Ok([
+            b.build_int_truncate(value, i64, "").map_err(err)?.into(),
+            b.build_int_truncate(high, i64, "").map_err(err)?.into(),
+        ])
+    }
+
     /// A call to the IR function `callee` with `args`, in its convention.
     fn direct_call(
         &mut self,
@@ -1705,7 +1761,7 @@ impl<'ctx> Emit<'_, 'ctx> {
     ) -> Result<CallSiteValue<'ctx>> {
         let mut params = vec![Ty::Obj];
         params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
-        let fn_type = self.gen.fn_type(&params, ret);
+        let fn_type = self.gen.fn_type(&params, ret, Conv::Hex);
         let closure = self.get_ptr(closure)?;
         let code = self
             .load(self.gen.ptr().into(), closure, FIELDS_OFFSET)?
@@ -2901,6 +2957,21 @@ impl<'ctx> Emit<'_, 'ctx> {
 fn min_words(bits: u32) -> [u64; 2] {
     let min = i128::MIN >> (128 - bits);
     [min as u64, (min >> 64) as u64]
+}
+
+/// The 128-bit integer of these two halves ([`Gen::param_types`]).
+fn joined<'ctx>(
+    b: &Builder<'ctx>,
+    low: IntValue<'ctx>,
+    high: IntValue<'ctx>,
+) -> Result<IntValue<'ctx>> {
+    let i128 = low.get_type().get_context().i128_type();
+    let low = b.build_int_z_extend(low, i128, "").map_err(err)?;
+    let high = b.build_int_z_extend(high, i128, "").map_err(err)?;
+    let high = b
+        .build_left_shift(high, i128.const_int(64, false), "")
+        .map_err(err)?;
+    b.build_or(low, high, "").map_err(err)
 }
 
 /// Whether `ty` is a 128-bit integer.

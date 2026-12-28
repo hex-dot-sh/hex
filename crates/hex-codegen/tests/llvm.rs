@@ -303,3 +303,37 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
     }
     assert!(loads >= 2 && stores >= 2, "{loads} loads, {stores} stores");
 }
+
+#[test]
+fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
+    // On the stack LLVM 19 aligns an `i128` to 16 bytes, and a `tailcc`
+    // caller then counted 16 bytes more of arguments than the callee
+    // removed, so the program crashed after a few calls. arm64 has no such
+    // error, and keeps the integer whole.
+    let text = "let mix = (a: i128, b: i16, c: i128, d: i128, xs: array<i128>): i128 => {\n  \
+                let mut sum = a + c\n  for x in xs { sum = sum + x * d }\n  sum\n}\n\
+                let apply = (f: (i128, i128) => i128, x: i128): i128 => f(x, x)\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                let n = if args->Array.length > 1 { 1i128 } else { 5i128 }\n  \
+                Console.log(mix(n, 1i16, n, n, [n]) + apply((a, b) => a * b - n, n))\n  Ok()\n}\n";
+    let program = program(text);
+    let passed = |target: &str| {
+        let goal = hex_codegen::target::Target::parse(target).expect(target);
+        let ir = hex_codegen::llvm::ir_for(&program, "main", goal).expect("compiles");
+        // What follows the function's name, or the variable that holds it.
+        let tailcc = ir.lines().filter_map(|line| line.split_once(" tailcc "));
+        let params = tailcc.filter_map(|(_, call)| call.split_once('('));
+        let (halved, whole): (Vec<_>, Vec<_>) = params
+            .map(|(_, params)| params.to_string())
+            .filter(|params| params.contains("i64") || params.contains("i128"))
+            .partition(|params| !params.contains("i128"));
+        (halved.len(), whole.len())
+    };
+    let (halved, whole) = passed("x86_64-linux");
+    assert!(
+        halved >= 4 && whole == 0,
+        "{halved} in halves, {whole} whole"
+    );
+    let (_, whole) = passed("aarch64-linux");
+    assert!(whole >= 4, "{whole} whole");
+}

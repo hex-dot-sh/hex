@@ -704,6 +704,54 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn many_128_bit_numbers_go_to_a_function() {
+    // On x86-64 the third goes on the stack, where LLVM 19 counts more bytes
+    // of arguments in the caller than the callee removes: with `--release`
+    // the program crashed after a few calls.
+    let source = r#"let mix = (a: i128, b: i16, c: i128, d: i128, xs: array<i128>): (i128, i16, i128) => {
+  let mut sum = a
+  for x in xs { sum = sum + x * c }
+  for x in xs { sum = sum + x * d }
+  if sum > 1000i128 { panic("too large") }
+  (sum, b, d)
+}
+let relay = (n: int, xs: array<i128>): (i128, i16, i128) =>
+  mix(1i128, I16.fromInt(n)->Option.getOr(0i16), 2i128, 170141183460469231731687303715884105i128 % 7i128, xs)
+let shown = (n: int, xs: array<i128>): string => {
+  let first = relay(n, xs)
+  let again = relay(n + 1, xs)
+  `${first} ${again}`
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut out: array<string> = []
+  for n in 1 to 3 { out->Array.push(shown(n, [3i128, 4i128])) }
+  Console.log(out->Array.join("\n"))
+  for n in 1 to 2 {
+    Console.log(switch Task.isolate(() => mix(5i128, 1i16, 9i128, 1i128, [1i128, 2i128])) {
+    | Ok(v) => `${n} ${v}`
+    | Error(_) => "panic"
+    })
+    Console.log(switch Task.isolate(() => mix(5i128, 1i16, 900i128, 1i128, [1i128, 2i128])) {
+    | Ok(v) => `${n} ${v}`
+    | Error(_) => "panic"
+    })
+  }
+  Ok()
+}
+"#;
+    let ran = run("many_128_bit_numbers", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "(50, 1, 5) (50, 2, 5)\n(50, 2, 5) (50, 3, 5)\n(50, 3, 5) (50, 4, 5)\n\
+             1 (35, 1, 1)\npanic\n2 (35, 1, 1)\npanic\n",
+            ""
+        )
+    );
+}
+
+#[test]
 fn a_shared_value_read_through_another_name_keeps_its_type() {
     // The element type of `Shared.make([])` comes from a later use. An alias
     // or a closure made before it once became generic: these stopped the
