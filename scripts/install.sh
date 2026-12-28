@@ -71,6 +71,9 @@ install_file() {
 install_file target/release/libhex_runtime.a libhex_runtime.a 644
 install_file target/release/hex hex 755
 
+# Those of a release, for `--target`, are not of this commit.
+rm -rf "$dest/runtimes"
+
 printf 'commit %s\ndate %s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     >"$dest/.VERSION.new.$$"
 mv -f "$dest/.VERSION.new.$$" "$dest/VERSION"

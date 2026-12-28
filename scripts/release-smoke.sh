@@ -7,11 +7,20 @@
 # macOS they also cannot read Homebrew, Rust, or this checkout, so a binary
 # that needs one of them fails here. Linux runs this in a container that
 # has `cc` and no more.
+#
+# With HEX_SMOKE_ZIG, a folder with `zig`, it also builds programs for
+# Windows into the folder HEX_SMOKE_WINDOWS, each with what it prints here
+# in <name>.out, to be run there.
 set -euo pipefail
 
 archive=${1:?usage: scripts/release-smoke.sh <archive>}
 archive=$(cd "$(dirname "$archive")" && pwd -P)/$(basename "$archive")
 root=$(cd "$(dirname "$0")/.." && pwd -P)
+if [[ -n ${HEX_SMOKE_ZIG:-} ]]; then
+    exes=${HEX_SMOKE_WINDOWS:?a folder for the programs for Windows}
+    mkdir -p "$exes"
+    exes=$(cd "$exes" && pwd -P)
+fi
 work=$(cd "$(mktemp -d)" && pwd -P)
 server=''
 trap '[[ -z $server ]] || kill "$server" 2>/dev/null; rm -rf "$work"' EXIT
@@ -75,3 +84,23 @@ body='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"
 printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body" | "${clean[@]}" hex lsp >"$work/out" 2>&1 || true
 grep -q '"serverInfo"' "$work/out" || { echo "FAIL hex lsp" >&2; cat "$work/out" >&2; exit 1; }
 echo "ok   hex lsp"
+
+# The runtime for Windows is in the archive; `zig` is not on a new machine.
+if "${clean[@]}" hex build --target x86_64-windows fib.hex >"$work/out" 2>&1 ||
+    ! grep -q 'https://ziglang.org/download/' "$work/out"; then
+    echo "FAIL hex build --target x86_64-windows does not ask for zig" >&2
+    cat "$work/out" >&2
+    exit 1
+fi
+echo "ok   --target x86_64-windows asks for zig"
+[[ -n ${HEX_SMOKE_ZIG:-} ]] || exit 0
+clean+=(env "PATH=$work/hex/bin:$HEX_SMOKE_ZIG:/usr/bin:/bin:/usr/sbin:/sbin")
+for program in fib shapes mutation; do
+    "${clean[@]}" "./$program" >"$exes/$program.out"
+    for mode in debug release; do
+        flags=()
+        [[ $mode == debug ]] || flags=(--release)
+        step "$program.exe ($mode)" hex build "${flags[@]+"${flags[@]}"}" --target x86_64-windows "$program.hex"
+        mv "$program.exe" "$exes/$program-$mode.exe"
+    done
+done

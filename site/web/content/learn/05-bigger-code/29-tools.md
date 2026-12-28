@@ -48,9 +48,17 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 | --- | --- |
 | `x86_64-linux`, `aarch64-linux` | Linux; one static binary that runs on any distribution |
 | `x86_64-macos`, `aarch64-macos` | macOS, Intel or Apple silicon |
+| `x86_64-windows` | Windows on x86-64; an `.exe` that needs nothing installed |
 
 ```text
 $ hex build --release --target aarch64-linux
+```
+
+It links with [`zig`](https://ziglang.org/download/), which you install yourself. A game for Windows opens no console window behind its own with this in `hex.toml`:
+
+```toml
+[build]
+windows-console = false
 ```
 
 ## Where the time goes

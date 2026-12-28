@@ -76,8 +76,8 @@ Options:
                      linked statically with musl by `zig cc`, so it runs
                      on any distribution; a Windows one, also by `zig
                      cc`, is an `.exe`; building for macOS on Linux needs
-                     SDKROOT. The runtime for each target comes with
-                     `hex` in `runtimes/`, or set HEX_RUNTIME_DIR.
+                     SDKROOT. A release of `hex` has the runtime for
+                     Windows; for the others, set HEX_RUNTIME_DIR.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
