@@ -120,6 +120,7 @@ Sudah diputuskan:
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
 | D353 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
+| D404 | Arsip rilis disertai SHA-256 dan attestation GitHub, tanpa kunci sendiri |
 
 Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
 usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
@@ -131,7 +132,6 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
 | Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
-| Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
 | Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
 | Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
 | Paket mana yang masuk registry, dan siapa pemilik sebuah nama sebelum ada registry publik | `aurelle` saja; nama lain belum bisa dipesan | REL15 |
@@ -331,7 +331,8 @@ dirinya; tidak ada jalur pencarian baru.
     programnya jalan (D163). Semuanya diperbaiki.
   - **Kalau job macOS dibatalkan** dengan "not acquired by Runner", GitHub
     kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
-  - **Tidak ikut:** `scripts/cross.sh`, `bench/`, dan macOS Intel (REL9).
+  - **Tidak ikut:** `scripts/cross.sh` dan macOS Intel (REL9). `bench/`
+    punya workflow sendiri, `.github/workflows/bench.yml` (D397).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
@@ -359,6 +360,23 @@ dirinya; tidak ada jalur pencarian baru.
   tidak sama dengan versi di `Cargo.toml`. Test: satu tag latihan di
   repo privat menghasilkan draf dengan keempat arsip, dan uji asapnya
   lolos di runner yang bukan pembuatnya.
+  - **Dibuat (2026-12-27, D404):** `.github/workflows/release.yml`. Pull
+    request yang mengubah skrip rilis, dan run dengan tangan, membangun
+    dan mencoba keempat arsip tanpa membuat draf. Rust 1.99.1, seperti
+    skripnya; tidak ada cache. Linux tetap dibangun di Debian 11. Uji
+    asap: macOS 26 (dibangun di 15), Debian 12 dan Ubuntu 22.04.
+  - **macOS Intel:** Homebrew tidak lagi punya LLVM 19 jadi untuk Intel,
+    jadi `scripts/release-macos-intel.sh` memakai build resmi LLVM dan
+    membangun zstd sendiri.
+  - **Run pertama di GitHub (2026-12-27):** keempat arsip jadi: macOS
+    arm64 43,5 MB, macOS Intel 52,9 MB, Linux arm64 49,1 MB, Linux x86-64
+    52,1 MB. Build 3 sampai 5 menit, Intel 28 menit. Uji asap keempatnya
+    lolos semua langkahnya. Kalau job macOS tidak kebagian
+    runner, jalankan ulang (`gh run rerun <id> --failed`); arsip yang
+    sudah jadi dipakai lagi.
+  - **Belum:** tag latihan. Arsip runtime untuk
+    `--target` menunggu REL14. Menerbitkan tetap langkah terpisah: arsip
+    di draf diunduh ke `target/dist/`, lalu `scripts/release-publish.sh`.
 - [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
   dari arsip yang diunduh `curl` dan dari Homebrew jalan tanpa
   peringatan, dan apa yang terjadi kalau arsip diunduh browser.
@@ -464,8 +482,8 @@ dirinya; tidak ada jalur pencarian baru.
   lalu dihapus; tidak ada yang terbit. Selesai kalau latihan jalan dari
   awal sampai akhir tanpa langkah yang tidak tertulis.
 - [ ] **REL20: v0.1.0.** Versi dinaikkan, `cargo test` penuh,
-  `bench/check.sh` penuh di mesin tenang, cek Linux penuh arm64 dan
-  x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
+  suite benchmark penuh di CI terhadap rilis sebelumnya (D397), cek Linux
+  penuh arm64 dan x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
   dan menyetujui perubahan tap. Sesudahnya uji asap dari alamat
   sungguhan di keempat platform: skrip install, `brew install`,
   `hex upgrade --check`, `hex add aurelle`, dan ekstensi editor yang

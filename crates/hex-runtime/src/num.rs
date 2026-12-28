@@ -18,41 +18,53 @@ pub extern "C" fn hex_f32_rem(a: f32, b: f32) -> f32 {
     a % b
 }
 
-/// `/` on `i128`, which Cranelift has no instruction for. The compiled
-/// code has already checked for zero and `MIN / -1` (D17).
-#[no_mangle]
-pub extern "C" fn hex_i128_div(a: i128, b: i128) -> i128 {
-    a.wrapping_div(b)
+hex_ffi::wide_abi! {
+    /// `/` on `i128`, which Cranelift has no instruction for. The compiled
+    /// code has already checked for zero and `MIN / -1` (D17).
+    #[no_mangle]
+    pub extern "C" fn hex_i128_div(a: i128, b: i128) -> i128 {
+        a.wrapping_div(b)
+    }
 }
 
-/// `%` on `i128`, with the sign of `a`.
-#[no_mangle]
-pub extern "C" fn hex_i128_rem(a: i128, b: i128) -> i128 {
-    a.wrapping_rem(b)
+hex_ffi::wide_abi! {
+    /// `%` on `i128`, with the sign of `a`.
+    #[no_mangle]
+    pub extern "C" fn hex_i128_rem(a: i128, b: i128) -> i128 {
+        a.wrapping_rem(b)
+    }
 }
 
-/// `/` on `u128`.
-#[no_mangle]
-pub extern "C" fn hex_u128_div(a: u128, b: u128) -> u128 {
-    a / b
+hex_ffi::wide_abi! {
+    /// `/` on `u128`.
+    #[no_mangle]
+    pub extern "C" fn hex_u128_div(a: u128, b: u128) -> u128 {
+        a / b
+    }
 }
 
-/// `%` on `u128`.
-#[no_mangle]
-pub extern "C" fn hex_u128_rem(a: u128, b: u128) -> u128 {
-    a % b
+hex_ffi::wide_abi! {
+    /// `%` on `u128`.
+    #[no_mangle]
+    pub extern "C" fn hex_u128_rem(a: u128, b: u128) -> u128 {
+        a % b
+    }
 }
 
-/// Whether `a * b` overflows `i128`; Cranelift checks only up to 64 bits.
-#[no_mangle]
-pub extern "C" fn hex_i128_mul_overflows(a: i128, b: i128) -> bool {
-    a.checked_mul(b).is_none()
+hex_ffi::wide_abi! {
+    /// Whether `a * b` overflows `i128`; Cranelift checks only up to 64 bits.
+    #[no_mangle]
+    pub extern "C" fn hex_i128_mul_overflows(a: i128, b: i128) -> bool {
+        a.checked_mul(b).is_none()
+    }
 }
 
-/// Whether `a * b` overflows `u128`.
-#[no_mangle]
-pub extern "C" fn hex_u128_mul_overflows(a: u128, b: u128) -> bool {
-    a.checked_mul(b).is_none()
+hex_ffi::wide_abi! {
+    /// Whether `a * b` overflows `u128`.
+    #[no_mangle]
+    pub extern "C" fn hex_u128_mul_overflows(a: u128, b: u128) -> bool {
+        a.checked_mul(b).is_none()
+    }
 }
 
 /// The `float` that `text` writes: a decimal number with an optional sign
@@ -155,21 +167,23 @@ fn magnitude64(digits: &[u8], radix: u32) -> Option<u64> {
 /// type: below every value of a type of up to 64 bits.
 const NOT_A_NUMBER: i128 = i128::MIN;
 
-/// `Int.parse` and the other integer types of up to 64 bits in one call
-/// (T254): the value as the bits of an `i128`, as [`hex_int_parsed`] gives
-/// it, or [`NOT_A_NUMBER`] when [`hex_int_parses`] would be false.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_int_parse(
-    text: *const Header,
-    radix: i64,
-    bits: i64,
-    signed: bool,
-) -> i128 {
-    integer(bytes(&text), radix, bits, signed).unwrap_or(NOT_A_NUMBER)
+hex_ffi::wide_abi! {
+    /// `Int.parse` and the other integer types of up to 64 bits in one call
+    /// (T254): the value as the bits of an `i128`, as [`hex_int_parsed`] gives
+    /// it, or [`NOT_A_NUMBER`] when [`hex_int_parses`] would be false.
+    ///
+    /// # Safety
+    ///
+    /// `text` must be a live string.
+    #[no_mangle]
+    pub unsafe extern "C" fn hex_int_parse(
+        text: *const Header,
+        radix: i64,
+        bits: i64,
+        signed: bool,
+    ) -> i128 {
+        integer(bytes(&text), radix, bits, signed).unwrap_or(NOT_A_NUMBER)
+    }
 }
 
 /// Whether `text` is a number for `parse` of the integer type of `bits`
@@ -188,56 +202,71 @@ pub unsafe extern "C" fn hex_int_parses(
     integer(bytes(&text), radix, bits, signed).is_some()
 }
 
-/// The value of `text`, for which [`hex_int_parses`] holds, as the bits of
-/// an `i128`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_int_parsed(
-    text: *const Header,
-    radix: i64,
-    bits: i64,
-    signed: bool,
-) -> i128 {
-    integer(bytes(&text), radix, bits, signed).unwrap_or(0)
+hex_ffi::wide_abi! {
+    /// The value of `text`, for which [`hex_int_parses`] holds, as the bits of
+    /// an `i128`.
+    ///
+    /// # Safety
+    ///
+    /// `text` must be a live string.
+    #[no_mangle]
+    pub unsafe extern "C" fn hex_int_parsed(
+        text: *const Header,
+        radix: i64,
+        bits: i64,
+        signed: bool,
+    ) -> i128 {
+        integer(bytes(&text), radix, bits, signed).unwrap_or(0)
+    }
 }
 
-/// The text of an integer in base `radix` (2 to 36), with lowercase
-/// digits as JavaScript writes them: `value` is sign-extended for a signed
-/// type, and its bits are a `u128` otherwise.
-#[no_mangle]
-pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut Header {
-    let negative = signed && value < 0;
-    let magnitude = if negative {
-        value.unsigned_abs()
-    } else {
-        value as u128
-    };
-    let radix = radix.clamp(2, 36) as u32;
-    // 128 digits of base 2, and a sign.
-    let mut buffer = [0u8; 129];
-    let mut at = buffer.len();
-    if let Ok(mut rest) = u64::try_from(magnitude) {
-        // Up to 64 bits, with no `u128` division and no vector (T254).
-        if radix == 10 {
-            while rest >= 100 {
-                let pair = (rest % 100) as usize * 2;
-                rest /= 100;
-                at -= 2;
-                buffer[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
-            }
-            if rest >= 10 {
-                at -= 2;
-                buffer[at..at + 2]
-                    .copy_from_slice(&PAIRS[rest as usize * 2..rest as usize * 2 + 2]);
+hex_ffi::wide_abi! {
+    /// The text of an integer in base `radix` (2 to 36), with lowercase
+    /// digits as JavaScript writes them: `value` is sign-extended for a signed
+    /// type, and its bits are a `u128` otherwise.
+    #[no_mangle]
+    pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut Header {
+        let negative = signed && value < 0;
+        let magnitude = if negative {
+            value.unsigned_abs()
+        } else {
+            value as u128
+        };
+        let radix = radix.clamp(2, 36) as u32;
+        // 128 digits of base 2, and a sign.
+        let mut buffer = [0u8; 129];
+        let mut at = buffer.len();
+        if let Ok(mut rest) = u64::try_from(magnitude) {
+            // Up to 64 bits, with no `u128` division and no vector (T254).
+            if radix == 10 {
+                while rest >= 100 {
+                    let pair = (rest % 100) as usize * 2;
+                    rest /= 100;
+                    at -= 2;
+                    buffer[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+                }
+                if rest >= 10 {
+                    at -= 2;
+                    buffer[at..at + 2]
+                        .copy_from_slice(&PAIRS[rest as usize * 2..rest as usize * 2 + 2]);
+                } else {
+                    at -= 1;
+                    buffer[at] = b'0' + rest as u8;
+                }
             } else {
-                at -= 1;
-                buffer[at] = b'0' + rest as u8;
+                let radix = u64::from(radix);
+                loop {
+                    at -= 1;
+                    buffer[at] = DIGITS[(rest % radix) as usize];
+                    rest /= radix;
+                    if rest == 0 {
+                        break;
+                    }
+                }
             }
         } else {
-            let radix = u64::from(radix);
+            let radix = u128::from(radix);
+            let mut rest = magnitude;
             loop {
                 at -= 1;
                 buffer[at] = DIGITS[(rest % radix) as usize];
@@ -247,23 +276,12 @@ pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut 
                 }
             }
         }
-    } else {
-        let radix = u128::from(radix);
-        let mut rest = magnitude;
-        loop {
+        if negative {
             at -= 1;
-            buffer[at] = DIGITS[(rest % radix) as usize];
-            rest /= radix;
-            if rest == 0 {
-                break;
-            }
+            buffer[at] = b'-';
         }
+        unsafe { crate::string::hex_string_new(buffer[at..].as_ptr(), (buffer.len() - at) as u64) }
     }
-    if negative {
-        at -= 1;
-        buffer[at] = b'-';
-    }
-    unsafe { crate::string::hex_string_new(buffer[at..].as_ptr(), (buffer.len() - at) as u64) }
 }
 
 /// The digits of every radix up to 36, lowercase as JavaScript writes them.

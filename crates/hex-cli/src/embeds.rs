@@ -159,6 +159,16 @@ pub(crate) fn read(checked: &mut Checked, main: &SourceFile, res: &Resolution) -
     diagnostics
 }
 
+/// Adds to `inputs` each file [`read`] has just put in `checked`, on this
+/// thread.
+pub(crate) fn inputs(checked: &Checked, inputs: &mut crate::fresh::Inputs) {
+    let read = (checked.embeds.iter()).filter_map(|embed| embed.contents.as_deref());
+    for (path, contents) in wanted().into_iter().zip(read) {
+        let real = path.canonicalize().unwrap_or_default();
+        inputs.embedded(path, real, contents);
+    }
+}
+
 /// The folder a path read when building starts at, for the source file
 /// `source`, and whether it is a package's: that of the package's
 /// `hex.toml` when the file is in its `src/`, else the file's own. Given

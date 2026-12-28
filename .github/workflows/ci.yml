@@ -1,6 +1,5 @@
 # The full checks of the repo (REL8): format, clippy, and every test on
-# macOS arm64, Linux arm64 and Linux x86-64. Benchmarks need a quiet
-# machine and are not here. `scripts/ci-test.sh <part>` runs a part anywhere.
+# macOS arm64, Linux arm64 and Linux x86-64. Benchmarks are in bench.yml. `scripts/ci-test.sh <part>` runs a part anywhere.
 name: CI
 
 on:
@@ -12,9 +11,11 @@ on:
 permissions:
   contents: read
 
-# A newer push of a branch stops the run of the older one.
+# A newer push of a branch stops the run of the older one. On `main` every
+# commit has a run of its own: running an old one again must not stop the
+# run of the newest.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:

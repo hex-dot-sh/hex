@@ -30,7 +30,7 @@
 //! verifier runs in a debug `hex`, which the compiler's tests use, and
 //! not in the release `hex` that users build with.
 
-use crate::target::Target;
+use crate::target::{Os, Target};
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex};
 
@@ -115,7 +115,7 @@ pub fn object_cached_on(
     threads: usize,
 ) -> Result<Vec<u8>, String> {
     let threads = match threads {
-        0 => default_threads(),
+        0 => crate::threads::count(),
         n => n,
     };
     build_on(program, name, Opt::None, Some(cache), target, threads)
@@ -131,11 +131,6 @@ pub fn object_on(
     build_on(program, name, opt, None, Target::host(), threads.max(1))
 }
 
-/// As many threads as the machine runs at once.
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
-}
-
 /// The stack of a thread that compiles functions: Cranelift's passes keep
 /// their own work lists, so this is room to spare. It is only reserved.
 const WORKER_STACK: usize = 32 << 20;
@@ -147,7 +142,7 @@ fn build(
     cache: Option<&mut Cache>,
     target: Target,
 ) -> Result<Vec<u8>, String> {
-    build_on(program, name, opt, cache, target, default_threads())
+    build_on(program, name, opt, cache, target, crate::threads::count())
 }
 
 /// Builds the object, compiling functions on up to `threads` threads
@@ -309,6 +304,14 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
+    // A stack on Windows grows page by page as it is touched, so a large
+    // frame touches each of its pages in order (D398).
+    if target.os == Os::Windows {
+        flags
+            .set("enable_probestack", "true")
+            .and_then(|()| flags.set("probestack_strategy", "inline"))
+            .map_err(|e| e.to_string())?;
+    }
     let isa = if target.native {
         cranelift_native::builder().map_err(|e| e.to_string())?
     } else {
@@ -520,6 +523,14 @@ impl Backend {
     fn signature(&self, params: &[Ty], ret: Ty, parts: &[Ty], conv: Conv) -> Signature {
         let pointer = self.pointer();
         let mut signature = Signature::new(self.call_conv(conv));
+        // The runtime's functions with 128-bit numbers (`wide_abi` in
+        // `hex-ffi`).
+        let wide = |ty: &Ty| matches!(ty, Ty::Int { bits: 128, .. });
+        if signature.call_conv == CallConv::WindowsFastcall
+            && (wide(&ret) || params.iter().any(wide))
+        {
+            signature.call_conv = CallConv::SystemV;
+        }
         // Across the C convention a narrow integer or `bool` is extended by
         // the caller, as arm64 macOS asks and as rustc assumes for an
         // exported Rust function (T108); the LLVM backend does the same.

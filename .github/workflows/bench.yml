@@ -1,0 +1,171 @@
+# The benchmarks of bench/ (T80, T81), on GitHub instead of a quiet laptop.
+#
+# - Counts: `bench/check.sh --stats-only`. What a program allocates and
+#   counts does not depend on the machine, so every push to main and every
+#   pull request is compared with bench/baseline/ exactly.
+# - Suite: the whole suite, by hand. A runner is a different machine each
+#   time, and shared, so its timings are not compared with a baseline: the
+#   same job builds an older commit too, and the two compilers take turns
+#   (`bench/check.sh --against`). What is slower in both rounds fails.
+#
+#   On macOS timings are only reported: its runners are too noisy.
+#
+#     gh workflow run bench.yml --ref <branch> -f base=<commit>
+name: Bench
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'crates/**'
+      - 'lib/**'
+      - 'bench/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/bench.yml'
+      - '.github/actions/**'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The commit to compare with; empty is where the branch left main, or on main the commit before
+        default: ''
+      tolerance:
+        description: How many percent slower is a regression
+        default: '10'
+
+permissions:
+  contents: read
+
+# Counts of an older push stop for a newer one, except on `main`, where every
+# commit has a run of its own (as in ci.yml); a suite run by hand never stops.
+concurrency:
+  group: bench-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTUP_TOOLCHAIN: 1.101.0
+
+jobs:
+  counts:
+    name: counts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: bench
+      - run: cargo build --release --locked -p hex-cli -p hex-runtime
+      - name: Counts against the baseline
+        env:
+          REPORT: ${{ runner.temp }}/report
+        run: bench/check.sh --stats-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: counts-${{ matrix.os }}
+          path: ${{ runner.temp }}/report
+
+  suite:
+    name: suite (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-24.04, macos-15]
+    steps:
+      # With its history, for the older commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          cache: bench
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Tools of the database benchmark
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -yq --no-install-recommends sqlite3 time
+      # In a target folder of its own: cargo tells sources apart by time and
+      # by their path in the workspace, so in a shared one it took the older
+      # commit's build for the newer one's.
+      - name: Build the older commit
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if [[ -z $BASE ]]; then
+            BASE=$(git merge-base HEAD origin/main)
+            [[ $BASE != $(git rev-parse HEAD) ]] || BASE=$(git rev-parse HEAD~1)
+          fi
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          mkdir "$RUNNER_TEMP/base-hex"
+          (cd "$RUNNER_TEMP/base" &&
+            CARGO_TARGET_DIR=$RUNNER_TEMP/base-target cargo build --release --locked -p hex-cli -p hex-runtime)
+          mv "$RUNNER_TEMP"/base-target/release/{hex,libhex_runtime.a} "$RUNNER_TEMP/base-hex/"
+          rm -r "$RUNNER_TEMP/base-target"
+      - run: cargo build --release --locked -p hex-cli -p hex-runtime
+      - name: Each hex is of its own commit
+        run: |
+          check() {
+            commit=$(git -C "$2" rev-parse HEAD)
+            version=$("$1" --version)
+            echo "$version, from $commit"
+            short=$(sed -n 's/.*(\([0-9a-f]\{7,\}\) .*/\1/p' <<<"$version")
+            [[ -n $short && $commit == "$short"* ]]
+          }
+          check "$RUNNER_TEMP/base-hex/hex" "$RUNNER_TEMP/base"
+          check target/release/hex .
+      # macOS runners have no Docker, so no PostgreSQL.
+      - name: Suite
+        env:
+          REPORT: ${{ runner.temp }}/report
+          TOLERANCE: ${{ inputs.tolerance }}
+          TIMINGS: ${{ runner.os == 'macOS' && 'report' || '' }}
+          SKIP_DB: ${{ runner.os == 'macOS' && '1' || '' }}
+          JS: 0
+          OCAML: 0
+        run: bench/check.sh --against "$RUNNER_TEMP/base-hex"
+      - name: Summary
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP"
+          {
+            echo "## ${{ matrix.os }}"
+            echo
+            echo "Hex: $("$GITHUB_WORKSPACE/target/release/hex" --version || true)"
+            echo "Against: $(base-hex/hex --version || true)"
+            echo "Machine: $(uname -m), $(getconf _NPROCESSORS_ONLN) cores, $(sed -n 's/^model name.*: //p' /proc/cpuinfo 2>/dev/null | head -1)"
+            for file in first second; do
+              [[ -f report/$file.md ]] || continue
+              echo
+              echo "### Run: $file"
+              echo
+              cat "report/$file.md"
+              echo
+              echo '<details><summary>Every number against the older commit</summary>'
+              echo
+              cat "report/$file.txt" || true
+              echo
+              echo '</details>'
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: suite-${{ matrix.os }}
+          path: ${{ runner.temp }}/report

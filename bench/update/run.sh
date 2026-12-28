@@ -25,7 +25,7 @@ trap '{ kill "${pids[@]}" $(jobs -p) 2>/dev/null; wait; rm -rf "$work"; } 2>/dev
 body='{"id":7,"name":"widget","count":1,"note":"kept as it arrived","tags":["red","round"]}'
 want='{"id":7,"name":"widget!","count":2,"note":"kept as it arrived","tags":["red","round"]}'
 
-hex=$root/target/release/hex
+hex=${HEX_BIN:-$root/target/release/hex}
 [[ -x $hex ]] || hex=$root/target/debug/hex
 export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$(dirname "$hex")/libhex_runtime.a}
 [[ -n ${RESULTS_UPDATE:-} ]] && : >"$RESULTS_UPDATE"

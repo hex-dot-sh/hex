@@ -58,9 +58,9 @@ sendiri, `Validate`, `Env.load`, kontrak route dan `PageTest` di atas
 SQLite, jalan persis seperti ditulis dengan kedua backend di macOS dan
 Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
 keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
-(`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go
-dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
-pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
+dan angka akhirnya, dari CI, di `docs/bench/m7.md`. Yang tersisa dari M7:
+penerbitan ekstensi editor (T439 dan pengajuan T441), yang pindah ke
+REL21 di rencana rilis (D385).
 
 Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
 2026-12-23, tugas berawalan `REL`). Tidak ada M8: isi
@@ -81,13 +81,15 @@ Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
   `gh workflow run ci.yml --ref <branch>`. Perubahan yang hanya di
   `site/`: `hex test` di `site/web` dan
   `cargo test -p hex-cli --test docs_site`.
-- Tugas yang menyentuh codegen atau runtime: `bench/check.sh
-  --stats-only` sebelum commit, dan A/B langsung pada benchmark yang
-  relevan kalau tugasnya bisa mengubah kecepatan. Suite benchmark penuh
-  (`bench/check.sh`, T81) di akhir fase, di mesin yang tenang.
+- Benchmark dijalankan CI (`.github/workflows/bench.yml`, D397). Hitungan
+  `HEX_STATS` dicek di setiap push ke `main` dan pull request yang
+  menyentuh `crates/`, `lib/` atau `bench/`. Suite penuh di akhir fase,
+  sebelum rilis, atau kalau tugasnya bisa mengubah kecepatan: `gh workflow
+  run bench.yml --ref <branch> -f base=<commit>`, yang membandingkan dua
+  commit di mesin yang sama. Di laptop cukup A/B kecil saat mengerjakan.
 - Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
   kegagalan CI atau mengerjakan kode khusus Linux.
-- Tidak ada di CI, jadi tetap dicek lokal: `bench/`, `scripts/cross.sh`,
+- Tidak ada di CI, jadi tetap dicek lokal: `scripts/cross.sh`,
   macOS Intel, dan smoke test arsip rilis.
 
 ## Struktur

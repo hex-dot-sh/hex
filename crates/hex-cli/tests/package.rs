@@ -114,14 +114,15 @@ fn valid_manifests_name_the_package() {
 }
 
 #[test]
-fn build_section_sets_tzdata() {
-    // T165 (D107): `[build] tzdata` is `true` or `false`; a wrong value, a
-    // field `[build]` does not have, or the key in `[package]` is an
-    // error that says what to write.
+fn build_section_sets_tzdata_and_the_console() {
+    // T165 (D107), D403: `[build] tzdata` and `windows-console` are `true`
+    // or `false`; a wrong value, a field `[build]` does not have, or the
+    // key in `[package]` is an error that says what to write.
     let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
     for build in [
         "[build]\ntzdata = true # copy\n",
         "[build]\r\ntzdata = false\r\n",
+        "[build]\nwindows-console = false\ntzdata = true\n",
         "[build]\n",
     ] {
         assert_eq!(
@@ -151,6 +152,18 @@ fn build_section_sets_tzdata() {
             format!("{head}\n[build.release]\ntzdata = true\n"),
         ),
         ("e-build-package", format!("{head}tzdata = true\n")),
+        (
+            "e-build-console-string",
+            format!("{head}\n[build]\nwindows-console = \"no\"\n"),
+        ),
+        (
+            "e-build-console-twice",
+            format!("{head}\n[build]\nwindows-console = false\nwindows-console = false\n"),
+        ),
+        (
+            "e-build-console-package",
+            format!("{head}windows-console = false\n"),
+        ),
     ] {
         errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
     }
@@ -2347,6 +2360,69 @@ fn dev_watches_the_native_crate() {
     .unwrap();
     wait_for(&stderr, "change detected");
     wait_for(&stdout, "two");
+}
+
+#[test]
+fn dev_sees_a_file_saved_while_the_first_build_runs() {
+    // The crate's build script reads `word.rs`, says so, and waits:
+    // what is saved then is not in the first program.
+    runtime();
+    let root = TempDir::new("native-dev-first");
+    let app = root.path().join("app");
+    let native = app.join("native");
+    write_native_crate(
+        &native,
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn word() -> String { env!(\"WORD\").to_string() }\n",
+    );
+    let (has_read, go) = (root.path().join("has-read"), root.path().join("go"));
+    std::fs::write(native.join("src/word.rs"), "one").unwrap();
+    std::fs::write(
+        native.join("build.rs"),
+        format!(
+            "fn main() {{\n    \
+             let word = std::fs::read_to_string(\"src/word.rs\").unwrap();\n    \
+             println!(\"cargo:rustc-env=WORD={{word}}\");\n    \
+             std::fs::write({has_read:?}, \"\").unwrap();\n    \
+             for _ in 0..600 {{\n        \
+             if std::path::Path::new({go:?}).exists() {{ return; }}\n        \
+             std::thread::sleep(std::time::Duration::from_millis(100));\n    }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Native.word())\n  Ok()\n}\n",
+        )],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("dev")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stdout = lines(child.stdout.take().unwrap());
+    let stderr = lines(child.stderr.take().unwrap());
+    let _running = Running(child);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !has_read.exists() {
+        assert!(Instant::now() < deadline, "the build script did not run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(native.join("src/word.rs"), "two").unwrap();
+    std::fs::write(&go, "").unwrap();
+    // The first program, with "one", may be stopped before it prints.
+    wait_for(&stderr, "change detected");
+    wait_for(&stdout, "two");
+    // Once is enough.
+    assert_quiet(&stderr, "change detected");
 }
 
 #[test]

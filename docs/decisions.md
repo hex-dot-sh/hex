@@ -203,6 +203,11 @@ Masih di sini (2026-11-14):
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
+| D397 | diputuskan dan dibuat | Damaera 2026-12-27: benchmark dijalankan di CI (mengubah D61); waktu di macOS hanya dilaporkan |
+| D398 | diputuskan; target dibuat, `Process` belum | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
+| D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
+| D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
+| D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 
 ---
 
@@ -12856,3 +12861,159 @@ dijawab D377 (`0.1.0-pre.1`).
   - Yang tetap: petunjuk compiler "`Turso` is a package now", rujukan ke
     paketnya di spec, dan catatan sejarah.
 - **Status:** dibuat.
+
+## [2026-12-26] D395. `hex build` berhenti kalau tidak ada yang berubah (melengkapi D69 dan D383)
+- **Konteks:** cache fungsi (D69) dan cache unit (D383) hanya melewati
+  codegen. Build tanpa perubahan tetap mengecek, menurunkan ke IR dan menaut
+  seluruh program: 2,3–3 s untuk 100.000 baris, lawan 0,07 s di Go.
+- **Keputusan (Damaera, 2026-12-26):** build yang berhasil menulis
+  `target/cache/<binary>.stamp`. Build berikutnya berhenti di awal kalau
+  semuanya masih sama:
+  - isi setiap file yang dibaca: sumber, dependency, file `Fs.embed*` dan
+    migrasi;
+  - daftar file `.hex` di tiap `src/`, karena file baru bisa mengganti arti
+    nama modul;
+  - `hex.toml`, opsi build, `hex`, runtime, crate native, `cc`, dan variabel
+    lingkungan yang dibaca linker;
+  - binary-nya: ukuran, waktu tulis, inode dan izin.
+- **Rincian:**
+  - Yang dicatat adalah isi yang benar-benar dibaca build, bukan isi file
+    saat build selesai. File yang disimpan di tengah build tetap dianggap
+    perubahan.
+  - Program dengan peringatan tidak dicatat, supaya peringatannya muncul di
+    setiap build.
+  - Hanya `hex build`. `hex dev`, `hex test` dan `hex prof` tetap mem-build.
+  - Crate native tetap diperiksa `cargo` di setiap build.
+  - `HEX_BUILD_STATS` mencetak "up to date".
+- **Batas:** `cc` di macOS hanya perantara, jadi Xcode yang diperbarui tidak
+  terlihat. Hapus binary atau `target/` untuk menaut ulang.
+- **Nomor:** D392–D394 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D397. Benchmark dijalankan di CI (mengubah D61)
+- **Konteks:** suite penuh butuh mesin yang tenang, dan laptop ini hampir
+  tidak pernah tenang, jadi tabel angka akhir M7 (T436) tertunda sejak
+  2026-12-23. Runner GitHub tidak menjalankan pekerjaan lain selama satu
+  job, tetapi mesinnya berganti tiap kali dan hostnya dipakai bersama.
+- **Keputusan (Damaera, 2026-12-27):** benchmark di CI saja. Bentuknya
+  (`.github/workflows/bench.yml`):
+  - **Hitungan:** `bench/check.sh --stats-only` di setiap push ke `main`
+    dan pull request yang menyentuh kode, di macOS arm64, Linux arm64 dan
+    x86-64, dibandingkan persis dengan `bench/baseline/*-stats.tsv`.
+  - **Suite penuh:** dijalankan dengan tangan. Baseline waktu tidak bisa
+    dipakai di mesin yang berganti, jadi job yang sama mem-build commit
+    lama juga dan keduanya diukur bergantian (`bench/check.sh
+    --against`). Yang lebih lambat 10% di kedua putaran gagal.
+  - PostgreSQL dan SQLite hanya di Linux: runner macOS tidak punya Docker.
+- **Akibatnya:** angka req/s dan ms dari CI tidak dibandingkan dengan
+  angka M5 dan M6 di `docs/bench/`, yang dari Apple M3 Pro. Yang bisa
+  dibaca bersama adalah rasio terhadap Go dan Rust, dan itu pun
+  bergantung CPU-nya. `bench/baseline/darwin-arm64.tsv` tetap ada untuk
+  dijalankan di laptop. Kalimat di overview ("Benchmarks and targets")
+  diubah menurut ini.
+- **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** dibuat. Hitungan dan suite penuh jalan di ketiga runner
+  (2026-12-27); suite penuh 29 menit di Linux arm64, 40 menit di macOS dan
+  61 menit di Linux x86-64.
+- **Diubah (Damaera, 2026-12-27):** waktu di macOS hanya dilaporkan dan tidak
+  lagi menggagalkan suite (`TIMINGS=report`). Suite pertama yang benar
+  merah di sana pada tiga baris yang instruksinya sama di kedua commit;
+  waktu sort saja berkisar 242 sampai 489 ms dalam satu job. Hitungan dan
+  angka yang hilang tetap gagal, dan waktu di Linux tetap dijaga.
+
+## [2026-12-27] D398. Windows sebagai target build (mengubah D113)
+- **Konteks:** D113 menunda Windows sampai ada keputusan baru. Yang
+  dibutuhkan adalah hasil build yang jalan di Windows, misalnya game yang
+  dibuat dengan Hex, bukan `hex` yang jalan di Windows.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `hex build --target x86_64-windows` dari macOS dan Linux, dengan ABI
+    mingw dan `zig cc` (seperti D88). `hex` untuk Windows, MSVC, dan
+    Windows arm64 tidak termasuk.
+  - Targetnya dibuat sekarang, di branch yang sama dengan CI-nya. (Semula
+    sesudah v0.1; diubah Damaera di hari yang sama.) Branch `wasm` (D390)
+    mengubah codegen dan runtime yang sama, jadi salah satunya harus
+    menyesuaikan saat digabung.
+  - CI-nya dibuat sekarang: `.github/workflows/windows.yml` mem-build di
+    Linux dan menjalankan `.exe` di runner Windows asli, jadi Wine (D88)
+    tidak dipakai. Workflow ini terpisah dari `ci.yml`.
+- **Yang diuji di Windows** (`scripts/windows.sh`): `examples/m1` dan
+  program di `crates/hex-cli/tests/windows`, debug dan `--release`; keluaran
+  dan statusnya harus sama dengan di mesin yang mem-build.
+- **Tahapan** (menggantikan T142–T144):
+  1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
+  2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
+  3. crate `[native]` untuk Windows;
+  4. program tanpa jendela konsol (dibuat, D403), server HTTP (dibuat), dan
+     `Process`, yang sekarang menjawab dengan error.
+- **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan dan dibuat, kecuali `Process`.
+
+## [2026-12-27] D401. Kunci SQLite menunggu sebentar sebelum tidur
+- **Konteks:** di CI, query SQLite dari 8 task di Linux hanya 0,50× sampai
+  0,73× Go (`docs/bench/m7.md`). Hampir semua waktu tunggu ada di kunci
+  memori bersama WAL di dalam SQLite, yang dipakai bersama semua koneksi.
+- **Pilihan:** (a) mengganti kunci SQLite lewat
+  `sqlite3_config(SQLITE_CONFIG_MUTEX)`, antarmuka resminya; (b) menambal
+  sumber SQLite; (c) dibiarkan.
+- **Dibuat:** (a), di `crates/hex-runtime/src/sqlite_lock.rs`. Tetap mutex
+  pthread, tetapi thread mencoba lagi paling banyak 10 kali, dengan jeda
+  yang memanjang, sebelum tidur; tidak di mesin satu core. Tanpa
+  dependency baru, dan perilaku `Sqlite` tidak berubah.
+- **Batas:** kalau kode native lain di program yang sama sudah memakai
+  SQLite lebih dulu, SQLite menolak penggantian dan memakai kuncinya
+  sendiri. Di program untuk Windows (D398) SQLite selalu memakai
+  kuncinya sendiri.
+- **Nomor:** pesan commit-nya menyebut D398, yang di `main` lebih dulu dipakai
+  untuk Windows; D399 dan D400 dipakai branch `wasm` (diperiksa 2026-12-27).
+- **Status:** dibuat. Di CI, Linux x86-64 250 → 542 ribu query/detik (Go
+  517), Linux arm64 534 → 889 ribu (Go 724).
+
+## [2026-12-27] D404. Keaslian arsip rilis (REL9)
+- **Pertanyaan:** apa yang menyertai arsip rilis selain SHA-256.
+- **Opsi:** (a) attestation GitHub: catatan bertanda tangan bahwa arsip
+  dibangun workflow repo ini dari commit itu, diperiksa dengan `gh
+  attestation verify`; (b) tanda tangan `minisign` dengan kunci sendiri,
+  yang harus disimpan dan bisa hilang; (c) SHA-256 saja.
+- **Keputusan (Damaera, 2026-12-27):** (a), seperti di rencana rilis. Catatannya masuk log publik
+  Sigstore, jadi hanya dibuat untuk tag, tidak untuk latihan.
+- **Batas:** `install.sh` hanya memeriksa SHA-256; attestation untuk yang
+  ingin memeriksa sendiri.
+- **Status:** dibuat di workflow rilis; belum pernah jalan, menunggu tag
+  pertama.
+
+## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
+- **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.
+  Diukur per tahap: cek tipe 451 ms, penyisipan hitungan referensi 440 ms,
+  Cranelift 416 ms, penurunan ke IR 229 ms. Hampir semuanya di satu core.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `rc::insert_all` mengerjakan fungsi di banyak thread
+    (`hex_codegen::threads`). `Modes::infer` dan `escape` tetap di satu
+    thread, karena melihat seluruh program. Program sampai 256 fungsi
+    tidak memulai thread. Stack tiap thread 1 GiB, seperti `hex` (D240).
+  - `hex` memakai mimalloc sebagai allocator, lewat
+    `hex_runtime::alloc::Mimalloc`, yang juga dipakai
+    `libhex_runtime.a` (D365). Tidak ada crate baru di pohon dependency.
+- **Hasil:** binary-nya sama byte demi byte dengan sebelumnya, debug dan
+  `--release`. Diukur bergantian di laptop yang sibuk (median 10 build):
+  2,70 s menjadi 1,90 s; memori puncak 459 MB menjadi 531 MB.
+- **Belum:** Cranelift masih menerjemahkan semua fungsi walau satu yang
+  berubah, dan cek tipe masih di satu thread.
+- **Nomor:** D399–D401 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D403. Program Windows tanpa jendela konsol (melengkapi D398)
+- **Konteks:** program Windows biasanya membuka jendela konsol hitam di
+  belakang jendelanya sendiri, yang tidak diinginkan untuk game.
+- **Opsi:** (a) kunci di `hex.toml`; (b) flag `hex build`, yang harus
+  diingat di setiap build.
+- **Keputusan (Damaera, 2026-12-27):** (a), `[build] windows-console =
+  false`. Bawaannya `true`. Berlaku untuk build debug dan `--release`,
+  tidak berpengaruh di sistem lain, dan yang dibaca hanya `hex.toml`
+  program itu sendiri, bukan milik dependency (seperti `tzdata`, D170).
+- **Akibat:** yang dicetak program, juga pesan `panic`, hanya terlihat
+  kalau keluarannya dialihkan (`game.exe > log.txt`).
+- **Nomor:** D399–D402 dipakai branch lain; D403 belum dipakai di
+  branch atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan dan dibuat.

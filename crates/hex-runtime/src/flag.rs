@@ -11,9 +11,15 @@ use crate::string::string_of;
 static PROGRAM: OnceLock<String> = OnceLock::new();
 static HELP: Mutex<Option<String>> = Mutex::new(None);
 
-/// Keeps the program's name: `argv[0]` without its directory.
+/// Keeps the program's name: `argv[0]` without its directory, and on
+/// Windows without `.exe`.
 pub fn set_program(argv0: &str) {
     let name = argv0.rsplit('/').next().unwrap_or(argv0);
+    #[cfg(windows)]
+    let name = {
+        let name = name.rsplit('\\').next().unwrap_or(name);
+        name.strip_suffix(".exe").unwrap_or(name)
+    };
     let _ = PROGRAM.set(name.to_string());
 }
 

@@ -1,0 +1,10 @@
+[package]
+name = "window"
+version = "0.1.0"
+hex = "0.1"
+
+[native]
+crate = "rust"
+
+[build]
+windows-console = false

@@ -100,7 +100,7 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Diterima 2026-12-23 (T436): `examples/m7/`, workspace `contract`,
   `api` dan `client`, jalan persis seperti ditulis dengan kedua backend
   di macOS dan Linux; cek akhir fase tanpa regresi. Tabel angka akhir
-  terhadap Go dan Rust menunggu mesin tenang (`docs/bench/m7.md`)
+  terhadap Go dan Rust, dari CI, di `docs/bench/m7.md`
 
 ## Sesudah v0.1 (D389)
 Isi stdlib cukup yang sekarang; yang baru menjadi paket di repo sendiri,

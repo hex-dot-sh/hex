@@ -16,4 +16,3 @@ crate-type = ["staticlib"]
 
 [dependencies]
 runtime = { package = "hex-runtime-core", path = ".." }
-libmimalloc-sys = { version = "0.1", default-features = false }

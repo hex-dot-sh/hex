@@ -787,9 +787,11 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only |
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
-| `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library, section 4) |
+| `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate` | Native code from Rust (below) |
+
+With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
 
 `hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
@@ -882,7 +884,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
-- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
+- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target` for Linux and macOS, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 
 ## 14. Design choices

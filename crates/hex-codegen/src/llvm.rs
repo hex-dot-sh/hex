@@ -91,9 +91,14 @@ const U64: Ty = Ty::Int {
 /// LLVM's `tailcc` calling convention.
 const TAILCC: u32 = 18;
 
+/// LLVM's `x86_64_sysvcc` calling convention.
+const X86_64_SYSV: u32 = 78;
+
 /// The section of the Hex code, and the symbols the linker gives for its
 /// ends: `section$start$..` on macOS, `__start_..` on Linux. `\x01` keeps
-/// LLVM from adding macOS's `_` to a name.
+/// LLVM from adding macOS's `_` to a name. On Windows the linker sorts what
+/// comes after `$`, and the ends are symbols of the main unit
+/// ([`Gen::code_ends`]).
 fn section(os: Os) -> (&'static str, &'static str, &'static str) {
     match os {
         Os::Macos => (
@@ -102,6 +107,7 @@ fn section(os: Os) -> (&'static str, &'static str, &'static str) {
             "\x01section$end$__TEXT$__hexcode",
         ),
         Os::Linux => ("hex_code", "__start_hex_code", "__stop_hex_code"),
+        Os::Windows => (".hexcode$m", "hx_code_start", "hx_code_end"),
     }
 }
 
@@ -137,7 +143,7 @@ pub fn objects_for(
     let cpu = Cpu::of(goal);
     let count = units.units.len();
     let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => crate::threads::count(),
         n => n,
     };
     let next = AtomicUsize::new(0);
@@ -197,11 +203,10 @@ pub fn objects_for(
     Ok(objects)
 }
 
-/// The stack of a thread that compiles units: as much as `hex` itself
-/// runs on, since this backend and LLVM's passes recurse as deep as the
-/// code they work on, and a chain of 10,000 `else if` is that deep (B4,
-/// D240). Only what is used is ever real memory.
-const WORKER_STACK: usize = 1 << 30;
+/// The stack of a thread that compiles units: this backend and LLVM's
+/// passes recurse as deep as the code they work on, and a chain of 10,000
+/// `else if` is that deep (B4, D240).
+const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
@@ -362,6 +367,7 @@ fn module<'ctx>(
         cover: None,
         tables: HashMap::new(),
         section: section(goal.os),
+        os: goal.os,
         arch: goal.arch,
     };
     gen.declare(program, units, unit);
@@ -374,6 +380,9 @@ fn module<'ctx>(
             .map_err(|e| format!("cannot compile `{}`: {e}", program.functions[index].name))?;
     }
     if unit == units.main {
+        if goal.os == Os::Windows {
+            gen.code_ends();
+        }
         let table = gen.code_table();
         let exported = |symbol| {
             (program.functions.iter())
@@ -418,6 +427,7 @@ struct Gen<'ctx> {
     tables: HashMap<TableId, GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
+    os: Os,
     arch: Arch,
 }
 
@@ -781,15 +791,18 @@ impl<'ctx> Gen<'ctx> {
     }
 
     /// `__gcc_personality_v0`, the personality of landing pads that only
-    /// clean up (D68), declared the first time.
+    /// clean up (D68), declared the first time. Windows has one for its own
+    /// unwind tables.
     fn personality(&mut self) -> FunctionValue<'ctx> {
         if let Some(f) = self.personality {
             return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], true);
-        let f = self
-            .module
-            .add_function("__gcc_personality_v0", fn_type, Some(Linkage::External));
+        let name = match self.os {
+            Os::Windows => "__gcc_personality_seh0",
+            _ => "__gcc_personality_v0",
+        };
+        let f = (self.module).add_function(name, fn_type, Some(Linkage::External));
         self.personality = Some(f);
         f
     }
@@ -805,6 +818,12 @@ impl<'ctx> Gen<'ctx> {
         let f = self
             .module
             .add_function(symbol, fn_type, Some(Linkage::External));
+        // The runtime's functions with 128-bit numbers (`wide_abi` in
+        // `hex-ffi`).
+        let wide = |ty: &Ty| matches!(ty, Ty::Int { bits: 128, .. });
+        if self.os == Os::Windows && (wide(&ret) || params.iter().any(wide)) {
+            f.set_call_conventions(X86_64_SYSV);
+        }
         let extend = |ty: Ty| match ty {
             Ty::Bool
             | Ty::Int {
@@ -858,6 +877,21 @@ impl<'ctx> Gen<'ctx> {
         flag.set_linkage(Linkage::External);
         self.stats = Some(flag);
         flag
+    }
+
+    /// The symbols at the ends of the Hex code on Windows, in sections that
+    /// the linker puts before and after it.
+    fn code_ends(&mut self) {
+        let ends = [
+            (self.section.1, ".hexcode$a"),
+            (self.section.2, ".hexcode$z"),
+        ];
+        let text: String = (ends.iter())
+            .map(|(symbol, section)| {
+                format!(".section {section},\"xr\"\n.globl {symbol}\n{symbol}:\n.byte 0xcc\n")
+            })
+            .collect();
+        self.module.set_inline_assembly(&text);
     }
 
     /// `hex_code_table`: one range, the section of the Hex code (see
@@ -1251,6 +1285,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         let f = self.gen.runtime(symbol, &tys, ret);
         let values: Vec<BasicMetadataValueEnum> = args.iter().map(|(v, _)| (*v).into()).collect();
         let call = self.builder.build_call(f, &values, "").map_err(err)?;
+        call.set_call_convention(f.get_call_conventions());
         Ok(basic(call.try_as_basic_value()))
     }
 

@@ -34,8 +34,8 @@ Angka akhir M6 (`docs/bench/m6.md`, Apple M3 Pro):
 - **Database:** PostgreSQL 0,92–0,94× Go, SQLite 0,91–0,92×, juga lewat
   `Query`.
 
-Angka akhir M5 ada di `docs/bench/m5.md`. Angka M7 baru diukur per tugas
-(`docs/bench/m7.md`); tabel akhirnya menunggu mesin yang tenang.
+Angka akhir M5 ada di `docs/bench/m5.md`. Angka M7, per tugas
+dan tabel akhirnya dari CI, ada di `docs/bench/m7.md`.
 Berikutnya rilis publik v0.1 (`docs/plan-release.md`).
 
 Yang ada sekarang:

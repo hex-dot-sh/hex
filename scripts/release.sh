@@ -85,8 +85,9 @@ if [[ $target == *-macos ]]; then
     # The assembly of `ring` has debug information, with the paths it came from.
     strip -S "$work/bin/libhex_runtime.a"
     scripts/release-check.sh "$work/bin/hex"
-    # Apple silicon does not start a binary whose signature is broken.
-    codesign --verify --strict "$work/bin/hex" || fail "the signature of hex is broken"
+    # Apple silicon does not start a binary without a good signature. The
+    # linker signs for it alone; an Intel Mac needs none.
+    [[ $target != aarch64-macos ]] || codesign --verify --strict "$work/bin/hex" || fail "the signature of hex is broken"
 fi
 if [[ $target == "$host" ]]; then
     said=$("$work/bin/hex" --version)
@@ -106,6 +107,10 @@ for crate in hex-ffi hex-ffi-macros; do
 done
 printf 'version %s\ncommit %s\ndate %s\n' "$version" "$commit" "$date" >"$work/VERSION"
 cp LICENSE-MIT LICENSE-APACHE "$work/"
+# Those of the LLVM and zstd it was built with, if they came with it.
+for part in LLVM ZSTD; do
+    [[ ! -f $from/$part-LICENSE ]] || export "HEX_${part}_LICENSE=$from/$part-LICENSE"
+done
 scripts/licenses.py "$work/THIRD-PARTY-LICENSES"
 # What only this build has inside, as libstdc++ on Linux.
 if [[ -f $from/LICENSES ]]; then
@@ -114,8 +119,13 @@ if [[ -f $from/LICENSES ]]; then
 fi
 
 name=hex-$version-$target.tar.gz
+if [[ $(tar --version) == *GNU* ]]; then
+    owner=(--owner=root:0 --group=root:0)
+else
+    owner=(--uid 0 --gid 0 --uname root --gname root)
+fi
 # GNU tar warns about the attributes that macOS keeps.
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" --uid 0 --gid 0 --uname root --gname root -cf - \
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" "${owner[@]}" -cf - \
     bin/hex bin/libhex_runtime.a bin/hex-ffi bin/hex-ffi-macros VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
     gzip -9n >"$dist/$name"
 cd "$dist"

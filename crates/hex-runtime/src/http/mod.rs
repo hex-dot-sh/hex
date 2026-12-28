@@ -37,8 +37,13 @@ pub mod parse;
 pub mod websocket;
 
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
+use std::net::Ipv6Addr;
+use std::net::{Ipv4Addr, SocketAddr};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd};
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -359,7 +364,11 @@ impl Stream for Chunks<'_> {
         let _ = crate::reactor::deregister_source(&mut self.conn.stream);
         // SAFETY: the descriptor stays open: `connection` forgets the
         // server's stream once it sees `taken`, so only this one closes it.
+        #[cfg(unix)]
         let stream = unsafe { TcpStream::from_raw_fd(self.conn.stream.as_raw_fd()) };
+        // SAFETY: as above.
+        #[cfg(windows)]
+        let stream = unsafe { crate::windows::socket::again(self.conn.stream.as_raw_socket()) };
         self.conn.taken = true;
         self.upgraded = true;
         let taken = websocket::Taken {
@@ -561,6 +570,15 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
 }
 
 /// A listener on `[::]` that takes IPv4 too.
+#[cfg(windows)]
+fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    let listener = crate::windows::socket::listen_v6(port)?;
+    listener.set_nonblocking(true)?;
+    Ok(TcpListener::from_std(listener))
+}
+
+/// A listener on `[::]` that takes IPv4 too.
+#[cfg(unix)]
 fn listen_v6(port: u16) -> io::Result<TcpListener> {
     // SAFETY: plain socket calls on a socket this function owns until it
     // hands it to `TcpListener`.
