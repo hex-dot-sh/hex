@@ -76,8 +76,8 @@ di-build dengan versi Rust lain dari runtime (di native ini D379).
 `hex build --release --target wasm32-browser` menulis `<nama>.wasm` dan
 `<nama>.js` (glue kecil yang memuatnya). Di dalamnya:
 
-- bahasa lengkap dan `lib/core`, kecuali `Task`, `Shared`, `SharedMap`
-  dan `Channel`;
+- bahasa lengkap dan `lib/core`, kecuali `Task` dan `Channel`;
+  `Shared` ada sebagai sel biasa (D412);
 - `Console` ke konsol browser, dan panic yang menghentikan programnya;
 - jam, angka acak, dan zona waktu dari browser;
 - crate `[native]` milik paket yang di-build untuk wasm dan boleh
@@ -97,7 +97,7 @@ pemakaiannya, bukan gagal saat jalan.
 
 | Kelompok | Sebab |
 | --- | --- |
-| `Task`, `Shared`, `SharedMap`, `Channel` | task butuh stack sendiri; wasm tidak bisa menukar stack |
+| `Task`, `Channel` | task butuh stack sendiri; wasm tidak bisa menukar stack |
 | `Fs`, `File`, `Process`, `Env`, `Flag` | tidak ada di browser |
 | `Net`, `Dgram`, `Dns`, `Tls`, `Http.serve`, `Postgres`, `Sqlite`, `Query` | tidak ada soket |
 | `Http.fetch` | bisa lewat `fetch` browser, tetapi ditunda; `Ui` melakukannya lewat paketnya |
@@ -210,7 +210,7 @@ Disetujui Damaera, 2026-12-25.
 > - **Panics** end the whole program: the message goes to the console, and
 >   what the page shows stays as it is. Later events do nothing. A stack
 >   overflow does the same.
-> - **Not available:** `Task`, `Shared`, `SharedMap`, `Channel`, and what
+> - **Not available:** `Task`, `Channel`, and what
 >   needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`,
 >   `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). A program that
 >   reaches one of them does not build:

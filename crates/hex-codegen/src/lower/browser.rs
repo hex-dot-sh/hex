@@ -44,7 +44,6 @@ const MISSING: &[&str] = &[
     "hex_net_",
     "hex_preempt",
     "hex_process_",
-    "hex_shared_",
     "hex_stack_overflow",
     "hex_task_",
     "hex_test_",
@@ -52,7 +51,6 @@ const MISSING: &[&str] = &[
     "hex_time_fixed_run",
     "hex_tls_",
     "hex_tzdata_",
-    "hex_unwind",
     "hex_ws_",
 ];
 
@@ -285,10 +283,6 @@ impl Lowerer<'_> {
 fn help(module: &str) -> &'static str {
     match module {
         "Task" | "Channel" => "do the work in the page, and take its result as an event",
-        "Shared" | "SharedMap" => {
-            "a page does one thing at a time, so nothing has to be shared: pass the value on, \
-             or keep it in a `let mut` variable"
-        }
         "Env" | "File" | "Flag" | "Fs" | "Process" => {
             "a page has no files, processes, arguments or environment variables; a server \
              can read them and send what the page needs"

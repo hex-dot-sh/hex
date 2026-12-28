@@ -35,8 +35,6 @@ fn errors(text: &str) -> String {
 fn the_error_is_where_the_program_uses_it() {
     insta::assert_snapshot!(errors(
         r#"
-let hits = Shared.make(0)
-
 let load = (path: string): result<string, Error.t> => {
   let text = Fs.readText(path)?
   Ok(text)
@@ -52,7 +50,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     s->Task.spawn(() => Console.log("x"))
     1
   })
-  let n = Shared.update(hits, n => n + total)
+  let n = total + 1
   let texts = ["a"]->Array.map(load)
   let waited = [1]->Array.map(waits)->Array.map(waits)
   let answers = ["a.example"]->Array.map(Dns.lookup)
@@ -83,6 +81,8 @@ fn only_what_the_program_reaches_counts() {
         "  Console.log(Json.print(Json.object([(\"a\", Json.int(1))])))",
         "  Console.log(`${Math.sqrt(2.0)} ${Float.toFixed(1.5, 2)}`)",
         "  Console.log(`${\"a,b\"->String.split(\",\")}`)",
+        "  let m = SharedMap.make()\n  Console.log(`${m->SharedMap.update(1, 0, n => n + 1)}`)",
+        "  let s = Shared.make([1])\n  Console.log(`${s->Shared.update(xs => xs->Array.concat([2]))}`)",
     ] {
         assert_eq!(errors(&text(main)), "", "{main}");
     }

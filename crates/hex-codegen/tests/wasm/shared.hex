@@ -1,0 +1,38 @@
+// A `Shared` where nothing else runs: every kind of value in one, closures
+// that keep it, and one that holds itself no longer when it goes.
+
+type kept = {add: string => unit}
+
+let words = Shared.make(["0"])
+
+let collect = (f: kept => unit): array<string> => {
+  let all: Shared.t<array<string>> = Shared.make([])
+  f({add: s => {
+    let _ = all->Shared.modify((mut xs) => xs->Array.push(s))
+  }})
+  Shared.get(all)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let n = Shared.make(1)
+  let _ = n->Shared.update(n => n + 9)
+  let _ = n->Shared.update(n => n - 3)
+  let xs = Shared.make([1, 2])
+  let before = Shared.get(xs)
+  let after = xs->Shared.update(xs => xs->Array.concat([3]))
+  let half = Shared.make(1.0)
+  let _ = half->Shared.update(x => x * 2.5)
+  let letter = Shared.make('a')
+  let _ = letter->Shared.update(_ => 'b')
+  Console.log(
+    `${Shared.get(n)} ${after} ${before} ${Shared.get(half)} ${Shared.get(letter)}`,
+  )
+  let both = collect(k => {
+    k.add("a")
+    k.add("b")
+  })
+  Console.log(`${both}`)
+  let _ = words->Shared.update(_ => [])
+  Console.log(`${Array.length(Shared.get(words))}`)
+  Ok()
+}

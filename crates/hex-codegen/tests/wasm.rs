@@ -144,6 +144,7 @@ fn prints(name: &str, text: &str, expected: &str) {
 }
 
 const TAILS: &str = include_str!("wasm/tails.hex");
+const SHARED: &str = include_str!("wasm/shared.hex");
 const VALUES: &str = include_str!("wasm/values.hex");
 
 #[test]
@@ -222,6 +223,25 @@ fn a_change_inside_an_element_leaves_the_others() {
          Console.log(`${good}`)\n  Ok()\n}\n",
         "true\n",
     );
+}
+
+#[test]
+fn a_shared_value_is_a_cell() {
+    prints(
+        "shared",
+        SHARED,
+        "7 [1, 2, 3] [1, 2] 2.5 b\n[\"a\", \"b\"]\n0\n",
+    );
+    let again = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let s = Shared.make(\"a\")\n  \
+         let t = s->Shared.update(x => `${x}${s->Shared.update(y => y)}`)\n  \
+         Console.log(t)\n  Ok()\n}\n";
+    let object = object_for(&browser(again), "main", Target::browser()).expect("compiles");
+    let Some((status, _, stderr)) = execute("shared_again", &[object]) else {
+        return;
+    };
+    assert_ne!(status, Some(0));
+    assert!(stderr.contains("already running on this value"), "{stderr}");
 }
 
 #[test]

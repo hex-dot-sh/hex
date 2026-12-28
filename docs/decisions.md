@@ -13136,3 +13136,26 @@ dijawab D377 (`0.1.0-pre.1`).
   menaut untuk browser), reference §13. Tanpa `memory`, modulnya sama
   seperti sebelumnya.
 - **Status:** diputuskan; dikerjakan.
+
+## [2026-12-28] D412. `Shared` di program browser
+
+- **Konteks:** `Shared` tidak ada di browser (D390) karena di sana tidak
+  ada task, dan pesannya menyarankan `let mut`. Tetapi variabel `let mut`
+  tidak bisa diubah closure yang disimpan, jadi tidak ada cara mencatat
+  sesuatu dari closure. Paket `Ui` memerlukannya: `update` mendapat `app`,
+  dan `app->Fetch.fetch(...)` mencatat apa yang diminta selama `update`
+  berjalan. Kode yang sama harus jalan di native, tempat test berjalan.
+- **Opsi:**
+  - (a) `Shared` juga ada di browser, sebagai sel biasa: tidak ada yang
+    menunggu, dan `update` di dalam `update`-nya sendiri tetap panic (R21).
+  - (b) Sel khusus di crate paket `Ui`. Crate tidak bisa memegang nilai
+    bertipe apa saja, jadi `'msg` tidak bisa disimpan.
+  - (c) Tetap tanpa, dan `update` mengembalikan daftar pekerjaannya.
+    Bentuk ini ditolak Damaera untuk `Ui`.
+- **Usulan:** (a). Artinya sama dengan di native, dan program yang tidak
+  memakainya tidak bertambah besar.
+- **Yang berubah:** `hex-runtime` (`wasm/shared.rs`), daftar yang tidak ada
+  di browser (`lower/browser.rs`), `docs/plan-wasm.md`. `SharedMap` dibuat
+  dari `Shared`, jadi ikut ada.
+- **Status:** dikerjakan di branch `wasm`, dengan izin Damaera untuk mengubah
+  runtime WASM di branch itu; bentuknya menunggu tinjauan Damaera.

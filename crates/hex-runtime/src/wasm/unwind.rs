@@ -7,3 +7,10 @@
 pub extern "C" fn hex_raise() {
     std::process::abort()
 }
+
+/// Where a task that was cancelled leaves its work: never, as a page has
+/// no tasks. `Shared.update` names it.
+#[no_mangle]
+pub extern "C" fn hex_unwind() {
+    std::process::abort()
+}

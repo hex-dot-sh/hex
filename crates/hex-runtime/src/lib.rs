@@ -58,6 +58,8 @@ pub mod json_parse;
 pub mod log;
 #[cfg_attr(target_family = "wasm", path = "wasm/prof.rs")]
 pub mod prof;
+#[cfg_attr(target_family = "wasm", path = "wasm/shared.rs")]
+pub mod shared;
 #[cfg_attr(target_family = "wasm", path = "wasm/unwind.rs")]
 pub mod unwind;
 
@@ -103,8 +105,6 @@ pub mod regex;
 pub mod sched;
 #[cfg(not(target_family = "wasm"))]
 pub mod scope;
-#[cfg(not(target_family = "wasm"))]
-pub mod shared;
 #[cfg(not(target_family = "wasm"))]
 pub mod signal;
 #[cfg(not(target_family = "wasm"))]
