@@ -1014,6 +1014,39 @@ fn a_field_of_two_types_as_near_needs_an_annotation() {
 }
 
 #[test]
+fn an_open_type_is_decided_by_its_uses() {
+    // D411: no annotation is needed while the uses agree, in whatever file
+    // they are; the error for one that does not shows the one that decided.
+    let store = "pub let box = Shared.make([])\n";
+    let push = |value: &str| {
+        format!("pub let add = () => Shared.modify(Store.box, (mut xs) => {{ xs = Array.concat(xs, [{value}]) }})\n")
+    };
+    let (one, two, text) = (push("1"), push("2"), push("\"x\""));
+    let main = "let a = Aa.add\nlet b = Bb.add\nlet box = Store.box\n";
+    let shown = program(
+        main,
+        &[("Store.hex", store), ("Aa.hex", &one), ("Bb.hex", &two)],
+    );
+    assert!(!shown.contains("error"), "{shown}");
+    assert!(shown.contains("box: Shared.t<array<int>>"), "{shown}");
+    insta::assert_snapshot!(program(
+        main,
+        &[("Store.hex", store), ("Aa.hex", &one), ("Bb.hex", &text)]
+    ));
+    // In one file too; an error about something else does not name it.
+    insta::assert_snapshot!(
+        "an_open_type_is_decided_by_its_uses_in_one_file",
+        program(
+            "let last = Shared.make(None)\n\
+             let set = () => Shared.modify(last, (mut v) => { v = Some(1) })\n\
+             let wrong = () => Shared.modify(last, (mut v) => { v = Some(\"a\") })\n\
+             let other = () => {\n  Shared.modify(last, (mut v) => { v = None })\n  let flag: bool = \"a\"\n  flag\n}\n",
+            &[],
+        )
+    );
+}
+
+#[test]
 fn a_record_of_this_file_comes_before_one_of_another() {
     // D373: whatever the other type is, `b` is chosen, in a literal, in a
     // pattern and for a field.

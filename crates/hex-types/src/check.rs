@@ -337,6 +337,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         later_types: HashMap::new(),
         declared: HashMap::new(),
         near: RefCell::default(),
+        open_values: HashMap::new(),
+        open_seen: Vec::new(),
         top_let: None,
         wildcard_types: HashMap::new(),
         name_types: HashMap::new(),
@@ -589,6 +591,10 @@ struct Checker<'a> {
     declared: HashMap<Declared, Vec<Diagnostic>>,
     /// The files around the current one, once a field asks for them.
     near: RefCell<Near>,
+    /// The values at the top of a file whose type their uses decide, such
+    /// as `Shared.make([])`, and those the current item uses.
+    open_values: HashMap<DefId, OpenValue>,
+    open_seen: Vec<DefId>,
     /// The value of the `let` at the top of a module being checked, where a
     /// schema may be written (D140 point 6).
     top_let: Option<Span>,
@@ -639,6 +645,16 @@ enum Declared {
     Heads(Span),
     /// In the `type` item at this span, and its derives.
     Type(Span),
+}
+
+/// A value whose type its own code leaves open: the first use that needs a
+/// type gives it one, wherever that use is (D411).
+struct OpenValue {
+    /// The variables its type still had after its own item.
+    vars: Vec<TyVar>,
+    /// Its last use while one of them was open. Once none is, that use is
+    /// the one that decided.
+    decided: Option<Span>,
 }
 
 /// The files that `file` uses and those that use it, through others too.
@@ -849,11 +865,15 @@ impl Checker<'_> {
                         .or_else(|| self.empty_record_help(span, expected))
                         .or_else(|| self.unit_param_help(expected, found)),
                 };
+                let decided = self.decided_elsewhere(span, &[expected, found]);
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
                     .with_label(format!("expected `{expected}`, found `{found}`"));
                 if let Some(origin) = origin {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
+                }
+                if let Some((span, label)) = decided {
+                    diagnostic = diagnostic.with_secondary(span, label);
                 }
                 if let Some(help) = help {
                     diagnostic = diagnostic.with_help(help);
@@ -1573,6 +1593,7 @@ impl Checker<'_> {
         }
         for item in items {
             self.type_vars.clear();
+            self.open_seen.clear();
             if !stdlib {
                 let on_type = matches!(item.kind, ItemKind::Type(_));
                 self.decorators(&item.decorators, on_type);
@@ -1590,6 +1611,9 @@ impl Checker<'_> {
                     }
                     self.let_binding(binding);
                     self.top_let = None;
+                    if let PatternKind::Var(name) = &binding.pattern.kind {
+                        self.note_open_value(name);
+                    }
                 }
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),
                 ItemKind::LetDecl {
@@ -6305,11 +6329,70 @@ impl Checker<'_> {
             // reported by the resolver.
             return Type::Error;
         };
+        self.open_use(*id, name.span);
         match self.out.def_types.get(id).cloned() {
             Some(scheme) => self.subst.instantiate(&scheme, name.span),
             // A constructor of a declared type (T24).
             None => Type::Error,
         }
+    }
+
+    /// Notes a use of a value whose type its uses decide.
+    fn open_use(&mut self, id: DefId, span: Span) {
+        let Some(value) = self.open_values.get_mut(&id) else {
+            return;
+        };
+        self.open_seen.push(id);
+        let subst = &mut self.subst;
+        let mut vars = value.vars.iter();
+        if vars.any(|var| matches!(subst.shallow(&Type::Var(*var)), Type::Var(_))) {
+            value.decided = Some(span);
+        }
+    }
+
+    /// Remembers the value `name` of the item just checked if its type is
+    /// still open.
+    fn note_open_value(&mut self, name: &Name) {
+        let Some(&id) = self.res.bindings.get(&name.span) else {
+            return;
+        };
+        let Some(scheme) = self.out.def_types.get(&id) else {
+            return;
+        };
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(&scheme.ty), &mut vars);
+        vars.retain(|var| !scheme.vars.contains(var) && !self.subst.is_rigid(*var));
+        if !vars.is_empty() {
+            let decided = None;
+            self.open_values.insert(id, OpenValue { vars, decided });
+        }
+    }
+
+    /// The use that decided the type of a value this item uses, when that
+    /// is where one of the mismatched `types` comes from: its span, and
+    /// what to say there.
+    fn decided_elsewhere(&mut self, at: Span, types: &[&Type]) -> Option<(Span, String)> {
+        let types: Vec<Type> = types.iter().map(|ty| self.subst.resolve(ty)).collect();
+        for id in self.open_seen.iter().rev().copied().collect::<Vec<_>>() {
+            let value = &self.open_values[&id];
+            let Some(span) = value.decided.filter(|span| *span != at) else {
+                continue;
+            };
+            let vars = value.vars.clone();
+            let ty = self.out.def_types.get(&id)?.ty.clone();
+            let whole = self.subst.resolve(&ty);
+            // A part of the value's type, with what the use put in it.
+            let from = vars.into_iter().any(|var| {
+                let decided = self.subst.resolve(&Type::Var(var));
+                (types.iter()).any(|part| holds(&whole, part) && holds(part, &decided))
+            });
+            if from {
+                let [shown] = self.show(&[&whole]).try_into().expect("one");
+                let name = &self.res.def(id).name;
+                return Some((span, format!("this use gives `{name}` the type `{shown}`")));
+            }
+        }
+        None
     }
 
     /// A constructor in an expression, chosen from the expected type when
@@ -7606,6 +7689,18 @@ fn is_value(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `part` is `ty` or somewhere in it.
+fn holds(ty: &Type, part: &Type) -> bool {
+    ty == part
+        || match ty {
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().any(|arg| holds(arg, part)),
+            Type::Fun(params, ret) => {
+                params.iter().any(|param| holds(&param.ty, part)) || holds(ret, part)
+            }
+            _ => false,
+        }
 }
 
 /// The files that `next` leads to from `files`, through others too.

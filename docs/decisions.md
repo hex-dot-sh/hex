@@ -13171,5 +13171,8 @@ dijawab D377 (`0.1.0-pre.1`).
     Cloudflare dengan compiler branch `wasm`. Hasilnya sama dengan
     sebelumnya, tanpa anotasi baru. Binary yang dibandingkan identik, dan
     waktu build tidak berubah.
+- **Usulan 2 dibuat (2026-12-28):** programnya tidak berubah; error tipe
+  sekarang juga menunjuk pemakaian yang menentukan tipenya, "this use gives
+  `box` the type `Shared.t<array<int>>`", di file mana pun.
 - **Nomor:** D407 sampai D410 dipakai yang lain.
-- **Status:** usulan 1 dibuat. Usulan 2 dan pengecekan paralel belum.
+- **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.

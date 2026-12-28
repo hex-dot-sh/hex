@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(main, &[(\"Store.hex\", store), (\"Aa.hex\", &one), (\"Bb.hex\", &text)])"
+---
+loaded: [core/prelude.hex, core/Shared.hex, Store.hex, core/Array.hex, Aa.hex, Bb.hex]
+a: () => unit
+b: () => unit
+box: Shared.t<array<int>>
+
+error: mismatched types
+ --> Bb.hex:1:82
+  |
+1 | pub let add = () => Shared.modify(Store.box, (mut xs) => { xs = Array.concat(xs, ["x"]) })
+  |                                                                 ------------ the parameter's type comes from here
+  |                                                                                  ^^^^^ expected `array<int>`, found `array<string>`
+ ::: Aa.hex:1:41
+  |
+1 | pub let add = () => Shared.modify(Store.box, (mut xs) => { xs = Array.concat(xs, [1]) })
+  |                                         --- this use gives `box` the type `Shared.t<array<int>>`
