@@ -324,6 +324,88 @@ fn a_field_is_read_with_its_place_in_the_load() {
     assert!(ir.contains("getelementptr inbounds i8, ptr"));
 }
 
+/// Constructors that nothing builds, and those that are built in ways that
+/// are easy to miss (D414).
+const UNBUILT: &str = r#"
+type shape =
+  | Dot
+  | Circle({radius: int})
+  | Square(int)
+  | Star(int)
+
+type job = Draw(shape) | Send(string) | Wait
+
+@deriving(Json)
+type color = Red | Green | Blue
+
+@deriving(From)
+type why = Parsed(Json.decodeError) | Other(string)
+
+let starArea = (n: int): int => n * 97 + 13
+
+let sent = (text: string): int => String.length(text) * 89
+
+let area = (s: shape): int =>
+  switch s {
+  | Dot => 0
+  | Circle({radius}) => radius * radius * 3
+  | Square(side) => side * side
+  // Only `run` of a `Send` would build one.
+  | Star(n) => starArea(n)
+  }
+
+let run = (j: job): int =>
+  switch j {
+  | Draw(s) => area(s)
+  | Send(text) => sent(text) + area(Star(2))
+  | Wait => 1
+  }
+
+let isWarm = (c: color): bool =>
+  switch c {
+  | Red => true
+  | Green => false
+  | Blue => false
+  }
+
+let read = (text: string): result<color, why> => {
+  let json = Json.parse(text)?
+  json->Json.fromJson->Result.mapError(_ => Other("no colour"))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let squares = [2, 3]->Array.map(Square)
+  let shapes = [Dot, Circle({radius: 2})]->Array.concat(squares)
+  Console.log(`${shapes->Array.map(s => run(Draw(s)))} ${run(Wait)}`)
+  Console.log(`${shapes} ${shapes == [Dot]} ${shapes->Array.indexOf(Square(3))}`)
+  for text in ["\"Red\"", "\"Blue\"", "\"Pink\"", "{"] {
+    switch read(text) {
+    | Ok(c) => Console.log(`${c} ${isWarm(c)}`)
+    | Error(Parsed(_)) => Console.log("no JSON")
+    | Error(Other(why)) => Console.log(why)
+    }
+  }
+  Ok()
+}
+"#;
+
+#[test]
+fn a_case_that_nothing_leads_to_is_left_out() {
+    let program = browser(UNBUILT);
+    let has = |name: &str| (program.functions.iter()).any(|f| f.name.contains(name));
+    assert!(has("area") && !has("starArea") && !has("sent"));
+    // On the machine itself every case stays, for a profile and a debugger.
+    let native = self::program(UNBUILT, Width::W64);
+    assert!(native.functions.iter().any(|f| f.name.contains("starArea")));
+    prints(
+        "unbuilt",
+        UNBUILT,
+        "[0, 12, 4, 9] 1\n\
+         [Dot, Circle({radius: 2}), Square(2), Square(3)] false Some(3)\n\
+         Red true\nBlue false\nno colour\nno JSON\n",
+    );
+}
+
 #[test]
 fn a_program_is_compiled_for_the_width_it_was_lowered_for() {
     let hello = include_str!("../../../examples/m1/hello.hex");

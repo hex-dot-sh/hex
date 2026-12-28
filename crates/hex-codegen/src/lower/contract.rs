@@ -363,6 +363,7 @@ impl Builder<'_, '_> {
             VarId(1)
         } else {
             let tag = self.cx.tags[&entry.constructor];
+            self.cx.builds(entry.constructor);
             self.construct_fields(tag, Vec::new())
         };
         let any = Type::Error;

@@ -12,6 +12,7 @@
 //! M1 starts from what `hello.hex` needs; every other form is reported as
 //! not supported yet, with the task that adds it.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
@@ -46,6 +47,7 @@ mod patterns;
 mod query;
 mod reflect;
 mod sql;
+mod unbuilt;
 mod values;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
@@ -128,13 +130,13 @@ fn lower_as(
             .collect();
         crate::cover::Plan::new(&files, &examples, options.mode)
     });
-    let files = std::iter::once(root)
+    let files: Vec<&SourceFile> = std::iter::once(root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
-    let mut lowerer = Lowerer {
+    let new = || Lowerer {
         res,
         checked,
-        files,
+        files: files.clone(),
         program: Program {
             width,
             ..Program::default()
@@ -156,17 +158,15 @@ fn lower_as(
         top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
         inline,
-        cover,
+        cover: None,
+        built: RefCell::default(),
+        possible: None,
         uses: (width == Width::W32).then(browser::Uses::new),
         diagnostics: Vec::new(),
     };
-    for loaded in &res.files {
-        lowerer.index(&loaded.module.items, &res.file_modules[loaded.id as usize]);
-    }
-    lowerer.index(&module.items, &res.file_modules[0]);
-    lowerer.index_tags();
-    lowerer.find_boxed();
-    lowerer.prepare_values();
+    let mut lowerer = new();
+    lowerer.cover = cover;
+    lowerer.prepare(module);
 
     if tests.is_some() {
         lowerer.test_entry();
@@ -184,16 +184,33 @@ fn lower_as(
         }) if name.text == "main" => res.bindings.get(&name.span).copied(),
         _ => None,
     });
-    let Some(main) = main.filter(|id| lowerer.bodies.contains_key(id)) else {
+    let Some(main_id) = main.filter(|id| lowerer.bodies.contains_key(id)) else {
         return Err(vec![Diagnostic::error(
             "this program has no `main` function",
             Span::empty(0),
         )]);
     };
-    let main_id = main;
-    let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
-    lowerer.entry(main, main_id);
-    lowerer.drain();
+    let lower = |lowerer: &mut Lowerer| {
+        let main = lowerer.instance(main_id, HashMap::new(), Span::empty(0));
+        lowerer.entry(main, main_id);
+        lowerer.drain();
+    };
+    lower(&mut lowerer);
+    if inline && width == Width::W32 {
+        // Again and again without what matches a constructor that nothing
+        // builds, until that leaves out no other ([`unbuilt`]).
+        while lowerer.checks_out() {
+            let built = lowerer.built.take();
+            if lowerer.possible.as_ref() == Some(&built) {
+                break;
+            }
+            let mut next = new();
+            next.possible = Some(built);
+            next.prepare(module);
+            lower(&mut next);
+            lowerer = next;
+        }
+    }
     lowerer.finish()
 }
 
@@ -236,13 +253,18 @@ impl Lowerer<'_> {
         Some(Box::leak(symbol.into_boxed_str()))
     }
 
-    /// The program, with its counts inserted, or the errors.
-    fn finish(mut self) -> Result<Program, Vec<Diagnostic>> {
+    /// Whether there is no error so far.
+    fn checks_out(&mut self) -> bool {
         self.write_query_sql();
         if self.diagnostics.is_empty() {
             self.report_missing();
         }
-        if !self.diagnostics.is_empty() {
+        self.diagnostics.is_empty()
+    }
+
+    /// The program, with its counts inserted, or the errors.
+    fn finish(mut self) -> Result<Program, Vec<Diagnostic>> {
+        if !self.checks_out() {
             return Err(self.diagnostics);
         }
         let mut program = self.program;
@@ -287,6 +309,10 @@ struct Lowerer<'a> {
     bodies: HashMap<DefId, (&'a hex_syntax::ast::Function, String)>,
     /// The tag of each constructor.
     tags: HashMap<DefId, u32>,
+    /// The constructors that the code so far may build ([`unbuilt`]).
+    built: RefCell<HashSet<DefId>>,
+    /// All that the program can build, when that is known.
+    possible: Option<HashSet<DefId>>,
     /// The instance for each function and its type arguments.
     instances: HashMap<(DefId, String), FuncId>,
     /// Instances still to lower, with their type arguments and the
@@ -329,6 +355,18 @@ struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// Indexes the files of the program, whose main one is `module`.
+    fn prepare(&mut self, module: &'a SourceModule) {
+        let res = self.res;
+        for loaded in &res.files {
+            self.index(&loaded.module.items, &res.file_modules[loaded.id as usize]);
+        }
+        self.index(&module.items, &res.file_modules[0]);
+        self.index_tags();
+        self.find_boxed();
+        self.prepare_values();
+    }
+
     /// Finds the functions bound by `let` in `items` and nested modules.
     fn index(&mut self, items: &'a [Item], module: &str) {
         let qualify = |name: &str| {
@@ -1574,6 +1612,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.cx.unsupported("this record", "T41", expr.span);
             return self.unit();
         };
+        if let Type::Con(TyCon::Named(id), _) = self.cx.unfold(&ty) {
+            self.cx.builds(id);
+        }
         let base = spread.map(|s| self.expr(s));
         let mut given = HashMap::new();
         for field in fields {
@@ -2492,8 +2533,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let (true, [record]) = (self.cx.checked.types.contains_key(&ctor), args) {
             // An inline record is built with the constructor's tag, as the
             // variant's object (see `Lowerer::record`).
+            self.cx.builds(ctor);
             return self.expr(record);
         }
+        self.cx.builds(ctor);
         let ty = self.type_at(expr.span);
         if self.cx.bare_none(&ty, expr.span).is_some() {
             // `Some(x)` is `x`, and `None` a value of its own (D132).

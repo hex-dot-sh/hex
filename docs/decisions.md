@@ -211,6 +211,7 @@ Masih di sini (2026-11-14):
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
+| D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 
 ---
 
@@ -13193,4 +13194,27 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Tidak dipakai:** runtime dengan `opt-level = "z"` (hanya 1 KB lebih kecil
   dalam brotli, dan lebih lambat); pemendek JavaScript dari luar (dependency
   baru).
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D414. Program browser tanpa cabang yang mustahil
+
+- **Konteks:** penghitung sederhana dengan `Ui` 77 KB WASM (brotli), hampir
+  sebesar tabel di js-framework-benchmark: gestur, daftar panjang, `fetch`
+  dan gaya selalu ikut. Di `Ui` setiap fitur adalah konstruktor, dan
+  `switch` menyebut semuanya, jadi kode setiap fitur terpanggil dari sana.
+- **Opsi:**
+  - (a) Compiler mencatat konstruktor yang dibuat program, membuang cabang
+    untuk yang tidak pernah dibuat, dan mengulang sampai tidak ada yang
+    berubah. Berlaku untuk semua paket; tidak ada yang ditulis pengguna.
+  - (b) Paket membagi fiturnya sendiri, dan aplikasi mendaftarkan yang
+    dipakai.
+- **Yang dibuat:** (a), di `lower/unbuilt.rs`, hanya untuk `wasm32-browser`
+  dan sebelum kode dibuat. Arti program tidak berubah. Konstruktor dari
+  stdlib dan dari jembatan crate (`native.hex`) selalu dianggap dibuat,
+  karena nilainya bisa datang dari Rust; kode yang diturunkan dari tipe
+  (pembaca JSON, `@deriving(From)`) menandai yang mungkin dibuatnya.
+- **Hasil** (WASM, brotli): penghitung 76,6 KB menjadi 63,6 KB, tabel 78,6
+  menjadi 65,8 KB, contoh 19 halaman (memakai hampir semua fitur) 119,5
+  menjadi 117,5 KB.
+- **Harga:** program diturunkan beberapa kali, jadi build browser lebih lama.
 - **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.

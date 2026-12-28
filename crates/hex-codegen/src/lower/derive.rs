@@ -233,7 +233,7 @@ impl Lowerer<'_> {
                         .collect(),
                     true,
                 ),
-                None => Shape::Variant(self.constructors(ty)),
+                None => Shape::Variant(self.possible_constructors(ty)),
             },
         }
     }
