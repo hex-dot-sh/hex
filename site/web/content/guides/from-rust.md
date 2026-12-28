@@ -4,7 +4,7 @@ This page is for people who write Rust. It says what Hex keeps, what it leaves o
 
 ## What you already know
 
-Hex has `let` and `let mut`, `option` and `result`, `?`, enums with data, a `match` that must cover every case, traits, and generics that the compiler copies out for each type. A panic stops the task it happens in. In `main`, it ends the program with status 101.
+Hex has `let` and `let mut`, `option` and `result`, `try x` for `x?`, enums with data, a `match` that must cover every case, traits, and generics that the compiler copies out for each type. A panic stops the task it happens in. In `main`, it ends the program with status 101.
 
 | Rust | Hex |
 | --- | --- |
@@ -114,9 +114,9 @@ The last line is not what Rust says: in Hex a NaN is equal to a NaN, so a `float
 
 Your own traits are `trait` and `impl`, and a generic function asks for one with `where 'a: Describe`. There are no trait objects (`dyn`) and no associated types. A list of different things is an array of a variant.
 
-## `?` and `From`
+## `try` and `From`
 
-`?` works as in Rust. `@deriving(From)` on an error type writes the `From` for every case that wraps another error.
+`try x` works as `x?` in Rust, and `try x catch { ... }` matches the error in place. `@deriving(From)` on an error type writes the `From` for every case that wraps another error.
 
 ```hex
 type parseError = NotNumber(string)
@@ -137,8 +137,8 @@ let check = (n: int): result<int, rangeError> =>
   }
 
 let port = (text: string): result<int, portError> => {
-  let n = parse(text)?
-  let ok = check(n)?
+  let n = try parse(text)
+  let ok = try check(n)
   Ok(ok)
 }
 
@@ -156,7 +156,7 @@ Error(Parse(NotNumber("abc")))
 Error(Range(TooLow(80)))
 ```
 
-`Error.t` is the error for a program with no error types of its own, as `anyhow::Error` is. Any error converts into it with `?`.
+`Error.t` is the error for a program with no error types of its own, as `anyhow::Error` is. Any error converts into it with `try`.
 
 ## One `int`, one `string`
 

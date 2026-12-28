@@ -111,7 +111,7 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     ),
     (
         "stdlib.md",
-        "let config = Fs.readText",
+        "let config = try Fs.readText",
         Mode::Statements,
         "§4 calls at the top level",
     ),

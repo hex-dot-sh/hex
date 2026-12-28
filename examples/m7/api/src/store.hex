@@ -10,8 +10,8 @@ let schema = `CREATE TABLE IF NOT EXISTS expenses (
 
 /** Opens the book at `url`, and makes its table when it has none. */
 pub let connect = (url: string): result<Sqlite.t, Sql.sqlError> => {
-  let db = Sqlite.connect(url)?
-  let _ = Sql.execute(db, schema, [])?
+  let db = try Sqlite.connect(url)
+  let _ = try Sql.execute(db, schema, [])
   Ok(db)
 }
 
@@ -35,12 +35,11 @@ pub let list = (
   db: Sqlite.t,
   ~q: string="",
 ): result<array<Contract.Expense.t>, Sql.sqlError> => {
-  let found =
-    Sql.execute(
-      db,
-      "SELECT id, title, amount, payer, kind FROM expenses WHERE instr(lower(title), lower(?)) > 0 ORDER BY id DESC",
-      [Text(q)],
-    )?
+  let found = try Sql.execute(
+    db,
+    "SELECT id, title, amount, payer, kind FROM expenses WHERE instr(lower(title), lower(?)) > 0 ORDER BY id DESC",
+    [Text(q)],
+  )
   Ok(found.rows->Array.filterMap(expenseOf))
 }
 
@@ -50,18 +49,17 @@ pub let add = (
   input: Contract.Expense.create,
 ): result<Contract.Expense.t, Sql.sqlError> => {
   let kind = input.kind->Option.getOr(Other)
-  let _ =
-    Sql.execute(
-      db,
-      "INSERT INTO expenses (title, amount, payer, kind) VALUES (?, ?, ?, ?)",
-      [
-        Text(input.title),
-        Int(input.amount),
-        Text(input.payer),
-        Text(Contract.Csv.Cell.cell(kind)),
-      ],
-    )?
-  let found = Sql.execute(db, "SELECT max(id) FROM expenses", [])?
+  let _ = try Sql.execute(
+    db,
+    "INSERT INTO expenses (title, amount, payer, kind) VALUES (?, ?, ?, ?)",
+    [
+      Text(input.title),
+      Int(input.amount),
+      Text(input.payer),
+      Text(Contract.Csv.Cell.cell(kind)),
+    ],
+  )
+  let found = try Sql.execute(db, "SELECT max(id) FROM expenses", [])
   let id = switch found.rows {
   | [[Int(id)]] => id
   | _ => 0
@@ -73,12 +71,11 @@ pub let add = (
 pub let totals = (
   db: Sqlite.t,
 ): result<array<Contract.Expense.total>, Sql.sqlError> => {
-  let found =
-    Sql.execute(
-      db,
-      "SELECT payer, sum(amount) FROM expenses GROUP BY payer ORDER BY payer",
-      [],
-    )?
+  let found = try Sql.execute(
+    db,
+    "SELECT payer, sum(amount) FROM expenses GROUP BY payer ORDER BY payer",
+    [],
+  )
   Ok(found.rows->Array.filterMap(row =>
     switch row {
     | [Text(payer), Int(amount)] => {

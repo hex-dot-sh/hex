@@ -48,10 +48,10 @@ let chunked = (
   while at < size {
     let next = Math.min(at + 7, size)
     parts
-    ->Array.push(d->Compress.Decompressor.write(data->Bytes.slice(at, next))?)
+    ->Array.push(try d->Compress.Decompressor.write(data->Bytes.slice(at, next)))
     at = next
   }
-  parts->Array.push(d->Compress.Decompressor.end?)
+  parts->Array.push(try d->Compress.Decompressor.end)
   Ok(Bytes.concat(parts))
 }
 
@@ -101,7 +101,7 @@ let flushed = (format: string, data: bytes, option: int): bool => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let text = Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))?
+  let text = try Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))
   let mut inputs: array<(string, string, bytes)> = []
   for line in text->String.split("\n") {
     if line != "" {

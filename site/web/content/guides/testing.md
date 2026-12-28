@@ -24,7 +24,7 @@ pub let write = (line: string): result<string, Fs.fsError> => {
   | Error(_) => `# ${day}\n`
   }
   let page = `${before}- ${line}\n`
-  Fs.writeText(path, page)?
+  try Fs.writeText(path, page)
   Ok(page)
 }
 ```
@@ -111,7 +111,7 @@ pub let app = (names: Shared.t<array<string>>): Http.router<Http.httpError> =>
     switch r {
     | Home => Ok(Http.html(page(Shared.get(names))))
     | Sign => {
-      let entry: entry = req->Http.Request.formAs?
+      let entry: entry = try req->Http.Request.formAs
       let all = names->Shared.update(before => Array.concat(before, [entry.name]))
       Ok(Http.html(page(all)))
     }

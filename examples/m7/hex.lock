@@ -1,9 +1,9 @@
 # Written by `hex`: the exact version of each package.
-manifest = "9274a9b23b9a394ed63d98d4c4ecc63546608baab0fbe14b9f52c3762d125044"
+manifest = "680c0edb2fb2b66922f59e58ad327c63142b142d87fff9184a59dc0965324770"
 
 [[git]]
 name = "htmx"
 git = "https://github.com/hex-dot-sh/htmx"
-tag = "v0.0.1"
-commit = "468c6495c02b09f27f60077d17ef9ff88dc40dc1"
-checksum = "d5444412daea9a06f7c7fcff4837293de883eaea71acf44248a7654ae0ab7c71"
+tag = "v0.0.2"
+commit = "c02d3c4bc685a4655a416456888a4e7beea4bca1"
+checksum = "b96d803c0e3b4a23b3f288d1c4d6afe91904bd91f8714a4ebe6c49293a3f9be3"

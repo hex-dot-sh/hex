@@ -23,13 +23,14 @@
 const PREC = {
   lambda: -1,
   assign: 1,
-  or: 2,
-  and: 3,
-  compare: 4,
-  add: 5,
-  mul: 6,
-  unary: 7,
-  postfix: 8,
+  coalesce: 2,
+  or: 3,
+  and: 4,
+  compare: 5,
+  add: 6,
+  mul: 7,
+  unary: 8,
+  postfix: 9,
   as: 1,
   alternative: 2,
 };
@@ -404,8 +405,18 @@ module.exports = grammar({
         seq(field('left', $._expression), '=', field('right', $._expression)),
       ),
 
+    // The compiler also refuses `??` next to `&&` and `||` without
+    // parentheses (D409); an editor shows such code as it groups.
     binary_expression: ($) =>
       choice(
+        prec.right(
+          PREC.coalesce,
+          seq(
+            field('left', $._expression),
+            field('operator', '??'),
+            field('right', $._expression),
+          ),
+        ),
         ...[
           ['||', PREC.or],
           ['&&', PREC.and],
@@ -491,8 +502,16 @@ module.exports = grammar({
         ),
       ),
 
+    // `try x`, or `try x catch { | E => ... }` (D410).
     try_expression: ($) =>
-      prec.left(PREC.postfix, seq(field('value', $._expression), '?')),
+      prec.right(
+        PREC.unary,
+        seq(
+          'try',
+          field('value', $._expression),
+          optional(seq('catch', '{', repeat($.switch_arm), '}')),
+        ),
+      ),
 
     // `x->f(a)`: the arguments are the pipe's own, so a `(` after the target
     // shifts instead of calling the pipe.

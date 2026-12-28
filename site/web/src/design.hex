@@ -243,7 +243,7 @@ pub let page = () =>
                   Aurelle.Card.body(
                     [
                       text(
-                        "No null, no exceptions: option, result and ? instead.",
+                        "No null, no exceptions: option, result and try instead.",
                       ),
                     ],
                   ),

@@ -22,7 +22,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     | Error(e) => Console.log(`failed: ${e}`)
     }
   }
-  let all = api.list()->Result.mapError(e => Error.make(`listing: ${e}`))?
+  let all = try api.list()->Result.mapError(e => Error.make(`listing: ${e}`))
   for e in all { Console.log(show(e)) }
   Ok()
 }

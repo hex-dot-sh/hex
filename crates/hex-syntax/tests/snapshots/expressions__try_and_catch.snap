@@ -1,0 +1,16 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"try x\\ntry a->f(b)->g\\n(try a)->g\\ntry x + 1\\n!try x\\ntry try x\\ntry (x + y)\\n\\\n         try x catch { | A => 1 | B(n) if n > 0 => n }\\ntry a->f catch { | _ => return 0 } ?? b\\n\\\n         if try x { 1 } else { 2 }\\nswitch try x { | A => 1 }\\ntry x catch {}\")"
+---
+(let e0 (try x))
+(let e1 (try (-> (-> a (f b)) g)))
+(let e2 (-> (try a) g))
+(let e3 (+ (try x) 1))
+(let e4 (! (try x)))
+(let e5 (try (try x)))
+(let e6 (try (+ x y)))
+(let e7 (try-catch x (case A 1) (case (B n) (if (> n 0)) n)))
+(let e8 (?? (try-catch (-> a f) (case _ (return 0))) b))
+(let e9 (if (try x) (block 1) (block 2)))
+(let e10 (switch (try x) (case A 1)))
+(let e11 (try-catch x))

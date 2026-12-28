@@ -175,7 +175,7 @@ pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
     | Error(Fs.Other(m)) =>
       Error(InvalidCertificate(`cannot read ${path}: ${m}`))
     }
-  createSecureContext(~key=read(key)?, ~cert=read(cert)?)
+  createSecureContext(~key=try read(key), ~cert=try read(cert))
 }
 
 /**

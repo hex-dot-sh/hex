@@ -11,6 +11,6 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       _ =>
         Ok(Http.json(Json.object([("message", Json.string("Hello, World!"))]))),
     )
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }

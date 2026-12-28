@@ -18,7 +18,7 @@ Hex builds one binary. An error is a value that a function returns. A function t
 | `for _, x := range xs` | `for x in xs` |
 | `nil` | `None`, in an `option` |
 | `v, ok := m[k]` | `m->Map.get(k)`, an `option` |
-| `if err != nil { return err }` | `?` |
+| `if err != nil { return err }` | `try` |
 | `fmt.Errorf("reading: %w", err)` | `Error.context("reading")` |
 | `const (Low = iota; High)` | `type level = Low \| High` |
 | `func Area` with a capital | `pub let area` |
@@ -28,9 +28,9 @@ Hex builds one binary. An error is a value that a function returns. A function t
 | `make(chan int, 10)` | `Channel.bounded(10)` |
 | `go build`, `go test`, `gofmt` | `hex build`, `hex test`, `hex fmt` |
 
-## `?` in place of `if err != nil`
+## `try` in place of `if err != nil`
 
-A function that can fail returns a `result`: `Ok(value)` or `Error(e)`. `?` gives the value, or returns the error from your function. `Error.context` adds what the program was doing, as `%w` does.
+A function that can fail returns a `result`: `Ok(value)` or `Error(e)`. `try` gives the value, or returns the error from your function. `Error.context` adds what the program was doing, as `%w` does.
 
 ```go
 text, err := os.ReadFile(path)
@@ -41,7 +41,7 @@ if err != nil {
 
 ```hex
 let port = (path: string): result<int, Error.t> => {
-  let text = Fs.readText(path)->Error.context("reading the port")?
+  let text = try Fs.readText(path)->Error.context("reading the port")
   Int.parse(String.trim(text))->Option.okOr(Error.make("not a number"))
 }
 
@@ -56,7 +56,7 @@ Error(reading the port
   caused by: NotFound("nowhere.txt"))
 ```
 
-A `result` that is not used does not go away by itself. You handle it, pass it on with `?`, or write `let _ =` to say you ignore it.
+A `result` that is not used does not go away by itself. You handle it, pass it on with `try`, or write `let _ =` to say you ignore it.
 
 ## No nil and no zero value
 

@@ -18,7 +18,7 @@
 [
   "+" "-" "*" "/" "%" "+%" "-%" "*%"
   "==" "!=" "<" "<=" ">" ">="
-  "&&" "||" "!"
+  "&&" "||" "??" "!"
   "=" "=>" "->" ".." "..."
   "?" "|"
 ] @operator
@@ -59,6 +59,8 @@
 "if" @keyword.control.conditional
 "else" @keyword.control.conditional
 "switch" @keyword.control.conditional
+"try" @keyword.control.conditional
+"catch" @keyword.control.conditional
 
 (integer) @constant.numeric.integer
 (float) @constant.numeric.float

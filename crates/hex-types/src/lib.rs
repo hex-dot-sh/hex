@@ -1,5 +1,5 @@
 //! Type checker for Hex: Hindley-Milner inference, records, variants,
-//! exhaustive switch, option/result, `?`, `return`, `let mut`, modules and `pub`.
+//! exhaustive switch, option/result, `try`, `return`, `let mut`, modules and `pub`.
 //! Spec: docs/spec/reference.md, sections 4–11.
 
 pub mod check;

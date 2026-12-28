@@ -1,0 +1,82 @@
+---
+source: crates/hex-syntax/tests/expressions.rs
+expression: "dump(\"a ?? b || c\\na && b ?? c\\na || b && c ?? d\\na ?? b || c || d\\n\\\n         a && (b || c) ?? d\\na || b ?? c || d\\nf(x??)\\nx??->f\")"
+---
+(let e0 (|| (?? a b) c))
+(let e1 (&& a (?? b c)))
+(let e2 (|| a (&& b (?? c d))))
+(let e3 (|| (|| (?? a b) c) d))
+(let e4 (&& a (?? (|| b c) d)))
+(let e5 (|| a (|| (?? b c) d)))
+
+error: `??` and `||` need parentheses together
+ --> test.hex:1:12
+  |
+1 | let e0 = a ?? b || c
+  |            ^^ mixed with `||`
+  |                 -- this `||`
+  |
+  = help: say which one comes first: `(a ?? b) || c`
+
+error: `??` and `&&` need parentheses together
+ --> test.hex:2:17
+  |
+2 | let e1 = a && b ?? c
+  |            -- this `&&`
+  |                 ^^ mixed with `&&`
+  |
+  = help: say which one comes first: `a && (b ?? c)`
+
+error: `??` and `||` need parentheses together
+ --> test.hex:3:22
+  |
+3 | let e2 = a || b && c ?? d
+  |            -- this `||`
+  |                      ^^ mixed with `||`
+  |
+  = help: say which one comes first: `a || b && (c ?? d)`
+
+error: `??` and `||` need parentheses together
+ --> test.hex:4:12
+  |
+4 | let e3 = a ?? b || c || d
+  |            ^^ mixed with `||`
+  |                      -- this `||`
+  |
+  = help: say which one comes first: `(a ?? b) || c || d`
+
+error: `??` and `&&` need parentheses together
+ --> test.hex:5:24
+  |
+5 | let e4 = a && (b || c) ?? d
+  |            -- this `&&`
+  |                        ^^ mixed with `&&`
+  |
+  = help: say which one comes first: `a && ((b || c) ?? d)`
+
+error: `??` and `||` need parentheses together
+ --> test.hex:6:17
+  |
+6 | let e5 = a || b ?? c || d
+  |            -- this `||`
+  |                 ^^ mixed with `||`
+  |
+  = help: say which one comes first: `a || (b ?? c) || d`
+
+error: expected a value after `??`, found `)`
+ --> test.hex:7:15
+  |
+7 | let e6 = f(x??)
+  |             -- for this `??`
+  |               ^ expected a value after `??`
+  |
+  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result`, write `try x`
+
+error: expected a value after `??`, found `->`
+ --> test.hex:8:13
+  |
+8 | let e7 = x??->f
+  |           -- for this `??`
+  |             ^^ expected a value after `??`
+  |
+  = help: `??` takes a fallback for `None`, as in `x ?? 0`; to return the error of a `result`, write `try x`

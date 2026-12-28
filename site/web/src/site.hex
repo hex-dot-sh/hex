@@ -14,7 +14,7 @@ let rec publicFiles = (
   let mut found = []
   for entry in entries {
     if entry.isDir {
-      for file in publicFiles(entry.path, `${prefix}${entry.name}/`)? {
+      for file in try publicFiles(entry.path, `${prefix}${entry.name}/`) {
         found->Array.push(file)
       }
     } else {
@@ -49,7 +49,7 @@ let render = (
         `cannot check "${path}": it answered ${answer.status}, and a page is written from what answers 200; the log above has the cause`,
       )
     }
-    let html = pageOf(path, answer)?
+    let html = try pageOf(path, answer)
     let page: Linkcheck.page = {path: path, html: html}
     pages->Array.push(page)
   }
@@ -73,7 +73,7 @@ let renderNotFound = (
       `cannot check the page of an address that does not exist: "${path}" answered ${answer.status}, and the router has to answer 404 with the page of Http.notFound`,
     )
   }
-  Ok({path: path, html: pageOf(path, answer)?})
+  Ok({path: path, html: try pageOf(path, answer)})
 }
 
 /**
@@ -146,7 +146,7 @@ pub let build = (
     ->Http.get(Http.href(Routes.Stylesheet), _ => Ok(Stylesheet.response()))
     ->Http.get(Http.href(Routes.Sitemap), _ => Ok(App.sitemap(paths)))
     ->Http.notFound(_ => Ok(Http.html(missing.html, ~status=404)))
-  Http.prerender(
+  try Http.prerender(
     checked,
     ~paths=Array.concat(
       paths,
@@ -159,8 +159,8 @@ pub let build = (
     ~outDir,
     ~notFound=notFoundFile,
   )
-  ->Error.context("building the pages")?
-  Fs.copy("public", outDir)->Error.context("copying public/")?
+  ->Error.context("building the pages")
+  try Fs.copy("public", outDir)->Error.context("copying public/")
   Ok(report.summary)
 }
 
@@ -192,8 +192,8 @@ The index of the search and the style sheet are made here too (`Prepared`).
 pub let preloaded = (
   sources: Sources.t,
 ): result<Http.router<string>, string> => {
-  let api = Api.load(sources.docJson)?
-  let content = Content.loadAll(Content.root)?
+  let api = try Api.load(sources.docJson)
+  let content = try Content.loadAll(Content.root)
   let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
   app
   ->served
@@ -234,7 +234,7 @@ pub let runRouter = (): Http.router<string> =>
 
 let listen = (app: Http.router<string>, port: int): result<unit, Error.t> => {
   Console.log(`listening on :${port}`)
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 

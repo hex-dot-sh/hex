@@ -159,15 +159,15 @@ fn only_the_stdlib_used() {
 
 #[test]
 fn try_and_conversions() {
-    // `?` with no conversion, through `@deriving(From)`, and into
+    // `try` with no conversion, through `@deriving(From)`, and into
     // `Error.t`; `main` reports an error.
     insta::assert_snapshot!(ir("type inner = Bad(int)\n\
          @deriving(From)\n\
          type outer = Wrapped(inner)\n\
          let a = (): result<int, inner> => Error(Bad(1))\n\
-         let b = (): result<int, outer> => {\n  let n = a()?\n  Ok(n)\n}\n\
+         let b = (): result<int, outer> => {\n  let n = try a()\n  Ok(n)\n}\n\
          pub let main = (_args: array<string>): result<unit, string> => {\n  \
-         let _ = b()\n  let _ = Error(\"no\")?\n  Ok()\n}\n"));
+         let _ = b()\n  let _ = try Error(\"no\")\n  Ok()\n}\n"));
 }
 
 #[test]
@@ -445,13 +445,13 @@ fn a_release_build_builds_no_object_only_read_field_by_field() {
 #[test]
 fn a_release_build_returns_small_values_without_objects() {
     // T249 (D309): `count` and `twice` return their tag and fields as
-    // values, from copies; `count` calls itself as a tail call, and `?`
+    // values, from copies; `count` calls itself as a tail call, and `try`
     // and `switch` read the parts, so `twice` builds no `Ok` or `Error`.
     let text = "type err = Small(int) | Text(string)\n\
          let rec count = (n: int, acc: int): result<int, err> =>\n  \
          if n == 0 { Ok(acc) } else if acc < 0 { Error(Small(n)) } else { count(n - 1, acc + 1) }\n\
          let twice = (n: int): result<int, err> => {\n  \
-         let a = count(n, 0)?\n  let b = count(a, 1)?\n  Ok(a + b)\n}\n\
+         let a = try count(n, 0)\n  let b = try count(a, 1)\n  Ok(a + b)\n}\n\
          pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
          let mut total = 0\n  for i in 1 to Array.length(args) {\n    \
          switch twice(i) { | Ok(n) => total = total + n | Error(_) => () }\n  }\n  \

@@ -202,14 +202,11 @@ impl Checker<'_> {
     /// In the missing cases of a `switch` over a variant, the type beside
     /// each constructor whose name another visible type has too: "`Center`
     /// of `align`" (D331 (2)).
-    pub(super) fn name_shared_types(&mut self, value: &Expr, missing: &mut [String]) {
+    pub(super) fn name_shared_types(&mut self, value: &Type, missing: &mut [String]) {
         let Some(shared) = self.res.shared_ctor_names.get(&self.file) else {
             return;
         };
-        let Some(ty) = self.out.expr_types.get(&value.span).cloned() else {
-            return;
-        };
-        let Type::Con(TyCon::Named(id), _) = self.subst.shallow(&ty) else {
+        let Type::Con(TyCon::Named(id), _) = self.subst.shallow(value) else {
             return;
         };
         let type_name = self.res.type_path(id, self.file);

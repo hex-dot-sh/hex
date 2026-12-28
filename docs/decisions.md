@@ -13087,6 +13087,96 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D405 dan D407 dipakai branch lain.
 - **Status:** diputuskan; belum terbit dan belum diajukan.
 
+## [2026-12-28] D409. Operator `??`: nilai cadangan untuk `option`
+- **Konteks:** Damaera meminta `a ?? b` yang berarti `a->getOr(b)`, "kek JS
+  gitu". Spec (reference §3) belum punya `??`. Perilaku compiler sekarang
+  (0.1.0-pre.4, dijalankan):
+  - `r??` adalah dua `?`: pada `result<result<int, string>, string>` kedua
+    lapis error dipropagasi. `hex fmt` juga mengubah `r ? ?` dan `(r?)?`
+    menjadi `r??`. Bentuk ini tidak ada di `lib/`, `examples/`, `bench/`
+    dan `site/`.
+  - `a ?? 3` adalah error sintaks, jadi tidak ada kode sah berbentuk
+    `a ?? nilai` yang artinya berubah, kecuali yang di poin 4.
+  - `getOr` menghitung cadangannya selalu: `Some(1)->Option.getOr(loud(2))`
+    menjalankan `loud`, dan `o->Option.getOr(return 7)` keluar dari fungsi
+    juga kalau `o` adalah `Some`.
+  - `a || return x` sudah sah, dan sisi kanannya malas.
+  - `a->Option.getOr(b)->Option.getOr(3)` dengan `a` dan `b` option
+    ditolak: cadangan `getOr` harus `'a`, bukan `option<'a>`.
+- **Pertanyaan 1, kapan sisi kanan dihitung:**
+  - (a) hanya kalau `a` adalah `None`, seperti JS dan `||`;
+  - (b) selalu, persis `getOr`.
+  - **Usulan:** (a). `a ?? return x` dan `a ?? mahal()` hanya berguna kalau
+    malas. Hasilnya sama dengan `getOr` kecuali sisi kanannya punya efek.
+  - **Keputusan (Damaera, 2026-12-28):** (a). Sisi kanan yang terakhir
+    bertipe `'a`, sudah bukan option.
+- **Pertanyaan 2, tipe sisi kiri:**
+  - (a) `option` saja;
+  - (b) `option` dan `result`.
+  - **Usulan:** (a). Pada `result`, error-nya hilang tanpa terlihat,
+    padahal §11 meminta error terlihat; `Result.getOr` tetap ada untuk yang
+    sengaja. Dengan (a) `o => o ?? 0` juga bisa disimpulkan tanpa anotasi.
+    Error untuk `result` menyarankan `Result.getOr` atau `?`. (b) bisa
+    ditambah nanti tanpa merusak kode; sebaliknya tidak.
+  - **Keputusan (Damaera, 2026-12-28, disampaikan lewat sesi Orca lain):**
+    (a), `option` saja. `Result.getOr` tidak berubah, dan `??` pada `result`
+    adalah error tipe yang menyarankan `Result.getOr`. Satu `?` juga tidak
+    berubah: `f()? ?? b` harus jalan untuk `result` berisi option, dengan
+    test.
+- **Pertanyaan 3, prioritas dan rantai:**
+  - (a) cara JS: paling longgar di atas `=`, dan campuran langsung dengan
+    `&&` atau `||` adalah error yang meminta kurung;
+  - (b) cara Swift: lebih kuat dari perbandingan, jadi `a ?? 0 > 5` berarti
+    `(a ?? 0) > 5`.
+  - **Usulan:** (a), dengan asosiasi kanan: `a ?? b ?? 3` adalah
+    `a ?? (b ?? 3)`, yang bertipe benar untuk `a` dan `b` option dan
+    hasilnya sama dengan JS. `a ?? 0 > 5` dibaca `a ?? (0 > 5)`, seperti
+    JS; untuk `option<int>` itu error tipe, dengan saran kurung. Cadangan
+    terakhir harus nilai, bukan option: untuk `option ?? option` tanpa
+    nilai akhir, error-nya menyarankan `Option.orElse`.
+  - **Keputusan (Damaera, 2026-12-28):** (a), sesuai usulan: campuran butuh
+    kurung.
+- **Pertanyaan 4, `x??` yang sekarang berarti dua kali `?`:**
+  - (a) `??` selalu satu operator; propagasi dua kali ditulis `(x?)?`;
+  - (b) parser menebak dari yang mengikutinya. `x ?? -1` dan `x??(y)` punya
+    dua arti, jadi butuh aturan tambahan.
+  - **Usulan:** (a). `x??` tanpa sisi kanan menjadi error yang menyarankan
+    `(x?)?`, dan `hex fmt` mempertahankan kurung itu. `x?` lalu cadangan
+    ditulis `x? ?? 0`. Ini perubahan yang merusak untuk kode yang memakai
+    `x??`.
+  - **Keputusan (Damaera, 2026-12-28):** (a).
+- **Di luar tugas ini:** `??` di lambda `Query` (menjadi `coalesce` di SQL)
+  tetap ditolak dengan error "tidak didukung" yang sudah ada. `getOr` di
+  stdlib, contoh dan dokumentasi tidak diganti massal.
+- **Nomor:** D407 dan D408 dipakai branch lain; D409 belum dipakai di
+  branch atau worktree mana pun (diperiksa 2026-12-28).
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D410. `try` menggantikan `?` untuk meneruskan error
+- **Konteks:** Damaera merasa `x?` tidak familier. Sekitar 390 baris Hex di
+  repo ini memakainya, juga spec, dokumentasi dan paket lain.
+- **Keputusan (Damaera, 2026-12-28):** `try x`, bukan `x?`. Artinya sama:
+  nilai `Ok`, atau keluar dari fungsi dengan error lewat `From`.
+- **Pertanyaan, `catch`:**
+  - (a) tidak ada; error ditangani dengan `switch`;
+  - (b) `try x catch { | E => nilai }`: cabangnya mencocokkan error dari
+    satu `result` itu, singkatan dari `switch` dengan `| Ok(v) => v`;
+  - (c) blok seperti JS, yang menangkap error dari semua `try` di dalamnya.
+  - **Usulan:** (b). Bentuknya dikenal dari JS dan ReScript, tetap sebuah
+    ekspresi, dan tipe error-nya tetap satu dan dicek lengkap. `panic`
+    tidak tertangkap. (c) harus menyatukan beberapa tipe error.
+  - **Keputusan (Damaera, 2026-12-28):** (b).
+- **Prioritas (pilihan saat dibuat):** awalan setingkat `-` dan `!`, seperti
+  `await` di JS. `try a->f(b) ?? c` berarti `(try a->f(b)) ?? c`; untuk
+  meneruskan rantai ditulis `(try x)->g`.
+- **`?` lama (Damaera, 2026-12-28):** dihapus. `x?` menjadi error yang
+  menyarankan `try x`. `try` dan `catch` menjadi kata kunci. Bentuk
+  `x??` dan `x? ?? b` di D409 karena itu tidak ada lagi: tulis
+  `try try x` dan `try x ?? b`.
+- **Di luar repo ini:** paket htmx, Turso, Ui dan Cloudflare masih memakai
+  `?` dan harus diubah sebelum memakai versi ini.
+- **Status:** diputuskan dan dibuat.
+
 ## [2026-12-28] D411. Cek tipe per file di banyak thread
 - **Konteks:** sesudah D406, cek tipe adalah tahap terbesar yang masih di
   satu thread: sekitar 0,40 s dari build 100.000 baris (217 file). Diukur

@@ -9,7 +9,7 @@ type options = {
 let defaults = {start: 0, stop: 100, step: 25}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let options = Flag.parse(args, ~defaults)?
+  let options = try Flag.parse(args, ~defaults)
   let mut celsius = options.start
   while celsius <= options.stop {
     Console.log(`${celsius} C is ${celsius * 9 / 5 + 32} F`)

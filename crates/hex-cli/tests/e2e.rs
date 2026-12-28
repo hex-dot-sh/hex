@@ -1002,7 +1002,7 @@ fn num_iterable_and_from_impls_run() {
     // T101 (§3, §6, §11, D77): `impl Num` gives the operators to a type,
     // also in generic code; `impl Iterable` gives `for`, with `continue`
     // and `return`, also when the operation is another function; `impl
-    // From` converts errors with `?`, one `impl` for each error type.
+    // From` converts errors with `try`, one `impl` for each error type.
     let run = run(
         "numiterfrom",
         r#"type money = {cents: int}
@@ -1066,8 +1066,8 @@ let load = (id: int): result<int, dbError> => if id > 0 { Ok(id) } else { Error(
 let fetch = (ok: bool): result<string, httpProblem> => if ok { Ok("body") } else { Error({status: 503}) }
 
 let both = (id: int, ok: bool): result<string, appError> => {
-  let n = load(id)?
-  let body = fetch(ok)?
+  let n = try load(id)
+  let body = try fetch(ok)
   Ok(`${body} ${n}`)
 }
 
@@ -1831,6 +1831,198 @@ fn tail_calls_on_the_right_of_or_and_and() {
     );
     assert_eq!(short.stdout, "true\nfalse\ntrue\ntrue\n");
     assert_eq!(short.status, 0);
+}
+
+#[test]
+fn coalesce_gives_the_value_or_the_fallback() {
+    // D409: the fallback runs only for `None`, may leave with `return` or
+    // `continue`, and a call in it is a tail call (`down`).
+    let run = run(
+        "coalesce",
+        r#"type user = {name: string, nickname?: string, age?: int}
+type color = Red | Blue
+
+let loud = (n: int): int => {
+  Console.log(`fallback ${n}`)
+  n
+}
+let early = (o: option<int>): string => {
+  let v = o ?? return "none"
+  `got ${v}`
+}
+let find = (id: int): result<option<string>, string> =>
+  switch id {
+  | 0 => Error("db down")
+  | 1 => Ok(None)
+  | _ => Ok(Some(`user ${id}`))
+  }
+let name = (id: int): result<string, string> => Ok(try find(id) ?? "guest")
+let nested = (r: result<result<int, string>, string>): result<int, string> =>
+  Ok(try (try r))
+let infer = o => o ?? 0
+let rec down = (n: int, o: option<int>): int =>
+  o ?? down(n - 1, if n == 0 { Some(42) } else { None })
+let keep = (o: option<array<int>>): array<int> => o ?? [9]
+let sum = (xs: array<option<int>>): int => {
+  let mut t = 0
+  for x in xs {
+    let v = x ?? continue
+    t = t + v
+  }
+  t
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Some(1) ?? loud(2))
+  Console.log(None ?? loud(3))
+  Console.log(early(None))
+  Console.log(early(Some(5)))
+  Console.log((name(0), name(1), name(2)))
+  Console.log(nested(Ok(Error("in"))))
+  Console.log(nested(Ok(Ok(7))))
+  let a: option<int> = None
+  let b: option<int> = Some(2)
+  Console.log((a ?? b ?? 3, a ?? a ?? 3, b ?? a ?? 3))
+  Console.log(infer(a))
+  Console.log(down(10000000, None))
+  Console.log(keep(None)->Array.concat(keep(Some([1, 2]))))
+  Console.log(sum([Some(1), None, Some(3)]))
+  let ada = {name: "Ada", nickname: "ada", age: 36}
+  let bob = {name: "Bob"}
+  Console.log(`${ada.nickname ?? ada.name} ${bob.nickname ?? bob.name}`)
+  Console.log((ada.age ?? 0) > 17)
+  Console.log((a ?? 0) == 0 || (b ?? 0) == 1)
+  let deep: option<option<string>> = Some(None)
+  Console.log((deep ?? Some("x"), (deep ?? None) ?? "y"))
+  let c: option<color> = None
+  Console.log(c ?? Blue)
+  let u: option<unit> = None
+  Console.log(u ?? ())
+  let xs = ["p", "q"]
+  Console.log(xs[5] ?? xs[1] ?? "z")
+  let f: option<int => int> = None
+  Console.log((f ?? (x => x + 1))(4))
+  Console.log((None ?? 1.5, Some(2.5) ?? 0.0))
+  let s: option<string> = None
+  Console.log(s ?? "continued")
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        r#"1
+fallback 3
+3
+none
+got 5
+(Error("db down"), Ok("guest"), Ok("user 2"))
+Error("in")
+Ok(7)
+(2, 3, 2)
+0
+42
+[9, 1, 2]
+4
+ada Bob
+true
+true
+(None, "y")
+Blue
+()
+q
+5
+(1.5, 2.5)
+continued
+"#
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
+fn try_catch_handles_the_error_in_place() {
+    // D410: `try` alone returns the error; with `catch` its cases give the
+    // value or leave, and a call in one is a tail call (`count`).
+    let run = run(
+        "try-catch",
+        r#"type dbError = NotFound(int) | Timeout | Down(string)
+
+let find = (id: int): result<string, dbError> =>
+  switch id {
+  | 0 => Error(NotFound(0))
+  | 1 => Error(Timeout)
+  | 2 => Error(Down("disk"))
+  | _ => Ok(`user ${id}`)
+  }
+let up = (id: int): result<string, dbError> => {
+  let name = try find(id)
+  Ok(name->String.toUpperCase)
+}
+let local = (id: int): string =>
+  try find(id) catch {
+  | NotFound(n) => `no ${n}`
+  | Down(why) if why == "disk" => "disk full"
+  | Down(_) | Timeout => "later"
+  }
+let early = (id: int): result<string, string> => {
+  let name = try find(id) catch {
+  | Timeout => return Error("busy")
+  | _ => "guest"
+  }
+  Ok(`hi ${name}`)
+}
+let check = (n: int): result<int, int> =>
+  if n % 3 == 0 { Error(n) } else { Ok(n) }
+let rec count = (n: int): int =>
+  try if n == 0 { Ok(7) } else { Error(n) } catch {
+  | m => count(m - 1)
+  }
+let maybe = (id: int): result<option<string>, string> =>
+  if id == 0 { Error("bad") } else { Ok(None) }
+let both = (id: int): result<string, string> => Ok(try maybe(id) ?? "nobody")
+let unit = (r: result<unit, string>): unit =>
+  try r catch {
+  | e => Console.log(e)
+  }
+let deep = (r: result<result<int, string>, string>): result<int, string> =>
+  Ok(try try r)
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((up(0), up(5)))
+  Console.log([local(0), local(1), local(2), local(3)])
+  Console.log((early(1), early(0), early(9)))
+  Console.log(count(1000000))
+  Console.log((both(0), both(1)))
+  unit(Error("printed"))
+  unit(Ok())
+  Console.log((deep(Ok(Ok(1))), deep(Ok(Error("in"))), deep(Error("out"))))
+  let mut total = 0
+  for i in 1 to 6 {
+    let n = try check(i) catch {
+    | _ => continue
+    }
+    total = total + n
+  }
+  Console.log(total)
+  Console.log((try up(7))->String.length + 1)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        r#"(Error(NotFound(0)), Ok("USER 5"))
+["no 0", "later", "disk full", "user 3"]
+(Error("busy"), Ok("hi guest"), Ok("hi user 9"))
+7
+(Error("bad"), Ok("nobody"))
+printed
+(Ok(1), Error("in"), Error("out"))
+12
+7
+"#
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 #[test]
@@ -3463,7 +3655,7 @@ fn small_returned_values_come_back_without_objects() {
     // fields gives back its tag and fields as values, from a copy, to a
     // caller that only reads them; one kept whole (stored, shown, passed
     // on) or with five fields still gets an object. Tuples, records,
-    // variants, `option<int>`, `result` through `?` and `let ... else`,
+    // variants, `option<int>`, `result` through `try` and `let ... else`,
     // generics, closures, tail calls a million deep, and tasks give the
     // same values in both builds, and the leak check finds nothing.
     let source = r#"type point = {x: int, y: float}
@@ -3487,8 +3679,8 @@ let parse = (s: string): result<int, err> =>
   switch Int.parse(s) { | Some(n) => Ok(n) | None => Error(Text(s)) }
 let checked = (n: int): result<int, err> => if n > 100 { Error(Small(n)) } else { Ok(n) }
 let both = (a: string, b: string): result<int, err> => {
-  let x = parse(a)?
-  let y = checked(parse(b)?)?
+  let x = try parse(a)
+  let y = try checked(try parse(b))
   Ok(x + y)
 }
 let firstHalf = (xs: array<int>): option<int> => {
@@ -4419,7 +4611,7 @@ ok 1
 
 #[test]
 fn error_chains_and_main_failing() {
-    // `?` into `Error.t` through context, contextWith and fail; `main`
+    // `try` into `Error.t` through context, contextWith and fail; `main`
     // returning an error writes it to stderr and exits with 1 (D7, D16).
     let run = run(
         "error_chain",
@@ -4433,18 +4625,18 @@ let parse = (text: string): result<config, parseError> => {
 }
 
 let load = (text: string): result<config, Error.t> => {
-  let config = parse(text)->Error.context("parsing config")?
-  if config.port > 9000 { Error.fail(`port ${config.port} is too high`)? }
+  let config = try parse(text)->Error.context("parsing config")
+  if config.port > 9000 { try Error.fail(`port ${config.port} is too high`) }
   Ok(config)
 }
 
 let start = (text: string): result<int, Error.t> => {
-  let config = load(text)->Error.contextWith(() => "starting server")?
+  let config = try load(text)->Error.contextWith(() => "starting server")
   Ok(config.port)
 }
 
 let plain = (): result<int, Error.t> => {
-  let n = Error("boom")?
+  let n = try Error("boom")
   Ok(n)
 }
 
@@ -4459,7 +4651,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(Error.make("one"))
   Console.log("before failing")
   let _ = start("3")
-  start(Array.get(args, 0)->Option.getOr("-1"))?
+  try start(Array.get(args, 0)->Option.getOr("-1"))
   Console.log("not reached")
   Ok()
 }
@@ -4487,7 +4679,7 @@ before failing
 #[test]
 fn files_as_text() {
     // `Fs.readText` and `Fs.writeText` in a temporary directory, each
-    // `fsError`, `?` into `Error.t`, and `Console.error` (D12, D35).
+    // `fsError`, `try` into `Error.t`, and `Console.error` (D12, D35).
     let files = workdir("fs_files");
     std::fs::write(files.join("in.txt"), "hello\n").unwrap();
     let locked = files.join("locked.txt");
@@ -4503,9 +4695,9 @@ fn files_as_text() {
     let run = run(
         "files",
         r#"let copy = (dir: string): result<string, Error.t> => {
-  let text = Fs.readText(`${dir}/in.txt`)->Error.context("reading the input")?
-  Fs.writeText(`${dir}/out.txt`, `${String.trim(text)}!`)?
-  Ok(Fs.readText(`${dir}/out.txt`)?)
+  let text = try Fs.readText(`${dir}/in.txt`)->Error.context("reading the input")
+  try Fs.writeText(`${dir}/out.txt`, `${String.trim(text)}!`)
+  Ok(try Fs.readText(`${dir}/out.txt`))
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
@@ -4519,7 +4711,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   | other => Console.log(other)
   }
   Console.error("to stderr")
-  Fs.readText(`${dir}/missing.txt`)->Error.context("loading settings")?
+  try Fs.readText(`${dir}/missing.txt`)->Error.context("loading settings")
   Ok()
 }
 "#,
@@ -4562,8 +4754,8 @@ fn files_through_handles() {
     let run = run(
         "handles",
         r#"let spec = (dir: string): result<unit, Fs.fsError> => {
-  let log = Fs.openFile(`${dir}/app.log`, ~mode=Fs.Append)?
-  log->File.write("started\n")?        // closed when log is dropped
+  let log = try Fs.openFile(`${dir}/app.log`, ~mode=Fs.Append)
+  try log->File.write("started\n")        // closed when log is dropped
   Ok()
 }
 
@@ -4571,7 +4763,7 @@ let text = (r: result<bytes, Fs.fsError>) =>
   r->Result.map(b => Bytes.toString(b)->Result.getOr("?"))
 
 let modes = (dir: string): result<unit, Fs.fsError> => {
-  let r = Fs.openFile(`${dir}/in.txt`)?
+  let r = try Fs.openFile(`${dir}/in.txt`)
   Console.log(r)
   Console.log(text(r->File.read(5)))
   Console.log(r->File.seek(-5, ~from=File.End))
@@ -4580,15 +4772,15 @@ let modes = (dir: string): result<unit, Fs.fsError> => {
   Console.log(r->File.seek(-1))
   Console.log(r->File.write("x"))
 
-  let w = Fs.openFile(`${dir}/out.bin`, ~mode=Fs.Write)?
-  w->File.writeBytes(Bytes.fromString("abc"))?
+  let w = try Fs.openFile(`${dir}/out.bin`, ~mode=Fs.Write)
+  try w->File.writeBytes(Bytes.fromString("abc"))
   Console.log(w->File.seek(5))
-  w->File.write("z")?
+  try w->File.write("z")
   Console.log(w->File.sync)
   Console.log(w->File.read(1))
 
-  let rw = Fs.openFile(`${dir}/in.txt`, ~mode=Fs.ReadWrite)?
-  rw->File.write("J")?
+  let rw = try Fs.openFile(`${dir}/in.txt`, ~mode=Fs.ReadWrite)
+  try rw->File.write("J")
   Console.log(rw->File.seek(0, ~from=File.Current))
   Console.log(text(rw->File.read(4)))
   Ok()
@@ -4596,9 +4788,9 @@ let modes = (dir: string): result<unit, Fs.fsError> => {
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = Array.get(args, 0)->Option.getOr(".")
-  spec(dir)?
-  spec(dir)?
-  modes(dir)?
+  try spec(dir)
+  try spec(dir)
+  try modes(dir)
   Console.log(Fs.openFile(`${dir}/missing.txt`))
   Console.log(Fs.openFile(`${dir}/missing.txt`, ~mode=Fs.ReadWrite))
   Console.log(Fs.openFile(`${dir}/no/such/dir.txt`, ~mode=Fs.Write))
@@ -4608,15 +4800,15 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   }
   let files = Map.fromEntries([("a.txt", "hello")])
   let (got, after) = Fs.withMemory(files, () => {
-    let log = Fs.openFile("app.log", ~mode=Fs.Append)?
-    log->File.write("one\n")?
-    let again = Fs.openFile("app.log", ~mode=Fs.Append)?
-    again->File.write("two\n")?
-    let a = Fs.openFile("a.txt", ~mode=Fs.ReadWrite)?
-    let _ = a->File.seek(1)?
-    a->File.write("a")?
+    let log = try Fs.openFile("app.log", ~mode=Fs.Append)
+    try log->File.write("one\n")
+    let again = try Fs.openFile("app.log", ~mode=Fs.Append)
+    try again->File.write("two\n")
+    let a = try Fs.openFile("a.txt", ~mode=Fs.ReadWrite)
+    let _ = try a->File.seek(1)
+    try a->File.write("a")
     let _ = Fs.writeText("b.txt", "made")
-    let b = Fs.openFile("b.txt")?
+    let b = try Fs.openFile("b.txt")
     let read = text(b->File.read(10))
     Console.log(Fs.openFile("missing.txt"))
     Ok(read)
@@ -4664,22 +4856,22 @@ fn files_as_bytes() {
         "binary",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = Array.get(args, 0)->Option.getOr(".")
-  let png = Bytes.fromHex("89504e470d0a1a0a00ff")?
-  Fs.writeBytes(`${dir}/logo.png`, png)?
+  let png = try Bytes.fromHex("89504e470d0a1a0a00ff")
+  try Fs.writeBytes(`${dir}/logo.png`, png)
   Console.log(Fs.readBytes(`${dir}/logo.png`) == Ok(png))
   switch Fs.readText(`${dir}/logo.png`) {
   | Error(Fs.Other(problem)) => Console.log(problem->String.endsWith("not UTF-8 text"))
   | other => Console.log(other)
   }
-  Fs.writeText(`${dir}/a.txt`, "hé")?
+  try Fs.writeText(`${dir}/a.txt`, "hé")
   Console.log(Fs.readBytes(`${dir}/a.txt`)->Result.map(b => Bytes.length(b)))
   Console.log(Fs.readBytes(`${dir}/missing.png`))
   Console.log(Fs.writeBytes(`${dir}/no/such/dir.png`, png))
   let (got, after) = Fs.withMemory(Map.fromEntries([("a.txt", "hi")]), () => {
-    Fs.writeBytes("logo.png", png)?
-    let back = Fs.readBytes("logo.png")?
+    try Fs.writeBytes("logo.png", png)
+    let back = try Fs.readBytes("logo.png")
     let text = Fs.readText("logo.png")
-    Ok((back == png, text->Result.isOk, Fs.readBytes("a.txt")?))
+    Ok((back == png, text->Result.isOk, try Fs.readBytes("a.txt")))
   })
   Console.log(got)
   Console.log(after->Map.get("logo.png")->Option.map(t => String.length(t)))
@@ -4804,8 +4996,8 @@ fn spec_cleanup_runs_in_memory() {
     // files from `Fs.readDir`, and the test of stdlib §7 that runs it in
     // `Fs.withMemory`, as written.
     let cleanup = r#"pub let run = (dir: string): result<unit, Fs.fsError> => {
-  for entry in Fs.readDir(dir)? {
-    if entry.name->String.endsWith(".gz") { Fs.remove(entry.path)? }
+  for entry in try Fs.readDir(dir) {
+    if entry.name->String.endsWith(".gz") { try Fs.remove(entry.path) }
   }
   Ok()
 }
@@ -4848,7 +5040,7 @@ fn appends_from_many_tasks() {
         "appends",
         r#"let lines = (log: File.t, task: int): result<unit, Fs.fsError> => {
   for i in 1 to 400 {
-    log->File.write(`${task} ${i} ${String.repeat("x", 200)}\n`)?
+    try log->File.write(`${task} ${i} ${String.repeat("x", 200)}\n`)
   }
   Ok()
 }
@@ -4856,10 +5048,10 @@ fn appends_from_many_tasks() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = Array.get(args, 0)->Option.getOr(".")
   let tasks = [1, 2, 3, 4, 5, 6, 7, 8]
-  let shared = Fs.openFile(`${dir}/shared.log`, ~mode=Fs.Append)?
+  let shared = try Fs.openFile(`${dir}/shared.log`, ~mode=Fs.Append)
   let one = Task.map(tasks, t => lines(shared, t))
   let own = Task.map(tasks, t => {
-    let log = Fs.openFile(`${dir}/own.log`, ~mode=Fs.Append)?
+    let log = try Fs.openFile(`${dir}/own.log`, ~mode=Fs.Append)
     lines(log, t)
   })
   Console.log(Result.all(one))
@@ -4917,19 +5109,19 @@ let openA = (dir: string) => Fs.openFile(`${dir}/a.txt`)
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = Array.get(args, 0)->Option.getOr(".")
   for _ in 1 to 3000 {
-    let f = openA(dir)?
-    let _ = f->File.read(1)?
+    let f = try openA(dir)
+    let _ = try f->File.read(1)
   }
   for _ in 1 to 1000 {
-    let h = {file: openA(dir)?, name: "a"}
-    let _ = h.file->File.seek(1)?
+    let h = {file: try openA(dir), name: "a"}
+    let _ = try h.file->File.seek(1)
   }
   for _ in 1 to 1000 {
     let _ = Fs.openFile(`${dir}/missing.txt`)
   }
   let mut tasks = []
   for i in 1 to 500 { tasks->Array.push(i) }
-  let read = Task.map(tasks, _ => openA(dir)?->File.read(5))
+  let read = Task.map(tasks, _ => (try openA(dir))->File.read(5))
   Console.log(read->Array.every(r => r == Ok(Bytes.fromString("hello"))))
   let panicked = Task.map(tasks, i => Task.isolate(() => {
     let f = openA(dir)
@@ -4948,7 +5140,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(refused > 0)
   held = []
   Console.log(Array.length(held))
-  for _ in 1 to 1000 { let _ = openA(dir)? }
+  for _ in 1 to 1000 { let _ = try openA(dir) }
   Console.log("done")
   Ok()
 }
@@ -4988,7 +5180,7 @@ fn processes_through_pipes() {
     let run = run(
         "pipes",
         r#"let spec = (): result<string, Process.processError> => {
-  let commit = Process.run("git", ["rev-parse", "HEAD"])?.stdout
+  let commit = (try Process.run("git", ["rev-parse", "HEAD"])).stdout
   Ok(commit)
 }
 
@@ -5006,32 +5198,32 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(calls)
 
   let big = String.repeat("0123456789abcdef", 65536)
-  let back = Process.run("cat", [], ~stdin=big)?
+  let back = try Process.run("cat", [], ~stdin=big)
   Console.log(back.stdout == big)
-  let out = Process.run("sh", ["-c", both])?
+  let out = try Process.run("sh", ["-c", both])
   let lines = (s: string) => Array.length(s->String.split("\n"))
   Console.log((lines(out.stdout), lines(out.stderr)))
 
-  let cat = Process.spawn("cat", [])?
+  let cat = try Process.spawn("cat", [])
   let mut answered = 0
   for i in 1 to 200 {
-    cat->Process.write(`line ${i}\n`)?
-    if text(cat->Process.read?) == Some(`line ${i}\n`) { answered = answered + 1 }
+    try cat->Process.write(`line ${i}\n`)
+    if text(try cat->Process.read) == Some(`line ${i}\n`) { answered = answered + 1 }
   }
   Console.log(answered)
   cat->Process.end
-  Console.log(text(cat->Process.read?))
+  Console.log(text(try cat->Process.read))
   Console.log(Process.wait(cat))
 
   let env = Map.fromEntries([("HEX_A", "1"), ("PATH", Env.get("PATH")->Option.getOr(""))])
-  let at = Process.run("sh", ["-c", "pwd; echo $HEX_A ${HOME-none}"], ~cwd="/", ~env)?
+  let at = try Process.run("sh", ["-c", "pwd; echo $HEX_A ${HOME-none}"], ~cwd="/", ~env)
   Console.log(at.stdout)
   Console.log(Process.run("sh", ["-c", "yes | head -1"]))
 
-  let held = Fs.openFile(`${dir}/held.txt`, ~mode=Fs.Write)?
+  let held = try Fs.openFile(`${dir}/held.txt`, ~mode=Fs.Write)
   let _server = Net.listen(~port=0)
-  Console.log(Process.run("sh", ["-c", listFds])?.stdout)
-  held->File.write("still open")?
+  Console.log((try Process.run("sh", ["-c", listFds])).stdout)
+  try held->File.write("still open")
 
   let mut ids = []
   for i in 1 to 40 { ids->Array.push(i) }
@@ -5096,19 +5288,19 @@ let gone = (pid: string): bool =>
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = Array.get(args, 0)->Option.getOr(".")
-  let p = Process.spawn("sleep", ["30"])?
+  let p = try Process.spawn("sleep", ["30"])
   Console.log(p->Process.kill)
   Console.log(Process.wait(p))
   Console.log(p->Process.kill)
   Console.log(p->Process.write("x"))
-  let q = Process.spawn("sleep", ["30"])?
+  let q = try Process.spawn("sleep", ["30"])
   Console.log(q->Process.kill(~signal=Process.SIGKILL))
   Console.log(Process.wait(q))
   Console.log(Process.run("sh", ["-c", "kill -USR1 $$"]))
   Console.log(Process.run("sh", ["-c", "kill -9 $$"]))
 
-  let t = Process.spawn("sh", ["-c", trapped])?
-  let _ = t->Process.read?
+  let t = try Process.spawn("sh", ["-c", trapped])
+  let _ = try t->Process.read
   Console.log(t->Process.kill)
   Console.log(Process.wait(t))
 
@@ -5123,7 +5315,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     Process.run("sh", ["-c", `echo $$ > ${dir}/pid; exec sleep 30`])
   })
   Console.log(timed->Result.isOk)
-  let pid = Fs.readText(`${dir}/pid`)?->String.trim
+  let pid = (try Fs.readText(`${dir}/pid`))->String.trim
   Task.sleep(~ms=200)
   Console.log(gone(pid))
   Ok()
@@ -5174,16 +5366,16 @@ fn processes_are_reaped_and_close_their_pipes() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let mut dropped = []
   for i in 1 to 200 {
-    let c = Process.spawn("true", [])?
+    let c = try Process.spawn("true", [])
     if i % 20 == 0 { dropped->Array.push(Process.pid(c)) }
   }
   for _ in 1 to 100 {
-    let cat = Process.spawn("cat", [])?
-    cat->Process.write("x")?
-    let _ = cat->Process.read?
+    let cat = try Process.spawn("cat", [])
+    try cat->Process.write("x")
+    let _ = try cat->Process.read
   }
   for _ in 1 to 100 {
-    let _ = Process.run("echo", ["hi"])?
+    let _ = try Process.run("echo", ["hi"])
     let _ = Process.run("hex-no-such-program", [])
   }
   let mut tasks = []
@@ -5196,7 +5388,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log(panicked->Array.every(r => r->Result.isOk == false))
   Task.sleep(~ms=300)
   Console.log(dropped->Array.every(gone))
-  let last = Process.run("echo", ["done"])?
+  let last = try Process.run("echo", ["done"])
   Console.log(last.stdout)
   Ok()
 }
@@ -5227,7 +5419,7 @@ fn process_mocks_stay_in_their_task() {
     // program, and never see each other's; outside a mock, a program that
     // is not installed is `NotFound`, as is one the mock does not have.
     let tool = r#"pub let version = (): result<string, Process.processError> => {
-  let o = Process.run("hex-tool", ["--version"])?
+  let o = try Process.run("hex-tool", ["--version"])
   Task.sleep(~ms=50)
   Ok(String.trim(o.stdout))
 }
@@ -5259,8 +5451,8 @@ let testFailed = () => {
 
 let testSpawned = () => {
   let (got, calls) = Process.withMock([("hex-tool", Process.output("hi"))], () => {
-    let c = Process.spawn("hex-tool", ["-i"])?
-    c->Process.write("one ")?
+    let c = try Process.spawn("hex-tool", ["-i"])
+    try c->Process.write("one ")
     c->Process.end
     Console.log(Process.kill(c))
     Process.wait(c)
@@ -6271,19 +6463,19 @@ let show = (o: options): string =>
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let serverDefaults: server = {port: 8080}
-  let opts = Flag.parse(["--port", "9090"], ~defaults=serverDefaults)->Error.context("membaca argumen")?
+  let opts = try Flag.parse(["--port", "9090"], ~defaults=serverDefaults)->Error.context("membaca argumen")
   Console.log(`listening on :${opts.port}`)
   Console.log(Flag.parse(["--help"], ~defaults=serverDefaults)->Error.context("membaca argumen"))
-  let again = Flag.parse(["--port", "1", "--port=2"], ~defaults)?
+  let again = try Flag.parse(["--port", "1", "--port=2"], ~defaults)
   Console.log(again.port)
-  let base = Flag.parse([], ~defaults)?
+  let base = try Flag.parse([], ~defaults)
   Console.log(show(base))
-  let full = Flag.parse(
+  let full = try Flag.parse(
     ["--port", "9", "--verbose", "--name=Ada", "--rate=2.5", "--config", "file", "--max-conn", "8"],
     ~defaults,
-  )?
+  )
   Console.log(show(full))
-  let quiet = Flag.parse(["--verbose=false"], ~defaults={...defaults, verbose: true})?
+  let quiet = try Flag.parse(["--verbose=false"], ~defaults={...defaults, verbose: true})
   Console.log(quiet.verbose)
   Console.log(Flag.parse(["--help"], ~defaults))
   Console.log(Flag.parse(["--port"], ~defaults))
@@ -6291,12 +6483,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Flag.parse(["hello"], ~defaults))
   Console.log(Flag.parse(["-p"], ~defaults))
   Console.log(Flag.parse(["--port", "--verbose"], ~defaults))
-  let negative = Flag.parse(["--port", "-5", "--rate", "-0.5", "--name", "-"], ~defaults)?
+  let negative = try Flag.parse(["--port", "-5", "--rate", "-0.5", "--name", "-"], ~defaults)
   Console.log(show(negative))
   Console.log(Flag.parse(["--port="], ~defaults))
-  let literal = Flag.parse(["--port", "7"], ~defaults={port: 8080})->Error.context("membaca argumen")?
+  let literal = try Flag.parse(["--port", "7"], ~defaults={port: 8080})->Error.context("membaca argumen")
   Console.log(literal.port)
-  let ended = Flag.parse(["--port", "3", "--"], ~defaults)?
+  let ended = try Flag.parse(["--port", "3", "--"], ~defaults)
   Console.log(ended.port)
   Console.log(Flag.parse(["--", "--port", "3"], ~defaults))
   Console.log(Flag.parse(["--", "-x"], ~defaults))
@@ -6516,7 +6708,7 @@ fn json_fuzz_print_parses_back() {
     let run = run(
         "jsonfuzz",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let inputs = Fs.readText(args->Array.unsafeGet(0))?->String.split("\u{1}")
+  let inputs = (try Fs.readText(args->Array.unsafeGet(0)))->String.split("\u{1}")
   let mut parsed = 0
   let mut refused = 0
   for input in inputs {
@@ -6664,7 +6856,7 @@ fn json_parse_in_the_runtime_reads_as_the_stdlib_parser() {
   }
   let mut read = 0
   let mut same = 0
-  for input in Fs.readText(args->Array.unsafeGet(0))?->String.split("\u{1}") {
+  for input in (try Fs.readText(args->Array.unsafeGet(0)))->String.split("\u{1}") {
     switch Json.parse(input) {
     | Ok(json) => {
         read = read + 1
@@ -6756,7 +6948,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let t = Node(Node(Leaf, 1, Leaf), 2, Leaf)
   Console.log(`${Json.toJson(t)} ${Json.fromJson(Json.toJson(t)) == Ok(t)}`)
   let x: item = {id: 1, label: "x"}
-  let y: result<item, Json.decodeError> = Json.fromJson(Json.parse("{\"ID\": 2, \"label\": \"y\"}")?)
+  let y: result<item, Json.decodeError> = Json.fromJson(try Json.parse("{\"ID\": 2, \"label\": \"y\"}"))
   Console.log(`${Json.toJson(x)} ${y}`)
   let base = "\"user_id\": 1, \"full_name\": \"B\", \"tags\": [], \"scores\": [], \"extra\": 1, \"nick\": null"
   let cases = [
@@ -6771,7 +6963,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `{${base}, "big_id": "1"}`,
     "[]",
   ]
-  for c in cases { show(Json.fromJson(Json.parse(c)?)) }
+  for c in cases { show(Json.fromJson(try Json.parse(c))) }
   Ok()
 }
 "#,
@@ -6843,7 +7035,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   }
   let text = back(Json.toJson(board))
   Console.log(text)
-  let again: board = Json.parse(text)?->Json.fromJson->Error.context("board")?
+  let again: board = try (try Json.parse(text))->Json.fromJson->Error.context("board")
   Console.log(again.columns->Map.entries)
   // Errors name the path through each.
   let cases = [
@@ -6852,16 +7044,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     "{\"name\": \"w\", \"columns\": {\"a\": [], \"b\": {}}}",
   ]
   for c in cases {
-    let r: result<board, Json.decodeError> = Json.fromJson(Json.parse(c)?)
+    let r: result<board, Json.decodeError> = Json.fromJson(try Json.parse(c))
     Console.log(r->Result.map(_ => "ok"))
   }
   let deep: result<array<option<note>>, Json.decodeError> =
-    Json.fromJson(Json.parse("[null, {\"title\": \"a\", \"done\": 1}]")?)
+    Json.fromJson(try Json.parse("[null, {\"title\": \"a\", \"done\": 1}]"))
   Console.log(deep)
   // `Http.json` and `jsonAs` take them too.
   let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
   let app = Http.router(~onError=answer)->Http.post("/notes", req => {
-    let notes: array<note> = req->Http.Request.jsonAs?
+    let notes: array<note> = try req->Http.Request.jsonAs
     Ok(Http.json(notes->Array.map(n => {...n, done: true})))
   })
   let headers = [("content-type", "application/json")]
@@ -7022,7 +7214,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `[]`,
     `"item"`,
   ]
-  for text in items { show(Json.fromJson(Json.parse(text)?)) }
+  for text in items { show(Json.fromJson(try Json.parse(text))) }
   let first = `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`
   let pages = [
     `{"items": [${first}, ${first}], "next": null}`,
@@ -7032,7 +7224,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `{"items": [${first}, 7]}`,
     `{"next": null}`,
   ]
-  for text in pages { showPage(Json.fromJson(Json.parse(text)?)) }
+  for text in pages { showPage(Json.fromJson(try Json.parse(text))) }
   // `Json.parse` keeps the last of two keys of one name; `Json.object` keeps
   // both, and a read takes the first.
   let pt = Json.object([("x", Json.int(1)), ("y", Json.int(2))])
@@ -7130,13 +7322,13 @@ fn json_deriving_todo_example() {
   Console.log(Json.toJson(todo))
   Console.log(Json.toJson([todo]))
   Console.log(Json.fromJson(Json.toJson(todo)) == Ok(todo))
-  let input: Todo.create = Json.parse(`{"title": "  Ship v0.1  "}`)?->Json.fromJson?
+  let input: Todo.create = try (try Json.parse(`{"title": "  Ship v0.1  "}`))->Json.fromJson
   Console.log(Todo.validTitle(input.title))
-  let empty: result<Todo.create, Json.decodeError> = Json.fromJson(Json.parse("{}")?)
+  let empty: result<Todo.create, Json.decodeError> = Json.fromJson(try Json.parse("{}"))
   Console.log(empty)
-  let done: result<Todo.patch, Json.decodeError> = Json.fromJson(Json.parse(`{"done": true}`)?)
+  let done: result<Todo.patch, Json.decodeError> = Json.fromJson(try Json.parse(`{"done": true}`))
   Console.log(done)
-  let wrong: result<Todo.patch, Json.decodeError> = Json.fromJson(Json.parse(`{"done": "yes"}`)?)
+  let wrong: result<Todo.patch, Json.decodeError> = Json.fromJson(try Json.parse(`{"done": "yes"}`))
   Console.log(wrong)
   Ok()
 }
@@ -7897,7 +8089,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 fn shared_values_of_every_kind() {
     // T70 (reference §12, D56): `make`, `get`, `update` and `modify` on a
     // number, a float, a bool, a char, a small integer, a string and a
-    // record; Show is `<Shared>` (D48). A `return` or `?` in the closure of
+    // record; Show is `<Shared>` (D48). A `return` or `try` in the closure of
     // `modify` keeps what it changed, as any return does.
     let source = r#"type state = {mut a: int, mut b: int, mut names: array<string>}
 type holder = {hits: Shared.t<int>}
@@ -7928,7 +8120,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log((r, s->Shared.get))
   Console.log(s->Shared.modify((mut v) => {
     v.b = 1
-    v.a = check(-1)?
+    v.a = try check(-1)
     Ok(v.a)
   }))
   Console.log(s->Shared.modify((mut v) => {
@@ -8602,7 +8794,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.get("/missing/:x", req => Error(NotFound(req->Http.param("x"))))
     ->Http.get("/broken", _ => Error(Broken))
     ->Http.get("/panic", req => Ok(Http.text(req->Http.param("nope"))))
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Console.log("stopped")
   Ok()
 }
@@ -8666,10 +8858,10 @@ fn router_without_on_error_logs_and_hides_errors() {
   let app =
     Http.router()
     ->Http.get("/config", _ => {
-        let text = Fs.readText("/no/such/config.toml")->Error.context("reading config")?
+        let text = try Fs.readText("/no/such/config.toml")->Error.context("reading config")
         Ok(Http.text(text))
       })
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 "#;
@@ -9703,7 +9895,7 @@ let testFatal = () => {
 }
 
 let testReturns = () => {
-  let text = Fs.readText("/no/such/file")->Error.context("reading the input")?
+  let text = try Fs.readText("/no/such/file")->Error.context("reading the input")
   Test.equal(text, "")
   Ok()
 }
@@ -10166,7 +10358,7 @@ let check = (file: docFile): string => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let text = Fs.readText(Array.get(args, 0)->Option.getOr("doc.json"))?
+  let text = try Fs.readText(Array.get(args, 0)->Option.getOr("doc.json"))
   switch Json.parse(text) {
   | Error(e) => Console.log(e)
   | Ok(json) => {
@@ -11329,9 +11521,9 @@ fn fs_with_memory_is_per_task() {
     // at the same time and never see each other's files; outside, the
     // disk is used again. A panic inside goes on out.
     let store = "pub let bump = (path: string): result<int, Fs.fsError> => {\n  \
-                 let n = Fs.readText(path)?->Int.parse->Option.getOr(0)\n  \
+                 let n = (try Fs.readText(path))->Int.parse->Option.getOr(0)\n  \
                  Task.sleep(~ms=50)\n  \
-                 Fs.writeText(path, `${n + 1}`)?\n  Ok(n + 1)\n}\n";
+                 try Fs.writeText(path, `${n + 1}`)\n  Ok(n + 1)\n}\n";
     let tests = r#"let files = (n: string) => Map.fromEntries([("count", n), ("other", "x")])
 
 let testA = () => {
@@ -11624,21 +11816,21 @@ const M5_CLIENT: &str = r#"let form = [("content-type", "application/x-www-form-
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let base = `https://localhost:${port}`
-  let home = Http.fetch(base)?
+  let home = try Http.fetch(base)
   let page = home->Http.Response.text
   Console.log(`${home.status} ${page->String.includes("<h1>0 links</h1>")} ${page->String.includes("hx-post=\"/links\"")}`)
   let body = Http.Text(`url=${Url.encodeURIComponent(`${base}/`)}`)
-  let refused = Http.fetch(`${base}/links`, ~method="POST", ~headers=form, ~body)?
+  let refused = try Http.fetch(`${base}/links`, ~method="POST", ~headers=form, ~body)
   Console.log(`${refused.status} ${refused->Http.Response.text}`)
   let cookie = home.headers->Http.Headers.get("set-cookie")->Option.getOr("")->String.split(";")
   let signed = Array.concat(form, [("cookie", cookie->Array.unsafeGet(0))])
-  let saved = Http.fetch(`${base}/links`, ~method="POST", ~headers=signed, ~body)?
+  let saved = try Http.fetch(`${base}/links`, ~method="POST", ~headers=signed, ~body)
   let item = saved->Http.Response.text
   Console.log(`${saved.status} ${item->String.includes(`<a href="${base}/">Links</a>`)}`)
-  let again = Http.fetch(base)?->Http.Response.text
+  let again = (try Http.fetch(base))->Http.Response.text
   Console.log(`${again->String.includes("<h1>1 links</h1>")} ${again->String.includes("<h2>localhost</h2>")}`)
-  let ca = Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)?
-  let socket = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  let ca = try Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)
+  let socket = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])
   Console.log(socket->Tls.Socket.alpnProtocol)
   Ok()
 }
@@ -12604,7 +12796,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       })
     ->Http.get("/seen", _ => Ok(Http.text(`${seen->Shared.get}`)))
     ->Http.get("/panic", req => Ok(Http.text(req->Http.param("nope"))))
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 "#;
@@ -13141,8 +13333,8 @@ fn net_dns_and_dgram_like_node() {
         r#"let echo = (conn: Net.socket): result<unit, Net.netError> => {
   let mut going = true
   while going {
-    switch conn->Net.Socket.read? {
-    | Some(data) => conn->Net.Socket.write(data)?
+    switch try conn->Net.Socket.read {
+    | Some(data) => try conn->Net.Socket.write(data)
     | None => going = false
     }
   }
@@ -13151,37 +13343,37 @@ fn net_dns_and_dgram_like_node() {
 }
 
 let serveOne = (server: Net.server): result<unit, Net.netError> => {
-  let conn = server->Net.Server.accept?
+  let conn = try server->Net.Server.accept
   echo(conn)
 }
 
 let client = (port: int): result<unit, Error.t> => {
-  let conn = Net.connect(~host="127.0.0.1", ~port, ~timeout=Duration.seconds(5))?
+  let conn = try Net.connect(~host="127.0.0.1", ~port, ~timeout=Duration.seconds(5))
   conn->Net.Socket.setNoDelay(true)
   conn->Net.Socket.setKeepAlive(true, ~initialDelay=Duration.seconds(30))
   let remote = conn->Net.Socket.remoteAddress
   let local = conn->Net.Socket.localAddress
   Console.log(`${remote.address} ${remote.port == port} ${local.address} ${local.family}`)
-  conn->Net.Socket.write(Bytes.fromString("hello "))?
-  conn->Net.Socket.write(Bytes.fromString("world"))?
+  try conn->Net.Socket.write(Bytes.fromString("hello "))
+  try conn->Net.Socket.write(Bytes.fromString("world"))
   conn->Net.Socket.end
   let mut got = Bytes.alloc(0)
   let mut going = true
   while going {
-    switch conn->Net.Socket.read? {
+    switch try conn->Net.Socket.read {
     | Some(part) => got->Bytes.append(part)
     | None => going = false
     }
   }
-  Console.log(got->Bytes.toString?)
+  Console.log(try got->Bytes.toString)
   Ok()
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let server = Net.listen(~port=0, ~host="127.0.0.1")?
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
   let at = server->Net.Server.address
   Console.log(`${at.address} ${at.family} ${at.port > 0}`)
-  Task.scope(s => {
+  try Task.scope(s => {
     s->Task.spawn(() =>
       switch serveOne(server) {
       | Ok() => ()
@@ -13189,44 +13381,44 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
       }
     )
     client(at.port)
-  })?
+  })
   switch Net.listen(~port=at.port, ~host="127.0.0.1") {
   | Ok(_) => Console.log("listened twice")
   | Error(e) => Console.log(`${Net.code(e)} ${Net.message(e) == `listen EADDRINUSE 127.0.0.1:${at.port}`}`)
   }
-  let free = Net.listen(~port=0, ~host="127.0.0.1")?->Net.Server.address
+  let free = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address
   switch Net.connect(~host="127.0.0.1", ~port=free.port) {
   | Ok(_) => Console.log("connected to nothing")
   | Error(Net.ConnectionRefused(m)) => Console.log(m == `connect ECONNREFUSED 127.0.0.1:${free.port}`)
   | Error(e) => Console.log(`other ${e}`)
   }
-  let local = Dns.lookup("localhost")?
+  let local = try Dns.lookup("localhost")
   Console.log(local.family == 4 || local.family == 6)
-  Console.log(Dns.lookupAll("127.0.0.1")?)
+  Console.log(try Dns.lookupAll("127.0.0.1"))
   switch Dns.lookup("no such host") {
   | Ok(_) => Console.log("found")
   | Error(e) => Console.log(`${Net.code(e)} ${e}`)
   }
   let a = Dgram.createSocket(Dgram.Udp4)
-  a->Dgram.bind(~port=0, ~address="127.0.0.1")?
+  try a->Dgram.bind(~port=0, ~address="127.0.0.1")
   let b = Dgram.createSocket(Dgram.Udp4)
   Console.log(b->Dgram.address.port)
-  b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")?
-  let (msg, from) = a->Dgram.receive?
-  Console.log(`${msg->Bytes.toString?} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
+  try b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")
+  let (msg, from) = try a->Dgram.receive
+  Console.log(`${try msg->Bytes.toString} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
   switch a->Dgram.bind(~port=0) {
   | Ok() => Console.log("bound twice")
   | Error(e) => Console.log(Net.code(e))
   }
-  let quiet = Net.listen(~port=0, ~host="127.0.0.1")?
+  let quiet = try Net.listen(~port=0, ~host="127.0.0.1")
   let port = quiet->Net.Server.address.port
-  let slow = Net.connect(~host="127.0.0.1", ~port)?
+  let slow = try Net.connect(~host="127.0.0.1", ~port)
   slow->Net.Socket.setTimeout(Duration.milliseconds(50))
   switch slow->Net.Socket.read {
   | Error(Net.TimedOut(m)) => Console.log(m)
   | _ => Console.log("read something")
   }
-  let waiting = Net.connect(~host="127.0.0.1", ~port)?
+  let waiting = try Net.connect(~host="127.0.0.1", ~port)
   Console.log(Task.timeout(~ms=50, () => waiting->Net.Socket.read))
   // A server closes when its last reference goes: these two were open
   // until here.
@@ -13296,7 +13488,7 @@ fn net_serve_runs_a_task_per_connection() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
   Console.log("listening")
-  Net.serve(shout, ~port)?
+  try Net.serve(shout, ~port)
   Console.log("stopped")
   Ok()
 }
@@ -13434,7 +13626,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   for (input, base) in relative {
     Console.log(line(Url.parse(input, ~base)))
   }
-  let mut u = Url.parse("https://user:pw@example.com:8443/a/b?x=1#h")?
+  let mut u = try Url.parse("https://user:pw@example.com:8443/a/b?x=1#h")
   u->Url.setPathname("/c/./d/../e f")
   Console.log(u->Url.href)
   u->Url.setSearch("?q=a b&r='")
@@ -13474,7 +13666,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   p->Url.SearchParams.sort
   Console.log(p->Url.SearchParams.toString)
   Console.log(`${p->Url.SearchParams.keys->Array.join(",")} ${p->Url.SearchParams.values->Array.join(",")}`)
-  let mut v = Url.parse("http://h/p?x=1")?
+  let mut v = try Url.parse("http://h/p?x=1")
   let mut q = v->Url.searchParams
   q->Url.SearchParams.append("y", "2 3")
   v->Url.setSearchParams(q)
@@ -13672,11 +13864,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(`${k->Crypto.unseal(sealed)} ${Crypto.generateKey()->Crypto.unseal(sealed, ~additionalData=text("id=7"))}`)
   Console.log(`${k->Crypto.unseal(Bytes.alloc(3))}`)
   Console.log(`${Crypto.key(Bytes.alloc(16))} ${k}`)
-  let again = Crypto.key(k->Crypto.keyBytes)?
+  let again = try Crypto.key(k->Crypto.keyBytes)
   Console.log(again->Crypto.unseal(sealed, ~additionalData=text("id=7"))->Result.map(Bytes.toString(_)))
 
-  let secret = Crypto.ed25519PrivateKey(hex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"))?
-  let public = Crypto.ed25519PublicKey(hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))?
+  let secret = try Crypto.ed25519PrivateKey(hex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"))
+  let public = try Crypto.ed25519PublicKey(hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))
   let signature = secret->Crypto.sign(hex("72"))
   Console.log(signature->Bytes.toHex)
   Console.log(`${public->Crypto.verify(hex("72"), signature)} ${public->Crypto.verify(hex("73"), signature)}`)
@@ -13771,9 +13963,9 @@ fn crypto_checks_its_arguments() {
 /// connection sends in uppercase, with the certificate `HEX_TLS_CERT` and
 /// the chain `HEX_TLS_CA` from `HEX_TLS_DIR`.
 const TLS_SERVER: &str = r#"let shout = (conn: Tls.socket): result<unit, Tls.tlsError> => {
-  let got = conn->Tls.Socket.read?->Option.getOr(Bytes.alloc(0))
+  let got = (try conn->Tls.Socket.read)->Option.getOr(Bytes.alloc(0))
   let text = got->Bytes.toString->Result.getOr("")
-  conn->Tls.Socket.write(Bytes.fromString(text->String.toUpperCase))?
+  try conn->Tls.Socket.write(Bytes.fromString(text->String.toUpperCase))
   conn->Tls.Socket.end
   Ok()
 }
@@ -13782,14 +13974,14 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let file = (name: string): result<string, Error.t> => Fs.readText(`${dir}/${name}`)->Error.context(name)
-  let key = file("server-key.pem")?
-  let cert = file(Env.get("HEX_TLS_CERT")->Option.getOr("server.pem"))?
+  let key = try file("server-key.pem")
+  let cert = try file(Env.get("HEX_TLS_CERT")->Option.getOr("server.pem"))
   let context = switch Env.get("HEX_TLS_CA") {
-  | Some(ca) => Tls.createSecureContext(~key, ~cert, ~ca=file(ca)?)?
-  | None => Tls.createSecureContext(~key, ~cert)?
+  | Some(ca) => try Tls.createSecureContext(~key, ~cert, ~ca=try file(ca))
+  | None => try Tls.createSecureContext(~key, ~cert)
   }
   Console.log("listening")
-  Tls.serve(shout, ~port, ~context)?
+  try Tls.serve(shout, ~port, ~context)
   Console.log("stopped")
   Ok()
 }
@@ -13832,11 +14024,11 @@ fn tls_clients_check_certificates() {
   }
 
 let ask = (s: Tls.socket): result<string, Tls.tlsError> => {
-  s->Tls.Socket.write(Bytes.fromString("hello"))?
+  try s->Tls.Socket.write(Bytes.fromString("hello"))
   let mut got = Bytes.alloc(0)
   let mut going = true
   while going {
-    switch s->Tls.Socket.read? {
+    switch try s->Tls.Socket.read {
     | Some(part) => got->Bytes.append(part)
     | None => going = false
     }
@@ -13858,8 +14050,8 @@ let line = (name: string, r: result<Tls.socket, Tls.tlsError>): unit => {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = (i: int) => args->Array.at(i)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
   let dir = args->Array.at(4)->Option.getOr(".")
-  let ca = Fs.readText(`${dir}/ca.pem`)?
-  let other = Fs.readText(`${dir}/other-ca.pem`)?
+  let ca = try Fs.readText(`${dir}/ca.pem`)
+  let other = try Fs.readText(`${dir}/other-ca.pem`)
   let (good, expired, chained, closed) = (port(0), port(1), port(2), port(3))
 
   line("good", Tls.connect(~host="localhost", ~port=good, ~ca))
@@ -13874,8 +14066,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   line("closed", Tls.connect(~host="127.0.0.1", ~port=closed, ~ca))
   line("pem", Tls.connect(~host="localhost", ~port=good, ~ca="nonsense"))
 
-  let net = Net.connect(~host="127.0.0.1", ~port=good)?
-  let upgraded = Tls.connect(~host="localhost", ~port=good, ~socket=net, ~ca, ~alpnProtocols=["h2"])?
+  let net = try Net.connect(~host="127.0.0.1", ~port=good)
+  let upgraded = try Tls.connect(~host="localhost", ~port=good, ~socket=net, ~ca, ~alpnProtocols=["h2"])
   Console.log(`upgraded: ${upgraded->Tls.Socket.alpnProtocol} ${upgraded->Tls.Socket.remoteAddress.port == good}`)
   switch upgraded->Tls.Socket.getPeerCertificate {
   | Some(c) => {
@@ -13952,13 +14144,13 @@ fn http_serves_over_tls() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
-  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
   let app =
     Http.router()
     ->Http.get("/", _ => Ok(Http.text("secure home")))
     ->Http.get("/users/:id", req => Ok(Http.text(`user ${req->Http.param("id")}`)))
   Console.log("listening")
-  Http.serve(app, ~port, ~tls)?
+  try Http.serve(app, ~port, ~tls)
   Console.log("stopped")
   Ok()
 }
@@ -13982,11 +14174,11 @@ fn http_serves_over_tls() {
     let run = run(
         "httpsclient",
         r#"let answer = (s: Tls.socket, request: string): result<string, Tls.tlsError> => {
-  s->Tls.Socket.write(Bytes.fromString(request))?
+  try s->Tls.Socket.write(Bytes.fromString(request))
   let mut got = Bytes.alloc(0)
   let mut going = true
   while going {
-    switch s->Tls.Socket.read? {
+    switch try s->Tls.Socket.read {
     | Some(part) => {
         got->Bytes.append(part)
         let text = got->Bytes.toString->Result.getOr("")
@@ -14005,16 +14197,16 @@ fn http_serves_over_tls() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = args->Array.unsafeGet(1)
-  let ca = Fs.readText(`${dir}/ca.pem`)?
-  switch Tls.connect(~host="localhost", ~port, ~ca=Fs.readText(`${dir}/other-ca.pem`)?) {
+  let ca = try Fs.readText(`${dir}/ca.pem`)
+  switch Tls.connect(~host="localhost", ~port, ~ca=try Fs.readText(`${dir}/other-ca.pem`)) {
   | Ok(_) => Console.log("other CA: connected")
   | Error(e) => Console.log(`other CA: ${e}`)
   }
-  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])?
+  let s = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])
   Console.log(s->Tls.Socket.alpnProtocol)
-  Console.log(answer(s, "GET / HTTP/1.1\u{d}\nhost: localhost\u{d}\n\u{d}\n")?)
-  Console.log(answer(s, "GET /users/7 HTTP/1.1\u{d}\nhost: localhost\u{d}\nconnection: close\u{d}\n\u{d}\n")?)
-  Console.log(s->Tls.Socket.read?)
+  Console.log(try answer(s, "GET / HTTP/1.1\u{d}\nhost: localhost\u{d}\n\u{d}\n"))
+  Console.log(try answer(s, "GET /users/7 HTTP/1.1\u{d}\nhost: localhost\u{d}\nconnection: close\u{d}\n\u{d}\n"))
+  Console.log(try s->Tls.Socket.read)
   Console.log(Tls.fromFiles(`${dir}/missing.pem`, `${dir}/server-key.pem`))
   Ok()
 }
@@ -14485,13 +14677,13 @@ fn fetch_over_https() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
-  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
   let app =
     Http.router()
     ->Http.get("/", _ => Ok(Http.text("secure home")))
-    ->Http.post("/json", req => Ok(Http.json(req->Http.Request.json?)))
+    ->Http.post("/json", req => Ok(Http.json(try req->Http.Request.json)))
   Console.log("listening")
-  Http.serve(app, ~port, ~tls)?
+  try Http.serve(app, ~port, ~tls)
   Console.log("stopped")
   Ok()
 }
@@ -14503,9 +14695,9 @@ fn fetch_over_https() {
     let run = run_with_env(
         "fetchtls",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let home = Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)?
+  let home = try Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)
   Console.log(`${home.status} ${home->Http.Response.text} ${home.url}`)
-  let json = Http.fetch(`https://127.0.0.1:${args->Array.unsafeGet(0)}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
+  let json = try Http.fetch(`https://127.0.0.1:${args->Array.unsafeGet(0)}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(json->Http.Response.json)
   Console.log(Http.fetch(`https://localhost:${args->Array.unsafeGet(1)}/`))
   Console.log(Http.fetch(`http://localhost:${args->Array.unsafeGet(0)}/`))
@@ -14545,7 +14737,7 @@ fn http_with_mock_is_per_task() {
     // redirect in a mock is followed; a URL with no answer panics; outside,
     // the network is used again.
     let client = r#"pub let version = (): result<string, Http.httpError> => {
-  let res = Http.fetch("https://api.example.com/version", ~headers=[("authorization", "token")])?
+  let res = try Http.fetch("https://api.example.com/version", ~headers=[("authorization", "token")])
   if !(res->Http.Response.ok) {
     return Ok(`failed with ${res.status}`)
   }
@@ -14681,7 +14873,7 @@ fn http2_serves_and_fetches_over_one_connection() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
-  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
   let arrived = Shared.make(0)
   let app =
     Http.router()
@@ -14696,9 +14888,9 @@ fn http2_serves_and_fetches_over_one_connection() {
         Ok(Http.text(`stream ${req->Http.param("n")}${alone}`))
       })
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
-    ->Http.post("/json", req => Ok(Http.json(req->Http.Request.json?, ~status=201)))
+    ->Http.post("/json", req => Ok(Http.json(try req->Http.Request.json, ~status=201)))
   Console.log("listening")
-  Http.serve(app, ~port, ~tls)?
+  try Http.serve(app, ~port, ~tls)
   Console.log("stopped")
   Ok()
 }
@@ -14724,9 +14916,9 @@ fn http2_serves_and_fetches_over_one_connection() {
   Console.log(texts->Array.unsafeGet(0))
   Console.log(texts->Array.unsafeGet(19))
   Console.log(texts->Array.filter(t => t->String.startsWith("200 ")) ->Array.length)
-  let big = Http.fetch(`${base}/big`)?
+  let big = try Http.fetch(`${base}/big`)
   Console.log(`${big.status} ${big->Http.Response.bytes->Bytes.length} ${big.headers->Http.Headers.get("content-length")}`)
-  let posted = Http.fetch(`${base}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
+  let posted = try Http.fetch(`${base}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(`${posted.status} ${posted->Http.Response.text}`)
   Ok()
 }
@@ -14740,10 +14932,10 @@ fn http2_serves_and_fetches_over_one_connection() {
         "h2fallback",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let dir = args->Array.unsafeGet(1)
-  let ca = Fs.readText(`${dir}/ca.pem`)?
-  let s = Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["http/1.1"])?
+  let ca = try Fs.readText(`${dir}/ca.pem`)
+  let s = try Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["http/1.1"])
   Console.log(s->Tls.Socket.alpnProtocol)
-  let h2 = Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  let h2 = try Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["h2", "http/1.1"])
   Console.log(h2->Tls.Socket.alpnProtocol)
   Ok()
 }
@@ -15446,7 +15638,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = Shared.update(serving, _ => false)
     served
   })
-  served?
+  try served
   Console.log("stopped")
   Ok()
 }
@@ -16129,7 +16321,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     })))
     ->Http.get("/room", _ => Ok(Http.text(`${Array.length(Shared.get(room))}`)))
   Console.log("listening")
-  Http.serve(app, ~port)?
+  try Http.serve(app, ~port)
   Console.log("stopped")
   Ok()
 }
@@ -16336,7 +16528,7 @@ fn websockets_over_tls() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
-  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
   let app = Http.router()->Http.get("/echo", req => Ok(Http.WebSocket.upgrade(req, conn => {
     let mut going = true
     while going {
@@ -16347,7 +16539,7 @@ fn websockets_over_tls() {
     }
   })))
   Console.log("listening")
-  Http.serve(app, ~port, ~tls)?
+  try Http.serve(app, ~port, ~tls)
   Console.log("stopped")
   Ok()
 }
@@ -16361,7 +16553,7 @@ let atLeast = (s: Tls.socket, got: bytes, n: int): result<bytes, Tls.tlsError> =
   let mut all = got
   let mut going = Bytes.length(all) < n
   while going {
-    switch s->Tls.Socket.read? {
+    switch try s->Tls.Socket.read {
     | Some(part) => {
       all->Bytes.append(part)
       going = Bytes.length(all) < n
@@ -16375,33 +16567,33 @@ let atLeast = (s: Tls.socket, got: bytes, n: int): result<bytes, Tls.tlsError> =
 // Sends a frame (masked with a key of zeros, so the payload is as it is)
 // and gives the hex of the `n` bytes that come back.
 let exchange = (s: Tls.socket, frame: string, n: int): result<string, Tls.tlsError> => {
-  s->Tls.Socket.write(Bytes.fromHex(frame)->Result.getOr(Bytes.alloc(0)))?
-  Ok(atLeast(s, Bytes.alloc(0), n)?->Bytes.toHex)
+  try s->Tls.Socket.write(Bytes.fromHex(frame)->Result.getOr(Bytes.alloc(0)))
+  Ok((try atLeast(s, Bytes.alloc(0), n))->Bytes.toHex)
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
-  let ca = Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)?
-  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])?
+  let ca = try Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)
+  let s = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])
   let crlf = "\u{d}\n"
   let lines = [
     "GET /echo HTTP/1.1", "host: localhost", "origin: https://localhost", "upgrade: websocket",
     "connection: Upgrade", "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version: 13",
   ]
-  s->Tls.Socket.write(Bytes.fromString(`${lines->Array.join(crlf)}${crlf}${crlf}`))?
+  try s->Tls.Socket.write(Bytes.fromString(`${lines->Array.join(crlf)}${crlf}${crlf}`))
   let mut head = ""
   while !(head->String.includes(`${crlf}${crlf}`)) {
-    switch s->Tls.Socket.read? {
+    switch try s->Tls.Socket.read {
     | Some(part) => head = `${head}${part->Bytes.toString->Result.getOr("?")}`
     | None => head = `${head}${crlf}${crlf}`
     }
   }
   Console.log(head->String.split(crlf)->Array.unsafeGet(0))
   Console.log(head->String.includes("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
-  Console.log(exchange(s, "818600000000736563757265", 8)?)
-  Console.log(exchange(s, "89810000000070", 3)?)
-  Console.log(exchange(s, "88820000000003e8", 4)?)
-  Console.log(s->Tls.Socket.read?)
+  Console.log(try exchange(s, "818600000000736563757265", 8))
+  Console.log(try exchange(s, "89810000000070", 3))
+  Console.log(try exchange(s, "88820000000003e8", 4))
+  Console.log(try s->Tls.Socket.read)
   Ok()
 }
 "#,
@@ -17055,12 +17247,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Http.href(Done({id: 3})))
   let ada: user = {userId: 1, name: "Ada", password: "x"}
   Console.log(Json.print(Json.toJson(ada)))
-  let back: user = Json.fromJson(Json.parse(`{"user_id": 2, "full_name": "Bo"}`)?)?
+  let back: user = try Json.fromJson(try Json.parse(`{"user_id": 2, "full_name": "Bo"}`))
   Console.log(`${back.userId} ${back.name} ${back.password}`)
   for (name, _) in rowToSql({id: 1, lastSeen: 2.5}) {
     Console.log(name)
   }
-  let opts = Flag.parse(["-p", "9090", "--max-conn", "8"], ~defaults={port: 80, maxConn: 1})?
+  let opts = try Flag.parse(["-p", "9090", "--max-conn", "8"], ~defaults={port: 80, maxConn: 1})
   Console.log(`${opts.port} ${opts.maxConn}`)
   Ok()
 }
@@ -17340,7 +17532,7 @@ let home = (req: Http.request): Http.response => {
 }
 
 let login = (req: Http.request): result<Http.response, string> => {
-  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
   let who = form->Form.get("name")->Option.getOr("")->String.trim
   if who == "" {
     return Ok(Http.html(page("Sign in", [p([], [text("give a name")])]), ~status=400))
@@ -17401,7 +17593,7 @@ let got = (fields: array<(string, string)>) =>
   ])
 
 let upload = (req: Http.request): result<Http.response, string> => {
-  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
   let doc = switch form->Form.getFile("doc") {
   | Some(f) => {
     let body = switch Form.bytes(f) {
@@ -17417,7 +17609,7 @@ let upload = (req: Http.request): result<Http.response, string> => {
 }
 
 let echo = (req: Http.request): result<Http.response, string> => {
-  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
   Ok(Http.html(got(["x", "y"]->Array.map(k => (k, form->Form.get(k)->Option.getOr("-"))))))
 }
 
@@ -17687,7 +17879,7 @@ pub let app = (): Http.router<string> => {
     switch r {
     | Home => Ok(Http.html(home(req)))
     | Add => {
-      let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+      let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
       let label = form->Form.get("text")->Option.getOr("")->String.trim
       if label == "" {
         Ok(Http.html(text("give a text"), ~status=422))
@@ -17720,7 +17912,7 @@ pub let app = (): Http.router<string> => {
       ])))
     }
     | Save({id}) => {
-      let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+      let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
       Ok(Http.html(item(id, form->Form.get("text")->Option.getOr(""))))
     }
     | Remove(_) => Ok(Http.html(fragment([])))
@@ -17752,7 +17944,7 @@ let withHeader = (res: Http.response, name: string, value: string): Http.respons
 }
 
 let echo = (req: Http.request): result<Http.response, string> => {
-  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let form = try req->Http.Request.formData->Result.mapError(e => `${e}`)
   let fields =
     Form.entries(form)->Array.map(((k, v)) => `${k}=${v}`)->Array.join(" ")
   let header = (n: string) =>
@@ -18080,7 +18272,7 @@ let rows = (n: int) =>
   html([], [body([], [ul([], Array.fromInitializer(n, i => li([class("row")], [text(`row ${i} <&>`)])))])])
 
 let fields = (req: Http.request): result<Http.response, Http.httpError> => {
-  let form = req->Http.Request.formData?
+  let form = try req->Http.Request.formData
   let shown = form->Form.entries->Array.map(((n, v)) => `${n}=${v}`)->Array.join("|")
   Ok(Http.text(`${shown} has(b)=${form->Form.has("b")} all(a)=${form->Form.getAll("a")}`))
 }
@@ -18093,7 +18285,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.get("/small", _ => Ok(Http.html(p([], [text("hi")]), ~status=201)))
     ->Http.post("/form", fields)
   Console.log("listening")
-  Http.serve(app, ~port)?
+  try Http.serve(app, ~port)
   Console.log("stopped")
   Ok()
 }
@@ -18242,7 +18434,7 @@ pub let app = (): Http.router<Http.httpError> =>
   Http.router()
   ->Http.get("/", _ => Ok(Http.html(p([], [text("<home>")]))))
   ->Http.post("/hi", req => {
-      let name = req->Http.Request.formData?->Form.get("name")->Option.getOr("nobody")
+      let name = (try req->Http.Request.formData)->Form.get("name")->Option.getOr("nobody")
       Ok(Http.html(p([], [text(`hi ${name}`)])))
     })
 "#;
@@ -18319,7 +18511,7 @@ let describe = (file: Form.file): string => {
 }
 
 let upload = (req: Http.request): result<Http.response, Http.httpError> => {
-  let form = req->Http.Request.formData(~maxBytes=300000, ~maxFiles=3)?
+  let form = try req->Http.Request.formData(~maxBytes=300000, ~maxFiles=3)
   let files = form->Form.files->Array.map(describe)->Array.join(" ")
   let saved = switch form->Form.getFile("big") {
   | Some(f) => `${Form.saveTo(f, "kept.bin")}`
@@ -18352,7 +18544,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     Http.router(~onError=answer)
     ->Http.post("/upload", upload)
     ->Http.post("/orders", req => {
-      let o: order = req->Http.Request.jsonAs(~maxBytes=200)?
+      let o: order = try req->Http.Request.jsonAs(~maxBytes=200)
       Ok(Http.json(o, ~status=201))
     })
   let post = (form: Form.t) => Http.test(app, Http.Request.post("/upload", ~form=form))
@@ -18387,11 +18579,11 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let plain =
     Http.router()
     ->Http.post("/upload", req => {
-      let form = req->Http.Request.formData(~maxBytes=10)?
+      let form = try req->Http.Request.formData(~maxBytes=10)
       Ok(Http.text(`${Array.length(Form.files(form))}`))
     })
     ->Http.post("/orders", req => {
-      let o: order = req->Http.Request.jsonAs?
+      let o: order = try req->Http.Request.jsonAs
       Ok(Http.text(o.customer))
     })
   Console.log(show(Http.test(plain, Http.Request.post("/upload", ~form=Form.fromEntries([("a", "0123456789")])))))
@@ -18582,7 +18774,7 @@ let handle = (req: Http.request, r: route): result<Http.response, Http.httpError
   switch r {
   | Home => Ok(Http.html(page()))
   | Upload => {
-    let form = req->Http.Request.formData(~maxBytes=8388608, ~maxFiles=3)?
+    let form = try req->Http.Request.formData(~maxBytes=8388608, ~maxFiles=3)
     let title = form->Form.get("title")->Option.getOr("-")
     let files = form->Form.files->Array.map(f => li([], [text(describe(f))]))
     let kept = switch form->Form.getFile("docs") {
@@ -18596,7 +18788,7 @@ let handle = (req: Http.request, r: route): result<Http.response, Http.httpError
     Ok(Http.html(div([], [p([], [text(`${title}; temp files now: ${tempFiles()}; kept: ${kept}`)]), ul([], files)])))
   }
   | AddOrder => {
-    let o: order = req->Http.Request.jsonAs?
+    let o: order = try req->Http.Request.jsonAs
     let names = o.items->Array.map(i => `${i.id}:${i.name}`)->Array.join(",")
     Ok(Http.html(p([], [text(`${o.customer} rush=${o.rush} items=${names} note=${o.note}`)]), ~status=201))
   }
@@ -18610,7 +18802,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.post("/ignore", _ => Ok(Http.text("ignored")))
     ->Http.routes(handle)
   Console.log("listening")
-  Http.serve(app, ~port=port)?
+  try Http.serve(app, ~port=port)
   Console.log("stopped")
   Ok()
 }
@@ -19023,7 +19215,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     [Sql.Int(1), Sql.Text("Ann"), Sql.Float(1.5), Sql.Null, Sql.Int(1), Sql.Blob(Bytes.fromString("hi")), Sql.Text("Active"), Sql.Int(7)],
     [Sql.Int(2), Sql.Text("Bo"), Sql.Null, Sql.Text("b"), Sql.Bool(false), Sql.Blob(Bytes.alloc(0)), Sql.Text("Deleted"), Sql.Int(8)],
   ])
-  let users: array<user> = good->Sql.rows?
+  let users: array<user> = try good->Sql.rows
   Console.log(users)
   Console.log(users->Array.unsafeGet(0) == ann)
   let missing: result<array<user>, Sql.sqlError> = rs(["id"], [[Sql.Int(1)]])->Sql.rows
@@ -19073,7 +19265,7 @@ let defaults = {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let o = Flag.parse(args, ~defaults)->Error.context("reading the arguments")?
+  let o = try Flag.parse(args, ~defaults)->Error.context("reading the arguments")
   Console.log(o)
   Ok()
 }
@@ -19615,9 +19807,9 @@ fn named_zones_match_node() {
 
 const JAKARTA: &str = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
   let d = Date.fromTime(1709806830123)
-  Console.log(Date.toLocaleString(d, ~timeZone="UTC")?)
-  Console.log(Date.toLocaleString(d, ~timeZone="+07:00")?)
-  Console.log(Date.toLocaleString(d, ~timeZone="Asia/Jakarta")?)
+  Console.log(try Date.toLocaleString(d, ~timeZone="UTC"))
+  Console.log(try Date.toLocaleString(d, ~timeZone="+07:00"))
+  Console.log(try Date.toLocaleString(d, ~timeZone="Asia/Jakarta"))
   Ok(())
 }
 "#;
@@ -19935,7 +20127,7 @@ fn a_server_at_its_connection_limit_closes_idle_ones() {
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 "#;
@@ -20109,12 +20301,12 @@ fn fetch_over_http2_keeps_the_body_limit() {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
-  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
   let app =
     Http.router()
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1500))))
     ->Http.get("/small", _ => Ok(Http.text(String.repeat("y", 900))))
-  Http.serve(app, ~port, ~tls)?
+  try Http.serve(app, ~port, ~tls)
   Ok()
 }
 "#,
@@ -20832,14 +21024,14 @@ fn regex_stays_linear_on_big_input() {
         "regexbig",
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
   let text = `${"a"->String.repeat(200_000)}!`
-  let nested = Regex.make("^(a+)+$")?
-  let either = Regex.make("(a|aa)*b")?
-  let spaces = Regex.make("\\s*,\\s*$")?
+  let nested = try Regex.make("^(a+)+$")
+  let either = try Regex.make("(a|aa)*b")
+  let spaces = try Regex.make("\\s*,\\s*$")
   Console.log(`${nested->Regex.test(text)} ${either->Regex.exec(text)}`)
   Console.log(`${text->Regex.matchAll(either)->Array.length}`)
   let blank = `x${" "->String.repeat(200_000)}y`
   Console.log(`${blank->Regex.replaceAll(spaces, "")->String.length}`)
-  Console.log(`${text->Regex.split(Regex.make("a")?)->Array.length}`)
+  Console.log(`${text->Regex.split(try Regex.make("a"))->Array.length}`)
   Ok(())
 }
 "#,
@@ -21054,7 +21246,7 @@ fn toml_writes_and_reads_back() {
   }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let moment = Toml.datetime("1979-05-27T07:32:00Z")?
+  let moment = try Toml.datetime("1979-05-27T07:32:00Z")
   let doc = Toml.table([
     ("zebra", Toml.string("a \"quoted\"\nline")),
     ("count", Toml.int(-7)),
@@ -21065,10 +21257,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     ("owner", Toml.table([("name", Toml.string("Tom")), ("deep", Toml.table([("k", Toml.int(1))]))])),
     ("apple", Toml.array([1, 2], x => Toml.table([("n", Toml.int(x))]))),
   ])
-  let text = Toml.stringify(doc)?
+  let text = try Toml.stringify(doc)
   Console.log(text)
-  let back = Toml.parse(text)?
-  Console.log(`${Toml.stringify(back)? == text}`)
+  let back = try Toml.parse(text)
+  Console.log(`${try Toml.stringify(back) == text}`)
   Console.log(`${back->Toml.asTable->Option.map(pairs => pairs->Array.map(((k, _)) => k))}`)
   Console.log(show(Toml.stringify(Toml.int(1))))
   Console.log(show(Toml.stringify(Toml.table([("a", Toml.int(1)), ("a", Toml.int(2))]))))
@@ -21383,7 +21575,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       headers->Http.Headers.set("content-encoding", "zstd")
       Ok({...res, headers})
     })
-  Http.serve(app, ~port, ~compress=true)?
+  try Http.serve(app, ~port, ~compress=true)
   Ok()
 }
 "#,
@@ -21494,7 +21686,7 @@ fn small_server(serve: &str) -> String {
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {{
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app = Http.router()->Http.get("/", _ => Ok(Http.text("abcdefgh "->String.repeat(400))))
-  Http.serve(app, ~port{serve})?
+  try Http.serve(app, ~port{serve})
   Ok()
 }}
 "#
@@ -21816,13 +22008,13 @@ fn queries_are_written_for_the_dialect_of_the_database() {
              {PRINTING_DATABASE}\n\
              let adults = (minAge: int) => users->Query.filter({filter})\n\
              let run = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {{\n  \
-               let rows = db->Query.all(adults(18))?\n  Console.log(Array.length(rows))\n  Ok()\n}}\n\
+               let rows = try db->Query.all(adults(18))\n  Console.log(Array.length(rows))\n  Ok()\n}}\n\
              pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {{\n  \
                let pg: Postgres.t = printing(\"postgres\")\n  \
                let lite: Sqlite.t = printing(\"sqlite\")\n  \
-               let _ = pg->Query.first(adults(21))?\n  \
-               let _ = lite->Query.all(adults(21))?\n  \
-               run(pg)?\n  run(lite)\n}}\n"
+               let _ = try pg->Query.first(adults(21))\n  \
+               let _ = try lite->Query.all(adults(21))\n  \
+               try run(pg)\n  run(lite)\n}}\n"
         )
     };
     std::fs::write(dir.join("app.hex"), program("u => u.age >= minAge")).unwrap();
@@ -21882,11 +22074,11 @@ fn a_query_needs_a_database_with_a_dialect() {
                db->Query.run(Query.insert(item, {{id: 1, name}}))\n\
              pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {{\n  \
                let db: Sql.t<mine> = printing(\"mine\")\n  \
-               let _ = db->Query.all(item)?\n  \
-               let _ = db->Query.first(item->Query.filter(i => i.id > 1)->Query.delete)?\n  \
-               let _ = save(db, \"a\")?\n  \
+               let _ = try db->Query.all(item)\n  \
+               let _ = try db->Query.first(item->Query.filter(i => i.id > 1)->Query.delete)\n  \
+               let _ = try save(db, \"a\")\n  \
                let lite: Sqlite.t = printing(\"sqlite\")\n  \
-               let _ = save(lite, \"b\")?\n  Ok()\n}}\n"
+               let _ = try save(lite, \"b\")\n  Ok()\n}}\n"
         ),
     )
     .unwrap();
@@ -21911,8 +22103,8 @@ fn queries_write_rows() {
     std::fs::write(
         dir.join("app.hex"),
         "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-           for line in Crud.crud(db)? { Console.log(line) }\n  Ok()\n}\n",
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Crud.crud(db) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
     assert_eq!(
@@ -21939,8 +22131,8 @@ fn queries_write_limited_rows() {
     std::fs::write(
         dir.join("app.hex"),
         "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-           for line in Limited.limited(db)? { Console.log(line) }\n  Ok()\n}\n",
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Limited.limited(db) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
     assert_eq!(
@@ -21964,8 +22156,8 @@ fn queries_write_rows_by_other_keys() {
     std::fs::write(
         dir.join("app.hex"),
         "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-           for line in Keys.keys(db)? { Console.log(line) }\n  Ok()\n}\n",
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Keys.keys(db) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
     assert_eq!(
@@ -21989,8 +22181,8 @@ fn queries_join_and_are_built_while_running() {
     std::fs::write(
         dir.join("app.hex"),
         "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-           let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-           for line in Joins.joins(db)? { Console.log(line) }\n  Ok()\n}\n",
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Joins.joins(db) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
     assert_eq!(
@@ -22097,7 +22289,7 @@ fn markdown_parses_every_kind_of_block_and_inline() {
     std::fs::write(
         &file,
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let doc = Markdown.parse(Fs.readText(args->Array.unsafeGet(0))?)
+  let doc = Markdown.parse(try Fs.readText(args->Array.unsafeGet(0)))
   for block in doc {
     Console.log(`${block}`)
   }
@@ -22231,7 +22423,7 @@ let rec count = (blocks: array<Markdown.block>, n: counts): counts => {
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   for path in args {
-    let doc = Markdown.parse(Fs.readText(path)?)
+    let doc = Markdown.parse(try Fs.readText(path))
     let c = count(doc, {headings: 0, tables: 0, code: 0})
     Console.log(`${c.headings} ${c.tables} ${c.code}`)
   }
@@ -22670,7 +22862,7 @@ fn static_files_over_the_wire() {
     ->Http.static(Env.get("SITE")->Option.getOr("site"))
     ->Http.get("/route", _ => Ok(Http.text("route")))
   Console.log("listening")
-  Http.serve(app, ~port=port, ~compress=true)?
+  try Http.serve(app, ~port=port, ~compress=true)
   Console.log("stopped")
   Ok()
 }
@@ -23184,11 +23376,11 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.use(Http.Middleware.csrf(k))
     ->Http.get("/form", req => Ok(Http.text(Http.Request.csrfToken(req))))
     ->Http.post("/save", req => {
-      let form = req->Http.Request.formData?
+      let form = try req->Http.Request.formData
       Ok(Http.text(`saved ${Form.get(form, "title")->Option.getOr("-")}`))
     })
     ->Http.post("/upload", req => {
-      let form = req->Http.Request.formData?
+      let form = try req->Http.Request.formData
       let sizes = Form.files(form)->Array.map(f => `${f.filename}=${f.size}`)->Array.join(",")
       Ok(Http.text(`${Form.get(form, "title")->Option.getOr("-")} ${sizes}`))
     })
@@ -23196,7 +23388,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.get("/hi", _ => Ok(Http.text("hi")))
     ->Http.notFound(_ => Ok(Http.text("custom 404", ~status=404)))
   Console.log("listening")
-  Http.serve(app, ~port=port)?
+  try Http.serve(app, ~port=port)
   Console.log("stopped")
   Ok()
 }
@@ -24097,7 +24289,7 @@ fn derives_written_in_hex_encode_and_decode() {
     // T407 (D329): derives written in Hex give an `impl` to each record
     // that asks for them, generic ones and nested ones too; each
     // intrinsic of `Fields` is unrolled for the record's fields, with the
-    // optional ones through `~optional`, `?` leaving its own function, and
+    // optional ones through `~optional`, `try` leaving its own function, and
     // a `let mut` changed from a fold.
     let run = run(
         "derives_in_hex",
@@ -24136,7 +24328,7 @@ pub derive FromRow for record where 'field: Decode = {
   let fromRow = row =>
     Fields.tryBuild(
       f => {
-        let text = row->Map.get(f.name)->Option.okOr(`missing ${f.name}`)?
+        let text = try row->Map.get(f.name)->Option.okOr(`missing ${f.name}`)
         Decode.decode(text)
       },
       ~optional=f =>
@@ -24189,7 +24381,7 @@ pub let main = (_args: array<string>): result<unit, string> => {
   let mut row = Map.make()
   row->Map.set("id", "7")
   row->Map.set("name", "Cy")
-  let cy: user = FromRow.fromRow(row)?
+  let cy: user = try FromRow.fromRow(row)
   Console.log(Json.print(Encode.encode(cy)))
   let mut other = Map.make()
   other->Map.set("id", "x")
@@ -24303,7 +24495,7 @@ pub derive Parse for variant where 'field: Decode = {
     let found = Constructors.find(name, c =>
       Fields.tryBuild(c, f => {
         let i = Int.parse(f.name)->Option.getOr(0)
-        let text = texts->Array.at(i)->Option.okOr(`missing ${f.name} of ${c.name}`)?
+        let text = try texts->Array.at(i)->Option.okOr(`missing ${f.name} of ${c.name}`)
         Decode.decode(text)
       }, ~optional=_ => Ok(None)))
     switch found {
@@ -25154,7 +25346,7 @@ pub derive Decode for record where 'field: Decode = {
     switch v {
     | Obj(pairs) =>
       Fields.tryBuild(f => {
-        let found = lookup(pairs, f.name)->Option.okOr(`${self.name}: no ${f.name}`)?
+        let found = try lookup(pairs, f.name)->Option.okOr(`${self.name}: no ${f.name}`)
         Decode.decode(found)
       })
     | _ => Error(`${self.name}: expected an object`)
@@ -25172,7 +25364,7 @@ pub derive Decode for variant where 'field: Decode = {
     | Tag(name, args) => {
         let found = Constructors.find(name, c =>
           Fields.tryBuild(c, f => {
-            let arg = args->Array.at(f.index)->Option.okOr(`${c.name}: no ${f.name}`)?
+            let arg = try args->Array.at(f.index)->Option.okOr(`${c.name}: no ${f.name}`)
             Decode.decode(arg)
           }))
         found->Option.getOr(Error(`${self.name}: no constructor ${name}`))
@@ -25211,10 +25403,10 @@ pub let main = (_args: array<string>): result<unit, string> => {
     note: Some("n"),
   }
   let encoded = Encode.encode(scene)
-  let back: scene = Decode.decode(encoded)?
+  let back: scene = try Decode.decode(encoded)
   Console.log(back == scene)
   let boxes: array<box<color>> = [Empty, Full(Green)]
-  let again: array<box<color>> = Decode.decode(Encode.encode(boxes))?
+  let again: array<box<color>> = try Decode.decode(Encode.encode(boxes))
   Console.log(again == boxes)
   let bad: result<shape, string> = Decode.decode(Tag("Circle", [Num(1)]))
   Console.log(bad)
@@ -25555,7 +25747,7 @@ type config = {
   debug?: bool,
 }
 
-let try = (vars: array<(string, string)>) => {
+let load = (vars: array<(string, string)>) => {
   let r: result<config, Env.loadError> = Env.withVars(vars, () => Env.load())
   switch r {
   | Ok(c) => Console.log(c)
@@ -25566,11 +25758,11 @@ let try = (vars: array<(string, string)>) => {
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Env.withVars([("B", "2"), ("A", "1"), ("a", "3")], () => Env.all()))
-  try([("PORT", "8080"), ("DATABASE_URL", "https://db"), ("DEBUG", "true"), ("port", "1"), ("HTTP2_NAME", "ab")])
-  try([("PORT", "8080"), ("database_url", "https://db")])
-  try([("PORT", "x"), ("DATABASE_URL", "")])
-  try([("PORT", "0"), ("DATABASE_URL", "db"), ("HTTP2_NAME", "a"), ("DEBUG", "")])
-  let config: config = Env.load()?
+  load([("PORT", "8080"), ("DATABASE_URL", "https://db"), ("DEBUG", "true"), ("port", "1"), ("HTTP2_NAME", "ab")])
+  load([("PORT", "8080"), ("database_url", "https://db")])
+  load([("PORT", "x"), ("DATABASE_URL", "")])
+  load([("PORT", "0"), ("DATABASE_URL", "db"), ("HTTP2_NAME", "a"), ("DEBUG", "")])
+  let config: config = try Env.load()
   Console.log(`serving on ${config.port}`)
   Ok()
 }
@@ -25943,7 +26135,7 @@ let toResponse = (e: appError): Http.response =>
   }
 
 let checked = (read: result<signup, Http.httpError>): result<signup, appError> => {
-  let s = read->Result.mapError(e => Bad(e))?
+  let s = try read->Result.mapError(e => Bad(e))
   Validate.check(s)->Result.mapError(errors => Invalid(errors))
 }
 
@@ -25982,11 +26174,11 @@ let signupForm = (sent: signup, errors: Validate.errors) =>
 
 pub let app = (): Http.router<appError> =>
   Http.router(~onError=toResponse)
-  ->Http.post("/api", req => Ok(welcome(checked(req->Http.Request.jsonAs)?)))
-  ->Http.post("/form", req => Ok(welcome(checked(req->Http.Request.formAs)?)))
+  ->Http.post("/api", req => Ok(welcome(try checked(req->Http.Request.jsonAs))))
+  ->Http.post("/form", req => Ok(welcome(try checked(req->Http.Request.formAs))))
   ->Http.get("/", _ => Ok(Http.html(html([lang("en")], [body([], [h1([], [text("Sign up")]), signupForm({name: "", email: "", age: 18}, [])])]))))
   ->Http.post("/page", req => {
-    let sent: signup = req->Http.Request.formAs->Result.mapError(e => Bad(e))?
+    let sent: signup = try req->Http.Request.formAs->Result.mapError(e => Bad(e))
     switch Validate.check(sent) {
     | Ok(s) => Ok(Http.html(p([id("signup")], [text(`welcome ${s.name}`)])))
     | Error(errors) => Ok(Http.html(signupForm(sent, errors), ~status=422))
@@ -26036,7 +26228,7 @@ let testForm = () => {
   Test.equal(res->Http.Response.text, "welcome ana, 30, None")
   let res = post("/form", [("name", "a"), ("email", "ana"), ("age", "9")])
   Test.equal(res.status, 422)
-  let read: result<array<Validate.error>, Json.decodeError> = Json.fromJson(Json.parse(res->Http.Response.text)?)
+  let read: result<array<Validate.error>, Json.decodeError> = Json.fromJson(try Json.parse(res->Http.Response.text))
   Test.equal(read->Result.map(es => es->Array.map(e => e.path)), Ok(["$.name", "$.email", "$.age"]))
   let res = post("/form", [("name", "ana"), ("email", "ana@example.com"), ("age", "thirty")])
   Test.equal(res.status, 400)
@@ -26452,7 +26644,7 @@ let app =
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 "#,

@@ -173,11 +173,11 @@ pub let schema = DB.schema("main", [PREFIXnotes])
 "#;
 
 const APP: &str = r#"pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  let db = DB.connect(Env.get("TEST_DB")->Option.getOr(""))?
-  for u in db->Query.all(Tables.PREFIXusers->Query.sortBy(u => u.id, Query.Asc))? {
+  let db = try DB.connect(Env.get("TEST_DB")->Option.getOr(""))
+  for u in try db->Query.all(Tables.PREFIXusers->Query.sortBy(u => u.id, Query.Asc)) {
     Console.log(`${u.id} ${u.fullName} ${u.teamId} ${u.score}`)
   }
-  for t in db->Query.all(Tables.PREFIXteams)? {
+  for t in try db->Query.all(Tables.PREFIXteams) {
     Console.log(`team ${t.id} of ${t.ownerId}`)
   }
   Sql.close(db)
@@ -576,11 +576,11 @@ const CLIENTS: &str = r#"CREATED
 
 let report = (db: DB.t): result<unit, Sql.sqlError> => {
   let projects = Tenant.PREFIXprojects->Query.sortBy(p => p.id, Query.Asc)
-  for p in db->Query.all(projects)? {
+  for p in try db->Query.all(projects) {
     Console.log(`project ${p.title}`)
   }
   let history = `select "schema", "name" from "hex_migrations" order by "name"`
-  for row in Sql.execute(db, history, [])?.rows {
+  for row in (try Sql.execute(db, history, [])).rows {
     let texts = row->Array.map(v =>
       switch v {
       | Sql.Text(t) => t
@@ -600,34 +600,34 @@ let shown = (done: result<unit, Sql.sqlError>): string =>
 
 // A new client: its database, migrated twice from code, and its seed.
 let client = (base: string, name: string): result<unit, Sql.sqlError> => {
-  let db = DB.connect(created(base, name)?)?
-  db->Query.migrate(Tenant.schema)?
-  db->Query.migrate(Tenant.schema)?
-  let _ = db->Query.run(Query.insert(Tenant.PREFIXprojects, {title: name}))?
+  let db = try DB.connect(try created(base, name))
+  try db->Query.migrate(Tenant.schema)
+  try db->Query.migrate(Tenant.schema)
+  let _ = try db->Query.run(Query.insert(Tenant.PREFIXprojects, {title: name}))
   report(db)
 }
 
 // Six tasks that migrate one new database at once.
 let tasks = (base: string, name: string): result<unit, Sql.sqlError> => {
-  let db = DB.connect(created(base, name)?)?
+  let db = try DB.connect(try created(base, name))
   let done = Task.map([1, 2, 3, 4, 5, 6], _ => db->Query.migrate(Tenant.schema))
   Console.log(done->Array.map(shown)->Array.join(", "))
   report(db)
 }
 
 let migrate = (url: string): result<unit, Sql.sqlError> => {
-  let db = DB.connect(url)?
+  let db = try DB.connect(url)
   let done = db->Query.migrate(Tenant.schema)
   Console.log(shown(done))
   if done->Result.isOk {
-    report(db)?
+    try report(db)
   }
   Ok()
 }
 
 // A migration recorded by a program newer than this one.
 let record = (url: string, name: string): result<unit, Sql.sqlError> => {
-  let db = DB.connect(url)?
+  let db = try DB.connect(url)
   let insert = `insert into "hex_migrations" ("schema", "name") values ('saas/tenant', '${name}')`
   Sql.executeMultiple(db, insert)
 }
@@ -649,9 +649,9 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 /// through its control database, as a program with a database per client
 /// does.
 const CREATED_POSTGRES: &str = r#"let created = (base: string, name: string): result<string, Sql.sqlError> => {
-  let control = Postgres.connect(base)?
-  Sql.executeMultiple(control, `drop database if exists t228_${name}`)?
-  Sql.executeMultiple(control, `create database t228_${name}`)?
+  let control = try Postgres.connect(base)
+  try Sql.executeMultiple(control, `drop database if exists t228_${name}`)
+  try Sql.executeMultiple(control, `create database t228_${name}`)
   Sql.close(control)
   let parts = base->String.split("/")
   let server = parts->Array.slice(0, Array.length(parts) - 1)
@@ -869,16 +869,16 @@ fn a_dependency_brings_its_migrations() {
             (
                 "src/main.hex",
                 "pub let migrated = (): result<array<string>, Sql.sqlError> => {\n  \
-                 let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-                 db->Query.migrate(Auth.Users.schema)?\n  \
-                 db->Query.migrate(Orders.schema)?\n  \
-                 let _ = db->Query.run(Query.insert(Auth.Users.accounts, {email: \"a@b.c\"}))?\n  \
-                 let _ = db->Query.run(Query.insert(Orders.orders, {total: 3}))?\n  \
-                 let ran = Sql.execute(db, \"select schema || ' ' || name from hex_migrations \
-                 order by schema\", [])?\n  \
+                 let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+                 try db->Query.migrate(Auth.Users.schema)\n  \
+                 try db->Query.migrate(Orders.schema)\n  \
+                 let _ = try db->Query.run(Query.insert(Auth.Users.accounts, {email: \"a@b.c\"}))\n  \
+                 let _ = try db->Query.run(Query.insert(Orders.orders, {total: 3}))\n  \
+                 let ran = try Sql.execute(db, \"select schema || ' ' || name from hex_migrations \
+                 order by schema\", [])\n  \
                  Ok(ran.rows->Array.map(row => `${row}`))\n}\n\n\
                  pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
-                 for line in migrated()? {\n    Console.log(line)\n  }\n  Ok()\n}\n",
+                 for line in try migrated() {\n    Console.log(line)\n  }\n  Ok()\n}\n",
             ),
             (
                 "src/main.test.hex",

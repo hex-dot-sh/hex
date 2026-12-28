@@ -14,8 +14,8 @@ let field = (doc: Toml.t, name: string): string =>
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   for path in args {
-    let text = Fs.readText(path)?
-    let doc = Toml.parse(text)?
+    let text = try Fs.readText(path)
+    let doc = try Toml.parse(text)
     Console.log(`${path}\t${field(doc, "name")}\t${field(doc, "version")}\t${keysOf(doc, "dependencies")}\t${keysOf(doc, "modules")}`)
   }
   Ok(())

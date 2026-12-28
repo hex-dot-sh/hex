@@ -1,7 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-assertion_line: 605
-expression: "dump(\"let a = return 1\\n\\\n         let b = (n: int): string => {\\n  if n > 0 { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let c = n => {\\n  if n { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let d = () => {\\n  break\\n}\\n\\\n         let e = (xs: array<int>) => {\\n  for x in xs {\\n    let f = () => { continue }\\n  }\\n}\\n\\\n         let g = (o: option<int>) => {\\n  let Some(v) = o else { Console.log(\\\"no\\\") }\\n  v\\n}\\n\\\n         let h = () => {\\n  for x in 1.0 to 2.0 { () }\\n}\\n\\\n         let i = () => {\\n  for x in \\\"abc\\\" { () }\\n}\\n\\\n         let j = (xs: array<option<int>>) => {\\n  for Some(x) in xs { () }\\n}\\n\\\n         let k = () => {\\n  for i in 0 to 9u8 { () }\\n}\\n\\\n         let l = (o: option<int>) => {\\n  let Some(v) = o else {\\n    if true { return 1 }\\n  }\\n  v\\n}\\n\\\n         let m = Some(1)?\\n\\\n         let n = (): int => {\\n  return\\n}\\n\")"
+expression: "dump(\"let a = return 1\\n\\\n         let b = (n: int): string => {\\n  if n > 0 { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let c = n => {\\n  if n { return 1 }\\n  \\\"x\\\"\\n}\\n\\\n         let d = () => {\\n  break\\n}\\n\\\n         let e = (xs: array<int>) => {\\n  for x in xs {\\n    let f = () => { continue }\\n  }\\n}\\n\\\n         let g = (o: option<int>) => {\\n  let Some(v) = o else { Console.log(\\\"no\\\") }\\n  v\\n}\\n\\\n         let h = () => {\\n  for x in 1.0 to 2.0 { () }\\n}\\n\\\n         let i = () => {\\n  for x in \\\"abc\\\" { () }\\n}\\n\\\n         let j = (xs: array<option<int>>) => {\\n  for Some(x) in xs { () }\\n}\\n\\\n         let k = () => {\\n  for i in 0 to 9u8 { () }\\n}\\n\\\n         let l = (o: option<int>) => {\\n  let Some(v) = o else {\\n    if true { return 1 }\\n  }\\n  v\\n}\\n\\\n         let m = try Some(1)\\n\\\n         let n = (): int => {\\n  return\\n}\\n\")"
 ---
 a: unit
 b: int => string
@@ -106,13 +105,13 @@ error: the `else` block of `let ... else` must not finish
    |
    = help: end it with `return`, `panic(...)`, `break` or `continue`: the pattern's names have no value when it runs
 
-error: `?` outside a function
+error: `try` outside a function
   --> test.hex:40:9
    |
-40 | let m = Some(1)?
-   |         ^^^^^^^^ there is no function to return the error from
+40 | let m = try Some(1)
+   |         ^^^^^^^^^^^ there is no function to return the error from
    |
-   = help: use `?` inside a function that returns `result`
+   = help: use `try` inside a function that returns `result`, or handle the error here with `try ... catch { ... }`
 
 error: mismatched types
   --> test.hex:42:3

@@ -1,9 +1,9 @@
 // Error: application errors, a message with a chain of causes (stdlib §3).
-// Any error with Show converts into `t` through `?` (D16).
+// Any error with Show converts into `t` through `try` (D16).
 
 /***
 `Error.t` is the error of a program: a message, and the errors that caused it.
-`?` turns any error that has `Show` into one, so `result<'a, Error.t>` is the
+`try` turns any error that has `Show` into one, so `result<'a, Error.t>` is the
 usual return type of `main` and of code that only reports its errors.
 
 ## Examples
@@ -35,9 +35,9 @@ Error.make("disk full")->Error.causes == []
 */
 pub let make = (message: string): t => {message, causes: []}
 
-// `Error(Error.make(message))`, usually followed by `?`.
+// `Error(Error.make(message))`, usually after `try`.
 /**
-`fail(message)` returns `Error(Error.make(message))`, usually followed by `?`.
+`fail(message)` returns `Error(Error.make(message))`, usually after `try`.
 
 ## Examples
 

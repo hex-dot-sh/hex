@@ -11,8 +11,8 @@ with `seek`. To read or write a whole file at once, `Fs.readText` and
 
 ```hex
 let (_, files) = Fs.withMemory(Map.make(), () => {
-  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
-  log->File.write("one\n")?
+  let log = try Fs.openFile("app.log", ~mode=Fs.Append)
+  try log->File.write("one\n")
   log->File.write("two\n")
 })
 Map.get(files, "app.log") == Some("one\ntwo\n")
@@ -28,7 +28,7 @@ last value that holds it is dropped; there is no `close`.
 
 ```hex
 let (opened, _) = Fs.withMemory(Map.make(), () => {
-  let f: File.t = Fs.openFile("a.txt", ~mode=Fs.Write)?
+  let f: File.t = try Fs.openFile("a.txt", ~mode=Fs.Write)
   Ok(`${f}`)
 })
 opened == Ok("File(\"a.txt\")")
@@ -45,7 +45,7 @@ or the end, as Go's `whence` and Rust's `SeekFrom`.
 ```hex
 let files = Map.fromEntries([("a.txt", "hello")])
 let (at, _) = Fs.withMemory(files, () => {
-  let f = Fs.openFile("a.txt")?
+  let f = try Fs.openFile("a.txt")
   f->File.seek(-2, ~from=File.End)
 })
 at == Ok(3)
@@ -63,10 +63,10 @@ none there. Panics when `n` is negative.
 ```hex
 let files = Map.fromEntries([("a.txt", "hello")])
 let (parts, _) = Fs.withMemory(files, () => {
-  let f = Fs.openFile("a.txt")?
-  let first = f->File.read(3)?
-  let rest = f->File.read(10)?
-  let after = f->File.read(10)?
+  let f = try Fs.openFile("a.txt")
+  let first = try f->File.read(3)
+  let rest = try f->File.read(10)
+  let after = try f->File.read(10)
   Ok((first, rest, after))
 })
 let hel = Bytes.fromString("hel")
@@ -88,8 +88,8 @@ write from one task is never mixed with another's on the same file.
 
 ```hex
 let (_, files) = Fs.withMemory(Map.make(), () => {
-  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
-  log->File.write("one\n")?
+  let log = try Fs.openFile("app.log", ~mode=Fs.Append)
+  try log->File.write("one\n")
   log->File.write("two\n")
 })
 Map.get(files, "app.log") == Some("one\ntwo\n")
@@ -105,7 +105,7 @@ pub let write = (f: t, text: string): result<unit, Fs.fsError> =>
 
 ```hex
 let (_, files) = Fs.withMemory(Map.make(), () => {
-  let f = Fs.openFile("a.txt", ~mode=Fs.Write)?
+  let f = try Fs.openFile("a.txt", ~mode=Fs.Write)
   f->File.writeBytes(Bytes.fromString("hi"))
 })
 Map.get(files, "a.txt") == Some("hi")
@@ -125,9 +125,9 @@ with zero bytes. One before the start is an `Fs.Other` error.
 ```hex
 let files = Map.fromEntries([("a.txt", "hello")])
 let (got, after) = Fs.withMemory(files, () => {
-  let f = Fs.openFile("a.txt", ~mode=Fs.ReadWrite)?
-  let _ = f->File.seek(1)?
-  f->File.write("a")?
+  let f = try Fs.openFile("a.txt", ~mode=Fs.ReadWrite)
+  let _ = try f->File.seek(1)
+  try f->File.write("a")
   f->File.seek(-1, ~from=File.Current)
 })
 got == Ok(1)
@@ -158,8 +158,8 @@ the close when `f` is dropped cannot show.
 
 ```hex
 let (synced, _) = Fs.withMemory(Map.make(), () => {
-  let f = Fs.openFile("a.txt", ~mode=Fs.Write)?
-  f->File.write("saved")?
+  let f = try Fs.openFile("a.txt", ~mode=Fs.Write)
+  try f->File.write("saved")
   f->File.sync
 })
 synced == Ok()

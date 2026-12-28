@@ -228,7 +228,7 @@ with a `Buffer`.
 ```hex
 let png = Bytes.fromHex("89504e47")->Result.getOr(Bytes.alloc(0))
 let (wrote, _) = Fs.withMemory(Map.make(), () => {
-  Fs.writeBytes("logo.png", png)?
+  try Fs.writeBytes("logo.png", png)
   Fs.readBytes("logo.png")
 })
 wrote == Ok(png)
@@ -286,7 +286,7 @@ is no error.
 
 ```hex
 let (made, _) = Fs.withMemory(Map.make(), () => {
-  Fs.mkdir("site/posts", ~recursive=true)?
+  try Fs.mkdir("site/posts", ~recursive=true)
   Fs.readDir("site")
 })
 made->Result.map(es => Array.length(es)) == Ok(1)
@@ -405,7 +405,7 @@ value that holds it is dropped.
 
 ```hex
 let (log, files) = Fs.withMemory(Map.make(), () => {
-  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
+  let log = try Fs.openFile("app.log", ~mode=Fs.Append)
   log->File.write("started\n")
 })
 log == Ok()

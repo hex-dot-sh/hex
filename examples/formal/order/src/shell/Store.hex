@@ -53,29 +53,29 @@ let order = (r: Tables.order): result<Order.t, Sql.sqlError> => {
 
 /** The whole app, as saved. */
 pub let load = (db: Sql.t<'d>): result<App.t, Sql.sqlError> => {
-  let sessions = db->Query.all(Tables.sessions)?->Array.map(session)
+  let sessions = (try db->Query.all(Tables.sessions))->Array.map(session)
   let mut orders = []
-  for r in db->Query.all(Tables.orders)? { orders->Array.push(order(r)?) }
+  for r in try db->Query.all(Tables.orders) { orders->Array.push(try order(r)) }
   Ok(App.make(sessions, orders))
 }
 
 /** Writes the whole app over what was saved. */
 pub let save = (db: Sql.t<'d>, app: App.t): result<unit, Sql.sqlError> => {
-  let _ = db->Query.run(Tables.sessions->Query.delete)?
-  let _ = db->Query.run(Tables.orders->Query.delete)?
+  let _ = try db->Query.run(Tables.sessions->Query.delete)
+  let _ = try db->Query.run(Tables.orders->Query.delete)
   for s in App.sessions(app) {
-    let _ = db->Query.run(Query.insert(Tables.sessions, sessionRow(s)))?
+    let _ = try db->Query.run(Query.insert(Tables.sessions, sessionRow(s)))
   }
   for o in App.orders(app) {
-    let _ = db->Query.run(Query.insert(Tables.orders, orderRow(o)))?
+    let _ = try db->Query.run(Query.insert(Tables.orders, orderRow(o)))
   }
   Ok()
 }
 
 /** A database in memory with the tables, holding `app`. */
 pub let memory = (app: App.t): result<Sqlite.t, Sql.sqlError> => {
-  let db = Sqlite.connect("sqlite::memory:")?
-  db->Query.migrate(Tables.schema)?
-  save(db, app)?
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Query.migrate(Tables.schema)
+  try save(db, app)
   Ok(db)
 }

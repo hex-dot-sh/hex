@@ -50,7 +50,7 @@ Error(invalid JSON at line 1, column 9: unexpected end of input)
 let text = "name = \"notes\"\nport = 8080\n\n[database]\nurl = \"sqlite:notes.db\"\n"
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let doc = Toml.parse(text)->Result.mapError(Toml.message)?
+  let doc = try Toml.parse(text)->Result.mapError(Toml.message)
   Console.log(doc->Toml.get("name")->Option.flatMap(Toml.asString))
   Console.log(doc->Toml.get("port")->Option.flatMap(Toml.asInt))
   let url =
@@ -82,12 +82,12 @@ The last line is `None`: `port` is there, but it is not a string.
 type note = {id: int, title: string, done: bool}
 
 let run = (): result<array<note>, Sql.sqlError> => {
-  let db = Sqlite.connect("sqlite::memory:")?
-  db->Sql.executeMultiple("create table notes (id integer primary key, title text, done integer)")?
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table notes (id integer primary key, title text, done integer)")
   let insert = "insert into notes (title, done) values (?, ?)"
-  let _ = db->Sql.execute(insert, [Sql.Text("Buy milk"), Sql.Bool(false)])?
-  let _ = db->Sql.execute(insert, [Sql.Text("Write"), Sql.Bool(true)])?
-  let found = db->Sql.execute("select id, title, done from notes where done = ?", [Sql.Bool(true)])?
+  let _ = try db->Sql.execute(insert, [Sql.Text("Buy milk"), Sql.Bool(false)])
+  let _ = try db->Sql.execute(insert, [Sql.Text("Write"), Sql.Bool(true)])
+  let found = try db->Sql.execute("select id, title, done from notes where done = ?", [Sql.Bool(true)])
   Sql.rows(found)
 }
 
@@ -122,13 +122,13 @@ type note = {
 }
 
 let run = (): result<array<string>, Sql.sqlError> => {
-  let db = Sqlite.connect("sqlite::memory:")?
-  db->Sql.executeMultiple("create table notes (id integer primary key autoincrement, title text not null, done integer not null)")?
-  let _ = db->Query.first(Query.insert(notes, {title: "Buy milk", done: false}))?
-  let _ = db->Query.first(Query.insert(notes, {title: "Write", done: true}))?
-  let _ = db->Query.first(Query.insert(notes, {title: "Call Ada", done: false}))?
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table notes (id integer primary key autoincrement, title text not null, done integer not null)")
+  let _ = try db->Query.first(Query.insert(notes, {title: "Buy milk", done: false}))
+  let _ = try db->Query.first(Query.insert(notes, {title: "Write", done: true}))
+  let _ = try db->Query.first(Query.insert(notes, {title: "Call Ada", done: false}))
   let open_ = notes->Query.filter(n => !n.done)->Query.sortBy(n => n.title, Query.Asc)
-  let found = db->Query.all(open_)?
+  let found = try db->Query.all(open_)
   Ok(found->Array.map(n => `${n.id} ${n.title}`))
 }
 
@@ -165,21 +165,21 @@ type note = {
 let titles = (rows: array<note>): array<string> => rows->Array.map(n => n.title)
 
 let run = (): result<unit, Sql.sqlError> => {
-  let db = Sqlite.connect("sqlite::memory:")?
-  db->Sql.executeMultiple("create table notes (id integer primary key autoincrement, title text not null, done integer not null)")?
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table notes (id integer primary key autoincrement, title text not null, done integer not null)")
   for title in ["Buy milk", "Write", "Call Ada", "Walk", "Read"] {
-    let _ = db->Query.first(Query.insert(notes, {title, done: false}))?
+    let _ = try db->Query.first(Query.insert(notes, {title, done: false}))
   }
 
   let changed = notes->Query.filter(n => n.id == 2)->Query.update(n => {...n, done: true})
-  Console.log(db->Query.all(changed)?)
-  Console.log(db->Query.run(notes->Query.filter(n => n.done)->Query.delete)?)
+  Console.log(try db->Query.all(changed))
+  Console.log(try db->Query.run(notes->Query.filter(n => n.done)->Query.delete))
 
   let byTitle = notes->Query.sortBy(n => n.title, Query.Asc)
-  Console.log(db->Query.first(Query.count(notes))?)
-  Console.log(titles(db->Query.all(byTitle->Query.take(2))?))
-  Console.log(titles(db->Query.all(byTitle->Query.skip(2)->Query.take(2))?))
-  Console.log(titles(db->Query.all(byTitle->Query.skip(4)->Query.take(2))?))
+  Console.log(try db->Query.first(Query.count(notes)))
+  Console.log(titles(try db->Query.all(byTitle->Query.take(2))))
+  Console.log(titles(try db->Query.all(byTitle->Query.skip(2)->Query.take(2))))
+  Console.log(titles(try db->Query.all(byTitle->Query.skip(4)->Query.take(2))))
   Ok()
 }
 

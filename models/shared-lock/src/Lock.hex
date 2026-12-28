@@ -167,7 +167,7 @@ pub let step = (s: t, a: action): result<t, error> => {
       Ok({...set(s, i, {...me, cancelled: true}), cancels: s.cancels - 1})
     }
   | Start(_) => {
-    at(me, Idle)?
+    try at(me, Idle)
     if !s.locked && !s.queued {
       Ok({...move(s, i, Holding), locked: true})
     } else {
@@ -175,7 +175,7 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | TakeFree(_) => {
-    at(me, Spinning)?
+    try at(me, Spinning)
     if s.locked {
       Error(LockHeld)
     } else {
@@ -183,16 +183,16 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | StopSpinning(_) => {
-    at(me, Spinning)?
+    try at(me, Spinning)
     Ok(move(s, i, Queueing))
   }
   | Mark(_) => {
-    at(me, Queueing)?
-    mutexFree(s)?
+    try at(me, Queueing)
+    try mutexFree(s)
     Ok({...move(s, i, Marked), mutex: Some(i), queued: true})
   }
   | Decide(_) => {
-    at(me, Marked)?
+    try at(me, Marked)
     if !s.locked {
       let more = s.queue->Array.length > 0
       Ok({...move(s, i, Holding), locked: true, queued: more, mutex: None})
@@ -206,7 +206,7 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | Wake(_) => {
-    at(me, Parked)?
+    try at(me, Parked)
     if me.turn != Waiting {
       Ok(move(s, i, Woken(true)))
     } else if me.cancelled {
@@ -217,7 +217,7 @@ pub let step = (s: t, a: action): result<t, error> => {
   }
   | ReadTurn(_) => {
     let Woken(ready) = me.pc else { return Error(NotNow) }
-    mutexFree(s)?
+    try mutexFree(s)
     switch (me.turn, ready) {
     | (Handed, true) => Ok(move(s, i, Holding))
     // Handed over just as the cancellation came: it passes it on.
@@ -255,7 +255,7 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | Enter(_) => {
-    at(me, Holding)?
+    try at(me, Holding)
     if me.cancelled {
       Ok(move(s, i, Releasing))
     } else {
@@ -263,11 +263,11 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | Finish(_) => {
-    at(me, Updating)?
+    try at(me, Updating)
     Ok(set(s, i, {...me, pc: Releasing, ran: true}))
   }
   | Release(_) => {
-    at(me, Releasing)?
+    try at(me, Releasing)
     if s.locked && !s.queued {
       Ok({...move(s, i, Ended), locked: false})
     } else {
@@ -275,8 +275,8 @@ pub let step = (s: t, a: action): result<t, error> => {
     }
   }
   | HandOver(_) | FreeFor(_) => {
-    at(me, ReleasingSlow)?
-    mutexFree(s)?
+    try at(me, ReleasingSlow)
+    try mutexFree(s)
     let done = move(s, i, Ended)
     switch s.queue->Array.at(0) {
     | None => Ok({...done, locked: false, queued: false})

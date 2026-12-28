@@ -1807,7 +1807,7 @@ let rec follow = (
   hops: int,
   first: string,
 ): result<response, httpError> => {
-  let href = hrefOf(at)?
+  let href = try hrefOf(at)
   let pairs = pairsOf(req.headers)
   let names = pairs->Array.map(((n, _)) => n)
   let values = pairs->Array.map(((_, v)) => v)
@@ -1965,14 +1965,14 @@ pub let fetch = (
   // `accept-encoding` (the runtime adds it); then the body is opened. A
   // caller that wrote one gets the body as the server sent it.
   let opening = valuesOf(sentHeaders, "accept-encoding") == []
-  let res = follow(
+  let res = try follow(
     at,
     {method: verb, headers: sentHeaders, body: payload},
     redirect->Option.getOr(Redirect.Follow),
     deadline,
     0,
     url,
-  )?
+  )
   if opening { opened(res) } else { Ok(res) }
 }
 
@@ -2314,7 +2314,7 @@ pub module Request = {
   ```hex
   let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
   let app = Http.router(~onError=answer)->Http.post("/f", req => {
-    let form = req->Http.Request.formData?
+    let form = try req->Http.Request.formData
     let doc = form->Form.getFile("doc")->Option.map(f => `${f.filename} ${f.size}`)
     Ok(Http.text(`${Form.get(form, "a")->Option.getOr("-")} ${doc->Option.getOr("-")}`))
   })
@@ -2324,7 +2324,7 @@ pub module Request = {
   let json = Http.Request.post("/f", ~body="{}", ~headers=[("content-type", "application/json")])
   Http.test(app, json).status == 415
   let spill = Http.router()->Http.post("/big", req => {
-    let form = req->Http.Request.formData?
+    let form = try req->Http.Request.formData
     let Some(file) = form->Form.getFile("doc") else { return Ok(Http.text("missing")) }
     let read = Form.bytes(file)
     let dir = switch Env.get("TMPDIR") {
@@ -2454,7 +2454,7 @@ pub module Request = {
   }
 
   /**
-  `jsonAs(req, ~maxBytes=1 MB)` reads the request's JSON body into a type with `@deriving(Json)` (any `Json.Codec`, D207), named by the type the result is given: `let todo: Todo.t = req->Http.Request.jsonAs?`. The body must be sent as `application/json` (or another `application/...+json`).
+  `jsonAs(req, ~maxBytes=1 MB)` reads the request's JSON body into a type with `@deriving(Json)` (any `Json.Codec`, D207), named by the type the result is given: `let todo: Todo.t = try req->Http.Request.jsonAs`. The body must be sent as `application/json` (or another `application/...+json`).
 
   Errors: `UnsupportedMediaType` for another content type, `BodyTooLarge(maxBytes)` for a larger body, and `JsonBody` for a body that is not JSON, or not of the type: its `Json.decodeError` has the path of the field that is wrong (`$.items[2].id`). A router without `~onError` answers the first two with 415 or 413 (`Http.errorStatus`).
 
@@ -2463,7 +2463,7 @@ pub module Request = {
   ```hex
   let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
   let app = Http.router(~onError=answer)->Http.post("/j", req => {
-    let json: Json.t = req->Http.Request.jsonAs?
+    let json: Json.t = try req->Http.Request.jsonAs
     Ok(Http.json(json, ~status=201))
   })
   let headers = [("content-type", "application/json")]
@@ -2480,7 +2480,7 @@ pub module Request = {
   type todo = {title: string, done: bool}
 
   let app = Http.router()->Http.post("/todos", req => {
-    let todo: todo = req->Http.Request.jsonAs?
+    let todo: todo = try req->Http.Request.jsonAs
     Ok(Http.json(todo, ~status=201))
   })
   let req = Http.Request.post("/todos", ~body="{\"title\":1}", ~headers=headers)
@@ -2521,7 +2521,7 @@ pub module Request = {
   }
 
   /**
-  `formAs(req, ~maxBytes=10 MB)` reads the text fields of a form into a type with `@deriving(Json)` (any `Json.Codec`), as `jsonAs` reads JSON, named by the type the result is given: `let input: create = req->Http.Request.formAs?` (D154). The form is read as `formData` reads it, urlencoded or multipart, and a file field is not read.
+  `formAs(req, ~maxBytes=10 MB)` reads the text fields of a form into a type with `@deriving(Json)` (any `Json.Codec`), as `jsonAs` reads JSON, named by the type the result is given: `let input: create = try req->Http.Request.formAs` (D154). The form is read as `formData` reads it, urlencoded or multipart, and a file field is not read.
 
   Each text is read by the rules of `Env.load` (D156, D341): an `int` field takes `42`, a `bool` field `true` or `false` (a checkbox for one is written `value="true"`), and a `string` field the text as it is. A field sent empty is as one not sent: `None` for an `option`, a missing field for another type. A name sent more than once gives its first text, as `Form.get`; names the type does not have, as `_csrf`, are left alone. Nested records, arrays and variants with fields are not read from a form.
 
@@ -2531,7 +2531,7 @@ pub module Request = {
 
   ```hex
   let app = Http.router()->Http.post("/n", req => {
-    let read: Json.t = req->Http.Request.formAs?
+    let read: Json.t = try req->Http.Request.formAs
     Ok(Http.json(read))
   })
   let form = Form.fromEntries([("count", "3"), ("note", ""), ("count", "4")])
@@ -2544,7 +2544,7 @@ pub module Request = {
   type note = {count: int, note?: string}
 
   let app = Http.router()->Http.post("/n", req => {
-    let n: note = req->Http.Request.formAs?
+    let n: note = try req->Http.Request.formAs
     Ok(Http.text(`${n.count} ${n.note}`))
   })
   let form = Form.fromEntries([("count", "3"), ("note", "")])
@@ -2557,7 +2557,7 @@ pub module Request = {
     req: request,
     ~maxBytes: int=10485760,
   ): result<'a, httpError> where 'a: Json.Codec => {
-    let form = formData(req, ~maxBytes=maxBytes)?
+    let form = try formData(req, ~maxBytes=maxBytes)
     let mut seen = Set.make()
     let mut pairs = []
     for (name, text) in Form.entries(form) {
@@ -3584,7 +3584,7 @@ let clientDecode = (res: response): result<'a, callError> where 'a: Json.Codec =
 let clientRefused = (res: response): callError =>
   Status({status: res.status, body: Response.text(res)})
 let clientAnswer = (sent: result<response, callError>): result<'a, callError> where 'a: Json.Codec => {
-  let res = sent?
+  let res = try sent
   if res.status < 200 || res.status > 299 {
     return Error(clientRefused(res))
   }
@@ -3593,7 +3593,7 @@ let clientAnswer = (sent: result<response, callError>): result<'a, callError> wh
 let clientResultAnswer = (
   sent: result<response, callError>,
 ): result<result<'a, 'x>, callError> where 'a: Json.Codec, 'x: Json.Codec => {
-  let res = sent?
+  let res = try sent
   if res.status == 422 {
     return switch clientDecode(res) {
     | Ok(error) => Ok(Error(error))
@@ -3830,7 +3830,7 @@ pub module Cookie = {
   (`HEX_COOKIE_KEY` unless told otherwise): its text, read as bytes. Keys
   separated by commas are the key of the moment first, then those before it
   (see `key`). `MissingKey` when it is not set or empty, `WeakKey` when a
-  key is too short. A server that gives this to `?` in `main` stops when it
+  key is too short. A server that gives this to `try` in `main` stops when it
   starts, naming the variable.
 
   ## Examples
@@ -6203,14 +6203,14 @@ pub let prerender = (
     }
   }
   for path in paths {
-    let file = prerenderFile(outDir, path)?
+    let file = try prerenderFile(outDir, path)
     switch written->Map.get(file) {
     | Some(other) => return Error(SameFile({path, other, file}))
     | None => written->Map.set(file, path)
     }
     let res = test(app, made("GET", path, "", None))
     if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
-    put(path, file, res)?
+    try put(path, file, res)
   }
   // The answer for paths no route takes (D239), asked of the same router
   // with no files and no routes, so that only `Http.notFound` answers it.
@@ -6231,7 +6231,7 @@ pub let prerender = (
     let bare = {...app, routes: [], typed: [], statics: []}
     let res = test(bare, made("GET", path, "", None))
     if res.status != 404 { return Error(NotFoundStatus({file: name, status: res.status})) }
-    put(path, file, res)?
+    try put(path, file, res)
   }
   }
   Ok()

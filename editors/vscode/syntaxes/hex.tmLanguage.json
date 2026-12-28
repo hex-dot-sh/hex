@@ -208,7 +208,7 @@
         },
         {
           "name": "keyword.control.hex",
-          "match": "(?<![\\p{L}\\p{N}_])(?:break|continue|else|for|if|return|switch|while)(?![\\p{L}\\p{N}_])"
+          "match": "(?<![\\p{L}\\p{N}_])(?:break|catch|continue|else|for|if|return|switch|try|while)(?![\\p{L}\\p{N}_])"
         },
         {
           "name": "keyword.other.hex",
@@ -242,7 +242,7 @@
       "patterns": [
         {
           "name": "keyword.operator.hex",
-          "match": "=>|->|\\.\\.\\.|\\.\\.|[+*-]%|==|!=|<=|>=|&&|\\|\\||[-+*/%<>!=?|]"
+          "match": "=>|->|\\.\\.\\.|\\.\\.|[+*-]%|==|!=|<=|>=|&&|\\|\\||\\?\\?|[-+*/%<>!=?|]"
         }
       ]
     }

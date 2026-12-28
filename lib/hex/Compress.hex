@@ -397,8 +397,8 @@ let all = (c: Compressor.t, data: bytes): bytes =>
   Bytes.concat([c->Compressor.write(data), c->Compressor.end])
 
 let undo = (d: Decompressor.t, data: bytes): result<bytes, compressError> => {
-  let first = d->Decompressor.write(data)?
-  let last = d->Decompressor.end?
+  let first = try d->Decompressor.write(data)
+  let last = try d->Decompressor.end
   Ok(Bytes.concat([first, last]))
 }
 

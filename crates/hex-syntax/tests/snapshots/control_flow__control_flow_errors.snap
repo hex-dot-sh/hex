@@ -53,7 +53,7 @@ error: `let ... else` is only allowed inside functions
   |
   = help: use `switch` to handle the other cases
 
-error: unclosed switch
+error: unclosed cases
  --> test.hex:7:18
   |
 7 | let h = switch x {

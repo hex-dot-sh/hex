@@ -2,9 +2,9 @@
 
 /** Writes the pages into `outDir`, then `public/` beside them. */
 pub let build = (outDir: string): result<unit, Error.t> => {
-  Http.prerender(App.routes(), ~paths=App.paths(), ~outDir)
-  ->Error.context("building the pages")?
-  Fs.copy("public", outDir)->Error.context("copying public/")?
+  try Http.prerender(App.routes(), ~paths=App.paths(), ~outDir)
+  ->Error.context("building the pages")
+  try Fs.copy("public", outDir)->Error.context("copying public/")
   Ok()
 }
 
@@ -12,6 +12,6 @@ pub let build = (outDir: string): result<unit, Error.t> => {
 pub let serve = (port: int): result<unit, Error.t> => {
   let app = App.routes()->Public.serve("public")
   Console.log(`listening on :${port}`)
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }

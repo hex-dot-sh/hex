@@ -71,9 +71,9 @@ let checked = (x: int): result<int, parseError> =>
   if x < 0 { Error(Empty) } else if x > 1000000000 { Error(TooBig(x)) } else { Ok(x) }
 
 let step = (x: int): result<int, parseError> => {
-  let a = checked(x)?
-  let b = checked(a + 1)?
-  let c = checked(b * 2)?
+  let a = try checked(x)
+  let b = try checked(a + 1)
+  let c = try checked(b * 2)
   Ok(c % 1000)
 }
 

@@ -405,6 +405,16 @@ impl Walker<'_> {
                 self.expr(index, READ);
             }
             ExprKind::Try(value) | ExprKind::Unary { operand: value, .. } => self.expr(value, READ),
+            // The value of `a ?? b` is a part of `a`, or `b` (D409).
+            ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                lhs,
+                rhs,
+                ..
+            } => {
+                self.expr(lhs, KEPT);
+                self.expr(rhs, KEPT);
+            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, READ);
                 self.expr(rhs, READ);
@@ -424,7 +434,7 @@ impl Walker<'_> {
                     self.expr(else_branch, KEPT);
                 }
             }
-            ExprKind::Switch { value, arms } => {
+            ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
                 self.expr(value, KEPT);
                 for arm in arms {
                     self.bind(&arm.pattern);
