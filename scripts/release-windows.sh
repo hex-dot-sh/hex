@@ -29,6 +29,9 @@ build=$root/target/dist/build-windows
 flags="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$source=/hex"
 flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust --remap-path-prefix=$build=/build"
 rm -rf "$out"
+# zig writes the name of its temporary file, which is in its cache, in the
+# object of each C file.
+export ZIG_GLOBAL_CACHE_DIR=/tmp/hex-release-zig
 CARGO_TARGET_DIR=$build HEX_RUNTIME_RUSTFLAGS=$flags "$source/scripts/runtimes.sh" "$root/target/dist" "$target"
 paths=$(LC_ALL=C grep -aoE -e "$HOME[[:alnum:]_./-]*" "$out/libhex_runtime.a" | sort -u | head -n 5 || true)
 [[ -z $paths ]] || fail "the runtime holds paths of this machine:"$'\n'"$paths"
