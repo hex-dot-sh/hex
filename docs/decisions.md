@@ -208,6 +208,7 @@ Masih di sini (2026-11-14):
 | D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
 | D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
+| D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 
 ---
@@ -13042,6 +13043,25 @@ dijawab D377 (`0.1.0-pre.1`).
   Object file sama byte demi byte dengan sebelumnya. File cache
   `examples/m6` 2,44 MB menjadi 1,79 MB.
 - **Nomor:** D405 dipakai branch lain.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D407. Runtime Windows ikut di arsip rilis (REL4, REL14, melengkapi D398)
+- **Konteks:** arsip rilis hanya membawa runtime untuk mesinnya sendiri,
+  jadi `hex` yang dipasang dari rilis tidak bisa `--target
+  x86_64-windows`. Rencana rilis mengusulkan arsip runtime sendiri yang
+  diunduh saat dipakai, karena keempat runtime bersama-sama besar.
+- **Diukur:** runtime Windows 24 MB, terkompres 7,3 MB. Arsip macOS arm64
+  naik dari 43,5 MB menjadi sekitar 51 MB.
+- **Keputusan (Damaera, 2026-12-28):** runtime Windows ikut di setiap
+  arsip, di `bin/runtimes/x86_64-windows/`, dan `install.sh` memasangnya.
+  `zig` tetap dipasang sendiri oleh pemakai. Runtime Linux dan macOS untuk
+  `--target` belum diputuskan (REL14).
+- **Cara:** `scripts/release-windows.sh` membangunnya sekali dari commit
+  rilis, dan `scripts/release.sh` menolak runtime dari commit lain.
+  Workflow rilis membuat `.exe` dengan `hex` dari keempat arsip, lalu
+  menjalankannya di Windows.
+- **Nomor:** D399–D406 sudah dipakai; D407 belum dipakai di branch atau
+  worktree mana pun (diperiksa 2026-12-28).
 - **Status:** diputuskan dan dibuat.
 
 ## [2026-12-28] D408. Nama ekstensi VS Code, dan editor mana yang diajukan sekarang (REL21)

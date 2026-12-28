@@ -126,6 +126,8 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
+const WINDOWS_RUNTIME: &str = "runtimes/x86_64-windows/libhex_runtime.a";
+
 /// A `.tar.gz` with `bin/hex`, the runtime, a file of `hex-ffi` that names
 /// the release, `VERSION` and `LICENSE-MIT`.
 fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
@@ -137,6 +139,11 @@ fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
     std::fs::create_dir_all(bin.join("hex-ffi/src")).unwrap();
     std::fs::write(bin.join("hex-ffi/src/lib.rs"), hex_body).unwrap();
     std::fs::write(bin.join("hex-ffi").join(name), b"").unwrap();
+    // The first release had no runtime for another target (D407).
+    if name != "first" {
+        std::fs::create_dir_all(bin.join("runtimes/x86_64-windows")).unwrap();
+        std::fs::write(bin.join(WINDOWS_RUNTIME), hex_body).unwrap();
+    }
     std::fs::write(bin.join("VERSION"), b"commit abc\ndate 2026-12-13\n").unwrap();
     std::fs::write(root.join("LICENSE-MIT"), b"license\n").unwrap();
     pack(
@@ -399,6 +406,15 @@ fn release_install_installs_checks_and_replaces() {
         "echo hex-second\n"
     );
     assert!(ffi.join("second").exists() && !ffi.join("first").exists());
+    // D407: so is the runtime for Windows, which goes with its `hex`.
+    let windows = home.join(".hex/bin").join(WINDOWS_RUNTIME);
+    assert_eq!(
+        std::fs::read_to_string(&windows).unwrap(),
+        "echo hex-second\n"
+    );
+    let output = run(&home, &host.base(), &["--version", "0.1.0"]);
+    assert!(output.status.success(), "{:?}", text(&output));
+    assert!(!windows.exists(), "a runtime of another version is left");
 
     let older = home_of(&host.dir, "older");
     let output = run(&older, &host.base(), &["--version", "0.1.0"]);

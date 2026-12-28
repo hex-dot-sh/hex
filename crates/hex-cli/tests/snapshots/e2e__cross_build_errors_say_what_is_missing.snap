@@ -15,7 +15,7 @@ run `hex build --help` for more
 [status 2]
 
 $ hex build --target aarch64-linux hello.hex
-hex: cannot find the runtime for `aarch64-linux` at `<runtimes>/aarch64-linux/libhex_runtime.a`; it comes with `hex` in `runtimes/aarch64-linux/`, or set HEX_RUNTIME_DIR to the directory that holds `aarch64-linux/libhex_runtime.a`
+hex: cannot find the runtime for `aarch64-linux` at `<runtimes>/aarch64-linux/libhex_runtime.a`; a release of `hex` comes with the one for `x86_64-windows`, and `scripts/runtimes.sh` in the source of Hex builds the others: set HEX_RUNTIME_DIR to the directory that holds `aarch64-linux/libhex_runtime.a`
 [status 1]
 
 $ hex build --target=x86_64-linux hello.hex
