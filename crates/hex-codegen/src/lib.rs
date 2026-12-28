@@ -18,6 +18,7 @@ pub mod cover;
 pub mod escape;
 pub mod inline;
 pub mod ir;
+mod key;
 #[cfg(feature = "llvm")]
 pub mod llvm;
 pub mod lower;
@@ -26,6 +27,7 @@ pub mod once;
 pub mod parts;
 pub mod rc;
 pub mod target;
+pub mod threads;
 pub mod unique;
 pub mod units;
 

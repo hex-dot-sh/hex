@@ -10,7 +10,7 @@ Selain `src/` dan `public/`, paket ini punya `content/` (prosa sebagai
 Markdown: `install.md`, dan folder `learn/`, `project/` dan `guides/`) dan `samples/` (program yang tampil di landing page;
 test situs membandingkan teksnya dengan halaman, dan `docs_site_builds`
 mem-build masing-masing). Dokumentasinya:
-referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
+pelajaran, proyek dan panduan dari `content/`, dan referensi stdlib dari
 `target/doc/doc.json`, yang ditulis `hex doc --json` (DOC9). Alamatnya:
 
 | Alamat | Route |
@@ -18,53 +18,43 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/` | `Routes.Home` (landing page, `src/landing.hex`; WEB11) |
 | `/install` | `Routes.Install` (Markdown `content/install.md`, digambar seperti halaman bab; WEB12) |
 | `/install.sh` | berkas `public/install.sh`: `curl -fsSL https://hex.sh/install.sh \| sh` (D353) |
-| `/docs` | `Routes.Docs` (pusat dokumentasi: Learn, Language dan Library masing-masing dengan satu kalimat dan tautannya; dulu `/`, D288 (b); LRN3) |
+| `/docs` | `Routes.Docs` (pusat dokumentasi: Learn dan Stdlib masing-masing dengan satu kalimat dan tautannya; dulu `/`, D288 (b); LRN3) |
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9; tautannya di footer) |
 | `/play` | `Routes.Play` (program kosong yang bisa dijalankan; D352) |
 | `POST /run` | `Routes.Run` (membangun dan menjalankan program yang dikirim editor; hanya saat situs dilayani, bukan di hasil prerender; D352) |
 | `/health` | "ok", untuk cek hidup dari host; tidak membaca file (`Site.healthPath`) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
-| `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
+| `/learn` | `Routes.Learn` (daftar pelajaran, tautan ke proyek, dan daftar panduan; LRN1) |
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
 | `/learn/project` | `Routes.Project` (daftar langkah proyek) |
 | `/learn/project/:step` | `Routes.ProjectStep({step})` (satu file `content/project/NN-slug.md`) |
-| `/guides` | `Routes.Guides` (daftar panduan; D351) |
 | `/guides/:area` | `Routes.Guide({area})` (satu file `content/guides/slug.md`) |
-| `/overview` | `Routes.Overview` (pengantar `overview.md` dan daftar babnya) |
-| `/overview/:chapter` | `Routes.OverviewChapter({chapter})` (satu `##`) |
-| `/reference` | `Routes.Reference` |
-| `/reference/:chapter` | `Routes.ReferenceChapter({chapter})` |
-| `/stdlib` | `Routes.Stdlib` (prosa `stdlib.md`) |
-| `/stdlib/:chapter` | `Routes.StdlibChapter({chapter})` |
-| `/std` | `Routes.StdIndex` (daftar modul: inti, bawaan, file test) |
+| `/std` | `Routes.StdIndex` (daftar modul per rak, `src/shelves.hex`) |
 | `/std/all` | `Routes.StdAll` (semua item menurut abjad, untuk yang tanpa JavaScript; DOC12) |
 | `/std/:name` | `Routes.Std({name})` (satu modul, `#item` untuk itemnya) |
 | `/search.json` | `Routes.SearchJson` (indeks pencarian; bukan halaman HTML; DOC12) |
 | selain itu | `Http.notFound`: halaman "Not found" ber-layout situs, status 404 (DOC14) |
 
-`:chapter` adalah `Markdown.slug` dari judul `##`-nya (`## 8. Traits` menjadi
-`/reference/8-traits`); tidak ada daftar bab yang ditulis tangan. Dua judul
-yang memberi alamat sama di satu file menghentikan build dan server dengan
-pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`;
-`src/app.hex` menjawab semua route dengan satu `switch`, dipakai `serve` dan
-`--build`.
+Spec bahasa (`docs/spec/`) tidak lagi tampil di situs (Damaera, 2026-12-27):
+Learn cukup, dan yang dulu hanya ada di referensi menjadi tiga halaman bagian
+"Look it up" (`syntax`, `attributes`, `how-hex-works`). Alamat lama
+(`/overview`, `/reference`, `/stdlib`, `/guides`) dialihkan oleh
+`site/cloudflare/_redirects`; server lokal menjawabnya 404. Contoh di spec
+tetap dijalankan `src/runall.test.hex`.
+
+Semua tautan di kode lewat `Http.href(Routes....)`; `src/app.hex` menjawab
+semua route dengan satu `switch`, dipakai `serve` dan `--build`.
 
 ## Cara halaman dibuat
 
-- `src/spec.hex` membaca `overview.md`, `reference.md` dan `stdlib.md` dari
-  `--spec-dir`, mem-parse-nya dengan `Markdown.parse`, dan memecahnya di
-  judul `##`: satu bab per `##`, dan satu "buku" per file. Yang di atas `##`
-  pertama (judul `#` dan pengantarnya) menjadi halaman buku itu (`/reference`),
-  yang juga mendaftar babnya.
 - `src/pages.hex` menggambar setiap blok dengan `Markdown.toHtml`, kecuali
   blok kode: itu digambar sendiri, dengan `Highlight.forLanguage` untuk
-  `hex`, `hex ignore` dan `rescript`, dan polos untuk yang lain. Judul turun
-  satu tingkat (`##` menjadi `h1`, `###` menjadi `h2`). Daftar isi di kolom
-  samping adalah `###` bab itu, dengan tautan `#id` dari `Heading.id`.
+  `hex`, `hex ignore` dan `rescript`, dan polos untuk yang lain. Daftar isi di kolom
+  samping adalah `##` halaman itu, dengan tautan `#id` dari `Heading.id`.
 - **Saat dilayani**, file dibaca dan di-parse di setiap request, jadi
-  perubahan pada spec terlihat dengan memuat ulang halaman, tanpa build.
-  **Saat build**, tiap file dibaca sekali (`Spec.loadAll`) dan router
-  memakai buku yang sudah terbaca.
+  perubahan pada pelajaran terlihat dengan memuat ulang halaman, tanpa build.
+  **Saat build**, tiap file dibaca sekali (`Content.loadAll`) dan
+  router memakai yang sudah terbaca.
 - `src/api.hex` membaca `doc.json` dengan `@deriving(Json)` (`Api.load`):
   hanya grup `std` yang tampil (modul paket situs sendiri diabaikan), `version`
   selain 1 ditolak, dan file yang hilang memberi pesan dengan path-nya dan
@@ -76,17 +66,9 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
   (`## Examples`) turun jadi `h3` tanpa id.
 - `src/autolink.hex` mengubah nama di dalam backtick yang ada di `doc.json`
   (`Option`, `Array.map`, `Attr.Standard.id`) menjadi tautan, di halaman modul
-  dan di halaman bahasa; bukan di blok kode, bukan di judul, bukan di dalam
+  dan di pelajaran; bukan di blok kode, bukan di judul, bukan di dalam
   tautan, dan bukan `Ok`, `Error`, `Some`, `None` yang berdiri sendiri (itu
   konstruktor).
-- `src/speclinks.hex` (DOC11) menulis ulang tautan di dalam teks spec yang
-  menunjuk file spec lain: `[..](reference.md)` menjadi `/reference`,
-  `reference.md#8-traits` menjadi alamat bab yang memuat id itu (dengan `#id`
-  kalau id itu bukan judul babnya), dan `#id` yang judulnya ada di bab lain
-  dari file yang sama juga. Tautan ke file `.md` lain, atau ke id yang tidak
-  ada, menghentikan build dan server dengan satu pesan yang mendaftar semuanya.
-  `Spec.loadAll` membaca apa adanya; `Speclinks.loadAll` dan
-  `Speclinks.reader` yang dipakai situs.
 - `src/linkcheck.hex` (DOC11) mengecek tautan setiap halaman **sebelum apa pun
   ditulis**: `Site.build` meminta tiap halaman dari router, memindai teks
   HTML-nya (`Html.t` buram, jadi pohonnya tidak bisa dijalani; teks yang ditulis
@@ -115,13 +97,12 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
 | `content/guides/` | `slug.md` | nama file | `/guides/slug` |
 
 Judul halaman adalah `#` pertama di file, dan daftar isi di kolom samping
-adalah `##`-nya (jadi `##` menjadi `h2`; judul tidak turun, beda dengan bab
-spec). File selain `.md` dan subfolder diabaikan. Yang menghentikan build dan
+adalah `##`-nya (jadi `##` menjadi `h2`). File selain `.md` dan subfolder diabaikan. Yang menghentikan build dan
 server, dengan pesan yang menyebut file dan cara menulisnya: nama tanpa angka
 (tour dan proyek), slug kosong atau yang bukan alamat (huruf besar, spasi),
 pelajaran yang bernama `project` (itu alamat proyek), file tanpa `#`, folder
 yang tidak ada, dan dua file dengan slug yang sama (keduanya disebut).
-Isinya digambar seperti bab spec (`Pages.content`, kode berwarna, nama di
+Isinya digambar `Pages.content` (kode berwarna, nama di
 backtick menjadi tautan ke perpustakaan), dengan tautan sebelumnya dan
 berikutnya (`Pages.contentPager`; pelajaran pertama kembali ke `/learn`).
 Kolom samping tiap bagian mendaftar halamannya. Tour boleh dibagi menjadi
@@ -131,24 +112,23 @@ menjadi judul kecil di kolom samping (`Layout.page ~parts`) dan `h2` di
 `/learn`, dengan daftar bernomor yang lanjut (`start`). Kalau ada folder
 bagian, setiap pelajaran harus di dalam satu (file lepas adalah error), dan
 folder tanpa `index.md` juga error. Proyek dan panduan tidak punya bagian.
-`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`: enam
-panduan per area pustaka (`web`, `data`, `system`, `concurrency`, `testing`,
-`security`; LRN16), urut nama file. Daftar itu, kolom samping sebuah panduan
-area, dan tautan sebelum/sesudahnya hanya memuat panduan area
+`/learn` juga mendaftar panduan: enam panduan per area pustaka (`web`, `data`,
+`system`, `concurrency`, `testing`, `security`; LRN16), urut nama file. Daftar
+itu dan tautan sebelum/sesudahnya hanya memuat panduan area
 (`Pages.areaGuides`); panduan `from-` tidak ikut. Panduan
 yang slug-nya berawalan `from-` (`from-javascript.md`) adalah halaman untuk
 pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D354). Semua yang
 di bawah Learn punya satu kolom samping (`Pages.learnSide`): "Start here"
-(panduan `from-`), keenam bagian tour, lalu "Project" dengan langkahnya;
-panduan `from-` ditandai Learn di header. Library juga punya kolom samping
-di `/std` dan tiap modul (`stdSide`: All modules, Guides, lalu modul per
-asal). Di ponsel kolom samping adalah satu baris yang membuka daftarnya
+(panduan `from-`), ketujuh bagian tour, "Project" dengan langkahnya, lalu
+"Guides". Stdlib punya kolom samping di `/std` dan tiap modul (`stdSide`),
+dengan modul di raknya (`src/shelves.hex`: Every day, Web, Databases, ...).
+Modul baru harus ditaruh di sebuah rak; test situs gagal kalau belum. Di ponsel kolom samping adalah satu baris yang membuka daftarnya
 (kotak centang, tanpa skrip), "On this page" hanya di layar lebar, dan
 header tidak menempel. Editor Run adalah `textarea` di atas kode berwarna
 yang sama; `play.js` mewarnai ulang saat diketik dengan aturan
 `Highlight.tokens`. Tour punya
-enam bagian: `01-basics`, `02-functions-and-flow`, `03-data`,
-`04-collections`, `05-bigger-code` dan `06-at-the-same-time`. Build membaca
+tujuh bagian: `01-basics`, `02-functions-and-flow`, `03-data`,
+`04-collections`, `05-bigger-code`, `06-at-the-same-time` dan `07-look-it-up`. Build membaca
 semuanya sekali (`Content.loadAll`) dan server di tiap request.
 
 **Contoh yang dicek** (LRN2, D305 (b), (d)): test e2e `learn_examples`
@@ -170,8 +150,7 @@ harus gagal build dengan teks itu; yang punya `.test.hex` harus lolos
 `hex test` (waktu di ringkasan boleh beda). Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
 beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
 (`Play.editor`, `public/play.js`, `POST /run`). Keterangan "Checked when the site is built"
-(`Pages.checkedLabel`) tetap pada yang test ini build. Bab spec memakai
-`rescript` dan tidak dijalankan. Ekspresi di dokumen modul dibungkus program
+(`Pages.checkedLabel`) tetap pada yang test ini build. Ekspresi di dokumen modul dibungkus program
 saat Run. Contoh yang butuh lebih dari itu ada di `content/run.txt` (di
 bawah). Test dijalankan dengan
 `cargo test -p hex-cli --test learn_examples` (Cranelift). Dengan
@@ -209,8 +188,7 @@ satu panduan masih menyebut dirinya "placeholder" dan diganti LRN16.
 
 `src/search.hex` (DOC12, D210 (c)) menulis `search.json`: satu entri untuk
 tiap item `pub` stdlib, tiap modul, tiap pelajaran, langkah dan panduan (dan
-`##`-nya), tiap bab `##` spec dan tiap `###` di
-dalamnya. Semua modul di `doc.json` ikut: satu yang `hidden` (modul stdlib yang
+`##`-nya). Semua modul di `doc.json` ikut: satu yang `hidden` (modul stdlib yang
 tertutup modul paket situs bernama sama) menghentikan build dan server, lihat
 "Halaman 404 dan modul `hidden`". Bentuknya (JSON dari
 `@deriving(Json)`, `null` untuk yang tidak ada):
@@ -222,10 +200,10 @@ tertutup modul paket situs bernama sama) menghentikan build dan server, lihat
  "url":"/std/Http#router-2"}
 ```
 
-`kind` adalah `item`, `module`, `chapter`, `lesson`, `guide` atau
+`kind` adalah `item`, `module`, `lesson`, `guide` atau
 `section`; `lesson` adalah halaman tour atau proyek (`parent` "Learn" atau
 "Project") dan `guide` halaman panduan (`parent` "Guides"; `Search.ofContent`);
-`parent` adalah modulnya (item), buku (bab) atau babnya (section); `url` dibuat dari id item
+`parent` adalah modulnya (item) atau halamannya (section); `url` dibuat dari id item
 (`Pages.itemIds`, jadi tipe dan nilai bernama sama punya dua alamat), bukan
 dari namanya. Build mengecek setiap `url` seperti mengecek tautan (halaman
 ada, `#id` ada di halaman itu; `Linkcheck.checkAll`), menghitungnya di
@@ -289,16 +267,15 @@ hex build
 ./web --build --out-dir www
 ```
 
-Dua flag menunjuk sumber isi; `hex doc --json` harus sudah dijalankan di
+Satu flag menunjuk sumber isi stdlib; `hex doc --json` harus sudah dijalankan di
 `site/web/` (atau `--doc-json` menunjuk file lain), karena build dan halaman
 membacanya:
 
 ```bash
-./web --spec-dir ../../docs/spec --doc-json target/doc/doc.json
+./web --doc-json target/doc/doc.json
 ```
 
-Bawaannya benar kalau dijalankan dari `site/web/`. File spec yang hilang
-memberi error yang menyebut path-nya dan `--spec-dir`. Server membaca spec
+Bawaannya benar kalau dijalankan dari `site/web/`. Server membaca `content/`
 dan `doc.json` di setiap request, jadi sebuah perubahan terlihat dengan
 memuat ulang halaman, tanpa build.
 
@@ -317,7 +294,7 @@ Nilai lain ditolak saat mulai. `web --only-run` adalah server Run itu: hanya
 `RUN_ORIGIN` (bawaan `https://hex.sh`; CORS). Isolasi dan batas lajunya belum
 ada (DEP3, DEP10), jadi jangan dibuka ke umum.
 
-`web --preload` membaca spec, `doc.json` dan `content/` sekali saat mulai.
+`web --preload` membaca `doc.json` dan `content/` sekali saat mulai.
 Dipakai di server: tanpa itu, dua puluh permintaan sekaligus menghabiskan
 memori mesin 256 MB. `/search.json` dan `/aurelle.css` juga dibuat sekali
 saat itu (`src/prepared.hex`, D374): dikirim dalam brotli atau gzip, dengan
@@ -335,7 +312,8 @@ scripts/site-image-check.sh hex-site              # dibandingkan dengan ./web
 ## Menerbitkan (D375)
 
 hex.sh adalah berkas statis di Cloudflare: hasil `web --build` dengan
-`RUN_URL=off`, ditambah `site/cloudflare/_headers`.
+`RUN_URL=off`, ditambah `_headers` dan `_redirects` dari
+`site/cloudflare/`.
 
 ```bash
 scripts/site-deploy.sh --serve     # emulator Cloudflare di port 8787
@@ -355,7 +333,7 @@ hanya rustup di `/install`; hurufnya huruf sistem (D369):
 | `install/index.html` | `/install` |
 | `install.sh` | isi `public/`, skrip pemasangan (`curl -fsSL https://hex.sh/install.sh \| sh`) |
 | `design/index.html` | `/design` |
-| `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
+| `learn/`, `guides/` | satu `index.html` untuk tiap pelajaran, langkah dan panduan |
 | `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
 | `search.json` | indeks pencarian (394 KB; 64 KB dengan gzip) |
 | `search.js` | isi `public/`, disalin ke akar |
@@ -371,7 +349,7 @@ jadi `dist/` harus dilayani dari akar sebuah host, bukan dari sub-path
 ## Halaman 404 dan modul `hidden`
 
 - `Http.notFound` di `src/app.hex` menjawab alamat yang tidak cocok dengan
-  route mana pun, dan alamat bab atau modul yang tidak ada, dengan
+  route mana pun, dan alamat pelajaran atau modul yang tidak ada, dengan
   `Pages.notFound()` dan status 404. Server memakainya untuk alamat apa pun
   di luar `public/` dan route. Build merender halamannya sebagai jawaban
   untuk `/404.html` (alamat yang tidak dipakai route), mengecek
@@ -418,11 +396,22 @@ memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
 
 Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
 `src/frame.hex` adalah bingkai setiap halaman (`head` dengan
-`/aurelle.css`, header dengan tautan (Learn, Language, Library, Play; D304 (a), D352) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
+`/aurelle.css`, header dengan tautan (Learn, Stdlib, Play) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
 `src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
 this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
 kotak cari dan hasilnya, pager, daftar modul, item) ada di
 `src/stylesheet.hex`, ditulis dengan `Html.Css`; tidak ada file CSS yang
-ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel
+ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` dan `/guides` Learn; `/std` Stdlib; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel
 header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.
+
+## Skrip dan metadata halaman
+
+- `public/page.js` ada di semua halaman: tombol Copy, dan menu samping yang
+  menggulir ke halaman yang terbuka.
+- `Play.samples` adalah contoh di `/play` (`samples/*.hex`); Share menaruh
+  program di `#code=` pada alamat, yang tidak dikirim ke server.
+- `Frame.page` menulis deskripsi, `canonical` dan kartu pratinjau
+  (`public/card.png`); `/sitemap.xml` memuat semua halaman.
+- `Codes` membuang kode keputusan (`(D330)`) dan bagian spec (`reference §8`) dari doc library saat
+  halaman dibuat. Testnya gagal kalau ada bentuk kode yang belum dikenal.

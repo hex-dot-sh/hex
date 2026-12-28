@@ -1,0 +1,96 @@
+// TCP, UDP and names, with the codes of errors as Node writes them.
+let echo = (conn: Net.socket): result<unit, Net.netError> => {
+  let mut going = true
+  while going {
+    switch try conn->Net.Socket.read {
+    | Some(data) => try conn->Net.Socket.write(data)
+    | None => going = false
+    }
+  }
+  conn->Net.Socket.end
+  Ok()
+}
+
+let serveOne = (server: Net.server): result<unit, Net.netError> => {
+  let conn = try server->Net.Server.accept
+  echo(conn)
+}
+
+let client = (port: int): result<unit, Error.t> => {
+  let conn = try Net.connect(~host="127.0.0.1", ~port, ~timeout=Duration.seconds(5))
+  conn->Net.Socket.setNoDelay(true)
+  conn->Net.Socket.setKeepAlive(true, ~initialDelay=Duration.seconds(30))
+  let remote = conn->Net.Socket.remoteAddress
+  let local = conn->Net.Socket.localAddress
+  Console.log(`${remote.address} ${remote.port == port} ${local.address} ${local.family}`)
+  try conn->Net.Socket.write(Bytes.fromString("hello "))
+  try conn->Net.Socket.write(Bytes.fromString("world"))
+  conn->Net.Socket.end
+  let mut got = Bytes.alloc(0)
+  let mut going = true
+  while going {
+    switch try conn->Net.Socket.read {
+    | Some(part) => got->Bytes.append(part)
+    | None => going = false
+    }
+  }
+  Console.log(try got->Bytes.toString)
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let at = server->Net.Server.address
+  Console.log(`${at.address} ${at.family} ${at.port > 0}`)
+  try Task.scope(s => {
+    s->Task.spawn(() =>
+      switch serveOne(server) {
+      | Ok() => ()
+      | Error(e) => Console.log(`server ${e}`)
+      }
+    )
+    client(at.port)
+  })
+  switch Net.listen(~port=at.port, ~host="127.0.0.1") {
+  | Ok(_) => Console.log("listened twice")
+  | Error(e) => Console.log(`${Net.code(e)} ${Net.message(e) == `listen EADDRINUSE 127.0.0.1:${at.port}`}`)
+  }
+  let free = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address
+  switch Net.connect(~host="127.0.0.1", ~port=free.port) {
+  | Ok(_) => Console.log("connected to nothing")
+  | Error(Net.ConnectionRefused(m)) => Console.log(m == `connect ECONNREFUSED 127.0.0.1:${free.port}`)
+  | Error(e) => Console.log(`other ${e}`)
+  }
+  let local = try Dns.lookup("localhost")
+  Console.log(local.family == 4 || local.family == 6)
+  Console.log(try Dns.lookupAll("127.0.0.1"))
+  switch Dns.lookup("no such host") {
+  | Ok(_) => Console.log("found")
+  | Error(e) => Console.log(`${Net.code(e)} ${e}`)
+  }
+  let a = Dgram.createSocket(Dgram.Udp4)
+  try a->Dgram.bind(~port=0, ~address="127.0.0.1")
+  let b = Dgram.createSocket(Dgram.Udp4)
+  Console.log(b->Dgram.address.port)
+  try b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")
+  let (msg, from) = try a->Dgram.receive
+  Console.log(`${try msg->Bytes.toString} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
+  switch a->Dgram.bind(~port=0) {
+  | Ok() => Console.log("bound twice")
+  | Error(e) => Console.log(Net.code(e))
+  }
+  let quiet = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = quiet->Net.Server.address.port
+  let slow = try Net.connect(~host="127.0.0.1", ~port)
+  slow->Net.Socket.setTimeout(Duration.milliseconds(50))
+  switch slow->Net.Socket.read {
+  | Error(Net.TimedOut(m)) => Console.log(m == `read ETIMEDOUT 127.0.0.1:${port}`)
+  | _ => Console.log("read something")
+  }
+  let waiting = try Net.connect(~host="127.0.0.1", ~port)
+  Console.log(Task.timeout(~ms=50, () => waiting->Net.Socket.read))
+  // A server closes when its last reference goes: these two were open
+  // until here.
+  Console.log(server->Net.Server.address.port == at.port && quiet->Net.Server.address.port == port)
+  Ok()
+}

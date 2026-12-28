@@ -143,7 +143,7 @@ let testAServerIsAskedForItsPageAndStopped = () => {
     [
       file(
         "program.hex",
-        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let app = Http.router()->Http.get(\"/\", _ => Ok(Http.text(\"the front page\")))\n  Http.serve(app, ~port=9)?\n  Ok()\n}\n",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let app = Http.router()->Http.get(\"/\", _ => Ok(Http.text(\"the front page\")))\n  try Http.serve(app, ~port=9)\n  Ok()\n}\n",
       ),
     ],
   )
@@ -161,7 +161,7 @@ let testAServerWithACertificateIsBuiltAndNotStarted = () => {
       file(
         "program.hex",
         program(
-          "  let context = Tls.fromFiles(\"cert.pem\", \"key.pem\")?\n  Http.serve(Http.router(), ~port=443, ~tls=context)?",
+          "  let context = try Tls.fromFiles(\"cert.pem\", \"key.pem\")\n  try Http.serve(Http.router(), ~port=443, ~tls=context)",
         ),
       ),
     ],
@@ -232,7 +232,7 @@ let testHtmxComesFromTheImage = () => {
   let main: Runner.file = {path: "src/main.hex", text: "let a = Htmx.script()"}
   let toml: Runner.file = {
     path: "hex.toml",
-    text: "[dependencies]\nhtmx = { git = \"https://github.com/hex-dot-sh/htmx\", tag = \"v0.0.1\" }\n",
+    text: "[dependencies]\nhtmx = { git = \"https://github.com/hex-dot-sh/htmx\", tag = \"v0.0.2\" }\n",
   }
   let made = Runner.withHtmx([toml, main], "source")
   Test.equal(

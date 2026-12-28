@@ -123,33 +123,35 @@ let ignored = (api: Api.t): Set.t<string> => {
   out
 }
 
+// The three files of the spec, each with the name it has in `content/run.txt`.
+let spec = (): result<array<(string, Markdown.t)>, Error.t> =>
+  ["overview", "reference", "stdlib"]
+  ->Array.map(
+    name =>
+      Fs.readText(`../../docs/spec/${name}.md`)
+      ->Error.context("reading the spec")
+      ->Result.map(text => (name, Markdown.parse(Codes.strip(text)))),
+  )
+  ->Result.all
+
 let firstLine = (text: string): string =>
   String.split(text, "\n")->Array.get(0)->Option.getOr("")
 
 let testEveryRunOfTheSite = () => {
   let which = Env.get("HEX_RUN_PAGES")->Option.getOr("")
-  if which == "" { return }
+  if which == "" { return Ok() }
   let opts = Options.defaults()
-  let Ok(books) = Speclinks.loadAll(opts.specDir) else {
-    return Test.fatal("cannot read the spec")
-  }
   let Ok(api) = Api.load(opts.docJson) else {
-    return Test.fatal("cannot read doc.json: run `hex doc --json`")
+    return Error(Error.make("cannot read doc.json: run `hex doc --json`"))
   }
   let Ok(content) = Content.loadAll(Content.root) else {
-    return Test.fatal("cannot read content/")
+    return Error(Error.make("cannot read content/"))
   }
-  let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
-  let app = App.routes(
-    sources,
-    Spec.loaded(books),
-    Api.loaded(api),
-    ~content=Content.loaded(content),
-  )
+  let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
   let untested = ignored(api)
   let mut found = []
   let mut texts = Map.make()
-  for path in App.paths(books, api, ~content) {
+  for path in App.paths(api, ~content) {
     let answer = Http.test(app, Http.Request.get(path))
     let nodes = switch answer.body {
     | Http.Body.Html(page) => Html.nodes(page)
@@ -164,6 +166,15 @@ let testEveryRunOfTheSite = () => {
         found->Array.push(p)
       }
     }
+  }
+  // The spec is not on the site, and its programs have to work all the same.
+  for (place, blocks) in try spec() {
+    let nodes = Html.nodes(
+      Html.fragment(Pages.content(~place, ~play=true, blocks)),
+    )
+    let page = `docs/spec/${place}.md`
+    texts->Map.set(page, nodes->Array.map(textOf)->Array.join("\n"))
+    for p in programs(page, nodes) { found->Array.push(p) }
   }
   Test.equal(Array.length(found) > 200, true)
 
@@ -211,19 +222,17 @@ let testEveryRunOfTheSite = () => {
   Console.log(
     `ran ${Array.length(found)} programs of the pages, ${Array.length(failed)} failed`,
   )
+  Ok()
 }
 
 // An entry of `content/run.txt` whose block is gone is to be removed.
 let testTheListHasNoOldEntries = () => {
   let opts = Options.defaults()
-  let Ok(books) = Speclinks.loadAll(opts.specDir) else {
-    return Test.fatal("cannot read the spec")
-  }
   let Ok(api) = Api.load(opts.docJson) else {
-    return Test.fatal("cannot read doc.json: run `hex doc --json`")
+    return Error(Error.make("cannot read doc.json: run `hex doc --json`"))
   }
   let Ok(content) = Content.loadAll(Content.root) else {
-    return Test.fatal("cannot read content/")
+    return Error(Error.make("cannot read content/"))
   }
   let mut blocks = []
   let codeOf = (parsed: Markdown.t): array<string> =>
@@ -232,14 +241,8 @@ let testTheListHasNoOldEntries = () => {
       | Markdown.CodeBlock({text}) => Some(text)
       | _ => None
       })
-  for (place, book) in [
-    ("overview", books.overview),
-    ("reference", books.reference),
-    ("stdlib", books.stdlib),
-  ] {
-    for c in book.chapters {
-      for code in codeOf(c.blocks) { blocks->Array.push((place, code)) }
-    }
+  for (place, parsed) in try spec() {
+    for code in codeOf(parsed) { blocks->Array.push((place, code)) }
   }
   for (group, pages) in Content.grouped(content) {
     let place = if group == Content.Guides { "guides" } else { "learn" }
@@ -256,4 +259,5 @@ let testTheListHasNoOldEntries = () => {
     }
   }
   Test.equal(Examples.unused(blocks), [])
+  Ok()
 }

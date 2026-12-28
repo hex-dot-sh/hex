@@ -485,7 +485,7 @@ fn the_example_for_the_browser_works_and_is_small() {
     assert!(worked, "{errors}");
     let (size, growth) = said.trim().split_once(' ').expect("two numbers");
     // D101 allows 50 KB with gzip for a program without JSON. This one was
-    // 27 KB when it was last measured (D395).
+    // 27 KB when it was last measured (D417).
     let size: usize = size.parse().unwrap();
     assert!(size < 30_000, "rows.wasm is {size} bytes with gzip");
     assert_eq!(growth, "0", "the memory grew in 1,000 events");

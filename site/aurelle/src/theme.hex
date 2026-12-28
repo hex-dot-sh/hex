@@ -82,6 +82,9 @@ pub let rules = (): array<rule> => [
   media(Media.Dark, [rule(Root->with(Not(AttributeIs("data-theme", "light"))), dark)]),
   rule(Root->with(AttributeIs("data-theme", "dark")), dark),
   rule(Universal->or(Universal->with(Before))->or(Universal->with(After)), {boxSizing: BoxSizing.BorderBox}),
+  // A phone makes the text of a wide box larger, so code stood out over the
+  // text around it. The sizes here are the sizes.
+  rule(Root, empty->unsafe("-webkit-text-size-adjust", "100%")->unsafe("text-size-adjust", "100%")),
   rule(
     Body,
     {

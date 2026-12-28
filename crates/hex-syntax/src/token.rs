@@ -55,6 +55,7 @@ pub enum TokenKind {
     And,
     As,
     Break,
+    Catch,
     Continue,
     Derive,
     Downto,
@@ -78,6 +79,7 @@ pub enum TokenKind {
     To,
     Trait,
     True,
+    Try,
     Type,
     Where,
     While,
@@ -123,6 +125,8 @@ pub enum TokenKind {
     AndAnd,
     /// `||`
     OrOr,
+    /// `??`
+    QuestionQuestion,
     /// `=`
     Eq,
 
@@ -232,6 +236,7 @@ impl TokenKind {
             "and" => And,
             "as" => As,
             "break" => Break,
+            "catch" => Catch,
             "continue" => Continue,
             "derive" => Derive,
             "downto" => Downto,
@@ -255,6 +260,7 @@ impl TokenKind {
             "to" => To,
             "trait" => Trait,
             "true" => True,
+            "try" => Try,
             "type" => Type,
             "where" => Where,
             "while" => While,

@@ -49,14 +49,34 @@ not found
 
 If you leave out the `None` case, the program does not build, as for any variant.
 
-## Option functions
+## A default, and other shortcuts
 
-Often a `switch` is more than you need. The `Option` module has the usual cases.
+When all you need is a default, write `??`. `a ?? b` is the value inside `a`, or `b` when there is none.
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Console.log(Int.parse("42")->Option.getOr(0))
-  Console.log(Int.parse("x")->Option.getOr(0))
+  let names = ["Ada", "Linus"]
+  Console.log(names[0] ?? "nobody")
+  Console.log(names[5] ?? "nobody")
+  Console.log(names[5] ?? names[1] ?? "nobody")
+  Console.log((Int.parse("42") ?? 0) + 1)
+  Ok()
+}
+```
+
+```text
+Ada
+nobody
+Linus
+43
+```
+
+The right side runs only when it is needed. Next to `&&`, `||` or a comparison, put `??` in parentheses, as in `(age ?? 0) > 17`.
+
+The `Option` module has the other usual cases.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Int.parse("21")->Option.map(n => n * 2))
   Console.log(Int.parse("x")->Option.map(n => n * 2))
   Console.log(Int.parse("5")->Option.filter(n => n > 10))
@@ -66,15 +86,13 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 ```
 
 ```text
-42
-0
 Some(42)
 None
 None
 true
 ```
 
-- `Option.getOr(default)` takes the value out, or the default when there is none.
+- `Option.getOr(default)` is `??` as a function, for the end of a `->` chain.
 - `Option.map(f)` changes the value inside with `f`, and leaves `None` as it is.
 - `Option.filter(f)` keeps the value only if `f` says true.
 - `Option.isSome` and `Option.isNone` ask a yes or no question.
@@ -125,6 +143,6 @@ Error("not a number")
 
 An optional field of a record, `age?: int`, is read as an `option` too.
 
-The exact rules are in the reference: [Data types](/reference/7-data-types) and [Early return](/reference/4-bindings-and-blocks#early-return). Every function is in the library: [Option](/std/Option).
+To look it up later: [Types](/learn/syntax#types) and [Errors](/learn/syntax#errors). Every function is in the library: [Option](/std/Option).
 
 Next: results and errors.

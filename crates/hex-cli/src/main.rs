@@ -20,6 +20,7 @@ mod doc;
 mod embeds;
 mod fetch;
 mod fmt;
+mod fresh;
 mod link;
 mod lsp;
 mod migrations;
@@ -68,6 +69,12 @@ Usage:
 Exit status: 0 when it worked, 1 for errors in the program or a build or
 format that failed, 2 for a wrong command line.
 ";
+
+/// The compiler makes many small objects, on several threads: with
+/// mimalloc nearly every stage of a build is faster than with the
+/// system's allocator (D402).
+#[global_allocator]
+static GLOBAL: hex_runtime::alloc::Mimalloc = hex_runtime::alloc::Mimalloc;
 
 /// The stack of the thread that runs a command, in bytes: the compiler
 /// passes walk a syntax tree and an IR recursively, so a long chain

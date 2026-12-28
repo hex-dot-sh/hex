@@ -1,0 +1,9 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type e = Empty | Bad(string)\\n\\\n         type color = Red | Blue\\n\\\n         let all = (r: result<int, e>) => try r catch {\\n| Empty => 0\\n| Bad(s) => String.length(s)\\n}\\n\\\n         let leave = (r: result<int, e>): option<int> => {\\n  let n = try r catch {\\n  | _ => return None\\n  }\\n  Some(n)\\n}\\n\\\n         let infer = r => try r catch {\\n| Empty => 1\\n| Bad(_) => 2\\n}\\n\\\n         let hint = (r: result<color, string>) => try r catch {\\n| _ => Blue\\n}\\n\\\n         let top = try Int.parse(\\\"1\\\")->Option.okOr(\\\"no\\\") catch {\\n| _ => 0\\n}\\n\")"
+---
+all: result<int, e> => int
+leave: result<int, e> => option<int>
+infer: result<int, e> => int
+hint: result<color, string> => color
+top: int

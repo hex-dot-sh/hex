@@ -40,8 +40,8 @@ let line = (e: Search.entry): Html.t =>
   )
 
 /** The letters the items begin with, in order, as the contents of the page. */
-pub let letters = (items: array<Search.entry>): array<Spec.entry> => {
-  let mut found: array<Spec.entry> = []
+pub let letters = (items: array<Search.entry>): array<Content.entry> => {
+  let mut found: array<Content.entry> = []
   for e in items {
     let letter = letterOf(e.name)
     let known = found->Array.some(entry => entry.id == idOf(letter))
@@ -55,8 +55,9 @@ pub let page = (api: Api.t): Html.t => {
   let items = Search.alphabetical(api)
   let heads = letters(items)
   Layout.page(
-    ~title="All items",
-    ~side=[("All modules", Routes.StdIndex)],
+    ~description="Every item of every module of the Hex standard library, by name.",
+    ~title="All items of the Hex standard library",
+    ~side=[("Modules", Routes.StdIndex)],
     ~contents=heads,
     [
       h1([], [text("All items")]),

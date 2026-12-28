@@ -223,6 +223,12 @@ fn expand_in(
             <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
         }},
     };
+    let wide = ret_ty.is_some_and(|ty| is_wide(ty))
+        || func
+            .sig
+            .inputs
+            .iter()
+            .any(|arg| matches!(arg, syn::FnArg::Typed(typed) if is_wide(&typed.ty)));
     let fallback = match ret_abi {
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
             quote!(unsafe { ::hex_ffi::placeholder() })
@@ -257,9 +263,7 @@ fn expand_in(
             }
         }
     };
-    Ok(quote! {
-        #func
-
+    let entry = quote! {
         /// # Safety
         ///
         /// Object arguments are live Hex values and stay owned by the caller.
@@ -270,7 +274,27 @@ fn expand_in(
             #(#checks)*
             #body
         }
+    };
+    // On Windows a call with 128-bit numbers has another convention (D398).
+    let entry = if wide {
+        quote!(::hex_ffi::wide_abi! { #entry })
+    } else {
+        entry
+    };
+    Ok(quote! {
+        #func
+
+        #entry
     })
+}
+
+/// Whether `ty` is a 128-bit number, passed as it is.
+fn is_wide(ty: &syn::Type) -> bool {
+    matches!(strip(ty), syn::Type::Path(path) if path
+        .path
+        .segments
+        .last()
+        .is_some_and(|seg| seg.ident == "i128" || seg.ident == "u128"))
 }
 
 fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<bool> {
@@ -673,6 +697,7 @@ mod tests {
         let ready = "pub fn ready() -> i32 { 1 }";
         let hold = "pub fn hold() -> i64 { 1 }";
         let listen = "pub fn listen(on: bool, each: Callback<String>) {}";
+        let wide = "pub fn double(n: i128) -> i128 { n * 2 }";
         let mut out = String::new();
         for (attr, item) in [
             ("", item),
@@ -683,6 +708,7 @@ mod tests {
             ("blocking", hold),
             ("", listen),
             ("blocking", listen),
+            ("", wide),
         ] {
             out.push_str(&expand(attr, item).unwrap());
             out.push('\n');

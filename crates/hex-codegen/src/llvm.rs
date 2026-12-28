@@ -59,10 +59,8 @@ use inkwell::{
     OptimizationLevel,
 };
 
-use cranelift_codegen::incremental_cache::CacheKvStore;
-
 use crate::backend::{element_size, table_bytes};
-use crate::cache::{Cache, Lookup, Taken};
+use crate::cache::{Cache, Taken};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
     TableId, Ty, Value, VarId,
@@ -97,10 +95,15 @@ const CCC: u32 = 0;
 const WASM_FEATURES: &str =
     "+tail-call,+bulk-memory,+sign-ext,+nontrapping-fptoint,+mutable-globals";
 
+/// LLVM's `x86_64_sysvcc` calling convention.
+const X86_64_SYSV: u32 = 78;
+
 /// The section of the Hex code, and the symbols the linker gives for its
 /// ends: `section$start$..` on macOS, `__start_..` on Linux. `\x01` keeps
-/// LLVM from adding macOS's `_` to a name. A browser has no unwinder that
-/// asks where the Hex code is.
+/// LLVM from adding macOS's `_` to a name. On Windows the linker sorts what
+/// comes after `$`, and the ends are symbols of the main unit
+/// ([`Gen::code_ends`]). A browser has no unwinder that asks where the Hex
+/// code is.
 fn section(os: Os) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match os {
         Os::Macos => (
@@ -109,6 +112,7 @@ fn section(os: Os) -> Option<(&'static str, &'static str, &'static str)> {
             "\x01section$end$__TEXT$__hexcode",
         ),
         Os::Linux => ("hex_code", "__start_hex_code", "__stop_hex_code"),
+        Os::Windows => (".hexcode$m", "hx_code_start", "hx_code_end"),
         Os::Browser => return None,
     })
 }
@@ -145,7 +149,7 @@ pub fn objects_for(
     let cpu = Cpu::of(goal);
     let count = units.units.len();
     let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => crate::threads::count(),
         n => n,
     };
     let next = AtomicUsize::new(0);
@@ -205,11 +209,10 @@ pub fn objects_for(
     Ok(objects)
 }
 
-/// The stack of a thread that compiles units: as much as `hex` itself
-/// runs on, since this backend and LLVM's passes recurse as deep as the
-/// code they work on, and a chain of 10,000 `else if` is that deep (B4,
-/// D240). Only what is used is ever real memory.
-const WORKER_STACK: usize = 1 << 30;
+/// The stack of a thread that compiles units: this backend and LLVM's
+/// passes recurse as deep as the code they work on, and a chain of 10,000
+/// `else if` is that deep (B4, D240).
+const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
@@ -237,17 +240,19 @@ fn unit_object(
     // The target's triple is in the module.
     hash.update(gen.module.write_bitcode_to_memory().as_slice());
     let key: [u8; 32] = hash.finalize().into();
-    let mut lookup = Lookup::new(old);
-    let found = lookup.get(&key).map(|object| object.into_owned());
-    let object = match found {
-        Some(object) => object,
-        None => {
-            let object = compile(&gen, &machine)?;
-            lookup.insert(&key, object.clone());
-            object
-        }
+    if let Some(object) = old.get(&key) {
+        let taken = Taken {
+            hit: Some(key),
+            new: None,
+        };
+        return Ok((object.clone(), taken));
+    }
+    let object = compile(&gen, &machine)?;
+    let taken = Taken {
+        hit: None,
+        new: Some((key, object.clone())),
     };
-    Ok((object, lookup.taken()))
+    Ok((object, taken))
 }
 
 /// Optimizes the module and compiles it to an object file.
@@ -418,6 +423,7 @@ fn module<'ctx>(
         cover: None,
         tables: HashMap::new(),
         section: section(goal.os),
+        os: goal.os,
         arch: goal.arch,
     };
     gen.declare(program, units, unit);
@@ -431,6 +437,9 @@ fn module<'ctx>(
     }
     // In a browser the runtime's own `hex_start` calls the program.
     if let (Some((_, start, end)), true) = (gen.section, unit == units.main) {
+        if goal.os == Os::Windows {
+            gen.code_ends(start, end);
+        }
         let table = gen.code_table(start, end);
         let exported = |symbol| {
             (program.functions.iter())
@@ -479,6 +488,7 @@ struct Gen<'ctx> {
     /// The section of the Hex code and its ends, for the target's OS;
     /// `None` in a browser.
     section: Option<(&'static str, &'static str, &'static str)>,
+    os: Os,
     arch: Arch,
 }
 
@@ -898,15 +908,18 @@ impl<'ctx> Gen<'ctx> {
     }
 
     /// `__gcc_personality_v0`, the personality of landing pads that only
-    /// clean up (D68), declared the first time.
+    /// clean up (D68), declared the first time. Windows has one for its own
+    /// unwind tables.
     fn personality(&mut self) -> FunctionValue<'ctx> {
         if let Some(f) = self.personality {
             return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], true);
-        let f = self
-            .module
-            .add_function("__gcc_personality_v0", fn_type, Some(Linkage::External));
+        let name = match self.os {
+            Os::Windows => "__gcc_personality_seh0",
+            _ => "__gcc_personality_v0",
+        };
+        let f = (self.module).add_function(name, fn_type, Some(Linkage::External));
         self.personality = Some(f);
         f
     }
@@ -922,6 +935,12 @@ impl<'ctx> Gen<'ctx> {
         let f = self
             .module
             .add_function(symbol, fn_type, Some(Linkage::External));
+        // The runtime's functions with 128-bit numbers (`wide_abi` in
+        // `hex-ffi`).
+        let wide = |ty: &Ty| matches!(ty, Ty::Int { bits: 128, .. });
+        if self.os == Os::Windows && (wide(&ret) || params.iter().any(wide)) {
+            f.set_call_conventions(X86_64_SYSV);
+        }
         let extend = |ty: Ty| match ty {
             Ty::Bool
             | Ty::Int {
@@ -975,6 +994,18 @@ impl<'ctx> Gen<'ctx> {
         flag.set_linkage(Linkage::External);
         self.stats = Some(flag);
         flag
+    }
+
+    /// The symbols at the ends of the Hex code on Windows, in sections that
+    /// the linker puts before and after it.
+    fn code_ends(&mut self, start: &str, end: &str) {
+        let ends = [(start, ".hexcode$a"), (end, ".hexcode$z")];
+        let text: String = (ends.iter())
+            .map(|(symbol, section)| {
+                format!(".section {section},\"xr\"\n.globl {symbol}\n{symbol}:\n.byte 0xcc\n")
+            })
+            .collect();
+        self.module.set_inline_assembly(&text);
     }
 
     /// `hex_code_table`: one range, the section of the Hex code (see
@@ -1278,7 +1309,35 @@ impl<'ctx> Emit<'_, 'ctx> {
         offset: u64,
     ) -> Result<BasicValueEnum<'ctx>> {
         let at = self.at(base, offset)?;
-        self.builder.build_load(ty, at, "").map_err(err)
+        self.load_at(ty, at)
+    }
+
+    /// Loads a value of an object or an array from `at`, which is aligned
+    /// to 8 bytes even for a 128-bit integer: an object's fields start 24
+    /// bytes after its start. LLVM takes 16 for one that says nothing, and
+    /// then loads it on x86-64 with instructions that crash (`movaps`).
+    fn load_at(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        at: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        let loaded = self.builder.build_load(ty, at, "").map_err(err)?;
+        if is_128_bits(ty) {
+            let load = loaded
+                .as_instruction_value()
+                .expect("a load is an instruction");
+            load.set_alignment(8).map_err(|e| e.to_string())?;
+        }
+        Ok(loaded)
+    }
+
+    /// Stores `value` in an object or an array, aligned as for `load_at`.
+    fn store_at(&self, at: PointerValue<'ctx>, value: BasicValueEnum<'ctx>) -> Result<()> {
+        let store = self.builder.build_store(at, value).map_err(err)?;
+        if is_128_bits(value.get_type()) {
+            store.set_alignment(8).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     /// Says of the integer `loaded` just now that it is from 0 to below
@@ -1301,8 +1360,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         offset: u64,
     ) -> Result<()> {
         let at = self.at(base, offset)?;
-        self.builder.build_store(at, value).map_err(err)?;
-        Ok(())
+        self.store_at(at, value)
     }
 
     /// The header of the running task, at the end of its region, which
@@ -1354,6 +1412,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         let f = self.gen.runtime(symbol, &tys, ret);
         let values: Vec<BasicMetadataValueEnum> = args.iter().map(|(v, _)| (*v).into()).collect();
         let call = self.builder.build_call(f, &values, "").map_err(err)?;
+        call.set_call_convention(f.get_call_conventions());
         Ok(basic(call.try_as_basic_value()))
     }
 
@@ -2032,7 +2091,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let ty = self.function.vars[value.0 as usize];
                 if let Some(value) = self.get(*value)? {
                     let at = self.element(*array, *index, ty)?;
-                    self.builder.build_store(at, value).map_err(err)?;
+                    self.store_at(at, value)?;
                 }
             }
             Stmt::SetGlobal(g, var) => {
@@ -2606,7 +2665,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                     return Ok(None);
                 };
                 let at = self.element(*array, *index, ty)?;
-                let element = self.builder.build_load(t, at, "").map_err(err)?;
+                let element = self.load_at(t, at)?;
                 if ty == Ty::Obj && matches!(value, Value::Element(..)) {
                     // The variable owns a new reference.
                     self.inc(element.into_pointer_value())?;
@@ -3072,6 +3131,11 @@ impl<'ctx> Emit<'_, 'ctx> {
 fn min_words(bits: u32) -> [u64; 2] {
     let min = i128::MIN >> (128 - bits);
     [min as u64, (min >> 64) as u64]
+}
+
+/// Whether `ty` is a 128-bit integer.
+fn is_128_bits(ty: BasicTypeEnum) -> bool {
+    matches!(ty, BasicTypeEnum::IntType(int) if int.get_bit_width() == 128)
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a

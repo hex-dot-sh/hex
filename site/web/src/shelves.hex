@@ -1,0 +1,139 @@
+// The order of the library on the site: its modules on shelves, by what they
+// are for, the ones used every day first. A module that is on no shelf is
+// shown at the end, under `rest`; a test of the site finds one of the real
+// library that has no shelf.
+
+/**
+One shelf: its `name`, a sentence `about` it, the `modules` on it in the order
+they are shown, and the `guide` that shows how to use them (its address in
+`content/guides/`), or "".
+*/
+pub type shelf = {
+  name: string,
+  about: string,
+  guide: string,
+  modules: array<string>,
+}
+
+/** The shelves, in the order of the site. */
+pub let all: array<shelf> = [
+  {
+    name: "Every day",
+    about: "Text, numbers, collections, values that may be missing, and errors.",
+    guide: "",
+    modules: [
+      "String",
+      "Array",
+      "Map",
+      "Set",
+      "Option",
+      "Result",
+      "Error",
+      "Int",
+      "Float",
+      "Math",
+      "Char",
+      "Iter",
+      "Json",
+      "Console",
+    ],
+  },
+  {
+    name: "Web",
+    about: "A server, a client, pages and forms.",
+    guide: "web",
+    modules: ["Http", "Html", "Attr", "Form", "Validate", "Url", "Mime", "Jwt"],
+  },
+  {
+    name: "Databases",
+    about: "SQL, and queries with types.",
+    guide: "data",
+    modules: ["Query", "Sql", "Sqlite", "Postgres"],
+  },
+  {
+    name: "Files and the system",
+    about: "Files, programs, settings, the log and the time.",
+    guide: "system",
+    modules: [
+      "Fs",
+      "File",
+      "Path",
+      "Process",
+      "Env",
+      "Flag",
+      "Log",
+      "Date",
+      "Time",
+      "Duration",
+    ],
+  },
+  {
+    name: "Tasks",
+    about: "Work at the same time, and data that many tasks use.",
+    guide: "concurrency",
+    modules: ["Task", "Shared", "SharedMap", "Channel", "Arena"],
+  },
+  {
+    name: "Tests",
+    about: "Checks, whole pages, measurements and models.",
+    guide: "testing",
+    modules: ["Test", "PageTest", "Bench", "Formal", "Values", "Symmetry"],
+  },
+  {
+    name: "Formats and secrets",
+    about: "Bytes, patterns, other formats of text, compression and cryptography.",
+    guide: "security",
+    modules: ["Bytes", "Regex", "Markdown", "Toml", "Compress", "Crypto"],
+  },
+  {
+    name: "Network",
+    about: "Below HTTP: sockets, names and TLS.",
+    guide: "",
+    modules: ["Net", "Dgram", "Dns", "Tls"],
+  },
+  {
+    name: "Numbers of a fixed size",
+    about: "For a file format, a protocol or a column. Everywhere else, Int and Float.",
+    guide: "",
+    modules: [
+      "I8",
+      "I16",
+      "I32",
+      "I64",
+      "I128",
+      "U8",
+      "U16",
+      "U32",
+      "U64",
+      "U128",
+      "F32",
+    ],
+  },
+  {
+    name: "Writing a derive",
+    about: "What a derive of your own reads and builds values with.",
+    guide: "",
+    modules: ["Fields", "Constructors", "Type", "Doc"],
+  },
+]
+
+/** The name of the shelf for the modules that are on none. */
+pub let rest = "Other"
+
+/** The shelves with the modules of `api` that are on each, without the empty ones. */
+pub let filled = (api: Api.t): array<(shelf, array<Api.docModule>)> => {
+  let placed = all->Array.flatMap(shelf => shelf.modules)
+  let named = all
+  ->Array.map(
+    shelf => (
+      shelf,
+      shelf.modules->Array.filterMap(name => Api.find(api, name)),
+    ),
+  )
+  let others = {name: rest, about: "", guide: "", modules: []}
+  Array.concat(
+    named,
+    [(others, api.modules->Array.filter(m => !placed->Array.includes(m.name)))],
+  )
+  ->Array.filter(((_, modules)) => Array.length(modules) > 0)
+}

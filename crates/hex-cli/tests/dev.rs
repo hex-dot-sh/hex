@@ -137,7 +137,7 @@ fn web(message: &str, port: u16) -> String {
          ->Http.get(\"/\", _ => Ok(Http.html(page)))\n    \
          ->Http.get(\"/part\", _ => Ok(Http.html(Html.p([], [Html.text(\"{message}\")]))))\n  \
          Console.error(\"serving\")\n  \
-         Http.serve(app, ~port={port})->Error.context(\"serve\")?\n  Ok()\n}}\n"
+         try Http.serve(app, ~port={port})->Error.context(\"serve\")\n  Ok()\n}}\n"
     )
 }
 

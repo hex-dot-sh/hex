@@ -16,11 +16,12 @@ pub let signIn = (
   db: Sql.t<'d>,
   name: string,
 ): result<Tables.user, Sql.sqlError> => {
-  let known = db->Query.first(Tables.users->Query.filter(u => u.name == name))?
+  let known = try db
+  ->Query.first(Tables.users->Query.filter(u => u.name == name))
   switch known {
   | Some(u) => Ok(u)
   | None => {
-    let made = db->Query.first(Query.insert(Tables.users, {name: name}))?
+    let made = try db->Query.first(Query.insert(Tables.users, {name: name}))
     made->Option.okOr(Sql.Decode(`${name} was not saved`))
   }
   }
@@ -38,7 +39,7 @@ pub let add = (
   ~at: option<Date.t>=?,
 ): result<found, Sql.sqlError> => {
   let row: Tables.noteInsert = {authorId: author.id, title, body, added: ?at}
-  let saved = db->Query.first(Query.insert(Tables.notes, row))?
+  let saved = try db->Query.first(Query.insert(Tables.notes, row))
   switch saved {
   | Some(n) =>
     Ok(

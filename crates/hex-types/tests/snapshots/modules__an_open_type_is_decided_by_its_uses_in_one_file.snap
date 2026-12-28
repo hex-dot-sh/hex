@@ -1,0 +1,25 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let last = Shared.make(None)\\n\\\n             let set = () => Shared.modify(last, (mut v) => { v = Some(1) })\\n\\\n             let wrong = () => Shared.modify(last, (mut v) => { v = Some(\\\"a\\\") })\\n\\\n             let other = () => {\\n  Shared.modify(last, (mut v) => { v = None })\\n  let flag: bool = \\\"a\\\"\\n  flag\\n}\\n\",\n&[],)"
+---
+loaded: [core/prelude.hex, core/Shared.hex]
+last: Shared.t<option<int>>
+set: () => unit
+wrong: () => unit
+other: () => bool
+
+error: mismatched types
+ --> main.hex:3:56
+  |
+2 | let set = () => Shared.modify(last, (mut v) => { v = Some(1) })
+  |                               ---- this use gives `last` the type `Shared.t<option<int>>`
+3 | let wrong = () => Shared.modify(last, (mut v) => { v = Some("a") })
+  |                                                    - this is what is assigned to
+  |                                                        ^^^^^^^^^ expected `option<int>`, found `option<string>`
+
+error: mismatched types
+ --> main.hex:6:20
+  |
+6 |   let flag: bool = "a"
+  |             ---- expected because of this annotation
+  |                    ^^^ expected `bool`, found `string`

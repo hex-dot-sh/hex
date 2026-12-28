@@ -66,7 +66,7 @@ fn numbers_and_comparisons_compile() {
     compile(program, Opt::Speed);
 }
 
-/// The M1 examples in one program: generics, closures, `?`, mutation and
+/// The M1 examples in one program: generics, closures, `try`, mutation and
 /// panics, so landing pads too.
 fn m1_examples() -> Vec<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
@@ -197,6 +197,117 @@ fn the_cache_is_the_same_on_any_number_of_threads() {
         "8 threads leave another object or cache"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// D406: a function's key holds none of the program's numbers, so what is
+/// put before it changes nothing, and what its code refers to is found
+/// under the new numbers: functions, long strings, top-level values,
+/// tables of constants, runtime functions and the places of panics.
+#[test]
+fn a_function_moved_in_the_program_comes_from_the_cache() {
+    let path = std::env::temp_dir().join(format!("hex-backend-moved-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    // On one line each, before the rest and used by `main` alone.
+    let more = "let added = (x: int) => { \
+                Console.log(\"another string that is long enough\"); x + 1 }; \
+                let numbers = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]\n";
+    let source = |first: &str, call: &str| {
+        format!(
+            "{first}let greeting = `a top-level string, ${{1 + 1}} long`\n\
+             let primes = () => [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]\n\
+             let rec sum = (a: array<int>, n: int): int => \
+             if n == 0 {{ 0 }} else {{ a[n - 1] + sum(a, n - 1) }}\n\
+             let say = (s: string) => {{\n  Console.log(greeting)\n  Console.log(s)\n  \
+             Console.log(\"a string too long to be a word\")\n}}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             {call}\n  say(`${{sum(primes(), 16)}}`)\n  Ok()\n}}\n"
+        )
+    };
+    let before = lowered(&source("\n", "say(\"x\")"));
+    let mut first = Cache::load(&path);
+    object_cached(&before, "main", &mut first).unwrap();
+    first.save(&path).unwrap();
+
+    let after = lowered(&source(more, "say(`${added(numbers[3])}`)"));
+    let moved = |name: &str| {
+        let at = |p: &hex_codegen::ir::Program| p.functions.iter().position(|f| f.name == name);
+        (
+            at(&before).expect("compiled"),
+            at(&after).expect("compiled"),
+        )
+    };
+    let mut second = Cache::load(&path);
+    let rebuilt = object_cached(&after, "main", &mut second).unwrap();
+    assert_eq!(rebuilt, object(&after, "main", Opt::None).unwrap());
+    assert!(
+        second.hits() > second.misses(),
+        "{} taken, {} compiled",
+        second.hits(),
+        second.misses()
+    );
+    let (old, new) = moved("Main.sum");
+    assert_ne!(old, new, "the test moves `sum`");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// D406: programs that take turns in one cache, as those of a workspace do,
+/// each get their own object, for every target.
+#[test]
+fn programs_and_targets_share_a_cache() {
+    use hex_codegen::backend::object_cached_for;
+    use hex_codegen::target::Target;
+    let path = std::env::temp_dir().join(format!("hex-backend-shared-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let programs: Vec<_> = m1_examples().iter().map(|text| lowered(text)).collect();
+    let mut plain = Vec::new();
+    for round in 0..2 {
+        let mut at = 0;
+        for name in Target::ALL {
+            let target = Target::parse(name).unwrap();
+            // Only LLVM writes WebAssembly (D390).
+            if target == Target::browser() {
+                continue;
+            }
+            for program in &programs {
+                let mut cache = Cache::load(&path);
+                let object = object_cached_for(program, "main", &mut cache, target).unwrap();
+                cache.save_keeping(&path, 1 << 30).unwrap();
+                if round == 0 {
+                    plain.push(object);
+                } else {
+                    assert_eq!(cache.misses(), 0, "{name}");
+                    assert!(object == plain[at], "{name}: another object");
+                }
+                at += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+/// D406: whatever is in the cache, a blob that is not whole is compiled
+/// again and replaced.
+#[test]
+fn a_damaged_function_is_compiled_again() {
+    let path = std::env::temp_dir().join(format!("hex-backend-damaged-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let program = lowered(&m1_examples()[0]);
+    let mut first = Cache::load(&path);
+    let plain = object_cached(&program, "main", &mut first).unwrap();
+    first.save(&path).unwrap();
+    // The last function's blob ends in its last relocation: ask for one of
+    // a kind that does not exist.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let whole = bytes.clone();
+    let end = bytes.len();
+    bytes[end - 64..].fill(0xff);
+    std::fs::write(&path, &bytes).unwrap();
+    let mut second = Cache::load(&path);
+    assert_eq!(object_cached(&program, "main", &mut second).unwrap(), plain);
+    assert_eq!(second.misses(), 1);
+    second.save(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), whole);
+    let _ = std::fs::remove_file(&path);
 }
 
 /// T451: when functions cannot be compiled, the first of them in the

@@ -29,7 +29,7 @@ let files = (extra: array<(string, string)>): Map.t<string, string> =>
     ),
   )
 
-let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
+let sources: Sources.t = {docJson: "target/doc/doc.json"}
 
 let docSmall = (): string =>
   switch Fs.readText("src/testdata/doc-small.json") {
@@ -42,16 +42,15 @@ let docSmall = (): string =>
   }
   }
 
-// What a site needs besides `content/`: three spec files, `doc.json` and `public/`.
+// What a site needs besides `content/`: `doc.json` and `public/`.
 let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
   Map.fromEntries(
     Array.concat(
       [
-        ("spec/overview.md", "# Overview\n\n## One\n\nText.\n"),
-        ("spec/reference.md", "# Reference\n\n## One\n\nText.\n"),
-        ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
+        ("content/learn/20-how-hex-works.md", Learnfiles.howItWorks),
         ("target/doc/doc.json", docSmall()),
         ("public/search.js", "run()"),
+        ("public/page.js", "page()"),
         ("public/play.js", "run()"),
         ("public/favicon.svg", "<svg/>"),
       ],
@@ -232,7 +231,7 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
   withFiles(app => {
     let html = get(app, "/learn/second")->Http.Response.text
     Test.equal(
-      html->String.includes("<title>Second (Learn) | Hex</title>"),
+      html->String.includes("<title>Second (Learn) | Hex language</title>"),
       true,
     )
     Test.equal(html->String.includes("<h1 id=\"second\">Second</h1>"), true)
@@ -293,7 +292,7 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
       ),
       true,
     )
-    // The first one goes back to the tour, the last has nothing after it.
+    // The first one goes back to the tour, the last goes on.
     let first = get(app, "/learn/first")->Http.Response.text
     Test.equal(
       first
@@ -303,7 +302,10 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
       true,
     )
     let last = get(app, "/learn/last")->Http.Response.text
-    Test.equal(last->String.includes(`rel="next"`), false)
+    Test.equal(
+      last->String.includes(`href="/learn/how-hex-works"><span>Next`),
+      true,
+    )
     // A name in backticks that the library has is a link, as in a chapter.
     Test.equal(
       last->String.includes(`<a href="/std/Option"><code>Option</code></a>`),
@@ -315,27 +317,25 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
   Ok()
 }
 
-let testTheGuidesHaveAPageThatOpensThem = () => {
+let testTheGuidesAreUnderLearn = () => {
   withFiles(app => {
-    // The first guide has `/guides` before it, the last nothing after it.
+    // The guides have no page of their own: `/learn` lists them.
+    Test.equal(get(app, "/guides").status, 404)
+    let learn = get(app, "/learn")->Http.Response.text
+    Test.equal(learn->String.includes("<h2>Guides</h2>"), true)
+    Test.equal(learn->String.includes(`<a href="/guides/data">Data</a>`), true)
+    // The first guide has nothing before it, the last nothing after it.
     let first = get(app, "/guides/data")->Http.Response.text
-    Test.equal(
-      first->String.includes(`<a class="prev" rel="prev" href="/guides">`),
-      true,
-    )
+    Test.equal(first->String.includes("rel=\"prev\""), false)
     Test.equal(first->String.includes("rel=\"next\""), true)
-    let index = get(app, "/guides")->Http.Response.text
-    Test.equal(index->String.includes("<h1>Guides</h1>"), true)
-    Test.equal(index->String.includes(`<a href="/guides/data">Data</a>`), true)
-    Test.equal(index->String.includes(`<a href="/guides/web">Web</a>`), true)
     let html = get(app, "/guides/web")->Http.Response.text
     Test.equal(html->String.includes("rel=\"prev\""), true)
     Test.equal(html->String.includes("rel=\"next\""), false)
-    // The side column opens with the page of the guides, then lists them by their file names: data, then web.
+    // The side column lists them after the project, by their file names.
     Test.equal(
       html
       ->String.includes(
-        `<li><a href="/guides">Guides</a></li><li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`,
+        `<li class="part">Guides</li><li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`,
       ),
       true,
     )
@@ -464,37 +464,9 @@ let testLearnPointsToTheGuidesForOtherLanguages = () => {
   Ok()
 }
 
-// Learn and the reference say where the other is: a lesson teaches, and
-// its chapter has the exact rules.
-let testLearnAndTheReferencePointAtEachOther = () => {
-  let (learn, reference, overview) = withFiles(
-    app => (
-      get(app, "/learn")->Http.Response.text,
-      get(app, "/reference")->Http.Response.text,
-      get(app, "/overview")->Http.Response.text,
-    ),
-  )
-  Test.equal(
-    learn
-    ->String.includes(
-      `the exact rules in <a href="/reference">the language reference</a>.`,
-    ),
-    true,
-  )
-  Test.equal(
-    reference
-    ->String.includes(
-      `To learn Hex, start with <a href="/learn">the lessons</a>`,
-    ),
-    true,
-  )
-  Test.equal(overview->String.includes("To learn Hex, start with"), false)
-  Ok()
-}
-
 // Everything under Learn has one side column: the guides for readers of
-// another language, the lessons, and the steps of the project. Such a guide
-// is under Learn in the header too.
+// another language, the lessons, the steps of the project, and the other
+// guides. All of them are under Learn in the header.
 let testLearnHasOneSideColumn = () => {
   let files = siteFiles(
     [("content/guides/from-go.md", "# Coming from Go\n\nText.\n")],
@@ -542,20 +514,22 @@ let testLearnHasOneSideColumn = () => {
       ->Http.Response.text,
   )
   Test.equal(whole->String.includes(`href="/learn" aria-current="page"`), true)
-  // A guide about an area of the library keeps the column of the guides.
+  // So is a guide about an area of the library, with the same column.
   let web = column("/guides/web")
-  Test.equal(web->String.includes(`<a href="/learn/project">`), false)
-  // The guides for readers of another language are under Learn: they are
-  // not beside an area guide, and not in the list of the guides.
-  Test.equal(web->String.includes(`href="/guides/from-go"`), false)
+  Test.equal(web->String.includes(`<a href="/learn/project">`), true)
+  Test.equal(web->String.includes(`href="/guides/from-go"`), true)
+  // The guides for another language are not in the list of the others.
   let (list, _) = Fs.withMemory(
     files,
     () =>
-      Http.test(Site.router(sources), Http.Request.get("/guides"))
+      Http.test(Site.router(sources), Http.Request.get("/learn"))
       ->Http.Response.text,
   )
-  Test.equal(list->String.includes(`href="/guides/web"`), true)
-  Test.equal(list->String.includes(`href="/guides/from-go"`), false)
+  let below = String.split(list, "<h2>Guides</h2>")->Array.get(1)
+  Test.equal(
+    below->Option.map(part => String.includes(part, "/guides/from-go")),
+    Some(false),
+  )
   Ok()
 }
 
@@ -675,28 +649,15 @@ let testAStepSaysWhatItChanged = () => {
 
 // ---- The header and /docs (LRN3) ---------------------------------------------
 
-let testTheDocsPageLeadsToTheThreeWaysIn = () => {
+let testTheDocsPageLeadsToTheWaysIn = () => {
   withFiles(app => {
     let html = get(app, "/docs")->Http.Response.text
     Test.equal(html->String.includes("<h1>Documentation</h1>"), true)
     // One heading for each way, the same ones as the header.
-    for way in [
-      "/learn\">Learn",
-      "/reference\">Language",
-      "/std\">Library",
-      "/play\">Play",
-    ] {
+    for way in ["/learn\">Learn", "/std\">Stdlib", "/play\">Play"] {
       Test.equal(html->String.includes(`<h2><a href="${way}</a></h2>`), true)
     }
-    // And the books that sit under them.
-    for place in ["/overview", "/stdlib", "/std/all"] {
-      Test.equal(html->String.includes(`href="${place}"`), true)
-    }
-    // The overview is the design, not a short reference (D360).
-    Test.equal(
-      html->String.includes("has the design, and the reasons for it."),
-      true,
-    )
+    Test.equal(html->String.includes(`href="/std/all"`), true)
   })
   Ok()
 }
@@ -716,11 +677,8 @@ let testThePageOfAWayIsMarkedInTheHeader = () => {
         )
     Test.equal(marked("/learn/first", "Learn"), true)
     Test.equal(marked("/learn/project/start", "Learn"), true)
-    Test.equal(marked("/reference", "Language"), true)
-    Test.equal(marked("/overview", "Language"), true)
-    Test.equal(marked("/std/Array", "Library"), true)
-    Test.equal(marked("/stdlib", "Library"), true)
-    Test.equal(marked("/guides/web", "Library"), true)
+    Test.equal(marked("/std/Array", "Stdlib"), true)
+    Test.equal(marked("/guides/web", "Learn"), true)
     Test.equal(marked("/play", "Play"), true)
   })
   Ok()
@@ -735,6 +693,14 @@ let testTheSearchFindsLessonsStepsAndGuides = () => {
     [
       ("lesson", "Hello", Some("Learn"), "/learn/hello"),
       ("section", "Part", Some("Hello"), "/learn/hello#part"),
+      ("lesson", "How Hex works", Some("Learn"), "/learn/how-hex-works"),
+      (
+        "section",
+        "Memory",
+        Some("How Hex works"),
+        "/learn/how-hex-works#memory",
+      ),
+      ("section", "Tasks", Some("How Hex works"), "/learn/how-hex-works#tasks"),
       ("lesson", "Start", Some("Project"), "/learn/project/start"),
       ("guide", "Web", Some("Guides"), "/guides/web"),
     ],

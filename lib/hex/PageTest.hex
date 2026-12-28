@@ -2147,7 +2147,7 @@ let targetsOf = (
   }
   switch (word("closest"), word("find"), word("next"), word("previous")) {
   | (Some(sel), _, _, _) => {
-    let s = read(sel)?
+    let s = try read(sel)
     Ok(
       all
       ->Array.filter(x => (x.at == e.at || inside(e.at, x.at)) && isA(s, x))
@@ -2156,19 +2156,19 @@ let targetsOf = (
     )
   }
   | (_, Some(sel), _, _) => {
-    let s = read(sel)?
+    let s = try read(sel)
     Ok(all->Array.filter(x => inside(x.at, e.at) && isA(s, x))->first)
   }
   | (_, _, Some(sel), _) => {
-    let s = read(sel)?
+    let s = try read(sel)
     Ok(all->Array.slice(index + 1, Array.length(all))->Array.filter(x => isA(s, x))->first)
   }
   | (_, _, _, Some(sel)) => {
-    let s = read(sel)?
+    let s = try read(sel)
     Ok(all->Array.slice(0, index)->Array.toReversed->Array.filter(x => isA(s, x))->first)
   }
   | _ => {
-    let s = read(t)?
+    let s = try read(t)
     let found = all->Array.filter(x => isA(s, x))
     if many { Ok(found) } else { Ok(first(found)) }
   }

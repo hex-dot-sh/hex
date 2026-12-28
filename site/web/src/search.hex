@@ -1,19 +1,18 @@
 // The index of the search (DOC12, D210 (c)): the file `search.json` that a
 // build writes and the server answers, which the script `public/search.js`
 // reads when the search box is first used. One entry for each `pub` item of
-// the library, each module, each `##` chapter of the spec and each `###`
-// section of a chapter. The page `/std/all` (`Listing`) lists the same items
+// the library, each module, each page of `content/` and each `##` of one. The page `/std/all` (`Listing`) lists the same items
 // for a reader without JavaScript.
 //
 // An address is the one a link would have: `Links.item` for an item, with
 // the id `Pages.itemIds` gives it (two items of one name have two ids, so
 // the address is made from the id, never the name), and the route of the
-// chapter for a chapter. The build checks each one as it checks a link.
+// page for a page. The build checks each one as it checks a link.
 
 /**
-One thing the search finds. `kind` is `item`, `module`, `chapter` or
-`section`; `parent` is what it is in (the module of an item, the book of a
-chapter, the chapter of a section); `itemKind` is what an item is (`let`,
+One thing the search finds. `kind` is `item`, `module`, `lesson`, `guide` or
+`section`; `parent` is what it is in (the module of an item, the group of a
+page, the page of a section); `itemKind` is what an item is (`let`,
 `type`, ...); `signature` and `summary` (the first sentence of its doc) are
 there when it has one; `url` is where it is.
 */
@@ -87,43 +86,6 @@ pub let ofLibrary = (api: Api.t): array<entry> => {
   found
 }
 
-/** An entry for each chapter of the books and each `###` under it. */
-pub let ofBooks = (books: array<Spec.book>): array<entry> => {
-  let mut found = []
-  for book in books {
-    for c in book.chapters {
-      let address = Http.href(Links.chapter(book.kind, c.slug))
-      found
-      ->Array.push(
-        {
-          kind: "chapter",
-          name: c.title,
-          parent: Some(Links.label(book.kind)),
-          itemKind: None,
-          signature: None,
-          summary: None,
-          url: address,
-        },
-      )
-      for section in c.entries {
-        found
-        ->Array.push(
-          {
-            kind: "section",
-            name: section.title,
-            parent: Some(c.title),
-            itemKind: None,
-            signature: None,
-            summary: None,
-            url: `${address}#${section.id}`,
-          },
-        )
-      }
-    }
-  }
-  found
-}
-
 /**
 An entry for each page of `content/` and each `##` under it: `lesson` for a
 page of the tour or of the project (its `parent` says which), `guide` for a
@@ -167,17 +129,11 @@ pub let ofContent = (
   found
 }
 
-/** All of the entries of the spec, the lessons and guides, and the library. */
+/** All of the entries: the lessons and guides, then the library. */
 pub let all = (
-  books: array<Spec.book>,
   groups: array<(Content.group, array<Content.page>)>,
   api: Api.t,
-): array<entry> =>
-  Array.concat(ofBooks(books), Array.concat(ofContent(groups), ofLibrary(api)))
-
-/** All of the entries: the spec first, then the library. */
-pub let entries = (books: array<Spec.book>, api: Api.t): array<entry> =>
-  Array.concat(ofBooks(books), ofLibrary(api))
+): array<entry> => Array.concat(ofContent(groups), ofLibrary(api))
 
 /** The entries as JSON: an array of objects, what the script reads. */
 pub let json = (found: array<entry>): Json.t => Json.toJson(found)

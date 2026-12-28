@@ -39,22 +39,20 @@ let at = (seconds: int, f: () => unit): unit =>
   Time.withFixed(Time.fromDate(Date.fromTime(seconds * 1000)), f)
 
 let run = (c: cases): result<unit, Error.t> => {
-  let keys = Jwt.parseKeySet(c.jwks)?
+  let keys = try Jwt.parseKeySet(c.jwks)
   Console.log(`${keys}`)
   check("rs256", c.rs256, keys)
   check("es256", c.es256, keys)
   check("eddsa", c.eddsa, keys)
-  let again = Jwt.parseKeySet(Json.print(Jwt.keySetToJson(keys)))?
+  let again = try Jwt.parseKeySet(Json.print(Jwt.keySetToJson(keys)))
   check("published again", c.rs256, again)
 
-  let secret =
-    Crypto.P256.privateKey(
-      Bytes.fromHex(c.privateKey)->Result.getOr(Bytes.alloc(0)),
-    )?
-  let public =
-    Crypto.P256.publicKey(
-      Bytes.fromHex(c.publicKey)->Result.getOr(Bytes.alloc(0)),
-    )?
+  let secret = try Crypto.P256.privateKey(
+    Bytes.fromHex(c.privateKey)->Result.getOr(Bytes.alloc(0)),
+  )
+  let public = try Crypto.P256.publicKey(
+    Bytes.fromHex(c.publicKey)->Result.getOr(Bytes.alloc(0)),
+  )
   let der = Bytes.fromHex(c.der)->Result.getOr(Bytes.alloc(0))
   Console.log(
     `der: ${Crypto.P256.verifyDer(public, text("hello"), der)} ${Crypto.P256.verifyDer(public, text("hallo"), der)} ${Crypto.P256.verify(public, text("hello"), der)}`,
@@ -64,7 +62,7 @@ let run = (c: cases): result<unit, Error.t> => {
   ->Bytes.writeUInt8(64, (off->Bytes.readUInt8(64)->Option.getOr(0) + 1) % 256)
   let mine = Crypto.P256.sign(secret, text("hello"))
   Console.log(
-    `off the curve: ${Crypto.P256.verify(Crypto.P256.publicKey(off)?, text("hello"), mine)}`,
+    `off the curve: ${Crypto.P256.verify(try Crypto.P256.publicKey(off), text("hello"), mine)}`,
   )
   Console.log(
     `own signature: ${Crypto.P256.verify(public, text("hello"), mine)}`,
@@ -213,7 +211,9 @@ let run = (c: cases): result<unit, Error.t> => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let source = Fs.readText(args->Array.at(-1)->Option.getOr(""))?
-  let read: result<cases, Json.decodeError> = Json.fromJson(Json.parse(source)?)
-  run(read?)
+  let source = try Fs.readText(args->Array.at(-1)->Option.getOr(""))
+  let read: result<cases, Json.decodeError> = Json.fromJson(
+    try Json.parse(source),
+  )
+  run(try read)
 }

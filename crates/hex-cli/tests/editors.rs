@@ -169,6 +169,16 @@ fn toml_string(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The line that says where Helix gets the grammar, and the commit in it.
+fn helix_source(languages: &str) -> (&str, String) {
+    let line = languages
+        .lines()
+        .find(|line| line.starts_with("source = { git = \"https://github.com/hex-dot-sh/hex\""))
+        .expect("languages.toml has the grammar's source");
+    let rev = line.split("rev = \"").nth(1).expect("with a rev");
+    (line, rev.split('"').next().unwrap().to_string())
+}
+
 #[test]
 fn the_configurations_name_what_exists() {
     // Helix: `hex lsp`, and the grammar folder.
@@ -177,14 +187,19 @@ fn the_configurations_name_what_exists() {
     assert!(helix.contains("args = [\"lsp\"]"));
     assert!(helix.contains("language-servers = [\"hex-lsp\"]"));
     assert!(helix.contains("[language-server.hex-lsp]"));
-    assert!(helix.contains("source = { path = \"/path/to/hex/editors/tree-sitter-hex\" }"));
     assert!(helix.contains("subpath = \"editors/tree-sitter-hex\""));
+    assert_eq!(
+        toml_string(&read("editors/zed/extension.toml"), "rev"),
+        [helix_source(&helix).1],
+        "Helix and Zed take the grammar at the same commit"
+    );
     for query in [
         "highlights",
         "injections",
         "locals",
         "indents",
         "textobjects",
+        "rainbows",
     ] {
         let path = repo().join(format!("editors/helix/queries/hex/{query}.scm"));
         assert!(path.is_file(), "{} is missing", path.display());
@@ -425,8 +440,8 @@ fn helix_builds_the_grammar_and_finds_the_queries() {
         .unwrap();
     let languages = read("editors/helix/languages.toml")
         .replace(
-            "/path/to/hex/editors/tree-sitter-hex",
-            grammar.to_str().unwrap(),
+            helix_source(&read("editors/helix/languages.toml")).0,
+            &format!("source = {{ path = \"{}\" }}", grammar.display()),
         )
         .replace(
             "command = \"hex\"",

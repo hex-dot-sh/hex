@@ -205,7 +205,7 @@ Masih di sini (2026-11-14):
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
 | D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
 | D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
-| D395 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
+| D417 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
 | D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
@@ -214,6 +214,13 @@ Masih di sini (2026-11-14):
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
 | D416 | bentuk disetujui; dibuat di branch `wasm`, menunggu tinjauan | `js` di `[native]` boleh beberapa file; program hanya membawa yang dipanggilnya |
+| D397 | diputuskan dan dibuat | Damaera 2026-12-27: benchmark dijalankan di CI (mengubah D61); waktu di macOS hanya dilaporkan |
+| D398 | diputuskan; target dibuat, `Process` belum | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
+| D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
+| D403 | diputuskan dan dibuat | Damaera 2026-12-27: `[build] windows-console = false` di `hex.toml` membuat program Windows tanpa jendela konsol (melengkapi D398) |
+| D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
+| D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
+| D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 
 ---
 
@@ -4148,6 +4155,14 @@ Masih di sini (2026-11-14):
     `NotFound` hilang. Program Rust biasa dengan `Command` kena hal yang
     sama, jadi ini bukan kesalahan Hex. Harganya: `fork` sedikit lebih
     mahal daripada `posix_spawn` untuk proses yang memorinya besar.
+  - **Di macOS dengan `posix_spawn`** (perbaikan, 2026-12-26): `fork`
+    menjalankan handler pustaka sistem di child, dan child mati dengan
+    `SIGKILL` sebelum programnya jalan kalau saat itu thread lain sedang
+    memakai pustaka itu untuk pertama kali. Program C tanpa Hex
+    menunjukkannya juga (44 dari 1500 child mati, nol dengan
+    `posix_spawn`). Alasan memakai `fork` di atas hanya berlaku di Linux.
+    Nama program di `PATH` dari `~env`, dan path relatif dengan `~cwd`,
+    dicari runtime sendiri, karena std memakai `fork` untuk keduanya.
 - **Yang diubah:** stdlib §4: satu baris tentang `run`, `Failed`, sinyal
   dan `wait`; §7: `withMock` memberi juga daftar proses yang dijalankan.
   Dikerjakan di T161.
@@ -12966,7 +12981,7 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** diterapkan di branch `wasm`; butir 2 dan 3 disetujui Damaera
   2026-12-26.
 
-## [2026-12-26] D395. Program browser yang kecil
+## [2026-12-26] D417. Program browser yang kecil
 - **Konteks:** contoh `Ui` dengan lima island 158,7 KB gzip, yang diunduh di
   setiap halaman yang punya island (yang terbuka di D393).
 - **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
@@ -12992,7 +13007,8 @@ dijawab D377 (`0.1.0-pre.1`).
   menurut versi Unicode browsernya (ditulis di reference §13).
 - **Tidak dipakai:** `minsize` (1 % lebih kecil lagi, loop lebih lambat), dan
   mengurangi inlining IR (tidak lebih kecil).
-- **Nomor:** D395 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Nomor:** semula D395, yang di `main` dipakai `hex build` yang berhenti
+  kalau tidak ada yang berubah; diganti saat `main` digabung (2026-12-28).
 - **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
 
 ## [2026-12-26] D396. Satu perintah untuk server dan program browsernya
@@ -13168,7 +13184,7 @@ dijawab D377 (`0.1.0-pre.1`).
 
 - **Konteks:** contoh `Ui` sekarang punya 20 island dan 19 halaman, dan
   programnya 584 KB (164 KB gzip) dengan 109 KB JavaScript. Damaera minta
-  ukurannya dikecilkan (lanjutan D395).
+  ukurannya dikecilkan (lanjutan D417).
 - **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
   1. **Letak field ditulis di instruksinya.** LLVM menulis `i32.load
      offset=40` hanya kalau tahu alamatnya tetap di dalam objek; sebelumnya
@@ -13271,3 +13287,406 @@ dijawab D377 (`0.1.0-pre.1`).
   karena enam file kecil dikompres sendiri-sendiri.
 - **Status:** bentuk `js = [...]` disetujui (Damaera, 2026-12-28); dibuat di
   branch `wasm`, menunggu tinjauan
+
+## [2026-12-26] D395. `hex build` berhenti kalau tidak ada yang berubah (melengkapi D69 dan D383)
+- **Konteks:** cache fungsi (D69) dan cache unit (D383) hanya melewati
+  codegen. Build tanpa perubahan tetap mengecek, menurunkan ke IR dan menaut
+  seluruh program: 2,3–3 s untuk 100.000 baris, lawan 0,07 s di Go.
+- **Keputusan (Damaera, 2026-12-26):** build yang berhasil menulis
+  `target/cache/<binary>.stamp`. Build berikutnya berhenti di awal kalau
+  semuanya masih sama:
+  - isi setiap file yang dibaca: sumber, dependency, file `Fs.embed*` dan
+    migrasi;
+  - daftar file `.hex` di tiap `src/`, karena file baru bisa mengganti arti
+    nama modul;
+  - `hex.toml`, opsi build, `hex`, runtime, crate native, `cc`, dan variabel
+    lingkungan yang dibaca linker;
+  - binary-nya: ukuran, waktu tulis, inode dan izin.
+- **Rincian:**
+  - Yang dicatat adalah isi yang benar-benar dibaca build, bukan isi file
+    saat build selesai. File yang disimpan di tengah build tetap dianggap
+    perubahan.
+  - Program dengan peringatan tidak dicatat, supaya peringatannya muncul di
+    setiap build.
+  - Hanya `hex build`. `hex dev`, `hex test` dan `hex prof` tetap mem-build.
+  - Crate native tetap diperiksa `cargo` di setiap build.
+  - `HEX_BUILD_STATS` mencetak "up to date".
+- **Batas:** `cc` di macOS hanya perantara, jadi Xcode yang diperbarui tidak
+  terlihat. Hapus binary atau `target/` untuk menaut ulang.
+- **Nomor:** D392–D394 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D397. Benchmark dijalankan di CI (mengubah D61)
+- **Konteks:** suite penuh butuh mesin yang tenang, dan laptop ini hampir
+  tidak pernah tenang, jadi tabel angka akhir M7 (T436) tertunda sejak
+  2026-12-23. Runner GitHub tidak menjalankan pekerjaan lain selama satu
+  job, tetapi mesinnya berganti tiap kali dan hostnya dipakai bersama.
+- **Keputusan (Damaera, 2026-12-27):** benchmark di CI saja. Bentuknya
+  (`.github/workflows/bench.yml`):
+  - **Hitungan:** `bench/check.sh --stats-only` di setiap push ke `main`
+    dan pull request yang menyentuh kode, di macOS arm64, Linux arm64 dan
+    x86-64, dibandingkan persis dengan `bench/baseline/*-stats.tsv`.
+  - **Suite penuh:** dijalankan dengan tangan. Baseline waktu tidak bisa
+    dipakai di mesin yang berganti, jadi job yang sama mem-build commit
+    lama juga dan keduanya diukur bergantian (`bench/check.sh
+    --against`). Yang lebih lambat 10% di kedua putaran gagal.
+  - PostgreSQL dan SQLite hanya di Linux: runner macOS tidak punya Docker.
+- **Akibatnya:** angka req/s dan ms dari CI tidak dibandingkan dengan
+  angka M5 dan M6 di `docs/bench/`, yang dari Apple M3 Pro. Yang bisa
+  dibaca bersama adalah rasio terhadap Go dan Rust, dan itu pun
+  bergantung CPU-nya. `bench/baseline/darwin-arm64.tsv` tetap ada untuk
+  dijalankan di laptop. Kalimat di overview ("Benchmarks and targets")
+  diubah menurut ini.
+- **Nomor:** D392–D396 dipakai branch lain; D397 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** dibuat. Hitungan dan suite penuh jalan di ketiga runner
+  (2026-12-27); suite penuh 29 menit di Linux arm64, 40 menit di macOS dan
+  61 menit di Linux x86-64.
+- **Diubah (Damaera, 2026-12-27):** waktu di macOS hanya dilaporkan dan tidak
+  lagi menggagalkan suite (`TIMINGS=report`). Suite pertama yang benar
+  merah di sana pada tiga baris yang instruksinya sama di kedua commit;
+  waktu sort saja berkisar 242 sampai 489 ms dalam satu job. Hitungan dan
+  angka yang hilang tetap gagal, dan waktu di Linux tetap dijaga.
+
+## [2026-12-27] D398. Windows sebagai target build (mengubah D113)
+- **Konteks:** D113 menunda Windows sampai ada keputusan baru. Yang
+  dibutuhkan adalah hasil build yang jalan di Windows, misalnya game yang
+  dibuat dengan Hex, bukan `hex` yang jalan di Windows.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `hex build --target x86_64-windows` dari macOS dan Linux, dengan ABI
+    mingw dan `zig cc` (seperti D88). `hex` untuk Windows, MSVC, dan
+    Windows arm64 tidak termasuk.
+  - Targetnya dibuat sekarang, di branch yang sama dengan CI-nya. (Semula
+    sesudah v0.1; diubah Damaera di hari yang sama.) Branch `wasm` (D390)
+    mengubah codegen dan runtime yang sama, jadi salah satunya harus
+    menyesuaikan saat digabung.
+  - CI-nya dibuat sekarang: `.github/workflows/windows.yml` mem-build di
+    Linux dan menjalankan `.exe` di runner Windows asli, jadi Wine (D88)
+    tidak dipakai. Workflow ini terpisah dari `ci.yml`.
+- **Yang diuji di Windows** (`scripts/windows.sh`): `examples/m1` dan
+  program di `crates/hex-cli/tests/windows`, debug dan `--release`; keluaran
+  dan statusnya harus sama dengan di mesin yang mem-build.
+- **Tahapan** (menggantikan T142–T144):
+  1. target di codegen, linker, dan runtime inti, sampai hello world jalan;
+  2. `examples/m1` dengan kedua backend: `Task`, file, waktu, jaringan;
+  3. crate `[native]` untuk Windows;
+  4. program tanpa jendela konsol (dibuat, D403), server HTTP (dibuat), dan
+     `Process`, yang sekarang menjawab dengan error.
+- **Nomor:** D392–D397 dipakai branch lain; D398 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan dan dibuat, kecuali `Process`.
+
+## [2026-12-27] D401. Kunci SQLite menunggu sebentar sebelum tidur
+- **Konteks:** di CI, query SQLite dari 8 task di Linux hanya 0,50× sampai
+  0,73× Go (`docs/bench/m7.md`). Hampir semua waktu tunggu ada di kunci
+  memori bersama WAL di dalam SQLite, yang dipakai bersama semua koneksi.
+- **Pilihan:** (a) mengganti kunci SQLite lewat
+  `sqlite3_config(SQLITE_CONFIG_MUTEX)`, antarmuka resminya; (b) menambal
+  sumber SQLite; (c) dibiarkan.
+- **Dibuat:** (a), di `crates/hex-runtime/src/sqlite_lock.rs`. Tetap mutex
+  pthread, tetapi thread mencoba lagi paling banyak 10 kali, dengan jeda
+  yang memanjang, sebelum tidur; tidak di mesin satu core. Tanpa
+  dependency baru, dan perilaku `Sqlite` tidak berubah.
+- **Batas:** kalau kode native lain di program yang sama sudah memakai
+  SQLite lebih dulu, SQLite menolak penggantian dan memakai kuncinya
+  sendiri. Di program untuk Windows (D398) SQLite selalu memakai
+  kuncinya sendiri.
+- **Nomor:** pesan commit-nya menyebut D398, yang di `main` lebih dulu dipakai
+  untuk Windows; D399 dan D400 dipakai branch `wasm` (diperiksa 2026-12-27).
+- **Status:** dibuat. Di CI, Linux x86-64 250 → 542 ribu query/detik (Go
+  517), Linux arm64 534 → 889 ribu (Go 724).
+
+## [2026-12-27] D404. Keaslian arsip rilis (REL9)
+- **Pertanyaan:** apa yang menyertai arsip rilis selain SHA-256.
+- **Opsi:** (a) attestation GitHub: catatan bertanda tangan bahwa arsip
+  dibangun workflow repo ini dari commit itu, diperiksa dengan `gh
+  attestation verify`; (b) tanda tangan `minisign` dengan kunci sendiri,
+  yang harus disimpan dan bisa hilang; (c) SHA-256 saja.
+- **Keputusan (Damaera, 2026-12-27):** (a), seperti di rencana rilis. Catatannya masuk log publik
+  Sigstore, jadi hanya dibuat untuk tag, tidak untuk latihan.
+- **Batas:** `install.sh` hanya memeriksa SHA-256; attestation untuk yang
+  ingin memeriksa sendiri.
+- **Status:** dibuat di workflow rilis; belum pernah jalan, menunggu tag
+  pertama.
+
+## [2026-12-27] D402. Build setelah edit: hitungan referensi di banyak thread, dan mimalloc untuk `hex`
+- **Konteks:** build debug 100.000 baris setelah satu edit butuh 2,05 s.
+  Diukur per tahap: cek tipe 451 ms, penyisipan hitungan referensi 440 ms,
+  Cranelift 416 ms, penurunan ke IR 229 ms. Hampir semuanya di satu core.
+- **Keputusan (Damaera, 2026-12-27):**
+  - `rc::insert_all` mengerjakan fungsi di banyak thread
+    (`hex_codegen::threads`). `Modes::infer` dan `escape` tetap di satu
+    thread, karena melihat seluruh program. Program sampai 256 fungsi
+    tidak memulai thread. Stack tiap thread 1 GiB, seperti `hex` (D240).
+  - `hex` memakai mimalloc sebagai allocator, lewat
+    `hex_runtime::alloc::Mimalloc`, yang juga dipakai
+    `libhex_runtime.a` (D365). Tidak ada crate baru di pohon dependency.
+- **Hasil:** binary-nya sama byte demi byte dengan sebelumnya, debug dan
+  `--release`. Diukur bergantian di laptop yang sibuk (median 10 build):
+  2,70 s menjadi 1,90 s; memori puncak 459 MB menjadi 531 MB.
+- **Belum:** Cranelift masih menerjemahkan semua fungsi walau satu yang
+  berubah, dan cek tipe masih di satu thread.
+- **Nomor:** D399–D401 dipakai branch lain.
+- **Status:** dibuat di branch `build-up-to-date`.
+
+## [2026-12-27] D403. Program Windows tanpa jendela konsol (melengkapi D398)
+- **Konteks:** program Windows biasanya membuka jendela konsol hitam di
+  belakang jendelanya sendiri, yang tidak diinginkan untuk game.
+- **Opsi:** (a) kunci di `hex.toml`; (b) flag `hex build`, yang harus
+  diingat di setiap build.
+- **Keputusan (Damaera, 2026-12-27):** (a), `[build] windows-console =
+  false`. Bawaannya `true`. Berlaku untuk build debug dan `--release`,
+  tidak berpengaruh di sistem lain, dan yang dibaca hanya `hex.toml`
+  program itu sendiri, bukan milik dependency (seperti `tzdata`, D170).
+- **Akibat:** yang dicetak program, juga pesan `panic`, hanya terlihat
+  kalau keluarannya dialihkan (`game.exe > log.txt`).
+- **Nomor:** D399–D402 dipakai branch lain; D403 belum dipakai di
+  branch atau worktree mana pun (diperiksa 2026-12-27).
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-27] D406. Cache debug berkunci IR: fungsi yang sama tidak diterjemahkan lagi (mengubah D69)
+- **Konteks:** cache fungsi (D69) memakai kunci dari CLIF, jadi setiap build
+  menerjemahkan semua fungsi ke Cranelift dulu, walau satu yang berubah:
+  sekitar 0,33 s dari build 100.000 baris sesudah D402.
+- **Keputusan (Damaera, 2026-12-27):** kuncinya hash IR fungsi
+  (`hex_codegen::key`), dihitung di banyak thread. Fungsi yang ada di cache
+  tidak diterjemahkan; yang disimpan kode jadinya dan relokasinya
+  (`backend/stored.rs`).
+- **Rincian:**
+  - Kunci tidak memuat nomor milik program. Fungsi, string panjang, nilai
+    top-level dan tabel dinomori menurut urutan muncul di fungsi itu, jadi
+    perubahan di tempat lain tidak mengubahnya.
+  - Kunci memuat identitas berkas `hex` (jalur, ukuran, waktu tulis), karena
+    perubahan cara menerjemahkan tidak terlihat di IR. `hex` yang diganti
+    mengompilasi ulang sekali.
+  - `hex` debug, yang dipakai test, mengompilasi ulang setiap fungsi dari
+    cache dan membandingkannya.
+  - Fitur `incremental-cache` Cranelift tidak dipakai lagi.
+- **Hasil:** 100.000 baris sesudah satu edit, median: 2,08 s sebelum D402,
+  1,43 s sesudahnya, 1,17 s sekarang; build pertama 1,57 s menjadi 1,50 s.
+  Object file sama byte demi byte dengan sebelumnya. File cache
+  `examples/m6` 2,44 MB menjadi 1,79 MB.
+- **Nomor:** D405 dipakai branch lain.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D407. Runtime Windows ikut di arsip rilis (REL4, REL14, melengkapi D398)
+- **Konteks:** arsip rilis hanya membawa runtime untuk mesinnya sendiri,
+  jadi `hex` yang dipasang dari rilis tidak bisa `--target
+  x86_64-windows`. Rencana rilis mengusulkan arsip runtime sendiri yang
+  diunduh saat dipakai, karena keempat runtime bersama-sama besar.
+- **Diukur:** runtime Windows 24 MB, terkompres 7,3 MB. Arsip macOS arm64
+  naik dari 43,5 MB menjadi sekitar 51 MB.
+- **Keputusan (Damaera, 2026-12-28):** runtime Windows ikut di setiap
+  arsip, di `bin/runtimes/x86_64-windows/`, dan `install.sh` memasangnya.
+  `zig` tetap dipasang sendiri oleh pemakai. Runtime Linux dan macOS untuk
+  `--target` belum diputuskan (REL14).
+- **Cara:** `scripts/release-windows.sh` membangunnya sekali dari commit
+  rilis, dan `scripts/release.sh` menolak runtime dari commit lain.
+  Workflow rilis membuat `.exe` dengan `hex` dari keempat arsip, lalu
+  menjalankannya di Windows.
+- **Nomor:** D399–D406 sudah dipakai; D407 belum dipakai di branch atau
+  worktree mana pun (diperiksa 2026-12-28).
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D408. Nama ekstensi VS Code, dan editor mana yang diajukan sekarang (REL21)
+- **Penerbit (Damaera, 2026-12-28):** `hex-dot-sh`, sama dengan organisasi
+  GitHub-nya. Kosong di Marketplace dan Open VSX hari itu; id penerbit
+  tidak bisa diganti sesudah dibuat.
+- **Nama ekstensi:** `hex-lang`, dengan nama tampilan "Hex Language".
+  Marketplace meminta keduanya unik, sedangkan nama `hex` dan nama tampilan
+  "hex" sudah dipakai ekstensi lain. Dipilih saat mengerjakan; masih bisa
+  diganti sebelum terbit pertama.
+- **Token:** Microsoft menghentikan token untuk semua organisasi pada
+  2027-01-27. Unggahan pertama lewat halaman penerbit tanpa token;
+  berikutnya `scripts/vscode-publish.sh`, yang di GitHub Actions memakai
+  Trusted Publishing.
+- **Zed dan Helix diajukan sekarang.** Pengajuan Zed dibuka dan ditulis
+  Damaera sendiri: `AI_POLICY.md` mereka melarang agen mengajukan. Helix
+  belum punya kebijakan, tapi pengelolanya menyukai kebijakan Ghostty
+  (diskusi 15408): pemakaian AI disebut, dan pengirimnya memahami isinya.
+- **Neovim menunggu.** nvim-lspconfig meminta sekitar 100 bintang atau
+  bukti pemakaian lain. nvim-treesitter meminta filetype yang dikenal
+  Neovim, dan di sana `.hex` adalah Intel HEX. `editors/neovim/` jalan
+  tanpa keduanya.
+- **Nomor:** D405 dan D407 dipakai branch lain.
+- **Status:** diputuskan; belum terbit dan belum diajukan.
+
+## [2026-12-28] D409. Operator `??`: nilai cadangan untuk `option`
+- **Konteks:** Damaera meminta `a ?? b` yang berarti `a->getOr(b)`, "kek JS
+  gitu". Spec (reference §3) belum punya `??`. Perilaku compiler sekarang
+  (0.1.0-pre.4, dijalankan):
+  - `r??` adalah dua `?`: pada `result<result<int, string>, string>` kedua
+    lapis error dipropagasi. `hex fmt` juga mengubah `r ? ?` dan `(r?)?`
+    menjadi `r??`. Bentuk ini tidak ada di `lib/`, `examples/`, `bench/`
+    dan `site/`.
+  - `a ?? 3` adalah error sintaks, jadi tidak ada kode sah berbentuk
+    `a ?? nilai` yang artinya berubah, kecuali yang di poin 4.
+  - `getOr` menghitung cadangannya selalu: `Some(1)->Option.getOr(loud(2))`
+    menjalankan `loud`, dan `o->Option.getOr(return 7)` keluar dari fungsi
+    juga kalau `o` adalah `Some`.
+  - `a || return x` sudah sah, dan sisi kanannya malas.
+  - `a->Option.getOr(b)->Option.getOr(3)` dengan `a` dan `b` option
+    ditolak: cadangan `getOr` harus `'a`, bukan `option<'a>`.
+- **Pertanyaan 1, kapan sisi kanan dihitung:**
+  - (a) hanya kalau `a` adalah `None`, seperti JS dan `||`;
+  - (b) selalu, persis `getOr`.
+  - **Usulan:** (a). `a ?? return x` dan `a ?? mahal()` hanya berguna kalau
+    malas. Hasilnya sama dengan `getOr` kecuali sisi kanannya punya efek.
+  - **Keputusan (Damaera, 2026-12-28):** (a). Sisi kanan yang terakhir
+    bertipe `'a`, sudah bukan option.
+- **Pertanyaan 2, tipe sisi kiri:**
+  - (a) `option` saja;
+  - (b) `option` dan `result`.
+  - **Usulan:** (a). Pada `result`, error-nya hilang tanpa terlihat,
+    padahal §11 meminta error terlihat; `Result.getOr` tetap ada untuk yang
+    sengaja. Dengan (a) `o => o ?? 0` juga bisa disimpulkan tanpa anotasi.
+    Error untuk `result` menyarankan `Result.getOr` atau `?`. (b) bisa
+    ditambah nanti tanpa merusak kode; sebaliknya tidak.
+  - **Keputusan (Damaera, 2026-12-28, disampaikan lewat sesi Orca lain):**
+    (a), `option` saja. `Result.getOr` tidak berubah, dan `??` pada `result`
+    adalah error tipe yang menyarankan `Result.getOr`. Satu `?` juga tidak
+    berubah: `f()? ?? b` harus jalan untuk `result` berisi option, dengan
+    test.
+- **Pertanyaan 3, prioritas dan rantai:**
+  - (a) cara JS: paling longgar di atas `=`, dan campuran langsung dengan
+    `&&` atau `||` adalah error yang meminta kurung;
+  - (b) cara Swift: lebih kuat dari perbandingan, jadi `a ?? 0 > 5` berarti
+    `(a ?? 0) > 5`.
+  - **Usulan:** (a), dengan asosiasi kanan: `a ?? b ?? 3` adalah
+    `a ?? (b ?? 3)`, yang bertipe benar untuk `a` dan `b` option dan
+    hasilnya sama dengan JS. `a ?? 0 > 5` dibaca `a ?? (0 > 5)`, seperti
+    JS; untuk `option<int>` itu error tipe, dengan saran kurung. Cadangan
+    terakhir harus nilai, bukan option: untuk `option ?? option` tanpa
+    nilai akhir, error-nya menyarankan `Option.orElse`.
+  - **Keputusan (Damaera, 2026-12-28):** (a), sesuai usulan: campuran butuh
+    kurung.
+- **Pertanyaan 4, `x??` yang sekarang berarti dua kali `?`:**
+  - (a) `??` selalu satu operator; propagasi dua kali ditulis `(x?)?`;
+  - (b) parser menebak dari yang mengikutinya. `x ?? -1` dan `x??(y)` punya
+    dua arti, jadi butuh aturan tambahan.
+  - **Usulan:** (a). `x??` tanpa sisi kanan menjadi error yang menyarankan
+    `(x?)?`, dan `hex fmt` mempertahankan kurung itu. `x?` lalu cadangan
+    ditulis `x? ?? 0`. Ini perubahan yang merusak untuk kode yang memakai
+    `x??`.
+  - **Keputusan (Damaera, 2026-12-28):** (a).
+- **Di luar tugas ini:** `??` di lambda `Query` (menjadi `coalesce` di SQL)
+  tetap ditolak dengan error "tidak didukung" yang sudah ada. `getOr` di
+  stdlib, contoh dan dokumentasi tidak diganti massal.
+- **Nomor:** D407 dan D408 dipakai branch lain; D409 belum dipakai di
+  branch atau worktree mana pun (diperiksa 2026-12-28).
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D410. `try` menggantikan `?` untuk meneruskan error
+- **Konteks:** Damaera merasa `x?` tidak familier. Sekitar 390 baris Hex di
+  repo ini memakainya, juga spec, dokumentasi dan paket lain.
+- **Keputusan (Damaera, 2026-12-28):** `try x`, bukan `x?`. Artinya sama:
+  nilai `Ok`, atau keluar dari fungsi dengan error lewat `From`.
+- **Pertanyaan, `catch`:**
+  - (a) tidak ada; error ditangani dengan `switch`;
+  - (b) `try x catch { | E => nilai }`: cabangnya mencocokkan error dari
+    satu `result` itu, singkatan dari `switch` dengan `| Ok(v) => v`;
+  - (c) blok seperti JS, yang menangkap error dari semua `try` di dalamnya.
+  - **Usulan:** (b). Bentuknya dikenal dari JS dan ReScript, tetap sebuah
+    ekspresi, dan tipe error-nya tetap satu dan dicek lengkap. `panic`
+    tidak tertangkap. (c) harus menyatukan beberapa tipe error.
+  - **Keputusan (Damaera, 2026-12-28):** (b).
+- **Prioritas (pilihan saat dibuat):** awalan setingkat `-` dan `!`, seperti
+  `await` di JS. `try a->f(b) ?? c` berarti `(try a->f(b)) ?? c`; untuk
+  meneruskan rantai ditulis `(try x)->g`.
+- **`?` lama (Damaera, 2026-12-28):** dihapus. `x?` menjadi error yang
+  menyarankan `try x`. `try` dan `catch` menjadi kata kunci. Bentuk
+  `x??` dan `x? ?? b` di D409 karena itu tidak ada lagi: tulis
+  `try try x` dan `try x ?? b`.
+- **Di luar repo ini:** paket htmx, Turso, Ui dan Cloudflare masih memakai
+  `?` dan harus diubah sebelum memakai versi ini.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D411. Cek tipe per file di banyak thread
+- **Konteks:** sesudah D406, cek tipe adalah tahap terbesar yang masih di
+  satu thread: sekitar 0,40 s dari build 100.000 baris (217 file). Diukur
+  2026-12-28, di mesin yang sedang dipakai:
+
+  | Bagian | Waktu |
+  | --- | ---: |
+  | Isi file, satu demi satu (terlama satu file: 6 ms) | 0,27 s |
+  | Closure dan `let mut` (`escape`) | 0,07 s |
+  | Menyelesaikan 353.588 tipe ekspresi (`finish`) | 0,04 s |
+  | Membaca query (`read_lambdas`) | 0,02 s |
+
+- **Opsi cara:**
+  - (a) Paralel: setiap file dicek oleh `Checker` sendiri, begitu semua file
+    yang dipakainya selesai. Berlaku juga untuk build pertama.
+  - (b) Cache di disk per file. Span dan `DefId` bernomor untuk seluruh
+    program, jadi satu edit menggeser nomor semua file sesudahnya. Penurunan
+    ke IR juga membaca semua tipe ekspresi, jadi semuanya tetap harus
+    dimuat. Lebih rumit, dan cache yang salah berarti error tipe yang
+    hilang.
+  - **Usulan:** (a).
+- **Yang menghalangi:** hasil cek satu file sekarang bisa bergantung pada
+  file yang tidak dipakainya. Dicoba 2026-12-28:
+  - `Store.box` adalah `Shared.make([])`, tipenya belum diketahui. `A`
+    memakainya dengan `int`, `B` dengan `string`. Yang dibaca lebih dulu
+    menang, dan errornya muncul di file yang lain.
+  - `pub let tall = x => x.height + 1` di `Other`, yang tidak menyebut
+    `Point`. Kalau `main` menyebut `Point` sebelum `Other`, program lolos;
+    kalau urutannya ditukar, `Other` gagal dengan "no type has a field
+    `height`".
+- **Arahan (Damaera, 2026-12-28):** program Hex harus bisa berjalan dengan
+  minim anotasi. Dua usulan pertama (tipe nilai `pub` wajib jelas di filenya,
+  dan nama field hanya dicari di modul yang dipakai) ditolak, karena
+  menambah anotasi.
+- **Usulan 1, nama field (mengubah D373):** calonnya tipe dari semua file
+  program, tidak bergantung urutan. Yang terdekat menang: file itu sendiri,
+  lalu modul yang dipakainya (langsung atau tidak), lalu file lain. Anotasi
+  hanya diminta kalau di tingkat terdekat ada lebih dari satu. Aturan D373
+  tentang tipe yang boleh dipakai tetap.
+  - Contoh `Other` di atas selalu lolos, dan sebagian kode yang sekarang
+    ambigu menjadi lolos.
+  - Yang bisa menjadi error: field yang hanya ada di dua tipe atau lebih,
+    semuanya di file yang tidak dipakai. Sekarang itu lolos atau gagal
+    menurut urutan file.
+- **Usulan 2, nilai `pub` yang tipenya belum diketahui di filenya:** tetap
+  ditentukan pemakainya, tanpa anotasi. Kalau dua pemakai berbeda, itu tetap
+  error, dan pesannya menunjuk kedua pemakaian.
+- **Rancangan (a):**
+  1. Resolver mencatat file mana yang dipakai setiap file.
+  2. Deklarasi `type` semua file dibaca dulu, sebelum isi fungsi mana pun:
+     isinya hanya anotasi, jadi tidak butuh hasil cek fungsi. Lalu usulan 1
+     dan 2 dibuat, masih di satu thread, dengan test yang menukar urutan
+     file. `examples/`, `site/`, `lib/` dan paket htmx, Turso, Ui,
+     Cloudflare harus tetap lolos tanpa anotasi baru.
+  3. Keadaan `Checker` dipisah: milik file (substitusi, literal, frame), dan
+     hasil yang dibaca file lain (tipe, skema, `impl`, trait, tabel). Hasil
+     terbit sekali saat file selesai, dan tidak berubah lagi. Kalau nilai
+     `pub` sebuah file masih punya tipe terbuka (usulan 2), file yang
+     memakainya, langsung atau tidak, dicek berurutan seperti sekarang.
+  4. `finish` dan `read_lambdas` ikut per file. Nomor query dan variabel
+     tipe, urutan `impl`, dan urutan error disusun ulang menurut urutan
+     file, supaya tidak bergantung pada thread.
+  5. `escape` per file dengan urutan yang sama.
+  6. Baru dijalankan di banyak thread, dengan `threads::each_on`.
+- **Pengaman:** hasil dengan `HEX_BUILD_THREADS=1` dan banyak thread harus
+  sama: error yang sama dengan urutan yang sama, dan binary identik byte
+  demi byte. Langkah 2 sampai 5 bisa digabung ke `main` satu per satu.
+- **Perkiraan, belum diukur:** 0,40 s menjadi 0,10–0,15 s di proyek uji, yang
+  modulnya hampir tidak saling memakai (rantai terpanjang 1% dari baris).
+  Di proyek yang modulnya berantai hasilnya jauh lebih kecil: rantai
+  terpanjang `site/web` 50% dan paket Ui 64%, jadi paling cepat 1,5–2 kali.
+  Proyek itu di bawah 10.000 baris, dan cek tipenya sudah puluhan ms.
+- **Usulan 1 dibuat (Damaera, 2026-12-28):**
+  - `Checker::declarations` membaca trait, kepala `impl`, tipe dan derive
+    semua file dulu; `Checker::items` lalu mengecek nilainya. Error tetap
+    dilaporkan menurut urutan kode.
+  - Resolver mencatat file mana yang dipakai setiap file (`file_uses`).
+  - Bukan calon, seperti sebelumnya: tipe yang dideklarasikan di bawah
+    pemakaiannya di file yang sama, dan tipe di file yang memakai file ini,
+    karena anotasi di sini tidak bisa menyebutnya.
+  - Dicek: semua contoh, situs dan bench, paket htmx dan Turso, juga Ui dan
+    Cloudflare dengan compiler branch `wasm`. Hasilnya sama dengan
+    sebelumnya, tanpa anotasi baru. Binary yang dibandingkan identik, dan
+    waktu build tidak berubah.
+- **Usulan 2 dibuat (2026-12-28):** programnya tidak berubah; error tipe
+  sekarang juga menunjuk pemakaian yang menentukan tipenya, "this use gives
+  `box` the type `Shared.t<array<int>>`", di file mana pun.
+- **Nomor:** D407 sampai D410 dipakai yang lain.
+- **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.

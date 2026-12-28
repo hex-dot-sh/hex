@@ -202,3 +202,8 @@ pub unsafe extern "C" fn hex_export_native_listen(
         unsafe { __hex_slot.assume_init() }
     }
 }
+
+pub fn double(n: i128) -> i128 {
+    n * 2
+}
+::hex_ffi::wide_abi! { # [doc = r" # Safety"] # [doc = r""] # [doc = r" Object arguments are live Hex values and stay owned by the caller."] # [doc = r" The caller owns the returned object."] # [allow (non_snake_case)] # [no_mangle] pub unsafe extern "C" fn hex_export_native_double (n : i128) -> i128 { match :: hex_ffi :: guard (|| { let __hex_arg0 = unsafe { < i128 as :: hex_ffi :: HexValue > :: from_abi (n) } ; { let __hex_result = double (__hex_arg0) ; < i128 as :: hex_ffi :: HexValue > :: into_abi (__hex_result) } }) { Some (value) => value , None => unsafe { std :: mem :: zeroed () } , } } }

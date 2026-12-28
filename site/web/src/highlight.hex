@@ -82,12 +82,16 @@ let makeSource = (code: string): source => {
 
 // The text between the characters `from` and `stop`.
 let cut = (s: source, from: int, stop: int): string =>
-  String.unsafeSlice(s.code, s.offs->Array.unsafeGet(from), s.offs->Array.unsafeGet(stop))
+  String.unsafeSlice(
+    s.code,
+    s.offs->Array.unsafeGet(from),
+    s.offs->Array.unsafeGet(stop),
+  )
 
 // The reserved keywords (reference §1).
 let isKeyword = (word: string): bool =>
   switch word {
-  | "and" | "as" | "break" | "continue" | "derive" | "downto" | "else" | "false" | "for" | "if" | "impl" | "in" | "include" | "let" | "module" | "mut" | "opaque" | "open" | "pub" | "rec" | "return" | "self" | "switch" | "to" | "trait" | "true" | "type" | "where" | "while" =>
+  | "and" | "as" | "break" | "catch" | "continue" | "derive" | "downto" | "else" | "false" | "for" | "if" | "impl" | "in" | "include" | "let" | "module" | "mut" | "opaque" | "open" | "pub" | "rec" | "return" | "self" | "switch" | "to" | "trait" | "true" | "try" | "type" | "where" | "while" =>
     true
   | _ => false
   }
@@ -307,7 +311,9 @@ pub let tokens = (code: string): array<token> => {
         }
         inTemplate = true
         firstPart = true
-      } else if depth > 0 && c == '}' && openBraces->Array.unsafeGet(depth - 1) == 0 {
+      } else if depth > 0
+        && c == '}'
+        && openBraces->Array.unsafeGet(depth - 1) == 0 {
         if plain >= 0 {
           out->Array.push({kind: Plain, text: cut(s, plain, i)})
           plain = -1
@@ -343,7 +349,10 @@ pub let tokens = (code: string): array<token> => {
     // A `${` that never closes: the template is cut at the outermost one,
     // and the rest is a single token.
     out = out->Array.slice(0, openTokens->Array.unsafeGet(0))
-    out->Array.push({kind: TemplateLit, text: cut(s, openAt->Array.unsafeGet(0), s.n)})
+    out
+    ->Array.push(
+      {kind: TemplateLit, text: cut(s, openAt->Array.unsafeGet(0), s.n)},
+    )
   } else if plain >= 0 {
     out->Array.push({kind: Plain, text: cut(s, plain, s.n)})
   }

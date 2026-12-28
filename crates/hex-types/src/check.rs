@@ -37,7 +37,7 @@
 //! `let ... else` must never finish (§4). `for` loops over arrays and
 //! integer ranges (D20).
 //!
-//! `x?` gives the `Ok` value of a `result`, or returns its error converted
+//! `try x` gives the `Ok` value of a `result`, or returns its error converted
 //! into the function's error type: the same type, or through a constructor
 //! of a `@deriving(From)` variant (§11, D16). A `result` thrown away in
 //! statement position is an error (D11).
@@ -56,7 +56,7 @@
 //! D32).
 //!
 //! The stdlib's signatures are read like other files (see
-//! [`crate::stdlib`]); `?` also converts any error into `Error.t` (D16),
+//! [`crate::stdlib`]); `try` also converts any error into `Error.t` (D16),
 //! and the arguments a stdlib function changes in place must be places
 //! that can change (D9). Features of later milestones are reported as not
 //! supported yet, and [`check_main`] checks a program's `main` (D33).
@@ -65,7 +65,8 @@
 //! [`Type::Error`], and the values passed to them are poisoned (see
 //! [`Subst::poison`]), so they cause no errors until their milestone.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
@@ -334,6 +335,10 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         lacks_impls: 0,
         type_items: HashMap::new(),
         later_types: HashMap::new(),
+        declared: HashMap::new(),
+        near: RefCell::default(),
+        open_values: HashMap::new(),
+        open_seen: Vec::new(),
         top_let: None,
         wildcard_types: HashMap::new(),
         name_types: HashMap::new(),
@@ -350,18 +355,26 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         index_reads: HashSet::new(),
     };
     checker.prelude();
-    // Each file after the files it uses (D14); `opaque` aliases match their
-    // representation only in their own file (D29).
-    for loaded in &res.files {
-        checker.file = loaded.id;
-        checker.subst.transparent.clear();
-        checker.items(&loaded.module.items);
-        checker.exposed(&loaded.module.items, Visibility::Public);
+    // Each file after the files it uses (D14).
+    let files = (res.files.iter())
+        .map(|loaded| (loaded.id, loaded.module.items.as_slice()))
+        .chain([(0, module.items.as_slice())]);
+    // Every file's types before any file's values, so what a value's fields
+    // say about its type does not depend on the order of files (D411).
+    // `opaque` aliases match their representation only in their own file
+    // (D29).
+    let mut transparent = Vec::new();
+    for (id, items) in files.clone() {
+        checker.file = id;
+        checker.declarations(items);
+        transparent.push(std::mem::take(&mut checker.subst.transparent));
     }
-    checker.file = 0;
-    checker.subst.transparent.clear();
-    checker.items(&module.items);
-    checker.exposed(&module.items, Visibility::Public);
+    for ((id, items), transparent) in files.zip(transparent) {
+        checker.file = id;
+        checker.subst.transparent = transparent;
+        checker.items(items);
+        checker.exposed(items, Visibility::Public);
+    }
     checker.derive_requests();
     checker.read_lambdas(module);
     checker.finish()
@@ -518,7 +531,7 @@ struct Checker<'a> {
     /// While checking the array of `Array.sort` or `Array.reverse`, the
     /// function that returns a new array instead (D92), for the help.
     new_form: Option<&'static str>,
-    /// Variants with `@deriving(From)`, which `?` converts errors into
+    /// Variants with `@deriving(From)`, which `try` converts errors into
     /// (D16).
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
@@ -573,6 +586,15 @@ struct Checker<'a> {
     /// their types, so `@Query.Table.references(team)` reads a table
     /// declared below it in the same file, declaring it early (D186).
     later_types: HashMap<DefId, (TypeItem, Vec<Decorator>)>,
+    /// What [`Checker::declarations`] reported, by the item it is about,
+    /// for [`Checker::items`] to report in the order of the code.
+    declared: HashMap<Declared, Vec<Diagnostic>>,
+    /// The files around the current one, once a field asks for them.
+    near: RefCell<Near>,
+    /// The values at the top of a file whose type their uses decide, such
+    /// as `Shared.make([])`, and those the current item uses.
+    open_values: HashMap<DefId, OpenValue>,
+    open_seen: Vec<DefId>,
     /// The value of the `let` at the top of a module being checked, where a
     /// schema may be written (D140 point 6).
     top_let: Option<Span>,
@@ -613,6 +635,46 @@ struct Checker<'a> {
     in_place: bool,
     /// Reads `xs[i]`, whose type is `option`, for the mismatch help (D343).
     index_reads: HashSet<Span>,
+}
+
+/// The errors of a list of items that [`Checker::declarations`] found.
+#[derive(PartialEq, Eq, Hash)]
+enum Declared {
+    /// In its traits and the heads of its `impl`s and derives, by the span
+    /// of the list's first item.
+    Heads(Span),
+    /// In the `type` item at this span, and its derives.
+    Type(Span),
+}
+
+/// A value whose type its own code leaves open: the first use that needs a
+/// type gives it one, wherever that use is (D411).
+struct OpenValue {
+    /// The variables its type still had after its own item.
+    vars: Vec<TyVar>,
+    /// Its last use while one of them was open. Once none is, that use is
+    /// the one that decided.
+    decided: Option<Span>,
+}
+
+/// The files that `file` uses and those that use it, through others too.
+#[derive(Default)]
+struct Near {
+    file: Option<u32>,
+    uses: HashSet<u32>,
+    used_by: HashSet<u32>,
+}
+
+/// How far a type is from the current file: of the types a field may
+/// choose, the nearest one is chosen (§7, D411).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Distance {
+    /// In this file, or in the module this file tests.
+    Own,
+    /// In a file this one uses, directly or through others.
+    Used,
+    /// In another file of the program.
+    Other,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -803,11 +865,15 @@ impl Checker<'_> {
                         .or_else(|| self.empty_record_help(span, expected))
                         .or_else(|| self.unit_param_help(expected, found)),
                 };
+                let decided = self.decided_elsewhere(span, &[expected, found]);
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
                     .with_label(format!("expected `{expected}`, found `{found}`"));
                 if let Some(origin) = origin {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
+                }
+                if let Some((span, label)) = decided {
+                    diagnostic = diagnostic.with_secondary(span, label);
                 }
                 if let Some(help) = help {
                     diagnostic = diagnostic.with_help(help);
@@ -1438,8 +1504,12 @@ impl Checker<'_> {
 
     // Items and bindings.
 
-    fn items(&mut self, items: &[Item]) {
+    /// Declares the traits, the `impl` heads and the types of `items`, with
+    /// what the types derive, before any value is checked. Its errors wait
+    /// for [`Checker::items`].
+    fn declarations(&mut self, items: &[Item]) {
         let stdlib = self.res.stdlib_files.contains(&self.file);
+        let reported = self.out.diagnostics.len();
         // Traits first, so an `impl` above its trait knows it (T99), then
         // the heads of `impl`s, so code above an `impl` uses it (T100).
         for item in items {
@@ -1471,8 +1541,59 @@ impl Checker<'_> {
         {
             self.mark_lacks();
         }
+        if let Some(first) = items.first() {
+            self.declared_with(Declared::Heads(first.span), reported);
+        }
         for item in items {
             self.type_vars.clear();
+            match &item.kind {
+                ItemKind::Module { items, .. } => self.declarations(items),
+                ItemKind::Type(type_item) => {
+                    let reported = self.out.diagnostics.len();
+                    self.type_item(type_item, &item.decorators);
+                    for (def, decorators) in type_item.each(&item.decorators) {
+                        if let Some(&id) = self.res.bindings.get(&def.name.span) {
+                            let entry = (def.clone(), decorators.to_vec());
+                            self.type_items.insert(id, entry);
+                        }
+                    }
+                    // Each type of a `type rec` with its own derives (R25,
+                    // D368).
+                    for view in item.type_views() {
+                        let ItemKind::Type(type_item) = &view.kind else {
+                            continue;
+                        };
+                        self.type_derives(&view, type_item);
+                    }
+                    self.declared_with(Declared::Type(item.span), reported);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Keeps the errors since `reported` for `item`.
+    fn declared_with(&mut self, item: Declared, reported: usize) {
+        let found = self.out.diagnostics.split_off(reported);
+        if !found.is_empty() {
+            self.declared.insert(item, found);
+        }
+    }
+
+    /// Reports what [`Checker::declarations`] found in `item`.
+    fn report_declared(&mut self, item: Declared) {
+        let found = self.declared.remove(&item).unwrap_or_default();
+        self.out.diagnostics.extend(found);
+    }
+
+    fn items(&mut self, items: &[Item]) {
+        let stdlib = self.res.stdlib_files.contains(&self.file);
+        if let Some(first) = items.first() {
+            self.report_declared(Declared::Heads(first.span));
+        }
+        for item in items {
+            self.type_vars.clear();
+            self.open_seen.clear();
             if !stdlib {
                 let on_type = matches!(item.kind, ItemKind::Type(_));
                 self.decorators(&item.decorators, on_type);
@@ -1490,6 +1611,9 @@ impl Checker<'_> {
                     }
                     self.let_binding(binding);
                     self.top_let = None;
+                    if let PatternKind::Var(name) = &binding.pattern.kind {
+                        self.note_open_value(name);
+                    }
                 }
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),
                 ItemKind::LetDecl {
@@ -1537,21 +1661,7 @@ impl Checker<'_> {
                     if !stdlib {
                         self.field_decorators(type_item, &item.decorators);
                     }
-                    self.type_item(type_item, &item.decorators);
-                    for (def, decorators) in type_item.each(&item.decorators) {
-                        if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                            let entry = (def.clone(), decorators.to_vec());
-                            self.type_items.insert(id, entry);
-                        }
-                    }
-                    // Each type of a `type rec` with its own derives (R25,
-                    // D368).
-                    for view in item.type_views() {
-                        let ItemKind::Type(type_item) = &view.kind else {
-                            continue;
-                        };
-                        self.type_derives(&view, type_item);
-                    }
+                    self.report_declared(Declared::Type(item.span));
                 }
                 ItemKind::Trait { .. } => {}
                 ItemKind::Derive(derive) => self.derive_block(derive),
@@ -2759,7 +2869,7 @@ impl Checker<'_> {
             .with_label(format!("its type is `{shown}`"))
             .with_help(
                 "a function named `test...` in a `.test.hex` file is a test: write it as \
-                     `() => { ... }`, or return `Ok()` and use `?` (stdlib §7)",
+                     `() => { ... }`, or return `Ok()` and use `try` (stdlib §7)",
             ),
         );
     }
@@ -3499,11 +3609,31 @@ impl Checker<'_> {
     /// unreachable arms.
     fn switch(&mut self, value: &Expr, arms: &[Arm], hint: Option<Type>) -> Type {
         let value_ty = self.expr(value);
+        self.arms(value, &value_ty, arms, None, hint)
+    }
+
+    /// The arms of a `switch` over `value`, or of the `catch` for the error
+    /// in it: `value_ty` is what they match. `ok` is the type a `catch`
+    /// already has, and where from.
+    fn arms(
+        &mut self,
+        value: &Expr,
+        value_ty: &Type,
+        arms: &[Arm],
+        ok: Option<(Type, Span)>,
+        hint: Option<Type>,
+    ) -> Type {
+        let catch = ok.is_some();
+        let sets_type = if catch {
+            "the `Ok` value here sets the type of each case"
+        } else {
+            "the first case sets the type of the `switch`"
+        };
         let mut pattern_errors = false;
-        let mut result: Option<(Type, Span)> = None;
+        let mut result: Option<(Type, Span)> = ok;
         for arm in arms {
             let errors = self.out.diagnostics.len();
-            self.pattern(&arm.pattern, &value_ty);
+            self.pattern(&arm.pattern, value_ty);
             pattern_errors |= self.out.diagnostics.len() != errors;
             if let Some(guard) = &arm.guard {
                 let ty = self.expr(guard);
@@ -3515,15 +3645,15 @@ impl Checker<'_> {
             match &result {
                 None => result = Some((ty, body_span)),
                 Some((first, first_span)) => {
-                    let origin =
-                        Origin::new(*first_span, "the first case sets the type of the `switch`");
+                    let origin = Origin::new(*first_span, sets_type);
                     let first = first.clone();
                     self.expect(&ty, body_span, &first, origin);
                 }
             }
         }
-        if !pattern_errors {
-            self.check_arms(value, arms);
+        let unknown = catch && matches!(self.subst.shallow(value_ty), Type::Error);
+        if !pattern_errors && !unknown {
+            self.check_arms(value, value_ty, arms, catch);
             self.keep_wildcards(arms);
         }
         match result {
@@ -3532,7 +3662,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_arms(&mut self, value: &Expr, arms: &[Arm]) {
+    fn check_arms(&mut self, value: &Expr, value_ty: &Type, arms: &[Arm], catch: bool) {
         let Some(patterns) = arms
             .iter()
             .map(|arm| self.lower(&arm.pattern))
@@ -3555,10 +3685,15 @@ impl Checker<'_> {
         }
         let mut missing = self.missing_cases(rows);
         if !missing.is_empty() {
-            self.name_shared_types(value, &mut missing);
+            self.name_shared_types(value_ty, &mut missing);
             let plural = if missing.len() == 1 { "case" } else { "cases" };
+            let (word, what) = if catch {
+                ("catch", "error")
+            } else {
+                ("switch", "case")
+            };
             self.report(
-                Diagnostic::error("`switch` does not handle every case", value.span)
+                Diagnostic::error(format!("`{word}` does not handle every {what}"), value.span)
                     .with_label(format!("missing {plural}: {}", and_list(&missing)))
                     .with_help("add a case for each, or `| _ => ...` for everything else"),
             );
@@ -4307,7 +4442,7 @@ impl Checker<'_> {
 
     /// Registers a variant with `@deriving(From)`. Each constructor with
     /// exactly one payload converts that payload's type; two of them with
-    /// one payload type would make `?` ambiguous (D16).
+    /// one payload type would make `try` ambiguous (D16).
     fn derive_from(&mut self, type_item: &TypeItem, derived: Span) {
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
@@ -4356,7 +4491,7 @@ impl Checker<'_> {
                         .with_label(format!("`{}` also wraps `{shown}`", constructor.name.text))
                         .with_secondary(first.name.span, "first wrapped here")
                         .with_help(
-                            "`@deriving(From)` needs one constructor per error type, so `?` \
+                            "`@deriving(From)` needs one constructor per error type, so `try` \
                              knows which to use; remove one, or wrap a different type",
                         ),
                     );
@@ -4403,51 +4538,26 @@ impl Checker<'_> {
         }
     }
 
-    /// `value?` (§11): the `Ok` value, or a return of the error, converted
+    /// `try value` (§11): the `Ok` value, or a return of the error, converted
     /// into the function's error type (D16).
     fn try_expr(&mut self, span: Span, value: &Expr) -> Type {
         let ty = self.expr(value);
         let test = self.frames.last().is_some_and(|f| f.test);
         let Some((ret, set_by)) = self.frames.last().and_then(|f| f.function.clone()) else {
             self.report(
-                Diagnostic::error("`?` outside a function", span)
+                Diagnostic::error("`try` outside a function", span)
                     .with_label("there is no function to return the error from")
-                    .with_help("use `?` inside a function that returns `result`"),
+                    .with_help(
+                        "use `try` inside a function that returns `result`, or handle the \
+                                error here with `try ... catch { ... }`",
+                    ),
             );
             return Type::Error;
         };
-        let ok = self.subst.fresh();
-        let err = self.subst.fresh();
-        let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
-        match self.subst.shallow(&ty) {
-            Type::Error => return Type::Error,
-            Type::Con(TyCon::Option, args) => {
-                self.report(
-                    Diagnostic::error("`?` works on `result`, not `option`", span)
-                        .with_label("this is an `option`")
-                        .with_help(
-                            "use `let Some(x) = value else { return ... }`, or turn it into a \
-                             `result` with `Option.okOr(error)?`",
-                        ),
-                );
-                return args[0].clone();
-            }
-            Type::Con(TyCon::Result, _) | Type::Var(_) => {
-                let origin = Origin::new(span, "`?` needs a `result`");
-                if !self.expect(&ty, value.span, &result, origin) {
-                    return Type::Error;
-                }
-            }
-            other => {
-                let [shown] = self.show(&[&other]).try_into().expect("one");
-                self.report(
-                    Diagnostic::error("`?` works on `result` values", span)
-                        .with_label(format!("this is `{shown}`"))
-                        .with_help("`x?` gives the `Ok` value of `x`, or returns its error"),
-                );
-                return Type::Error;
-            }
-        }
+        let (ok, err) = match self.result_parts(&ty, value) {
+            Ok(parts) => parts,
+            Err(ty) => return ty,
+        };
         let target = match self.subst.shallow(&ret) {
             Type::Error => return ok,
             Type::Con(TyCon::Result, args) => args[1].clone(),
@@ -4473,15 +4583,15 @@ impl Checker<'_> {
             other => {
                 let [shown] = self.show(&[&other]).try_into().expect("one");
                 let mut diagnostic =
-                    Diagnostic::error("`?` needs the function to return a `result`", span)
+                    Diagnostic::error("`try` needs the function to return a `result`", span)
                         .with_label("this may return an error");
                 if let Some((ret_span, _)) = set_by {
                     diagnostic = diagnostic
                         .with_secondary(ret_span, format!("the function returns `{shown}`"));
                 }
                 self.report(diagnostic.with_help(
-                    "return `result<..., error>` from the function, or handle the error with \
-                     `switch`",
+                    "return `result<..., error>` from the function, or handle the error here \
+                     with `try ... catch { ... }`",
                 ));
                 return ok;
             }
@@ -4490,7 +4600,58 @@ impl Checker<'_> {
         ok
     }
 
-    /// Whether `?` can turn an error of type `from` into `to` (D16): the
+    /// The `Ok` type and the error type of `value`, of type `ty`, which
+    /// `try` needs to be a `result`; or, reported, the type `try` has.
+    fn result_parts(&mut self, ty: &Type, value: &Expr) -> Result<(Type, Type), Type> {
+        let ok = self.subst.fresh();
+        let err = self.subst.fresh();
+        let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
+        let span = value.span;
+        match self.subst.shallow(ty) {
+            Type::Error => return Err(Type::Error),
+            Type::Con(TyCon::Option, args) => {
+                self.report(
+                    Diagnostic::error("`try` works on `result`, not `option`", span)
+                        .with_label("this is an `option`")
+                        .with_help(
+                            "use `value ?? fallback` or `let Some(x) = value else { return ... }`, \
+                             or turn it into a `result`: `try value->Option.okOr(error)`",
+                        ),
+                );
+                return Err(args[0].clone());
+            }
+            Type::Con(TyCon::Result, _) | Type::Var(_) => {
+                let origin = Origin::new(span, "`try` needs a `result`");
+                if !self.expect(ty, span, &result, origin) {
+                    return Err(Type::Error);
+                }
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`try` works on `result` values", span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_help("`try x` gives the `Ok` value of `x`, or returns its error"),
+                );
+                return Err(Type::Error);
+            }
+        }
+        Ok((ok, err))
+    }
+
+    /// `try value catch { arms }` (§11, D410): the `Ok` value, or the arm
+    /// that matches the error. Nothing leaves the function by itself.
+    fn catch(&mut self, value: &Expr, arms: &[Arm], hint: Option<Type>) -> Type {
+        let ty = self.expr(value);
+        let (ok, err) = match self.result_parts(&ty, value) {
+            Ok(parts) => parts,
+            Err(ty) => (ty, Type::Error),
+        };
+        let hint = hint.unwrap_or_else(|| ok.clone());
+        self.arms(value, &err, arms, Some((ok, value.span)), Some(hint))
+    }
+
+    /// Whether `try` can turn an error of type `from` into `to` (D16): the
     /// same type, or a constructor of `to` derived with `@deriving(From)`.
     /// Conversion into `Error.t` comes with the stdlib (T33).
     fn convert_error(
@@ -4547,7 +4708,7 @@ impl Checker<'_> {
             _ => "convert the error with `switch` before returning it".to_string(),
         };
         let mut diagnostic = Diagnostic::error(
-            format!("`?` cannot turn `{from_shown}` into `{to_shown}`"),
+            format!("`try` cannot turn `{from_shown}` into `{to_shown}`"),
             span,
         )
         .with_label(format!("the error here is `{from_shown}`"));
@@ -4603,7 +4764,9 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error("unused `result`", span)
                     .with_label("this `result` is thrown away, with any error in it")
-                    .with_help("handle it with `?` or `switch`, or write `let _ = ...` to drop it"),
+                    .with_help(
+                        "handle it with `try` or `switch`, or write `let _ = ...` to drop it",
+                    ),
             );
         }
     }
@@ -5176,12 +5339,6 @@ impl Checker<'_> {
         self.sees_inside(self.res.def(id).file)
     }
 
-    /// The type of `ids` that is this file's own, when only one is.
-    fn only_own(&self, ids: &[DefId]) -> Option<DefId> {
-        let mut own = ids.iter().copied().filter(|id| self.is_own(*id));
-        own.next().filter(|_| own.next().is_none())
-    }
-
     /// Whether the current file may write the name of the type `id`: it and
     /// the modules around it are visible here, and the stdlib sees no type
     /// of the program.
@@ -5210,10 +5367,71 @@ impl Checker<'_> {
         self.can_name(id) && (!opaque || self.is_own(id))
     }
 
-    /// The fields of the types that may be chosen here, for a suggestion.
-    fn known_fields(&self) -> Vec<&str> {
+    /// The types with a field `name` that the use of it at `at` may choose,
+    /// whatever file they are in (D411): not one declared further down this
+    /// file, nor one of a file that uses this one, which no annotation here
+    /// could name.
+    fn owners(&self, name: &str, at: Span) -> Vec<DefId> {
+        (self.fields.get(name).into_iter().flatten().copied())
+            .filter(|id| self.can_infer(*id) && self.declared_before(*id, at))
+            .collect()
+    }
+
+    fn declared_before(&self, id: DefId, at: Span) -> bool {
+        let def = self.res.def(id);
+        match def.file == self.file {
+            true => def.span.is_none_or(|span| span.start < at.start),
+            false => self.is_own(id) || !self.near().used_by.contains(&def.file),
+        }
+    }
+
+    /// The files this one uses and those that use it.
+    fn near(&self) -> std::cell::Ref<'_, Near> {
+        if self.near.borrow().file != Some(self.file) {
+            // A test file sees what its module does.
+            let own: Vec<u32> = (0..self.res.file_names.len() as u32)
+                .filter(|file| self.sees_inside(*file))
+                .collect();
+            *self.near.borrow_mut() = Near {
+                file: Some(self.file),
+                uses: reached(&own, |file| self.res.file_uses.get(&file)),
+                used_by: reached(&own, |file| self.res.file_used_by.get(&file)),
+            };
+        }
+        self.near.borrow()
+    }
+
+    fn distance(&self, id: DefId) -> Distance {
+        let file = self.res.def(id).file;
+        if self.is_own(id) {
+            Distance::Own
+        } else if self.near().uses.contains(&file) {
+            Distance::Used
+        } else {
+            Distance::Other
+        }
+    }
+
+    /// Those of `ids` nearest to the current file.
+    fn nearest(&self, ids: &[DefId]) -> Vec<DefId> {
+        if ids.len() < 2 {
+            return ids.to_vec();
+        }
+        let far: Vec<Distance> = ids.iter().map(|id| self.distance(*id)).collect();
+        let nearest = far.iter().min().copied();
+        (ids.iter().zip(&far))
+            .filter(|(_, distance)| Some(**distance) == nearest)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The fields of the types that may be chosen at `at`, for a
+    /// suggestion.
+    fn known_fields(&self, at: Span) -> Vec<&str> {
         (self.fields.iter())
-            .filter(|(_, ids)| ids.iter().any(|id| self.can_infer(*id)))
+            .filter(|(_, ids)| {
+                (ids.iter()).any(|id| self.can_infer(*id) && self.declared_before(*id, at))
+            })
             .map(|(name, _)| name.as_str())
             .collect()
     }
@@ -5228,6 +5446,7 @@ impl Checker<'_> {
         let owners = self.fields.get(&given.first()?.text)?;
         owners.iter().copied().find(|id| {
             !self.inline_records.contains(id)
+                && self.declared_before(*id, given[0].span)
                 && given.iter().all(|name| has(id, name))
                 && (self.can_name(*id) || package(self.res.def(*id).file) == package(self.file))
         })
@@ -5328,8 +5547,8 @@ impl Checker<'_> {
 
     /// The record type a literal without context builds: the one that has
     /// all its fields, preferring one that needs no other field, then the
-    /// one of this file. With several, the literal needs an annotation
-    /// (§7, D373).
+    /// nearest one. With several, the literal needs an annotation (§7, D373,
+    /// D411).
     fn record_from_fields(
         &mut self,
         span: Span,
@@ -5338,20 +5557,14 @@ impl Checker<'_> {
     ) -> Option<DefId> {
         let first = *given.first()?;
         let text = &first.text;
-        let owners: Vec<DefId> = self
-            .fields
-            .get(text)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|id| !self.inline_records.contains(id) && self.can_infer(*id))
-            .collect();
+        let mut owners = self.owners(text, first.span);
+        owners.retain(|id| !self.inline_records.contains(id));
         if owners.is_empty() {
             if let Some(id) = self.hidden_owner(given) {
                 // The caller reports the fields of an `opaque` type.
                 return (!self.private_type(id, first)).then_some(id);
             }
-            let known = self.known_fields();
+            let known = self.known_fields(first.span);
             let mut diagnostic =
                 Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
@@ -5405,7 +5618,7 @@ impl Checker<'_> {
                 };
                 let best = owners
                     .iter()
-                    .min_by_key(|id| (std::cmp::Reverse(count(id)), !self.is_own(**id)))
+                    .min_by_key(|id| (std::cmp::Reverse(count(id)), self.distance(**id)))
                     .copied();
                 return best;
             }
@@ -5425,8 +5638,9 @@ impl Checker<'_> {
         } else {
             &complete
         };
-        if let Some(one) = self.only_own(shown) {
-            return Some(one);
+        let shown = self.nearest(shown);
+        if let [one] = shown.as_slice() {
+            return Some(*one);
         }
         let names: Vec<String> = shown
             .iter()
@@ -5444,8 +5658,8 @@ impl Checker<'_> {
     }
 
     /// The type of `value.name`, where `value` has type `ty`. When `ty` is
-    /// not known yet, the record type is the one that declares `name`, which
-    /// must be unique, or the only one of this file (§7, D373).
+    /// not known yet, the record type is the nearest one that declares `name`,
+    /// which must be the only one that near (§7, D373, D411).
     fn field(&mut self, ty: &Type, name: &Name) -> Type {
         if let Some(found) = self.derive_field(ty, name) {
             return found;
@@ -5462,11 +5676,7 @@ impl Checker<'_> {
                 (id, args)
             }
             Type::Var(var) if !self.subst.is_rigid(var) => {
-                let mut owners = self.fields.get(text).cloned().unwrap_or_default();
-                owners.retain(|id| self.can_infer(*id));
-                if let Some(one) = self.only_own(&owners) {
-                    owners = vec![one];
-                }
+                let mut owners = self.nearest(&self.owners(text, name.span));
                 if owners.is_empty() {
                     if let Some(id) = self.hidden_owner(&[name]) {
                         if self.private_type(id, name) {
@@ -5479,7 +5689,7 @@ impl Checker<'_> {
                 }
                 match owners.as_slice() {
                     [] => {
-                        let known = self.known_fields();
+                        let known = self.known_fields(name.span);
                         let help = closest(text, known).map(|s| format!("did you mean `{s}`?"));
                         let mut diagnostic =
                             Diagnostic::error(format!("no type has a field `{text}`"), name.span)
@@ -5901,6 +6111,12 @@ impl Checker<'_> {
                 op_span,
                 lhs,
                 rhs,
+            } if *op == BinaryOp::Coalesce => self.coalesce(*op_span, lhs, rhs, hint),
+            ExprKind::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
             } => self.binary(*op, *op_span, lhs, rhs),
             ExprKind::Assign { target, value } => {
                 let saved = self.in_place;
@@ -5936,6 +6152,7 @@ impl Checker<'_> {
                 self.subst.fresh()
             }
             ExprKind::Try(value) => self.try_expr(expr.span, value),
+            ExprKind::TryCatch { value, arms } => self.catch(value, arms, hint),
             ExprKind::Record { spread, fields } => {
                 self.record(expr.span, spread.as_deref(), fields, hint)
             }
@@ -6172,11 +6389,70 @@ impl Checker<'_> {
             // reported by the resolver.
             return Type::Error;
         };
+        self.open_use(*id, name.span);
         match self.out.def_types.get(id).cloned() {
             Some(scheme) => self.subst.instantiate(&scheme, name.span),
             // A constructor of a declared type (T24).
             None => Type::Error,
         }
+    }
+
+    /// Notes a use of a value whose type its uses decide.
+    fn open_use(&mut self, id: DefId, span: Span) {
+        let Some(value) = self.open_values.get_mut(&id) else {
+            return;
+        };
+        self.open_seen.push(id);
+        let subst = &mut self.subst;
+        let mut vars = value.vars.iter();
+        if vars.any(|var| matches!(subst.shallow(&Type::Var(*var)), Type::Var(_))) {
+            value.decided = Some(span);
+        }
+    }
+
+    /// Remembers the value `name` of the item just checked if its type is
+    /// still open.
+    fn note_open_value(&mut self, name: &Name) {
+        let Some(&id) = self.res.bindings.get(&name.span) else {
+            return;
+        };
+        let Some(scheme) = self.out.def_types.get(&id) else {
+            return;
+        };
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(&scheme.ty), &mut vars);
+        vars.retain(|var| !scheme.vars.contains(var) && !self.subst.is_rigid(*var));
+        if !vars.is_empty() {
+            let decided = None;
+            self.open_values.insert(id, OpenValue { vars, decided });
+        }
+    }
+
+    /// The use that decided the type of a value this item uses, when that
+    /// is where one of the mismatched `types` comes from: its span, and
+    /// what to say there.
+    fn decided_elsewhere(&mut self, at: Span, types: &[&Type]) -> Option<(Span, String)> {
+        let types: Vec<Type> = types.iter().map(|ty| self.subst.resolve(ty)).collect();
+        for id in self.open_seen.iter().rev().copied().collect::<Vec<_>>() {
+            let value = &self.open_values[&id];
+            let Some(span) = value.decided.filter(|span| *span != at) else {
+                continue;
+            };
+            let vars = value.vars.clone();
+            let ty = self.out.def_types.get(&id)?.ty.clone();
+            let whole = self.subst.resolve(&ty);
+            // A part of the value's type, with what the use put in it.
+            let from = vars.into_iter().any(|var| {
+                let decided = self.subst.resolve(&Type::Var(var));
+                (types.iter()).any(|part| holds(&whole, part) && holds(part, &decided))
+            });
+            if from {
+                let [shown] = self.show(&[&whole]).try_into().expect("one");
+                let name = &self.res.def(id).name;
+                return Some((span, format!("this use gives `{name}` the type `{shown}`")));
+            }
+        }
+        None
     }
 
     /// A constructor in an expression, chosen from the expected type when
@@ -7347,6 +7623,104 @@ impl Checker<'_> {
         );
     }
 
+    /// `lhs ?? rhs` (§3, D409): what the `option` holds, or `rhs`.
+    fn coalesce(&mut self, op_span: Span, lhs: &Expr, rhs: &Expr, hint: Option<Type>) -> Type {
+        let lhs_hint = hint.map(|t| Type::Con(TyCon::Option, vec![t]));
+        let lhs_ty = self.maybe_hinted(lhs, lhs_hint.as_ref());
+        let inner = match self.subst.shallow(&lhs_ty) {
+            Type::Con(TyCon::Option, args) => args[0].clone(),
+            Type::Var(_) => {
+                let inner = self.subst.fresh();
+                let option = Type::Con(TyCon::Option, vec![inner.clone()]);
+                let origin = Origin::new(op_span, "`??` needs an `option`");
+                if self.expect(&lhs_ty, lhs.span, &option, origin) {
+                    inner
+                } else {
+                    Type::Error
+                }
+            }
+            Type::Error => Type::Error,
+            Type::Con(TyCon::Result, _) => {
+                let help = "`??` would drop the error without a trace: use \
+                            `Result.getOr(fallback)` to do that, or `try` to return the error";
+                self.report(
+                    Diagnostic::error("`??` works on `option`, not `result`", lhs.span)
+                        .with_label("this is a `result`")
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help(help),
+                );
+                self.expr(rhs);
+                return Type::Error;
+            }
+            other => {
+                let [shown] = self.show(&[&other]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`??` works on `option` values", lhs.span)
+                        .with_label(format!("this is `{shown}`"))
+                        .with_secondary(op_span, "`??` needs an `option`")
+                        .with_help("this always has a value, so it needs no fallback"),
+                );
+                self.expr(rhs);
+                return other;
+            }
+        };
+        let rhs_ty = self.expr_hinted(rhs, &inner);
+        let known = !matches!(self.subst.shallow(&inner), Type::Var(_) | Type::Error);
+        if known && self.fallback_mismatch(lhs, rhs, &inner, &rhs_ty) {
+            return inner;
+        }
+        let origin = Origin::new(lhs.span, "the fallback stands in for what this holds");
+        self.expect(&rhs_ty, rhs.span, &inner, origin);
+        inner
+    }
+
+    /// The two mistakes of `??` with a help of their own: a fallback that
+    /// is an `option` too, and `a ?? 0 > 5`, which is `a ?? (0 > 5)`.
+    /// Whether it reported one.
+    fn fallback_mismatch(&mut self, lhs: &Expr, rhs: &Expr, inner: &Type, rhs_ty: &Type) -> bool {
+        let (want, found) = (self.subst.shallow(inner), self.subst.shallow(rhs_ty));
+        let text = |e: &Expr, other: &str| written(e).unwrap_or_else(|| other.to_string());
+        let help = match (&found, &rhs.kind) {
+            (Type::Con(TyCon::Option, _), _) if !matches!(want, Type::Con(TyCon::Option, _)) => {
+                format!(
+                    "this fallback is an `option` too: end with a value, as in `{} ?? {} ?? \
+                     value`, or keep an `option` with `Option.orElse`",
+                    text(lhs, "a"),
+                    text(rhs, "b"),
+                )
+            }
+            (
+                Type::Con(TyCon::Bool, _),
+                ExprKind::Binary {
+                    op,
+                    lhs: first,
+                    rhs: second,
+                    ..
+                },
+            ) if op.is_comparison()
+                && !matches!(want, Type::Con(TyCon::Bool, _))
+                && first.span.start == rhs.span.start =>
+            {
+                format!(
+                    "`??` takes the whole comparison as its fallback: write `({} ?? {}) {} {}`",
+                    text(lhs, "a"),
+                    text(first, "b"),
+                    op.as_str(),
+                    text(second, "c"),
+                )
+            }
+            _ => return false,
+        };
+        let [want, found] = self.show(&[&want, &found]).try_into().expect("two");
+        self.report(
+            Diagnostic::error("mismatched types", rhs.span)
+                .with_label(format!("expected `{want}`, found `{found}`"))
+                .with_secondary(lhs.span, "the fallback stands in for what this holds")
+                .with_help(help),
+        );
+        true
+    }
+
     /// Operators. Their trait constraints (`Num`, `Eq`, `Ord`) come in
     /// T22; for now both sides just have one type.
     fn binary(&mut self, op: BinaryOp, op_span: Span, lhs: &Expr, rhs: &Expr) -> Type {
@@ -7404,6 +7778,21 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// A name, a field of one or a plain literal as it is written, for a help
+/// that shows how to write the code.
+fn written(expr: &Expr) -> Option<String> {
+    Some(match &expr.kind {
+        ExprKind::Var(path) => {
+            let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+            names.join(".")
+        }
+        ExprKind::Field { value, name } => format!("{}.{}", written(value)?, name.text),
+        ExprKind::Int { digits, .. } | ExprKind::Float { digits, .. } => digits.clone(),
+        ExprKind::Bool(value) => value.to_string(),
+        _ => return None,
+    })
 }
 
 fn int_type(suffix: Option<IntSuffix>) -> TyCon {
@@ -7473,6 +7862,32 @@ fn is_value(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `part` is `ty` or somewhere in it.
+fn holds(ty: &Type, part: &Type) -> bool {
+    ty == part
+        || match ty {
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().any(|arg| holds(arg, part)),
+            Type::Fun(params, ret) => {
+                params.iter().any(|param| holds(&param.ty, part)) || holds(ret, part)
+            }
+            _ => false,
+        }
+}
+
+/// The files that `next` leads to from `files`, through others too.
+fn reached<'a>(files: &[u32], next: impl Fn(u32) -> Option<&'a BTreeSet<u32>>) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    let mut open = files.to_vec();
+    while let Some(file) = open.pop() {
+        for &other in next(file).into_iter().flatten() {
+            if found.insert(other) {
+                open.push(other);
+            }
+        }
+    }
+    found
 }
 
 /// The spans of the type names written in `ty`.

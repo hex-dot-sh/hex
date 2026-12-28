@@ -41,6 +41,9 @@ workflow dan perubahan kode, dan mencobanya di mesin ini lebih dulu.
 - Yang sudah ada di rencana rilis dan dipakai di sini: REL6 (lisensi),
   REL7 (pemeriksaan riwayat git sebelum repo dibuka), REL8 (CI test).
 
+Sejak 2026-12-27 spec tidak lagi di situs, jadi `docs/spec/` dan
+`--spec-dir` tidak ikut dikirim.
+
 ## Kapan selesai
 
 `https://hex.sh` dijawab binary `web` hasil `hex build --release`,

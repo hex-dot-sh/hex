@@ -75,6 +75,8 @@ pub(crate) fn record(call: &str, error: &io::Error, address: &str) {
 /// The status and Node's code for `error`.
 pub(crate) fn classify(error: &io::Error) -> (i64, &'static str) {
     if let Some(errno) = error.raw_os_error() {
+        #[cfg(windows)]
+        let errno = crate::windows::socket_code(errno);
         let found = match errno {
             libc::ECONNREFUSED => Some((REFUSED, "ECONNREFUSED")),
             libc::ECONNRESET => Some((RESET, "ECONNRESET")),
@@ -159,6 +161,14 @@ pub(crate) fn wait_for(registration: &Registration, read: bool, deadline: Option
 
 /// Writing to a socket the peer closed must give `EPIPE`, not end the
 /// program, as in Node.
+///
+/// Windows has no such signal.
+#[cfg(windows)]
+pub(crate) fn ignore_sigpipe() {}
+
+/// Writing to a socket the peer closed must give `EPIPE`, not end the
+/// program, as in Node.
+#[cfg(unix)]
 pub(crate) fn ignore_sigpipe() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: setting a signal's disposition to ignore.
@@ -658,6 +668,30 @@ pub(crate) fn connect_to(host: &str, port: i64, timeout: i64) -> Option<Socket> 
     None
 }
 
+/// Why `stream` did not connect, when its peer's address gave `error`: the
+/// socket's own error if it has one. macOS answers `EINVAL` for the address
+/// once the other side refused, which may come after the socket was asked
+/// for its error.
+fn why_not(stream: &TcpStream, error: io::Error) -> io::Error {
+    match stream.take_error() {
+        Ok(Some(own)) => own,
+        _ => error,
+    }
+}
+
+/// The address `stream` is connected to, or `NotConnected` while it still
+/// connects.
+fn connected_to(stream: &TcpStream) -> io::Result<SocketAddr> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        if !crate::windows::socket::connected(stream.as_raw_socket()) {
+            return Err(ErrorKind::NotConnected.into());
+        }
+    }
+    stream.peer_addr()
+}
+
 /// Connects to `addr`; on failure, records it and gives `None`, or the
 /// wait that stopped it.
 pub(crate) fn connect_one(
@@ -677,10 +711,10 @@ pub(crate) fn connect_one(
             if let Ok(Some(error)) | Err(error) = stream.take_error() {
                 return Err(fail(error));
             }
-            match stream.peer_addr() {
+            match connected_to(stream) {
                 Ok(peer) => break (peer, stream.local_addr().ok()),
                 Err(e) if e.kind() == ErrorKind::NotConnected => {}
-                Err(e) => return Err(fail(e)),
+                Err(e) => return Err(fail(why_not(stream, e))),
             }
             match wait_for(registration, false, deadline) {
                 Wait::Ready => {}
@@ -860,21 +894,35 @@ pub unsafe extern "C" fn hex_net_set_no_delay(socket: *const Header, on: bool) {
 /// `socket` must be a live socket.
 #[no_mangle]
 pub unsafe extern "C" fn hex_net_set_keep_alive(socket: *const Header, on: bool, delay_ns: i64) {
-    use std::os::fd::AsRawFd;
     let socket = inner_of::<Socket>(socket);
     let Some(stream) = &socket.stream else {
         return;
     };
+    set_keep_alive(stream, on, delay_ns);
+}
+
+#[cfg(windows)]
+fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
+    use std::os::windows::io::AsRawSocket;
+    let seconds = (on && delay_ns > 0).then(|| (delay_ns / 1_000_000_000).max(1) as i32);
+    crate::windows::socket::keep_alive(stream.as_raw_socket(), on, seconds);
+}
+
+#[cfg(unix)]
+fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
+    use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
     let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| {
-        // SAFETY: an int option on a socket this object owns.
-        libc::setsockopt(
-            fd,
-            level,
-            name,
-            (&raw const value).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        );
+        // SAFETY: an int option on the socket of a live stream.
+        unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                name,
+                (&raw const value).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
     };
     set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, on as libc::c_int);
     if on && delay_ns > 0 {
@@ -1201,6 +1249,24 @@ mod tests {
         record_wait("read", Wait::Cancelled, "");
         assert_eq!(hex_net_status(), CANCELLED);
         assert_eq!(classify(&io::Error::other("x")), (OTHER, "EIO"));
+    }
+
+    #[test]
+    fn a_refusal_that_comes_late_is_still_a_refusal() {
+        // The port of a listener that is gone.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let error = match TcpStream::connect(addr) {
+            Ok(stream) => {
+                // Refused by now, and nobody has asked for the error yet.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let error = stream.peer_addr().unwrap_err();
+                why_not(&stream, error)
+            }
+            Err(error) => error,
+        };
+        assert_eq!(classify(&error), (REFUSED, "ECONNREFUSED"));
     }
 
     #[test]

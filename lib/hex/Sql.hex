@@ -191,14 +191,14 @@ pub(package) let transactionWith = (
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   f: t<'d> => result<'a, 'e>,
 ): result<result<'a, 'e>, sqlError> => {
-  let (tx, finish) = begin()?
+  let (tx, finish) = try begin()
   switch Task.isolate(() => f(tx)) {
   | Ok(Ok(v)) => {
-    finish(true)?
+    try finish(true)
     Ok(Ok(v))
   }
   | Ok(Error(e)) => {
-    finish(false)?
+    try finish(false)
     Ok(Error(e))
   }
   | Error(failure) => {
@@ -319,7 +319,7 @@ pub let batch = (
   switch transaction(db, tx => {
     let mut sets = []
     for s in statements {
-      sets->Array.push(tx.execute(s.sql, s.args, s.named)?)
+      sets->Array.push(try tx.execute(s.sql, s.args, s.named))
     }
     Ok(sets)
   }) {
@@ -474,7 +474,7 @@ Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "b
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,
   ): result<'a, sqlError> => {
-    let held = connect(p)?
+    let held = try connect(p)
     switch Task.isolate(() => f(held)) {
     | Ok(Error(Connection(m))) => {
       release(p, held, ~broken=true)
@@ -597,7 +597,7 @@ pub(package) let rowsWith = (
   read: (array<string>, array<value>) => result<'a, sqlError>,
 ): result<array<'a>, sqlError> => {
   let mut out = []
-  for row in rs.rows { out->Array.push(read(rs.columns, row)?) }
+  for row in rs.rows { out->Array.push(try read(rs.columns, row)) }
   Ok(out)
 }
 

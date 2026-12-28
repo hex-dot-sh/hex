@@ -22,7 +22,7 @@
 [
   "+" "-" "*" "/" "%" "+%" "-%" "*%"
   "==" "!=" "<" "<=" ">" ">="
-  "&&" "||" "!"
+  "&&" "||" "??" "!"
   "=" "=>" "->" ".." "..."
   "?" "|"
 ] @operator
@@ -64,6 +64,8 @@
 "if" @keyword.conditional
 "else" @keyword.conditional
 "switch" @keyword.conditional
+"try" @keyword.conditional
+"catch" @keyword.conditional
 
 ; Literals
 (integer) @number
@@ -109,7 +111,7 @@
 
 ; Attributes of derives and bare ones: @deriving(Json), @Json.key("id")
 (decorator "@" @attribute)
-(decorator_name) @attribute
+(decorator_name (_) @attribute)
 
 ; Fields and labels
 (member_expression property: (identifier) @property)

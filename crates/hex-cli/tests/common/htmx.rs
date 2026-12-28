@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 /// The version, which `examples/` and the site use too.
-const TAG: &str = "v0.0.1";
+const TAG: &str = "v0.0.2";
 
 /// The text of `src/htmx.hex`.
 pub fn source() -> &'static str {
@@ -15,7 +15,10 @@ pub fn source() -> &'static str {
     SOURCE.get_or_init(|| {
         let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
         let clone = kept.join(format!("htmx-{TAG}"));
-        if !clone.exists() {
+        let module = clone.join("src/htmx.hex");
+        // The file, not the folder: a cache of `target` may bring back the
+        // folders of `tmp` without their files.
+        if !module.exists() {
             // Beside it first: another test program may be doing the same.
             std::fs::create_dir_all(&kept).unwrap();
             let own = kept.join(format!("htmx-{TAG}-{}", std::process::id()));
@@ -35,10 +38,11 @@ pub fn source() -> &'static str {
                 "the package htmx: {}",
                 String::from_utf8_lossy(&got.stderr)
             );
-            if std::fs::rename(&own, &clone).is_err() {
-                let _ = std::fs::remove_dir_all(&own);
-            }
+            // Only the module, in one step, over whatever is there.
+            std::fs::create_dir_all(clone.join("src")).unwrap();
+            std::fs::rename(own.join("src/htmx.hex"), &module).unwrap();
+            let _ = std::fs::remove_dir_all(&own);
         }
-        std::fs::read_to_string(clone.join("src/htmx.hex")).unwrap()
+        std::fs::read_to_string(module).unwrap()
     })
 }

@@ -2,7 +2,7 @@
 
 Hex adalah bahasa baru: sintaks ReScript, compile ke binary native, data
 immutable dengan `let mut` (copy-on-write), reference counting tanpa GC,
-error lewat `result` dan `?`, concurrency dengan `Task`/`Shared`/`Channel`
+error lewat `result` dan `try`, concurrency dengan `Task`/`Shared`/`Channel`
 tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 
 ## Sumber kebenaran
@@ -16,12 +16,13 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
   D70–D82 di m4, D83–D310 di m5, D311 dan seterusnya di m7).
 
 ## Keputusan penting (ringkasan; detailnya di spec)
-- Tidak ada: null, exception/try-catch, effects (`! io`), async/await,
+- Tidak ada: null, exception (`try`/`catch` hanya untuk `result`), effects (`! io`), async/await,
   functor, polymorphic variant, list bawaan, operator `++`, tipe `never`,
   `unique`/`local`, pointer mentah, FFI ke C, `import` (modul dipakai
   dengan namanya: paket sendiri, `hex.toml`, lalu bawaan `hex/...`; D138).
 - Ada: `let` (immutable), `let mut` dan field `mut` (copy-on-write),
-  `return`, `?` (singkatan return + From), `let ... else`, trait kecil
+  `return`, `try` (singkatan return + From) dengan `catch`, `??` untuk
+  `option`, `let ... else`, trait kecil
   (Eq/Ord/Hash/Show otomatis), `@deriving(Json, From)`, `pub`, `opaque`.
 - `panic` hanya menghentikan task-nya; di `main` keluar dengan status 101.
 - Float: NaN == NaN dan diurutkan paling akhir; 0.0 == -0.0 (SameValueZero).
@@ -58,9 +59,9 @@ sendiri, `Validate`, `Env.load`, kontrak route dan `PageTest` di atas
 SQLite, jalan persis seperti ditulis dengan kedua backend di macOS dan
 Linux (test e2e `m7_acceptance`). Daftar tugasnya di `docs/plan-m7.md`;
 keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
-(`docs/bench/m7.md`). Yang tersisa dari M7: tabel angka akhir terhadap Go
-dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
-pengajuan T441), yang pindah ke REL21 di rencana rilis (D385).
+dan angka akhirnya, dari CI, di `docs/bench/m7.md`. Yang tersisa dari M7:
+penerbitan ekstensi editor (T439 dan pengajuan T441), yang pindah ke
+REL21 di rencana rilis (D385).
 
 Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
 2026-12-23, tugas berawalan `REL`). Tidak ada M8: isi
@@ -72,14 +73,25 @@ Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
 di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
-- Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
-  `cargo test` penuh sekali per tugas, sebelum commit.
-- Tugas yang menyentuh codegen atau runtime: `bench/check.sh
-  --stats-only` sebelum commit, dan A/B langsung pada benchmark yang
-  relevan kalau tugasnya bisa mengubah kecepatan. Suite benchmark penuh
-  (`bench/check.sh`, T81) di akhir fase, di mesin yang tenang.
-- Tugas runtime diuji di macOS dan Linux arm64 (`--quick`, Docker, D47)
-  per tugas; cek Linux penuh di arm64 dan x86-64 di akhir fase.
+- Per tugas, hanya test yang tersentuh perubahan yang dijalankan, juga
+  sebelum commit, ditambah `cargo fmt` dan `cargo clippy`. Test penuh
+  dijalankan CI di GitHub (macOS arm64, Linux arm64 dan x86-64, juga
+  `--release`), bukan di laptop: commit dianggap lolos cek penuh kalau
+  CI-nya hijau, juga di akhir fase dan sebelum rilis (diubah Damaera,
+  2026-12-27). CI jalan saat push ke `main`, di pull request, atau lewat
+  `gh workflow run ci.yml --ref <branch>`. Perubahan yang hanya di
+  `site/`: `hex test` di `site/web` dan
+  `cargo test -p hex-cli --test docs_site`.
+- Benchmark dijalankan CI (`.github/workflows/bench.yml`, D397). Hitungan
+  `HEX_STATS` dicek di setiap push ke `main` dan pull request yang
+  menyentuh `crates/`, `lib/` atau `bench/`. Suite penuh di akhir fase,
+  sebelum rilis, atau kalau tugasnya bisa mengubah kecepatan: `gh workflow
+  run bench.yml --ref <branch> -f base=<commit>`, yang membandingkan dua
+  commit di mesin yang sama. Di laptop cukup A/B kecil saat mengerjakan.
+- Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
+  kegagalan CI atau mengerjakan kode khusus Linux.
+- Tidak ada di CI, jadi tetap dicek lokal: `scripts/cross.sh`,
+  macOS Intel, dan smoke test arsip rilis.
 
 ## Struktur
 Cargo workspace di `crates/`:
@@ -117,7 +129,8 @@ Program contoh untuk test ada di `examples/m1/` (target M1),
 ## Aturan kerja
 - Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang
   sedang berjalan (`docs/plan-mN.md`).
-- Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
+- Setiap fitur wajib punya test; test yang tersentuh harus lolos sebelum
+  selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan
   perbaikan.

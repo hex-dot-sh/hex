@@ -8,8 +8,10 @@
 //! when the default one collides (D73). `[modules]` gives a built-in
 //! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
 //! goes into the binary: `tzdata = true` adds the time zone database
-//! (T165, D107). `[browser]` names the programs for the browser that are
-//! built with this package (D396). The scope `hex/` belongs to the compiler, so no
+//! (T165, D107), and with `windows-console = false` a program for Windows
+//! opens no console window (D403). `[browser]` names the programs for the
+//! browser that are built with this package (D396). The scope `hex/` belongs
+//! to the compiler, so no
 //! dependency is in it (D136).
 
 use std::collections::HashMap;
@@ -131,6 +133,9 @@ pub struct Parsed {
     /// `[build] tzdata = true`: the binary carries a copy of the time zone
     /// database (T165, D107).
     pub tzdata: bool,
+    /// `[build] windows-console = false`: a program for Windows opens no
+    /// console window (D403).
+    pub windowed: bool,
     /// `[browser]`: the programs for the browser built with this one
     /// (D396).
     pub browser: Vec<BrowserDecl>,
@@ -467,6 +472,7 @@ fn mounts_with(
                 deps: out.into_iter().map(|placed| placed.root).collect(),
                 built_in,
                 tzdata: parsed.tzdata,
+                windowed: parsed.windowed,
             },
             moved,
         ))
@@ -2053,6 +2059,7 @@ struct Parser<'a> {
     /// Every `[browser]` name, including lines that were rejected.
     browser_names: Vec<String>,
     browser: Vec<BrowserDecl>,
+    windows_console: Option<bool>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -2067,6 +2074,15 @@ struct Parser<'a> {
     /// `[workspace.dependencies]`.
     workspace_dep_keys: Vec<String>,
     workspace_deps: Vec<DepDecl>,
+}
+
+/// How the field `key` of `[build]` is written, when there is one.
+fn build_example(key: &str) -> Option<&'static str> {
+    match key {
+        "tzdata" => Some("tzdata = true"),
+        "windows-console" => Some("windows-console = false"),
+        _ => None,
+    }
 }
 
 impl<'a> Parser<'a> {
@@ -2095,6 +2111,7 @@ impl<'a> Parser<'a> {
             opened_browser: false,
             browser_names: Vec::new(),
             browser: Vec::new(),
+            windows_console: None,
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -2133,6 +2150,7 @@ impl<'a> Parser<'a> {
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
                 browser: self.browser,
+                windowed: self.windows_console == Some(false),
             })
         } else {
             Err(self.diagnostics)
@@ -2471,13 +2489,16 @@ impl<'a> Parser<'a> {
             self.set_build(&key, key_span);
             return;
         }
-        if key == "tzdata" && matches!(self.section, Section::None | Section::Package) {
+        if let (Some(example), Section::None | Section::Package) =
+            (build_example(&key), self.section)
+        {
             self.skip_line();
             self.error(
-                "`tzdata` is a build setting, not a package field",
+                format!("`{key}` is a build setting, not a package field"),
                 key_span,
-                "write it under its own section: `[build]`, then `tzdata = true` on the next \
-                 line",
+                format!(
+                    "write it under its own section: `[build]`, then `{example}` on the next line"
+                ),
             );
             return;
         }
@@ -3240,19 +3261,21 @@ impl<'a> Parser<'a> {
         self.native_memory = size;
     }
 
-    /// A line of `[build]`, from its value on: `tzdata`, `true` or
-    /// `false` (T165).
+    /// A line of `[build]`, from its value on: `tzdata` (T165) or
+    /// `windows-console` (D403), `true` or `false`.
     fn set_build(&mut self, key: &str, key_span: Span) {
-        if key != "tzdata" {
+        let Some(example) = build_example(key) else {
             self.skip_line();
             self.error(
                 format!("unknown build field `{key}`"),
                 key_span,
                 "`[build]` has `tzdata`, as in `tzdata = true`, which puts the time zone \
-                 database in the binary",
+                 database in the binary, and `windows-console`, as in \
+                 `windows-console = false`, with which a program for Windows opens no console \
+                 window",
             );
             return;
-        }
+        };
         let start = self.i;
         while self.peek().is_some_and(|c| !c.is_whitespace() && c != '#') {
             self.bump();
@@ -3271,18 +3294,18 @@ impl<'a> Parser<'a> {
         let Some(value) = value else {
             let (message, help) = if word.starts_with('"') {
                 (
-                    "`tzdata` is `true` or `false`, not a string".to_string(),
-                    "write `tzdata = true`, without quotes",
+                    format!("`{key}` is `true` or `false`, not a string"),
+                    format!("write `{example}`, without quotes"),
                 )
             } else if word.is_empty() {
                 (
                     "expected `true` or `false`".to_string(),
-                    "write `tzdata = true`",
+                    format!("write `{example}`"),
                 )
             } else {
                 (
-                    format!("`tzdata` is `true` or `false`, not `{word}`"),
-                    "write `tzdata = true`",
+                    format!("`{key}` is `true` or `false`, not `{word}`"),
+                    format!("write `{example}`"),
                 )
             };
             self.skip_line();
@@ -3290,15 +3313,19 @@ impl<'a> Parser<'a> {
             return;
         };
         self.finish_line();
-        if self.tzdata.is_some() {
+        let field = match key {
+            "tzdata" => &mut self.tzdata,
+            _ => &mut self.windows_console,
+        };
+        if field.is_some() {
             self.error(
-                "`tzdata` is set twice",
+                format!("`{key}` is set twice"),
                 key_span,
-                "keep a single `tzdata` line",
+                format!("keep a single `{key}` line"),
             );
             return;
         }
-        self.tzdata = Some(value);
+        *field = Some(value);
     }
 
     /// `app = "public"` of `[browser]` (D396).

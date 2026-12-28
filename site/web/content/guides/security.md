@@ -17,8 +17,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Html.toString(a([href("javascript:alert(1)")], [text("my site")])))
 
   let found = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
-    db->Sql.executeMultiple("create table users (name text)")?
-    let _ = db->Sql.execute("insert into users values (?)", [Sql.Text("Ada")])?
+    try db->Sql.executeMultiple("create table users (name text)")
+    let _ = try db->Sql.execute("insert into users values (?)", [Sql.Text("Ada")])
     let cheat = "x' or '1'='1"
     db->Sql.execute("select name from users where name = ?", [Sql.Text(cheat)])
   })
@@ -105,7 +105,7 @@ let ask = (site: Http.router<string>, cookie: string): string => {
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let k = Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)?
+  let k = try Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)
   let site = app(k)
   let login = Http.test(site, Http.Request.post("/login"))
   let header = Http.Headers.get(login.headers, "set-cookie")->Option.getOr("")
@@ -164,10 +164,10 @@ let goTo = (path: string): Http.response => {
 }
 
 let login = (accounts: array<account>, k: Http.Cookie.key, req: Http.request) => {
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
   let name = form->Form.get("name")->Option.getOr("")
   let password = form->Form.get("password")->Option.getOr("")
-  let found = accounts->Array.find(a => a.name == name)->Option.okOr(Refused)?
+  let found = try accounts->Array.find(a => a.name == name)->Option.okOr(Refused)
   if !Crypto.equal(hash(password, found.salt), found.hash) {
     return Error(Refused)
   }
@@ -195,7 +195,7 @@ let cookieOf = (res: Http.response): string => {
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
-  let k = Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)?
+  let k = try Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)
   let site = app([account("ada", "correct horse")], k)
   let signIn = (name: string, password: string) => {
     let form = Form.fromEntries([("name", name), ("password", password)])
@@ -241,7 +241,7 @@ A page on another site can make a visitor's browser send a `POST` to yours, with
 let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let k = Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)?
+  let k = try Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)
   let app =
     Http.router()
     ->Http.use(Http.Middleware.csrf(k))
@@ -348,8 +348,8 @@ A server takes a certificate with `~tls`. Run builds this one and does not start
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let context = Tls.fromFiles("cert.pem", "key.pem")?
-  Http.serve(app, ~port=443, ~tls=context)?
+  let context = try Tls.fromFiles("cert.pem", "key.pem")
+  try Http.serve(app, ~port=443, ~tls=context)
   Ok()
 }
 ```

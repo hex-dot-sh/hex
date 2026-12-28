@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# `zig dlltool`, which rustc calls to make import libraries for Windows
+# (D398). Without the arguments that only GNU's dlltool knows: those for
+# the assembler, and the prefix of its temporary files.
+set -euo pipefail
+args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -f | --temp-prefix) shift ;;
+        --no-leading-underscore) ;;
+        *) args+=("$1") ;;
+    esac
+    shift
+done
+exec zig dlltool "${args[@]}"

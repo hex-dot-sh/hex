@@ -177,15 +177,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "cobs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
 name = "console"
 version = "0.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -255,8 +246,6 @@ version = "0.137.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13d120406f713dbce1940751e77bbb14daad1261379b7200c19285953e79a1d"
 dependencies = [
- "serde",
- "serde_derive",
  "wasmtime-internal-core",
 ]
 
@@ -279,12 +268,9 @@ dependencies = [
  "hashbrown 0.17.1",
  "libm",
  "log",
- "postcard",
  "regalloc2",
  "rustc-hash",
  "serde",
- "serde_derive",
- "sha2",
  "smallvec",
  "target-lexicon",
  "wasmtime-internal-core",
@@ -324,8 +310,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "903c6592c7d600c251d20929f143543b7303ac70b072ad3394d65b29caf56f69"
 dependencies = [
  "cranelift-bitset",
- "serde",
- "serde_derive",
  "wasmtime-internal-core",
 ]
 
@@ -471,18 +455,6 @@ checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 dependencies = [
  "serde",
 ]
-
-[[package]]
-name = "embedded-io"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
-
-[[package]]
-name = "embedded-io"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encode_unicode"
@@ -706,8 +678,6 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash",
- "serde",
- "serde_core",
 ]
 
 [[package]]
@@ -727,12 +697,13 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hex-cli"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "brotli",
  "flate2",
  "hex-codegen",
  "hex-lsp",
+ "hex-runtime-core",
  "hex-syntax",
  "hex-types",
  "insta",
@@ -746,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "hex-codegen"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -782,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "hex-lsp"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "crossbeam-channel",
  "hex-syntax",
@@ -795,15 +766,14 @@ dependencies = [
 
 [[package]]
 name = "hex-runtime"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "hex-runtime-core",
- "libmimalloc-sys",
 ]
 
 [[package]]
 name = "hex-runtime-core"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "brotli",
  "bytes",
@@ -833,14 +803,14 @@ dependencies = [
 
 [[package]]
 name = "hex-syntax"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "insta",
 ]
 
 [[package]]
 name = "hex-types"
-version = "0.1.0-pre.2"
+version = "0.1.0-pre.5"
 dependencies = [
  "hex-syntax",
  "insta",
@@ -1272,18 +1242,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "postcard"
-version = "1.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24"
-dependencies = [
- "cobs",
- "embedded-io 0.4.0",
- "embedded-io 0.6.1",
- "serde",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1403,7 +1361,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "rustc-hash",
- "serde",
  "smallvec",
 ]
 
@@ -1739,9 +1696,6 @@ name = "smallvec"
 version = "1.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "sonic-number"

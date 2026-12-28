@@ -14,8 +14,8 @@ let secret = Bytes.fromString("a test secret of 32 bytes or more")
 let database = (): Sqlite.t => {
   let at = Date.utc(2026, 11, ~day=4, ~hours=9)
   let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
-    db->Query.migrate(Api.Schemas.sqlite)?
-    let _ = Api.Seed.run(db, ~at)?
+    try db->Query.migrate(Api.Schemas.sqlite)
+    let _ = try Api.Seed.run(db, ~at)
     Ok(db)
   })
   switch made {

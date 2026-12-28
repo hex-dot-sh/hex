@@ -36,7 +36,7 @@ let database = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
   r->Result.mapError(e => Database(e))
 
 let home = (db: Sql.t<'d>): result<Http.response, appError> => {
-  let notes = Store.all(db)->database?
+  let notes = try Store.all(db)->database
   Ok(Http.html(Pages.home(notes)))
 }
 
@@ -55,10 +55,10 @@ let addNote = (
   db: Sql.t<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
-  let title = validTitle(form->Form.get("title")->Option.getOr(""))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
+  let title = try validTitle(form->Form.get("title")->Option.getOr(""))
   let body = form->Form.get("body")->Option.getOr("")->String.trim
-  let _ = Store.add(db, title, body)->database?
+  let _ = try Store.add(db, title, body)->database
   Ok(
     {
       ...Http.text("", ~status=303),
@@ -78,7 +78,7 @@ pub let routes = (db: Sql.t<'d>): Http.router<appError> => {
 }
 ```
 
-Read `addNote` from the top. `Http.Request.formData` can fail, and `?` stops there and gives the error to the router. `validTitle` is a function that gives a `result`: the trimmed title, or `Invalid` with a sentence. `Store.add` is the database again. Each step that can fail ends with `?`, and the rest of the function reads as if nothing could go wrong.
+Read `addNote` from the top. `Http.Request.formData` can fail, and `try` stops there and gives the error to the router. `validTitle` is a function that gives a `result`: the trimmed title, or `Invalid` with a sentence. `Store.add` is the database again. Each step that can fail ends with `try`, and the rest of the function reads as if nothing could go wrong.
 
 `toResponse` is where the errors turn into answers. `Invalid` is for the visitor, so its text goes into a page, with the status 400. A `Database` error is not, so its text goes to the log.
 

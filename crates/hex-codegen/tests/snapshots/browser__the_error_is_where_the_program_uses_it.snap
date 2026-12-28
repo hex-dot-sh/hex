@@ -1,12 +1,12 @@
 ---
 source: crates/hex-codegen/tests/browser.rs
-expression: "errors(r#\"\nlet load = (path: string): result<string, Error.t> => {\n  let text = Fs.readText(path)?\n  Ok(text)\n}\n\nlet waits = (n: int): int => {\n  Task.sleep(~ms=n)\n  n\n}\n\npub let main = (_args: array<string>): result<unit, Error.t> => {\n  let total = Task.scope(s => {\n    s->Task.spawn(() => Console.log(\"x\"))\n    1\n  })\n  let n = total + 1\n  let texts = [\"a\"]->Array.map(load)\n  let waited = [1]->Array.map(waits)->Array.map(waits)\n  let answers = [\"a.example\"]->Array.map(Dns.lookup)\n  Console.log(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)\n  Ok()\n}\n\"#)"
+expression: "errors(r#\"\nlet load = (path: string): result<string, Error.t> => {\n  let text = try Fs.readText(path)\n  Ok(text)\n}\n\nlet waits = (n: int): int => {\n  Task.sleep(~ms=n)\n  n\n}\n\npub let main = (_args: array<string>): result<unit, Error.t> => {\n  let total = Task.scope(s => {\n    s->Task.spawn(() => Console.log(\"x\"))\n    1\n  })\n  let n = total + 1\n  let texts = [\"a\"]->Array.map(load)\n  let waited = [1]->Array.map(waits)->Array.map(waits)\n  let answers = [\"a.example\"]->Array.map(Dns.lookup)\n  Console.log(`${n} ${Array.length(texts)} ${Array.length(waited)} ${Array.length(answers)}`)\n  Ok()\n}\n\"#)"
 ---
 error: `Fs.readText` is not available in the browser
- --> main.hex:3:14
+ --> main.hex:3:18
   |
-3 |   let text = Fs.readText(path)?
-  |              ^^^^^^^^^^^
+3 |   let text = try Fs.readText(path)
+  |                  ^^^^^^^^^^^
   |
   = help: a page has no files, processes, arguments or environment variables; a server can read them and send what the page needs
 

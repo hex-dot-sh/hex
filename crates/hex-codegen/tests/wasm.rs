@@ -390,7 +390,7 @@ let isWarm = (c: color): bool =>
   }
 
 let read = (text: string): result<color, why> => {
-  let json = Json.parse(text)?
+  let json = try Json.parse(text)
   json->Json.fromJson->Result.mapError(_ => Other("no colour"))
 }
 

@@ -104,6 +104,6 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     ->Http.get("/plaintext", _ => Ok(Http.text("Hello, World!")))
     ->Http.get("/page", _ => Ok(Http.text(Html.toString(pageA(xs)))))
     ->Http.get("/pageB", _ => Ok(Http.text(Html.toString(pageB(xs)))))
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }

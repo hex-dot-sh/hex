@@ -470,7 +470,7 @@ native tidak boleh berubah.
   - **Linux x86-64** (teremulasi): `hex` dari `scripts/release-linux.sh`
     membuat `fib` dan contoh di atas dengan `rust-lld`, tanpa `zig`; kedua
     modulnya jalan di Node. Suite test tidak dijalankan di sana.
-- [x] **WA11: Ukuran.** Selesai 2026-12-26 (D395). Contoh `Ui` 158,7 KB
+- [x] **WA11: Ukuran.** Selesai 2026-12-26 (D417). Contoh `Ui` 158,7 KB
   menjadi 88,7 KB gzip.
 - [x] **WA12: Satu perintah untuk server dan program browsernya.** Selesai
   2026-12-26 (D396). `[browser] app = "public"` di `hex.toml` server;

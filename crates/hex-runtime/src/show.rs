@@ -76,14 +76,18 @@ pub extern "C" fn hex_show_u64(n: u64) -> *mut Header {
     crate::string::string_of(crate::string::digits(n, false, &mut [0; 20]))
 }
 
-#[no_mangle]
-pub extern "C" fn hex_show_i128(n: i128) -> *mut Header {
-    string(&n.to_string())
+hex_ffi::wide_abi! {
+    #[no_mangle]
+    pub extern "C" fn hex_show_i128(n: i128) -> *mut Header {
+        string(&n.to_string())
+    }
 }
 
-#[no_mangle]
-pub extern "C" fn hex_show_u128(n: u128) -> *mut Header {
-    string(&n.to_string())
+hex_ffi::wide_abi! {
+    #[no_mangle]
+    pub extern "C" fn hex_show_u128(n: u128) -> *mut Header {
+        string(&n.to_string())
+    }
 }
 
 #[no_mangle]
@@ -281,20 +285,24 @@ pub unsafe extern "C" fn hex_buf_u64(object: *const Header, n: u64) {
     add(object, &n.to_string());
 }
 
-/// # Safety
-///
-/// `object` must be a live buffer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_buf_i128(object: *const Header, n: i128) {
-    add(object, &n.to_string());
+hex_ffi::wide_abi! {
+    /// # Safety
+    ///
+    /// `object` must be a live buffer.
+    #[no_mangle]
+    pub unsafe extern "C" fn hex_buf_i128(object: *const Header, n: i128) {
+        add(object, &n.to_string());
+    }
 }
 
-/// # Safety
-///
-/// `object` must be a live buffer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_buf_u128(object: *const Header, n: u128) {
-    add(object, &n.to_string());
+hex_ffi::wide_abi! {
+    /// # Safety
+    ///
+    /// `object` must be a live buffer.
+    #[no_mangle]
+    pub unsafe extern "C" fn hex_buf_u128(object: *const Header, n: u128) {
+        add(object, &n.to_string());
+    }
 }
 
 /// # Safety

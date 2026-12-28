@@ -1,9 +1,9 @@
 # Install Hex
 
-**This is a preview, `0.1.0-pre.2`.** It is not stable, and can change
+**This is a preview, `0.1.0-pre.4`.** It is not stable, and can change
 without notice. It is built for:
 
-- **macOS** on Apple silicon.
+- **macOS** on Apple silicon and Intel.
 - **Linux** on arm64 and x86-64, with glibc 2.31 or newer: Debian 11,
   Ubuntu 20.04, or later. Alpine does not work yet.
 
@@ -25,12 +25,13 @@ hex --version
 
 A C compiler (`cc`) is what `hex build` uses to link programs. On macOS,
 `xcode-select --install`. On Linux, install `gcc` (Debian and Ubuntu:
-`build-essential`). `zig` is only for `hex build --target`.
+`build-essential`). `zig` is only for `hex build --target`,
+such as `--target x86_64-windows`, which makes an `.exe` for Windows.
 
 A particular version:
 
 ```bash
-curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.2
+curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.4
 ```
 
 Run the same command again to put a newer release in place of the old one.
@@ -38,7 +39,13 @@ Remove Hex with `rm -rf ~/.hex`.
 
 ## Build from a checkout
 
-On macOS or Linux. Windows comes later.
+The source is [on GitHub](https://github.com/hex-dot-sh/hex). It builds on
+macOS and Linux.
+
+```bash
+git clone https://github.com/hex-dot-sh/hex.git
+cd hex
+```
 
 ### What you need
 
@@ -61,7 +68,8 @@ both to `~/.hex/bin`, with the commit it was built from in
 
 ## Your first program
 
-A file is a program when it has a `pub let main`:
+A file is a program when it has a `pub let main`. Save this one as
+`hello.hex`:
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -69,6 +77,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Ok()
 }
 ```
+
+Then build it and run it:
 
 ```bash
 hex build hello.hex   # writes ./hello
@@ -152,6 +162,5 @@ Any other editor with a language client works too: start `hex lsp` for
 
 ## Next
 
-The [overview](/overview) is the language in a few pages, the
-[reference](/reference) is all of it, and the
+[Learn](/learn) teaches the language in short lessons, and the
 [standard library](/std) has every module, with examples.

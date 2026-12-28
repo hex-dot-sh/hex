@@ -256,6 +256,16 @@ let docs = (): array<Html.Css.rule> => [
     {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")},
   ),
   rule(Class("origin"), {color: Var("ink-tertiary")}),
+  // The heading of a module's own examples, no larger than its items.
+  rule(
+    docsMain->child(Class("doc"))->descendant(H2),
+    {margin: Raw("24px 0 8px"), fontSize: Px(20)},
+  ),
+  // What a page of a list is about, under its name.
+  rule(
+    Class("chapters")->descendant(Class("about")),
+    {...muted, display: Display.Block},
+  ),
   // The search box, in the header. The bar of Aurelle scrolls sideways
   // when its links do not fit, and a box that scrolls cuts what hangs
   // below it: the results. The links of this site fit, so it does not scroll.
@@ -346,6 +356,23 @@ let docs = (): array<Html.Css.rule> => [
     results->descendant(Class("note")),
     {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")},
   ),
+  // On a phone a cell of code may take more lines, so that what it means
+  // beside it is on the screen too.
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [
+      rule(
+        Class(Aurelle.Prose.proseClass)
+        ->descendant(Td)
+        ->descendant(Html.Css.Selector.Code),
+        {whiteSpace: WhiteSpace.Normal},
+      ),
+      rule(
+        Class(Aurelle.Prose.proseClass)->descendant(Td->or(Th)),
+        {paddingLeft: Px(6), paddingRight: Px(6)},
+      ),
+    ],
+  ),
   // On a phone the box has a row of the bar to itself (`Aurelle.Nav`), and
   // the results are as wide as it.
   media(Media.MaxWidth(Aurelle.Tokens.narrow), [
@@ -413,30 +440,204 @@ let docs = (): array<Html.Css.rule> => [
   ),
 ]
 
-/** The landing page (WEB11): the six ideas, and the room inside its closing panel. */
-let landing = (): array<Html.Css.rule> => {
-  // The six ideas sit as three by two, two by three, or one column.
-  let ideas = Id("ideas")->descendant(Class(Aurelle.Page.gridClass))
-  [
-    rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+// The arm `n` of the mark inside `place`; the arms are its first six shapes.
+let arm = (place: Html.Css.Selector.t, n: int) =>
+  place->descendant(Class("mark"))->child(NthChild(0, n))
+
+// The six ideas around the mark, each at the end of its arm. An idea under the
+// pointer leaves only its own arm dark. On a narrower screen the ideas are a
+// plain list, and each has a small mark with its arm dark.
+let ideas = (): array<Html.Css.rule> => {
+  let list = Class("ideas")
+  let one = (n: int) => Class("idea")->with(NthChild(0, n))
+  // A solid grey: the arms overlap at the centre, where a see-through one
+  // would show the others.
+  let faint = Html.Css.unsafe(
+    {},
+    "fill",
+    "color-mix(in srgb, var(--ink) 18%, var(--bg))",
+  )
+  let mut wide = [
     rule(
-      Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
-      {margin: Zero},
+      list,
+      {
+        gridTemplateColumns: "minmax(0, 1fr) 360px minmax(0, 1fr)",
+        gridTemplateRows: "repeat(3, 1fr)",
+        columnGap: Px(12),
+        rowGap: Zero,
+      },
     ),
-    rule(ideas, {gridTemplateColumns: "repeat(3, minmax(0, 1fr))"}),
-    media(
-      Media.MaxWidth(Aurelle.Tokens.medium),
-      [rule(ideas, {gridTemplateColumns: "repeat(2, minmax(0, 1fr))"})],
+    rule(Class("idea")->child(Class("mark")), {display: Display.None}),
+    rule(
+      Class("ideas-mark"),
+      {display: Display.Block, gridColumn: "2", gridRow: "1 / 4"},
+    ),
+    rule(
+      Class("ideas-mark")->child(Class("mark")),
+      {display: Display.Block, width: Px(360), height: Px(360)},
+    ),
+  ]
+  // Clockwise from the upper left: the column, the row and the side the text is on.
+  for (n, column, row, side) in [
+    (1, "1", "1", TextAlign.Right),
+    (2, "3", "1", TextAlign.Left),
+    (3, "3", "2", TextAlign.Left),
+    (4, "3", "3", TextAlign.Left),
+    (5, "1", "3", TextAlign.Right),
+    (6, "1", "2", TextAlign.Right),
+  ] {
+    wide
+    ->Array.push(
+      rule(
+        one(n),
+        {
+          display: Display.Block,
+          gridColumn: column,
+          gridRow: row,
+          alignSelf: Align.Center,
+          textAlign: side,
+        },
+      ),
+    )
+    for other in Iter.range(1, 6) {
+      if other != n {
+        wide
+        ->Array.push(
+          rule(arm(list->with(Has(one(n)->with(Hover))), other), faint),
+        )
+      }
+    }
+  }
+  let mut small = [
+    rule(
+      list,
+      {
+        display: Display.Grid,
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        gap: Raw("32px 28px"),
+        margin: Raw("20px 0 0"),
+        padding: Zero,
+        listStyleType: ListStyleType.None,
+      },
+    ),
+    rule(Class("idea"), {display: Display.Flex, gap: Px(16)}),
+    rule(
+      Class("idea")->child(Class("mark")),
+      {width: Px(44), height: Px(44), flexShrink: 0.0},
+    ),
+    rule(
+      Class("idea")->descendant(Class(Aurelle.Card.titleClass)),
+      {margin: Raw("0 0 6px")},
+    ),
+    rule(Class("ideas-mark"), {display: Display.None}),
+    rule(
+      Class("ideas")->descendant(Class("mark"))->child(Universal),
+      {transition: Aurelle.Tokens.transition(["fill"])},
     ),
     media(
       Media.MaxWidth(Aurelle.Tokens.narrow),
-      [
-        rule(Class("landing-start"), {padding: Raw("28px 22px")}),
-        rule(ideas, {gridTemplateColumns: "minmax(0, 1fr)"}),
-      ],
+      [rule(list, {gridTemplateColumns: "minmax(0, 1fr)"})],
     ),
   ]
+  for n in Iter.range(1, 6) {
+    for other in Iter.range(1, 6) {
+      if other != n { small->Array.push(rule(arm(one(n), other), faint)) }
+    }
+  }
+  small->Array.push(media(Media.MinWidth(Px(901)), wide))
+  small
 }
+
+// The examples of the landing page: a row of tabs, and the program of the tab
+// that is chosen. The program of the tab `n` is the child `n + 1` of the box,
+// after the row of tabs.
+let examples = (count: int): array<Html.Css.rule> => {
+  let tabs = Class("example-tabs")
+  let mut found = [
+    rule(
+      tabs,
+      {
+        display: Display.Flex,
+        flexWrap: FlexWrap.Wrap,
+        gap: Px(6),
+        margin: Raw("0 0 12px"),
+        padding: Zero,
+        border: "0",
+        minWidth: Zero,
+      },
+    ),
+    // The radio buttons are not drawn; the keys still move between them.
+    rule(
+      tabs->child(Label)->child(Input),
+      {position: Position.Absolute, width: Px(1), height: Px(1), opacity: 0.0},
+    ),
+    rule(
+      tabs->child(Label),
+      {
+        padding: Raw("6px 12px"),
+        borderRadius: Px(999),
+        border: "1px solid var(--stroke-hair)",
+        color: Var("ink-secondary"),
+        fontSize: Px(14),
+        cursor: Cursor.Pointer,
+      },
+    ),
+    rule(tabs->child(Label)->with(Hover), {borderColor: Var("ink")}),
+    rule(
+      tabs->child(Label)->with(Has(Input->with(Checked))),
+      {color: Var("bg"), backgroundColor: Var("ink"), borderColor: Var("ink")},
+    ),
+    rule(
+      tabs->child(Label)->with(Has(Input->with(FocusVisible))),
+      Html.Css.unsafe(
+        {outlineOffset: Px(2)},
+        "outline",
+        "2px solid var(--ink)",
+      ),
+    ),
+    rule(Class("example-pane"), {display: Display.None}),
+  ]
+  for n in Iter.range(1, count) {
+    let chosen =
+      tabs->child(Label->with(NthChild(0, n)))->child(Input->with(Checked))
+    found
+    ->Array.push(
+      rule(
+        Class("examples")
+        ->with(Has(chosen))
+        ->child(Class("example-pane")->with(NthChild(0, n + 1))),
+        {display: Display.Block},
+      ),
+    )
+  }
+  found
+}
+
+/** The landing page (WEB11): the large mark, the six ideas, and the room inside its closing panel. */
+pub let landing = (): array<Html.Css.rule> => Array.concat([
+  // The mark of Hex, large, above the title.
+  rule(Class("landing-mark")->child(Class("mark")), {
+    display: Display.Block,
+    width: Px(144),
+    height: Px(144),
+    // The room inside the box of the mark, so it lines up with the text.
+    marginLeft: Px(-11),
+  }),
+  rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+  rule(
+    Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
+    {margin: Zero},
+  ),
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [rule(Class("landing-start"), {padding: Raw("28px 22px")})],
+  ),
+  // The tabs stay where they are when a longer program is chosen.
+  rule(
+    Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Page.splitClass)),
+    {alignItems: Align.Start},
+  ),
+], Array.concat(ideas(), examples(Array.length(Landing.examples()))))
 
 // An editor with Run (D352): the text, the button, and the output under it.
 let play = (): array<Html.Css.rule> => [
@@ -485,7 +686,7 @@ let play = (): array<Html.Css.rule> => [
       zIndex: 1,
       color: Var("ink-tertiary"),
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       textAlign: TextAlign.Right,
       whiteSpace: WhiteSpace.Pre,
@@ -514,7 +715,7 @@ let play = (): array<Html.Css.rule> => [
       boxShadow: "none",
       color: Var("ink"),
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       whiteSpace: WhiteSpace.Pre,
       overflow: Overflow.Visible,
@@ -543,7 +744,7 @@ let play = (): array<Html.Css.rule> => [
       backgroundColor: Transparent,
       color: Transparent,
       fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.bodyS,
+      fontSize: Px(13),
       lineHeight: 1.5,
       whiteSpace: WhiteSpace.Pre,
       overflow: Overflow.Hidden,
@@ -568,6 +769,59 @@ let play = (): array<Html.Css.rule> => [
     },
   ),
   rule(Figure->dot("run"), {margin: Raw("0 0 1.25rem")}),
+  // Copy (`page.js`): beside Run in an editor, else over the corner of the
+  // code, on the page's own colour so that code does not show through.
+  rule(Class("run-bar")->child(Class("copy")), {marginLeft: Auto}),
+  rule(Class("copy-box"), {position: Position.Relative}),
+  rule(Class("copy-box")->child(Pre), {paddingRight: Px(84)}),
+  rule(
+    Class("copy-box")->child(Class("copy")),
+    {
+      position: Position.Absolute,
+      top: Px(10),
+      right: Px(10),
+      backgroundColor: Var("bg"),
+    },
+  ),
+  // The list of programs and Share, over the editor of the playground.
+  rule(
+    Class("play-tools"),
+    {
+      display: Display.Flex,
+      flexWrap: FlexWrap.Wrap,
+      alignItems: Align.Center,
+      gap: Aurelle.Tokens.space3,
+      margin: Raw("1.5rem 0 1rem"),
+    },
+  ),
+  rule(Class("play-tools")->child(Select), {width: Auto}),
+  // A phone zooms in on a field whose type is under 16px. The editor's type
+  // is 16px there, drawn smaller, so it stays over the coloured code.
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [
+      rule(
+        Class("run-code"),
+        {
+          width: Raw("calc(100% * 16 / 13)"),
+          height: Raw("calc(100% * 16 / 13)"),
+          padding: Raw(
+            "calc(12px * 16 / 13) calc(12px * 16 / 13) calc(12px * 16 / 13) calc(4px * 16 / 13)",
+          ),
+          fontSize: Px(16),
+        }
+        ->unsafe("transform", "scale(0.8125)")
+        ->unsafe("transform-origin", "0 0"),
+      ),
+      rule(
+        Form
+        ->dot("search")
+        ->descendant(Input)
+        ->or(Class("play-tools")->child(Select)),
+        {fontSize: Px(16)},
+      ),
+    ],
+  ),
 ]
 
 /** Every rule of the site's style sheet. */

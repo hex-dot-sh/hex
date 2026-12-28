@@ -75,7 +75,7 @@ switch Dns.lookup("no such host") {
 ```
 */
 pub let lookup = (host: string): result<lookupAddress, Net.netError> => {
-  let all = lookupAll(host)?
+  let all = try lookupAll(host)
   switch all->Array.at(0) {
   | Some(a) => Ok(a)
   | None => Error(Net.NotFound(`getaddrinfo ENOTFOUND ${host}`))

@@ -7,6 +7,8 @@
 //! binary runs on any distribution; a build for the host itself stays
 //! dynamic with the host's C library.
 //!
+//! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
+//!
 //! `wasm32-browser` is not a machine but WebAssembly in a page (D390), which
 //! only the LLVM backend writes.
 
@@ -28,6 +30,8 @@ pub enum Os {
     Macos,
     /// A page: no files, no threads, and what it has comes from JavaScript.
     Browser,
+    /// With the mingw ABI.
+    Windows,
 }
 
 /// A machine to build for.
@@ -43,11 +47,12 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 5] = [
+    pub const ALL: [&'static str; 6] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
         "aarch64-macos",
+        "x86_64-windows",
         "wasm32-browser",
     ];
 
@@ -101,6 +106,7 @@ impl Target {
         let os = match os {
             "linux" => Os::Linux,
             "macos" => Os::Macos,
+            "windows" if arch == Arch::X86_64 => Os::Windows,
             _ => return None,
         };
         Some(Target {
@@ -119,6 +125,7 @@ impl Target {
             (Arch::X86_64, Os::Macos) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos) => "aarch64-macos",
             (Arch::Wasm32, _) | (_, Os::Browser) => "wasm32-browser",
+            (_, Os::Windows) => "x86_64-windows",
         }
     }
 
@@ -132,6 +139,7 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-darwin",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
+            (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
         }
     }
 
@@ -145,6 +153,7 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-macosx11.0.0",
             (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
+            (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
         }
     }
 
@@ -159,6 +168,7 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-freestanding",
+            (_, Os::Windows, _) => "x86_64-windows-gnu",
         }
     }
 
@@ -220,11 +230,15 @@ mod tests {
             Target::parse("arm64-macos").unwrap().zig_triple(),
             "aarch64-macos"
         );
+        assert_eq!(
+            Target::parse("x86_64-windows").unwrap().rust_triple(),
+            "x86_64-pc-windows-gnu"
+        );
         for bad in [
             "",
             "linux",
             "riscv64-linux",
-            "x86_64-windows",
+            "aarch64-windows",
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");

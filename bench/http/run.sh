@@ -19,7 +19,7 @@ work=$(mktemp -d)
 pids=()
 trap '{ kill "${pids[@]}" $(jobs -p) 2>/dev/null; wait; rm -rf "$work"; } 2>/dev/null || true' EXIT
 
-hex=$root/target/release/hex
+hex=${HEX_BIN:-$root/target/release/hex}
 [[ -x $hex ]] || hex=$root/target/debug/hex
 export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$(dirname "$hex")/libhex_runtime.a}
 [[ -n ${RESULTS_HTTP:-} ]] && : >"$RESULTS_HTTP"

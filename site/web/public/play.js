@@ -297,6 +297,62 @@
     }
   });
 
+  // The playground: a list of programs to start from, and a link that holds
+  // the program. The program is after the `#`, which no server is sent.
+  var tools = document.querySelector(".play-tools");
+  var playArea = document.querySelector(".play textarea.run-code");
+  if (tools && playArea) {
+    var chosen = tools.querySelector("select");
+    var share = tools.querySelector("button.share");
+    var set = function (code) {
+      playArea.value = code;
+      paint(playArea);
+    };
+    var fromLink = function () {
+      var found = /^#code=([A-Za-z0-9_-]+)$/.exec(location.hash);
+      if (!found) return;
+      try {
+        var raw = atob(found[1].replace(/-/g, "+").replace(/_/g, "/"));
+        var bytes = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        set(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch (e) {
+        // A link that was cut: the page keeps the program it has.
+      }
+    };
+    chosen.addEventListener("change", function () {
+      var samples = document.querySelectorAll("textarea.play-sample");
+      if (samples[chosen.selectedIndex]) set(samples[chosen.selectedIndex].value);
+    });
+    share.addEventListener("click", function () {
+      var bytes = new TextEncoder().encode(playArea.value);
+      var raw = "";
+      for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+      var hash =
+        "#code=" +
+        btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      history.replaceState(null, "", hash);
+      var done = function (word) {
+        share.textContent = word;
+        setTimeout(function () {
+          share.textContent = "Share";
+        }, 2000);
+      };
+      if (!navigator.clipboard) return done("The link is in the address bar");
+      navigator.clipboard.writeText(location.href).then(
+        function () {
+          done("Link copied");
+        },
+        function () {
+          done("The link is in the address bar");
+        }
+      );
+    });
+    window.addEventListener("hashchange", fromLink);
+    tools.hidden = false;
+    fromLink();
+  }
+
   function groupOf(figure) {
     return figure.getAttribute("data-group") || "";
   }

@@ -64,6 +64,6 @@ The first task panicked, so the second was cancelled before it printed anything.
 
 Do not use `isolate` to handle errors you expect. It is for a program that must survive bugs, and a `result` is better for the rest.
 
-The exact rules are in the reference: [Errors](/reference/11-errors) and [Concurrency](/reference/12-concurrency).
+To look it up later: [Errors](/learn/syntax#errors) and [Tasks](/learn/how-hex-works#tasks).
 
 Next: files and flags.

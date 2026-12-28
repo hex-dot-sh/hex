@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>More types (Learn) | Hex language</title>
+<meta name="description" content="More types, in the Hex programming language: Types are strict.">
+<meta property="og:site_name" content="Hex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="More types (Learn)">
+<meta property="og:description" content="More types, in the Hex programming language: Types are strict.">
+<meta property="og:image" content="https://hex.sh/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:url" content="https://hex.sh/learn/types">
+<link rel="canonical" href="https://hex.sh/learn/types">
+<script type="application/ld+json">{"@type":"BreadcrumbList","@context":"https://schema.org","itemListElement":[{"@type":"ListItem","position":1,"name":"Learn","item":"https://hex.sh/learn"},{"@type":"ListItem","position":2,"name":"More types","item":"https://hex.sh/learn/types"}]}</script>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/aurelle.css">
+<script src="/search.js" defer>
+</script>
+<script src="/page.js" defer>
+</script>
+<script src="/play.js" defer>
+</script>
+</head>
+<body>
+<header class="au-header">
+<nav class="au-nav" aria-label="Site">
+<a class="au-nav__brand" href="/">
+<svg class="mark" viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true">
+<path transform="rotate(330 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<path transform="rotate(30 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<path transform="rotate(90 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<path transform="rotate(150 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<path transform="rotate(210 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<path transform="rotate(270 32 32)" d="M30.6 32L29.2 17C28.8 11.8 27.2 9.2 23 8.2L23.4 4.8Q32 6.6 40.6 4.8L41 8.2C36.8 9.2 35.2 11.8 34.8 17L33.4 32Z"/>
+<circle cx="32" cy="32" r="2.6"/>
+</svg>hex</a>
+<a class="au-nav__link" href="/learn" aria-current="page">Learn</a>
+<a class="au-nav__link" href="/std">Stdlib</a>
+<a class="au-nav__link" href="/play">Play</a>
+<div class="au-nav__end">
+<form class="search" role="search" action="/std/all" method="get">
+<label for="search-q">Search</label>
+<input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
+<button type="submit" class="search-go">Search</button>
+</form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
+</div>
+</nav>
+</header>
+<main class="docs">
+<div class="page">
+<aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">More types</label>
+<nav>
+<ul>
+<li>
+<a href="/learn">Learn</a>
+</li>
+<li>
+<a href="/learn/hello">Hello</a>
+</li>
+<li>
+<a href="/learn/lexical">Lexical structure</a>
+</li>
+<li>
+<a href="/learn/types" aria-current="page">More types</a>
+</li>
+<li>
+<a href="/learn/how-hex-works">How Hex works</a>
+</li>
+<li class="part">Project</li>
+<li>
+<a href="/learn/project">About the project</a>
+</li>
+<li>
+<a href="/learn/project/start">Start</a>
+</li>
+<li class="part">Guides</li>
+<li>
+<a href="/guides/web">Web</a>
+</li>
+</ul>
+</nav>
+</aside>
+<div class="docs-main au-prose">
+<h1 id="more-types">More types</h1>
+<p>Types are strict.</p>
+<nav class="pager" aria-label="Pages">
+<a class="prev" rel="prev" href="/learn/lexical">
+<span>Previous</span>Lexical structure</a>
+<a class="next" rel="next" href="/learn/how-hex-works">
+<span>Next</span>How Hex works</a>
+</nav>
+</div>
+</div>
+</main>
+<footer class="au-footer">
+<div class="au-container">
+<div class="au-row">Written in Hex.<a class="au-link" href="/docs">Docs</a>
+<a class="au-link" href="/design">Design system</a>
+<a class="au-link" href="https://github.com/hex-dot-sh/hex">GitHub</a>
+</div>
+</div>
+</footer>
+</body>
+</html>

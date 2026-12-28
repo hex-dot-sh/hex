@@ -6,7 +6,7 @@ The router is a value, and `Http.test` calls it with no socket. A test of the ap
 // A database in memory, migrated, so each test starts with no notes.
 let emptyDb = (): Sqlite.t => {
   let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
-    db->Query.migrate(Schemas.notes)?
+    try db->Query.migrate(Schemas.notes)
     Ok(db)
   })
   switch made {

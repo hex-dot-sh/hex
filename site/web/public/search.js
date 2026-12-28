@@ -2,8 +2,8 @@
 //
 // Nothing here is needed to read the site: without this script the form of
 // the box goes to /std/all, the list of every item. With it, the first use of
-// the box loads /search.json (one entry for each item, module, chapter and
-// section, which `docs --build` writes and `docs` serves) and the box shows
+// the box loads /search.json (one entry for each item, module, lesson, guide
+// and section, which `docs --build` writes and `docs` serves) and the box shows
 // the best matches as one types. Results are made with textContent, never
 // with HTML.
 (function () {
@@ -32,12 +32,11 @@
     return String(text || "").toLowerCase();
   }
 
-  // What is searched in an entry: the name alone (a chapter without its
-  // number), the name with its module (`array.map`), and the rest, which
+  // What is searched in an entry: the name alone, the name with its module (`array.map`), and the rest, which
   // is the signature, the summary, what the entry is in, and the address,
   // so `from-rust` finds the page at `/guides/from-rust`.
   function prepare(entry) {
-    var name = lower(entry.name).replace(/^\d+\.\s+/, "");
+    var name = lower(entry.name);
     var full =
       entry.kind === "item" && entry.parent
         ? lower(entry.parent) + "." + name
@@ -76,7 +75,7 @@
     return loading;
   }
 
-  var KIND_ORDER = { module: 0, item: 1, chapter: 2, lesson: 2, guide: 2, section: 3 };
+  var KIND_ORDER = { module: 0, item: 1, lesson: 2, guide: 2, section: 3 };
 
   // How well an entry fits the query `q` (lower case, one space between the
   // words `terms`): 0 is the best, -1 is no match.

@@ -89,8 +89,8 @@ Yang tidak termasuk ada di "Belum di rencana ini".
 
 ## Cara kerja
 
-Seperti rencana lain: satu tugas kecil per kali, test yang tersentuh
-selama bekerja, `cargo test` penuh sekali sebelum commit. Tugas yang
+Seperti rencana lain: satu tugas kecil per kali, hanya test yang
+tersentuh yang dijalankan; `cargo test` penuh di akhir fase. Tugas yang
 menyentuh cara `hex` ditaut (REL2, REL3) memeriksa `bench/check.sh
 --stats-only` dan Linux arm64 `--quick`; cek Linux penuh di akhir F1.
 Perintah baru (`hex upgrade`) dan registry bawaan masuk spec dulu
@@ -120,6 +120,7 @@ Sudah diputuskan:
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
 | D353 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
+| D404 | Arsip rilis disertai SHA-256 dan attestation GitHub, tanpa kunci sendiri |
 
 Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
 usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
@@ -129,9 +130,8 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
 | Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
-| Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
+| Runtime target Linux dan macOS (Windows sudah ikut di setiap arsip, D407): keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
-| Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
 | Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
 | Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
 | Paket mana yang masuk registry, dan siapa pemilik sebuah nama sebelum ada registry publik | `aurelle` saja; nama lain belum bisa dipesan | REL15 |
@@ -263,6 +263,11 @@ dirinya; tidak ada jalur pencarian baru.
     `install.sh` dari `hex.sh` memasangnya di macOS, Debian 12 arm64 dan
     Ubuntu 22.04 x86-64; Alpine ditolak dengan pesan. Paket `htmx` dan
     `turso` bisa dipakai dengan `hex` dari arsip di macOS.
+  - **`0.1.0-pre.3` dibangun (2026-12-26):** dari commit d434d449, untuk
+    target yang sama. Membawa perbaikan `i128` di Linux x86-64 dan
+    `SIGKILL` pada `Process` di macOS. CI hijau di commit itu; uji asap 17
+    langkah lolos di macOS, Debian 12 dan Ubuntu 22.04 (x86-64
+    teremulasi).
 - [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
   `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
   `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil
@@ -289,7 +294,8 @@ dirinya; tidak ada jalur pencarian baru.
   - **Catatan hasil (2026-12-24, sebagian):** `LICENSE-MIT`,
     `LICENSE-APACHE`, dan `scripts/licenses.py`, yang berhenti kalau ada
     lisensi di luar daftar. 257 crate, semuanya permisif. Damaera
-    menegaskan `MIT OR Apache-2.0` (2026-12-24). Belum: cek di CI.
+    menegaskan `MIT OR Apache-2.0` (2026-12-24). Cek di CI: dibuat di
+    REL8 (2026-12-26).
 - [ ] **REL7: Pemeriksaan sebelum dibuka.** Seluruh riwayat git
   diperiksa: rahasia (kunci, token), data pribadi dan nama mesin di
   hasil benchmark, file besar, dan `.claude/`; temuan dilaporkan ke
@@ -299,13 +305,34 @@ dirinya; tidak ada jalur pencarian baru.
   mem-build dari sumber, bahasa `docs/`), `CONTRIBUTING.md` pendek dan
   `SECURITY.md`. Test: pemindai rahasia jalan bersih di CI; tautan di
   README dicek.
-- [ ] **REL8: CI untuk test.** Workflow GitHub Actions: `cargo fmt
+- [x] **REL8: CI untuk test.** Workflow GitHub Actions: `cargo fmt
   --check`, `cargo clippy`, `cargo test` di macOS arm64 dan Linux
   x86-64 dan arm64, dengan LLVM 19 dan cache; `bench/` tidak ikut
   (butuh mesin tenang). Runner yang tersedia dan biayanya untuk repo
   terbuka diperiksa di tugas ini, bukan diandaikan. Dicoba dulu di repo
   privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
   dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
+  - **Dibuat (2026-12-26):** `.github/workflows/ci.yml`, dengan
+    `scripts/ci-test.sh <bagian>` yang juga bisa dijalankan di laptop.
+    Runner standar gratis untuk repo publik. Linux arm64 dan x86-64: lima
+    job masing-masing, ditambah PostgreSQL. macOS arm64: dua job, karena
+    runner-nya sedikit dan job yang terlalu lama menunggu dibatalkan
+    GitHub. Rust dikunci di 1.101.0. `scripts/licenses.py` (REL6) jalan di
+    job macOS. Cache hanya disimpan dari `main`.
+  - **Waktunya, tanpa cache:** job terlama 11 menit di Linux dan 20 menit
+    di macOS; run hijau pertama 20 menit, lebih lama kalau macOS antre.
+  - **Yang ditemukan:** `hex build --release` untuk x86-64 membuat program
+    yang crash kalau ada `i128` di record atau array (LLVM memakai
+    `movaps` di alamat yang hanya sejajar 8 byte; emulasi tidak
+    menunjukkannya, dan `0.1.0-pre.2` kena). Ekstensi Zed menunjuk
+    commit dari sebelum riwayat dibersihkan. Di macOS, koneksi yang
+    ditolak kadang dilaporkan `EINVAL`, bukan `ECONNREFUSED`. Dan di
+    macOS, proses dari `Process` kadang mati dengan `SIGKILL` sebelum
+    programnya jalan (D163). Semuanya diperbaiki.
+  - **Kalau job macOS dibatalkan** dengan "not acquired by Runner", GitHub
+    kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
+  - **Tidak ikut:** `scripts/cross.sh` dan macOS Intel (REL9). `bench/`
+    punya workflow sendiri, `.github/workflows/bench.yml` (D397).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
@@ -322,17 +349,54 @@ dirinya; tidak ada jalur pencarian baru.
     dijalankan Damaera pada `examples/m1/`.
 
   Selesai kalau ekstensi VS Code terpasang dari kedua tempat, dan
-  keempat pengajuan terkirim dengan alamatnya dicatat di sini.
+  pengajuan Zed dan Helix terkirim dengan alamatnya dicatat di sini
+  (Neovim menunggu pemakaian, D408).
+
+  - **Disiapkan (2026-12-28, D408):** penerbit `hex-dot-sh`,
+    `scripts/vscode-publish.sh` (dengan `--dry-run` dan test), lisensi di
+    `editors/zed`, dan grammar untuk Helix dari GitHub.
+  - **Dicoba di Helix `master`:** `query-check`, `indent-check` dan
+    `highlight-check` lolos. Indentasi Helix dulu salah di 9.388 dari
+    45.280 baris `examples/` dan `lib/hex/`, sekarang 415.
+  - **Diperbaiki:** nama dekorator (`@deriving`) berwarna seperti
+    variabel atau konstruktor di Zed, Neovim dan Helix.
+  - **Belum:** akun penerbit dan unggahan pertama, daftar periksa tangan,
+    dan kedua pengajuan. Halaman `/install` berubah sesudah terbit.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 
-- [ ] **REL9: Workflow rilis.** Dari tag `v*`: build `hex` dan runtime
+- [x] **REL9: Workflow rilis.** Dari tag `v*`: build `hex` dan runtime
   untuk empat target (cara REL2 dan REL3), `scripts/release.sh`,
   `scripts/release-check.sh`, `scripts/release-smoke.sh` per arsip,
   attestation, lalu semuanya ke satu rilis **draf**. Menolak tag yang
   tidak sama dengan versi di `Cargo.toml`. Test: satu tag latihan di
   repo privat menghasilkan draf dengan keempat arsip, dan uji asapnya
   lolos di runner yang bukan pembuatnya.
+  - **Dibuat (2026-12-27, D404):** `.github/workflows/release.yml`. Pull
+    request yang mengubah skrip rilis, dan run dengan tangan, membangun
+    dan mencoba keempat arsip tanpa membuat draf. Rust 1.99.1, seperti
+    skripnya; tidak ada cache. Linux tetap dibangun di Debian 11. Uji
+    asap: macOS 26 (dibangun di 15), Debian 12 dan Ubuntu 22.04.
+  - **macOS Intel:** Homebrew tidak lagi punya LLVM 19 jadi untuk Intel,
+    jadi `scripts/release-macos-intel.sh` memakai build resmi LLVM dan
+    membangun zstd sendiri.
+  - **Run pertama di GitHub (2026-12-27):** keempat arsip jadi: macOS
+    arm64 43,5 MB, macOS Intel 52,9 MB, Linux arm64 49,1 MB, Linux x86-64
+    52,1 MB. Build 3 sampai 5 menit, Intel 28 menit. Uji asap keempatnya
+    lolos semua langkahnya. Kalau job macOS tidak kebagian
+    runner, jalankan ulang (`gh run rerun <id> --failed`); arsip yang
+    sudah jadi dipakai lagi.
+  - **Tag latihan lolos (2026-12-28):** `v0.1.0-pre.4` (48ff8c44)
+    menghasilkan draf dengan keempat arsip dan `SHA256SUMS`. Sesudah
+    diunduh, checksum dan attestation keempatnya cocok dengan tag, commit
+    dan workflow-nya (`gh attestation verify`). Sekali job uji asap macOS
+    arm64 tidak kebagian runner; diulang tanpa membangun arsipnya lagi.
+  - **`0.1.0-pre.4` terbit (2026-12-28):** arsip dari draf itu ada di
+    `dl.hex.sh`, hex.sh menawarkannya, dan `install.sh` dari hex.sh
+    memasangnya; yang pertama dengan macOS Intel.
+  - Menerbitkan tetap langkah terpisah: arsip di draf diunduh ke
+    `target/dist/`, lalu `scripts/release-publish.sh`. Arsip runtime untuk
+    `--target` menunggu REL14.
 - [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
   dari arsip yang diunduh `curl` dan dari Homebrew jalan tanpa
   peringatan, dan apa yang terjadi kalau arsip diunduh browser.
@@ -383,6 +447,8 @@ dirinya; tidak ada jalur pencarian baru.
   itu memeriksa SHA-256. Test: `--target` dari pemasangan baru, dengan
   host rilis lokal, di macOS dan Linux; `zig` yang tidak ada tetap
   dijawab pesan REL5.
+  - **Windows (2026-12-28, D407):** runtime-nya ikut di setiap arsip
+    (+7,3 MB). Target Linux dan macOS belum.
 
 ### F5. Registry statis (sesudah REL0; sejajar dengan F3 dan F4)
 
@@ -438,8 +504,8 @@ dirinya; tidak ada jalur pencarian baru.
   lalu dihapus; tidak ada yang terbit. Selesai kalau latihan jalan dari
   awal sampai akhir tanpa langkah yang tidak tertulis.
 - [ ] **REL20: v0.1.0.** Versi dinaikkan, `cargo test` penuh,
-  `bench/check.sh` penuh di mesin tenang, cek Linux penuh arm64 dan
-  x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
+  suite benchmark penuh di CI terhadap rilis sebelumnya (D397), cek Linux
+  penuh arm64 dan x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
   dan menyetujui perubahan tap. Sesudahnya uji asap dari alamat
   sungguhan di keempat platform: skrip install, `brew install`,
   `hex upgrade --check`, `hex add aurelle`, dan ekstensi editor yang

@@ -18,7 +18,7 @@
 [
   "+" "-" "*" "/" "%" "+%" "-%" "*%"
   "==" "!=" "<" "<=" ">" ">="
-  "&&" "||" "!"
+  "&&" "||" "??" "!"
   "=" "=>" "->" ".." "..."
   "?" "|"
 ] @operator
@@ -59,6 +59,8 @@
 "if" @keyword.control.conditional
 "else" @keyword.control.conditional
 "switch" @keyword.control.conditional
+"try" @keyword.control.conditional
+"catch" @keyword.control.conditional
 
 (integer) @constant.numeric.integer
 (float) @constant.numeric.float
@@ -99,7 +101,7 @@
 (constructor_path (upper_identifier) @constructor .)
 
 (decorator "@" @attribute)
-(decorator_name) @attribute
+(decorator_name (_) @attribute)
 
 (member_expression property: (identifier) @variable.other.member)
 (field_declaration name: (identifier) @variable.other.member)

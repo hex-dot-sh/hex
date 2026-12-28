@@ -30,7 +30,8 @@
 //! verifier runs in a debug `hex`, which the compiler's tests use, and
 //! not in the release `hex` that users build with.
 
-use crate::target::Target;
+use crate::target::{Os, Target};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex};
 
@@ -48,16 +49,19 @@ use cranelift_codegen::MachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{
     DataDescription, DataId, FuncId as ClifFunc, Linkage, Module, ModuleError, ModuleReloc,
+    ModuleRelocTarget,
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
 
-use crate::cache::{Cache, Lookup, Taken};
+use crate::cache::{Cache, Taken};
 use crate::ir::{
-    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, StrId, Table,
-    Ty, Value, VarId, Width,
+    Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
+    Table, TableId, Ty, Value, VarId, Width,
 };
+use crate::key::{self, Keyed, Ref};
+use stored::{Name, Stored};
 
 /// Where the tag of a variant object is.
 const TAG_OFFSET: i32 = HEADER_SIZE as i32;
@@ -83,6 +87,8 @@ pub enum Opt {
     /// `--release` in M1 (D19).
     Speed,
 }
+
+mod stored;
 
 /// The object file for `program`, for the machine the compiler runs on.
 pub fn object(program: &Program, name: &str, opt: Opt) -> Result<Vec<u8>, String> {
@@ -115,7 +121,7 @@ pub fn object_cached_on(
     threads: usize,
 ) -> Result<Vec<u8>, String> {
     let threads = match threads {
-        0 => default_threads(),
+        0 => crate::threads::count(),
         n => n,
     };
     build_on(program, name, Opt::None, Some(cache), target, threads)
@@ -131,11 +137,6 @@ pub fn object_on(
     build_on(program, name, opt, None, Target::host(), threads.max(1))
 }
 
-/// As many threads as the machine runs at once.
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
-}
-
 /// The stack of a thread that compiles functions: Cranelift's passes keep
 /// their own work lists, so this is room to spare. It is only reserved.
 const WORKER_STACK: usize = 32 << 20;
@@ -147,21 +148,24 @@ fn build(
     cache: Option<&mut Cache>,
     target: Target,
 ) -> Result<Vec<u8>, String> {
-    build_on(program, name, opt, cache, target, default_threads())
+    build_on(program, name, opt, cache, target, crate::threads::count())
 }
 
 /// Builds the object, compiling functions on up to `threads` threads
-/// (T451). This thread translates each function to CLIF in order, since
-/// that declares runtime functions and data in the module as it goes;
-/// the others compile what it translated, and this thread then defines
+/// (T451). Each function's key is looked up in the cache first (D406).
+/// This thread then goes through the functions in order: one that the
+/// cache has declares what it uses, and another is translated to CLIF,
+/// which declares runtime functions and data in the module as it goes.
+/// The other threads compile what it translated, and this thread defines
 /// the compiled functions in their order. So symbols, code and the cache
-/// do not depend on which thread compiled what, and the first function
-/// that fails is the one reported, as on one thread.
+/// do not depend on which thread compiled what, nor on what was in the
+/// cache, and the first function that fails is the one reported, as on
+/// one thread.
 fn build_on(
     program: &Program,
     name: &str,
     opt: Opt,
-    mut cache: Option<&mut Cache>,
+    cache: Option<&mut Cache>,
     target: Target,
     threads: usize,
 ) -> Result<Vec<u8>, String> {
@@ -177,31 +181,59 @@ fn build_on(
         runtime: HashMap::new(),
         bytes: HashMap::new(),
         no_reuse: None,
+        uses: Vec::new(),
         code: Vec::new(),
         cover: None,
     };
     backend.declare(program)?;
-    let count = program.functions.len();
-    let threads = threads.clamp(1, count.max(1));
-    let old = cache.as_deref().map(Cache::old);
+    backend.declare_common()?;
     let isa = &*isa;
-    let mut compiled: Vec<Option<Result<Compiled, String>>> = Vec::with_capacity(count);
-    compiled.resize_with(count, || None);
+    let count = program.functions.len();
+    let mut slots: Vec<Slot> = Vec::with_capacity(count);
+    slots.resize_with(count, Slot::default);
+    let base = cache.as_ref().and_then(|_| key::base(isa));
+    if let (Some(cache), Some(base)) = (&cache, &base) {
+        let old = cache.old();
+        crate::threads::each_on(threads, &mut slots, |index, slot| {
+            let keyed = key::of(base, program, &program.functions[index]);
+            slot.stored = (old.get(&keyed.key)).and_then(|blob| stored::read(blob, &keyed.refs));
+            slot.keyed = Some(keyed);
+        });
+    }
+    let missing = slots.iter().filter(|slot| slot.stored.is_none()).count();
+    let threads = threads.clamp(1, missing.max(1));
     // The first function that could not be translated, if any.
     let mut failed = None;
-    if threads == 1 {
-        for (index, slot) in compiled.iter_mut().enumerate() {
-            match backend.translate(program, index) {
-                Ok(context) => {
-                    let id = backend.functions[index];
-                    *slot = Some(compile(isa, id, context, old));
-                }
+    let mut each = |slots: &mut [Slot], work: &mut dyn FnMut(usize, ClifFunc, Context) -> bool| {
+        for (index, slot) in slots.iter_mut().enumerate() {
+            let id = backend.functions[index];
+            let result = match slot.stored.take() {
+                Some(stored) => backend.take(isa, program, index, stored).map(|code| {
+                    slot.code = Some(Ok(code));
+                    slot.hit = true;
+                    true
+                }),
+                None => backend.translate(program, index).map(|context| {
+                    slot.uses = std::mem::take(&mut backend.uses);
+                    work(index, id, context)
+                }),
+            };
+            match result {
+                Ok(true) => {}
+                Ok(false) => break,
                 Err(e) => {
                     failed = Some((index, e));
                     break;
                 }
             }
         }
+    };
+    let mut compiled = Vec::with_capacity(missing);
+    if threads == 1 {
+        each(&mut slots, &mut |index, id, context| {
+            compiled.push((index, compile(isa, id, context)));
+            true
+        });
     } else {
         // A few functions wait for each thread, so none waits for this
         // one, and few are translated before they are compiled.
@@ -219,50 +251,55 @@ fn build_on(
                         let Ok(Ok((index, id, context))) = job else {
                             break;
                         };
-                        if done.send((index, compile(isa, id, context, old))).is_err() {
+                        if done.send((index, compile(isa, id, context))).is_err() {
                             break;
                         }
                     })
                     .map_err(|e| format!("cannot start a thread to compile on: {e}"))?;
             }
             drop(done);
-            for index in 0..count {
-                match backend.translate(program, index) {
-                    Ok(context) => {
-                        let job = (index, backend.functions[index], context);
-                        if work.send(job).is_err() {
-                            // Every thread stopped: one panicked, which
-                            // the scope passes on.
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        failed = Some((index, e));
-                        break;
-                    }
-                }
-            }
+            // Sending fails when every thread stopped: one panicked, which
+            // the scope passes on.
+            each(&mut slots, &mut |index, id, context| {
+                work.send((index, id, context)).is_ok()
+            });
             // Taken by value, so it is dropped on every way out of here
             // and the threads stop asking for more.
             drop(work);
-            for (index, result) in results {
-                compiled[index] = Some(result);
-            }
+            compiled.extend(results);
             Ok(())
         })?;
     }
-    for (index, result) in compiled.into_iter().enumerate() {
-        let defined = match (result, &failed) {
-            (Some(result), _) => result.and_then(|c| {
-                if let (Some(cache), Some(taken)) = (cache.as_deref_mut(), c.taken) {
-                    cache.record(taken);
-                }
-                backend.define(index, c.code)
-            }),
+    for (index, code) in compiled {
+        slots[index].code = Some(code);
+    }
+    if base.is_some() {
+        let names = backend.names();
+        crate::threads::each_on(threads, &mut slots, |_, slot| {
+            if let (false, Some(keyed), Some(Ok(code))) = (slot.hit, &slot.keyed, &slot.code) {
+                slot.blob = stored::write(code, &slot.uses, &keyed.refs, &names);
+            }
+        });
+    }
+    let mut taken = Vec::new();
+    for (index, slot) in slots.into_iter().enumerate() {
+        let defined = match (slot.code, &failed) {
+            (Some(code), _) => code.and_then(|code| backend.define(index, code)),
             (None, Some((at, e))) if *at == index => Err(e.clone()),
             (None, _) => unreachable!("every function before the one that failed is compiled"),
         };
         defined.map_err(|e| format!("cannot compile `{}`: {e}", program.functions[index].name))?;
+        if let Some(Keyed { key, .. }) = slot.keyed {
+            taken.push(Taken {
+                hit: slot.hit.then_some(key),
+                new: slot.blob.map(|blob| (key, blob)),
+            });
+        }
+    }
+    if let Some(cache) = cache {
+        for taken in taken {
+            cache.record(taken);
+        }
     }
     let table = backend.code_table()?;
     let exported = |symbol| {
@@ -276,6 +313,22 @@ fn build_on(
     }
     let product = backend.module.finish();
     product.emit().map_err(|e| e.to_string())
+}
+
+/// What is known of one function as an object is built.
+#[derive(Default)]
+struct Slot<'a> {
+    /// Its key, when the build has a cache.
+    keyed: Option<Keyed>,
+    /// What the cache has of it, until it is turned into `code`.
+    stored: Option<Stored<'a>>,
+    /// Whether `code` is from the cache.
+    hit: bool,
+    code: Option<Result<Code<'a>, String>>,
+    /// What it uses, when it was translated.
+    uses: Vec<Use>,
+    /// What the cache will keep of it, when it was compiled.
+    blob: Option<Vec<u8>>,
 }
 
 /// Cranelift's ISA for `target`: the host's own processor, or the
@@ -309,6 +362,14 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
+    // A stack on Windows grows page by page as it is touched, so a large
+    // frame touches each of its pages in order (D398).
+    if target.os == Os::Windows {
+        flags
+            .set("enable_probestack", "true")
+            .and_then(|()| flags.set("probestack_strategy", "inline"))
+            .map_err(|e| e.to_string())?;
+    }
     let isa = if target.native {
         cranelift_native::builder().map_err(|e| e.to_string())?
     } else {
@@ -336,16 +397,28 @@ struct Backend {
     bytes: HashMap<String, DataId>,
     /// The static object a token with no memory is (T84), once used.
     no_reuse: Option<DataId>,
+    /// What the function translated last uses, in order.
+    uses: Vec<Use>,
     /// Each function defined so far, with its size and its landing pads:
     /// the offsets of the return address and the pad, and the distance
     /// from the frame pointer down to the stack pointer at the call.
     code: Vec<(ClifFunc, u32, Vec<[u32; 3]>)>,
 }
 
-/// A function's machine code, compiled on any thread, for
-/// [`Backend::define`].
-struct Code {
-    bytes: Vec<u8>,
+/// Data that is defined when a function first uses it, and so numbered in
+/// that order: a function taken from the cache defines it as well.
+#[derive(Clone, Debug, PartialEq)]
+enum Use {
+    /// [`Backend::bytes`].
+    Bytes(String),
+    /// [`Backend::no_reuse`].
+    NoReuse,
+}
+
+/// A function's machine code, compiled on any thread or from the cache,
+/// for [`Backend::define`].
+struct Code<'a> {
+    bytes: Cow<'a, [u8]>,
     alignment: u64,
     relocs: Vec<ModuleReloc>,
     /// Its size, and its landing pads as [`Backend::code`] lists them.
@@ -353,34 +426,27 @@ struct Code {
     pads: Vec<[u32; 3]>,
 }
 
-/// A compiled function, and what it took from the cache and added to it.
-struct Compiled {
-    code: Code,
-    taken: Option<Taken>,
+impl Code<'_> {
+    /// All of it, to compare two.
+    fn described(&self) -> impl PartialEq + std::fmt::Debug + '_ {
+        let relocs: Vec<_> = (self.relocs.iter())
+            .map(|r| (r.offset, r.kind, format!("{:?}", r.name), r.addend))
+            .collect();
+        (&self.bytes, self.alignment, relocs, self.size, &self.pads)
+    }
 }
 
-/// Compiles the function translated in `context` as `id`, or takes it from
-/// the cache that `old` is, on whichever thread calls it.
+/// Compiles the function translated in `context` as `id`, on whichever
+/// thread calls it.
 fn compile(
     isa: &dyn TargetIsa,
     id: ClifFunc,
     mut context: Context,
-    old: Option<&HashMap<[u8; 32], Vec<u8>>>,
-) -> Result<Compiled, String> {
-    let mut lookup = old.map(Lookup::new);
-    match &mut lookup {
-        Some(lookup) => {
-            context
-                .compile_with_cache(isa, lookup, &mut ControlPlane::default())
-                .map_err(|e| format!("{:?}", e.inner))?;
-        }
-        // What `define_function` reports.
-        None => {
-            context
-                .compile(isa, &mut ControlPlane::default())
-                .map_err(|e| format!("{:?}", ModuleError::from(e)))?;
-        }
-    }
+) -> Result<Code<'static>, String> {
+    // What `define_function` reports.
+    context
+        .compile(isa, &mut ControlPlane::default())
+        .map_err(|e| format!("{:?}", ModuleError::from(e)))?;
     let compiled = context.compiled_code().expect("compiled just now");
     let mut pads = Vec::new();
     for site in compiled.buffer.call_sites() {
@@ -393,8 +459,8 @@ fn compile(
             }
         }
     }
-    let code = Code {
-        bytes: compiled.buffer.data().to_vec(),
+    Ok(Code {
+        bytes: Cow::Owned(compiled.buffer.data().to_vec()),
         alignment: compiled.buffer.min_alignment as u64,
         relocs: compiled
             .buffer
@@ -404,10 +470,6 @@ fn compile(
             .collect(),
         size: compiled.code_info().total_size,
         pads,
-    };
-    Ok(Compiled {
-        code,
-        taken: lookup.map(Lookup::taken),
     })
 }
 
@@ -489,6 +551,7 @@ impl Backend {
     /// The static object a token with no memory is (T84): never freed,
     /// never counted, and never unique.
     fn no_reuse(&mut self) -> DataId {
+        self.used(|used| matches!(used, Use::NoReuse), || Use::NoReuse);
         if let Some(id) = self.no_reuse {
             return id;
         }
@@ -521,6 +584,14 @@ impl Backend {
     fn signature(&self, params: &[Ty], ret: Ty, parts: &[Ty], conv: Conv) -> Signature {
         let pointer = self.pointer();
         let mut signature = Signature::new(self.call_conv(conv));
+        // The runtime's functions with 128-bit numbers (`wide_abi` in
+        // `hex-ffi`).
+        let wide = |ty: &Ty| matches!(ty, Ty::Int { bits: 128, .. });
+        if signature.call_conv == CallConv::WindowsFastcall
+            && (wide(&ret) || params.iter().any(wide))
+        {
+            signature.call_conv = CallConv::SystemV;
+        }
         // Across the C convention a narrow integer or `bool` is extended by
         // the caller, as arm64 macOS asks and as rustc assumes for an
         // exported Rust function (T108); the LLVM backend does the same.
@@ -687,7 +758,6 @@ impl Backend {
     fn arith(
         &mut self,
         b: &mut FunctionBuilder,
-        runtime: &HashMap<&'static str, ClifFunc>,
         op: ArithOp,
         ty: Ty,
         x: ClifValue,
@@ -696,7 +766,7 @@ impl Backend {
         held: &[ClifValue],
     ) -> ClifValue {
         let signed = match ty {
-            Ty::F32 | Ty::F64 => return self.float_arith(b, runtime, op, ty, x, y),
+            Ty::F32 | Ty::F64 => return self.float_arith(b, op, ty, x, y),
             Ty::Int { signed, .. } => signed,
             _ => false,
         };
@@ -719,10 +789,12 @@ impl Backend {
                 } else {
                     "hex_u128_mul_overflows"
                 };
-                let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+                let f = self
+                    .module
+                    .declare_func_in_func(self.runtime[symbol], b.func);
                 let call = b.ins().call(f, &[x, y]);
                 let of = b.inst_results(call)[0];
-                self.panic_if(b, runtime, of, overflow, at, held);
+                self.panic_if(b, of, overflow, at, held);
                 b.ins().imul(x, y)
             }
             ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
@@ -734,14 +806,14 @@ impl Backend {
                     (_, true) => b.ins().smul_overflow(x, y),
                     (_, false) => b.ins().umul_overflow(x, y),
                 };
-                self.panic_if(b, runtime, of, overflow, at, held);
+                self.panic_if(b, of, overflow, at, held);
                 result
             }
             ArithOp::Div | ArithOp::Rem => {
                 let zero = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
-                self.panic_if(b, runtime, zero, "division by zero", at, held);
+                self.panic_if(b, zero, "division by zero", at, held);
                 if t == types::I128 {
-                    return self.wide_divide(b, runtime, op, signed, x, y, at, held);
+                    return self.wide_divide(b, op, signed, x, y, at, held);
                 }
                 if !signed {
                     return match op {
@@ -756,7 +828,7 @@ impl Backend {
                     let min = int_const(b, t, i128::MIN >> (128 - bits));
                     let is_min = b.ins().icmp(IntCC::Equal, x, min);
                     let both = b.ins().band(is_min, minus_one);
-                    self.panic_if(b, runtime, both, overflow, at, held);
+                    self.panic_if(b, both, overflow, at, held);
                     b.ins().sdiv(x, y)
                 } else {
                     // `x % -1` is 0, and must not trap for `MIN`.
@@ -774,7 +846,6 @@ impl Backend {
     fn wide_divide(
         &mut self,
         b: &mut FunctionBuilder,
-        runtime: &HashMap<&'static str, ClifFunc>,
         op: ArithOp,
         signed: bool,
         x: ClifValue,
@@ -787,7 +858,7 @@ impl Backend {
             let is_min = b.ins().icmp(IntCC::Equal, x, min);
             let minus_one = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
             let both = b.ins().band(is_min, minus_one);
-            self.panic_if(b, runtime, both, "integer overflow", at, held);
+            self.panic_if(b, both, "integer overflow", at, held);
         }
         let symbol = match (op, signed) {
             (ArithOp::Div, true) => "hex_i128_div",
@@ -795,7 +866,9 @@ impl Backend {
             (_, true) => "hex_i128_rem",
             (_, false) => "hex_u128_rem",
         };
-        let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+        let f = self
+            .module
+            .declare_func_in_func(self.runtime[symbol], b.func);
         let call = b.ins().call(f, &[x, y]);
         b.inst_results(call)[0]
     }
@@ -803,7 +876,6 @@ impl Backend {
     fn float_arith(
         &mut self,
         b: &mut FunctionBuilder,
-        runtime: &HashMap<&'static str, ClifFunc>,
         op: ArithOp,
         ty: Ty,
         x: ClifValue,
@@ -825,7 +897,9 @@ impl Backend {
                 } else {
                     "hex_float_rem"
                 };
-                let f = self.module.declare_func_in_func(runtime[symbol], b.func);
+                let f = self
+                    .module
+                    .declare_func_in_func(self.runtime[symbol], b.func);
                 let call = b.ins().call(f, &[x, y]);
                 b.inst_results(call)[0]
             }
@@ -838,7 +912,6 @@ impl Backend {
     fn panic_if(
         &mut self,
         b: &mut FunctionBuilder,
-        runtime: &HashMap<&'static str, ClifFunc>,
         condition: ClifValue,
         message: &str,
         at: &Location,
@@ -862,28 +935,25 @@ impl Backend {
         args.push(b.ins().iconst(types::I32, i64::from(at.col)));
         let f = self
             .module
-            .declare_func_in_func(runtime["hex_panic"], b.func);
+            .declare_func_in_func(self.runtime["hex_panic"], b.func);
         b.ins().call(f, &args);
-        self.unwind(b, runtime, held);
+        self.unwind(b, held);
         b.switch_to_block(next);
         b.seal_block(next);
     }
 
     /// After a panic is recorded: releases `held` and unwinds, which never
     /// returns.
-    fn unwind(
-        &mut self,
-        b: &mut FunctionBuilder,
-        runtime: &HashMap<&'static str, ClifFunc>,
-        held: &[ClifValue],
-    ) {
-        let dec = self.module.declare_func_in_func(runtime["hex_dec"], b.func);
+    fn unwind(&mut self, b: &mut FunctionBuilder, held: &[ClifValue]) {
+        let dec = self
+            .module
+            .declare_func_in_func(self.runtime["hex_dec"], b.func);
         for object in held {
             b.ins().call(dec, &[*object]);
         }
         let unwind = self
             .module
-            .declare_func_in_func(runtime["hex_unwind"], b.func);
+            .declare_func_in_func(self.runtime["hex_unwind"], b.func);
         b.ins().call(unwind, &[]);
         b.ins().trap(TrapCode::INTEGER_OVERFLOW);
     }
@@ -923,8 +993,19 @@ impl Backend {
         Ok(id)
     }
 
+    /// Notes something the function being translated uses, once.
+    fn used(&mut self, is: impl Fn(&Use) -> bool, make: impl FnOnce() -> Use) {
+        if !self.uses.iter().any(is) {
+            self.uses.push(make());
+        }
+    }
+
     /// Read-only bytes of `text`, defined the first time.
     fn bytes(&mut self, text: &str) -> DataId {
+        self.used(
+            |used| matches!(used, Use::Bytes(t) if t == text),
+            || Use::Bytes(text.to_string()),
+        );
         if let Some(id) = self.bytes.get(text) {
             return *id;
         }
@@ -989,8 +1070,111 @@ impl Backend {
             .map_err(|e| format!("{e:?}"))
     }
 
+    /// The code of function `index` that the cache has, after declaring
+    /// what translating the function would have declared.
+    fn take<'a>(
+        &mut self,
+        isa: &dyn TargetIsa,
+        program: &Program,
+        index: usize,
+        stored: Stored<'a>,
+    ) -> Result<Code<'a>, String> {
+        let function = &program.functions[index];
+        self.declare_called(function, &function.body)?;
+        let uses: Vec<DataId> = (stored.uses.iter())
+            .map(|used| match used {
+                Use::Bytes(text) => self.bytes(text),
+                Use::NoReuse => self.no_reuse(),
+            })
+            .collect();
+        let relocs = (stored.relocs.iter())
+            .map(|reloc| {
+                let data = |id: DataId| ModuleRelocTarget::user(1, id.as_u32());
+                let code = |id: ClifFunc| ModuleRelocTarget::user(0, id.as_u32());
+                let name = match &reloc.target {
+                    stored::Target::Ref(Ref::Function(id)) => code(self.functions[id.0 as usize]),
+                    stored::Target::Ref(Ref::String(id)) => data(self.strings[id.0 as usize]),
+                    stored::Target::Ref(Ref::Table(id)) => data(self.tables[id.0 as usize]),
+                    stored::Target::Ref(Ref::Global(id)) => {
+                        data(self.globals[id.0 as usize].expect("a `unit` has no address"))
+                    }
+                    stored::Target::Use(n) => data(uses[*n]),
+                    stored::Target::Runtime(symbol) => code(self.runtime[symbol]),
+                    stored::Target::Cover => data(self.cover.expect("a program with counters")),
+                };
+                ModuleReloc {
+                    offset: reloc.offset,
+                    kind: reloc.kind,
+                    name,
+                    addend: reloc.addend,
+                }
+            })
+            .collect();
+        let taken = Code {
+            bytes: Cow::Borrowed(stored.bytes),
+            alignment: stored.alignment,
+            relocs,
+            size: stored.size,
+            pads: stored.pads,
+        };
+        // The key must cover all that the code is made from: the tests,
+        // which run a debug `hex`, find what it does not.
+        if cfg!(debug_assertions) {
+            let declared = |b: &Backend| (b.runtime.len(), b.bytes.len(), b.no_reuse);
+            let before = declared(self);
+            let context = self.translate(program, index)?;
+            assert_eq!(before, declared(self), "{}: declarations", function.name);
+            assert_eq!(self.uses, stored.uses, "{}", function.name);
+            let compiled = compile(isa, self.functions[index], context)?;
+            assert_eq!(
+                taken.described(),
+                compiled.described(),
+                "{} from the cache",
+                function.name
+            );
+        }
+        Ok(taken)
+    }
+
+    /// What the numbers in relocations stand for, for [`stored::write`].
+    fn names(&self) -> stored::Names {
+        let data = |id: &DataId| (1, id.as_u32());
+        let code = |id: &ClifFunc| (0, id.as_u32());
+        let mut names = stored::Names::new();
+        let numbered = |n: usize| n as u32;
+        names.extend(
+            (self.functions.iter().enumerate())
+                .map(|(n, id)| (code(id), Name::Ref(Ref::Function(FuncId(numbered(n)))))),
+        );
+        names.extend(
+            (self.strings.iter().enumerate())
+                .map(|(n, id)| (data(id), Name::Ref(Ref::String(StrId(numbered(n)))))),
+        );
+        names.extend(
+            (self.tables.iter().enumerate())
+                .map(|(n, id)| (data(id), Name::Ref(Ref::Table(TableId(numbered(n)))))),
+        );
+        names.extend((self.globals.iter().enumerate()).filter_map(|(n, id)| {
+            Some((
+                data(id.as_ref()?),
+                Name::Ref(Ref::Global(GlobalId(numbered(n)))),
+            ))
+        }));
+        names.extend((self.runtime.iter()).map(|(symbol, id)| (code(id), Name::Runtime(symbol))));
+        names.extend(
+            (self.bytes.iter()).map(|(text, id)| (data(id), Name::Use(Use::Bytes(text.clone())))),
+        );
+        names.extend(
+            self.no_reuse
+                .iter()
+                .map(|id| (data(id), Name::Use(Use::NoReuse))),
+        );
+        names.extend(self.cover.iter().map(|id| (data(id), Name::Cover)));
+        names
+    }
+
     /// Defines function `index` in the module with its compiled `code`.
-    fn define(&mut self, index: usize, code: Code) -> Result<(), String> {
+    fn define(&mut self, index: usize, code: Code<'_>) -> Result<(), String> {
         let id = self.functions[index];
         self.module
             .define_function_bytes(id, code.alignment, &code.bytes, &code.relocs)
@@ -999,7 +1183,78 @@ impl Backend {
         Ok(())
     }
 
-    /// Function `index` translated to CLIF, ready to compile.
+    /// Declares the runtime functions that code calls without a
+    /// [`Value::Runtime`], before any function.
+    fn declare_common(&mut self) -> Result<(), String> {
+        const I32: Ty = Ty::Int {
+            bits: 32,
+            signed: true,
+        };
+        const U64: Ty = Ty::Int {
+            bits: 64,
+            signed: false,
+        };
+        const OBJ: Ty = Ty::Obj;
+        // The pointers to bytes are passed as `obj`, which has the
+        // pointer's size.
+        let common: [(&'static str, &[Ty], Ty); 18] = [
+            ("hex_inc", &[OBJ], Ty::Unit),
+            ("hex_dec", &[OBJ], Ty::Unit),
+            ("hex_free", &[OBJ], Ty::Unit),
+            ("hex_panic", &[OBJ, U64, OBJ, U64, I32, I32], Ty::Unit),
+            ("hex_panic_string", &[OBJ, OBJ, U64, I32, I32], Ty::Unit),
+            ("hex_float_rem", &[Ty::F64; 2], Ty::F64),
+            ("hex_i128_div", &[I128; 2], I128),
+            ("hex_i128_rem", &[I128; 2], I128),
+            ("hex_u128_div", &[U128; 2], U128),
+            ("hex_u128_rem", &[U128; 2], U128),
+            ("hex_i128_mul_overflows", &[I128; 2], Ty::Bool),
+            ("hex_u128_mul_overflows", &[U128; 2], Ty::Bool),
+            ("hex_f32_rem", &[Ty::F32; 2], Ty::F32),
+            ("hex_alloc_fields", &[U64, OBJ], OBJ),
+            ("hex_alloc_heap_fields", &[U64, OBJ], OBJ),
+            ("hex_preempt", &[], Ty::Bool),
+            ("hex_stack_overflow", &[], Ty::Unit),
+            ("hex_unwind", &[], Ty::Unit),
+        ];
+        for (symbol, params, ret) in common {
+            self.runtime(symbol, params, ret)?;
+        }
+        Ok(())
+    }
+
+    /// Declares the runtime functions that `stmts`, of `function`, call.
+    fn declare_called(
+        &mut self,
+        function: &crate::ir::Function,
+        stmts: &[Stmt],
+    ) -> Result<(), String> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(var, Value::Runtime(symbol, args)) => {
+                    if !self.runtime.contains_key(symbol) {
+                        let params: Vec<Ty> =
+                            args.iter().map(|a| function.vars[a.0 as usize]).collect();
+                        self.runtime(symbol, &params, function.vars[var.0 as usize])?;
+                    }
+                }
+                Stmt::If { then, else_, .. } => {
+                    self.declare_called(function, then)?;
+                    self.declare_called(function, else_)?;
+                }
+                Stmt::Loop { body, step, .. } => {
+                    self.declare_called(function, body)?;
+                    self.declare_called(function, step)?;
+                }
+                Stmt::Block { body, .. } => self.declare_called(function, body)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Function `index` translated to CLIF, ready to compile. What it
+    /// used of [`Use`] is then in `uses`.
     fn translate(&mut self, program: &Program, index: usize) -> Result<Context, String> {
         let function = &program.functions[index];
         let pointer = self.pointer();
@@ -1013,51 +1268,8 @@ impl Backend {
             self.signature(&params, function.ret, &function.parts, function.conv);
         context.func.name = UserFuncName::user(0, index as u32);
 
-        // Runtime functions this body calls, declared before building.
-        let obj = [Ty::Obj];
-        let i32_ = Ty::Int {
-            bits: 32,
-            signed: true,
-        };
-        let u64_ = Ty::Int {
-            bits: 64,
-            signed: false,
-        };
-        let mut needed: Vec<(&'static str, Vec<Ty>, Ty)> = vec![
-            ("hex_inc", obj.to_vec(), Ty::Unit),
-            ("hex_dec", obj.to_vec(), Ty::Unit),
-            ("hex_free", obj.to_vec(), Ty::Unit),
-            // The pointers to bytes are passed as `obj`, which has the
-            // pointer's size.
-            (
-                "hex_panic",
-                vec![Ty::Obj, u64_, Ty::Obj, u64_, i32_, i32_],
-                Ty::Unit,
-            ),
-            (
-                "hex_panic_string",
-                vec![Ty::Obj, Ty::Obj, u64_, i32_, i32_],
-                Ty::Unit,
-            ),
-            ("hex_float_rem", vec![Ty::F64, Ty::F64], Ty::F64),
-            ("hex_i128_div", vec![I128; 2], I128),
-            ("hex_i128_rem", vec![I128; 2], I128),
-            ("hex_u128_div", vec![U128; 2], U128),
-            ("hex_u128_rem", vec![U128; 2], U128),
-            ("hex_i128_mul_overflows", vec![I128; 2], Ty::Bool),
-            ("hex_u128_mul_overflows", vec![U128; 2], Ty::Bool),
-            ("hex_f32_rem", vec![Ty::F32, Ty::F32], Ty::F32),
-            ("hex_alloc_fields", vec![u64_, Ty::Obj], Ty::Obj),
-            ("hex_alloc_heap_fields", vec![u64_, Ty::Obj], Ty::Obj),
-            ("hex_preempt", Vec::new(), Ty::Bool),
-            ("hex_stack_overflow", Vec::new(), Ty::Unit),
-            ("hex_unwind", Vec::new(), Ty::Unit),
-        ];
-        collect_runtime(&function.body, function, &mut needed);
-        let mut runtime = HashMap::new();
-        for (symbol, params, ret) in needed {
-            runtime.insert(symbol, self.runtime(symbol, &params, ret)?);
-        }
+        self.declare_called(function, &function.body)?;
+        self.uses.clear();
 
         let mut builder_context = FunctionBuilderContext::new();
         let mut b = FunctionBuilder::new(&mut context.func, &mut builder_context);
@@ -1081,7 +1293,6 @@ impl Backend {
             program,
             function,
             vars,
-            runtime,
             loops: Vec::new(),
             exits: Vec::new(),
             done: false,
@@ -1118,32 +1329,6 @@ impl Backend {
     }
 }
 
-/// The runtime functions a function's statements call, with their types.
-fn collect_runtime(
-    stmts: &[Stmt],
-    function: &crate::ir::Function,
-    needed: &mut Vec<(&'static str, Vec<Ty>, Ty)>,
-) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Let(var, Value::Runtime(symbol, args)) => {
-                let tys = args.iter().map(|a| function.vars[a.0 as usize]).collect();
-                needed.push((symbol, tys, function.vars[var.0 as usize]));
-            }
-            Stmt::If { then, else_, .. } => {
-                collect_runtime(then, function, needed);
-                collect_runtime(else_, function, needed);
-            }
-            Stmt::Loop { body, step, .. } => {
-                collect_runtime(body, function, needed);
-                collect_runtime(step, function, needed);
-            }
-            Stmt::Block { body, .. } => collect_runtime(body, function, needed),
-            _ => {}
-        }
-    }
-}
-
 /// Emits the statements of one function.
 struct Emit<'a> {
     backend: &'a mut Backend,
@@ -1151,7 +1336,6 @@ struct Emit<'a> {
     function: &'a crate::ir::Function,
     /// The Cranelift variable of each IR variable; `None` for `unit`.
     vars: Vec<Option<Variable>>,
-    runtime: HashMap<&'static str, ClifFunc>,
     /// For each loop around the current statement: where `break` and
     /// `continue` go.
     loops: Vec<(Block, Block)>,
@@ -1196,7 +1380,7 @@ impl Emit<'_> {
             .iter()
             .filter_map(|p| self.get(b, *p))
             .collect();
-        self.backend.unwind(b, &self.runtime, &held);
+        self.backend.unwind(b, &held);
         b.switch_to_block(next);
     }
 
@@ -1289,7 +1473,7 @@ impl Emit<'_> {
         };
         b.switch_to_block(pad);
         b.set_cold_block(pad);
-        self.backend.unwind(b, &self.runtime, &held);
+        self.backend.unwind(b, &held);
         b.switch_to_block(normal);
         let results = b.block_params(normal).to_vec();
         self.first_of(results)
@@ -1330,7 +1514,7 @@ impl Emit<'_> {
         b.ins().brif(cancelled, stop, &[], next, &[]);
         b.switch_to_block(stop);
         b.set_cold_block(stop);
-        self.backend.unwind(b, &self.runtime, held);
+        self.backend.unwind(b, held);
         b.switch_to_block(next);
     }
 
@@ -1494,7 +1678,7 @@ impl Emit<'_> {
         let f = self
             .backend
             .module
-            .declare_func_in_func(self.runtime[symbol], b.func);
+            .declare_func_in_func(self.backend.runtime[symbol], b.func);
         let call = b.ins().call(f, args);
         b.inst_results(call).first().copied()
     }
@@ -1629,7 +1813,7 @@ impl Emit<'_> {
                 let col = b.ins().iconst(types::I32, i64::from(at.col));
                 self.call_runtime(b, "hex_panic_string", &[message, file, len, line, col]);
                 let held = self.held(b);
-                self.backend.unwind(b, &self.runtime, &held);
+                self.backend.unwind(b, &held);
                 self.done = true;
             }
             Stmt::If { cond, then, else_ } => {
@@ -1716,7 +1900,7 @@ impl Emit<'_> {
             }
             Stmt::Unwind => {
                 let held = self.held(b);
-                self.backend.unwind(b, &self.runtime, &held);
+                self.backend.unwind(b, &held);
                 self.done = true;
             }
             Stmt::Break | Stmt::Continue => {
@@ -1827,7 +2011,7 @@ impl Emit<'_> {
                 let f = self
                     .backend
                     .module
-                    .declare_func_in_func(self.runtime[symbol], b.func);
+                    .declare_func_in_func(self.backend.runtime[symbol], b.func);
                 let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
                 let call = b.ins().call(f, &args);
                 b.inst_results(call).first().copied()
@@ -1991,10 +2175,7 @@ impl Emit<'_> {
                 let y = self.get(b, *y).expect("a number");
                 let at = self.program.locations[at.0 as usize].clone();
                 let held = self.held(b);
-                Some(
-                    self.backend
-                        .arith(b, &self.runtime, *op, ty, x, y, &at, &held),
-                )
+                Some(self.backend.arith(b, *op, ty, x, y, &at, &held))
             }
             Value::Neg(x, at) => {
                 let x = self.get(b, *x).expect("a number");
@@ -2005,8 +2186,7 @@ impl Emit<'_> {
                         let t = clif_type(ty, pointer).expect("a number");
                         let zero = int_const(b, t, 0);
                         let held = self.held(b);
-                        self.backend
-                            .arith(b, &self.runtime, ArithOp::Sub, ty, zero, x, &at, &held)
+                        self.backend.arith(b, ArithOp::Sub, ty, zero, x, &at, &held)
                     }
                 })
             }

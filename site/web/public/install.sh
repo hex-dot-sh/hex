@@ -6,7 +6,7 @@
 # Recognises macOS and Linux (arm64 and x86-64), downloads the archive for
 # this machine, checks its SHA-256, and copies `hex` and `libhex_runtime.a`
 # to ~/.hex/bin, with the crates that packages with Rust code are built with
-# (hex-ffi, hex-ffi-macros). It does not edit the shell; it prints the PATH line.
+# (hex-ffi, hex-ffi-macros) and the runtime for programs for Windows. It does not edit the shell; it prints the PATH line.
 # Running it again replaces the installed files only after the new archive
 # has been checked. A failed download leaves the old install as it was.
 #
@@ -274,13 +274,12 @@ for crate in hex-ffi hex-ffi-macros; do
     install_folder "$extract/bin/$crate" "$crate"
   fi
 done
-# The runtimes of other targets; one put there by hand stays.
-for runtime in "$extract"/bin/runtimes/*; do
-  if [ -d "$runtime" ]; then
-    mkdir -p "$bindir/runtimes"
-    install_folder "$runtime" "runtimes/$(basename "$runtime")"
-  fi
-done
+# The runtimes for `hex build --target` are of one version of `hex`.
+if [ -d "$extract/bin/runtimes" ]; then
+  install_folder "$extract/bin/runtimes" runtimes
+else
+  rm -rf "${bindir:?}/runtimes"
+fi
 install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644
 install_file "$extract/bin/hex" hex 755
 if [ -f "$extract/bin/VERSION" ]; then

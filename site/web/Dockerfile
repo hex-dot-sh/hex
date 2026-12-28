@@ -9,4 +9,4 @@ WORKDIR /site
 USER 65532:65532
 ENV RUN_URL=off
 EXPOSE 8080
-ENTRYPOINT ["/site/web", "--port", "8080", "--preload", "--spec-dir", "spec", "--doc-json", "doc.json"]
+ENTRYPOINT ["/site/web", "--port", "8080", "--preload", "--doc-json", "doc.json"]

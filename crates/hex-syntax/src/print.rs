@@ -327,7 +327,11 @@ pub fn expr(e: &Expr) -> String {
                     .chain(else_branch),
             )
         }
-        ExprKind::Switch { value, arms } => {
+        ExprKind::Switch { value, arms } | ExprKind::TryCatch { value, arms } => {
+            let head = match &e.kind {
+                ExprKind::Switch { .. } => "switch",
+                _ => "try-catch",
+            };
             let arms = arms.iter().map(|arm| {
                 let guard = match &arm.guard {
                     Some(guard) => format!(" (if {})", expr(guard)),
@@ -339,7 +343,7 @@ pub fn expr(e: &Expr) -> String {
                     expr(&arm.body)
                 )
             });
-            list("switch", std::iter::once(expr(value)).chain(arms))
+            list(head, std::iter::once(expr(value)).chain(arms))
         }
         ExprKind::For {
             pattern: p,
@@ -375,7 +379,7 @@ pub fn expr(e: &Expr) -> String {
                 format!("(-> {} {call})", expr(value))
             }
         },
-        ExprKind::Try(value) => format!("(? {})", expr(value)),
+        ExprKind::Try(value) => format!("(try {})", expr(value)),
         ExprKind::Unary { op, operand } => {
             let op = match op {
                 UnaryOp::Neg => "-",

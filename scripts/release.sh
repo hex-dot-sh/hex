@@ -6,11 +6,15 @@
 #                                                   # packs a `hex` and a
 #                                                   # libhex_runtime.a built elsewhere
 #
+# The runtime for Windows, which every archive has (D407), is the one that
+# scripts/release-windows.sh left in target/dist/runtimes/; run that first.
+#
 # It writes hex-<version>-<target>.tar.gz and SHA256SUMS to target/dist/,
 # as site/web/public/install.sh reads them:
 #
-#   bin/hex  bin/libhex_runtime.a  bin/hex-ffi/  bin/hex-ffi-macros/  VERSION
-#   bin/runtimes/wasm32-browser/libhex_runtime.a
+#   bin/hex  bin/libhex_runtime.a  bin/hex-ffi/  bin/hex-ffi-macros/
+#   bin/runtimes/x86_64-windows/libhex_runtime.a
+#   bin/runtimes/wasm32-browser/libhex_runtime.a  VERSION
 #   LICENSE-MIT  LICENSE-APACHE  THIRD-PARTY-LICENSES
 #
 # The build is of the commit, in a clean copy outside this checkout, so that
@@ -56,6 +60,9 @@ date=$(TZ=UTC0 git log -1 --date=format-local:%Y-%m-%d --format=%cd)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 dist=$root/target/dist
 mkdir -p "$dist"
+windows=$dist/runtimes/x86_64-windows
+[[ -f $windows/libhex_runtime.a && $(cat "$windows/COMMIT" 2>/dev/null) == $(git rev-parse HEAD) ]] ||
+    fail "no runtime for Windows of this commit in $windows; run scripts/release-windows.sh first"
 
 source=${TMPDIR:-/tmp}/hex-release-source
 rm -rf "$source"
@@ -90,10 +97,9 @@ rm -rf "$source"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/bin"
-mkdir -p "$work/bin/runtimes/wasm32-browser"
-cp "$browser" "$work/bin/runtimes/wasm32-browser/"
-chmod 644 "$work/bin/runtimes/wasm32-browser/libhex_runtime.a"
+mkdir -p "$work/bin/runtimes/x86_64-windows" "$work/bin/runtimes/wasm32-browser"
+install -m 644 "$windows/libhex_runtime.a" "$work/bin/runtimes/x86_64-windows/"
+install -m 644 "$browser" "$work/bin/runtimes/wasm32-browser/"
 cp "$from/hex" "$from/libhex_runtime.a" "$work/bin/"
 chmod 755 "$work/bin/hex"
 chmod 644 "$work/bin/libhex_runtime.a"
@@ -101,14 +107,15 @@ if [[ $target == *-macos ]]; then
     # The assembly of `ring` has debug information, with the paths it came from.
     strip -S "$work/bin/libhex_runtime.a"
     scripts/release-check.sh "$work/bin/hex"
-    # Apple silicon does not start a binary whose signature is broken.
-    codesign --verify --strict "$work/bin/hex" || fail "the signature of hex is broken"
+    # Apple silicon does not start a binary without a good signature. The
+    # linker signs for it alone; an Intel Mac needs none.
+    [[ $target != aarch64-macos ]] || codesign --verify --strict "$work/bin/hex" || fail "the signature of hex is broken"
 fi
 if [[ $target == "$host" ]]; then
     said=$("$work/bin/hex" --version)
     [[ $said == "hex $version ($commit $date, $target)" ]] || fail "hex says \"$said\", not $version of $commit"
 fi
-if LC_ALL=C grep -qF -e "$HOME" "$work/bin/hex" "$work/bin/libhex_runtime.a" "$browser"; then
+if LC_ALL=C grep -qF -e "$HOME" "$work/bin/hex" "$work/bin/libhex_runtime.a" "$work"/bin/runtimes/*/libhex_runtime.a; then
     fail "the binaries hold paths of $HOME"
 fi
 # The crates a `[native]` package is built with, which `hex` looks for beside
@@ -122,6 +129,10 @@ for crate in hex-ffi hex-ffi-macros; do
 done
 printf 'version %s\ncommit %s\ndate %s\n' "$version" "$commit" "$date" >"$work/VERSION"
 cp LICENSE-MIT LICENSE-APACHE "$work/"
+# Those of the LLVM and zstd it was built with, if they came with it.
+for part in LLVM ZSTD; do
+    [[ ! -f $from/$part-LICENSE ]] || export "HEX_${part}_LICENSE=$from/$part-LICENSE"
+done
 scripts/licenses.py "$work/THIRD-PARTY-LICENSES"
 # What only this build has inside, as libstdc++ on Linux.
 if [[ -f $from/LICENSES ]]; then
@@ -130,9 +141,14 @@ if [[ -f $from/LICENSES ]]; then
 fi
 
 name=hex-$version-$target.tar.gz
+if [[ $(tar --version) == *GNU* ]]; then
+    owner=(--owner=root:0 --group=root:0)
+else
+    owner=(--uid 0 --gid 0 --uname root --gname root)
+fi
 # GNU tar warns about the attributes that macOS keeps.
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" --uid 0 --gid 0 --uname root --gname root -cf - \
-    bin/hex bin/libhex_runtime.a bin/runtimes bin/hex-ffi bin/hex-ffi-macros VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" "${owner[@]}" -cf - \
+    bin/hex bin/libhex_runtime.a bin/hex-ffi bin/hex-ffi-macros bin/runtimes VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
     gzip -9n >"$dist/$name"
 cd "$dist"
 if command -v sha256sum >/dev/null; then sha256sum hex-"$version"-*.tar.gz; else shasum -a 256 hex-"$version"-*.tar.gz; fi >SHA256SUMS

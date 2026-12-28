@@ -1,0 +1,48 @@
+// Typed queries, routes and pages, in one file.
+open Html
+
+@deriving(Query.Table)
+@name("books")
+type book = {
+  @primary @autoIncrement id: int,
+  @maxLength(80) title: string,
+  year: int,
+}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/books/:id") Book({id: int})
+
+let item = (b: book) => {
+  let address = Http.href(Book({id: b.id}))
+  li([], [a([href(address)], [text(b.title)])])
+}
+
+let answer = (db: Sql.t<'d>, route: route) =>
+  switch route {
+  | Home => {
+    let recent = books->Query.filter(b => b.year > 1950)
+    let found = try db->Query.all(recent)
+    Ok(Http.html(ul([], found->Array.map(item))))
+  }
+  | Book({id}) => {
+    let one = books->Query.filter(b => b.id == id)
+    switch try db->Query.first(one) {
+    | Some(b) => Ok(Http.html(h1([], [text(b.title)])))
+    | None => Ok(Http.text("no such book", ~status=404))
+    }
+  }
+  }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let table = "create table books (id integer primary key, title, year)"
+  try db->Sql.executeMultiple(table)
+  let all = [("Emma", 1815), ("Dune", 1965), ("Beloved", 1987)]
+  for (title, year) in all {
+    let _ = try db->Query.run(Query.insert(books, {title, year}))
+  }
+  let app = Http.router()->Http.routes((_, r) => answer(db, r))
+  Http.serve(app, ~port=8080)->Error.context("serving")
+}

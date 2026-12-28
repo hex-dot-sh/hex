@@ -57,7 +57,7 @@ def check(name, said, good):
 GOOD = main('  Console.log("hello")')
 SERVER = ("program.hex", """let app = Http.router()->Http.get("/", _ => Ok(Http.text("served")))
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Http.serve(app, ~port=8080)->Error.context("serving")?
+  try Http.serve(app, ~port=8080)->Error.context("serving")
   Ok()
 }
 """)
@@ -90,7 +90,7 @@ BAD = {
   }
 let app = Http.router()->Http.get("/", _ => Ok(Http.text(out())))
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Http.serve(app, ~port=8080)->Error.context("serving")?
+  try Http.serve(app, ~port=8080)->Error.context("serving")
   Ok()
 }
 """)),

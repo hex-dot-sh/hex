@@ -42,6 +42,10 @@ let swatch = (name: string) =>
     ],
   )
 
+// A size of heading, shown as a sample: it is no heading of this page.
+let specimen = (look: string, words: string) =>
+  div([class(look)], [text(words)])
+
 // A section of the page: its name as a small label, a title, then the rest.
 let part = (
   ~id: string,
@@ -91,6 +95,8 @@ Text from **Markdown** keeps its look without classes: a [link](/docs),
 
 pub let page = () =>
   Frame.page(
+    ~description="Aurelle, the design system of hex.sh: its colors, type and components, written in Hex.",
+    ~here=Http.href(Routes.Design),
     ~title="Design system",
     ~section=Routes.Design,
     [
@@ -118,9 +124,9 @@ pub let page = () =>
         ~label="Type",
         ~title="Serif titles, sans text, mono code",
         [
-          Aurelle.Text.displayXlTitle([text("Display XL")]),
-          Aurelle.Text.displayLTitle([text("Display L")]),
-          Aurelle.Text.h1([text("Heading 1")]),
+          specimen(Aurelle.Text.displayXlClass, "Display XL"),
+          specimen(Aurelle.Text.displayLClass, "Display L"),
+          specimen(Aurelle.Text.h1Class, "Heading 1"),
           Aurelle.Text.h2([text("Heading 2")]),
           Aurelle.Text.h3([text("Heading 3")]),
           Aurelle.Text.lead(
@@ -237,7 +243,7 @@ pub let page = () =>
                   Aurelle.Card.body(
                     [
                       text(
-                        "No null, no exceptions: option, result and ? instead.",
+                        "No null, no exceptions: option, result and try instead.",
                       ),
                     ],
                   ),

@@ -20,35 +20,35 @@ let testByHost = () => {
 
 // The same statements for every driver.
 let saveAndRead = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
-  prepare(db)?
+  try prepare(db)
   let at = Date.utc(2026, 10, ~day=19)
-  let docs = add(db, url("https://hex.sh/docs"), "Docs", at)?
+  let docs = try add(db, url("https://hex.sh/docs"), "Docs", at)
   Test.equal(
     (docs.title, docs.host, docs.added),
     ("Docs", "hex.sh", "2026-11-19T00:00:00.000Z"),
   )
-  let _ = add(db, url("https://example.com/"), "Example", at)?
-  Test.equal(all(db)?->Array.map(l => l.title), ["Docs", "Example"])
+  let _ = try add(db, url("https://example.com/"), "Example", at)
+  Test.equal((try all(db))->Array.map(l => l.title), ["Docs", "Example"])
   // A link is saved once.
   Test.equal(
     add(db, url("https://hex.sh/docs"), "Again", at)->Result.isOk,
     false,
   )
-  Test.equal(all(db)?->Array.length, 2)
+  Test.equal((try all(db))->Array.length, 2)
   db->Sql.close
   Ok()
 }
 
 let testSqlite = (): result<unit, Sql.sqlError> =>
-  saveAndRead(Sqlite.connect("sqlite::memory:")?)
+  saveAndRead(try Sqlite.connect("sqlite::memory:"))
 
 // Against a real server, when HEX_TEST_POSTGRES is the URL of one, as
 // scripts/postgres.sh at the compiler's root starts it in Docker.
 let testPostgres = (): result<unit, Sql.sqlError> =>
   switch Env.get("HEX_TEST_POSTGRES") {
   | Some(database) => {
-    let db = Postgres.connect(database)?
-    db->Sql.executeMultiple("drop table if exists links")?
+    let db = try Postgres.connect(database)
+    try db->Sql.executeMultiple("drop table if exists links")
     saveAndRead(db)
   }
   | None => Ok()

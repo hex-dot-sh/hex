@@ -1,0 +1,124 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: errors
+---
+# e-build-string
+error: `tzdata` is `true` or `false`, not a string
+ --> hex.toml:7:10
+  |
+7 | tzdata = "true"
+  |          ^^^^^^
+  |
+  = help: write `tzdata = true`, without quotes
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-word
+error: `tzdata` is `true` or `false`, not `yes`
+ --> hex.toml:7:10
+  |
+7 | tzdata = yes
+  |          ^^^
+  |
+  = help: write `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-empty
+error: expected `true` or `false`
+ --> hex.toml:7:9
+  |
+7 | tzdata =
+  |         ^
+  |
+  = help: write `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-field
+error: unknown build field `strip`
+ --> hex.toml:7:1
+  |
+7 | strip = true
+  | ^^^^^
+  |
+  = help: `[build]` has `tzdata`, as in `tzdata = true`, which puts the time zone database in the binary, and `windows-console`, as in `windows-console = false`, with which a program for Windows opens no console window
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-twice
+error: `tzdata` is set twice
+ --> hex.toml:8:1
+  |
+8 | tzdata = false
+  | ^^^^^^
+  |
+  = help: keep a single `tzdata` line
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-dup
+error: duplicate section `[build]`
+ --> hex.toml:9:1
+  |
+9 | [build]
+  | ^^^^^^^
+  |
+  = help: keep a single `[build]` section
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-table
+error: `[build.release]` is not how a build setting is written
+ --> hex.toml:6:1
+  |
+6 | [build.release]
+  | ^^^^^^^^^^^^^^^
+  |
+  = help: write `[build]` and the setting under it, as in `tzdata = true`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-package
+error: `tzdata` is a build setting, not a package field
+ --> hex.toml:5:1
+  |
+5 | tzdata = true
+  | ^^^^^^
+  |
+  = help: write it under its own section: `[build]`, then `tzdata = true` on the next line
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-console-string
+error: `windows-console` is `true` or `false`, not a string
+ --> hex.toml:7:19
+  |
+7 | windows-console = "no"
+  |                   ^^^^
+  |
+  = help: write `windows-console = false`, without quotes
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-console-twice
+error: `windows-console` is set twice
+ --> hex.toml:8:1
+  |
+8 | windows-console = false
+  | ^^^^^^^^^^^^^^^
+  |
+  = help: keep a single `windows-console` line
+
+hex: could not read `hex.toml` (1 error)
+
+# e-build-console-package
+error: `windows-console` is a build setting, not a package field
+ --> hex.toml:5:1
+  |
+5 | windows-console = false
+  | ^^^^^^^^^^^^^^^
+  |
+  = help: write it under its own section: `[build]`, then `windows-console = false` on the next line
+
+hex: could not read `hex.toml` (1 error)

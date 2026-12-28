@@ -1640,6 +1640,10 @@ impl Parser<'_> {
                 break;
             }
             let op_token = self.bump();
+            if op == BinaryOp::Coalesce {
+                lhs = self.coalesce(lhs, op_token.span)?;
+                continue;
+            }
             let rhs = self.binary(op.precedence() + 1)?;
             if op.is_comparison() {
                 if let Some((first_op, first_rhs)) = comparison {
@@ -1658,6 +1662,80 @@ impl Parser<'_> {
             };
         }
         Ok(lhs)
+    }
+
+    /// `lhs ?? ...`, after the `??` at `op`. It groups from the right, so
+    /// in `a ?? b ?? 0` both `a` and `b` are options, and it does not mix
+    /// with `&&` and `||` without parentheses, as in JavaScript (D409).
+    fn coalesce(&mut self, lhs: Expr, op: Span) -> PResult<Expr> {
+        use TokenKind::*;
+        if matches!(
+            self.peek().kind,
+            RParen | RBracket | RBrace | Comma | Dot | Arrow | Question | Pipe | Eof
+        ) {
+            let value = self.file.slice(lhs.span);
+            let help = format!(
+                "`??` takes a fallback for `None`, as in `{value} ?? 0`; to return the error of \
+                 a `result`, write `try {value}`"
+            );
+            let diagnostic = self
+                .expected_error("a value after `??`")
+                .with_secondary(op, "for this `??`")
+                .with_help(help);
+            return Err(self.report(diagnostic));
+        }
+        let rhs = self.nested(|p| p.binary(BinaryOp::Coalesce.precedence()))?;
+        let coalesce = |lhs: Expr, rhs: Expr| Expr {
+            span: lhs.span.to(rhs.span),
+            kind: ExprKind::Binary {
+                op: BinaryOp::Coalesce,
+                op_span: op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+        };
+        // Parsing goes on as if the operand next to `??` belonged to it.
+        if let Some(mixed) = bare_logical(&lhs) {
+            let whole = regroup_last(lhs, |last| {
+                regroup_first(rhs, |first| coalesce(last, first))
+            });
+            self.mixed_with_logical(op, mixed, &whole);
+            return Ok(whole);
+        }
+        if let Some(mixed) = bare_logical(&rhs) {
+            let whole = regroup_first(rhs, |first| coalesce(lhs, first));
+            self.mixed_with_logical(op, mixed, &whole);
+            return Ok(whole);
+        }
+        Ok(coalesce(lhs, rhs))
+    }
+
+    /// Reports `a ?? b || c` and suggests `(a ?? b) || c`; `whole` is the
+    /// expression grouped that way.
+    fn mixed_with_logical(&mut self, op: Span, (other, at): (BinaryOp, Span), whole: &Expr) {
+        fn find(expr: &Expr, op: Span) -> Option<Span> {
+            match &expr.kind {
+                ExprKind::Binary { op_span, .. } if *op_span == op => Some(expr.span),
+                ExprKind::Binary { lhs, rhs, .. } => find(lhs, op).or_else(|| find(rhs, op)),
+                _ => None,
+            }
+        }
+        let inner = find(whole, op).unwrap_or(whole.span);
+        let (from, to) = (whole.span.start, whole.span.end);
+        let text = |from: u32, to: u32| self.file.slice(Span::new(from, to)).to_string();
+        let suggestion = format!(
+            "{}({}){}",
+            text(from, inner.start),
+            text(inner.start, inner.end),
+            text(inner.end, to),
+        );
+        let other = other.as_str();
+        let diagnostic =
+            Diagnostic::error(format!("`??` and `{other}` need parentheses together"), op)
+                .with_label(format!("mixed with `{other}`"))
+                .with_secondary(at, format!("this `{other}`"))
+                .with_help(format!("say which one comes first: `{suggestion}`"));
+        self.report(diagnostic);
     }
 
     /// Reports `a < b < c` and suggests `a < b && b < c`. Parsing goes on
@@ -1690,11 +1768,38 @@ impl Parser<'_> {
         self.report(diagnostic);
     }
 
-    /// `-x`, `!x`, or a postfix expression.
+    /// `try x`, or `try x catch { | E => ... }` (§11, D410). It takes what
+    /// `-` and `!` take, as `await` in JavaScript: `try a->f ?? b` is
+    /// `(try a->f) ?? b`.
+    fn try_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let value = Box::new(self.unary()?);
+        if self.eat(TokenKind::Catch).is_none() {
+            return Ok(Expr {
+                kind: ExprKind::Try(value),
+                span: self.since(start),
+            });
+        }
+        if !self.at(TokenKind::LBrace) {
+            let diagnostic = self
+                .expected_error("`{` to start the cases of the error")
+                .with_help("write the cases in braces: `try x catch { | NotFound => 0 }`");
+            return Err(self.report(diagnostic));
+        }
+        let open = self.bump();
+        let arms = self.with_newlines(true, |p| p.arms(open));
+        Ok(Expr {
+            kind: ExprKind::TryCatch { value, arms },
+            span: self.since(start),
+        })
+    }
+
+    /// `-x`, `!x`, `try x`, or a postfix expression.
     fn unary(&mut self) -> PResult<Expr> {
         let op = match self.peek().kind {
             TokenKind::Minus => UnaryOp::Neg,
             TokenKind::Bang => UnaryOp::Not,
+            TokenKind::Try => return self.nested(Self::try_expr),
             _ => return self.postfix(),
         };
         let op_token = self.bump();
@@ -1708,7 +1813,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Calls, fields, indexing, `?` and pipes, strictly left to right
+    /// Calls, fields, indexing and pipes, strictly left to right
     /// (level 1 of reference §3). Only `->` may start a new line.
     fn postfix(&mut self) -> PResult<Expr> {
         let mut expr = self.primary()?;
@@ -1753,8 +1858,25 @@ impl Parser<'_> {
                         name,
                     }
                 }
+                // `x?` was `try x` before D410.
                 TokenKind::Question if same_line => {
-                    self.bump();
+                    let question = self.bump();
+                    let value = self.file.slice(expr.span);
+                    let written = match self.peek().kind {
+                        TokenKind::Dot | TokenKind::Arrow | TokenKind::LBracket => {
+                            format!("(try {value})")
+                        }
+                        _ => format!("try {value}"),
+                    };
+                    let diagnostic = Diagnostic::error(
+                        "`?` after a value is written `try` before it",
+                        question.span,
+                    )
+                    .with_label("not an operator")
+                    .with_help(format!(
+                        "to take the `Ok` value, or return the error, write `{written}`"
+                    ));
+                    self.report(diagnostic);
                     ExprKind::Try(Box::new(expr))
                 }
                 TokenKind::Arrow => {
@@ -2369,7 +2491,7 @@ impl Parser<'_> {
             }
             if self.at(TokenKind::Eof) {
                 self.report(
-                    Diagnostic::error("unclosed switch", open.span)
+                    Diagnostic::error("unclosed cases", open.span)
                         .with_label("this `{` is never closed")
                         .with_help("close the cases with `}`"),
                 );
@@ -2731,6 +2853,59 @@ fn bracket_depth(depth: usize, kind: TokenKind) -> usize {
     }
 }
 
+/// The operator of `a && b` or `a || b`, unless it is in parentheses,
+/// which the span of an expression includes.
+fn bare_logical(expr: &Expr) -> Option<(BinaryOp, Span)> {
+    match &expr.kind {
+        ExprKind::Binary {
+            op, op_span, lhs, ..
+        } if op.is_logical() && lhs.span.start == expr.span.start => Some((*op, *op_span)),
+        _ => None,
+    }
+}
+
+/// `expr` with its last operand of `&&` or `||` outside parentheses
+/// replaced by what `f` makes of it: `a || b` becomes `a || f(b)`.
+fn regroup_last(expr: Expr, f: impl FnOnce(Expr) -> Expr) -> Expr {
+    match bare_logical(&expr) {
+        Some(_) => regroup(expr, |lhs, rhs| (lhs, Box::new(regroup_last(*rhs, f)))),
+        None => f(expr),
+    }
+}
+
+/// As [`regroup_last`] for the first operand: `a || b || c` becomes
+/// `f(a) || b || c`.
+fn regroup_first(expr: Expr, f: impl FnOnce(Expr) -> Expr) -> Expr {
+    match bare_logical(&expr) {
+        Some(_) => regroup(expr, |lhs, rhs| (Box::new(regroup_first(*lhs, f)), rhs)),
+        None => f(expr),
+    }
+}
+
+/// The binary expression `expr` with the operands `f` gives.
+fn regroup(expr: Expr, f: impl FnOnce(Box<Expr>, Box<Expr>) -> (Box<Expr>, Box<Expr>)) -> Expr {
+    match expr.kind {
+        ExprKind::Binary {
+            op,
+            op_span,
+            lhs,
+            rhs,
+        } => {
+            let (lhs, rhs) = f(lhs, rhs);
+            Expr {
+                span: lhs.span.to(rhs.span),
+                kind: ExprKind::Binary {
+                    op,
+                    op_span,
+                    lhs,
+                    rhs,
+                },
+            }
+        }
+        _ => expr,
+    }
+}
+
 fn binary_op(kind: TokenKind) -> Option<BinaryOp> {
     use BinaryOp::*;
     Some(match kind {
@@ -2750,6 +2925,7 @@ fn binary_op(kind: TokenKind) -> Option<BinaryOp> {
         TokenKind::GtEq => GtEq,
         TokenKind::AndAnd => And,
         TokenKind::OrOr => Or,
+        TokenKind::QuestionQuestion => Coalesce,
         _ => return None,
     })
 }

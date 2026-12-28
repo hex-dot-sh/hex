@@ -23,7 +23,7 @@ The keys are the names of the fields. `age` is an optional field with no value, 
 
 ## Reading JSON
 
-`Json.parse` reads text into a `Json.t`. `Json.fromJson` then reads that into your type. Both can fail, so both give a `result`, and `?` carries the error out.
+`Json.parse` reads text into a `Json.t`. `Json.fromJson` then reads that into your type. Both can fail, so both give a `result`, and `try` carries the error out.
 
 ```hex
 @deriving(Json)
@@ -31,7 +31,7 @@ type user = {id: int, name: string, age?: int, tags: array<string>}
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let text = `{"id": 2, "name": "Linus", "age": 54, "tags": []}`
-  let linus: user = Json.fromJson(Json.parse(text)?)?
+  let linus: user = try Json.fromJson(try Json.parse(text))
   Console.log(linus)
   Ok()
 }
@@ -53,7 +53,7 @@ type user = {id: int, name: string, age?: int, tags: array<string>}
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let text = `{"id": "two", "name": "X", "tags": []}`
-  let bad: result<user, Json.decodeError> = Json.fromJson(Json.parse(text)?)
+  let bad: result<user, Json.decodeError> = Json.fromJson(try Json.parse(text))
   Console.log(bad)
   Console.log(Json.parse("{oops")->Result.isError)
   Ok()
@@ -73,6 +73,6 @@ A web server reads a request body with `Http.Request.jsonAs` and answers with `H
 
 Numbers go in a JSON number and are checked against their type: `300` does not decode to a `u8`.
 
-The exact rules are in the reference: [Deriving](/reference/8-traits#deriving). Every function is in the library: [Json](/std/Json).
+To look it up later: [The attributes of Json](/learn/attributes#json). Every function is in the library: [Json](/std/Json).
 
 Next: your own derive.

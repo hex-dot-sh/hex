@@ -5,8 +5,8 @@
 //   docs --build                writes it to dist/
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let opts = Options.parse(args)->Error.context("reading the arguments")?
-  let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
+  let opts = try Options.parse(args)->Error.context("reading the arguments")
+  let sources: Sources.t = {docJson: opts.docJson}
   // A wrong RUN_URL stops here, not at the first page.
   switch Service.read() {
   | Ok(_) => ()
@@ -15,7 +15,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   if opts.onlyRun {
     Site.serveRun(opts.port)
   } else if opts.build {
-    let checked = Site.build(sources, opts.outDir)?
+    let checked = try Site.build(sources, opts.outDir)
     Console.log(`wrote ${opts.outDir}/`)
     Console.log(Linkcheck.line(checked))
     Ok()

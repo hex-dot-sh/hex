@@ -114,14 +114,15 @@ fn valid_manifests_name_the_package() {
 }
 
 #[test]
-fn build_section_sets_tzdata() {
-    // T165 (D107): `[build] tzdata` is `true` or `false`; a wrong value, a
-    // field `[build]` does not have, or the key in `[package]` is an
-    // error that says what to write.
+fn build_section_sets_tzdata_and_the_console() {
+    // T165 (D107), D403: `[build] tzdata` and `windows-console` are `true`
+    // or `false`; a wrong value, a field `[build]` does not have, or the
+    // key in `[package]` is an error that says what to write.
     let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
     for build in [
         "[build]\ntzdata = true # copy\n",
         "[build]\r\ntzdata = false\r\n",
+        "[build]\nwindows-console = false\ntzdata = true\n",
         "[build]\n",
     ] {
         assert_eq!(
@@ -151,6 +152,18 @@ fn build_section_sets_tzdata() {
             format!("{head}\n[build.release]\ntzdata = true\n"),
         ),
         ("e-build-package", format!("{head}tzdata = true\n")),
+        (
+            "e-build-console-string",
+            format!("{head}\n[build]\nwindows-console = \"no\"\n"),
+        ),
+        (
+            "e-build-console-twice",
+            format!("{head}\n[build]\nwindows-console = false\nwindows-console = false\n"),
+        ),
+        (
+            "e-build-console-package",
+            format!("{head}windows-console = false\n"),
+        ),
     ] {
         errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
     }
@@ -2372,6 +2385,69 @@ fn dev_watches_the_native_crate() {
 }
 
 #[test]
+fn dev_sees_a_file_saved_while_the_first_build_runs() {
+    // The crate's build script reads `word.rs`, says so, and waits:
+    // what is saved then is not in the first program.
+    runtime();
+    let root = TempDir::new("native-dev-first");
+    let app = root.path().join("app");
+    let native = app.join("native");
+    write_native_crate(
+        &native,
+        "native",
+        "use hex_ffi::export;\n\n#[export]\npub fn word() -> String { env!(\"WORD\").to_string() }\n",
+    );
+    let (has_read, go) = (root.path().join("has-read"), root.path().join("go"));
+    std::fs::write(native.join("src/word.rs"), "one").unwrap();
+    std::fs::write(
+        native.join("build.rs"),
+        format!(
+            "fn main() {{\n    \
+             let word = std::fs::read_to_string(\"src/word.rs\").unwrap();\n    \
+             println!(\"cargo:rustc-env=WORD={{word}}\");\n    \
+             std::fs::write({has_read:?}, \"\").unwrap();\n    \
+             for _ in 0..600 {{\n        \
+             if std::path::Path::new({go:?}).exists() {{ return; }}\n        \
+             std::thread::sleep(std::time::Duration::from_millis(100));\n    }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Native.word())\n  Ok()\n}\n",
+        )],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("dev")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hex runs");
+    let stdout = lines(child.stdout.take().unwrap());
+    let stderr = lines(child.stderr.take().unwrap());
+    let _running = Running(child);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !has_read.exists() {
+        assert!(Instant::now() < deadline, "the build script did not run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(native.join("src/word.rs"), "two").unwrap();
+    std::fs::write(&go, "").unwrap();
+    // The first program, with "one", may be stopped before it prints.
+    wait_for(&stderr, "change detected");
+    wait_for(&stdout, "two");
+    // Once is enough.
+    assert_quiet(&stderr, "change detected");
+}
+
+#[test]
 fn native_records_variants_and_opaque_drop_once() {
     // T109: a record and a variant use the runtime layout, and an opaque
     // value's Rust Drop runs once, when Hex releases it.
@@ -2969,10 +3045,10 @@ fn a_third_party_driver_has_its_own_dialect() {
              | Error(e) => `${{e}}`\n  \
              }}\n\n\
              pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
-             let db = {open}?\n  \
+             let db = try {open}\n  \
              Console.log(shown(db))\n  \
              Console.log(db->Sql.transaction(tx => Ok(shown(tx)))->Result.isOk)\n  \
-             Console.log(shown(Sqlite.connect(\"sqlite::memory:\")?))\n  \
+             Console.log(shown(try Sqlite.connect(\"sqlite::memory:\")))\n  \
              Ok()\n}}\n"
         )
     };
@@ -3025,7 +3101,7 @@ const SQLITE_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>}
 
 let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
-  let rs = db->Sql.execute("select id, name, email, admin, avatar from users order by id", [])?
+  let rs = try db->Sql.execute("select id, name, email, admin, avatar from users order by id", [])
   rs->Sql.rows
 }
 
@@ -3040,18 +3116,18 @@ let count = (db: Sql.t<'d>, table: string): int =>
   }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let db = Sqlite.connect("sqlite::memory:")?
+  let db = try Sqlite.connect("sqlite::memory:")
   Console.log(db.dialect)
-  db->Sql.executeMultiple("create table users (id integer primary key, name text not null, email text unique not null, admin integer not null, avatar blob);")?
+  try db->Sql.executeMultiple("create table users (id integer primary key, name text not null, email text unique not null, admin integer not null, avatar blob);")
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png"))}
-  let made = db->Sql.execute("insert into users (name, email, admin, avatar) values (:name, :email, :admin, :avatar)", [], ~named=userToSql(ann))?
+  let made = try db->Sql.execute("insert into users (name, email, admin, avatar) values (:name, :email, :admin, :avatar)", [], ~named=userToSql(ann))
   Console.log((made.rowsAffected, made.lastInsertRowid))
-  let bo = db->Sql.execute("insert into users (name, email, admin) values (?, ?, ?)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])?
+  let bo = try db->Sql.execute("insert into users (name, email, admin) values (?, ?, ?)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])
   Console.log((bo.rowsAffected, bo.lastInsertRowid))
-  Console.log(everyone(db)?)
-  let changed = db->Sql.execute("update users set admin = 1 where id = ?", [Sql.Int(2)])?
+  Console.log(try everyone(db))
+  let changed = try db->Sql.execute("update users set admin = 1 where id = ?", [Sql.Int(2)])
   Console.log((changed.rowsAffected, changed.lastInsertRowid))
-  let read = db->Sql.execute("select name, 1.5 as f, null as z from users where id = 2", [])?
+  let read = try db->Sql.execute("select name, 1.5 as f, null as z from users where id = 2", [])
   Console.log((read.columns, read.rows, read.rowsAffected))
   Console.log(db->Sql.execute("insert into users (name, email, admin) values ('C', 'ann@example.com', 0)", []))
   Console.log(db->Sql.execute("select * from nowhere", []))
@@ -3061,10 +3137,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Sql.statement("insert into users (name) values ('E')"),
   ]))
   Console.log(count(db, "users"))
-  let sets = db->Sql.batch([
+  let sets = try db->Sql.batch([
     Sql.statement("insert into users (name, email, admin) values (?, ?, 0)", ~args=[Sql.Text("D"), Sql.Text("d@example.com")]),
     Sql.statement("select count(*) as n from users"),
-  ])?
+  ])
   Console.log(sets->Array.map(s => s.rows))
   let undone = db->Sql.transaction(tx =>
     switch tx->Sql.execute("delete from users", []) {
@@ -3093,8 +3169,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(db->Sql.execute("select 1", []))
 
   let url = Env.get("TEST_DB")->Option.getOr("sqlite::memory:")
-  let file = Sqlite.connect(url)?
-  file->Sql.executeMultiple("create table hits (task integer not null, n integer not null)")?
+  let file = try Sqlite.connect(url)
+  try file->Sql.executeMultiple("create table hits (task integer not null, n integer not null)")
   Task.scope(s => {
     for t in 1 to 8 {
       s->Task.spawn(() => {
@@ -3109,7 +3185,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   })
   Console.log(count(file, "hits"))
   file->Sql.close
-  let again = Sqlite.connect(url)?
+  let again = try Sqlite.connect(url)
   Console.log(count(again, "hits"))
   again->Sql.close
   Console.log(Sqlite.connect("sqlite:"))
@@ -3214,13 +3290,13 @@ fn sqlite_calls_share_the_connections() {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let memory = Sqlite.connect("sqlite::memory:")?
+  let memory = try Sqlite.connect("sqlite::memory:")
   Console.log(total(memory, 16, 200))
-  let file = Sqlite.connect(args->Array.unsafeGet(0))?
+  let file = try Sqlite.connect(args->Array.unsafeGet(0))
   Console.log(total(file, 16, 200))
   // Closed while a transaction holds the only connection: the call that
   // waits for it is refused, and so is the next.
-  let (tx, finish) = memory.begin()?
+  let (tx, finish) = try memory.begin()
   let waited = Task.both(
     () => memory->Sql.execute("select 1", []),
     () => {
@@ -3283,8 +3359,8 @@ fn tests_reach_the_built_in_drivers() {
             (
                 "src/store.hex",
                 "pub let one = (): result<array<array<Sql.value>>, Sql.sqlError> => {\n  \
-                 let db = Sqlite.connect(\"sqlite::memory:\")?\n  \
-                 let rs = db->Sql.execute(\"select 1\", [])?\n  \
+                 let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+                 let rs = try db->Sql.execute(\"select 1\", [])\n  \
                  db->Sql.close\n  Ok(rs.rows)\n}\n",
             ),
             (
@@ -3410,14 +3486,14 @@ fn postgres_conflicts_run_again() {
   }
 
 pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let db = Postgres.connect(`${args->Array.unsafeGet(0)}?max=10`)?
-  db->Sql.executeMultiple("drop table if exists c; create table c (id int primary key, n int not null); insert into c values (1, 0)")?
+  let db = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=10`)
+  try db->Sql.executeMultiple("drop table if exists c; create table c (id int primary key, n int not null); insert into c values (1, 0)")
   let serial = "set transaction isolation level repeatable read"
   // A transaction whose snapshot is older than another's update.
-  let (first, finishFirst) = db.begin()?
-  let _ = first->Sql.executeMultiple(serial)?
-  let _ = first->Sql.execute("select n from c", [])?
-  let _ = db->Sql.execute("update c set n = 5 where id = 1", [])?
+  let (first, finishFirst) = try db.begin()
+  let _ = try first->Sql.executeMultiple(serial)
+  let _ = try first->Sql.execute("select n from c", [])
+  let _ = try db->Sql.execute("update c set n = 5 where id = 1", [])
   let lost = first->Sql.execute("update c set n = n + 1 where id = 1", [])
   Console.log(`${code(lost)} ${lost->Result.mapError(Sql.isConflict) == Error(true)}`)
   Console.log(code(first->Sql.execute("select 1", [])))
@@ -3439,13 +3515,13 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
       s->Task.spawn(() => {
         for _ in 1 to 50 {
           let done = db->Sql.transaction(tx => {
-            tx->Sql.executeMultiple(serial)?
-            let rs = tx->Sql.execute("select n from c where id = 1", [])?
+            try tx->Sql.executeMultiple(serial)
+            let rs = try tx->Sql.execute("select n from c where id = 1", [])
             let n = switch rs->Sql.get(0, "n") {
             | Some(Sql.Int(n)) => n
             | _ => -1
             }
-            let _ = tx->Sql.execute("update c set n = $1 where id = 1", [Sql.Int(n + 1)])?
+            let _ = try tx->Sql.execute("update c set n = $1 where id = 1", [Sql.Int(n + 1)])
             Ok()
           }, ~retries=1000)
           switch done {
@@ -3456,7 +3532,7 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
       })
     }
   })
-  Console.log(db->Sql.execute("select n from c", [])?.rows)
+  Console.log((try db->Sql.execute("select n from c", [])).rows)
   Sql.close(db)
   Ok()
 }
@@ -3469,7 +3545,7 @@ const POSTGRES_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
 
 let everyone = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> => {
-  let rs = db->Sql.execute("select id, name, email, admin, avatar, score from users order by id", [])?
+  let rs = try db->Sql.execute("select id, name, email, admin, avatar, score from users order by id", [])
   rs->Sql.rows
 }
 
@@ -3503,17 +3579,17 @@ let code = (r: result<'a, Sql.sqlError>): string =>
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let url = Env.get("TEST_DB")->Option.getOr("")
-  let db = Postgres.connect(`${url}?application_name=hextest&max=4`)?
+  let db = try Postgres.connect(`${url}?application_name=hextest&max=4`)
   Console.log(db.dialect)
-  db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")?
+  try db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png")), score: Some(1.5)}
-  let made = db->Sql.execute("insert into users (name, email, admin, avatar, score) values (:name, :email, :admin, :avatar, :score) returning id", [], ~named=userToSql(ann))?
+  let made = try db->Sql.execute("insert into users (name, email, admin, avatar, score) values (:name, :email, :admin, :avatar, :score) returning id", [], ~named=userToSql(ann))
   Console.log((made.rows, made.rowsAffected, made.lastInsertRowid))
-  let bo = db->Sql.execute("insert into users (name, email, admin) values ($1, $2, $3)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])?
+  let bo = try db->Sql.execute("insert into users (name, email, admin) values ($1, $2, $3)", [Sql.Text("Bo"), Sql.Text("bo@example.com"), Sql.Bool(false)])
   Console.log(bo.rowsAffected)
-  Console.log(everyone(db)?)
-  Console.log(db->Sql.execute("update users set admin = true where id = $1", [Sql.Int(2)])?.rowsAffected)
-  let typed = db->Sql.execute("select 9007199254740993::int8 as big, 'NaN'::float8 as nan, 1.10::numeric as exact, '\\x0102'::bytea as raw, null as nothing, 'a''b :a' as quoted, :a::int + 1 as cast -- :a", [], ~named=[("a", Sql.Int(41))])?
+  Console.log(try everyone(db))
+  Console.log((try db->Sql.execute("update users set admin = true where id = $1", [Sql.Int(2)])).rowsAffected)
+  let typed = try db->Sql.execute("select 9007199254740993::int8 as big, 'NaN'::float8 as nan, 1.10::numeric as exact, '\\x0102'::bytea as raw, null as nothing, 'a''b :a' as quoted, :a::int + 1 as cast -- :a", [], ~named=[("a", Sql.Int(41))])
   Console.log((typed.columns, typed.rows))
   Console.log(code(db->Sql.execute("insert into users (name, email, admin) values ('C', 'ann@example.com', false)", [])))
   Console.log(code(db->Sql.execute("selec 1", [])))
@@ -3523,10 +3599,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Sql.statement("insert into users (name) values ('E')"),
   ])))
   Console.log(count(db, "users"))
-  let sets = db->Sql.batch([
+  let sets = try db->Sql.batch([
     Sql.statement("insert into users (name, email, admin) values ($1, $2, false)", ~args=[Sql.Text("D"), Sql.Text("d@example.com")]),
     Sql.statement("select count(*) as n from users"),
-  ])?
+  ])
   Console.log(sets->Array.map(s => s.rows))
   let undone = db->Sql.transaction(tx =>
     switch tx->Sql.execute("delete from users", []) {
@@ -3556,7 +3632,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(code(db->Sql.transaction(tx => tx.begin()->Result.map(_ => ()))->Result.flatMap(r => r)))
 
   // Many tasks, four connections.
-  db->Sql.executeMultiple("drop table if exists hits; create table hits (task int not null, n int not null)")?
+  try db->Sql.executeMultiple("drop table if exists hits; create table hits (task int not null, n int not null)")
   Task.scope(s => {
     for t in 1 to 20 {
       s->Task.spawn(() => {
@@ -3570,26 +3646,26 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     }
   })
   Console.log(count(db, "hits"))
-  let active = db->Sql.execute("select count(*) as n from pg_stat_activity where application_name = 'hextest'", [])?
+  let active = try db->Sql.execute("select count(*) as n from pg_stat_activity where application_name = 'hextest'", [])
   Console.log(active.rows)
 
   // A connection the server drops: one error, then a new connection.
-  let single = Postgres.connect(`${url}?max=1`)?
+  let single = try Postgres.connect(`${url}?max=1`)
   let before = pid(single)
-  let _ = db->Sql.execute("select pg_terminate_backend($1)", [Sql.Int(before)])?
+  let _ = try db->Sql.execute("select pg_terminate_backend($1)", [Sql.Int(before)])
   Console.log(code(single->Sql.execute("select 1", [])))
   let after = pid(single)
   Console.log(after > 0 && after != before)
   single->Sql.close
 
   // TLS, unchecked, then checked against a certificate no one signed.
-  let secure = Postgres.connect(`${url}?sslmode=no-verify`)?
-  Console.log(secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])?.rows)
+  let secure = try Postgres.connect(`${url}?sslmode=no-verify`)
+  Console.log((try secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])).rows)
   secure->Sql.close
   Console.log(code(Postgres.connect(`${url}?sslmode=require`)))
   Console.log(code(Postgres.connect(url->String.replace(":secret@", ":wrong@"))))
   Console.log(code(Postgres.connect("postgres://postgres@localhost:1/x")))
-  db->Sql.executeMultiple("drop table users; drop table hits")?
+  try db->Sql.executeMultiple("drop table users; drop table hits")
   db->Sql.close
   Console.log(code(db->Sql.execute("select 1", [])))
   Ok()
@@ -3730,10 +3806,10 @@ fn postgres_and_sqlite_write_the_same_rows() {
     let root = TempDir::new("postgres-crud");
     let app = root.path().join("app");
     let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
-  let lite = Sqlite.connect(\"sqlite::memory:\")?
-  let a = Crud.crud(pg)?
-  let b = Crud.crud(lite)?
+  let pg = try Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))
+  let lite = try Sqlite.connect(\"sqlite::memory:\")
+  let a = try Crud.crud(pg)
+  let b = try Crud.crud(lite)
   if a != b {
     Console.log(`SQLite: ${b}`)
   }
@@ -3793,10 +3869,10 @@ fn postgres_and_sqlite_write_the_same_limited_rows() {
     let root = TempDir::new("postgres-limited");
     let app = root.path().join("app");
     let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
-  let lite = Sqlite.connect(\"sqlite::memory:\")?
-  let a = Limited.limited(pg)?
-  let b = Limited.limited(lite)?
+  let pg = try Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))
+  let lite = try Sqlite.connect(\"sqlite::memory:\")
+  let a = try Limited.limited(pg)
+  let b = try Limited.limited(lite)
   if a != b {
     Console.log(`SQLite: ${b}`)
   }
@@ -3858,10 +3934,10 @@ fn postgres_and_sqlite_write_the_same_rows_by_other_keys() {
     let root = TempDir::new("postgres-keys");
     let app = root.path().join("app");
     let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
-  let lite = Sqlite.connect(\"sqlite::memory:\")?
-  let a = Keys.keys(pg)?
-  let b = Keys.keys(lite)?
+  let pg = try Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))
+  let lite = try Sqlite.connect(\"sqlite::memory:\")
+  let a = try Keys.keys(pg)
+  let b = try Keys.keys(lite)
   if a != b {
     Console.log(`SQLite: ${b}`)
   }
@@ -3921,10 +3997,10 @@ fn postgres_and_sqlite_join_the_same_rows() {
     let root = TempDir::new("postgres-joins");
     let app = root.path().join("app");
     let main = "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  let pg = Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))?
-  let lite = Sqlite.connect(\"sqlite::memory:\")?
-  let a = Joins.joins(pg)?
-  let b = Joins.joins(lite)?
+  let pg = try Postgres.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))
+  let lite = try Sqlite.connect(\"sqlite::memory:\")
+  let a = try Joins.joins(pg)
+  let b = try Joins.joins(lite)
   if a != b {
     Console.log(`SQLite: ${b}`)
   }
@@ -5449,9 +5525,9 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
                  Console.log(Sql.Mine(\"v\"))\n  \
                  Console.log(Flag.parse(3))\n  \
                  Console.log(userToSql({id: 1, login: \"Ann\"}))\n  \
-                 let users: array<user> = rs([\"id\", \"name\"], [[HexSql.Int(1), HexSql.Text(\"Ann\")]])->HexSql.rows?\n  \
+                 let users: array<user> = try rs([\"id\", \"name\"], [[HexSql.Int(1), HexSql.Text(\"Ann\")]])->HexSql.rows\n  \
                  Console.log(users)\n  \
-                 let o = HexFlag.parse(args, ~defaults={port: 80, verbose: false})?\n  \
+                 let o = try HexFlag.parse(args, ~defaults={port: 80, verbose: false})\n  \
                  Console.log(o)\n  Ok()\n}\n",
             ),
         ],
@@ -5499,7 +5575,7 @@ fn deriving_uses_the_built_in_modules_whatever_their_names() {
         root.path().join("src/main.hex"),
         "type plain = {port: int}\n\n\
          pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
-         let o: plain = HexFlag.parse(args, ~defaults={port: 80})?\n  \
+         let o: plain = try HexFlag.parse(args, ~defaults={port: 80})\n  \
          Console.log(o)\n  Ok()\n}\n",
     )
     .unwrap();
@@ -5551,9 +5627,9 @@ fn error_types_of_built_in_modules_under_other_names() {
                  Console.log(Fs.readText(7))\n  \
                  Console.log(Flag.Help(1))\n  \
                  Console.log(helped(HexFlag.parse([\"-h\"], ~defaults={file: \"\"})))\n  \
-                 let o: options = HexFlag.parse(args, ~defaults={file: \"no/such/file.txt\"})?\n  \
+                 let o: options = try HexFlag.parse(args, ~defaults={file: \"no/such/file.txt\"})\n  \
                  Console.log(kind(HexFs.readText(o.file)))\n  \
-                 let _ = HexFs.readText(o.file)?\n  \
+                 let _ = try HexFs.readText(o.file)\n  \
                  Ok()\n}\n",
             ),
         ],

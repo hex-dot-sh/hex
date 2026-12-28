@@ -15,7 +15,7 @@ To get `hex`, see [Install](/install). Save the program as `hello.hex`. Build it
 Hello, Hex!
 ```
 
-`hex build` makes one static binary.
+`hex build` makes one native binary.
 
 ## What main is
 
@@ -47,6 +47,6 @@ Hello, Hex!
 
 `hex dev` builds the program, runs it, and does it again on every save. Use it while you write.
 
-The exact rules are in the reference: [Programs and packages](/reference/13-programs-and-packages) and [Lexical structure](/reference/1-lexical-structure).
+To look it up later: [hex.toml](/learn/syntax#hextoml) and [Names and comments](/learn/syntax#names-and-comments).
 
 Next: values.

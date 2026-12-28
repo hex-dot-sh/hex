@@ -1,0 +1,265 @@
+# The archives of a release (REL9): `hex` and its runtime for the four
+# targets, each tried on a machine that did not build it.
+#
+# - A tag `v<version>` makes a draft release of them, with SHA256SUMS and an
+#   attestation of where they were built. The tag has to be the version in
+#   Cargo.toml. Nothing is public before somebody publishes the draft.
+# - A pull request that touches what makes a release, and a run by hand,
+#   build and try the same archives, and leave them with the run.
+#
+#     git tag v0.1.0-pre.5 && git push origin v0.1.0-pre.5
+#
+# Nothing here comes from a cache, so that no other run can put anything
+# into a release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/release*'
+      - 'scripts/runtimes.sh'
+      - 'scripts/zig-*'
+      - '.github/actions/zig/**'
+      - 'scripts/licenses.py'
+      - 'crates/hex-cli/build.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # The Rust of scripts/release.sh and scripts/release-linux.Dockerfile.
+  RUSTUP_TOOLCHAIN: 1.99.1
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: The tag is the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml says $version: tag v$version, or change the version first"
+            exit 1
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+  # The runtime for programs for Windows, the same in every archive (D407).
+  windows:
+    name: build the runtime for Windows
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu
+      - uses: ./.github/actions/zig
+      - run: scripts/release-windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-x86_64-windows
+          path: target/dist/runtimes/x86_64-windows
+          if-no-files-found: error
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: [version, windows]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-macos
+            os: macos-15
+          - target: x86_64-macos
+            os: macos-15-intel
+          - target: aarch64-linux
+            os: ubuntu-24.04-arm
+          - target: x86_64-linux
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      # In Debian 11, for its old glibc (D384).
+      - name: hex for Linux
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_BUILD_JOBS: 4
+        run: scripts/release-linux.sh "$TARGET"
+      - name: LLVM 19 (Apple silicon)
+        if: matrix.target == 'aarch64-macos'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: brew install --quiet llvm@19 zstd
+      - name: LLVM 19 (Intel)
+        if: matrix.target == 'x86_64-macos'
+        run: scripts/release-macos-intel.sh "$RUNNER_TEMP/llvm" >>"$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-x86_64-windows
+          path: target/dist/runtimes/x86_64-windows
+      - name: Archive
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          from=()
+          [[ $TARGET == *-macos ]] || from=(--from "target/dist/linux/$TARGET")
+          scripts/release.sh ${from[@]+"${from[@]}"} --target "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hex-${{ matrix.target }}
+          path: target/dist/hex-*.tar.gz
+          if-no-files-found: error
+          # They are compressed already.
+          compression-level: 0
+
+  # On another machine, and on macOS another version of it.
+  smoke:
+    name: try ${{ matrix.target }}
+    needs: [version, build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-macos
+            os: macos-26
+          - target: x86_64-macos
+            os: macos-26-intel
+          - target: aarch64-linux
+            os: ubuntu-24.04-arm
+          - target: x86_64-linux
+            os: ubuntu-24.04
+    env:
+      ARCHIVE: hex-${{ needs.version.outputs.version }}-${{ matrix.target }}.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hex-${{ matrix.target }}
+          path: dist
+      - id: zig
+        uses: ./.github/actions/zig
+      - name: On macOS
+        if: runner.os == 'macOS'
+        env:
+          HEX_SMOKE_ZIG: ${{ steps.zig.outputs.folder }}
+          HEX_SMOKE_WINDOWS: exes
+        run: scripts/release-smoke.sh "dist/$ARCHIVE"
+      # The oldest of each that Hex supports, with a C compiler and no more;
+      # `curl` is for the script.
+      - name: On Debian 12 and Ubuntu 22.04
+        if: runner.os == 'Linux'
+        env:
+          ZIG: ${{ steps.zig.outputs.folder }}
+        run: |
+          mkdir exes
+          for image in debian:12 ubuntu:22.04; do
+            echo "== $image =="
+            docker run --rm -v "$PWD:/hex:ro" -v "$PWD/exes:/exes" -v "$ZIG:/zig:ro" \
+              -e HEX_SMOKE_ZIG=/zig -e HEX_SMOKE_WINDOWS=/exes "$image" sh -euc '
+              apt-get update -q >/dev/null
+              apt-get install -yq --no-install-recommends gcc libc6-dev curl >/dev/null
+              /hex/scripts/release-smoke.sh "/hex/dist/$1"' sh "$ARCHIVE"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exes-${{ matrix.target }}
+          path: exes
+          if-no-files-found: error
+          retention-days: 7
+
+  # What the `hex` of each archive built for Windows.
+  smoke-windows:
+    name: try the programs for Windows
+    needs: smoke
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: exes-*
+      - shell: bash
+        run: |
+          count=0
+          for exe in exes-*/*.exe; do
+            "./$exe" >got.out
+            diff "${exe%-*}.out" got.out
+            echo "ok   $exe"
+            count=$((count + 1))
+          done
+          # Three programs, debug and --release, from four archives.
+          [[ $count == 24 ]]
+
+  draft:
+    name: draft release
+    if: github.ref_type == 'tag'
+    needs: [version, smoke, smoke-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hex-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          for target in aarch64-macos x86_64-macos aarch64-linux x86_64-linux; do
+            sha256sum "hex-$VERSION-$target.tar.gz"
+          done | tee SHA256SUMS
+      # `gh attestation verify <archive> --repo hex-dot-sh/hex`
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/hex-*.tar.gz
+      - name: Draft
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::there is a release or a draft v$VERSION already; delete the draft to make it again"
+            exit 1
+          fi
+          flags=()
+          [[ $VERSION != *-* ]] || flags=(--prerelease)
+          gh release create "v$VERSION" --draft --verify-tag "${flags[@]}" --title "Hex $VERSION" \
+            --notes "Install Hex with \`curl -fsSL https://hex.sh/install.sh | sh\`." \
+            hex-*.tar.gz SHA256SUMS

@@ -9,7 +9,8 @@
 # `libhex_runtime.a` in target/dist/linux/<target>/, checked by
 # scripts/release-check.sh, and beside them LICENSES: those of the libraries
 # of Debian that are inside this `hex` and not in one for macOS, which
-# belong at the end of THIRD-PARTY-LICENSES. `scripts/release.sh --from <that folder>
+# belong at the end of THIRD-PARTY-LICENSES; LLVM-LICENSE and ZSTD-LICENSE
+# are those of the LLVM and zstd in it. `scripts/release.sh --from <that folder>
 # --target <target>` makes the archive of them.
 #
 # A target that is not this machine's architecture is emulated, which takes
@@ -70,5 +71,7 @@ docker run --rm --platform "$platform" "$image" sh -euc '
     echo "The GNU General Public License, version 3, which the text above names:"
     echo
     cat /usr/share/common-licenses/GPL-3' >"$out/LICENSES"
+docker run --rm --platform "$platform" "$image" cat /usr/share/doc/llvm-19-dev/copyright >"$out/LLVM-LICENSE"
+docker run --rm --platform "$platform" "$image" cat /usr/share/doc/libzstd-dev/copyright >"$out/ZSTD-LICENSE"
 scripts/release-check.sh "$out/hex"
 echo "in $out"

@@ -768,7 +768,7 @@ fn whole(body: &Expr, id: DefId, cx: &Lowerer) -> bool {
     })
 }
 
-/// Whether `body` may leave early, with `return` or `?`, outside the
+/// Whether `body` may leave early, with `return` or `try`, outside the
 /// closures in it.
 fn leaves(body: &Expr) -> bool {
     let mut found = false;

@@ -1,6 +1,6 @@
 //! The site (`site/web/`, DOC7-DOC9, WEB5): the package builds with
 //! both backends, `web --build` writes the same files with each (a page for
-//! every `##` of the three spec files and for every module of `std` in
+//! every file of `content/` and for every module of `std` in
 //! `target/doc/doc.json`), a second build changes nothing, and the package's
 //! own `hex test` passes. The build checks the links of every page it writes
 //! (DOC11): it says how many it checked, and a link that leads nowhere stops it
@@ -58,7 +58,8 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Every file under `dir` with its text, ordered by path.
+/// Every file under `dir` with its text, ordered by path. The bytes of an
+/// image that are no text are replaced, as `assert_server_matches` does too.
 fn files_of(dir: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -72,7 +73,8 @@ fn files_of(dir: &Path) -> Vec<(String, String)> {
                     .to_str()
                     .unwrap()
                     .to_string();
-                out.push((name, std::fs::read_to_string(&path).unwrap()));
+                let bytes = std::fs::read(&path).unwrap();
+                out.push((name, String::from_utf8_lossy(&bytes).into_owned()));
             }
         }
     }
@@ -199,7 +201,7 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
         let (status, kind, body) = server.get(&path);
         assert_eq!(status, 200, "{path}");
         assert!(
-            body == written.as_bytes(),
+            String::from_utf8_lossy(&body) == written.as_str(),
             "{path} is not what the build wrote to {name}"
         );
         let expected = match name.rsplit_once('.').map(|(_, ext)| ext) {
@@ -208,6 +210,9 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
             Some("css") => "text/css",
             Some("js") => "javascript",
             Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            Some("xml") => "application/xml",
+            Some("txt") => "text/plain",
             // `Http.static` has no shell type, so `install.sh` is octets.
             Some("sh") => "application/octet-stream",
             other => panic!("{name}: a file of a kind this test does not know: {other:?}"),
@@ -271,14 +276,14 @@ fn built_files(dir: &Path, release: bool, out: &str) -> (Vec<(String, String)>, 
 
 #[test]
 fn docs_site_builds() {
-    // DOC7-DOC9: `site/web` as written. `web --build` reads the spec
-    // files and `target/doc/doc.json` and writes a page for each book and
-    // chapter, a page for each module of `std`, and `public/` beside them,
+    // DOC7-DOC9: `site/web` as written. `web --build` reads `content/`
+    // and `target/doc/doc.json` and writes a page for each lesson, step and
+    // guide, a page for each module of `std`, and `public/` beside them,
     // the same with Cranelift and with LLVM, and a second build over the
     // first changes nothing.
     // The package sits in `site/web/` and a copy of the spec in
-    // `docs/spec/`, as in the repository, because it reads
-    // `../../docs/spec/*.md` (DOC8, DOC10, WEB5); and
+    // `docs/spec/`, as in the repository, because its tests read
+    // `../../docs/spec/*.md` (DOC10); and
     // `hex doc --json` is run in the copy first, because the build reads
     // what it wrote (DOC9). The `hex` of this tree writes it, so the pages
     // are those of the `std` this tree has.
@@ -309,12 +314,16 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(rest, "1 outside", "{summary}");
+    // The canonical address of each page, and GitHub in its footer.
+    let outside = rest.strip_suffix(" outside").expect(&summary);
+    assert!(outside.parse::<usize>().unwrap() > 250, "{summary}");
     insta::assert_snapshot!(names.join("\n"));
-    // WEB11: the programs the landing page shows are the files of
+    // WEB11: the programs the landing page and the playground show are the files of
     // `samples/` (a test of the site compares them), and each builds, alone
     // in a folder of its own.
-    for sample in ["hello", "errors"] {
+    for sample in [
+        "api", "books", "tasks", "errors", "orders", "temps", "users",
+    ] {
         let alone = workdir(&format!("site-sample-{sample}"));
         let file = alone.join(format!("{sample}.hex"));
         std::fs::copy(dir.join(format!("samples/{sample}.hex")), &file).unwrap();
@@ -353,33 +362,30 @@ fn docs_site_builds() {
             .any(|name| name.starts_with("404") && *name != "404.html"),
         "{names:?}"
     );
-    // Every `##` of the spec files has a page (the line scanner knows
-    // fences, so a `##` in a code block is not one), and the code of Hex in
-    // them is coloured.
-    for (file, book) in [
-        ("overview.md", "overview"),
-        ("reference.md", "reference"),
-        ("stdlib.md", "stdlib"),
+    // Every file of `content/` that is a page has one, and the spec has none.
+    for (folder, prefix) in [
+        ("learn", "learn/"),
+        ("project", "learn/project/"),
+        ("guides", "guides/"),
     ] {
-        let chapters = std::fs::read_to_string(root.join("docs/spec").join(file))
-            .unwrap()
-            .lines()
-            .scan(false, |fenced, line| {
-                if line.starts_with("```") {
-                    *fenced = !*fenced;
-                }
-                Some((*fenced, line.to_string()))
-            })
-            .filter(|(fenced, line)| !fenced && line.starts_with("## "))
-            .count();
-        let pages = names
+        let sources = files_of(&dir.join("content").join(folder));
+        let slugs: Vec<&str> = sources
             .iter()
-            .filter(|name| name.starts_with(&format!("{book}/")) && name.ends_with("/index.html"))
-            .filter(|name| **name != format!("{book}/index.html"))
-            .count();
-        assert!(chapters > 5, "{file}: {chapters} chapters");
-        assert_eq!(pages, chapters, "{book}: a page for each `##` of {file}");
-        assert!(names.contains(&format!("{book}/index.html").as_str()));
+            .filter_map(|(name, _)| name.rsplit('/').next()?.strip_suffix(".md"))
+            .filter(|stem| *stem != "index")
+            .map(|stem| match stem.split_once('-') {
+                Some((number, slug)) if number.parse::<u32>().is_ok() => slug,
+                _ => stem,
+            })
+            .collect();
+        assert!(slugs.len() > 5, "{folder}: {slugs:?}");
+        for slug in slugs {
+            let page = format!("{prefix}{slug}/index.html");
+            assert!(names.contains(&page.as_str()), "no {page}");
+        }
+    }
+    for book in ["overview/", "reference/", "stdlib/"] {
+        assert!(!names.iter().any(|name| name.starts_with(book)), "{book}");
     }
     // A page for each module of the group `std` of `doc.json`, and none for
     // the modules of the package itself, which the file holds too (DOC9).
@@ -422,9 +428,9 @@ fn docs_site_builds() {
     assert!(option.contains("<h2 id=\"map\">"), "{option}");
     let traits = files
         .iter()
-        .find(|(name, _)| name == "reference/8-traits/index.html")
+        .find(|(name, _)| name == "learn/traits/index.html")
         .map(|(_, body)| body)
-        .expect("a page for `## 8. Traits`");
+        .expect("a page for the lesson on traits");
     // An example that can be run is an editor of Run (D352), over the same
     // code in colour.
     assert!(traits.contains("<textarea class=\"run-code\""), "{traits}");
@@ -445,7 +451,7 @@ fn docs_site_builds() {
     assert!(files.contains(&("search.js".to_string(), script)));
 
     // The search (DOC12): `search.json` has an entry for each item of the
-    // group `std`, each module and each `##`, and each address in it is a
+    // group `std`, each module, each page of `content/` and each `##` of one, and each address in it is a
     // page that was written with the `id` in it, checked here from the files
     // and not by the build's own check. `std/all` lists each item.
     let index = files
@@ -462,16 +468,15 @@ fn docs_site_builds() {
         .sum();
     assert_eq!(count("item"), std_items);
     assert_eq!(count("module"), std_modules.len());
-    let spec_chapters = names
-        .iter()
-        .filter(|n| {
-            ["overview/", "reference/", "stdlib/"]
-                .iter()
-                .any(|b| n.starts_with(b))
-        })
-        .filter(|n| n.matches('/').count() == 2)
-        .count();
-    assert_eq!(count("chapter"), spec_chapters);
+    let page_files = |prefix: &str| {
+        names
+            .iter()
+            .filter(|n| n.starts_with(prefix) && **n != "learn/index.html")
+            .filter(|n| **n != "learn/project/index.html")
+            .count()
+    };
+    assert_eq!(count("lesson"), page_files("learn/"));
+    assert_eq!(count("guide"), page_files("guides/"));
     assert!(count("section") > 0);
     let page_of = |path: &str| {
         let name = format!("{}/index.html", path.trim_start_matches('/'));
@@ -546,12 +551,14 @@ fn docs_site_builds() {
     std::fs::write(&doc_json, &original).unwrap();
 
     // A link that leads nowhere stops the build, says where, and nothing is
-    // written (DOC11): `notes.md` is no file of the spec, and the address
-    // `/reference/nope` is no page, in the copy of the spec.
-    let overview = root.join("docs/spec/overview.md");
-    let mut spec = std::fs::read_to_string(&overview).unwrap();
-    spec.push_str("\n[notes](notes.md)\n");
-    std::fs::write(&overview, &spec).unwrap();
+    // written (DOC11).
+    let guide = dir.join("content/guides/web.md");
+    let original = std::fs::read_to_string(&guide).unwrap();
+    std::fs::write(
+        &guide,
+        format!("{original}\n[notes](notes.md)\n\n[nowhere](/learn/nope)\n"),
+    )
+    .unwrap();
     let refused = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", "www-refused"])
         .current_dir(&dir)
@@ -559,33 +566,14 @@ fn docs_site_builds() {
         .unwrap();
     let (stdout, stderr) = text(&refused);
     assert!(!refused.status.success(), "{stdout}{stderr}");
-    assert!(stderr.contains("overview.md"), "{stderr}");
-    assert!(
-        stderr.contains("\"notes\" goes to \"notes.md\""),
-        "{stderr}"
-    );
-    spec.truncate(spec.len() - "\n[notes](notes.md)\n".len());
-    spec.push_str("\n[nowhere](/reference/nope)\n");
-    std::fs::write(&overview, &spec).unwrap();
-    let refused = Command::new(dir.join("web"))
-        .args(["--build", "--out-dir", "www-refused"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    let (stdout, stderr) = text(&refused);
-    assert!(!refused.status.success(), "{stdout}{stderr}");
-    assert!(stderr.contains("1 broken link in "), "{stderr}");
-    assert!(
-        stderr.contains("\"nowhere\" -> /reference/nope"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("2 broken links in "), "{stderr}");
+    assert!(stderr.contains("\"notes\" -> notes.md"), "{stderr}");
+    assert!(stderr.contains("\"nowhere\" -> /learn/nope"), "{stderr}");
     assert!(
         !dir.join("www-refused").exists(),
         "a refused build wrote files"
     );
-    // The copy of the spec is as it was for the tests below.
-    spec.truncate(spec.len() - "\n[nowhere](/reference/nope)\n".len());
-    std::fs::write(&overview, &spec).unwrap();
+    std::fs::write(&guide, &original).unwrap();
 
     // The package's own tests pass. Some read `target/doc/doc.json`, written
     // above, and the others read the spec files copied beside the package:

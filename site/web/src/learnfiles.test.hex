@@ -4,6 +4,9 @@
 
 pub let lesson = "# Hello\n\nA lesson with `Option`.\n\n## Part\n\nText.\n"
 
+/** The lesson that the home page links to, so every small site has it. */
+pub let howItWorks = "# How Hex works\n\nShort.\n\n## Memory\n\nCounted.\n\n## Tasks\n\nMany.\n"
+
 pub let step = "# Start\n\nA step.\n"
 
 pub let guide = "# Web\n\nA guide.\n"
@@ -21,7 +24,13 @@ let parsed = (group: Content.group, file: string, slug: string, text: string) =>
 
 /** The three files, read as `Content` reads them, for the entries the search makes of them. */
 pub let groups = (): array<(Content.group, array<Content.page>)> => [
-  (Content.Learn, [parsed(Content.Learn, "01-hello.md", "hello", lesson)]),
+  (
+    Content.Learn,
+    [
+      parsed(Content.Learn, "01-hello.md", "hello", lesson),
+      parsed(Content.Learn, "37-how-hex-works.md", "how-hex-works", howItWorks),
+    ],
+  ),
   (Content.Project, [parsed(Content.Project, "01-start.md", "start", step)]),
   (Content.Guides, [parsed(Content.Guides, "web.md", "web", guide)]),
 ]

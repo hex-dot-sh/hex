@@ -10,10 +10,13 @@
 // The title of a page is its `#` heading, and its address is the slug in the
 // name of the file (`01-hello.md` is `/learn/hello`). The `##` headings of a
 // page are its contents. Nothing of the text is in the code: a page keeps the
-// blocks Markdown gave it, as a chapter of the spec does (`Spec`).
+// blocks Markdown gave it.
 
 /** The three folders, each one a part of the site. */
 pub type group = Learn | Project | Guides
+
+/** A heading of a page, for the contents beside it. */
+pub type entry = {id: string, title: string}
 
 /**
 One file of `content/`. `file` is its name, for the message of an error;
@@ -29,7 +32,7 @@ pub type page = {
   id: string,
   heading: array<Markdown.inline>,
   blocks: Markdown.t,
-  entries: array<Spec.entry>,
+  entries: array<entry>,
   part: string,
 }
 
@@ -141,11 +144,30 @@ let titleOf = (
   ->Array.filterMap(found => found)
   ->Array.get(0)
 
-let entriesOf = (blocks: Markdown.t): array<Spec.entry> =>
+/** The text of some inline parts, without markup. */
+pub let rec plain = (inlines: array<Markdown.inline>): string =>
+  inlines
+  ->Array.map(inline =>
+    switch inline {
+    | Markdown.Text(text) => text
+    | Markdown.Code(text) => text
+    | Markdown.Emphasis(children) => plain(children)
+    | Markdown.Strong(children) => plain(children)
+    | Markdown.Strikethrough(children) => plain(children)
+    | Markdown.Link({url: _, title: _, children: children}) => plain(children)
+    | Markdown.Image({url: _, title: _, alt: alt}) => alt
+    | Markdown.SoftBreak => " "
+    | Markdown.HardBreak => " "
+    | Markdown.FootnoteReference(_) => ""
+    | Markdown.InlineHtml(_) => ""
+    })
+  ->Array.join("")
+
+let entriesOf = (blocks: Markdown.t): array<entry> =>
   blocks->Array.filterMap(block =>
     switch block {
     | Markdown.Heading({level: 2, id: id, children: children}) =>
-      Some({id: id, title: Spec.plain(children)})
+      Some({id: id, title: plain(children)})
     | _ => None
     })
 
@@ -171,7 +193,7 @@ pub let parse = (
       {
         file: file,
         slug: slug,
-        title: Spec.plain(heading),
+        title: plain(heading),
         id: id,
         heading: heading,
         blocks: blocks,
@@ -224,14 +246,14 @@ let readPage = (
   part: string,
 ): result<(int, page), string> => {
   let stem = String.unsafeSlice(entry.name, 0, String.length(entry.name) - 3)
-  let (number, slug) = nameOf(group, entry.path, stem)?
-  checkSlug(entry.path, slug)?
-  reserved(group, entry.path, slug)?
+  let (number, slug) = try nameOf(group, entry.path, stem)
+  try checkSlug(entry.path, slug)
+  try reserved(group, entry.path, slug)
   let text = switch Fs.readText(entry.path) {
   | Ok(text) => text
   | Error(why) => return Error(`cannot read ${entry.path} (${reason(why)})`)
   }
-  let page = parse(entry.path, entry.name, slug, text)?
+  let page = try parse(entry.path, entry.name, slug, text)
   Ok((number, {...page, part: part}))
 }
 
@@ -248,7 +270,7 @@ let partName = (dir: Fs.entry): result<string, string> => {
       `${dir.path}: a part needs an index.md whose "# title" is its name`,
     )
   }
-  Ok(parse(path, "index.md", "index", text)?.title)
+  Ok((try parse(path, "index.md", "index", text)).title)
 }
 
 // The pages of a part of the tour, as (number of the part, number, page).
@@ -256,8 +278,8 @@ let readPart = (
   group: group,
   dir: Fs.entry,
 ): result<array<(int, int, page)>, string> => {
-  let (partNumber, _) = nameOf(group, dir.path, dir.name)?
-  let name = partName(dir)?
+  let (partNumber, _) = try nameOf(group, dir.path, dir.name)
+  let name = try partName(dir)
   let files = switch Fs.readDir(dir.path) {
   | Ok(files) => files
   | Error(why) => return Error(`cannot read ${dir.path}/ (${reason(why)})`)
@@ -265,7 +287,7 @@ let readPart = (
   let mut found = []
   for file in files {
     if isMarkdown(file) && file.name != "index.md" {
-      let (number, page) = readPage(group, file, name)?
+      let (number, page) = try readPage(group, file, name)
       found->Array.push((partNumber, number, page))
     }
   }
@@ -302,11 +324,11 @@ pub let load = (base: string, group: group): result<array<page>, string> => {
   }
   let mut found: array<(int, int, page)> = []
   for entry in files {
-    let (number, page) = readPage(group, entry, "")?
+    let (number, page) = try readPage(group, entry, "")
     found->Array.push((0, number, page))
   }
   for part in parts {
-    for one in readPart(group, part)? { found->Array.push(one) }
+    for one in try readPart(group, part) { found->Array.push(one) }
   }
   let ordered = found->Array.toSorted((a, b) => {
     let (pa, na, xa) = a
@@ -322,7 +344,7 @@ pub let load = (base: string, group: group): result<array<page>, string> => {
     }
   })
   let pages = ordered->Array.map(((_, _, p)) => p)
-  checkAddresses(dir, pages)?
+  try checkAddresses(dir, pages)
   Ok(pages)
 }
 
@@ -331,9 +353,9 @@ pub let reader = (base: string): loader => group => load(base, group)
 
 /** Reads all three groups, once: the first that cannot be read is the error. */
 pub let loadAll = (base: string): result<all, string> => {
-  let learn = load(base, Learn)?
-  let project = load(base, Project)?
-  let guides = load(base, Guides)?
+  let learn = try load(base, Learn)
+  let project = try load(base, Project)
+  let guides = try load(base, Guides)
   Ok({learn: learn, project: project, guides: guides})
 }
 

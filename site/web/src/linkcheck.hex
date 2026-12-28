@@ -220,7 +220,7 @@ let classify = (world: world, here: string, target: string): kind =>
         }
       } else {
         Broken(
-          "a relative address; the pages of the site are linked by their address from the root, such as /reference",
+          "a relative address; the pages of the site are linked by their address from the root, such as /learn",
         )
       }
     }

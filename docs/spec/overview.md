@@ -93,7 +93,7 @@ Mutable state shared between tasks lives in `Shared` values. Cycles can form onl
 Hex has no exceptions and no effect annotations: failure is a value of type `result`, and io needs no marking, because the runtime suspends a task whenever it waits.
 
 - There is no null and no exception: absence is `option<'a>` and failure is `result<'a, 'e>`.
-- `?` returns early with a `result`'s error, converting it through the `From` trait; `@deriving(From)` writes those conversions for wrapper error types.
+- `try x` gives the `Ok` value of a `result` or returns early with its error, converting it through the `From` trait; `@deriving(From)` writes those conversions for wrapper error types. `try x catch { ... }` handles the error in place.
 - `panic` is for bugs only: it stops the current task and is not tracked in types. In a server, that one request fails with a 500 and the rest keep running; in `main`, the program exits with status 101.
 
 ```rescript
@@ -101,8 +101,8 @@ Hex has no exceptions and no effect annotations: failure is a value of type `res
 type loadError = ReadFailed(Fs.fsError) | ParseFailed(configError)
 
 let loadConfig = (path: string): result<config, loadError> => {
-  let text = Fs.readText(path)?     // Fs.fsError becomes loadError via From
-  Ok(Config.parse(text)?)
+  let text = try Fs.readText(path)     // Fs.fsError becomes loadError via From
+  Ok(try Config.parse(text))
 }
 
 // Tests swap real files for an in-memory override
@@ -114,7 +114,7 @@ let testLoad = () => Fs.withMemory(files, () => loadConfig("app.toml"))
 Code is written in direct style, like Go, and runs on green threads. Data races cannot happen: shared data is immutable, `let mut` variables never leave their task, and data that many tasks change lives in `Shared`.
 
 - **No colored functions.** The runtime suspends a task whenever it waits on io, so there is no `async`/`await` split.
-- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using epoll or kqueue depending on the OS. Each task reserves 1 MB of virtual stack with a guard page; only touched pages use RAM, and an overflow panics that task alone.
+- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using epoll or kqueue depending on the OS. A waiting task usually holds one page of RAM for its stack (4 KB on Linux, 16 KB on Apple silicon), which grows only as the task goes deeper, and an overflow panics that task alone.
 - **Structured tasks.** `Task.scope` guarantees every task finishes before the scope returns; failure and cancellation propagate to siblings.
 - **Three tools.** `Task` runs work at the same time, `Shared` holds a value many tasks read and change, and `Channel` passes values between tasks. Immutable values cross threads freely, and there are no user-visible locks.
 - **Cheap counts.** Reference counts stay non-atomic until a value is first shared across threads, then switch to atomic, as in Lean 4.
@@ -158,7 +158,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex doc --json` | The same modules and items as one file, `target/doc/doc.json`, for programs to read (D211); its shape is in `hex help doc`, with `version: 1`, and may change before v0.1 |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`. `wasm32-browser`, with `--release`, builds a program for a web page (D390; reference, section 13).
+The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64. `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`; and `x86_64-windows` builds an `.exe` for Windows on x86-64 (D398), while `hex` itself does not run there. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`. `wasm32-browser`, with `--release`, builds a program for a web page (D390; reference, section 13). A program for Windows is linked by `zig cc` too, with its `[native]` crate if it has one, and needs nothing installed there; a release of `hex` comes with what that needs but `zig` itself (D407).
 
 ## Performance plan
 
@@ -192,7 +192,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 ### Benchmarks and targets
 
-The suite is run before every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
+CI checks the allocation and reference counts of the suite on every change, exactly. The whole suite is run before a release and at the end of a phase, against an older commit on the same machine; a benchmark that is more than 10% slower in both of two runs blocks the change, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
 
 | Benchmark | Measures | Target |
 | --- | --- | --- |

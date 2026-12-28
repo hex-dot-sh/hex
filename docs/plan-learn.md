@@ -58,8 +58,8 @@ terjemahan.
 
 ## Cara kerja
 
-Seperti `plan-web.md`: satu tugas kecil per kali, test yang tersentuh
-selama bekerja, `cargo test` penuh sekali sebelum commit. Isi ditulis
+Seperti `plan-web.md`: satu tugas kecil per kali, hanya test yang
+tersentuh yang dijalankan; `cargo test` penuh di akhir fase. Isi ditulis
 dalam bahasa Inggris, singkat, dengan kalimat pendek dan satu gagasan per
 pelajaran. Setiap fakta tentang bahasa diambil dari spec atau dari `hex`
 yang jalan, bukan dari ingatan; contoh yang tidak di-build tidak boleh ada

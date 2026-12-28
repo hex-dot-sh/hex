@@ -14,7 +14,7 @@ let rec publicFiles = (
   let mut found = []
   for entry in entries {
     if entry.isDir {
-      for file in publicFiles(entry.path, `${prefix}${entry.name}/`)? {
+      for file in try publicFiles(entry.path, `${prefix}${entry.name}/`) {
         found->Array.push(file)
       }
     } else {
@@ -49,7 +49,7 @@ let render = (
         `cannot check "${path}": it answered ${answer.status}, and a page is written from what answers 200; the log above has the cause`,
       )
     }
-    let html = pageOf(path, answer)?
+    let html = try pageOf(path, answer)
     let page: Linkcheck.page = {path: path, html: html}
     pages->Array.push(page)
   }
@@ -73,27 +73,22 @@ let renderNotFound = (
       `cannot check the page of an address that does not exist: "${path}" answered ${answer.status}, and the router has to answer 404 with the page of Http.notFound`,
     )
   }
-  Ok({path: path, html: pageOf(path, answer)?})
+  Ok({path: path, html: try pageOf(path, answer)})
 }
 
 /**
-Writes the pages into `outDir`, then `public/` beside them. Each spec file
-and `doc.json` are read once, as are the Markdown files of `content/`, and a file that cannot be read, a `doc.json` of
-another version, two chapters with one address, a link between the spec files
-that goes nowhere, a link in a page to an address or an `#id` that no page
+Writes the pages into `outDir`, then `public/` beside them. `doc.json`
+and the Markdown files of `content/` are read once, and a file that cannot be
+read, a `doc.json` of another version, two pages with one address, a link in a page to an address or an `#id` that no page
 has, and an id that a page has twice, all stop the build before anything is
 written. It writes `search.json` too, after checking each address in it, and
-`404.html`, the page that the router answers for an address it does not have,
+`sitemap.xml`, and `404.html`, the page that the router answers for an address it does not have,
 which is checked as the pages are. It gives the size of the check of the links.
 */
 pub let build = (
   sources: Sources.t,
   outDir: string,
 ): result<Linkcheck.summary, Error.t> => {
-  let books = switch Speclinks.loadAll(sources.specDir) {
-  | Ok(books) => books
-  | Error(message) => return Error(Error.make(message))
-  }
   let content = switch Content.loadAll(Content.root) {
   | Ok(content) => content
   | Error(message) => return Error(Error.make(message))
@@ -102,13 +97,8 @@ pub let build = (
   | Ok(api) => api
   | Error(message) => return Error(Error.make(message))
   }
-  let app = App.routes(
-    sources,
-    Spec.loaded(books),
-    Api.loaded(api),
-    ~content=Content.loaded(content),
-  )
-  let paths = App.paths(books, api, ~content=content)
+  let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
+  let paths = App.paths(api, ~content=content)
   let pages = switch render(app, paths) {
   | Ok(pages) => pages
   | Error(message) => return Error(Error.make(message))
@@ -123,11 +113,7 @@ pub let build = (
   }
   // The index of the search is written with the pages, and each address in
   // it is checked as a link is.
-  let found = Search.all(
-    [books.overview, books.reference, books.stdlib],
-    Content.grouped(content),
-    api,
-  )
+  let found = Search.all(Content.grouped(content), api)
   let addresses = found->Array.map(e => {
     let extra: Linkcheck.extra = {
       source: Http.href(Routes.SearchJson),
@@ -158,18 +144,23 @@ pub let build = (
       _ => Ok(Http.json(Search.json(found))),
     )
     ->Http.get(Http.href(Routes.Stylesheet), _ => Ok(Stylesheet.response()))
+    ->Http.get(Http.href(Routes.Sitemap), _ => Ok(App.sitemap(paths)))
     ->Http.notFound(_ => Ok(Http.html(missing.html, ~status=404)))
-  Http.prerender(
+  try Http.prerender(
     checked,
     ~paths=Array.concat(
       paths,
-      [Http.href(Routes.SearchJson), Http.href(Routes.Stylesheet)],
+      [
+        Http.href(Routes.SearchJson),
+        Http.href(Routes.Stylesheet),
+        Http.href(Routes.Sitemap),
+      ],
     ),
     ~outDir,
     ~notFound=notFoundFile,
   )
-  ->Error.context("building the pages")?
-  Fs.copy("public", outDir)->Error.context("copying public/")?
+  ->Error.context("building the pages")
+  try Fs.copy("public", outDir)->Error.context("copying public/")
   Ok(report.summary)
 }
 
@@ -185,19 +176,14 @@ let served = (app: Http.router<string>): Http.router<string> =>
 
 /**
 The router of the server: the files of `public/` first, as `Http.static`
-gives them (a path with no file goes on to the routes), and the spec files
+gives them (a path with no file goes on to the routes), and `content/`
 and `doc.json` read again at each request.
 */
 pub let router = (sources: Sources.t): Http.router<string> =>
-  App.routes(
-    sources,
-    Speclinks.reader(sources.specDir),
-    Api.reader(sources.docJson),
-  )
-  ->served
+  App.routes(Api.reader(sources.docJson))->served
 
 /**
-`router`, with the spec files, `doc.json` and `content/` read once, now: a
+`router`, with `doc.json` and `content/` read once, now: a
 change to them shows after a restart. `doc.json` is over 1 MB, and reading it
 for each of many requests at once takes more memory than a small machine has
 (DEP4). A file that cannot be read is an error here.
@@ -206,15 +192,9 @@ The index of the search and the style sheet are made here too (`Prepared`).
 pub let preloaded = (
   sources: Sources.t,
 ): result<Http.router<string>, string> => {
-  let books = Speclinks.loadAll(sources.specDir)?
-  let api = Api.load(sources.docJson)?
-  let content = Content.loadAll(Content.root)?
-  let app = App.routes(
-    sources,
-    Spec.loaded(books),
-    Api.loaded(api),
-    ~content=Content.loaded(content),
-  )
+  let api = try Api.load(sources.docJson)
+  let content = try Content.loadAll(Content.root)
+  let app = App.routes(Api.loaded(api), ~content=Content.loaded(content))
   app
   ->served
   ->Prepared.keep(
@@ -254,7 +234,7 @@ pub let runRouter = (): Http.router<string> =>
 
 let listen = (app: Http.router<string>, port: int): result<unit, Error.t> => {
   Console.log(`listening on :${port}`)
-  Http.serve(app, ~port)->Error.context("serving")?
+  try Http.serve(app, ~port)->Error.context("serving")
   Ok()
 }
 

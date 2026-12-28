@@ -169,7 +169,7 @@ switch Toml.parse("n = 1.5\nok = true\nwhen = 1979-05-27T07:32:00Z\nlocal = 1979
 ```
 */
 pub let parse = (text: string): result<t, parseError> => {
-  let items = parseRaw(text)?
+  let items = try parseRaw(text)
   let (node, _) = build(items, 0)
   Ok(node)
 }
@@ -350,7 +350,7 @@ switch Toml.datetime("07:32") {
 ```
 */
 pub let datetime = (text: string): result<t, string> =>
-  switch datetimeRaw(text)? {
+  switch try datetimeRaw(text) {
   | Offset(s) => Ok(Moment(OffsetDateTime(s)))
   | Local(s) => Ok(Moment(LocalDateTime(s)))
   | Day(s) => Ok(Moment(LocalDate(s)))

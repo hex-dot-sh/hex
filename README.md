@@ -6,7 +6,7 @@ system, and compiles to one native binary with no garbage collector.
 
 [Website](https://hex.sh) ·
 [Install](https://hex.sh/install) ·
-[Language reference](https://hex.sh/reference) ·
+[Learn](https://hex.sh/learn) ·
 [Standard library](https://hex.sh/std)
 
 > **This is a preview.** Hex is not stable, and can change without notice.
@@ -32,7 +32,7 @@ pub let routes = (visits: Shared.t<int>) =>
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log("listening on http://localhost:8080")
-  Http.serve(App.routes(Shared.make(0)), ~port=8080)?
+  try Http.serve(App.routes(Shared.make(0)), ~port=8080)
   Ok()
 }
 ```
@@ -53,7 +53,7 @@ runtime suspends a task while it waits, so other requests go on.
 ## What it gives you
 
 - **No null and no exceptions.** Absence is `option`, failure is `result`,
-  and `?` returns an error early. A `switch` has to handle every case.
+  and `try` returns an error early. A `switch` has to handle every case.
 - **Memory safety without a garbage collector.** Memory is reclaimed by
   reference counting that the compiler places. There are no lifetimes and
   nothing to annotate.
@@ -91,8 +91,8 @@ lists every command.
 ## Build from source
 
 You need [Rust](https://rustup.rs), a C compiler, and LLVM 19 for release
-builds (`brew install llvm@19` on macOS). Hex runs on macOS and Linux;
-Windows comes later.
+builds (`brew install llvm@19` on macOS). Hex runs on macOS and Linux,
+and builds programs for Windows too (`hex build --target x86_64-windows`).
 
 ```bash
 git clone https://github.com/hex-dot-sh/hex

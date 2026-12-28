@@ -36,7 +36,7 @@ fn the_error_is_where_the_program_uses_it() {
     insta::assert_snapshot!(errors(
         r#"
 let load = (path: string): result<string, Error.t> => {
-  let text = Fs.readText(path)?
+  let text = try Fs.readText(path)
   Ok(text)
 }
 
@@ -65,7 +65,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 fn only_what_the_program_reaches_counts() {
     let text = |main: &str| {
         format!(
-            "let unused = (path: string): result<string, Error.t> => Ok(Fs.readText(path)?)\n\
+            "let unused = (path: string): result<string, Error.t> => Ok(try Fs.readText(path))\n\
              pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{main}\n  Ok()\n}}\n"
         )
     };

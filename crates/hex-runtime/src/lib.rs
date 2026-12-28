@@ -57,6 +57,7 @@ pub mod json_parse;
 #[cfg_attr(target_family = "wasm", path = "wasm/log.rs")]
 pub mod log;
 #[cfg_attr(target_family = "wasm", path = "wasm/prof.rs")]
+#[cfg_attr(windows, path = "windows/prof.rs")]
 pub mod prof;
 #[cfg_attr(target_family = "wasm", path = "wasm/shared.rs")]
 pub mod shared;
@@ -109,6 +110,8 @@ pub mod scope;
 pub mod signal;
 #[cfg(not(target_family = "wasm"))]
 pub mod sqlite;
+#[cfg(unix)]
+mod sqlite_lock;
 #[cfg(not(target_family = "wasm"))]
 pub mod task;
 #[cfg(not(target_family = "wasm"))]
@@ -117,3 +120,6 @@ pub mod test;
 pub mod tls;
 #[cfg(not(target_family = "wasm"))]
 pub mod toml;
+
+#[cfg(windows)]
+pub(crate) mod windows;

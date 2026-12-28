@@ -51,7 +51,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 Hello, Hex!
 ```
 
-`hex build` makes one static binary, named after the package: `./demo`. It writes its work in `target/`, which `.gitignore` leaves out.
+`hex build` makes one native binary, named after the package: `./demo`. It writes its work in `target/`, which `.gitignore` leaves out.
 
 A package without a `main` is a library that other packages can depend on.
 
@@ -100,6 +100,6 @@ Only failures are printed, then one line for the package. The next lessons come 
 
 The lesson [Tools](/learn/tools) has all the commands.
 
-The exact rules are in the reference: [Programs and packages](/reference/13-programs-and-packages).
+To look it up later: [hex.toml](/learn/syntax#hextoml).
 
 Next: dependencies.

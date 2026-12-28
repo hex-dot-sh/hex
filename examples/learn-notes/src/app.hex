@@ -19,7 +19,7 @@ let database = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
   r->Result.mapError(e => Database(e))
 
 let home = (db: Sql.t<'d>): result<Http.response, appError> => {
-  let notes = Store.all(db)->database?
+  let notes = try Store.all(db)->database
   Ok(Http.html(Pages.home(notes)))
 }
 
@@ -38,16 +38,16 @@ let addNote = (
   db: Sql.t<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
-  let title = validTitle(form->Form.get("title")->Option.getOr(""))?
+  let form = try req->Http.Request.formData->Result.mapError(e => Form(e))
+  let title = try validTitle(form->Form.get("title")->Option.getOr(""))
   let body = form->Form.get("body")->Option.getOr("")->String.trim
-  let saved = Store.add(db, title, body)->database?
+  let saved = try Store.add(db, title, body)->database
   Ok(Http.html(Pages.added(saved)))
 }
 
 // An empty answer: htmx takes the note out of the page.
 let deleteNote = (db: Sql.t<'d>, id: int): result<Http.response, appError> => {
-  Store.remove(db, id)->database?
+  try Store.remove(db, id)->database
   Ok(Http.text(""))
 }
 

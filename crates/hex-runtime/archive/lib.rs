@@ -11,37 +11,5 @@
 pub use runtime;
 
 #[cfg(not(target_family = "wasm"))]
-mod allocator {
-    use std::alloc::{GlobalAlloc, Layout};
-
-    use libmimalloc_sys::{mi_free, mi_malloc_aligned, mi_realloc_aligned, mi_zalloc_aligned};
-
-    struct Mimalloc;
-
-    // SAFETY: mimalloc gives memory of the size and alignment asked for, or
-    // null, and frees what it gave.
-    unsafe impl GlobalAlloc for Mimalloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: a size and a power-of-two alignment from `Layout`.
-            unsafe { mi_malloc_aligned(layout.size(), layout.align()).cast() }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            // SAFETY: as in `alloc`.
-            unsafe { mi_zalloc_aligned(layout.size(), layout.align()).cast() }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
-            // SAFETY: `ptr` came from this allocator.
-            unsafe { mi_free(ptr.cast()) }
-        }
-
-        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            // SAFETY: `ptr` came from this allocator with `layout`'s alignment.
-            unsafe { mi_realloc_aligned(ptr.cast(), new_size, layout.align()).cast() }
-        }
-    }
-
-    #[global_allocator]
-    static GLOBAL: Mimalloc = Mimalloc;
-}
+#[global_allocator]
+static GLOBAL: runtime::alloc::Mimalloc = runtime::alloc::Mimalloc;

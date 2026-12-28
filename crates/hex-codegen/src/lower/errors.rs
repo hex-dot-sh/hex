@@ -1,7 +1,7 @@
-//! Errors (T49): `?`, the conversions it makes (D16), `Error.t` and what
+//! Errors (T49): `try`, the conversions it makes (D16), `Error.t` and what
 //! happens when `main` returns an error (D7).
 //!
-//! `x?` reads the tag of `x`: `Ok` gives its value, `Error` returns from
+//! `try x` reads the tag of `x`: `Ok` gives its value, `Error` returns from
 //! the function with the error converted to the function's error type.
 //! The conversion is the first that fits, as type checking chose it: none
 //! for the same type, the constructor `@deriving(From)` made for a type
@@ -132,7 +132,56 @@ impl Lowerer<'_> {
 }
 
 impl Builder<'_, '_> {
-    /// `value?` at `expr` (§10, D16).
+    /// `try value catch { arms }` at `expr` (§11, D410); in tail position
+    /// the value and each arm's are returned.
+    pub(super) fn catch(
+        &mut self,
+        expr: &Expr,
+        value: &Expr,
+        arms: &[hex_syntax::ast::Arm],
+        tail: bool,
+    ) -> VarId {
+        let tried = self.expr(value);
+        let (ok_type, error_type) = match self.cx.unfold(&self.type_at(value.span)) {
+            Type::Con(TyCon::Result, args) => (args[0].clone(), args[1].clone()),
+            _ => (Type::Error, Type::Error),
+        };
+        let result_ty = if tail {
+            Ty::Unit
+        } else {
+            self.ty_at(expr.span)
+        };
+        let result = self.var(result_ty);
+        let tag = self.let_(I32, Value::Tag(tried));
+        let zero = self.let_(I32, Value::Const(Const::Int(0)));
+        let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
+        let payload = |s: &mut Self, ty: &Type| {
+            let stored = s.cx.ty(ty, value.span);
+            s.shape(tried, &[stored]);
+            s.field(tried, (stored != Ty::Unit).then_some(0), stored)
+        };
+        let (then, _) = self.nested(|s| {
+            let value = payload(s, &ok_type);
+            if tail {
+                s.return_(value);
+            } else {
+                s.push(Stmt::Assign(result, value));
+            }
+        });
+        let (else_, _) = self.nested(|s| {
+            let error = payload(s, &error_type);
+            s.arms(error, &error_type, arms, (!tail).then_some(result));
+        });
+        self.push(Stmt::If {
+            cond: ok,
+            then,
+            else_,
+        });
+        self.dead |= tail;
+        result
+    }
+
+    /// `try value` at `expr` (§11, D16).
     pub(super) fn try_(&mut self, expr: &Expr, value: &Expr) -> VarId {
         let result = self.expr(value);
         let (ok_type, from) = match self.cx.unfold(&self.type_at(value.span)) {

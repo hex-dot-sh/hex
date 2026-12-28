@@ -1,0 +1,57 @@
+// An HTTP server and its client, SQLite in a file, and the certificates of
+// the system for a site on the internet. The server goes on after `done`:
+// scripts/windows.sh ends it.
+@deriving(Sql)
+type score = {id: int, name: string, points: float}
+
+let scores = (): result<array<score>, Error.t> => {
+  let _ = Fs.remove("scores.db")
+  let db = try Sqlite.connect("sqlite:scores.db")
+  try db->Sql.executeMultiple("create table score (id integer primary key, name text, points real)")
+  try db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("hé"), Sql.Float(1.5)])
+  try db->Sql.execute("insert into score (name, points) values (?, ?)", [Sql.Text("b"), Sql.Float(2.0)])
+  let found = try (try db->Sql.execute("select id, name, points from score order by id", []))->Sql.rows
+  db->Sql.close
+  try Fs.remove("scores.db")
+  Ok(found)
+}
+
+let asked = (base: string): result<unit, Error.t> => {
+  Task.sleep(~ms=200)
+  let hello = try Http.fetch(`${base}/hello/w%C3%B6rld`)
+  Console.log(`${hello.status} ${hello->Http.Response.text}`)
+  let big = try Http.fetch(`${base}/big`)
+  Console.log(big->Http.Response.text->String.length)
+  let sizes = Array.make(20, 0)->Task.map(_ =>
+    switch Http.fetch(`${base}/big`) {
+    | Ok(res) => res->Http.Response.text->String.length
+    | Error(_) => 0
+    }
+  )
+  Console.log(sizes->Array.every(n => n == 200000))
+  let broken = try Http.fetch(`${base}/broken`)
+  Console.log(`${broken.status} ${(try Http.fetch(`${base}/none`)).status}`)
+  let secure = try Http.fetch("https://example.com/", ~timeout=Duration.seconds(20))
+  Console.log(secure.status)
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(try scores())
+  let port = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address.port
+  let app: Http.router<Error.t> =
+    Http.router()
+    ->Http.get("/hello/:name", req => Ok(Http.text(`hello ${req->Http.param("name")}`)))
+    ->Http.get("/big", _ => Ok(Http.text("x"->String.repeat(200000))))
+    ->Http.get("/broken", _ => panic("a handler panicked"))
+  let (_, answers) = Task.both(
+    () => Http.serve(app, ~port, ~compress=true)->Result.isOk,
+    () => {
+      let answers = asked(`http://127.0.0.1:${port}`)
+      Console.log(answers)
+      Console.log("done")
+      answers
+    },
+  )
+  answers
+}

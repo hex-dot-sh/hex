@@ -10,8 +10,11 @@ pub let tableClass = "au-table"
 /** `table` in its frame. */
 pub let wrap = (table: Html.t) => Html.div([Html.class(wrapClass)], [table])
 
-/** A table of `head` and `rows`, in its frame. */
-pub let table = (~head: array<string>, rows: array<array<Html.t>>) =>
+/**
+A table of `head` and `rows`, in its frame. With `rowHeads` the first cell of a
+row is the heading of that row, for a screen reader; it looks as the others do.
+*/
+pub let table = (~rowHeads: bool=false, ~head: array<string>, rows: array<array<Html.t>>) =>
   wrap(
     Html.table(
       [Html.class(tableClass)],
@@ -19,7 +22,20 @@ pub let table = (~head: array<string>, rows: array<array<Html.t>>) =>
         Html.thead([], [Html.tr([], head->Array.map(h => Html.th([], [Html.text(h)])))]),
         Html.tbody(
           [],
-          rows->Array.map(cells => Html.tr([], cells->Array.map(c => Html.td([], [c])))),
+          rows->Array.map(
+            cells =>
+              Html.tr(
+                [],
+                cells->Array.mapWithIndex(
+                  (c, i) =>
+                    if rowHeads && i == 0 {
+                      Html.th([Html.scope("row")], [c])
+                    } else {
+                      Html.td([], [c])
+                    },
+                ),
+              ),
+          ),
         ),
       ],
     ),
@@ -60,6 +76,19 @@ pub let rules = (): array<rule> => [
   rule(Class(tableClass), frame),
   rule(Class(tableClass)->descendant(Th), headCell),
   rule(Class(tableClass)->descendant(Td), cell),
+  rule(
+    Class(tableClass)->descendant(Tbody)->descendant(Th),
+    {
+      ...cell,
+      textAlign: TextAlign.Left,
+      fontWeight: FontWeight.Weight(400),
+      whiteSpace: WhiteSpace.Normal,
+    },
+  ),
   rule(Class(tableClass)->descendant(Tr)->with(LastChild)->child(Td), {borderBottom: "0"}),
+  rule(
+    Class(tableClass)->descendant(Tbody)->child(Tr)->with(LastChild)->child(Th),
+    {borderBottom: "0"},
+  ),
   rule(Class(tableClass)->descendant(Tbody)->child(Tr)->with(Hover), {backgroundColor: Var("fill-subtle")}),
 ]

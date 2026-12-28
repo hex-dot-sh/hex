@@ -1,6 +1,6 @@
 # The pipe
 
-The lesson on strings showed `->`. This lesson has the rest: chains, and a value that is not the first argument.
+The pipe `->` passes a value to a function as its first argument. The lesson on strings showed it. This lesson has the rest: chains, and a value that is not the first argument.
 
 `x->f(a)` means `f(x, a)`. The value on the left goes in the first place of the call on the right.
 
@@ -89,6 +89,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `addTo(_, 10)` is a new function that takes the missing argument. The `...` of the lesson on functions leaves out the last arguments, as in `add(10, ...)`. The `_` leaves out one argument in any place.
 
-The exact rules are in the reference: [Operators](/reference/3-operators) and [Functions](/reference/5-functions).
+To look it up later: [Operators](/learn/syntax#operators) and [Functions](/learn/syntax#functions).
 
 Next: tuples.
