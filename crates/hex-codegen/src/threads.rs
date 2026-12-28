@@ -35,7 +35,13 @@ pub(crate) fn each(functions: &mut [Function], run: impl Fn(FuncId, &mut Functio
     });
 }
 
-fn each_on<T: Send>(threads: usize, items: &mut [T], run: impl Fn(usize, &mut T) + Sync) {
+/// Calls `run` with each of `items` and its number, in no order, on up to
+/// `threads` threads.
+pub(crate) fn each_on<T: Send>(
+    threads: usize,
+    items: &mut [T],
+    run: impl Fn(usize, &mut T) + Sync,
+) {
     let threads = threads.min(items.len().div_ceil(CHUNK));
     let chunks = Mutex::new(items.chunks_mut(CHUNK).enumerate());
     let work = || loop {

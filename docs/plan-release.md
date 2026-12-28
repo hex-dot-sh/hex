@@ -353,7 +353,7 @@ dirinya; tidak ada jalur pencarian baru.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 
-- [ ] **REL9: Workflow rilis.** Dari tag `v*`: build `hex` dan runtime
+- [x] **REL9: Workflow rilis.** Dari tag `v*`: build `hex` dan runtime
   untuk empat target (cara REL2 dan REL3), `scripts/release.sh`,
   `scripts/release-check.sh`, `scripts/release-smoke.sh` per arsip,
   attestation, lalu semuanya ke satu rilis **draf**. Menolak tag yang
@@ -374,9 +374,17 @@ dirinya; tidak ada jalur pencarian baru.
     lolos semua langkahnya. Kalau job macOS tidak kebagian
     runner, jalankan ulang (`gh run rerun <id> --failed`); arsip yang
     sudah jadi dipakai lagi.
-  - **Belum:** tag latihan. Arsip runtime untuk
-    `--target` menunggu REL14. Menerbitkan tetap langkah terpisah: arsip
-    di draf diunduh ke `target/dist/`, lalu `scripts/release-publish.sh`.
+  - **Tag latihan lolos (2026-12-28):** `v0.1.0-pre.4` (48ff8c44)
+    menghasilkan draf dengan keempat arsip dan `SHA256SUMS`. Sesudah
+    diunduh, checksum dan attestation keempatnya cocok dengan tag, commit
+    dan workflow-nya (`gh attestation verify`). Sekali job uji asap macOS
+    arm64 tidak kebagian runner; diulang tanpa membangun arsipnya lagi.
+  - **`0.1.0-pre.4` terbit (2026-12-28):** arsip dari draf itu ada di
+    `dl.hex.sh`, hex.sh menawarkannya, dan `install.sh` dari hex.sh
+    memasangnya; yang pertama dengan macOS Intel.
+  - Menerbitkan tetap langkah terpisah: arsip di draf diunduh ke
+    `target/dist/`, lalu `scripts/release-publish.sh`. Arsip runtime untuk
+    `--target` menunggu REL14.
 - [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
   dari arsip yang diunduh `curl` dan dari Homebrew jalan tanpa
   peringatan, dan apa yang terjadi kalau arsip diunduh browser.

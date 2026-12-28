@@ -18,6 +18,7 @@ pub mod cover;
 pub mod escape;
 pub mod inline;
 pub mod ir;
+mod key;
 #[cfg(feature = "llvm")]
 pub mod llvm;
 pub mod lower;
