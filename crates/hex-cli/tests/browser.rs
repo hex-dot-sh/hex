@@ -89,7 +89,7 @@ fn build_runtime() -> Result<PathBuf, String> {
         .args(["rustc", "--release", "-p", "hex-runtime"])
         .args(["--target", triple, "--target-dir"])
         .arg(&target)
-        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z")
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "2")
         .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

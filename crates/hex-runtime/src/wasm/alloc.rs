@@ -6,8 +6,10 @@ use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
 
 use crate::object::ALIGN;
 
-/// The alignment of an array's buffer, enough for any element.
-pub const BUFFER_ALIGN: usize = 16;
+/// The alignment of an array's buffer, enough for any element. Rust's
+/// allocator for WebAssembly gives this much at once, and looks longer for
+/// more.
+pub const BUFFER_ALIGN: usize = 8;
 
 /// A block of `size` bytes after `align` bytes that hold its own size;
 /// panics with `out of memory` when there is none.

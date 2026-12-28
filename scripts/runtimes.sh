@@ -10,8 +10,9 @@
 # Each needs `rustup target add` of its Rust triple. A Linux target is
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl. A macOS
 # target from Linux needs SDKROOT; without it, it is skipped. The runtime
-# for the browser is small rather than fast, and a release build beside a
-# debug `hex` too: only `--release` builds programs for it (D390).
+# for the browser is a release build beside a debug `hex` too: only
+# `--release` builds programs for it (D390). Level 2 rather than the
+# smallest code: 1 to 2% more to download, and up to a tenth less time.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,7 +51,7 @@ for target in "${targets[@]}"; do
     if [[ $target == wasm32-browser ]]; then
         # Everyone who has a program can read where its panics are: not
         # the home folder of who built the runtime.
-        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_PANIC=abort
+        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_PANIC=abort
             "CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=~")
         built=release
         target_flags=(--release)

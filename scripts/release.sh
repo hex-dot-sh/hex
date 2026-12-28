@@ -69,7 +69,7 @@ flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust --remap-path-prefix=
     # As scripts/runtimes.sh.
     cd "$source"
     export RUSTFLAGS=$flags CARGO_TARGET_DIR=$dist/build
-    export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_PANIC=abort
+    export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_PANIC=abort
     cargo build --locked --release -p hex-runtime --target wasm32-unknown-unknown
 )
 browser=$dist/build/wasm32-unknown-unknown/release/libhex_runtime.a
