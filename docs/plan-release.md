@@ -379,6 +379,9 @@ dirinya; tidak ada jalur pencarian baru.
     diunduh, checksum dan attestation keempatnya cocok dengan tag, commit
     dan workflow-nya (`gh attestation verify`). Sekali job uji asap macOS
     arm64 tidak kebagian runner; diulang tanpa membangun arsipnya lagi.
+  - **`0.1.0-pre.4` terbit (2026-12-28):** arsip dari draf itu ada di
+    `dl.hex.sh`, hex.sh menawarkannya, dan `install.sh` dari hex.sh
+    memasangnya; yang pertama dengan macOS Intel.
   - Menerbitkan tetap langkah terpisah: arsip di draf diunduh ke
     `target/dist/`, lalu `scripts/release-publish.sh`. Arsip runtime untuk
     `--target` menunggu REL14.
