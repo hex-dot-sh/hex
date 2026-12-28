@@ -303,6 +303,20 @@ pub(crate) fn each_block(stmts: &[Stmt], f: &mut impl FnMut(&[Stmt])) {
     }
 }
 
+/// How many statements set each of `vars` variables, before any is looked
+/// at: a parameter is set once as its function starts. Left out, a `mut`
+/// parameter the body sets once would pass for a copy of what it is set
+/// to: the value it came with was never released, and in `p = p`, or in a
+/// loop with `p = next`, `p` was lent by itself, which the search for its
+/// owner never got out of.
+fn sets_at_start(params: &[VarId], vars: usize) -> Vec<u32> {
+    let mut sets = vec![0; vars];
+    for param in params {
+        sets[param.0 as usize] += 1;
+    }
+    sets
+}
+
 /// The variables of `function` that own nothing, when `params` are its
 /// borrowed parameters: those, and the objects read from a field or an
 /// element of one of them (a borrowed variable), or copied from one, as
@@ -310,9 +324,11 @@ pub(crate) fn each_block(stmts: &[Stmt], f: &mut impl FnMut(&[Stmt])) {
 /// Such an object stays valid while the parameter does, as the caller
 /// holds it and nothing changes it in place, so long as the variable is
 /// set only there and is not itself changed in place.
+///
+/// A parameter is set as the function starts ([`sets_at_start`]).
 fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
     let mut set: Live = params.collect();
-    let mut sets = vec![0u32; function.vars.len()];
+    let mut sets = sets_at_start(&function.params, function.vars.len());
     let mut changed = HashSet::new();
     let mut reads = Vec::new();
     each_block(&function.body, &mut |stmts| {
@@ -375,9 +391,9 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// as long as `y` is used, and is released where it was before: nothing
 /// lives longer for it. `x` may itself be lent: the owner is then the
 /// one it was read from.
-fn lend_reads(body: &[Stmt], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
+fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
     let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
-    let mut sets = vec![0u32; vars.len()];
+    let mut sets = sets_at_start(params, vars.len());
     let mut changed = Live::new();
     // Each variable read or copied from another, with that one, and those
     // of them that are copies.
@@ -556,6 +572,7 @@ fn each_after(stmts: &[Stmt], flow: &Flow, f: &mut impl FnMut(&Stmt, &Live)) {
 pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
     crate::threads::each(&mut program.functions, |id, function| {
         if !uncounted.contains(&id) {
+            drop_self_copies(&mut function.body);
             reuse(function);
         }
     });
@@ -571,6 +588,27 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
         }
         lend(&mut function.body, &function.vars, &modes, uncounted);
     });
+}
+
+/// Removes each `x = x`, which does nothing. Counted as any other copy, it
+/// would take a reference for the new `x` and leave the one of the old `x`
+/// to no one, as `x` is live after it.
+fn drop_self_copies(stmts: &mut Vec<Stmt>) {
+    stmts.retain(|stmt| !matches!(stmt, Stmt::Assign(y, x) if y == x));
+    for stmt in stmts {
+        match stmt {
+            Stmt::If { then, else_, .. } => {
+                drop_self_copies(then);
+                drop_self_copies(else_);
+            }
+            Stmt::Loop { body, step, .. } => {
+                drop_self_copies(body);
+                drop_self_copies(step);
+            }
+            Stmt::Block { body, .. } => drop_self_copies(body),
+            _ => {}
+        }
+    }
 }
 
 /// Gives a reference to each object a borrowing call passes to a counted
@@ -651,7 +689,13 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     if !tokens.is_empty() {
         build_anew(&mut body, &tokens);
     }
-    lend_reads(&body, &function.vars, modes, &mut borrowed);
+    lend_reads(
+        &body,
+        &function.params,
+        &function.vars,
+        modes,
+        &mut borrowed,
+    );
     let cx = Cx {
         vars: &function.vars,
         modes,
@@ -1607,6 +1651,49 @@ mod tests {
           return v2
         }
         ");
+    }
+
+    #[test]
+    fn a_parameter_set_once_is_not_a_copy() {
+        // `p = p.next`, with `p` a parameter the function owns: `p` came
+        // with a value, which is released once its field is read, and it is
+        // not lent by itself, which `lend_reads` looped on for ever.
+        let v = VarId;
+        let body = vec![
+            Stmt::Let(v(1), Value::Field(v(0), 0)),
+            Stmt::Assign(v(0), v(1)),
+            Stmt::Let(v(2), Value::Runtime("log", vec![v(0)])),
+            Stmt::Return(v(2)),
+        ];
+        let vars = vec![Ty::Obj, Ty::Obj, Ty::Unit];
+        insta::assert_snapshot!(show(function(vec![v(0)], vars, body)), @r"
+        fn f(v0: obj) -> unit {
+          v1: obj = field v0.0
+          dec v0
+          v0 = v1
+          v2: unit = runtime log(v0)
+          dec v0
+          return v2
+        }
+        ");
+    }
+
+    #[test]
+    fn a_variable_set_to_itself_is_left_alone() {
+        let v = VarId;
+        let mut body = vec![
+            Stmt::Assign(v(0), v(0)),
+            Stmt::If {
+                cond: v(1),
+                then: vec![Stmt::Assign(v(0), v(0)), Stmt::Assign(v(0), v(2))],
+                else_: Vec::new(),
+            },
+        ];
+        drop_self_copies(&mut body);
+        assert!(matches!(
+            body.as_slice(),
+            [Stmt::If { then, .. }] if matches!(then.as_slice(), [Stmt::Assign(_, VarId(2))])
+        ));
     }
 
     #[test]

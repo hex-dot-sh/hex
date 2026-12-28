@@ -296,7 +296,7 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         }
         let (mut vars, gone) = (cx.vars, cx.gone);
         sweep(&mut body, &function.params, vars.len(), &gone);
-        unbox(&mut body, &mut vars);
+        unbox(&mut body, &function.params, &mut vars);
         let function = &mut program.functions[id.0 as usize];
         function.vars = vars;
         function.body = body;
@@ -1068,11 +1068,17 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
 /// a read or a store of one field. Each field becomes a variable: the
 /// constructor sets them, a read copies one and a store sets one. Nothing
 /// else saw the object, so nothing else changes.
-fn unbox(body: &mut Vec<Stmt>, vars: &mut Vec<Ty>) {
+///
+/// A parameter is set once as the function starts, so one the body sets
+/// again is not a copy: it may still hold what the caller gave.
+fn unbox(body: &mut Vec<Stmt>, params: &[VarId], vars: &mut Vec<Ty>) {
     let scalar = |ty: Ty| !matches!(ty, Ty::Obj | Ty::Int { bits: 128, .. });
     // The fields of each constructor that may go, by its variable.
     let mut boxes: HashMap<VarId, Option<Vec<VarId>>> = HashMap::new();
     let mut sets = vec![0u32; vars.len()];
+    for param in params {
+        sets[param.0 as usize] += 1;
+    }
     each_stmt(body, &mut |stmt| {
         if let Stmt::Let(v, _) | Stmt::Assign(v, _) = stmt {
             sets[v.0 as usize] += 1;

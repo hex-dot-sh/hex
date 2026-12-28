@@ -614,6 +614,96 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_mut_parameter_set_once_still_has_the_value_it_came_with() {
+    // The passes that look for a variable set once took a `mut` parameter
+    // set once in the body for a copy of what it is set to. A `--release`
+    // build then read the new fields before they were set (8 for 708, and
+    // -1 for 7837), every build kept the first value for ever, and `p = p`
+    // or a loop with `p = next` stopped the compiler itself.
+    let source = r#"type r = {a: int, b: int}
+type rec list = End | Item({text: string, next: list})
+
+let sum = (xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  n
+}
+let record = (mut p: r, xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  let before = p.a
+  let q = {a: 5 + n, b: 6}
+  p = q
+  before * 100 + p.a
+}
+let maybe = (mut p: r, xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  if n > 10 { p = {a: n, b: 6} }
+  p.a
+}
+let pair = (mut p: (int, int), xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  let (a, b) = p
+  p = (n, a)
+  let (c, d) = p
+  a * 1000 + b * 100 + c * 10 + d
+}
+let length = (mut at: list): int => {
+  let mut n = 0
+  while at != End {
+    switch at {
+    | Item({next}) => {
+      at = next
+      n = n + 1
+    }
+    | End => ()
+    }
+  }
+  n
+}
+let other = (mut p: array<string>, q: array<string>): int => {
+  let n = p->Array.length
+  p = q
+  n * 10 + p->Array.length
+}
+let swapped = (mut p: array<string>, mut q: array<string>): int => {
+  p = q
+  q = p
+  p->Array.length + q->Array.length
+}
+let same = (mut p: array<string>): array<string> => {
+  p = p
+  p
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${record({a: 7, b: 8}, [1, 2])}`)
+  Console.log(`${maybe({a: 7, b: 8}, [1, 2])} ${maybe({a: 7, b: 8}, [10, 2])}`)
+  Console.log(`${pair((7, 8), [1, 2])}`)
+  let items = Item({text: `first of ${2}`, next: Item({text: `last of ${2}`, next: End})})
+  Console.log(`${length(items)}`)
+  let one = [`one string of ${3}`]
+  Console.log(`${other([`a string of ${1}`, "b"], one)} ${swapped([`a string of ${1}`], one)}`)
+  let mut mine = same([`a string of ${sum([1, 2])}`])
+  mine = mine
+  Console.log(`${mine} ${one}`)
+  Ok()
+}
+"#;
+    let ran = run("mut_param_set_once", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "708\n7 12\n7837\n2\n21 2\n[\"a string of 3\"] [\"one string of 3\"]\n",
+            ""
+        )
+    );
+}
+
+#[test]
 fn a_shared_value_read_through_another_name_keeps_its_type() {
     // The element type of `Shared.make([])` comes from a later use. An alias
     // or a closure made before it once became generic: these stopped the
