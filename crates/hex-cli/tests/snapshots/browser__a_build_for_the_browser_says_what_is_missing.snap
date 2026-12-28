@@ -15,5 +15,37 @@ hex: building for `wasm32-browser` links with `zig wasm-ld`, and `zig` is not in
 [status 1]
 
 $ hex build --release --target wasm32-browser
-hex: `js` in `[native]` of the package `pkg` is `./native/page.js`, which is no file
+hex: `js` in `[native]` of the package `pkg` names `./native/page.js`, which is no file
+[status 1]
+
+$ hex build --release --target wasm32-browser
+error: `js` lists no file
+ --> hex.toml:8:6
+  |
+8 | js = []
+  |      ^^
+  |
+  = help: write the files of the package, as in `js = ["native/ui.js"]`, or remove the line
+
+error: `js` is a JavaScript file in the package, not `../page.js`
+ --> hex.toml:9:7
+  |
+9 | js = ["../page.js"]
+  |       ^^^^^^^^^^^^
+  |
+  = help: write its path from `hex.toml`, as in `js = "native/ui.js"`
+
+hex: could not read `hex.toml` (2 errors)
+[status 1]
+
+$ hex build --release --target wasm32-browser
+error: `native/page.js` and `web/page.js` have the same name
+ --> hex.toml:8:25
+  |
+8 | js = ["native/page.js", "web/page.js"]
+  |                         ^^^^^^^^^^^^^
+  |
+  = help: rename one of the files
+
+hex: could not read `hex.toml` (1 error)
 [status 1]

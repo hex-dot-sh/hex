@@ -361,6 +361,100 @@ fn a_package_brings_rust_and_javascript() {
     );
 }
 
+/// A package with several files of JavaScript: a program has the first, and
+/// of the others those with a function that it calls (D416).
+#[test]
+fn a_program_has_only_the_javascript_that_it_calls() {
+    let Some(runtimes) = runtimes() else { return };
+    let dir = TempDir::new("parts");
+    write_bells(&dir);
+    let manifest = std::fs::read_to_string(dir.0.join("bells/hex.toml")).unwrap();
+    let list =
+        "js = [\n  \"web/bells.js\", # the first\n  \"web/drums.js\",\n  \"web/horns.js\",\n]";
+    dir.write(
+        "bells/hex.toml",
+        &manifest.replace("js = \"web/bells.js\"", list),
+    );
+    let first = std::fs::read_to_string(dir.0.join("bells/web/bells.js")).unwrap();
+    let first = first.replace(
+        "  return {\n",
+        "  return {\n    say: (text) => console.log(text),\n",
+    );
+    dir.write("bells/web/bells.js", &first);
+    for name in ["drum", "horn"] {
+        // Each has what the first gives.
+        dir.write(
+            &format!("bells/web/{name}s.js"),
+            &format!(
+                "export default (program, bells) => ({{\n  {name}: () => \
+                 bells.say(`{name} ${{typeof program.exports}}`),\n}});\n"
+            ),
+        );
+    }
+    let lib = std::fs::read_to_string(dir.0.join("bells/native/src/lib.rs")).unwrap();
+    let part = |name: &str| {
+        format!(
+            "\n#[export]\npub fn beat_{name}() {{\n    #[link(wasm_import_module = \"bells.{name}s\")]\n    \
+             extern \"C\" {{\n        fn {name}();\n    }}\n    unsafe {{ {name}() }}\n}}\n"
+        )
+    };
+    dir.write(
+        "bells/native/src/lib.rs",
+        &(lib + &part("drum") + &part("horn")),
+    );
+    let hex_code = std::fs::read_to_string(dir.0.join("bells/src/bells.hex")).unwrap();
+    // Only an `Horn` would call for its file, and a program may build none.
+    let kinds = "\npub type part = Bell | Drum | Horn\n\n\
+                 pub let play = (p: part): unit =>\n  switch p {\n  | Bell => Native.show(\"bell\")\n  \
+                 | Drum => Native.beatDrum()\n  | Horn => Native.beatHorn()\n  }\n";
+    dir.write("bells/src/bells.hex", &(hex_code + kinds));
+    dir.write(
+        "app/hex.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\nbells = { path = \"../bells\" }\n",
+    );
+    let app = TempDir(dir.0.join("app"));
+    let build = |main: &str| {
+        app.write(
+            "src/main.hex",
+            &format!("pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{main}  Ok()\n}}\n"),
+        );
+        let built = hex(&app, runtimes, &FOR_BROWSER);
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        let mut files: Vec<String> = (std::fs::read_dir(&app.0).unwrap())
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".js"))
+            .collect();
+        files.sort();
+        let (worked, said, errors) = start(&app, "app.js", "application/wasm");
+        assert_eq!((worked, &*errors), (true, ""), "{said}");
+        (files.join(" "), said)
+    };
+    let told = |files: &str, said: &str| (files.to_string(), said.to_string());
+    assert_eq!(
+        build("  Bells.play(Bell)\n  Bells.play(Drum)\n"),
+        told(
+            "app.bells.drums.js app.bells.js app.js",
+            "page: bell\ndrum object\n"
+        )
+    );
+    // What the last build had and this one has not is gone, but for a file
+    // that someone wrote.
+    app.write("app.bells.mine.js", "let mine = 1;\n");
+    assert_eq!(
+        build("  Bells.play(Horn)\n"),
+        told(
+            "app.bells.horns.js app.bells.js app.bells.mine.js app.js",
+            "horn object\n"
+        )
+    );
+    assert_eq!(
+        build("  Console.log(\"none\")\n"),
+        told("app.bells.js app.bells.mine.js app.js", "none\n"),
+        "the page may still call `bells_event`, which needs the first"
+    );
+}
+
 #[test]
 fn the_example_for_the_browser_works_and_is_small() {
     // The same checks run in browsers with `scripts/browsers.mjs`.
@@ -555,6 +649,16 @@ fn a_build_for_the_browser_says_what_is_missing() {
         "[package]\nname = \"pkg-native\"\n",
     );
     dir.write("pkg/native/src/lib.rs", "");
+    for (name, js) in [
+        ("list", "[]\njs = [\"../page.js\"]"),
+        ("same", "[\"native/page.js\", \"web/page.js\"]"),
+    ] {
+        dir.write(
+            &format!("{name}/hex.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\njs = {js}\n"),
+        );
+        dir.write(&format!("{name}/src/main.hex"), hello);
+    }
     let mut transcript = String::new();
     for (folder, args, path) in [
         (".", vec!["--target", "wasm32-browser", "hello.hex"], None),
@@ -565,6 +669,8 @@ fn a_build_for_the_browser_says_what_is_missing() {
             Some("/nowhere"),
         ),
         ("pkg", FOR_BROWSER.to_vec(), None),
+        ("list", FOR_BROWSER.to_vec(), None),
+        ("same", FOR_BROWSER.to_vec(), None),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
         command

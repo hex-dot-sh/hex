@@ -2,11 +2,13 @@
 //! (D390, D394): `<name>.wasm`, linked by `zig wasm-ld` or the `rust-lld`
 //! of an installed Rust, and `<name>.js`, the module that starts it. The
 //! JavaScript that a package brings (WA9) goes beside them, as
-//! `<name>.<package>.js`.
+//! `<name>.<package>.js`, and when that is several files, those with a
+//! function that the program calls (D416).
 //!
 //! [`Programs`] are those that `[browser]` of a package names, which are
 //! built with it (D396).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +20,7 @@ use hex_types::manifest::{self, ManifestFile, Workspace};
 use hex_types::suggest::closest;
 
 use crate::cli::{self, io_text, FAILED};
-use crate::native::{self, Native};
+use crate::native::{self, Native, Script};
 use crate::script;
 
 /// The module that starts a program; `@PROGRAM@` is its file, and
@@ -41,16 +43,113 @@ fn module_path(wasm: &Path) -> PathBuf {
     wasm.with_extension("js")
 }
 
-/// The modules of the packages of the program `wasm`: the package, its own
-/// file, and the copy.
+/// Each file of JavaScript of the packages, with its copy for `wasm`.
 fn scripts<'a>(
     wasm: &'a Path,
     natives: &'a [Native],
-) -> impl Iterator<Item = (&'a str, &'a Path, PathBuf)> {
-    (natives.iter().filter_map(|native| native.script.as_ref())).map(|script| {
-        let copy = wasm.with_extension(format!("{}.js", script.package));
-        (&*script.package, &*script.path, copy)
-    })
+) -> impl Iterator<Item = (&'a Script, PathBuf)> {
+    (natives.iter().flat_map(|native| &native.scripts))
+        .map(|script| (script, wasm.with_extension(format!("{}.js", script.module))))
+}
+
+/// Whether a program that calls functions of the modules `called` has the
+/// file `script`. The first file of a list has what the others need.
+fn is_needed(script: &Script, called: &HashSet<String>) -> bool {
+    let of_package = |module: &String| module.split('.').next() == Some(&script.package);
+    !script.listed
+        || called.contains(&script.module)
+        || script.module == script.package && called.iter().any(of_package)
+}
+
+/// The modules that the WebAssembly in `bytes` imports functions from; the
+/// linker leaves out those that nothing calls. `None` when it cannot be
+/// read.
+fn called_modules(bytes: &[u8]) -> Option<HashSet<String>> {
+    let mut rest = bytes.strip_prefix(b"\0asm\x01\0\0\0")?;
+    while let Some((&id, after)) = rest.split_first() {
+        rest = after;
+        let size = number(&mut rest)?;
+        let (mut section, after) = rest.split_at_checked(size)?;
+        rest = after;
+        if id != 2 {
+            continue;
+        }
+        let mut modules = HashSet::new();
+        for _ in 0..number(&mut section)? {
+            let module = name(&mut section)?;
+            name(&mut section)?;
+            // A function and its type: a program imports nothing else.
+            let (0, after) = section.split_first().map(|(kind, after)| (*kind, after))? else {
+                return None;
+            };
+            section = after;
+            number(&mut section)?;
+            modules.insert(module);
+        }
+        return Some(modules);
+    }
+    Some(HashSet::new())
+}
+
+/// The number at the start of `bytes`, in LEB128, which it takes off.
+fn number(bytes: &mut &[u8]) -> Option<usize> {
+    let mut value = 0;
+    for shift in (0..35).step_by(7) {
+        let (&byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        value |= usize::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The name at the start of `bytes`, after its length, which it takes off.
+fn name(bytes: &mut &[u8]) -> Option<String> {
+    let size = number(bytes)?;
+    let (name, rest) = bytes.split_at_checked(size)?;
+    *bytes = rest;
+    String::from_utf8(name.to_vec()).ok()
+}
+
+/// Removes the copies of files that the program `program` in `dir` had
+/// before and has no longer, which `is_kept` does not know.
+fn remove_old(dir: &Path, program: &str, is_kept: impl Fn(&Path) -> bool) -> Result<(), String> {
+    let cannot = |path: &Path, e: std::io::Error| {
+        format!("cannot remove `{}`: {}", path.display(), io_text(&e))
+    };
+    let unread = |e| format!("cannot read `{}`: {}", dir.display(), io_text(&e));
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let path = entry.map_err(unread)?.path();
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let of_program = file.strip_prefix(program).and_then(|s| s.strip_prefix('.'));
+        if !of_program.is_some_and(|rest| rest.ends_with(".js")) || is_kept(&path) {
+            continue;
+        }
+        // It says of which package it is, and so what its name begins with
+        // when it is of this program and no other.
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let package = (text.strip_prefix(COPIED)).and_then(|text| text.split('`').nth(2));
+        if !package.is_some_and(|package| file.starts_with(&format!("{program}.{package}."))) {
+            continue;
+        }
+        std::fs::remove_file(&path).map_err(|e| cannot(&path, e))?;
+        let small = brotli_path(&path);
+        if small.exists() {
+            std::fs::remove_file(&small).map_err(|e| cannot(&small, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// The copy of `path` in brotli.
+fn brotli_path(path: &Path) -> PathBuf {
+    let mut copy = path.to_path_buf().into_os_string();
+    copy.push(".br");
+    PathBuf::from(copy)
 }
 
 /// Whether the files of the program can be written: a page may well have
@@ -61,11 +160,15 @@ pub(crate) fn check_output(wasm: &Path, natives: &[Native]) -> Result<(), String
         MARK,
         "the module that starts the program".to_string(),
     )];
-    for (package, _, copy) in scripts(wasm, natives) {
+    for (script, copy) in scripts(wasm, natives) {
+        let what = match script.module == script.package {
+            true => "the module",
+            false => "a module",
+        };
         modules.push((
             copy,
             COPIED,
-            format!("the module of the package `{package}`"),
+            format!("{what} of the package `{}`", script.package),
         ));
     }
     let all = std::iter::once(wasm).chain(modules.iter().map(|(path, ..)| path.as_path()));
@@ -87,16 +190,36 @@ pub(crate) fn check_output(wasm: &Path, natives: &[Native]) -> Result<(), String
     Ok(())
 }
 
-/// Writes the module that starts the program `wasm`, and those of its
-/// packages.
+/// Writes the module that starts the program `wasm`, which is there, and
+/// those of its packages that it needs.
 pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), String> {
     let name = |path: &Path| url(&path.file_name().unwrap_or_default().to_string_lossy());
     let write = |path: &Path, text: String| {
         std::fs::write(path, text)
             .map_err(|e| format!("cannot write `{}`: {}", path.display(), io_text(&e)))
     };
-    let (mut imports, mut packages) = (String::new(), Vec::new());
-    for (i, (package, path, copy)) in scripts(wasm, natives).enumerate() {
+    let called = match natives.iter().any(|native| !native.scripts.is_empty()) {
+        true => std::fs::read(wasm)
+            .ok()
+            .and_then(|bytes| called_modules(&bytes))
+            .ok_or_else(|| format!("cannot read what `{}` calls", wasm.display()))?,
+        false => HashSet::new(),
+    };
+    let (mut imports, mut packages, mut copies) = (String::new(), Vec::new(), Vec::new());
+    let needed = scripts(wasm, natives).filter(|(script, _)| is_needed(script, &called));
+    for (
+        i,
+        (
+            Script {
+                package,
+                module,
+                path,
+                ..
+            },
+            copy,
+        ),
+    ) in needed.enumerate()
+    {
         let text = std::fs::read_to_string(path).map_err(|e| {
             format!(
                 "cannot read `{}`, the `js` of the package `{package}`: {}",
@@ -107,7 +230,24 @@ pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), Strin
         let mark = format!("{COPIED}` from the package `{package}`. */ ");
         write(&copy, mark + &script::smaller(&text))?;
         imports.push_str(&format!("import package{i} from \"./{}\";\n", name(&copy)));
-        packages.push(format!("\"{package}\": package{i}"));
+        packages.push(format!("\"{module}\": package{i}"));
+        copies.push(copy);
+    }
+    if natives
+        .iter()
+        .any(|native| native.scripts.iter().any(|script| script.listed))
+    {
+        let program = wasm.file_stem().unwrap_or_default().to_string_lossy();
+        // Empty for a file of this folder.
+        let dir = match wasm.parent() {
+            Some(dir) if dir != Path::new("") => dir,
+            _ => Path::new("."),
+        };
+        remove_old(dir, &program, |path| {
+            copies
+                .iter()
+                .any(|copy| copy.file_name() == path.file_name())
+        })?;
     }
     let mut module = MODULE.replace("@PROGRAM@", &name(wasm));
     if !packages.is_empty() {
@@ -428,10 +568,16 @@ fn install(from: &Path, to: &Path, compress: bool) -> Result<(), String> {
     };
     std::fs::create_dir_all(to).map_err(|e| cannot("make the folder", to, e))?;
     let mut files = Vec::new();
+    let mut program = None;
     for entry in std::fs::read_dir(from).map_err(|e| cannot("read", from, e))? {
         let built = entry.map_err(|e| cannot("read", from, e))?.path();
         let text = std::fs::read(&built).map_err(|e| cannot("read", &built, e))?;
         let path = to.join(built.file_name().unwrap_or_default());
+        if path.extension().is_some_and(|e| e == "wasm") {
+            program = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned());
+        }
         let old = std::fs::read(&path).ok();
         let ours = |old: &[u8]| [MARK, COPIED].iter().any(|m| old.starts_with(m.as_bytes()));
         let module = path.extension().is_some_and(|e| e == "js");
@@ -447,13 +593,16 @@ fn install(from: &Path, to: &Path, compress: bool) -> Result<(), String> {
     }
     let time = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
     // Only once all of them may be written.
+    if let Some(program) = program {
+        remove_old(to, &program, |path| {
+            files.iter().any(|(file, ..)| file == path)
+        })?;
+    }
     for (path, text, changed) in files {
         if changed {
             std::fs::write(&path, &text).map_err(|e| cannot("write", &path, e))?;
         }
-        let mut copy = path.clone().into_os_string();
-        copy.push(".br");
-        let copy = PathBuf::from(copy);
+        let copy = brotli_path(&path);
         // As `Http.static` has it: older than its file, it is of another.
         let fresh = !changed && time(&copy).is_some_and(|copy| Some(copy) >= time(&path));
         if fresh {
@@ -520,6 +669,40 @@ mod tests {
         assert!(!copy.exists());
         install(true);
         assert_eq!(opened(), b"two");
+    }
+
+    #[test]
+    fn the_modules_that_a_program_calls_are_read() {
+        let read = |bytes: &[u8]| called_modules(&[b"\0asm\x01\0\0\0", bytes].concat());
+        let names = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
+        // A section before, then two functions.
+        let imports = b"\x01\x01\0\x02\x16\x02\x02ui\x02go\0\0\x08ui.lists\x01a\0\x80\x01";
+        assert_eq!(read(imports), None, "the section ends too soon");
+        let imports = b"\x01\x01\0\x02\x17\x02\x02ui\x02go\0\0\x08ui.lists\x01a\0\x81\x01\x03\0";
+        assert_eq!(read(imports), names(&["ui", "ui.lists"]));
+        assert_eq!(read(b""), names(&[]));
+        assert_eq!(called_modules(b"no program"), None);
+    }
+
+    #[test]
+    fn a_list_brings_what_is_called() {
+        let script = |module: &str, listed| Script {
+            package: "ui".to_string(),
+            module: module.to_string(),
+            path: PathBuf::new(),
+            listed,
+        };
+        let called = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let (first, lists) = (script("ui", true), script("ui.lists", true));
+        assert!(is_needed(&first, &called(&["hex", "ui"])));
+        assert!(!is_needed(&lists, &called(&["hex", "ui"])));
+        assert!(is_needed(&lists, &called(&["ui.lists"])));
+        assert!(
+            is_needed(&first, &called(&["ui.lists"])),
+            "the others need it"
+        );
+        assert!(!is_needed(&first, &called(&["hex", "uix"])));
+        assert!(is_needed(&script("ui", false), &called(&[])));
     }
 
     #[test]

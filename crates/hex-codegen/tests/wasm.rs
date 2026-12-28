@@ -345,14 +345,35 @@ let starArea = (n: int): int => n * 97 + 13
 
 let sent = (text: string): int => String.length(text) * 89
 
-let area = (s: shape): int =>
+// Its own case is all that builds a `Star`, but for `run`.
+let rec grown = (s: shape): shape =>
   switch s {
+  | Star(n) if n < 9 => grown(Star(n + 1))
+  | s => s
+  }
+
+let area = (s: shape): int =>
+  switch grown(s) {
   | Dot => 0
   | Circle({radius}) => radius * radius * 3
   | Square(side) => side * side
   // Only `run` of a `Send` would build one.
   | Star(n) => starArea(n)
   }
+
+type mark = Mark({size: int, name: string})
+
+// Nothing builds a `Mark`, so neither gets past its first line.
+let sizeOf = (m: option<mark>): int => {
+  let Some(Mark({size, name})) = m else { return 0 }
+  let longer = [size]->Array.map(n => n + String.length(name))
+  size + Array.length(longer)
+}
+
+let nameOf = (m: mark): string => {
+  let Mark({name}) = m
+  `${name}!`
+}
 
 let run = (j: job): int =>
   switch j {
@@ -385,6 +406,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     | Error(Other(why)) => Console.log(why)
     }
   }
+  let marks: array<mark> = []
+  Console.log(`${sizeOf(None)} ${marks->Array.map(nameOf)}`)
   Ok()
 }
 "#;
@@ -402,7 +425,7 @@ fn a_case_that_nothing_leads_to_is_left_out() {
         UNBUILT,
         "[0, 12, 4, 9] 1\n\
          [Dot, Circle({radius: 2}), Square(2), Square(3)] false Some(3)\n\
-         Red true\nBlue false\nno colour\nno JSON\n",
+         Red true\nBlue false\nno colour\nno JSON\n0 []\n",
     );
 }
 

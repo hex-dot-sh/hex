@@ -122,9 +122,9 @@ pub struct Parsed {
     /// `[native] crate`, the Cargo package directory relative to this
     /// file, if the section is present (T108).
     pub native: Option<String>,
-    /// `[native] js`, the JavaScript module of the package for programs in
-    /// the browser (WA9), relative to this file.
-    pub native_js: Option<String>,
+    /// `[native] js`, the JavaScript of the package for programs in the
+    /// browser (WA9).
+    pub native_js: Option<NativeJs>,
     /// `[native] memory`: how many MB of memory a program in the browser
     /// can have at most (D405).
     pub native_memory: Option<u32>,
@@ -134,6 +134,31 @@ pub struct Parsed {
     /// `[browser]`: the programs for the browser built with this one
     /// (D396).
     pub browser: Vec<BrowserDecl>,
+}
+
+/// `[native] js`: files of the package, relative to its `hex.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeJs {
+    /// `"native/ui.js"`, which comes with every program.
+    One(String),
+    /// `["native/ui.js", "native/lists.js"]`: each comes with the programs
+    /// that call a function of it (D416). The first is the package's own.
+    List(Vec<String>),
+}
+
+impl NativeJs {
+    pub fn files(&self) -> &[String] {
+        match self {
+            NativeJs::One(file) => std::slice::from_ref(file),
+            NativeJs::List(files) => files,
+        }
+    }
+}
+
+/// The name of a file of `js`: `lists` of `native/lists.js`.
+pub fn module_stem(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.strip_suffix(".js").unwrap_or(name)
 }
 
 /// A `[browser]` line, `app = "public"`: the member `app` of the workspace,
@@ -2020,7 +2045,7 @@ struct Parser<'a> {
     registry_url: Option<(String, Span)>,
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
-    native_js: Option<(String, Span)>,
+    native_js: Option<NativeJs>,
     native_memory: Option<u32>,
     opened_build: bool,
     tzdata: Option<bool>,
@@ -2103,7 +2128,7 @@ impl<'a> Parser<'a> {
                 dependencies: self.deps,
                 modules: self.modules,
                 registry,
-                native_js: self.native_js.take().map(|(path, _)| path),
+                native_js: self.native_js.take(),
                 native_memory: self.native_memory,
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
@@ -2425,6 +2450,10 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.section == Section::Native {
+            if key == "js" && self.peek() == Some('[') {
+                self.set_native_modules(key_span);
+                return;
+            }
             let value = self.string_value();
             self.finish_line();
             self.set_native(&key, key_span, value);
@@ -3119,20 +3148,71 @@ impl<'a> Parser<'a> {
 
     /// `js = "native/ui.js"` of `[native]`.
     fn set_native_js(&mut self, key_span: Span, text: String, span: Span) {
+        if !self.is_module(&text, span) {
+            return;
+        }
+        self.put_native_js(key_span, NativeJs::One(text));
+    }
+
+    /// `js = ["native/ui.js", "native/lists.js"]` of `[native]` (D416).
+    fn set_native_modules(&mut self, key_span: Span) {
+        let start = self.i;
+        let Some(files) = self.string_array(
+            "write each file in double quotes, as in `\"native/ui.js\"`",
+            "separate the files with `,`",
+        ) else {
+            return;
+        };
+        let span = self.span_at(start);
+        self.finish_line();
+        if files.is_empty() {
+            self.error(
+                "`js` lists no file",
+                span,
+                "write the files of the package, as in `js = [\"native/ui.js\"]`, or remove \
+                 the line",
+            );
+            return;
+        }
+        let mut kept: Vec<String> = Vec::new();
+        for (text, span) in files {
+            if !self.is_module(&text, span) {
+                continue;
+            }
+            // Its name is that of its functions and of its copy.
+            if let Some(same) = kept
+                .iter()
+                .find(|file| module_stem(file) == module_stem(&text))
+            {
+                let message = format!("`{same}` and `{text}` have the same name");
+                self.error(message, span, "rename one of the files");
+                continue;
+            }
+            kept.push(text);
+        }
+        self.put_native_js(key_span, NativeJs::List(kept));
+    }
+
+    /// Whether `text` can be a file of `js`; if not, the error is reported.
+    fn is_module(&mut self, text: &str, span: Span) -> bool {
         let inside = !text.starts_with('/') && text.split('/').all(|part| part != "..");
-        if !inside || !text.ends_with(".js") {
+        let fits = inside && text.ends_with(".js");
+        if !fits {
             self.error(
                 format!("`js` is a JavaScript file in the package, not `{text}`"),
                 span,
                 "write its path from `hex.toml`, as in `js = \"native/ui.js\"`",
             );
-            return;
         }
+        fits
+    }
+
+    fn put_native_js(&mut self, key_span: Span, js: NativeJs) {
         if self.native_js.is_some() {
             self.error("`js` is set twice", key_span, "keep a single `js` line");
             return;
         }
-        self.native_js = Some((text, span));
+        self.native_js = Some(js);
     }
 
     /// `memory = "128 MB"` of `[native]` (D405).
@@ -3501,7 +3581,10 @@ impl<'a> Parser<'a> {
             );
             return;
         }
-        let Some(members) = self.string_array() else {
+        let Some(members) = self.string_array(
+            "write each member's folder in double quotes, as in `\"api\"`",
+            "separate members with `,`",
+        ) else {
             // The error is said; `members` is not missing as well.
             self.workspace_members = Some(Vec::new());
             return;
@@ -3531,7 +3614,7 @@ impl<'a> Parser<'a> {
     /// `["a", "b"]`, over one line or many, with comments and a trailing
     /// comma. `None` when it is no array of strings, with the error
     /// reported.
-    fn string_array(&mut self) -> Option<Vec<(String, Span)>> {
+    fn string_array(&mut self, item: &str, comma: &str) -> Option<Vec<(String, Span)>> {
         let start = self.i;
         if !self.eat('[') {
             self.skip_line();
@@ -3560,9 +3643,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            let Some(item) = self
-                .string_value_or("write each member's folder in double quotes, as in `\"api\"`")
-            else {
+            let Some(item) = self.string_value_or(item) else {
                 self.skip_line();
                 return None;
             };
@@ -3574,11 +3655,7 @@ impl<'a> Parser<'a> {
             if self.eat(']') {
                 return Some(items);
             }
-            self.error(
-                "expected `,` or `]`",
-                Span::empty(self.i as u32),
-                "separate members with `,`",
-            );
+            self.error("expected `,` or `]`", Span::empty(self.i as u32), comma);
             self.skip_line();
             return None;
         }

@@ -21,7 +21,7 @@ use super::{Builder, Lowerer};
 use crate::ir::{Conv, FuncId, Function, GlobalId, Stmt, Ty, Value};
 
 /// The names `pattern` binds, in order.
-fn names(pattern: &Pattern) -> Vec<&Name> {
+pub(super) fn names(pattern: &Pattern) -> Vec<&Name> {
     match &pattern.kind {
         PatternKind::Var(name) => vec![name],
         PatternKind::As { pattern, name } => {

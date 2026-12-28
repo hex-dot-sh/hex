@@ -1,7 +1,8 @@
 // Written by `hex build --target wasm32-browser`; the next build writes it
 // again. `start` runs the program in the file beside this one.
 
-// The JavaScript that packages bring, by the name of the package.
+// The JavaScript that packages bring, by the name of the package; the files
+// of one beside its first are `<package>.<file>`, after that.
 const packages = {};
 
 const file = new URL("./@PROGRAM@", import.meta.url);
@@ -89,7 +90,10 @@ export async function start() {
     },
   };
   const imports = { hex };
-  for (const name in packages) imports[name] = packages[name](program);
+  for (const name in packages) {
+    const first = imports[name.split(".")[0]];
+    imports[name] = packages[name](program, first);
+  }
   const { instance } = await load(imports);
   memory = instance.exports.memory;
 

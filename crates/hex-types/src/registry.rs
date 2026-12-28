@@ -155,12 +155,12 @@ pub fn publish(
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
     let mut files = package_files(dir, parsed.native.as_deref())?;
-    // The module of the package for the browser (WA9), which may lie
+    // The modules of the package for the browser (WA9), which may lie
     // outside the crate.
-    if let Some(js) = &parsed.native_js {
+    for js in parsed.native_js.iter().flat_map(|js| js.files()) {
         let js = js.trim_start_matches("./").to_string();
         if !dir.join(&js).is_file() {
-            return Err(format!("`[native] js = \"{js}\"` is no file"));
+            return Err(format!("`js` in `[native]` names `{js}`, which is no file"));
         }
         if !files.contains(&js) {
             files.push(js);

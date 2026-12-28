@@ -213,6 +213,7 @@ Masih di sini (2026-11-14):
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
+| D416 | bentuk disetujui; dibuat di branch `wasm`, menunggu tinjauan | `js` di `[native]` boleh beberapa file; program hanya membawa yang dipanggilnya |
 
 ---
 
@@ -13240,3 +13241,33 @@ dijawab D377 (`0.1.0-pre.1`).
      tidak dipakai: Cloudflare Workers melarangnya di luar request.
 - **Hasil** (WASM, brotli): penghitung 63,6 KB menjadi 57,6 KB.
 - **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D416. JavaScript paket dalam beberapa file
+- **Konteks:** `[native] js` hanya satu file, jadi setiap program dengan
+  paket `Ui` mengunduh JavaScript untuk daftar, gestur, animasi, gulir dan
+  jaringan (21 KB brotli), juga penghitung yang tidak memakai satu pun.
+- **Opsi:**
+  - (a) `js = ["ui.js", "lists.js", ...]`, dan `hex build` hanya membawa
+    file yang fungsinya dipanggil program;
+  - (b) pengguna paket menulis bagian mana yang dipakai;
+  - (c) satu file, dengan pemangkas JavaScript di `hex build`: dependency
+    besar, dan fungsi yang dipasang ke event tidak terpangkas.
+- **Usulan:** (a). Pengguna paket tidak menulis apa pun.
+- **Yang dibuat:**
+  - File pertama diimpor crate dari `<paket>`, yang lain dari
+    `<paket>.<nama file>`. Sesudah menaut, `hex build` membaca modul yang
+    diimpor WASM; yang tidak dipanggil sudah dibuang linker. File pertama
+    ikut kalau ada file lain yang ikut. File yang ditulis build sebelumnya
+    dan tidak dipakai lagi dihapus, tetapi hanya yang bertanda `hex build`.
+  - `js` dengan satu string tetap seperti dulu: selalu ikut.
+  - Himpunan konstruktor yang dibuat (D414) sekarang tumbuh dari kosong,
+    bukan menyusut dari semua. Dulu cabang yang hanya membuat ulang apa yang
+    dicocokkannya, seperti yang menggambar `FlatList` dengan baris lain,
+    menghidupi dirinya sendiri.
+  - Perbaikan D414: `let Pola(x) = nilai else { ... }` dengan pola yang
+    mustahil gagal dikompilasi ("comes with a later milestone").
+- **Hasil (brotli, WASM dan JavaScript):** penghitung 78 -> 60 KB, tabel
+  benchmark 80 -> 62 KB, contoh 19 halaman (memakai semuanya) 133 -> 136 KB
+  karena enam file kecil dikompres sendiri-sendiri.
+- **Status:** bentuk `js = [...]` disetujui (Damaera, 2026-12-28); dibuat di
+  branch `wasm`, menunggu tinjauan

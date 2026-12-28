@@ -197,18 +197,20 @@ fn lower_as(
     };
     lower(&mut lowerer);
     if inline && width == Width::W32 {
-        // Again and again without what matches a constructor that nothing
-        // builds, until that leaves out no other ([`unbuilt`]).
+        // Again and again, with the cases of the constructors that the code
+        // so far builds, until it builds no other ([`unbuilt`]).
+        let mut possible = HashSet::new();
         while lowerer.checks_out() {
-            let built = lowerer.built.take();
-            if lowerer.possible.as_ref() == Some(&built) {
-                break;
-            }
             let mut next = new();
-            next.possible = Some(built);
+            next.possible = Some(possible.clone());
             next.prepare(module);
             lower(&mut next);
             lowerer = next;
+            let before = possible.len();
+            possible.extend(lowerer.built.take());
+            if possible.len() == before {
+                break;
+            }
         }
     }
     lowerer.finish()
@@ -1357,6 +1359,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                     guard: None,
                 };
                 self.match_cases(value, ty, &[case], &mut |_, _| {}, None);
+                self.bind_unreached(pattern);
+            }
+        }
+    }
+
+    /// Binds the names of `pattern` that no value reached, because the
+    /// program builds none that it matches ([`unbuilt`]). The code after it
+    /// is not in the program, but is lowered all the same.
+    fn bind_unreached(&mut self, pattern: &Pattern) {
+        for name in values::names(pattern) {
+            let Some(&id) = self.cx.res.bindings.get(&name.span) else {
+                continue;
+            };
+            let Some(scheme) = self.cx.checked.def_types.get(&id) else {
+                continue;
+            };
+            if !self.locals.contains_key(&id) {
+                let ty = substitute(&scheme.ty, &self.subst);
+                let ty = self.cx.ty(&ty, name.span);
+                let var = self.var(ty);
+                self.locals.insert(id, var);
             }
         }
     }
@@ -2482,6 +2505,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             s.expr(else_block);
         };
         self.match_cases(value, &ty, &[case], &mut |_, _| {}, Some(&mut otherwise));
+        self.bind_unreached(&binding.pattern);
     }
 
     /// `switch value { | pattern if guard => body ... }`; in tail position

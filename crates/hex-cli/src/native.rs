@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hex_types::loader::DepRoot;
-use hex_types::manifest;
+use hex_types::manifest::{self, module_stem, NativeJs};
 use hex_types::native::{self, MARKER};
 
 use crate::cli;
@@ -25,15 +25,36 @@ pub(crate) struct Native {
     /// writes with `#[no_mangle]`, named `<crate>_...`.
     pub(crate) entries: Vec<String>,
     /// The package's own JavaScript, for a program in the browser.
-    pub(crate) script: Option<Script>,
+    pub(crate) scripts: Vec<Script>,
     /// `[native] memory`, in MB.
     pub(crate) memory: Option<u32>,
 }
 
-/// `[native] js` of a package.
+/// A file of `[native] js` of a package.
 pub(crate) struct Script {
     pub(crate) package: String,
+    /// What its functions are imported from: `ui` for the first, and
+    /// `ui.lists` for `lists.js` after it (D416).
+    pub(crate) module: String,
     pub(crate) path: PathBuf,
+    /// It is of a list, of which a program has only what it calls.
+    pub(crate) listed: bool,
+}
+
+/// The files that `js` of the package `package`, which is in `dir`, names.
+fn scripts_of(package: &str, dir: &Path, js: Option<&NativeJs>) -> Vec<Script> {
+    let files = js.iter().flat_map(|js| js.files()).enumerate();
+    files
+        .map(|(i, file)| Script {
+            package: package.to_string(),
+            module: match i {
+                0 => package.to_string(),
+                _ => format!("{package}.{}", module_stem(file)),
+            },
+            path: dir.join(file),
+            listed: matches!(js, Some(NativeJs::List(_))),
+        })
+        .collect()
 }
 
 /// What to link and to load, of each native crate that built.
@@ -74,7 +95,7 @@ struct NativeCrate {
     manifest: PathBuf,
     bindings: String,
     entries: Vec<String>,
-    script: Option<Script>,
+    scripts: Vec<Script>,
     memory: Option<u32>,
 }
 
@@ -104,10 +125,7 @@ impl NativeCrate {
             manifest,
             bindings: bindings(&symbol, &scanned),
             entries,
-            script: parsed.native_js.map(|js| Script {
-                package: parsed.name,
-                path: package_dir.join(js),
-            }),
+            scripts: scripts_of(&parsed.name, package_dir, parsed.native_js.as_ref()),
             memory: parsed.native_memory,
         }))
     }
@@ -136,7 +154,13 @@ pub(crate) fn crate_dirs(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
 pub(crate) fn scripts(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
     let dirs = deps.iter().filter_map(|dep| dep.src.parent());
     (std::iter::once(package_dir).chain(dirs))
-        .filter_map(|dir| Some(dir.join(read_manifest(dir).ok()??.native_js?)))
+        .filter_map(|dir| Some((dir, read_manifest(dir).ok()??.native_js?)))
+        .flat_map(|(dir, js)| {
+            js.files()
+                .iter()
+                .map(|file| dir.join(file))
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -154,10 +178,10 @@ fn prepare_one(
         return Ok(None);
     };
     let crate_dir = &found.dir;
-    let missing = (found.script.as_ref()).filter(|script| !script.path.is_file());
+    let missing = found.scripts.iter().find(|script| !script.path.is_file());
     if let (Os::Browser, Some(script)) = (target.os, missing) {
         return Err(format!(
-            "`js` in `[native]` of the package `{}` is `{}`, which is no file",
+            "`js` in `[native]` of the package `{}` names `{}`, which is no file",
             script.package,
             script.path.display()
         ));
@@ -194,7 +218,7 @@ fn prepare_one(
     Ok(Some(Native {
         lib,
         entries: found.entries,
-        script: found.script,
+        scripts: found.scripts,
         memory: found.memory,
     }))
 }

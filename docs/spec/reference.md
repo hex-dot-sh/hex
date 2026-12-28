@@ -967,6 +967,13 @@ pub extern "C" fn ui_event(length: usize) { /* ... */ }   // program.exports.ui_
 
 - **From JavaScript to Rust:** the crate's `#[no_mangle]` functions whose names start with the crate's name and `_`, such as `ui_event`. They exist once the program is loaded. After the program ended with a panic or an `Error`, calling one does nothing.
 - **`js`** is one ES module inside the package; other targets do not read it. `hex publish` puts it in the archive.
+- **Several files** (D416), for a package of which most programs use only a part:
+
+  ```toml
+  js = ["native/ui.js", "native/lists.js"]
+  ```
+
+  Each file has functions of its own: the crate imports those of the first from `ui`, the name of the package, and those of the others from that name and the file's, `ui.lists`. `hex build` copies and loads only the files with a function that the program calls, as `<name>.ui.js` and `<name>.ui.lists.js`, and the first also when another one is there. What the program does not call is left out by the linker, so whoever uses the package writes nothing for this. The default function of each file after the first is given, after `program`, what that of the first returned, for what they share. Two files cannot have the same name.
 - **`memory = "128 MB"`** is the most memory that a program with the package can have, from `1 MB` to `4096 MB`; without it that is 4 GB. It is for a package whose programs run where there is less, or where a program costs more to start the more it may grow. The smallest of all packages counts, and other targets do not read it. A program that needs more stops with `panic: out of memory`.
 
 ## 14. Design choices

@@ -6,9 +6,11 @@
 //! constructors: an element, a style, a request. `switch` names them all,
 //! so one that draws elements has the code of each, and calls what that
 //! needs. A constructor that no code of the program builds matches nothing,
-//! and neither its case nor what only that case calls is needed. That
-//! code may have been the only one to build another constructor, so
-//! the program is lowered again until as many are built as before.
+//! and neither its case nor what only that case calls is needed. So the
+//! program is lowered with the cases of no constructor at first, then with
+//! those of the ones that this code builds, until it builds no other. From
+//! all of them down, a case that only builds what it matches, such as one
+//! that draws a list with other rows, would keep itself (D416).
 //!
 //! Values come from elsewhere too: from the runtime, and from the Rust
 //! crate of a package. Those are of types that the stdlib or the bindings
