@@ -88,6 +88,10 @@ Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
   sebelum rilis, atau kalau tugasnya bisa mengubah kecepatan: `gh workflow
   run bench.yml --ref <branch> -f base=<commit>`, yang membandingkan dua
   commit di mesin yang sama. Di laptop cukup A/B kecil saat mengerjakan.
+- Program acak dijalankan CI (`.github/workflows/fuzz.yml`): seed tetap di
+  `main` dan pull request, seed baru tiap malam. `scripts/fuzz/fuzz.py`
+  juga jalan di laptop: seed yang gagal diulang dengan perintah yang
+  dicetaknya.
 - Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
   kegagalan CI atau mengerjakan kode khusus Linux.
 - Tidak ada di CI, jadi tetap dicek lokal: `scripts/cross.sh`,

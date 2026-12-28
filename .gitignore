@@ -1,6 +1,7 @@
 # Build output, and the cache of `hex build` next to a program (D69).
 target/
 *.swp
+__pycache__/
 .DS_Store
 editors/vscode/node_modules
 editors/vscode/out
