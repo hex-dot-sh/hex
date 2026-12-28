@@ -11,6 +11,7 @@
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl; Windows
 # with `zig cc` too, and the mingw ABI. A macOS
 # target from Linux needs SDKROOT; without it, it is skipped.
+# HEX_RUNTIME_RUSTFLAGS adds flags for rustc, for Windows alone.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,7 +55,7 @@ for target in "${targets[@]}"; do
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     fi
     if [[ $target == *-windows ]]; then
-        envs+=("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Cdlltool=$root/scripts/zig-dlltool")
+        envs+=("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Cdlltool=$root/scripts/zig-dlltool ${HEX_RUNTIME_RUSTFLAGS:-}")
     fi
     rustc=()
     if [[ $target == *-windows && $profile == release ]]; then
@@ -70,5 +71,5 @@ for target in "${targets[@]}"; do
     (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo rustc --quiet "${flags[@]+"${flags[@]}"}" \
         -p hex-runtime --target "$rust" "${rustc[@]+"${rustc[@]}"}")
     mkdir -p "$out/runtimes/$target"
-    cp "$root/target/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
+    cp "${CARGO_TARGET_DIR:-$root/target}/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
 done

@@ -37,8 +37,9 @@ pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
         Ok(path)
     } else {
         Err(format!(
-            "cannot find the runtime for `{name}` at `{}`; it comes with `hex` in \
-             `runtimes/{name}/`, or set HEX_RUNTIME_DIR to the directory that holds \
+            "cannot find the runtime for `{name}` at `{}`; a release of `hex` comes with \
+             the one for `x86_64-windows`, and `scripts/runtimes.sh` in the source of Hex builds \
+             the others: set HEX_RUNTIME_DIR to the directory that holds \
              `{name}/libhex_runtime.a`",
             path.display()
         ))

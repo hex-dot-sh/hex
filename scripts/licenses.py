@@ -3,7 +3,7 @@
 
   scripts/licenses.py THIRD-PARTY-LICENSES
 
-The crates come from cargo, for the four targets together, with the licence
+The crates come from cargo, for all targets together, with the licence
 files of their sources. LLVM, zstd and Rust's own library are not crates of
 ours; their files come from this machine (HEX_LLVM_LICENSE, HEX_ZSTD_LICENSE
 name others). A crate that offers no licence of ALLOWED stops the script:
@@ -19,7 +19,8 @@ import sys
 
 TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin",
            "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
-           "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+           "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
+           "x86_64-pc-windows-gnu"]
 ALLOWED = {"MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "ISC", "BSD-2-Clause",
            "BSD-3-Clause", "0BSD", "Zlib", "Unicode-3.0", "Unlicense", "BSL-1.0"}
 # Licences a crate names by file, read by a person.

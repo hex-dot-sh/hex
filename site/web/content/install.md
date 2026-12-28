@@ -25,7 +25,8 @@ hex --version
 
 A C compiler (`cc`) is what `hex build` uses to link programs. On macOS,
 `xcode-select --install`. On Linux, install `gcc` (Debian and Ubuntu:
-`build-essential`). `zig` is only for `hex build --target`.
+`build-essential`). `zig` is only for `hex build --target`,
+such as `--target x86_64-windows`, which makes an `.exe` for Windows.
 
 A particular version:
 
@@ -39,7 +40,7 @@ Remove Hex with `rm -rf ~/.hex`.
 ## Build from a checkout
 
 The source is [on GitHub](https://github.com/hex-dot-sh/hex). It builds on
-macOS and Linux; Windows comes later.
+macOS and Linux.
 
 ```bash
 git clone https://github.com/hex-dot-sh/hex.git
