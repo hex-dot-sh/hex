@@ -10,10 +10,12 @@ runs:
   using: composite
   steps:
     # RUSTUP_TOOLCHAIN (ci.yml) names the version, over rust-toolchain.toml.
+    # The target is for the runtime of programs for the browser (D390).
     - name: Rust
       shell: bash
       run: |
-        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy \
+          --target wasm32-unknown-unknown
         rustc --version
 
     - name: LLVM 19 (Linux)
