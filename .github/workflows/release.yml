@@ -7,7 +7,7 @@
 # - A pull request that touches what makes a release, and a run by hand,
 #   build and try the same archives, and leave them with the run.
 #
-#     git tag v0.1.0-pre.4 && git push origin v0.1.0-pre.4
+#     git tag v0.1.0-pre.5 && git push origin v0.1.0-pre.5
 #
 # Nothing here comes from a cache, so that no other run can put anything
 # into a release.

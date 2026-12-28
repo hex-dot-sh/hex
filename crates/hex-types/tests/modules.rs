@@ -913,6 +913,106 @@ fn a_record_of_a_private_module_is_private() {
     insta::assert_snapshot!(program(uses, &[("Aa.hex", inner)]));
 }
 
+/// `main.hex` with `lines` in it, and its files; what was printed.
+fn with_uses(lines: &[&str], files: &[(&str, &str)]) -> String {
+    program(&(lines.join("\n") + "\n"), files)
+}
+
+const TALL: &str = "pub let tall = x => x.height\n\
+     pub let make = () => {height: 1, width: 2}\n\
+     pub let both = v => {\n  let {height, width} = v\n  height + width\n}\n";
+
+#[test]
+fn a_field_finds_its_type_whatever_the_order_of_the_files() {
+    // D411: `Other` names no module, and the type is in a file read before
+    // it, after it, or at the end.
+    let point = "pub type t = {height: int, width: int}\npub let one = 1\n";
+    let files = [("Other.hex", TALL), ("Point.hex", point)];
+    let [tall, make, both, one] = [
+        "let a = Other.tall",
+        "let b = Other.make",
+        "let c = Other.both",
+        "let one = Point.one",
+    ];
+    for lines in [[one, tall, make, both], [tall, make, both, one]] {
+        let shown = with_uses(&lines, &files);
+        for line in ["a: Point.t => int", "b: () => Point.t", "c: Point.t => int"] {
+            assert!(shown.contains(line), "{shown}");
+        }
+        assert!(!shown.contains("error"), "{shown}");
+    }
+}
+
+#[test]
+fn a_field_finds_the_nearest_type() {
+    // D411: the file's own type, then one of a module it uses, directly or
+    // through another, then one of any other file.
+    let far = "pub type t = {height: int, width: int}\npub let one = 1\n";
+    let deep = "pub type t = {height: int, width: int}\npub let two = 2\n";
+    let used = "pub let two = Deep.two\n";
+    let cases = [
+        (format!("let two = Used.two\n{TALL}"), "Deep.t"),
+        (
+            format!("type t = {{height: int, width: int}}\nlet two = Used.two\n{TALL}")
+                .replace("type t", "pub type t"),
+            "Other.t",
+        ),
+    ];
+    for (other, found) in &cases {
+        let files = [
+            ("Other.hex", other.as_str()),
+            ("Used.hex", used),
+            ("Deep.hex", deep),
+            ("Far.hex", far),
+        ];
+        for lines in [
+            [
+                "let one = Far.one",
+                "let a = Other.tall",
+                "let b = Other.make",
+            ],
+            [
+                "let a = Other.tall",
+                "let b = Other.make",
+                "let one = Far.one",
+            ],
+        ] {
+            let shown = with_uses(&lines, &files);
+            assert!(!shown.contains("error"), "{shown}");
+            assert!(shown.contains(&format!("a: {found} => int")), "{shown}");
+            assert!(shown.contains(&format!("b: () => {found}")), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_field_of_two_types_as_near_needs_an_annotation() {
+    // D411: the same error in both orders. A type of a file that uses this
+    // one, which no annotation here could name, is no candidate, nor is one
+    // declared further down.
+    let one = "pub type t = {height: int}\npub let one = 1\n";
+    let two = "pub type t = {height: int}\npub let two = 2\n";
+    let files = [
+        ("Other.hex", "pub let tall = x => x.height\n"),
+        ("One.hex", one),
+        ("Two.hex", two),
+    ];
+    let [a, b, c] = ["let a = Other.tall", "let b = One.one", "let c = Two.two"];
+    for lines in [[a, b, c], [c, b, a]] {
+        let shown = with_uses(&lines, &files);
+        assert!(
+            shown.contains("cannot tell which type has this field `height`"),
+            "{shown}"
+        );
+    }
+    let user = "pub type person = {height: int}\nlet a = Other.tall\n";
+    let shown = program(user, &files[..1]);
+    assert!(shown.contains("no type has a field `height`"), "{shown}");
+    let below = "let tall = x => x.height\ntype person = {height: int}\n";
+    let shown = program(below, &[]);
+    assert!(shown.contains("no type has a field `height`"), "{shown}");
+}
+
 #[test]
 fn a_record_of_this_file_comes_before_one_of_another() {
     // D373: whatever the other type is, `b` is chosen, in a literal, in a

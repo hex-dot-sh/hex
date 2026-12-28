@@ -65,7 +65,8 @@
 //! [`Type::Error`], and the values passed to them are poisoned (see
 //! [`Subst::poison`]), so they cause no errors until their milestone.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
@@ -334,6 +335,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         lacks_impls: 0,
         type_items: HashMap::new(),
         later_types: HashMap::new(),
+        declared: HashMap::new(),
+        near: RefCell::default(),
         top_let: None,
         wildcard_types: HashMap::new(),
         name_types: HashMap::new(),
@@ -350,18 +353,26 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         index_reads: HashSet::new(),
     };
     checker.prelude();
-    // Each file after the files it uses (D14); `opaque` aliases match their
-    // representation only in their own file (D29).
-    for loaded in &res.files {
-        checker.file = loaded.id;
-        checker.subst.transparent.clear();
-        checker.items(&loaded.module.items);
-        checker.exposed(&loaded.module.items, Visibility::Public);
+    // Each file after the files it uses (D14).
+    let files = (res.files.iter())
+        .map(|loaded| (loaded.id, loaded.module.items.as_slice()))
+        .chain([(0, module.items.as_slice())]);
+    // Every file's types before any file's values, so what a value's fields
+    // say about its type does not depend on the order of files (D411).
+    // `opaque` aliases match their representation only in their own file
+    // (D29).
+    let mut transparent = Vec::new();
+    for (id, items) in files.clone() {
+        checker.file = id;
+        checker.declarations(items);
+        transparent.push(std::mem::take(&mut checker.subst.transparent));
     }
-    checker.file = 0;
-    checker.subst.transparent.clear();
-    checker.items(&module.items);
-    checker.exposed(&module.items, Visibility::Public);
+    for ((id, items), transparent) in files.zip(transparent) {
+        checker.file = id;
+        checker.subst.transparent = transparent;
+        checker.items(items);
+        checker.exposed(items, Visibility::Public);
+    }
     checker.derive_requests();
     checker.read_lambdas(module);
     checker.finish()
@@ -573,6 +584,11 @@ struct Checker<'a> {
     /// their types, so `@Query.Table.references(team)` reads a table
     /// declared below it in the same file, declaring it early (D186).
     later_types: HashMap<DefId, (TypeItem, Vec<Decorator>)>,
+    /// What [`Checker::declarations`] reported, by the item it is about,
+    /// for [`Checker::items`] to report in the order of the code.
+    declared: HashMap<Declared, Vec<Diagnostic>>,
+    /// The files around the current one, once a field asks for them.
+    near: RefCell<Near>,
     /// The value of the `let` at the top of a module being checked, where a
     /// schema may be written (D140 point 6).
     top_let: Option<Span>,
@@ -613,6 +629,36 @@ struct Checker<'a> {
     in_place: bool,
     /// Reads `xs[i]`, whose type is `option`, for the mismatch help (D343).
     index_reads: HashSet<Span>,
+}
+
+/// The errors of a list of items that [`Checker::declarations`] found.
+#[derive(PartialEq, Eq, Hash)]
+enum Declared {
+    /// In its traits and the heads of its `impl`s and derives, by the span
+    /// of the list's first item.
+    Heads(Span),
+    /// In the `type` item at this span, and its derives.
+    Type(Span),
+}
+
+/// The files that `file` uses and those that use it, through others too.
+#[derive(Default)]
+struct Near {
+    file: Option<u32>,
+    uses: HashSet<u32>,
+    used_by: HashSet<u32>,
+}
+
+/// How far a type is from the current file: of the types a field may
+/// choose, the nearest one is chosen (§7, D411).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Distance {
+    /// In this file, or in the module this file tests.
+    Own,
+    /// In a file this one uses, directly or through others.
+    Used,
+    /// In another file of the program.
+    Other,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -1438,8 +1484,12 @@ impl Checker<'_> {
 
     // Items and bindings.
 
-    fn items(&mut self, items: &[Item]) {
+    /// Declares the traits, the `impl` heads and the types of `items`, with
+    /// what the types derive, before any value is checked. Its errors wait
+    /// for [`Checker::items`].
+    fn declarations(&mut self, items: &[Item]) {
         let stdlib = self.res.stdlib_files.contains(&self.file);
+        let reported = self.out.diagnostics.len();
         // Traits first, so an `impl` above its trait knows it (T99), then
         // the heads of `impl`s, so code above an `impl` uses it (T100).
         for item in items {
@@ -1470,6 +1520,56 @@ impl Checker<'_> {
             .any(|item| matches!(item.kind, ItemKind::Impl { .. }))
         {
             self.mark_lacks();
+        }
+        if let Some(first) = items.first() {
+            self.declared_with(Declared::Heads(first.span), reported);
+        }
+        for item in items {
+            self.type_vars.clear();
+            match &item.kind {
+                ItemKind::Module { items, .. } => self.declarations(items),
+                ItemKind::Type(type_item) => {
+                    let reported = self.out.diagnostics.len();
+                    self.type_item(type_item, &item.decorators);
+                    for (def, decorators) in type_item.each(&item.decorators) {
+                        if let Some(&id) = self.res.bindings.get(&def.name.span) {
+                            let entry = (def.clone(), decorators.to_vec());
+                            self.type_items.insert(id, entry);
+                        }
+                    }
+                    // Each type of a `type rec` with its own derives (R25,
+                    // D368).
+                    for view in item.type_views() {
+                        let ItemKind::Type(type_item) = &view.kind else {
+                            continue;
+                        };
+                        self.type_derives(&view, type_item);
+                    }
+                    self.declared_with(Declared::Type(item.span), reported);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Keeps the errors since `reported` for `item`.
+    fn declared_with(&mut self, item: Declared, reported: usize) {
+        let found = self.out.diagnostics.split_off(reported);
+        if !found.is_empty() {
+            self.declared.insert(item, found);
+        }
+    }
+
+    /// Reports what [`Checker::declarations`] found in `item`.
+    fn report_declared(&mut self, item: Declared) {
+        let found = self.declared.remove(&item).unwrap_or_default();
+        self.out.diagnostics.extend(found);
+    }
+
+    fn items(&mut self, items: &[Item]) {
+        let stdlib = self.res.stdlib_files.contains(&self.file);
+        if let Some(first) = items.first() {
+            self.report_declared(Declared::Heads(first.span));
         }
         for item in items {
             self.type_vars.clear();
@@ -1537,21 +1637,7 @@ impl Checker<'_> {
                     if !stdlib {
                         self.field_decorators(type_item, &item.decorators);
                     }
-                    self.type_item(type_item, &item.decorators);
-                    for (def, decorators) in type_item.each(&item.decorators) {
-                        if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                            let entry = (def.clone(), decorators.to_vec());
-                            self.type_items.insert(id, entry);
-                        }
-                    }
-                    // Each type of a `type rec` with its own derives (R25,
-                    // D368).
-                    for view in item.type_views() {
-                        let ItemKind::Type(type_item) = &view.kind else {
-                            continue;
-                        };
-                        self.type_derives(&view, type_item);
-                    }
+                    self.report_declared(Declared::Type(item.span));
                 }
                 ItemKind::Trait { .. } => {}
                 ItemKind::Derive(derive) => self.derive_block(derive),
@@ -5229,12 +5315,6 @@ impl Checker<'_> {
         self.sees_inside(self.res.def(id).file)
     }
 
-    /// The type of `ids` that is this file's own, when only one is.
-    fn only_own(&self, ids: &[DefId]) -> Option<DefId> {
-        let mut own = ids.iter().copied().filter(|id| self.is_own(*id));
-        own.next().filter(|_| own.next().is_none())
-    }
-
     /// Whether the current file may write the name of the type `id`: it and
     /// the modules around it are visible here, and the stdlib sees no type
     /// of the program.
@@ -5263,10 +5343,71 @@ impl Checker<'_> {
         self.can_name(id) && (!opaque || self.is_own(id))
     }
 
-    /// The fields of the types that may be chosen here, for a suggestion.
-    fn known_fields(&self) -> Vec<&str> {
+    /// The types with a field `name` that the use of it at `at` may choose,
+    /// whatever file they are in (D411): not one declared further down this
+    /// file, nor one of a file that uses this one, which no annotation here
+    /// could name.
+    fn owners(&self, name: &str, at: Span) -> Vec<DefId> {
+        (self.fields.get(name).into_iter().flatten().copied())
+            .filter(|id| self.can_infer(*id) && self.declared_before(*id, at))
+            .collect()
+    }
+
+    fn declared_before(&self, id: DefId, at: Span) -> bool {
+        let def = self.res.def(id);
+        match def.file == self.file {
+            true => def.span.is_none_or(|span| span.start < at.start),
+            false => self.is_own(id) || !self.near().used_by.contains(&def.file),
+        }
+    }
+
+    /// The files this one uses and those that use it.
+    fn near(&self) -> std::cell::Ref<'_, Near> {
+        if self.near.borrow().file != Some(self.file) {
+            // A test file sees what its module does.
+            let own: Vec<u32> = (0..self.res.file_names.len() as u32)
+                .filter(|file| self.sees_inside(*file))
+                .collect();
+            *self.near.borrow_mut() = Near {
+                file: Some(self.file),
+                uses: reached(&own, |file| self.res.file_uses.get(&file)),
+                used_by: reached(&own, |file| self.res.file_used_by.get(&file)),
+            };
+        }
+        self.near.borrow()
+    }
+
+    fn distance(&self, id: DefId) -> Distance {
+        let file = self.res.def(id).file;
+        if self.is_own(id) {
+            Distance::Own
+        } else if self.near().uses.contains(&file) {
+            Distance::Used
+        } else {
+            Distance::Other
+        }
+    }
+
+    /// Those of `ids` nearest to the current file.
+    fn nearest(&self, ids: &[DefId]) -> Vec<DefId> {
+        if ids.len() < 2 {
+            return ids.to_vec();
+        }
+        let far: Vec<Distance> = ids.iter().map(|id| self.distance(*id)).collect();
+        let nearest = far.iter().min().copied();
+        (ids.iter().zip(&far))
+            .filter(|(_, distance)| Some(**distance) == nearest)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The fields of the types that may be chosen at `at`, for a
+    /// suggestion.
+    fn known_fields(&self, at: Span) -> Vec<&str> {
         (self.fields.iter())
-            .filter(|(_, ids)| ids.iter().any(|id| self.can_infer(*id)))
+            .filter(|(_, ids)| {
+                (ids.iter()).any(|id| self.can_infer(*id) && self.declared_before(*id, at))
+            })
             .map(|(name, _)| name.as_str())
             .collect()
     }
@@ -5281,6 +5422,7 @@ impl Checker<'_> {
         let owners = self.fields.get(&given.first()?.text)?;
         owners.iter().copied().find(|id| {
             !self.inline_records.contains(id)
+                && self.declared_before(*id, given[0].span)
                 && given.iter().all(|name| has(id, name))
                 && (self.can_name(*id) || package(self.res.def(*id).file) == package(self.file))
         })
@@ -5381,8 +5523,8 @@ impl Checker<'_> {
 
     /// The record type a literal without context builds: the one that has
     /// all its fields, preferring one that needs no other field, then the
-    /// one of this file. With several, the literal needs an annotation
-    /// (§7, D373).
+    /// nearest one. With several, the literal needs an annotation (§7, D373,
+    /// D411).
     fn record_from_fields(
         &mut self,
         span: Span,
@@ -5391,20 +5533,14 @@ impl Checker<'_> {
     ) -> Option<DefId> {
         let first = *given.first()?;
         let text = &first.text;
-        let owners: Vec<DefId> = self
-            .fields
-            .get(text)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|id| !self.inline_records.contains(id) && self.can_infer(*id))
-            .collect();
+        let mut owners = self.owners(text, first.span);
+        owners.retain(|id| !self.inline_records.contains(id));
         if owners.is_empty() {
             if let Some(id) = self.hidden_owner(given) {
                 // The caller reports the fields of an `opaque` type.
                 return (!self.private_type(id, first)).then_some(id);
             }
-            let known = self.known_fields();
+            let known = self.known_fields(first.span);
             let mut diagnostic =
                 Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
@@ -5458,7 +5594,7 @@ impl Checker<'_> {
                 };
                 let best = owners
                     .iter()
-                    .min_by_key(|id| (std::cmp::Reverse(count(id)), !self.is_own(**id)))
+                    .min_by_key(|id| (std::cmp::Reverse(count(id)), self.distance(**id)))
                     .copied();
                 return best;
             }
@@ -5478,8 +5614,9 @@ impl Checker<'_> {
         } else {
             &complete
         };
-        if let Some(one) = self.only_own(shown) {
-            return Some(one);
+        let shown = self.nearest(shown);
+        if let [one] = shown.as_slice() {
+            return Some(*one);
         }
         let names: Vec<String> = shown
             .iter()
@@ -5497,8 +5634,8 @@ impl Checker<'_> {
     }
 
     /// The type of `value.name`, where `value` has type `ty`. When `ty` is
-    /// not known yet, the record type is the one that declares `name`, which
-    /// must be unique, or the only one of this file (§7, D373).
+    /// not known yet, the record type is the nearest one that declares `name`,
+    /// which must be the only one that near (§7, D373, D411).
     fn field(&mut self, ty: &Type, name: &Name) -> Type {
         if let Some(found) = self.derive_field(ty, name) {
             return found;
@@ -5515,11 +5652,7 @@ impl Checker<'_> {
                 (id, args)
             }
             Type::Var(var) if !self.subst.is_rigid(var) => {
-                let mut owners = self.fields.get(text).cloned().unwrap_or_default();
-                owners.retain(|id| self.can_infer(*id));
-                if let Some(one) = self.only_own(&owners) {
-                    owners = vec![one];
-                }
+                let mut owners = self.nearest(&self.owners(text, name.span));
                 if owners.is_empty() {
                     if let Some(id) = self.hidden_owner(&[name]) {
                         if self.private_type(id, name) {
@@ -5532,7 +5665,7 @@ impl Checker<'_> {
                 }
                 match owners.as_slice() {
                     [] => {
-                        let known = self.known_fields();
+                        let known = self.known_fields(name.span);
                         let help = closest(text, known).map(|s| format!("did you mean `{s}`?"));
                         let mut diagnostic =
                             Diagnostic::error(format!("no type has a field `{text}`"), name.span)
@@ -7646,6 +7779,20 @@ fn is_value(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// The files that `next` leads to from `files`, through others too.
+fn reached<'a>(files: &[u32], next: impl Fn(u32) -> Option<&'a BTreeSet<u32>>) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    let mut open = files.to_vec();
+    while let Some(file) = open.pop() {
+        for &other in next(file).into_iter().flatten() {
+            if found.insert(other) {
+                open.push(other);
+            }
+        }
+    }
+    found
 }
 
 /// The spans of the type names written in `ty`.

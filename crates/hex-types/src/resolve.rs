@@ -17,7 +17,7 @@
 //! the end of the block or module, and `include` also makes them members.
 //! Names in stdlib modules (`Float.pi`) are left for T33 and not reported.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
@@ -414,6 +414,10 @@ pub struct Resolution {
     /// The module name of each file by id, such as `Geometry`; empty for a
     /// file resolved alone and for the prelude.
     pub file_modules: Vec<String>,
+    /// The files each file names a module of, and the files that name one
+    /// of its own, by id: how near a type is to a file (D411).
+    pub file_uses: HashMap<u32, BTreeSet<u32>>,
+    pub file_used_by: HashMap<u32, BTreeSet<u32>>,
     /// The files of the stdlib (T33), by id.
     pub stdlib_files: HashSet<u32>,
     /// The parameters of stdlib functions that change the caller's
@@ -2562,6 +2566,12 @@ impl<'a> Resolver<'a> {
     /// program's module otherwise: a file or directory of the program, or
     /// a dependency mounted under that name.
     fn stdlib_module(&mut self, name: &str, at: Span) -> FileState {
+        let state = self.find_stdlib_module(name, at);
+        self.note_use(state, at);
+        state
+    }
+
+    fn find_stdlib_module(&mut self, name: &str, at: Span) -> FileState {
         let key = vec![STD_COPY.to_string(), name.to_string()];
         if let Some(&state) = self.file_state.get(&key) {
             if let FileState::Loading(_) = state {
@@ -2596,6 +2606,27 @@ impl<'a> Resolver<'a> {
     }
 
     fn file_module(&mut self, path: &[String], at: Span) -> FileState {
+        let state = self.find_file_module(path, at);
+        self.note_use(state, at);
+        state
+    }
+
+    /// Notes that the code at `at` uses the file of a module.
+    fn note_use(&mut self, state: FileState, at: Span) {
+        let FileState::Done(def) = state else {
+            return;
+        };
+        // The code of a test file is read as its module's.
+        let test = |(span, _): &&(Span, u32)| span.start <= at.start && at.end <= span.end;
+        let from = (self.test_files.iter().find(test)).map_or(self.file, |(_, id)| *id);
+        let used = self.res.def(def).file;
+        if from != used {
+            self.res.file_uses.entry(from).or_default().insert(used);
+            self.res.file_used_by.entry(used).or_default().insert(from);
+        }
+    }
+
+    fn find_file_module(&mut self, path: &[String], at: Span) -> FileState {
         if let Some(&state) = self.file_state.get(path) {
             if let FileState::Loading(_) = state {
                 if !self.prelude_names_root(path) {

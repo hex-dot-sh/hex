@@ -13176,3 +13176,90 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Di luar repo ini:** paket htmx, Turso, Ui dan Cloudflare masih memakai
   `?` dan harus diubah sebelum memakai versi ini.
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-28] D411. Cek tipe per file di banyak thread
+- **Konteks:** sesudah D406, cek tipe adalah tahap terbesar yang masih di
+  satu thread: sekitar 0,40 s dari build 100.000 baris (217 file). Diukur
+  2026-12-28, di mesin yang sedang dipakai:
+
+  | Bagian | Waktu |
+  | --- | ---: |
+  | Isi file, satu demi satu (terlama satu file: 6 ms) | 0,27 s |
+  | Closure dan `let mut` (`escape`) | 0,07 s |
+  | Menyelesaikan 353.588 tipe ekspresi (`finish`) | 0,04 s |
+  | Membaca query (`read_lambdas`) | 0,02 s |
+
+- **Opsi cara:**
+  - (a) Paralel: setiap file dicek oleh `Checker` sendiri, begitu semua file
+    yang dipakainya selesai. Berlaku juga untuk build pertama.
+  - (b) Cache di disk per file. Span dan `DefId` bernomor untuk seluruh
+    program, jadi satu edit menggeser nomor semua file sesudahnya. Penurunan
+    ke IR juga membaca semua tipe ekspresi, jadi semuanya tetap harus
+    dimuat. Lebih rumit, dan cache yang salah berarti error tipe yang
+    hilang.
+  - **Usulan:** (a).
+- **Yang menghalangi:** hasil cek satu file sekarang bisa bergantung pada
+  file yang tidak dipakainya. Dicoba 2026-12-28:
+  - `Store.box` adalah `Shared.make([])`, tipenya belum diketahui. `A`
+    memakainya dengan `int`, `B` dengan `string`. Yang dibaca lebih dulu
+    menang, dan errornya muncul di file yang lain.
+  - `pub let tall = x => x.height + 1` di `Other`, yang tidak menyebut
+    `Point`. Kalau `main` menyebut `Point` sebelum `Other`, program lolos;
+    kalau urutannya ditukar, `Other` gagal dengan "no type has a field
+    `height`".
+- **Arahan (Damaera, 2026-12-28):** program Hex harus bisa berjalan dengan
+  minim anotasi. Dua usulan pertama (tipe nilai `pub` wajib jelas di filenya,
+  dan nama field hanya dicari di modul yang dipakai) ditolak, karena
+  menambah anotasi.
+- **Usulan 1, nama field (mengubah D373):** calonnya tipe dari semua file
+  program, tidak bergantung urutan. Yang terdekat menang: file itu sendiri,
+  lalu modul yang dipakainya (langsung atau tidak), lalu file lain. Anotasi
+  hanya diminta kalau di tingkat terdekat ada lebih dari satu. Aturan D373
+  tentang tipe yang boleh dipakai tetap.
+  - Contoh `Other` di atas selalu lolos, dan sebagian kode yang sekarang
+    ambigu menjadi lolos.
+  - Yang bisa menjadi error: field yang hanya ada di dua tipe atau lebih,
+    semuanya di file yang tidak dipakai. Sekarang itu lolos atau gagal
+    menurut urutan file.
+- **Usulan 2, nilai `pub` yang tipenya belum diketahui di filenya:** tetap
+  ditentukan pemakainya, tanpa anotasi. Kalau dua pemakai berbeda, itu tetap
+  error, dan pesannya menunjuk kedua pemakaian.
+- **Rancangan (a):**
+  1. Resolver mencatat file mana yang dipakai setiap file.
+  2. Deklarasi `type` semua file dibaca dulu, sebelum isi fungsi mana pun:
+     isinya hanya anotasi, jadi tidak butuh hasil cek fungsi. Lalu usulan 1
+     dan 2 dibuat, masih di satu thread, dengan test yang menukar urutan
+     file. `examples/`, `site/`, `lib/` dan paket htmx, Turso, Ui,
+     Cloudflare harus tetap lolos tanpa anotasi baru.
+  3. Keadaan `Checker` dipisah: milik file (substitusi, literal, frame), dan
+     hasil yang dibaca file lain (tipe, skema, `impl`, trait, tabel). Hasil
+     terbit sekali saat file selesai, dan tidak berubah lagi. Kalau nilai
+     `pub` sebuah file masih punya tipe terbuka (usulan 2), file yang
+     memakainya, langsung atau tidak, dicek berurutan seperti sekarang.
+  4. `finish` dan `read_lambdas` ikut per file. Nomor query dan variabel
+     tipe, urutan `impl`, dan urutan error disusun ulang menurut urutan
+     file, supaya tidak bergantung pada thread.
+  5. `escape` per file dengan urutan yang sama.
+  6. Baru dijalankan di banyak thread, dengan `threads::each_on`.
+- **Pengaman:** hasil dengan `HEX_BUILD_THREADS=1` dan banyak thread harus
+  sama: error yang sama dengan urutan yang sama, dan binary identik byte
+  demi byte. Langkah 2 sampai 5 bisa digabung ke `main` satu per satu.
+- **Perkiraan, belum diukur:** 0,40 s menjadi 0,10–0,15 s di proyek uji, yang
+  modulnya hampir tidak saling memakai (rantai terpanjang 1% dari baris).
+  Di proyek yang modulnya berantai hasilnya jauh lebih kecil: rantai
+  terpanjang `site/web` 50% dan paket Ui 64%, jadi paling cepat 1,5–2 kali.
+  Proyek itu di bawah 10.000 baris, dan cek tipenya sudah puluhan ms.
+- **Usulan 1 dibuat (Damaera, 2026-12-28):**
+  - `Checker::declarations` membaca trait, kepala `impl`, tipe dan derive
+    semua file dulu; `Checker::items` lalu mengecek nilainya. Error tetap
+    dilaporkan menurut urutan kode.
+  - Resolver mencatat file mana yang dipakai setiap file (`file_uses`).
+  - Bukan calon, seperti sebelumnya: tipe yang dideklarasikan di bawah
+    pemakaiannya di file yang sama, dan tipe di file yang memakai file ini,
+    karena anotasi di sini tidak bisa menyebutnya.
+  - Dicek: semua contoh, situs dan bench, paket htmx dan Turso, juga Ui dan
+    Cloudflare dengan compiler branch `wasm`. Hasilnya sama dengan
+    sebelumnya, tanpa anotasi baru. Binary yang dibandingkan identik, dan
+    waktu build tidak berubah.
+- **Nomor:** D407 sampai D410 dipakai yang lain.
+- **Status:** usulan 1 dibuat. Usulan 2 dan pengecekan paralel belum.
