@@ -34,6 +34,7 @@ type outcome<'a> = Failed | Done('a) | TimedOut
 let runScope: (scope => outcome<'a>) => outcome<'a>
 // Starts the closure on a new task of the scope; gives its number there,
 // or -1 when the scope has ended.
+@onTask(1)
 let spawnRaw: (scope, () => outcome<'a>) => int
 // The outcome of a task of the scope, once it has finished; `Failed` as
 // soon as any task of the scope panicked.

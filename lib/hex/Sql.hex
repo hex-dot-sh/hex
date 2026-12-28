@@ -187,6 +187,7 @@ pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
 
 // `transaction` begun by `begin`: `db.begin`, or `db.beginMigration` for
 // `Query.migrate` (T228).
+@runsHere(1)
 pub(package) let transactionWith = (
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   f: t<'d> => result<'a, 'e>,
@@ -278,6 +279,7 @@ switch Sqlite.connect("sqlite::memory:") {
 }
 ```
 */
+@runsHere(1)
 pub let transaction = (
   db: t<'d>,
   f: t<'d> => result<'a, 'e>,
@@ -470,6 +472,7 @@ Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("
 Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
   ```
   */
+  @runsHere(1)
   pub let use = (
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,

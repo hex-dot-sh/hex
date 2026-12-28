@@ -127,6 +127,7 @@ pub const LANGUAGE_DECORATORS: &[&str] = &[
     "noWildcard",
     "inout",
     "givesBack",
+    "runsHere",
     "stores",
     "onTask",
     // What marks the attributes of a derive written in Hex (D329).

@@ -435,6 +435,7 @@ let wsClose: (wsSocket, int, string) => unit
 let wsFinish: wsSocket => unit
 // Runs the closure on the request's task once the request is done and its
 // arena freed: a WebSocket's session (D200).
+@stores(1)
 let wsLater: (raw, () => unit) => unit
 // Whether the running task was cancelled, and unwinding it then.
 let cancelled: () => bool

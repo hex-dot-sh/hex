@@ -956,6 +956,10 @@ pub enum ClosureMark {
     Stores,
     /// Runs it on another task: `@onTask(i)`.
     OnTask,
+    /// Runs it before the call returns, on the same task, though its body
+    /// looks as if it did not: `@runsHere(i)`, for a function that runs the
+    /// closure through `Task.isolate` and lets its panic go on.
+    Here,
 }
 
 /// A file read for a module.
@@ -4091,7 +4095,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// The internal attributes of a stdlib declaration: `@inout(0)`,
-    /// `@stores(2)`, `@onTask(0, 1)`, `@givesBack(1)` (see [`crate::stdlib`]).
+    /// `@stores(2)`, `@onTask(0, 1)`, `@runsHere(1)`, `@givesBack(1)` (see
+    /// [`crate::stdlib`]).
     fn stdlib_marks(&mut self, item: &Item, id: DefId) {
         match &item.kind {
             ItemKind::LetDecl { annotation, .. } => self.value_params(id, Some(annotation), None),
@@ -4120,11 +4125,11 @@ impl<'a> Resolver<'a> {
                         self.res.gives_back.insert(id, index);
                     }
                 }
-                "stores" | "onTask" => {
-                    let mark = if name.text == "stores" {
-                        ClosureMark::Stores
-                    } else {
-                        ClosureMark::OnTask
+                "stores" | "onTask" | "runsHere" => {
+                    let mark = match name.text.as_str() {
+                        "stores" => ClosureMark::Stores,
+                        "onTask" => ClosureMark::OnTask,
+                        _ => ClosureMark::Here,
                     };
                     let marks = self.res.closure_marks.entry(id).or_default();
                     marks.extend(indices.into_iter().map(|i| (i, mark)));

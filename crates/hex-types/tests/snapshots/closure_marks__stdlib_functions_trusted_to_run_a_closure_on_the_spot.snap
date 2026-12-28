@@ -1,0 +1,34 @@
+---
+source: crates/hex-types/tests/closure_marks.rs
+expression: "out.join(\"\\n\")"
+---
+core/Array.hex.sort 1: native
+core/Constructors.hex.find 1: native
+core/Constructors.hex.list 0: native
+core/Constructors.hex.match 1: native
+core/Fields.hex.build 0: native
+core/Fields.hex.fold 2: native
+core/Fields.hex.list 0: native
+core/Fields.hex.map 1: native
+core/Fields.hex.tryBuild 0: native
+core/Map.hex.update 3: native
+core/Shared.hex.givesBack 0: native
+core/Task.hex.runCaught 0: native
+core/Task.hex.runScope 0: native
+core/Task.hex.runTimed 0: native
+hex/Crypto.hex.seededRun 1: native
+hex/Env.hex.varsRun 1: native
+hex/Fs.hex.memoryRun 1: native
+hex/Http.hex.mockRun 1: native
+hex/Log.hex.collectRun 1: native
+hex/Process.hex.mockRun 1: native
+hex/Query.hex.filter 1: native
+hex/Query.hex.find 1: native
+hex/Query.hex.map 1: native
+hex/Query.hex.sortBy 1: native
+hex/Query.hex.update 1: native
+hex/Sql.hex.Pool.use 1: @runsHere
+hex/Sql.hex.transaction 1: @runsHere
+hex/Sql.hex.transactionWith 1: @runsHere
+hex/Test.hex.runRaw 1: native
+hex/Time.hex.fixedRun 1: native

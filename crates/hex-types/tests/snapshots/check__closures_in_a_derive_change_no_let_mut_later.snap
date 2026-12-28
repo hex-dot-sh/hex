@@ -1,0 +1,28 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Enc = { let enc: self => int }\nderive Enc for record = {\n  let enc = value => {\n    let mut n = 0\n    let _ = Fields.map(value, _ => { n = n + 1 })\n    let _ = Task.both(() => { n = n + 1 }, () => { n = n + 1 })\n    n\n  }\n}\n\"#)"
+---
+
+error: `Task.both` runs this closure on another task
+ --> test.hex:6:31
+  |
+4 |     let mut n = 0
+  |             - declared outside the closure
+...
+6 |     let _ = Task.both(() => { n = n + 1 }, () => { n = n + 1 })
+  |             --------- the closure is passed here
+  |                               ^ so it cannot change `n` here
+  |
+  = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`
+
+error: `Task.both` runs this closure on another task
+ --> test.hex:6:52
+  |
+4 |     let mut n = 0
+  |             - declared outside the closure
+...
+6 |     let _ = Task.both(() => { n = n + 1 }, () => { n = n + 1 })
+  |             --------- the closure is passed here
+  |                                                    ^ so it cannot change `n` here
+  |
+  = help: a `let mut` variable cannot cross tasks; return the result instead of changing `n`, or keep data that many tasks change in `Shared`

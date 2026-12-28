@@ -1,0 +1,54 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let rest = (f: (int, int) => int) => f(1, ...)\nlet hole = (f: int => int) => f(_)\nlet piped = (f: (int, int) => int) => 1->f(...)\nlet now = (f: (int, int) => int) => f(1, 2)\n\nlet a = () => {\n  let mut n = 0\n  rest((_, k) => { n = n + k\n    n })\n}\nlet b = () => {\n  let mut n = 0\n  hole(k => { n = n + k\n    n })\n}\nlet c = () => {\n  let mut n = 0\n  piped((_, k) => { n = n + k\n    n })\n}\nlet fine = () => {\n  let mut n = 0\n  now((_, k) => { n = n + k\n    n })\n}\n\"#)"
+---
+rest: ((int, int) => int) => int => int
+hole: (int => int) => int => int
+piped: ((int, int) => int) => int => int
+now: ((int, int) => int) => int
+a: () => int => int
+b: () => int => int
+c: () => int => int
+fine: () => int
+
+error: `rest` may keep this closure and call it after this function returns
+ --> test.hex:8:20
+  |
+1 | let rest = (f: (int, int) => int) => f(1, ...)
+  |                                      - `rest` keeps `f` here
+...
+7 |   let mut n = 0
+  |           - declared outside the closure
+8 |   rest((_, k) => { n = n + k
+  |   ---- the closure is passed here
+  |                    ^ so it cannot change `n` here
+  |
+  = help: change `n` outside the closure, or have the closure return the new value
+
+error: `hole` may keep this closure and call it after this function returns
+  --> test.hex:13:15
+   |
+ 2 | let hole = (f: int => int) => f(_)
+   |                               - `hole` keeps `f` here
+...
+12 |   let mut n = 0
+   |           - declared outside the closure
+13 |   hole(k => { n = n + k
+   |   ---- the closure is passed here
+   |               ^ so it cannot change `n` here
+   |
+   = help: change `n` outside the closure, or have the closure return the new value
+
+error: `piped` may keep this closure and call it after this function returns
+  --> test.hex:18:21
+   |
+ 3 | let piped = (f: (int, int) => int) => 1->f(...)
+   |                                          - `piped` keeps `f` here
+...
+17 |   let mut n = 0
+   |           - declared outside the closure
+18 |   piped((_, k) => { n = n + k
+   |   ----- the closure is passed here
+   |                     ^ so it cannot change `n` here
+   |
+   = help: change `n` outside the closure, or have the closure return the new value

@@ -3,9 +3,10 @@
 //! For every function bound to a name, each parameter is either
 //! only used on the spot, or may keep what it receives: it is stored,
 //! returned, captured by a closure that may run later, or passed to a
-//! parameter that keeps it. The stdlib is marked by hand (see
-//! [`STDLIB`]). Recursion is handled by starting from "nothing is kept" and
-//! walking the module again until nothing changes.
+//! parameter that keeps it. A function of the stdlib is marked by hand
+//! where its body does not tell: it is native, or `@runsHere`. Recursion is
+//! handled by starting from "nothing is kept" and walking the module again
+//! until nothing changes.
 //!
 //! A closure may change a `let mut` variable declared outside it only when
 //! it is written directly as an argument to a parameter that is used on the
@@ -52,6 +53,7 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
         res,
         params: HashMap::new(),
         param_of: HashMap::new(),
+        closure_aliases: HashSet::new(),
         depth: HashMap::new(),
         closures: Vec::new(),
         registering: true,
@@ -96,6 +98,9 @@ struct Param {
     id: Option<DefId>,
     /// Where it is first kept, if anywhere.
     kept: Option<Kept>,
+    /// Whether a call can give it a closure, as its annotation tells: not
+    /// one typed `array<'a>` or `string`.
+    closure: bool,
 }
 
 /// Where a parameter is kept, and whether it goes to another task there.
@@ -195,6 +200,7 @@ enum Callee {
         span: Span,
     },
     Stdlib {
+        id: Option<DefId>,
         name: String,
         span: Span,
         marks: Vec<(usize, ClosureMark)>,
@@ -218,6 +224,9 @@ struct Walker<'a> {
     params: HashMap<DefId, Vec<Param>>,
     /// The function and index of each of those parameters.
     param_of: HashMap<DefId, (DefId, usize)>,
+    /// The declared types that name a type a closure can have, as
+    /// `Http.middleware`.
+    closure_aliases: HashSet<DefId>,
     /// How many closures enclose each binding.
     depth: HashMap<DefId, usize>,
     /// The closures around the current expression, outermost first.
@@ -249,11 +258,23 @@ impl Walker<'_> {
                 ItemKind::Let(binding) => self.let_binding(binding),
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),
                 ItemKind::Module { items, .. } | ItemKind::Impl { items, .. } => self.items(items),
+                ItemKind::Derive(derive) => self.items(&derive.items),
+                // No other module can give a closure for an `opaque` type.
+                ItemKind::Type(item) if !item.opaque => {
+                    for def in &item.defs {
+                        let TypeBody::Alias(target) = &def.body else {
+                            continue;
+                        };
+                        if self.may_be_closure(target) {
+                            if let Some(&id) = self.res.bindings.get(&def.name.span) {
+                                self.closure_aliases.insert(id);
+                            }
+                        }
+                    }
+                }
                 ItemKind::LetDecl { .. }
                 | ItemKind::Type(_)
                 | ItemKind::Trait { .. }
-                // Checked and lowered from T407 on.
-                | ItemKind::Derive(_)
                 | ItemKind::Open(_)
                 | ItemKind::Include(_) => {}
             }
@@ -301,6 +322,9 @@ impl Walker<'_> {
         self.closures.push(Closure { span, runs });
         let mut params = Vec::new();
         for param in &function.params {
+            let (ParamKind::Positional { annotation, .. } | ParamKind::Labeled { annotation, .. }) =
+                &param.kind;
+            let closure = annotation.as_ref().is_none_or(|ty| self.may_be_closure(ty));
             let (label, id) = match &param.kind {
                 ParamKind::Positional { pattern, .. } => {
                     self.bind(pattern);
@@ -323,6 +347,7 @@ impl Walker<'_> {
                 label,
                 id,
                 kept: None,
+                closure,
             });
         }
         if let Some(named) = named {
@@ -492,7 +517,13 @@ impl Walker<'_> {
         });
         let kind = self.callee(callee);
         if !matches!(callee.kind, ExprKind::Constructor(_)) {
-            self.expr(callee, Usage::Called);
+            // `f(1, ...)` does not call `f`: the new function keeps it, to
+            // call it later.
+            let usage = match partial {
+                Some(span) => Usage::Passed(Runs::Later(Reason::Partial(span))),
+                None => Usage::Called,
+            };
+            self.expr(callee, usage);
         }
         let positional: Vec<&Expr> = piped
             .into_iter()
@@ -599,6 +630,7 @@ impl Walker<'_> {
                 let labels = self.res.label_marks.get(&id).cloned().unwrap_or_default();
                 let values = self.res.value_params.get(&id).cloned().unwrap_or_default();
                 Callee::Stdlib {
+                    id: Some(id),
                     name,
                     span,
                     marks,
@@ -627,6 +659,7 @@ impl Walker<'_> {
                     .find(|(n, _)| *n == name)
                     .map_or(Vec::new(), |(_, marks)| marks.to_vec());
                 Callee::Stdlib {
+                    id: None,
                     name,
                     span,
                     marks,
@@ -638,19 +671,38 @@ impl Walker<'_> {
         }
     }
 
+    /// Whether a closure can be given to a parameter typed `ty`: a function,
+    /// an `option` of one, a type variable, or an alias of these.
+    fn may_be_closure(&self, ty: &TypeExpr) -> bool {
+        match &ty.kind {
+            TypeExprKind::Function { .. } | TypeExprKind::Var(_) => true,
+            TypeExprKind::Tuple(_) => false,
+            TypeExprKind::Named { path, args } => {
+                let name = path.last();
+                match self.res.uses.get(&name.span) {
+                    Some(id) if self.res.def(*id).span.is_some() => {
+                        self.closure_aliases.contains(id)
+                    }
+                    _ => name.text == "option" && args.iter().any(|a| self.may_be_closure(a)),
+                }
+            }
+        }
+    }
+
+    /// The parameter of the function `id` that the argument `target` goes to.
+    fn param(&self, id: DefId, target: Target) -> Option<&Param> {
+        let params = self.params.get(&id)?;
+        match target {
+            Target::Positional(index) => params.iter().filter(|p| p.label.is_none()).nth(index),
+            Target::Labeled(label) => params.iter().find(|p| p.label.as_deref() == Some(label)),
+        }
+    }
+
     /// When `callee` runs a closure passed as the argument `target`.
     fn runs(&self, callee: &Callee, target: Target) -> Runs {
         match callee {
             Callee::Named { id, name, span } => {
-                let params = &self.params[id];
-                let param = match target {
-                    Target::Positional(index) => {
-                        params.iter().filter(|p| p.label.is_none()).nth(index)
-                    }
-                    Target::Labeled(label) => {
-                        params.iter().find(|p| p.label.as_deref() == Some(label))
-                    }
-                };
+                let param = self.param(*id, target);
                 let Some(param) = param else {
                     return Runs::Here;
                 };
@@ -668,6 +720,7 @@ impl Walker<'_> {
                 })
             }
             Callee::Stdlib {
+                id,
                 name,
                 span,
                 marks,
@@ -692,8 +745,17 @@ impl Walker<'_> {
                 match mark {
                     Some(ClosureMark::Stores) => Runs::Later(Reason::Stores(name.clone(), *span)),
                     Some(ClosureMark::OnTask) => Runs::Later(Reason::Task(name.clone(), *span)),
+                    Some(ClosureMark::Here) => Runs::Here,
                     None if value => Runs::Later(Reason::Value(name.clone(), *span)),
-                    None => Runs::Here,
+                    // Not marked: what its body does with it, if it has one.
+                    None => match (id.and_then(|id| self.param(id, target)))
+                        .filter(|param| param.closure)
+                        .and_then(|param| param.kept)
+                    {
+                        Some(kept) if kept.task => Runs::Later(Reason::Task(name.clone(), *span)),
+                        Some(_) => Runs::Later(Reason::Stores(name.clone(), *span)),
+                        None => Runs::Here,
+                    },
                 }
             }
             Callee::Opaque { name, span } => Runs::Later(Reason::Opaque(name.clone(), *span)),

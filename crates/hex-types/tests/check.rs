@@ -4088,3 +4088,82 @@ let otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)
 "#
     ));
 }
+
+#[test]
+fn a_function_filled_in_later_keeps_the_closure_it_is() {
+    // `f(1, ...)`, `f(_)` and `1->f(...)` give a function that calls `f`
+    // later, so a parameter used so is kept, and a closure that changes a
+    // `let mut` variable cannot be given for it. Taking it for a call let
+    // two tasks change the variable at once.
+    insta::assert_snapshot!(dump(
+        r#"let rest = (f: (int, int) => int) => f(1, ...)
+let hole = (f: int => int) => f(_)
+let piped = (f: (int, int) => int) => 1->f(...)
+let now = (f: (int, int) => int) => f(1, 2)
+
+let a = () => {
+  let mut n = 0
+  rest((_, k) => { n = n + k
+    n })
+}
+let b = () => {
+  let mut n = 0
+  hole(k => { n = n + k
+    n })
+}
+let c = () => {
+  let mut n = 0
+  piped((_, k) => { n = n + k
+    n })
+}
+let fine = () => {
+  let mut n = 0
+  now((_, k) => { n = n + k
+    n })
+}
+"#
+    ));
+}
+
+#[test]
+fn closures_the_stdlib_keeps_without_a_mark() {
+    // What a function of the stdlib does with a closure is read from its
+    // body when no mark tells it: the key of `rateLimit` runs on the task of
+    // each request. `Sql.transaction` runs its function on the spot.
+    insta::assert_snapshot!(dump(
+        r#"let limited = () => {
+  let mut n = 0
+  Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=_ => {
+    n = n + 1
+    "k"
+  })
+}
+let fine = (db: Sql.t<Sqlite.dialect>) => {
+  let mut n = 0
+  let done = Sql.transaction(db, _ => {
+    n = n + 1
+    Ok(n)
+  })
+  (done, n)
+}
+"#
+    ));
+}
+
+#[test]
+fn closures_in_a_derive_change_no_let_mut_later() {
+    // The body of a derive follows the rules of any function: `Fields.map`
+    // runs its closure on the spot, `Task.both` does not.
+    insta::assert_snapshot!(dump(
+        r#"trait Enc = { let enc: self => int }
+derive Enc for record = {
+  let enc = value => {
+    let mut n = 0
+    let _ = Fields.map(value, _ => { n = n + 1 })
+    let _ = Task.both(() => { n = n + 1 }, () => { n = n + 1 })
+    n
+  }
+}
+"#
+    ));
+}
