@@ -10,10 +10,13 @@
 // The title of a page is its `#` heading, and its address is the slug in the
 // name of the file (`01-hello.md` is `/learn/hello`). The `##` headings of a
 // page are its contents. Nothing of the text is in the code: a page keeps the
-// blocks Markdown gave it, as a chapter of the spec does (`Spec`).
+// blocks Markdown gave it.
 
 /** The three folders, each one a part of the site. */
 pub type group = Learn | Project | Guides
+
+/** A heading of a page, for the contents beside it. */
+pub type entry = {id: string, title: string}
 
 /**
 One file of `content/`. `file` is its name, for the message of an error;
@@ -29,7 +32,7 @@ pub type page = {
   id: string,
   heading: array<Markdown.inline>,
   blocks: Markdown.t,
-  entries: array<Spec.entry>,
+  entries: array<entry>,
   part: string,
 }
 
@@ -141,11 +144,30 @@ let titleOf = (
   ->Array.filterMap(found => found)
   ->Array.get(0)
 
-let entriesOf = (blocks: Markdown.t): array<Spec.entry> =>
+/** The text of some inline parts, without markup. */
+pub let rec plain = (inlines: array<Markdown.inline>): string =>
+  inlines
+  ->Array.map(inline =>
+    switch inline {
+    | Markdown.Text(text) => text
+    | Markdown.Code(text) => text
+    | Markdown.Emphasis(children) => plain(children)
+    | Markdown.Strong(children) => plain(children)
+    | Markdown.Strikethrough(children) => plain(children)
+    | Markdown.Link({url: _, title: _, children: children}) => plain(children)
+    | Markdown.Image({url: _, title: _, alt: alt}) => alt
+    | Markdown.SoftBreak => " "
+    | Markdown.HardBreak => " "
+    | Markdown.FootnoteReference(_) => ""
+    | Markdown.InlineHtml(_) => ""
+    })
+  ->Array.join("")
+
+let entriesOf = (blocks: Markdown.t): array<entry> =>
   blocks->Array.filterMap(block =>
     switch block {
     | Markdown.Heading({level: 2, id: id, children: children}) =>
-      Some({id: id, title: Spec.plain(children)})
+      Some({id: id, title: plain(children)})
     | _ => None
     })
 
@@ -171,7 +193,7 @@ pub let parse = (
       {
         file: file,
         slug: slug,
-        title: Spec.plain(heading),
+        title: plain(heading),
         id: id,
         heading: heading,
         blocks: blocks,

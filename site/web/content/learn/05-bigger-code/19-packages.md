@@ -100,6 +100,6 @@ Only failures are printed, then one line for the package. The next lessons come 
 
 The lesson [Tools](/learn/tools) has all the commands.
 
-The exact rules are in the reference: [Programs and packages](/reference/13-programs-and-packages).
+To look it up later: [hex.toml](/learn/syntax#hextoml).
 
 Next: dependencies.

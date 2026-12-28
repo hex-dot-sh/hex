@@ -6,9 +6,9 @@
 //   web --only-run             answers POST /run and nothing else (`Service`)
 //   web --build                writes it to dist/
 //   web --build --out-dir www
-//   web --spec-dir ../../docs/spec --doc-json target/doc/doc.json
+//   web --doc-json target/doc/doc.json
 
-/** The flags. `specDir` and `docJson` are where the pages read from. */
+/** The flags. `docJson` is where the pages of the library read from. */
 @deriving(Flag)
 pub type options = {
   build: bool,
@@ -16,7 +16,6 @@ pub type options = {
   preload: bool,
   port: int,
   outDir: string,
-  specDir: string,
   docJson: string,
 }
 
@@ -28,7 +27,6 @@ pub let defaults = (): options => {
   preload: false,
   port: 8080,
   outDir: "dist",
-  specDir: "../../docs/spec",
   docJson: "target/doc/doc.json",
 }
 

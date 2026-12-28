@@ -356,6 +356,23 @@ let docs = (): array<Html.Css.rule> => [
     results->descendant(Class("note")),
     {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")},
   ),
+  // On a phone a cell of code may take more lines, so that what it means
+  // beside it is on the screen too.
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [
+      rule(
+        Class(Aurelle.Prose.proseClass)
+        ->descendant(Td)
+        ->descendant(Html.Css.Selector.Code),
+        {whiteSpace: WhiteSpace.Normal},
+      ),
+      rule(
+        Class(Aurelle.Prose.proseClass)->descendant(Td->or(Th)),
+        {paddingLeft: Px(6), paddingRight: Px(6)},
+      ),
+    ],
+  ),
   // On a phone the box has a row of the bar to itself (`Aurelle.Nav`), and
   // the results are as wide as it.
   media(Media.MaxWidth(Aurelle.Tokens.narrow), [
@@ -445,27 +462,27 @@ let ideas = (): array<Html.Css.rule> => {
       list,
       {
         gridTemplateColumns: "minmax(0, 1fr) 360px minmax(0, 1fr)",
-        gridTemplateRows: "auto 1fr 1fr auto",
+        gridTemplateRows: "repeat(3, 1fr)",
         columnGap: Px(12),
-        rowGap: Px(20),
+        rowGap: Zero,
       },
     ),
     rule(Class("idea")->child(Class("mark")), {display: Display.None}),
     rule(
       Class("ideas-mark"),
-      {display: Display.Block, gridColumn: "2", gridRow: "2 / 4"},
+      {display: Display.Block, gridColumn: "2", gridRow: "1 / 4"},
     ),
     rule(
       Class("ideas-mark")->child(Class("mark")),
       {display: Display.Block, width: Px(360), height: Px(360)},
     ),
   ]
-  // Clockwise from the top: the column, the row and the side the text is on.
+  // Clockwise from the upper left: the column, the row and the side the text is on.
   for (n, column, row, side) in [
-    (1, "2", "1", TextAlign.Center),
-    (2, "3", "2", TextAlign.Left),
-    (3, "3", "3", TextAlign.Left),
-    (4, "2", "4", TextAlign.Center),
+    (1, "1", "1", TextAlign.Right),
+    (2, "3", "1", TextAlign.Left),
+    (3, "3", "2", TextAlign.Left),
+    (4, "3", "3", TextAlign.Left),
     (5, "1", "3", TextAlign.Right),
     (6, "1", "2", TextAlign.Right),
   ] {
@@ -604,7 +621,7 @@ pub let landing = (): array<Html.Css.rule> => Array.concat([
     width: Px(144),
     height: Px(144),
     // The room inside the box of the mark, so it lines up with the text.
-    marginLeft: Px(-9),
+    marginLeft: Px(-11),
   }),
   rule(Class("landing-start"), {padding: Raw("40px 44px")}),
   rule(

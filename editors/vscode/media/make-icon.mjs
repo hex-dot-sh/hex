@@ -15,7 +15,7 @@ const roundedSquare = (x, y) => {
   return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
 };
 // The mark of Hex, as in site/web/public/favicon.svg: one arm in a box of
-// 64x64 with its centre at 32,32, drawn six times. Each step is the end of a
+// 64x64 with its centre at 32,32, drawn six times, the first turned by 30 degrees. Each step is the end of a
 // line, or the control points and the end of a curve.
 const ARM = [
   [30.6, 32], [29.2, 17], [28.8, 11.8, 27.2, 9.2, 23, 8.2], [23.4, 4.8],
@@ -49,7 +49,7 @@ const inArm = (x, y) => {
   }
   return inside;
 };
-const turns = [0, 1, 2, 3, 4, 5].map((n) => [Math.cos((n * Math.PI) / 3), Math.sin((n * Math.PI) / 3)]);
+const turns = [0, 1, 2, 3, 4, 5].map((n) => Math.PI / 6 + (n * Math.PI) / 3).map((a) => [Math.cos(a), Math.sin(a)]);
 const mark = (px, py) => {
   const x = (px - SIZE / 2) / SCALE;
   const y = (py - SIZE / 2) / SCALE;

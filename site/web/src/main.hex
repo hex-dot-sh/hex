@@ -6,7 +6,7 @@
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let opts = Options.parse(args)->Error.context("reading the arguments")?
-  let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
+  let sources: Sources.t = {docJson: opts.docJson}
   // A wrong RUN_URL stops here, not at the first page.
   switch Service.read() {
   | Ok(_) => ()

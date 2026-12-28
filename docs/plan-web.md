@@ -173,6 +173,10 @@ berhadapan berpasangan: Small dan Complete, Fast dan Safe, Strict dan
 Familiar.
 Sejak 2026-12-27 halaman dibuka dengan enam program di tab (`samples/`),
 dan bagian "Failure is a value" serta "Memory and concurrency" dihapus.
+Hari itu juga susunan dokumentasi diubah (Damaera): header menjadi Learn,
+Stdlib dan Play. Spec bahasa (`/overview`, `/reference`, `/stdlib`) tidak lagi
+di situs, yang hanya ada di sana menjadi bagian "Look it up" di Learn, panduan
+pindah ke Learn, dan modul stdlib ditaruh di rak menurut kegunaannya.
 - [x] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
   `docs_site.rs` (atau penggantinya) menjaga daftar file dan kedua
   backend, README `site/web` dan `site/aurelle`, pemeriksaan browser

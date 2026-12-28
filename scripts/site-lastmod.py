@@ -4,7 +4,7 @@
     scripts/site-lastmod.py site/cloudflare/dist/sitemap.xml
 
 The date is that of the last commit of the file a page is written from: a file
-of site/web/content/, a spec file, or a module of lib/. A page with no such
+of site/web/content/, or a module of lib/. A page with no such
 file (a list of links) gets no date, since a guess is worse for a search
 engine than none.
 """
@@ -15,14 +15,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTENT = ROOT / "site/web/content"
-SPEC = {"overview": "overview.md", "reference": "reference.md", "stdlib": "stdlib.md"}
 
 
 def commit_dates():
     """The day of the last commit of every file a page can come from."""
     log = subprocess.run(
         ["git", "-C", ROOT, "log", "--format=@%cs", "--name-only", "--",
-         "site/web", "docs/spec", "lib"],
+         "site/web", "lib"],
         check=True, capture_output=True, text=True).stdout
     dates, day = {}, ""
     for line in log.splitlines():
@@ -54,9 +53,7 @@ def main():
     dates, files = commit_dates(), sources()
 
     def dated(match):
-        page = match[2] or "/"
-        book = SPEC.get(page.split("/")[1])
-        day = dates.get(f"docs/spec/{book}" if book else files.get(page, ""))
+        day = dates.get(files.get(match[2] or "/", ""))
         return match[1] + (f"<lastmod>{day}</lastmod>" if day else "")
 
     text = sitemap.read_text()

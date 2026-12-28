@@ -193,6 +193,6 @@ a
 
 `unit` has one value, `()`. It is what an expression gives when it has nothing to say, such as `Console.log`.
 
-The exact rules are in the reference: [Primitive types and literals](/reference/2-primitive-types-and-literals) and [Operators](/reference/3-operators).
+To look it up later: [Literals](/learn/syntax#literals) and [Operators](/learn/syntax#operators).
 
 Next: strings.

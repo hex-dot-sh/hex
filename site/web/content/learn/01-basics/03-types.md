@@ -83,6 +83,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Type names start with a lower case letter, as values do.
 
-The exact rules are in the reference: [Primitive types and literals](/reference/2-primitive-types-and-literals) and [Data types](/reference/7-data-types).
+To look it up later: [Literals](/learn/syntax#literals) and [Types](/learn/syntax#types).
 
 Next: numbers and booleans.

@@ -87,6 +87,4 @@ $ curl -s -o /dev/null -w "%{http_code}" localhost:8080/nope
 
 Every function is in the library: [Http](/std/Http). The [web guide](/guides/web) goes on from here.
 
-This is the end of the tour. The project builds a whole web app with a database, a form and a page that updates.
-
-Next: the project.
+This is the last lesson. Go on with [the project](/learn/project): it builds a whole web app with a database, a form and a page that updates. The three pages after this one are for looking things up.

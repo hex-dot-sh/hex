@@ -162,6 +162,5 @@ Any other editor with a language client works too: start `hex lsp` for
 
 ## Next
 
-The [overview](/overview) is the language in a few pages, the
-[reference](/reference) is all of it, and the
+[Learn](/learn) teaches the language in short lessons, and the
 [standard library](/std) has every module, with examples.

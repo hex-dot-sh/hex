@@ -3,8 +3,9 @@
 // people who write Hex, in `docs/decisions/` of the repository, and say
 // nothing to a reader of the site, so the site leaves them out.
 
-// One code, with the parts of it that are named: `D267 (d), (l)`, `FV15`.
-let code = "(?:D|FV)\\d{2,3}(?:,?\\s+\\([A-Za-z0-9]{1,2}\\))*"
+// One code, with the parts of it that are named: `D267 (d), (l)`, `FV15`, or a
+// section of the spec, which is not on the site: `reference §8`.
+let code = "(?:(?:D|FV)\\d{2,3}(?:,?\\s+\\([A-Za-z0-9]{1,2}\\))*|(?:reference|stdlib|overview)\\s§\\d{1,2})"
 
 let codes = `${code}(?:(?:, |; |–|\\s+and |\\s+to |,\\s+changing |,\\s+)${code})*`
 
@@ -15,7 +16,7 @@ let make = (pattern: string): Regex.t =>
   }
 
 // Each is made once: there are thousands of docs to read.
-let any = make("(?:D|FV)\\d{2,3}")
+let any = make("(?:D|FV)\\d{2,3}|§\\d")
 
 // The rules, in order: what is found, and what is written for it.
 let rules = [

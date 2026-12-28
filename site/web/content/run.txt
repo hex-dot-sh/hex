@@ -1,7 +1,8 @@
 What Run needs to know about the code of a page (D352, D372).
 
-A page is a module of the library, `stdlib`, `reference`, `overview`, `learn`
-or `guides`. A block of code is named by one of its lines, written here as
+A page is a module of the library, `learn` or `guides`, or one of the three
+files of the spec, `stdlib`, `reference` and `overview`, which are not on the
+site but whose programs are run too. A block of code is named by one of its lines, written here as
 it is there.
 
   - line    the block is a piece of a program: it is shown without Run

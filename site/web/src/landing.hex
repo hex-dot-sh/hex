@@ -129,8 +129,8 @@ let idea = (title: string, body: string) =>
     ],
   )
 
-// The six ideas of Hex, one per arm of the mark: the first is at the top, and
-// the others follow it clockwise, as the arms do in `Frame.mark`. Two ideas
+// The six ideas of Hex, one per arm of the mark: the first is at the upper left,
+// and the others follow it clockwise, as the arms do in `Frame.mark`. Two ideas
 // that face each other are hard to have at once: small and complete, fast and
 // safe, strict and familiar.
 let goals = () =>
@@ -188,6 +188,9 @@ let goals = () =>
 
 let row = (cells: array<string>) => cells->Array.map(c => text(c))
 
+// The lesson with the reasons for what the table says.
+let howItWorks = Http.href(Routes.Lesson({lesson: "how-hex-works"}))
+
 let compare = () =>
   Aurelle.Page.section(
     ~id="compare",
@@ -238,12 +241,12 @@ let compare = () =>
             [
               text("How it works: "),
               Aurelle.Text.link(
-                ~href=Http.href(Links.chapter(Spec.Overview, "memory-model")),
+                ~href=`${howItWorks}#memory`,
                 [text("memory without a garbage collector")],
               ),
               text(", and "),
               Aurelle.Text.link(
-                ~href=Http.href(Links.chapter(Spec.Overview, "concurrency")),
+                ~href=`${howItWorks}#tasks`,
                 [text("tasks without async")],
               ),
               text("."),
@@ -294,8 +297,8 @@ let start = () =>
                       ),
                       Aurelle.Button.link(
                         ~kind=Aurelle.Button.Ghost,
-                        ~href=Http.href(Routes.Reference),
-                        [text("Language reference")],
+                        ~href=Http.href(Routes.Learn),
+                        [text("Learn Hex")],
                       ),
                       Aurelle.Button.link(
                         ~kind=Aurelle.Button.Ghost,

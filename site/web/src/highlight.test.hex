@@ -53,7 +53,8 @@ let blocks = (markdown: string): array<(string, string)> => {
         lines->Array.push(line)
       }
     } else if trimmed->String.startsWith("```") {
-      language = trimmed->String.unsafeSlice(3, String.length(trimmed))->String.trim
+      language =
+        trimmed->String.unsafeSlice(3, String.length(trimmed))->String.trim
       lines = []
       inside = true
     }
@@ -287,7 +288,7 @@ let testTheBlocksOfTheSpecAreKeptWhole = () => {
   let mut total = 0
   let mut coloured = 0
   for file in ["overview", "reference", "stdlib"] {
-    let path = `${opts.specDir}/${file}.md`
+    let path = `../../docs/spec/${file}.md`
     let found = blocks(read(path, "run the tests in site/web/"))
     let mut checked = 0
     for (language, code) in found {

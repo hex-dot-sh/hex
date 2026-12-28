@@ -4,8 +4,8 @@
   scripts/site-check.py https://hex.sh
 
 Every page and file has to answer 200 with the bytes of the build, an address
-with nothing 404 with the page for it, and the security headers have to be
-there.
+with nothing 404 with the page for it, the security headers have to be there,
+and each old address of _redirects has to lead to its page.
 """
 import pathlib
 import sys
@@ -49,7 +49,7 @@ def check(file):
     return None
 
 
-files = [f for f in dist.rglob("*") if f.is_file() and f.name not in ("_headers", "404.html")]
+files = [f for f in dist.rglob("*") if f.is_file() and f.name not in ("_headers", "_redirects", "404.html")]
 with ThreadPoolExecutor(8) as pool:
     wrong = [w for w in pool.map(check, files) if w]
 status, _, body, _ = get("/nothing-here")
@@ -59,5 +59,11 @@ _, headers, _, _ = get("/")
 for name in ("content-security-policy", "strict-transport-security", "x-content-type-options"):
     if name not in headers:
         wrong.append(f"/: no {name}")
-print("\n".join(wrong) or f"{len(files)} addresses of {base} are as built")
+moved = [line.split() for line in (dist / "_redirects").read_text().splitlines()
+         if line.startswith("/")]
+for old, new, _ in moved:
+    status, _, _, url = get(old.replace("*", "any"))
+    if status != 200 or url != base + new:
+        wrong.append(f"{old}: {status} at {url}, not {new}")
+print("\n".join(wrong) or f"{len(files)} addresses of {base} are as built, and {len(moved)} old ones lead on")
 sys.exit(1 if wrong else 0)

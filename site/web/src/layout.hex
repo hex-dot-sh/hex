@@ -1,5 +1,5 @@
 // The frame of a page of the documentation, inside `Frame`: the side column
-// (the chapters of the section), the contents of the page (its `###`
+// (the pages of the section), the contents of the page (its `##`
 // headings) and `main`, as long text (`Aurelle.Prose`).
 
 open Html
@@ -80,7 +80,7 @@ let sideLinks = (
   }
 
 // The `###` headings of the page, as links to their ids in the page.
-let contentsLinks = (contents: array<Spec.entry>) =>
+let contentsLinks = (contents: array<Content.entry>) =>
   switch contents {
   | [] => fragment([])
   | _ =>
@@ -105,19 +105,13 @@ let contentsLinks = (contents: array<Spec.entry>) =>
   }
 
 // The link of the header that a page of the documentation is under, from
-// its address: the tour and the project are under Learn, the overview and
-// the reference under Language, the library text, the modules and the guides
-// under Library. A page that is under none (`/docs`) gets `Routes.Docs`,
-// which the header does not have, so no link is marked.
+// its address: the lessons, the project and the guides are under Learn, and
+// the modules under Stdlib. A page that is under none (`/docs`) gets
+// `Routes.Docs`, which the header does not have, so no link is marked.
 let sectionOf = (here: string): Routes.t =>
-  if here->String.startsWith("/learn")
-    || here->String.startsWith("/guides/from-") {
+  if here->String.startsWith("/learn") || here->String.startsWith("/guides") {
     Routes.Learn
-  } else if here->String.startsWith("/reference")
-    || here->String.startsWith("/overview") {
-    Routes.Reference
-  } else if here->String.startsWith("/std")
-    || here->String.startsWith("/guides") {
+  } else if here->String.startsWith("/std") {
     Routes.StdIndex
   } else if here->String.startsWith("/play") {
     Routes.Play
@@ -135,7 +129,7 @@ pub let page = (
   ~side: array<(string, Routes.t)>,
   ~parts: array<(int, string)>=[],
   ~here: string="",
-  ~contents: array<Spec.entry>=[],
+  ~contents: array<Content.entry>=[],
   children: array<Html.t>,
 ): Html.t =>
   Frame.page(
