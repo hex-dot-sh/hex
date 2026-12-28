@@ -38,9 +38,10 @@ on:
 permissions:
   contents: read
 
-# Counts of an older push stop for a newer one; a suite run by hand does not.
+# Counts of an older push stop for a newer one, except on `main`, where every
+# commit has a run of its own (as in ci.yml); a suite run by hand never stops.
 concurrency:
-  group: bench-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: bench-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
