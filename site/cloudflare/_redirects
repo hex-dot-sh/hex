@@ -1,6 +1,5 @@
 # The language books left the site for the lessons (2026-12-27). Their addresses
 # lead to the page that has the same thing now; the text is in docs/spec/.
-# The first line that matches is taken.
 /guides /learn 301
 /guides/ /learn 301
 /overview/syntax-and-type-system /learn 301
@@ -13,7 +12,6 @@
 /overview/compiler-performance-and-tooling/ /learn/tools 301
 /overview /learn/how-hex-works 301
 /overview/ /learn/how-hex-works 301
-/overview/* /learn/how-hex-works 301
 /reference/1-lexical-structure /learn/syntax 301
 /reference/1-lexical-structure/ /learn/syntax 301
 /reference/2-primitive-types-and-literals /learn/numbers 301
@@ -44,7 +42,6 @@
 /reference/14-design-choices/ /learn/how-hex-works 301
 /reference /learn/syntax 301
 /reference/ /learn/syntax 301
-/reference/* /learn/syntax 301
 /stdlib/1-principles /std 301
 /stdlib/1-principles/ /std 301
 /stdlib/2-layers /std 301
@@ -61,4 +58,3 @@
 /stdlib/7-testing/ /guides/testing 301
 /stdlib /std 301
 /stdlib/ /std 301
-/stdlib/* /std 301
