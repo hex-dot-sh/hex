@@ -3,6 +3,14 @@ source: crates/hex-types/tests/recheck.rs
 expression: "reports.join(\"\\n---\\n\")"
 ---
 error: internal error: the types of this program do not agree
+ --> test.hex:1:26
+  |
+1 | type point = {x: int, y: int}
+  |                          ^^^ this field is `() => unit`, not what is written here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
  --> test.hex:6:38
   |
 6 | let points = (a: point, b: point) => a < b
@@ -46,6 +54,14 @@ error: internal error: the types of this program do not agree
   = help: this is a bug in Hex, not in your program: please report it with the code that shows it
 
 ---
+error: internal error: the types of this program do not agree
+ --> test.hex:4:18
+  |
+4 | type held = {at: array<box<int>>, p: point}
+  |                  ^^^^^^^^^^^^^^^ this field is `array<box<string>>`, not what is written here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
 error: internal error: the types of this program do not agree
  --> test.hex:7:35
   |

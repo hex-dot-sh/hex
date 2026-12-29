@@ -6,7 +6,7 @@
 use hex_syntax::ast::SourceModule;
 use hex_syntax::{parse, SourceFile, Span};
 use hex_types::recheck::recheck;
-use hex_types::types::{collect_vars, DeclBody, TyCon, Type};
+use hex_types::types::{collect_vars, substitute, DeclBody, Trait, TyCon, TyVar, Type};
 use hex_types::{check, resolve, Checked, DefId, DefKind, Resolution};
 
 struct Program {
@@ -461,4 +461,55 @@ let name = (c: color) => switch c {
     ctors.push(blue);
     let reports = program.reports();
     assert!(reports.contains("no case here takes `Blue`"), "{reports}");
+}
+
+const WRITTEN: &str = "type point = {x: int, y: int}
+let first = (a: 'a, _: 'b): 'a => a
+let same = (a: 'a, b: 'a): bool where 'a: Eq => a == b
+let origin: point = {x: 0, y: 0}
+";
+
+/// `ty` with `to` in place of `var`.
+fn put(ty: &mut Type, var: TyVar, to: &Type) {
+    *ty = substitute(ty, &[(var, to.clone())].into());
+}
+
+#[test]
+fn a_type_that_is_not_the_one_written() {
+    assert_eq!(Program::new(WRITTEN).reports(), "");
+    let mut reports = Vec::new();
+    // `'a` is `int`, as if the body had decided it, and `'b` is `'a`.
+    for to in [Type::con(TyCon::Int), Type::unit()] {
+        let mut program = Program::new(WRITTEN);
+        let id = program.def("first");
+        let vars = program.checked.def_types[&id].vars.clone();
+        let (var, to) = match to {
+            Type::Con(TyCon::Int, _) => (vars[0], to),
+            _ => (vars[1], Type::Var(vars[0])),
+        };
+        let scheme = program.checked.def_types.get_mut(&id).unwrap();
+        scheme.vars.retain(|v| *v != var);
+        put(&mut scheme.ty, var, &to);
+        for scheme in program.checked.def_types.values_mut() {
+            put(&mut scheme.ty, var, &to);
+        }
+        for ty in program.checked.expr_types.values_mut() {
+            put(ty, var, &to);
+        }
+        reports.push(program.reports());
+    }
+    // A trait that no `where` tells the caller of.
+    let mut program = Program::new(WRITTEN);
+    let id = program.def("same");
+    let scheme = program.checked.def_types.get_mut(&id).unwrap();
+    scheme.bounds[0].1.insert(Trait::Hash);
+    reports.push(program.reports());
+    // Another type for `origin`, its value and its name.
+    let mut program = Program::new(WRITTEN);
+    let id = program.def("origin");
+    program.checked.def_types.get_mut(&id).unwrap().ty = Type::bool();
+    let value = program.span("{x: 0, y: 0}", 0);
+    program.checked.expr_types.insert(value, Type::bool());
+    reports.push(program.reports());
+    insta::assert_snapshot!(reports.join("\n---\n"));
 }

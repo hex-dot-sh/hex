@@ -380,6 +380,6 @@ impl Recheck<'_> {
 }
 
 /// Whether what has the trait `has` has `t` too.
-fn implied(has: Trait, t: Trait) -> bool {
+pub(super) fn implied(has: Trait, t: Trait) -> bool {
     has == t || (has == Trait::Ord && t == Trait::Eq) || (has == Trait::Integer && t == Trait::Num)
 }

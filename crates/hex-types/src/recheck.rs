@@ -16,12 +16,13 @@
 //! is what the tests and the random programs of CI use, and in any build
 //! with `HEX_RECHECK=1`.
 //!
-//! Not checked: annotations, which closures may change a variable
-//! ([`crate::escape`]), and the ties of `Query.insert`, `Http.contract`,
+//! Not checked: which closures may change a variable ([`crate::escape`];
+//! `spot.rs` in `hex-codegen` looks at those), and the ties of `Query.insert`, `Http.contract`,
 //! `Sql.rows` and `Flag.parse` that no type says.
 
 mod arms;
 mod traits;
+mod written;
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,7 +36,7 @@ use crate::types::{
     TyCon, TyVar, Type, TypeDecl,
 };
 use crate::Checked;
-use traits::{Has, Lacking};
+use traits::{implied, Has, Lacking};
 
 /// How many problems are reported: one mistake shows in many places.
 const LIMIT: usize = 10;
@@ -77,6 +78,8 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
         around: Vec::new(),
         implements: Vec::new(),
         having: Vec::new(),
+        names: HashMap::new(),
+        wheres: Vec::new(),
         returns: Vec::new(),
         attribute: None,
         out: Vec::new(),
@@ -115,6 +118,11 @@ struct Recheck<'a> {
     implements: Vec<Bound>,
     /// The built-in traits they have.
     having: Vec<Has>,
+    /// What each type variable an annotation names stands for.
+    names: HashMap<DefId, Type>,
+    /// The traits that each `where` says a variable has, by the variable:
+    /// a built-in one, or the declared one.
+    wheres: Vec<(DefId, Option<Trait>, Option<DefId>)>,
     /// What each function around the code returns, innermost last.
     returns: Vec<Type>,
     /// The use of an attribute whose arguments are checked: the types there
@@ -286,17 +294,33 @@ impl<'a> Recheck<'a> {
 
     fn items(&mut self, items: &[Item]) {
         for item in items {
+            // `'a` of one item says nothing of `'a` in the next.
+            let (names, wheres) = (self.names.clone(), self.wheres.len());
             match &item.kind {
                 ItemKind::Let(binding) => self.scoped(|r| r.let_(binding)),
                 ItemKind::LetRec(bindings) => self.scoped(|r| r.let_rec(bindings)),
-                ItemKind::Module { items, .. } | ItemKind::Impl { items, .. } => self.items(items),
+                ItemKind::Module { items, .. } => self.items(items),
+                ItemKind::Impl {
+                    trait_ref,
+                    for_type,
+                    bounds,
+                    items,
+                } => {
+                    self.impl_(trait_ref, for_type, bounds);
+                    self.items(items);
+                }
                 ItemKind::Derive(derive) => self.items(&derive.items),
-                ItemKind::LetDecl { .. }
-                | ItemKind::Type(_)
-                | ItemKind::Trait { .. }
-                | ItemKind::Open(_)
-                | ItemKind::Include(_) => {}
+                ItemKind::LetDecl {
+                    name,
+                    annotation,
+                    bounds,
+                } => self.let_decl(name, annotation, bounds),
+                ItemKind::Type(item) => item.defs.iter().for_each(|def| self.type_def(def)),
+                ItemKind::Trait { name, members, .. } => self.trait_(name, members),
+                ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
+            self.names = names;
+            self.wheres.truncate(wheres);
         }
     }
 
@@ -422,6 +446,9 @@ impl<'a> Recheck<'a> {
             let ty = r.expr(&binding.value);
             if let Some(ty) = &ty {
                 r.pattern(&binding.pattern, ty);
+                if let Some(annotation) = &binding.annotation {
+                    r.written("this", annotation, ty);
+                }
                 if binding.else_block.is_none() {
                     r.always_matches(&binding.pattern, ty);
                 }
@@ -429,6 +456,9 @@ impl<'a> Recheck<'a> {
         });
         if let Some(block) = &binding.else_block {
             self.expr(block);
+        }
+        for id in &names {
+            self.says_all(*id, binding.pattern.span);
         }
         for id in names {
             let free = self.free(id);
@@ -452,9 +482,22 @@ impl<'a> Recheck<'a> {
                 let found = r.expr(&binding.value);
                 if let Some(found) = found {
                     r.bound(&binding.name, &found);
+                    if let Some(annotation) = &binding.annotation {
+                        r.written(&format!("`{}`", binding.name.text), annotation, &found);
+                    }
                 }
             }
         });
+        for id in names {
+            self.says_all(id, bindings[0].name.span);
+        }
+    }
+
+    fn says_all(&mut self, id: DefId, span: Span) {
+        if let Some(scheme) = self.scheme(id) {
+            let name = self.res.def(id).name.clone();
+            self.all_written(&name, scheme, span);
+        }
     }
 
     /// Checks that the name bound at `name` has the type `ty`.
@@ -1251,10 +1294,18 @@ impl<'a> Recheck<'a> {
         if types.len() != function.params.len() {
             return self.report("this function has another number of parameters", span);
         }
+        self.wheres(&function.bounds);
         self.scoped(|r| {
             for (param, ty) in function.params.iter().zip(&types) {
                 match &param.kind {
-                    ParamKind::Positional { pattern, .. } => {
+                    ParamKind::Positional {
+                        pattern,
+                        annotation,
+                        ..
+                    } => {
+                        if let Some(annotation) = annotation {
+                            r.written("this parameter", annotation, &ty.ty);
+                        }
                         if ty.label.is_some() {
                             r.report("this parameter has a label in its type", param.span);
                         }
@@ -1262,7 +1313,11 @@ impl<'a> Recheck<'a> {
                         r.always_matches(pattern, &ty.ty);
                         r.enter(pattern);
                     }
-                    ParamKind::Labeled { label, default, .. } => {
+                    ParamKind::Labeled {
+                        label,
+                        default,
+                        annotation,
+                    } => {
                         if ty.label.as_ref() != Some(&label.text)
                             || ty.optional != default.is_some()
                         {
@@ -1278,12 +1333,18 @@ impl<'a> Recheck<'a> {
                             None => ty.ty.clone(),
                         };
                         r.bound(label, &inside);
+                        if let Some(annotation) = annotation {
+                            r.written("this parameter", annotation, &inside);
+                        }
                         if let Some(id) = r.res.bindings.get(&label.span) {
                             let free = r.free(*id);
                             r.around.extend(free);
                         }
                     }
                 }
+            }
+            if let Some(annotation) = &function.return_type {
+                r.written("the result", annotation, &ret);
             }
             r.returns.push((*ret).clone());
             r.expr_as("what this function gives", &function.body, &ret);
