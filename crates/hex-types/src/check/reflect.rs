@@ -649,10 +649,7 @@ impl Checker<'_> {
                     bits: 32,
                     signed: true,
                 },
-                TyCon::I64 => TypeShape::Int {
-                    bits: 64,
-                    signed: true,
-                },
+                TyCon::I64 => TypeShape::I64,
                 TyCon::I128 => TypeShape::Int {
                     bits: 128,
                     signed: true,

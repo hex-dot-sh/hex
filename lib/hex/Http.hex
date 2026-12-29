@@ -2867,9 +2867,42 @@ let schemaNamed = (moduleName: string, name: string, made: () => schema): schema
   refs: [{name, moduleName, made}],
 }
 
-// `members` with `key` added.
+// `members` with `key` added, or in the place of what it was: `@min` of a
+// `u8` says more than its type does.
 let schemaWith = (members: array<(string, Json.t)>, key: string, value: Json.t): array<(string, Json.t)> =>
-  Array.concat(members, [(key, value)])
+  if Array.some(members, ((k, _)) => k == key) {
+    Array.map(members, ((k, v)) => if k == key { (k, value) } else { (k, v) })
+  } else {
+    Array.concat(members, [(key, value)])
+  }
+
+// Whether the JSON of a field is a string.
+let schemaIsText = (members: array<(string, Json.t)>): bool =>
+  Array.some(members, ((k, v)) => k == "type" && v == Json.string("string"))
+
+let schemaIsNumber = (value: Json.t): bool => {
+  let read: result<float, Json.decodeError> = Json.Codec.fromJson(value)
+  Result.isOk(read)
+}
+
+// `members` with the bound `value` on a number. The bound of an `i128`, of
+// a number with `@Json.string` or of a text cannot be said: `minimum` is
+// for JSON numbers.
+let schemaLimit = (members: array<(string, Json.t)>, key: string, value: Json.t): array<(string, Json.t)> =>
+  if schemaIsText(members) || !schemaIsNumber(value) {
+    members
+  } else {
+    schemaWith(members, key, value)
+  }
+
+// The JSON of a value of the field: a number in a string with
+// `@Json.string`.
+let schemaValue = (members: array<(string, Json.t)>, value: Json.t): Json.t =>
+  if schemaIsText(members) && schemaIsNumber(value) {
+    Json.string(Json.print(value))
+  } else {
+    value
+  }
 
 // The key of a length: of items for an array, of characters otherwise.
 let schemaLength = (members: array<(string, Json.t)>, least: bool): string => {
@@ -2893,12 +2926,21 @@ let schemaBound = (
   | None => members
   | Some(r) =>
     switch (rule, r.bound) {
-    | ("min", Validate.Value(n)) => schemaWith(members, "minimum", Json.toJson(n))
-    | ("max", Validate.Value(n)) => schemaWith(members, "maximum", Json.toJson(n))
+    | ("min", Validate.Value(n)) => schemaLimit(members, "minimum", Json.toJson(n))
+    | ("max", Validate.Value(n)) => schemaLimit(members, "maximum", Json.toJson(n))
     | ("oneOf", Validate.Values(values)) =>
-      schemaWith(members, "enum", Json.array(values, Json.toJson))
-    | ("minLength", Validate.Count(n)) | ("nonEmpty", Validate.Count(n)) =>
+      schemaWith(members, "enum", Json.array(values, x => schemaValue(members, Json.toJson(x))))
+    | ("minLength", Validate.Count(n)) =>
       schemaWith(members, schemaLength(members, true), Json.int(n))
+    // Read after `@minLength`, which says as much unless it is 0.
+    | ("nonEmpty", Validate.Count(n)) => {
+        let key = schemaLength(members, true)
+        if Array.some(members, ((k, v)) => k == key && v != Json.int(0)) {
+          members
+        } else {
+          schemaWith(members, key, Json.int(n))
+        }
+      }
     | ("maxLength", Validate.Count(n)) => schemaWith(members, schemaLength(members, false), Json.int(n))
     | ("pattern", Validate.Text(source)) => schemaWith(members, "pattern", Json.string(source))
     | ("email", _) => schemaWith(members, "format", Json.string("email"))

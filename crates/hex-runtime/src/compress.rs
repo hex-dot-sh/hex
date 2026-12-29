@@ -230,6 +230,8 @@ enum Format {
     },
     Brotli {
         state: Box<BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>>,
+        /// Whether the first byte was read.
+        begun: bool,
         done: bool,
     },
 }
@@ -276,6 +278,7 @@ fn decompressor(format: i64, limit: i64) -> Decompressor {
                 StandardAlloc::default(),
                 StandardAlloc::default(),
             )),
+            begun: false,
             done: false,
         },
     };
@@ -377,7 +380,13 @@ impl Format {
                 }
                 Ok(())
             }
-            Format::Brotli { state, done } => {
+            Format::Brotli { state, begun, done } => {
+                // The "large window" format, which `BrotliState` reads too:
+                // RFC 7932 does not have this window size.
+                if !*begun && chunk.first().is_some_and(|b| b & 0x7f == 0x11) {
+                    return Err(invalid("invalid brotli data"));
+                }
+                *begun |= !chunk.is_empty();
                 if !*done {
                     *done = unbrotli(state, chunk, sink)?;
                 }
@@ -959,6 +968,21 @@ mod tests {
         let n = bad.len();
         bad[n - 6] ^= 1;
         assert_eq!(back(GZIP, &bad, -1), Err(invalid("incorrect data check")));
+    }
+
+    #[test]
+    fn brotli_with_a_large_window_is_refused() {
+        // Google's format with windows past 16 MB, which starts with a size
+        // that RFC 7932 does not have. Node refuses it too.
+        let hello = [8, 0, 2, b'h', b'e', b'l', b'l', b'o', 3];
+        let large = [&[0x11, 0x0a][..], &hello].concat();
+        assert_eq!(
+            back(BROTLI, &large, -1),
+            Err(invalid("invalid brotli data"))
+        );
+        let d = decompressor(BROTLI, -1);
+        assert!(decompress_write(&d, b"", 0).is_ok());
+        assert!(decompress_write(&d, &large[..1], 0).is_err());
     }
 
     #[test]

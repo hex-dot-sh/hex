@@ -546,12 +546,13 @@ fn arguments(op: &Operation) -> String {
                 format!("{}{mark}: {}", property(&p.name), p.ty)
             })
             .collect();
-        let optional = if op.parameters.iter().all(|p| !p.required) {
-            "?"
-        } else {
-            ""
-        };
-        args.push(format!("params{optional}: {{ {} }}", fields.join("; ")));
+        let fields = fields.join("; ");
+        args.push(match (op.parameters.iter().any(|p| p.required), &op.body) {
+            (true, _) => format!("params: {{ {fields} }}"),
+            (false, None) => format!("params?: {{ {fields} }}"),
+            // An argument with one after it has no `?` in TypeScript.
+            (false, Some(_)) => format!("params: {{ {fields} }} | undefined"),
+        });
     }
     if let Some(body) = &op.body {
         args.push(format!("body: {body}"));

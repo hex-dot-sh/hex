@@ -535,11 +535,11 @@ fn kind_of(ty: &TypeShape) -> Result<ColumnKind, (String, String)> {
         TypeShape::Bytes => ColumnKind::Bytes,
         TypeShape::Date => ColumnKind::Date,
         TypeShape::Enum { constructors, .. } => ColumnKind::Enum(constructors.clone()),
-        TypeShape::Int { .. } | TypeShape::Float { .. } => {
-            let wide = if matches!(ty, TypeShape::Int { .. }) {
-                "int"
-            } else {
+        TypeShape::Int { .. } | TypeShape::I64 | TypeShape::Float { .. } => {
+            let wide = if matches!(ty, TypeShape::Float { .. }) {
                 "float"
+            } else {
+                "int"
             };
             return Err((
                 format!("`{}` has no column", ty.shown()),

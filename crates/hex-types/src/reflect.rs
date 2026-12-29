@@ -249,6 +249,8 @@ pub enum TypeShape {
         bits: u8,
         signed: bool,
     },
+    /// `i64`, which is not `int` though it holds the same numbers.
+    I64,
     Float {
         bits: u8,
     },
@@ -284,6 +286,7 @@ impl TypeShape {
         matches!(
             self,
             TypeShape::Int { .. }
+                | TypeShape::I64
                 | TypeShape::Float { .. }
                 | TypeShape::String
                 | TypeShape::Enum { .. }
@@ -298,6 +301,7 @@ impl TypeShape {
                 signed: true,
             } => "int".to_string(),
             TypeShape::Int { bits, signed } => format!("{}{bits}", if *signed { "i" } else { "u" }),
+            TypeShape::I64 => "i64".to_string(),
             TypeShape::Float { bits: 64 } => "float".to_string(),
             TypeShape::Float { bits } => format!("f{bits}"),
             TypeShape::String => "string".to_string(),
