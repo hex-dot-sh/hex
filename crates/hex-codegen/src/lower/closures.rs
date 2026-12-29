@@ -24,7 +24,7 @@ use std::rc::Rc;
 use hex_syntax::ast::*;
 use hex_syntax::Span;
 use hex_types::types::substitute;
-use hex_types::{DefId, DefKind, Type};
+use hex_types::{DefId, DefKind, TyVar, Type};
 
 use super::{slots, Builder, Lowerer};
 use crate::ir::{Alloc, Conv, FuncId, Function as IrFunction, Stmt, Ty, Value, VarId};
@@ -42,6 +42,15 @@ pub(super) struct Lazy {
     pub value: Rc<Expr>,
     /// Its own name, for a `let rec` function.
     pub itself: Option<DefId>,
+    /// The pattern that binds the name, when it takes the value apart, and
+    /// the types of what the name does not decide.
+    pub part_of: Option<Rc<PartOf>>,
+}
+
+/// How a generic name takes its value from a larger one.
+pub(super) struct PartOf {
+    pub pattern: Pattern,
+    pub others: Vec<(TyVar, Type)>,
 }
 
 /// What [`walk`] visits.
@@ -593,6 +602,20 @@ impl Builder<'_, '_> {
                     expr.span,
                 );
                 return self.unit();
+            }
+            if let Some(part_of) = &lazy.part_of {
+                let PartOf { pattern, others } = &**part_of;
+                for (var, ty) in others {
+                    subst.entry(*var).or_insert_with(|| ty.clone());
+                }
+                let outer = std::mem::replace(&mut self.subst, subst);
+                let locals = self.locals.clone();
+                let made = self.expr(&lazy.value);
+                self.bind_value(pattern, &lazy.value, made, false);
+                let value = self.locals.get(&id).copied();
+                self.locals = locals;
+                self.subst = outer;
+                return value.unwrap_or_else(|| self.unit());
             }
             if let ExprKind::Function(function) = &lazy.value.kind {
                 return self.closure(lazy.value.span, function, lazy.itself, subst);

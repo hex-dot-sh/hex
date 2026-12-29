@@ -230,6 +230,11 @@ pub struct Checked {
     /// The calls of `Fs.embedText` and `Fs.embedBytes`, whose files `hex
     /// build` reads into them (D326, D346, T447).
     pub embeds: Vec<Embed>,
+    /// What each type variable of a generic `let` that takes its value
+    /// apart is where no use of a name decides it, by the span of the
+    /// value: the `'a` of `let (none, n) = (None, 1)`. The value is made
+    /// again at the types of each use of `none`, and once for `n`.
+    pub taken_apart: HashMap<Span, Vec<(TyVar, Type)>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -2860,10 +2865,28 @@ impl Checker<'_> {
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
-        if !binding.mutable && is_value(&binding.value) {
+        if !binding.mutable
+            && binding.else_block.is_none()
+            && is_value(&binding.value)
+            && !self.reads_changing(&binding.value, &value)
+        {
             self.generalize(&names);
             // Also variables no name holds, as in `let _ = (a, b) => a + b`.
-            self.generalize_type(&value);
+            let scheme = self.generalize_type(&value);
+            if !scheme.vars.is_empty() && !matches!(binding.pattern.kind, PatternKind::Var(_)) {
+                let number = |var: &TyVar| {
+                    (scheme.bounds.iter())
+                        .any(|(v, traits)| v == var && traits.contains(Trait::Num))
+                };
+                let defaults = (scheme.vars.iter())
+                    .filter(|var| !scheme.declared.iter().any(|(v, _, _)| v == *var))
+                    .map(|var| match number(var) {
+                        true => (*var, Type::con(TyCon::Int)),
+                        false => (*var, Type::unit()),
+                    })
+                    .collect();
+                self.out.taken_apart.insert(binding.value.span, defaults);
+            }
         } else {
             self.subst.keep_mono(&value);
             if let Some(annotation) = &binding.annotation {
@@ -3010,6 +3033,49 @@ impl Checker<'_> {
             },
             _ => false,
         }
+    }
+
+    /// Whether `value`, of a type with variables left, uses a `let mut`
+    /// variable from outside it. A generic value is made again at each use,
+    /// where that variable may have changed, so this one has one type and is
+    /// made once.
+    fn reads_changing(&mut self, value: &Expr, ty: &Type) -> bool {
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(ty), &mut vars);
+        if vars.is_empty() {
+            return false;
+        }
+        let changing = |name: &Name| {
+            (self.res.uses.get(&name.span)).is_some_and(|id| {
+                let def = self.res.def(*id);
+                matches!(def.kind, DefKind::Value { mutable: true, .. })
+                    && def
+                        .span
+                        .is_some_and(|at| !(value.span.start..value.span.end).contains(&at.start))
+            })
+        };
+        let mut open = vec![value];
+        while let Some(expr) = open.pop() {
+            let named = match &expr.kind {
+                ExprKind::Var(path) => changing(path.last()),
+                ExprKind::Record { fields, .. } => {
+                    (fields.iter()).any(|f| f.value.is_none() && changing(&f.name))
+                }
+                ExprKind::Call { args, .. }
+                | ExprKind::Pipe {
+                    args: Some(args), ..
+                } => args.iter().any(|arg| match &arg.kind {
+                    ArgKind::Labeled { label, value: None } => changing(label),
+                    _ => false,
+                }),
+                _ => false,
+            };
+            if named {
+                return true;
+            }
+            open.extend(lambdas::children(expr));
+        }
+        false
     }
 
     /// Replaces the types of the bindings at `names` by their schemes.
@@ -7879,13 +7945,13 @@ fn last_value_span(expr: &Expr) -> Span {
 /// the sense of OCaml's value restriction (D21.8). Functions, literals,
 /// names and constructors, and tuples, arrays, records and constructor
 /// calls made only of those. Arrays count because Hex data is immutable;
-/// `let mut` is never generalized.
+/// `let mut` is never generalized. A template string with `${ }` is not one:
+/// it runs code, and a generic value is made again at each use.
 fn is_value(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int { .. }
         | ExprKind::Float { .. }
         | ExprKind::String(_)
-        | ExprKind::Template(_)
         | ExprKind::Char(_)
         | ExprKind::Bool(_)
         | ExprKind::Unit
@@ -7896,6 +7962,7 @@ fn is_value(expr: &Expr) -> bool {
             op: UnaryOp::Neg,
             operand,
         } => matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. }),
+        ExprKind::Template(parts) => (parts.iter()).all(|p| matches!(p, TemplatePart::Text(_))),
         ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter().all(is_value),
         ExprKind::Record {
             spread: None,

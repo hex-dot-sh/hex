@@ -4299,3 +4299,35 @@ let answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)
 "#
     ));
 }
+
+#[test]
+fn what_is_generic_in_a_let_that_takes_a_tuple_apart() {
+    // A value that reads a `let mut` or runs code in a `${ }` is made once,
+    // at one type; a generic one is made again at each use.
+    insta::assert_snapshot!(dump(
+        r#"let text = (n: int) => `${n}`
+let f = () => {
+  let (none, same, n) = (None, x => x, 1)
+  let once = (None, `${text(1)}`)
+  let mut m = 1
+  let pair = x => (x, m)
+  let read = (None, m)
+  m = 2
+  let Some(few) = Some([]) else { return m }
+  let _ = few
+  let _ = (a, b) => a + b
+  let strings = (none->Option.getOr("s"), same("s"))
+  let ints = (none->Option.getOr(n), same(n))
+  pair("a")
+  m
+}
+let two = () => {
+  let mut m = 1
+  let pair = x => (x, m)
+  m = 2
+  pair(1)
+  pair("a")
+}
+"#
+    ));
+}

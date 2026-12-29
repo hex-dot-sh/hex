@@ -2418,27 +2418,54 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn let_binding(&mut self, binding: &Let) {
-        if let PatternKind::Var(name) = &binding.pattern.kind {
-            if let Some(&id) = self.cx.res.bindings.get(&name.span) {
-                if self.generic(id) {
-                    let lazy = closures::Lazy {
-                        value: std::rc::Rc::new(binding.value.clone()),
-                        itself: None,
-                    };
-                    self.lazy.insert(id, lazy);
-                    return;
+        let generic = self.cx.generic_names(binding);
+        if let Some(others) = self.cx.checked.taken_apart.get(&binding.value.span) {
+            // `let (none, n) = (None, 1)`: `n` is made here, and `none` at
+            // each use, at the types of that use.
+            let mut subst = self.subst.clone();
+            subst.extend(others.iter().cloned());
+            let outer = std::mem::replace(&mut self.subst, subst);
+            for (pattern, value) in values::pairs(&binding.pattern, &binding.value) {
+                let one_type = values::names(pattern).into_iter().any(|name| {
+                    let id = self.cx.res.bindings.get(&name.span);
+                    id.is_some_and(|id| !self.generic(*id))
+                });
+                if one_type {
+                    let made = self.expr(value);
+                    self.bind_value(pattern, value, made, false);
                 }
             }
+            self.subst = outer;
+            for (id, lazy) in generic {
+                self.locals.remove(&id);
+                self.lazy.insert(id, lazy);
+            }
+            return;
+        }
+        if let [(id, lazy)] = generic.as_slice() {
+            self.lazy.insert(*id, lazy.clone());
+            return;
         }
         let value = self.expr(&binding.value);
         if let Some(else_block) = &binding.else_block {
             return self.let_else(binding, value, else_block);
         }
-        match &binding.pattern.kind {
+        self.bind_value(&binding.pattern, &binding.value, value, binding.mutable);
+    }
+
+    /// Binds the names of `pattern` to `value`, made from `written`.
+    pub(super) fn bind_value(
+        &mut self,
+        pattern: &Pattern,
+        written: &Expr,
+        value: VarId,
+        mutable: bool,
+    ) {
+        match &pattern.kind {
             PatternKind::Var(name) => {
                 // A variable of its own when the value may be another
                 // variable that changes later: `let b = a` with `let mut a`.
-                let fresh = binding.mutable || matches!(binding.value.kind, ExprKind::Var(_));
+                let fresh = mutable || matches!(written.kind, ExprKind::Var(_));
                 let var = if fresh {
                     let ty = self.vars[value.0 as usize];
                     let var = self.var(ty);
@@ -2450,8 +2477,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.bind_name(name, var);
             }
             _ => {
-                let ty = self.type_at(binding.value.span);
-                self.bind_pattern(&binding.pattern, value, &ty);
+                let ty = self.type_at(written.span);
+                self.bind_pattern(pattern, value, &ty);
             }
         }
     }
@@ -2481,6 +2508,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             let lazy = closures::Lazy {
                 value: std::rc::Rc::new(binding.value.clone()),
                 itself: Some(id),
+                part_of: None,
             };
             self.lazy.insert(id, lazy);
             return;

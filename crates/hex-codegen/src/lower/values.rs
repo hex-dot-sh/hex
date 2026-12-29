@@ -13,14 +13,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use hex_syntax::ast::{Let, Name, Pattern, PatternKind};
+use hex_syntax::ast::{Expr, ExprKind, Let, Name, Pattern, PatternKind};
+use hex_types::resolve::DefId;
 
-use super::closures::Lazy;
+use super::closures::{Lazy, PartOf};
 use super::{Builder, Lowerer};
 use crate::ir::{Conv, FuncId, Function, GlobalId, Stmt, Ty, Value};
 
 /// The names `pattern` binds, in order.
-fn names(pattern: &Pattern) -> Vec<&Name> {
+pub(super) fn names(pattern: &Pattern) -> Vec<&Name> {
     match &pattern.kind {
         PatternKind::Var(name) => vec![name],
         PatternKind::As { pattern, name } => {
@@ -50,26 +51,71 @@ fn names(pattern: &Pattern) -> Vec<&Name> {
     }
 }
 
+/// The parts of `value` that the parts of `pattern` take, where both are
+/// written as tuples: `(a, b)` and `(x => x, 1)`.
+pub(super) fn pairs<'e>(pattern: &'e Pattern, value: &'e Expr) -> Vec<(&'e Pattern, &'e Expr)> {
+    match (&pattern.kind, &value.kind) {
+        (PatternKind::Tuple(parts), ExprKind::Tuple(values)) if parts.len() == values.len() => {
+            (parts.iter().zip(values))
+                .flat_map(|(part, value)| pairs(part, value))
+                .collect()
+        }
+        _ => vec![(pattern, value)],
+    }
+}
+
+impl Lowerer<'_> {
+    /// The names of `binding` with a generic type, which are lowered at
+    /// each use.
+    pub(super) fn generic_names(&self, binding: &Let) -> Vec<(DefId, Lazy)> {
+        let mut found = Vec::new();
+        let others = self.checked.taken_apart.get(&binding.value.span);
+        for (pattern, value) in pairs(&binding.pattern, &binding.value) {
+            let ids: Vec<DefId> = names(pattern)
+                .into_iter()
+                .filter_map(|name| self.res.bindings.get(&name.span).copied())
+                .filter(|id| self.local_type(*id).is_some_and(|s| !s.vars.is_empty()))
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            let part_of = match &pattern.kind {
+                PatternKind::Var(_) => None,
+                _ => Some(Rc::new(PartOf {
+                    pattern: pattern.clone(),
+                    others: others.cloned().unwrap_or_default(),
+                })),
+            };
+            let value = Rc::new(value.clone());
+            found.extend(ids.into_iter().map(|id| {
+                let lazy = Lazy {
+                    value: value.clone(),
+                    itself: None,
+                    part_of: part_of.clone(),
+                };
+                (id, lazy)
+            }));
+        }
+        found
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// A global for each name the top-level values bind, or a lowering at
     /// each use for a generic one.
     pub(super) fn prepare_values(&mut self) {
         for (binding, module) in self.values.clone() {
-            let generic_var = matches!(binding.pattern.kind, PatternKind::Var(_));
+            for (id, lazy) in self.generic_names(binding) {
+                self.top_lazy.insert(id, lazy);
+            }
             for name in names(&binding.pattern) {
                 let Some(&id) = self.res.bindings.get(&name.span) else {
                     continue;
                 };
-                let scheme = &self.checked.def_types[&id];
-                if generic_var && !scheme.vars.is_empty() {
-                    let lazy = Lazy {
-                        value: Rc::new(binding.value.clone()),
-                        itself: None,
-                    };
-                    self.top_lazy.insert(id, lazy);
+                if self.top_lazy.contains_key(&id) {
                     continue;
                 }
-                let ty = scheme.ty.clone();
+                let ty = self.checked.def_types[&id].ty.clone();
                 let stored = self.ty(&ty, name.span);
                 let qualified = if module.is_empty() {
                     name.text.clone()

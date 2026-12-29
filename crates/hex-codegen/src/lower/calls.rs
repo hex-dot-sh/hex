@@ -105,6 +105,7 @@ impl Builder<'_, '_> {
                         let lazy = super::closures::Lazy {
                             value: std::rc::Rc::new(value.clone()),
                             itself: None,
+                            part_of: None,
                         };
                         self.lazy.insert(id, lazy);
                     }

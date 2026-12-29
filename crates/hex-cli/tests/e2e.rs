@@ -797,6 +797,79 @@ fn a_shared_value_read_through_another_name_keeps_its_type() {
 }
 
 #[test]
+fn a_generic_let_that_takes_a_tuple_apart_is_made_for_each_type() {
+    // `none` once had one value for every type: read as an
+    // `option<string>` it gave an empty string for `s`, and the functions
+    // and arrays stopped the build with an internal error.
+    let source = r#"let (first, second) = (((a, _)) => a, ((_, b)) => b)
+let _ = []
+
+let pair = (y: 'a): (option<string>, array<'a>) => {
+  let (none, few, with) = (None, [y], x => (x, y))
+  let (_, b) = with(1)
+  let (_, c) = with("s")
+  (none, few->Array.concat([b, c]))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (none, n) = (None, 1)
+  Console.log(`${none->Option.getOr(5)} ${none->Option.getOr("s")} ${n}`)
+  let ((same, more), last) = ((x => x, []), "end")
+  Console.log(`${same(1.5)} ${same("t")} ${more->Array.concat([1])} ${last}`)
+  Console.log(`${first((1, "a"))} ${second((1, "a"))}`)
+  Console.log(`${pair("long enough for the heap")} ${pair(2i128)}`)
+  let both = (None, x => x)
+  let (gap, id) = both
+  Console.log(`${gap->Option.getOr(id("u"))} ${gap->Option.getOr(id(3))}`)
+  let _ = (a, b) => a + b
+  Ok()
+}
+"#;
+    let ran = run("tuple_let", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "5 s 1\n1.5 t [1] end\n1 a\n\
+             (None, [\"long enough for the heap\", \"long enough for the heap\", \
+             \"long enough for the heap\"]) (None, [2, 2, 2])\nu 3\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn a_let_with_effects_runs_once() {
+    // The template string of `labeled` once ran at each use of `labeled`,
+    // and that of `unused` never.
+    let source = r#"let count = (n: int): int => {
+  Console.log(`count ${n}`)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let labeled = (None, `n = ${count(1)}`)
+  let unused = (None, `n = ${count(2)}`)
+  let (a, text) = labeled
+  let (_, again) = labeled
+  Console.log(`${a->Option.getOr(0)} ${text} ${again}`)
+  let mut m = 1
+  let old = (None, m)
+  let with = x => (x, m)
+  m = 2
+  let (_, before) = old
+  Console.log(`${before} ${with("a")} ${m}`)
+  Ok()
+}
+"#;
+    let ran = run("let_once", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, "count 1\ncount 2\n0 n = 1 n = 1\n1 (\"a\", 1) 2\n", "")
+    );
+}
+
+#[test]
 fn an_attribute_that_a_spread_copies_runs_at_the_type_of_each_copy() {
     // `x => [x, x]` is written once and runs for an `int`, a `string` and a
     // `float`. Its types were once those of the last type that copies it:
