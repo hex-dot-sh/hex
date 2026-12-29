@@ -95,6 +95,10 @@ pub struct TaskHeader {
     /// ([`crate::arena`]); 0 without one. Compiled code reads it: only an
     /// object with this tag can change in place.
     pub arena_tag: u64,
+    /// Whether the running code takes something or gives it back, which is
+    /// not left halfway: cancelled, it stops only where it waits, not at a
+    /// preemption point ([`crate::scope::hex_task_steady`]).
+    pub steady: bool,
     /// The lowest committed byte of the stack, below which it grows
     /// (`windows::stack`), while no task runs on it.
     #[cfg(windows)]
@@ -303,6 +307,7 @@ impl Stack {
                 scope: ptr::null(),
                 arena: ptr::null_mut(),
                 arena_tag: 0,
+                steady: false,
                 #[cfg(windows)]
                 limit,
             })
@@ -942,7 +947,7 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
 
 /// Called by compiled code when the running task's budget is spent (D30):
 /// refills it and lets the other tasks run. Gives whether the task was
-/// cancelled, as it then unwinds (T69).
+/// cancelled, as it then unwinds (T69), unless its code is steady.
 #[no_mangle]
 pub extern "C" fn hex_preempt() -> bool {
     if running().is_none() {
@@ -954,7 +959,8 @@ pub extern "C" fn hex_preempt() -> bool {
     // `header` is the start of that task's region.
     unsafe { (*header).budget = BUDGET };
     yield_now();
-    crate::scope::cancelled()
+    // SAFETY: as above; the task keeps its region across the switch.
+    crate::scope::cancelled() && !unsafe { (*header).steady }
 }
 
 /// Called by compiled code when a function starts with less than

@@ -645,10 +645,40 @@ pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i
 /// compiler's function that calls one.
 #[no_mangle]
 pub unsafe extern "C" fn hex_task_isolate(closure: *mut Header, call: u64) -> *mut Header {
-    // SAFETY: `call` is the compiler's function for this closure.
+    // SAFETY: as this function's.
+    unsafe { caught(closure, call, false) }
+}
+
+/// [`hex_task_isolate`] for code that takes something of the program's,
+/// such as a place in a pool, and gives it back: when the task is cancelled
+/// it stops only where it waits. Elsewhere, a task whose budget runs out
+/// between the two would keep for good what it took. A closure that it runs
+/// through [`hex_task_isolate`] stops as any other.
+///
+/// # Safety
+///
+/// As for [`hex_task_isolate`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_task_steady(closure: *mut Header, call: u64) -> *mut Header {
+    // SAFETY: as this function's.
+    unsafe { caught(closure, call, true) }
+}
+
+/// Runs `closure` through `call`, as steady code or not; see the two above.
+///
+/// # Safety
+///
+/// As for [`hex_task_isolate`].
+unsafe fn caught(closure: *mut Header, call: u64, steady: bool) -> *mut Header {
+    let header = header();
+    // SAFETY: the running task's header. `call` is the compiler's function
+    // for this closure, and gives back here also when it unwound.
     let outcome = unsafe {
         let call: Entry = std::mem::transmute(call as usize);
-        enter(call, closure as usize, 0)
+        let outer = std::mem::replace(&mut (*header).steady, steady);
+        let outcome = enter(call, closure as usize, 0);
+        (*header).steady = outer;
+        outcome
     };
     match outcome {
         Some(object) => object as *mut Header,

@@ -15,6 +15,7 @@ core/Map.hex.update 3: native
 core/Shared.hex.givesBack 0: native
 core/Task.hex.runCaught 0: native
 core/Task.hex.runScope 0: native
+core/Task.hex.runSteady 0: native
 core/Task.hex.runTimed 0: native
 hex/Crypto.hex.seededRun 1: native
 hex/Env.hex.varsRun 1: native

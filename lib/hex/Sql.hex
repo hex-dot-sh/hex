@@ -191,7 +191,7 @@ pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
 pub(package) let transactionWith = (
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   f: t<'d> => result<'a, 'e>,
-): result<result<'a, 'e>, sqlError> => {
+): result<result<'a, 'e>, sqlError> => Task.steady(() => {
   let (tx, finish) = try begin()
   // Ended here too when `f` panics or is cancelled: a `tx` that `f` kept
   // somewhere would otherwise hold the database's lock.
@@ -208,7 +208,7 @@ pub(package) let transactionWith = (
     Ok(Error(e))
   }
   }
-}
+})
 
 /**
 `isConflict(e)` tells whether `e` is a conflict between transactions that run at once, which the transaction that got it may run again: `SQLITE_BUSY_SNAPSHOT` in the package `turso` (D198), and a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. `Sql.transaction(~retries)` runs again on it.
@@ -384,43 +384,8 @@ pub opaque type pool<'c> = {
 
 /** The functions on a pool: `make`, `connect`, `release` and `use`. */
 pub module Pool = {
-  /**
-  `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
-
-  ## Examples
-
-  ```hex
-let pool = Sql.Pool.make(~max=2, () => Ok(1))
-Sql.Pool.connect(pool) == Ok(1)
-switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
-| Error(p) => p.message == "Sql.Pool.make: ~max is 0; a pool needs at least 1"
-| Ok(_) => false
-}
-  ```
-  */
-  @stores(0)
-  pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
-    if max < 1 {
-      panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
-    }
-    let (slots, free) = Channel.bounded(max)
-    for _ in 1 to max { slots->Channel.send(None) }
-    {slots, free, connect}
-  }
-
-  /**
-  `connect(p)` returns a connection of the pool, as node-postgres's `pool.connect()`: an open one that is free, or a new one when fewer than `max` are open; otherwise it waits. Give it back with `release`.
-
-  ## Examples
-
-  ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-Sql.Pool.connect(pool) == Ok("conn")
-let down = Sql.Pool.make(~max=1, () => Error(Sql.Connection("down")))
-Sql.Pool.connect(down) == Error(Sql.Connection("down"))
-  ```
-  */
-  pub let connect = (p: pool<'c>): result<'c, sqlError> => {
+  // `connect`, for code that is steady already.
+  let take = (p: pool<'c>): result<'c, sqlError> => {
     let mut slot = None
     for s in p.free {
       slot = Some(s)
@@ -440,19 +405,58 @@ Sql.Pool.connect(down) == Error(Sql.Connection("down"))
   }
 
   /**
+  `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=2, () => Ok(1))
+  Sql.Pool.connect(pool) == Ok(1)
+  switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
+  | Error(p) => p.message == "Sql.Pool.make: ~max is 0; a pool needs at least 1"
+  | Ok(_) => false
+  }
+  ```
+  */
+  @stores(0)
+  pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
+    if max < 1 {
+      panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
+    }
+    let (slots, free) = Channel.bounded(max)
+    for _ in 1 to max { slots->Channel.send(None) }
+    {slots, free, connect}
+  }
+
+  /**
+  `connect(p)` returns a connection of the pool, as node-postgres's `pool.connect()`: an open one that is free, or a new one when fewer than `max` are open; otherwise it waits. Give it back with `release`.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  Sql.Pool.connect(pool) == Ok("conn")
+  let down = Sql.Pool.make(~max=1, () => Error(Sql.Connection("down")))
+  Sql.Pool.connect(down) == Error(Sql.Connection("down"))
+  ```
+  */
+  pub let connect = (p: pool<'c>): result<'c, sqlError> =>
+    Task.steady(() => take(p))
+
+  /**
   `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again.
 
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-let c = Sql.Pool.connect(pool)->Result.getOr("")
-Sql.Pool.release(pool, c)
-Sql.Pool.connect(pool) == Ok("conn")
-let fresh = Sql.Pool.make(~max=1, () => Ok("again"))
-let held = Sql.Pool.connect(fresh)->Result.getOr("")
-Sql.Pool.release(fresh, held, ~broken=true)
-Sql.Pool.connect(fresh) == Ok("again")
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  let c = Sql.Pool.connect(pool)->Result.getOr("")
+  Sql.Pool.release(pool, c)
+  Sql.Pool.connect(pool) == Ok("conn")
+  let fresh = Sql.Pool.make(~max=1, () => Ok("again"))
+  let held = Sql.Pool.connect(fresh)->Result.getOr("")
+  Sql.Pool.release(fresh, held, ~broken=true)
+  Sql.Pool.connect(fresh) == Ok("again")
   ```
   */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
@@ -468,19 +472,19 @@ Sql.Pool.connect(fresh) == Ok("again")
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok(10))
-Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
-Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
-Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("lost"))
-Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
+  let pool = Sql.Pool.make(~max=1, () => Ok(10))
+  Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
+  Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
+  Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("lost"))
+  Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
   ```
   */
   @runsHere(1)
   pub let use = (
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,
-  ): result<'a, sqlError> => {
-    let held = try connect(p)
+  ): result<'a, sqlError> => Task.steady(() => {
+    let held = try take(p)
     let outcome = Task.undoing(
       () => f(held),
       () => release(p, held, ~broken=true),
@@ -495,7 +499,7 @@ Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "b
       outcome
     }
     }
-  }
+  })
 }
 
 /**

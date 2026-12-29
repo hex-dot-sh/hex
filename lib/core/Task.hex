@@ -44,6 +44,9 @@ let runTimed: (() => outcome<'a>, int) => outcome<'a>
 // Runs the closure on this task; `Failed` when it panicked or was
 // cancelled.
 let runCaught: (() => outcome<'a>) => outcome<'a>
+// The same, but a cancelled task stops in the closure only where it waits,
+// and not where its turn ends, which may be in any call or loop.
+let runSteady: (() => outcome<'a>) => outcome<'a>
 // Sleeps for the milliseconds; gives whether the task was cancelled.
 let sleepRaw: int => bool
 // Unwinds with the panic the runtime gave with `Failed`, or for the
@@ -183,10 +186,17 @@ pub let isolate = (f: () => 'a): result<'a, panic> => {
   }
 }
 
+// Runs `f`, which takes something, such as a connection of a pool, and
+// gives it back: a cancelled task stops in it only where it waits. What it
+// runs in between is given to `undoing`, and stops as anything else.
+@onTask(0)
+pub(package) let steady = (f: () => 'a): 'a => value(runSteady(() => Done(f())))
+
 // What `f` returns. When `f` panics, or its task is cancelled, `undo` runs
 // first, then the unwinding goes on: it gives back what the caller took
-// for `f`, such as a connection of a pool. A cancelled task goes on to run
-// `undo`, which should not wait: a wait stops it there.
+// for `f`. A cancelled task goes on to run `undo`, which should not wait: a
+// wait stops it there. The caller runs in `steady`, or its task may stop
+// just before `f` or just after it, and in `undo`.
 @onTask(0)
 pub(package) let undoing = (f: () => 'a, undo: () => unit): 'a =>
   switch runCaught(() => Done(f())) {

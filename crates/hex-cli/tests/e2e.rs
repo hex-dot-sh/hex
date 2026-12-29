@@ -19934,6 +19934,58 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_task_cancelled_as_its_turn_ends_gives_back_its_place() {
+    // A cancelled task also stops where its turn ends (D30), which is any
+    // call or loop round: also in the calls that give back its place in a
+    // pool. Each task here has another part of its turn left when it is
+    // cancelled, while it uses a connection or while it opens one; about
+    // four of each kind lost their place.
+    let run = run(
+        "sqlturnends",
+        r##"let late = (f: () => 'a): bool =>
+  switch Task.timeout(~ms=300, f) {
+  | Ok(_) => false
+  | Error(Timeout) => true
+  }
+
+let wait = (rounds: int): int => {
+  let mut n = 0
+  while n < rounds { n = n + 1 }
+  Task.sleep(~ms=60000)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let rounds = Array.fromInitializer(700, i => 19400 + i)
+  let lost = rounds->Task.map(n => {
+    let used = Sql.Pool.make(~max=1, () => Ok(1))
+    let first = Shared.make(true)
+    let opened = Sql.Pool.make(~max=1, () => {
+      let before = first->Shared.get
+      let _ = first->Shared.update(_ => false)
+      Ok(if before { wait(n) } else { 1 })
+    })
+    let (a, b) = Task.both(
+      () => late(() => used->Sql.Pool.use(c => Ok(c + wait(n)))),
+      () => late(() => opened->Sql.Pool.use(c => Ok(c))),
+    )
+    let (c, d) = Task.both(
+      () => late(() => used->Sql.Pool.use(c => Ok(c))),
+      () => late(() => opened->Sql.Pool.use(c => Ok(c))),
+    )
+    a && b && !c && !d
+  })
+  Console.log(lost->Array.filter(kept => !kept)->Array.length)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "0\n");
+}
+
+#[test]
 fn sql_rows_read_into_derived_records() {
     // T132 (stdlib §6, D115): `@deriving(Sql)` with `@Sql.case` and
     // `@Sql.column`: `toSql` gives named arguments, with `None` as NULL;
