@@ -100,7 +100,7 @@ use crate::resolve::{
 };
 use crate::suggest::closest;
 use crate::types::{
-    collect_vars, holds_function, holds_no_eq, overlaps, positional, substitute, CtorPayload,
+    collect_vars, holds_function, holds_no_eq, overlap, positional, substitute, CtorPayload,
     CtorType, DeclBody, FieldType, Held, ImplHead, Mismatch, Param, Printer, Scheme, Subst, Trait,
     Traits, TyCon, TyVar, Type, TypeDecl,
 };
@@ -2377,9 +2377,9 @@ impl Checker<'_> {
             .impls
             .iter()
             .find(|i| {
+                let args = i.args.iter().zip(&args).filter(|_| by_args);
                 i.trait_def == trait_id
-                    && overlaps(&i.for_type, &resolved)
-                    && (!by_args || i.args.iter().zip(&args).all(|(a, b)| overlaps(a, b)))
+                    && overlap(std::iter::once((&i.for_type, &resolved)).chain(args))
             })
             .map(|i| i.span);
         if let Some(first) = earlier {
@@ -4916,6 +4916,7 @@ impl Checker<'_> {
                     ),
                 );
             }
+            let own = self.declared_type(id);
             let mut seen: Vec<(Type, &ConstructorDecl)> = Vec::new();
             for constructor in constructors {
                 let Some(payload) = self.wrapped_payload(id, &constructor.name.text) else {
@@ -4926,7 +4927,9 @@ impl Checker<'_> {
                 if payload == Type::Error {
                     continue;
                 }
-                if let Some((ty, first)) = seen.iter().find(|(ty, _)| overlaps(ty, &payload)) {
+                // Two payloads of one type: a parameter is one type in both.
+                let earlier = (seen.iter()).find(|(ty, _)| overlap([(&own, &own), (ty, &payload)]));
+                if let Some((ty, first)) = earlier {
                     let same = *ty == payload;
                     self.wrapped_twice((first, ty), (constructor, &payload));
                     if same {
@@ -5014,7 +5017,7 @@ impl Checker<'_> {
         let from_trait = self.prelude_trait("From")?;
         let own = self.declared_type(id);
         (self.out.impls.iter())
-            .find(|i| i.trait_def == from_trait && overlaps(&i.for_type, &own))
+            .find(|i| i.trait_def == from_trait && overlap([(&i.for_type, &own)]))
             .map(|i| i.span)
     }
 
@@ -5488,7 +5491,7 @@ impl Checker<'_> {
         let iterable = self.prelude_trait("Iterable")?;
         let resolved = self.subst.resolve(&shallow);
         let covered = (self.subst.impls.iter())
-            .any(|head| head.trait_def == iterable && overlaps(&head.scheme.ty, &resolved));
+            .any(|head| head.trait_def == iterable && self.subst.can_be_for(head, &resolved, &[]));
         if !covered {
             return None;
         }

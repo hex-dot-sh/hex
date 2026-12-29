@@ -567,23 +567,93 @@ pub fn code_fits(args: &[Type]) -> bool {
     args.iter().all(|ty| fits(ty, DEPTH, &mut parts))
 }
 
-/// Whether some type is both `a` and `b`, the variables of either being
-/// any type: two `impl`s of one trait for them would overlap (§8).
-pub fn overlaps(a: &Type, b: &Type) -> bool {
-    match (a, b) {
-        (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Error, _) | (_, Type::Error) => true,
-        (Type::Con(x, xs), Type::Con(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+/// Whether some types are at once the left and the right one of each of
+/// `pairs`: two `impl`s of one trait for them would overlap (§8). A variable
+/// is any type, and the same one everywhere on its side; the variables of
+/// the two sides are apart, also where they have one id.
+pub fn overlap<'t>(pairs: impl IntoIterator<Item = (&'t Type, &'t Type)>) -> bool {
+    let mut meeting = Meeting::default();
+    pairs.into_iter().all(|(a, b)| meeting.meet(a, b))
+}
+
+/// A type with the side it is from, which its variables belong to.
+type Sided<'t> = (Side, &'t Type);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// What the variables of two sides stand for so far, for [`overlap`].
+#[derive(Default)]
+struct Meeting<'t> {
+    known: HashMap<(Side, TyVar), Sided<'t>>,
+    /// The `opaque` aliases to see through where one side has two types for
+    /// one variable: the exact answer is [`Subst::unify`]'s.
+    transparent: Option<&'t Transparent>,
+}
+
+impl<'t> Meeting<'t> {
+    fn meet(&mut self, left: &'t Type, right: &'t Type) -> bool {
+        self.unify((Side::Left, left), (Side::Right, right))
+    }
+
+    fn unify(&mut self, a: Sided<'t>, b: Sided<'t>) -> bool {
+        let (a, b) = (self.shallow(a), self.shallow(b));
+        match (a.1, b.1) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Var(x), Type::Var(y)) if (a.0, x) == (b.0, y) => true,
+            (Type::Var(var), _) => self.bind((a.0, *var), b),
+            (_, Type::Var(var)) => self.bind((b.0, *var), a),
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => self.all((a.0, xs), (b.0, ys)),
+            (Type::Tuple(xs), Type::Tuple(ys)) => self.all((a.0, xs), (b.0, ys)),
+            (Type::Fun(xs, x), Type::Fun(ys, y)) => {
+                pair_params(xs, ys).is_some_and(|pairs| {
+                    (pairs.into_iter()).all(|(x, y)| self.unify((a.0, x), (b.0, y)))
+                }) && self.unify((a.0, x), (b.0, y))
+            }
+            (x, y) => a.0 == b.0 && (self.sees_through(x) || self.sees_through(y)),
         }
-        (Type::Tuple(xs), Type::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+    }
+
+    fn all(&mut self, (a, xs): (Side, &'t [Type]), (b, ys): (Side, &'t [Type])) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify((a, x), (b, y)))
+    }
+
+    /// Follows the variables that stand for a type.
+    fn shallow(&self, mut ty: Sided<'t>) -> Sided<'t> {
+        while let Type::Var(var) = ty.1 {
+            match self.known.get(&(ty.0, *var)) {
+                Some(known) => ty = *known,
+                None => break,
+            }
         }
-        (Type::Fun(xs, x), Type::Fun(ys, y)) => {
-            xs.len() == ys.len()
-                && xs.iter().zip(ys).all(|(a, b)| overlaps(&a.ty, &b.ty))
-                && overlaps(x, y)
+        ty
+    }
+
+    /// No type holds itself: `'a` is not `box<'a>`.
+    fn bind(&mut self, var: (Side, TyVar), ty: Sided<'t>) -> bool {
+        if self.occurs(var, ty) {
+            return false;
         }
-        _ => false,
+        self.known.insert(var, ty);
+        true
+    }
+
+    fn occurs(&self, var: (Side, TyVar), ty: Sided<'t>) -> bool {
+        let (side, ty) = self.shallow(ty);
+        let within = |ty: &'t Type| self.occurs(var, (side, ty));
+        match ty {
+            Type::Var(other) => (side, *other) == var,
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().any(within),
+            Type::Fun(params, ret) => params.iter().any(|p| within(&p.ty)) || within(ret),
+            Type::Error => false,
+        }
+    }
+
+    fn sees_through(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Con(con, _) if self.transparent.is_some_and(|t| t.contains_key(con)))
     }
 }
 
@@ -630,6 +700,9 @@ struct VarInfo {
     declared: Vec<(DefId, Vec<Type>)>,
 }
 
+/// `opaque` aliases, with their parameters and body.
+type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
+
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
 #[derive(Clone, Default)]
@@ -639,7 +712,7 @@ pub struct Subst {
     /// The `opaque` aliases of the file being checked, with their parameters
     /// and body: there, and only there, they match their representation
     /// (D29).
-    pub transparent: HashMap<TyCon, (Vec<TyVar>, Type)>,
+    pub transparent: Transparent,
     /// Declared types that hold a function somewhere in their body. Like a
     /// function they can be shown, but never compared or hashed (§8).
     pub incomparable: HashSet<DefId>,
@@ -849,6 +922,18 @@ impl Subst {
         &self.vars[var.0 as usize].declared
     }
 
+    /// Whether the `impl` `head` can be the one for `ty` with the trait's
+    /// arguments `args`, by what is known of them: a variable still to be
+    /// found is any type.
+    pub fn can_be_for(&self, head: &ImplHead, ty: &Type, args: &[Type]) -> bool {
+        let mut meeting = Meeting {
+            transparent: Some(&self.transparent),
+            ..Meeting::default()
+        };
+        meeting.meet(&head.scheme.ty, ty)
+            && (head.args.iter().zip(args)).all(|(a, b)| meeting.meet(a, b))
+    }
+
     /// Requires `ty` to implement the declared trait `missing` (T100). A
     /// variable remembers it; an annotation variable must list it in its
     /// `where`; another type needs the one `impl` that covers it, whose
@@ -884,7 +969,7 @@ impl Subst {
                 let resolved = self.resolve(&ty);
                 let mut covering: Vec<ImplHead> = (self.impls.iter())
                     .filter(|head| {
-                        head.trait_def == missing && overlaps(&head.scheme.ty, &resolved)
+                        head.trait_def == missing && self.can_be_for(head, &resolved, &[])
                     })
                     .cloned()
                     .collect();
@@ -892,8 +977,7 @@ impl Subst {
                 // the arguments choose.
                 if covering.len() > 1 {
                     let args: Vec<Type> = args.iter().map(|a| self.resolve(a)).collect();
-                    covering
-                        .retain(|head| head.args.iter().zip(&args).all(|(a, b)| overlaps(a, b)));
+                    covering.retain(|head| self.can_be_for(head, &resolved, &args));
                 }
                 let head = match covering.as_slice() {
                     [] => return Err(Mismatch::Declared { ty, missing }),
@@ -1105,7 +1189,7 @@ impl Subst {
     /// each is only for some of what `ty` can still be.
     fn for_some(&self, t: Trait, ty: &Type) -> Option<Vec<Scheme>> {
         (self.builtin_impls.iter())
-            .filter(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
+            .filter(|(of, scheme)| *of == t && overlap([(&scheme.ty, ty)]))
             .map(|(_, scheme)| {
                 (!covers(&scheme.ty, ty, &mut HashMap::new())).then(|| scheme.clone())
             })
@@ -1118,7 +1202,7 @@ impl Subst {
         let of = |t: Trait| (self.builtin_impls.iter()).filter(move |(of, _)| *of == t);
         matches!(t, Trait::Ord | Trait::Hash)
             && (of(Trait::Eq))
-                .filter(|(_, eq)| overlaps(&eq.ty, ty))
+                .filter(|(_, eq)| overlap([(&eq.ty, ty)]))
                 .any(|(_, eq)| !of(t).any(|(_, own)| covers(&own.ty, &eq.ty, &mut HashMap::new())))
     }
 
@@ -1175,7 +1259,7 @@ impl Subst {
     pub fn builtin_impl(&self, t: Trait, ty: &Type) -> Option<Scheme> {
         self.builtin_impls
             .iter()
-            .find(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
+            .find(|(of, scheme)| *of == t && overlap([(&scheme.ty, ty)]))
             .map(|(_, scheme)| scheme.clone())
     }
 

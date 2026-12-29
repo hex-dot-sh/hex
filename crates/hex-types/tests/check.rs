@@ -5060,6 +5060,89 @@ error: mismatched types
 }
 
 #[test]
+fn a_variable_is_one_type_where_two_impls_are_compared() {
+    // `pair<'a, 'a>` is no `pair<int, string>`, and no type is a box of
+    // itself, so each type has one `impl` at most. One that is still open
+    // can have either, unless it says that both parts are one type.
+    let types = "type pair<'a, 'b> = {a: 'a, b: 'b}\n\
+         type box<'a> = Box('a)\n\
+         trait Named = { let label: self => string }\n";
+    insta::assert_snapshot!(dump(&format!(
+        "{types}\
+         impl Named for pair<'a, 'a> = {{ let label = _ => \"same\" }}\n\
+         impl Named for pair<int, string> = {{ let label = _ => \"mixed\" }}\n\
+         impl Named for ('a, box<'a>) = {{ let label = _ => \"deeper\" }}\n\
+         impl Named for ('b, 'b) = {{ let label = _ => \"as deep\" }}\n\
+         let twice = x => Named.label({{a: x, b: x}})\n\
+         @deriving(From)\n\
+         type failure<'a> = Plain('a) | Boxed(box<'a>)\n"
+    )), @"twice: 'a => string");
+    insta::assert_snapshot!(dump(&format!(
+        "{types}\
+         impl Named for pair<'a, 'a> = {{ let label = _ => \"same\" }}\n\
+         impl Named for pair<int, int> = {{ let label = _ => \"ints\" }}\n\
+         impl Named for ('a, box<'b>) = {{ let label = _ => \"right\" }}\n\
+         impl Named for (box<'a>, 'b) = {{ let label = _ => \"left\" }}\n\
+         trait Apart = {{ let apart: self => string }}\n\
+         impl Apart for pair<'a, 'a> = {{ let apart = _ => \"same\" }}\n\
+         impl Apart for pair<int, string> = {{ let apart = _ => \"mixed\" }}\n\
+         let open_ = (x, y) => Apart.apart({{a: x, b: y}})\n\
+         let neither = Apart.apart({{a: 1, b: 2.0}})\n\
+         @deriving(From)\n\
+         type failure<'a, 'b> = Plain('a) | Boxed(box<'b>)\n"
+    )), @r#"
+open_: ('a, 'b) => string
+neither: string
+
+error: `Named` is implemented twice for `pair<int, int>`
+ --> test.hex:5:6
+  |
+4 | impl Named for pair<'a, 'a> = { let label = _ => "same" }
+  |      ----- first implemented here
+5 | impl Named for pair<int, int> = { let label = _ => "ints" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `Named` is implemented twice for `(box<'a>, 'b)`
+ --> test.hex:7:6
+  |
+6 | impl Named for ('a, box<'b>) = { let label = _ => "right" }
+  |      ----- first implemented here
+7 | impl Named for (box<'a>, 'b) = { let label = _ => "left" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: cannot tell which `impl` of `Apart` this needs
+  --> test.hex:11:35
+   |
+11 | let open_ = (x, y) => Apart.apart({a: x, b: y})
+   |                                   ^^^^^^^^^^^^ `pair<'a, 'b>` is not known well enough
+   |
+   = help: add a type annotation, such as `let xs: array<int> = ...`
+
+error: `pair<int, float>` does not implement `Apart`
+  --> test.hex:12:27
+   |
+12 | let neither = Apart.apart({a: 1, b: 2.0})
+   |               ----------- the parameter's type comes from here
+   |                           ^^^^^^^^^^^^^^ expected a type that implements `Apart`, found `pair<int, float>`
+   |
+   = help: write `impl Apart for pair<int, float> = { ... }` next to `Apart` or to the type
+
+error: `Plain` and `Boxed` can wrap the same type
+  --> test.hex:14:36
+   |
+14 | type failure<'a, 'b> = Plain('a) | Boxed(box<'b>)
+   |                        ----- this wraps `'a`
+   |                                    ^^^^^ this wraps `box<'b>`
+   |
+   = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+"#);
+}
+
+#[test]
 fn heads_of_impls_know_the_types_of_their_file() {
     // They are read before the types are declared, and an alias of the
     // file was a type of its own there.

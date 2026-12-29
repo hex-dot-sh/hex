@@ -32482,3 +32482,70 @@ p
 (Some("a long piece of text"), Some("s"))
 "#);
 }
+
+#[test]
+fn an_impl_is_chosen_by_what_is_the_same_type_twice() {
+    // `pair<'a, 'a>` beside `pair<int, string>`, and `pair<'a, box<'a>>`
+    // beside it: no type is both, so each value has one `impl`.
+    let program = r#"
+type pair<'a, 'b> = {a: 'a, b: 'b}
+type box<'a> = Box('a)
+trait Named = { let label: self => string }
+impl Named for pair<'a, 'a> = { let label = _ => "same" }
+impl Named for pair<int, string> = { let label = p => `${p.a} and ${p.b}` }
+impl Named for pair<'a, box<'a>> = { let label = _ => "one deeper" }
+impl Eq for pair<int, string> = { let equal = (_, _) => false }
+impl Eq for pair<'a, 'a> = { let equal = (_, _) => true }
+@deriving(From)
+type failure<'a> = Plain('a) | Boxed(box<'a>)
+@deriving(From)
+type mixture<'a> = Mixed(pair<int, string>) | Same(pair<'a, 'a>)
+
+let twice = x => Named.label({a: x, b: x})
+let fails = (error: 'e): result<unit, 'e> => Error(error)
+let plain = (): result<unit, failure<int>> => {
+  try fails(2)
+  Ok()
+}
+let boxed = (): result<unit, failure<int>> => {
+  try fails(Box(1))
+  Ok()
+}
+let mixed = (): result<unit, mixture<int>> => {
+  try fails({a: 1, b: "x"})
+  Ok()
+}
+let same = (): result<unit, mixture<int>> => {
+  try fails({a: 1, b: 2})
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Named.label({a: 1, b: 2}))
+  Console.log(Named.label({a: 1, b: "x"}))
+  Console.log(Named.label({a: "y", b: "x"}))
+  Console.log(Named.label({a: 1, b: Box(2)}))
+  Console.log(Named.label({a: Box(1), b: Box(2)}))
+  Console.log(twice(true))
+  Console.log({a: 1, b: 2} == {a: 3, b: 4})
+  Console.log({a: 1, b: "x"} == {a: 1, b: "x"})
+  Console.log({a: 1, b: 2.0} == {a: 1, b: 2.0})
+  Console.log(`${plain()} ${boxed()} ${mixed()} ${same()}`)
+  Ok()
+}
+"#;
+    let run = run("twiceimpl", program, &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+same
+1 and x
+same
+one deeper
+same
+same
+true
+false
+true
+Error(Plain(2)) Error(Boxed(Box(1))) Error(Mixed({a: 1, b: "x"})) Error(Same({a: 1, b: 2}))
+"#);
+}
