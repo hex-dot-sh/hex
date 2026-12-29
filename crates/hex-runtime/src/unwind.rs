@@ -82,6 +82,7 @@ impl Code {
         if table.is_null() {
             return code;
         }
+        // SAFETY: within the table, whose first word says how long it is.
         let word = |i: usize| unsafe { *table.add(i) } as usize;
         let ranges = word(0) & RANGES != 0;
         let count = word(0) & !RANGES;

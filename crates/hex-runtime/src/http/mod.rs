@@ -34,6 +34,10 @@ pub mod form;
 pub(crate) mod h2;
 pub mod hex;
 pub mod parse;
+#[allow(
+    unsafe_code,
+    reason = "lends the request's stream to its handler, past its lifetime"
+)]
 mod slot;
 pub mod websocket;
 

@@ -278,6 +278,7 @@ pub unsafe extern "C" fn hex_bytes_to_array(object: *const Header) -> *mut Heade
 /// (`Bytes.withCapacity`).
 #[no_mangle]
 pub extern "C" fn hex_bytes_with_capacity(cap: i64) -> *mut Header {
+    // SAFETY: `bytes` of its own, with nothing in it yet.
     unsafe { owning(0, cap.max(0) as u64) }
 }
 

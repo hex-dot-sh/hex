@@ -150,6 +150,7 @@ impl Cell {
 ///
 /// `cell` must be a live cell.
 unsafe fn cell<'a>(cell: *mut Header) -> &'a Cell {
+    // SAFETY: a live cell.
     unsafe { &*cell.cast::<Cell>() }
 }
 
@@ -213,7 +214,9 @@ fn new_cell(word: u64, boxed: bool) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_make_object(value: *mut Header) -> *mut Header {
     // It outlives this task's arenas (T87).
+    // SAFETY: a live object, of which this makes a reference of its own.
     let value = unsafe { crate::arena::out_of_arenas(value) };
+    // SAFETY: that reference, which no other thread has yet.
     unsafe { hex_share(value) };
     new_cell(value as u64, true)
 }
@@ -236,6 +239,7 @@ pub extern "C" fn hex_shared_make_float(value: f64) -> *mut Header {
 /// `cell` must be a live cell holding an object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_get_object(cell: *mut Header) -> *mut Header {
+    // SAFETY: a live cell.
     let cell = unsafe { self::cell(cell) };
     let readers = loop {
         let epoch = cell.epoch.load(Ordering::SeqCst);
@@ -260,6 +264,7 @@ pub unsafe extern "C" fn hex_shared_get_object(cell: *mut Header) -> *mut Header
 /// `cell` must be a live cell holding a word.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_get_word(cell: *mut Header) -> i64 {
+    // SAFETY: a live cell.
     unsafe { self::cell(cell) }.word.load(Ordering::Acquire) as i64
 }
 
@@ -268,6 +273,7 @@ pub unsafe extern "C" fn hex_shared_get_word(cell: *mut Header) -> i64 {
 /// `cell` must be a live cell holding a `float`.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
+    // SAFETY: a live cell.
     f64::from_bits(unsafe { self::cell(cell) }.word.load(Ordering::Acquire))
 }
 
@@ -282,6 +288,7 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 /// `cell` must be a live cell.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
+    // SAFETY: a live cell.
     let cell = unsafe { self::cell(object) };
     let mut held = acquire(cell);
     if held && crate::scope::cancelled() {
@@ -311,6 +318,7 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
 /// `guard` must be a live guard.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_holds(guard: *mut Header) -> bool {
+    // SAFETY: a live guard.
     unsafe { (*guard.cast::<Guard>()).held }
 }
 
@@ -323,6 +331,8 @@ pub unsafe extern "C" fn hex_shared_holds(guard: *mut Header) -> bool {
 /// `value` a live object.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_put_object(guard: *mut Header, value: *mut Header) {
+    // SAFETY: a live guard, which keeps its cell, and a live object. The old
+    // value is released once the readers of its epoch are gone.
     unsafe {
         let cell = &*(*guard.cast::<Guard>()).cell;
         let value = crate::arena::out_of_arenas(value);
@@ -340,6 +350,7 @@ pub unsafe extern "C" fn hex_shared_put_object(guard: *mut Header, value: *mut H
 /// `guard` must be a guard holding the lock of a cell of words.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_put_word(guard: *mut Header, value: i64) {
+    // SAFETY: a live guard, which keeps its cell.
     let cell = unsafe { &*(*guard.cast::<Guard>()).cell };
     cell.word.store(value as u64, Ordering::Release);
 }
@@ -349,6 +360,7 @@ pub unsafe extern "C" fn hex_shared_put_word(guard: *mut Header, value: i64) {
 /// `guard` must be a guard holding the lock of a cell of `float`s.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_put_float(guard: *mut Header, value: f64) {
+    // SAFETY: a live guard, which keeps its cell.
     let cell = unsafe { &*(*guard.cast::<Guard>()).cell };
     cell.word.store(value.to_bits(), Ordering::Release);
 }
@@ -363,6 +375,7 @@ pub unsafe extern "C" fn hex_shared_put_float(guard: *mut Header, value: f64) {
 /// `cell` must be a live cell holding an `int`.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_adding(cell: *mut Header) -> bool {
+    // SAFETY: a live cell.
     let cell = unsafe { self::cell(cell) };
     if cell.state.fetch_add(1, Ordering::Acquire) & UPDATING == 0 {
         return true;
@@ -380,6 +393,7 @@ pub unsafe extern "C" fn hex_shared_adding(cell: *mut Header) -> bool {
 /// As for [`hex_shared_adding`], which gave `true`.
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_add(cell: *mut Header, delta: i64) -> i64 {
+    // SAFETY: a live cell.
     unsafe { change(self::cell(cell), |n| n.checked_add(delta)) }
 }
 
@@ -388,6 +402,7 @@ pub unsafe extern "C" fn hex_shared_add(cell: *mut Header, delta: i64) -> i64 {
 /// As for [`hex_shared_add`].
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_sub(cell: *mut Header, delta: i64) -> i64 {
+    // SAFETY: a live cell.
     unsafe { change(self::cell(cell), |n| n.checked_sub(delta)) }
 }
 

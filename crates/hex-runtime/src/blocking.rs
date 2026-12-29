@@ -31,7 +31,9 @@ pub unsafe extern "C" fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: 
     let work = work as usize;
     let ctx = ctx as usize;
     blocking(move || {
+        // SAFETY: the address of `work`, as it was passed.
         let work: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(work) };
+        // SAFETY: `work` may be called with `ctx`, as this function asks.
         unsafe { work(ctx as *mut u8) };
     });
 }

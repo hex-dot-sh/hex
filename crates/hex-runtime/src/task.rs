@@ -810,6 +810,7 @@ pub struct Waker {
 // SAFETY: a waker only touches the task's atomic state, and hands the task
 // to its scheduler's queue, which is shared between threads.
 unsafe impl Send for Waker {}
+// SAFETY: as above.
 unsafe impl Sync for Waker {}
 
 impl Waker {
