@@ -116,7 +116,12 @@ pub unsafe fn arrived(fake: *mut c_void) -> Bounds {
 /// program are seen at all. Gives when the sanitizer said nothing. `args`,
 /// the array `main` gets, or null, is freed for `freed-arguments`: then
 /// compiled code itself reads what was freed.
-pub fn probe(args: *mut Header) {
+///
+/// # Safety
+///
+/// `args` must be that array or null. With `HEX_ASAN_PROBE` set nothing is
+/// safe any more, on purpose.
+pub unsafe fn probe(args: *mut Header) {
     let Ok(kind) = std::env::var("HEX_ASAN_PROBE") else {
         return;
     };

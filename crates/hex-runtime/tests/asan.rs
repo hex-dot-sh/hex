@@ -9,7 +9,9 @@ use std::process::Command;
 #[test]
 #[ignore]
 fn probe_child() {
-    hex_runtime::sched::run(1, || hex_runtime::asan::probe(std::ptr::null_mut())).unwrap();
+    // SAFETY: null is no array of arguments.
+    let probe = || unsafe { hex_runtime::asan::probe(std::ptr::null_mut()) };
+    hex_runtime::sched::run(1, probe).unwrap();
 }
 
 #[test]

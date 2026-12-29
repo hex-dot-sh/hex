@@ -130,8 +130,11 @@ pub unsafe extern "C" fn hex_start(
     let args = Args(program_args(argc, argv));
     let status = crate::sched::run_main(move || {
         let args = args;
+        // SAFETY: the array for `main`, which nothing else has yet.
         #[cfg(feature = "asan")]
-        crate::asan::probe(args.0);
+        unsafe {
+            crate::asan::probe(args.0)
+        };
         // SAFETY: `main` is the program's `hex_main`, which takes over the
         // array, and this is the first task.
         unsafe {
