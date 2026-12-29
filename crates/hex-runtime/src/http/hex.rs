@@ -660,12 +660,17 @@ fn serve(
         let line = format!("{}\n", announce.replace("{address}", &address));
         crate::io::write_stderr(line.as_bytes());
     }
-    let handler = Arc::new(move |request: Request| run(&closure, request));
-    let served = server.serve(Limits::default(), handler);
-    match served {
+    match answer_with(server, Limits::default(), closure) {
         Ok(()) => 0,
         Err(error) => fail(2, error),
     }
+}
+
+/// Serves on `server` until a shutdown, answering each request with
+/// `closure`. A connection may outlive the server, and call it after this
+/// returns: each holds the handler, which holds the closure.
+fn answer_with(server: super::Server, limits: Limits, closure: Shared) -> std::io::Result<()> {
+    server.serve(limits, Arc::new(move |request| run(&closure, request)))
 }
 
 /// Runs the closure for one request.
@@ -732,6 +737,52 @@ fn run(closure: &Shared, request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An answer sent in pieces since before the shutdown keeps its
+    /// connection, so the request sent after it calls the closure, once the
+    /// grace time is over and the server has given up its own reference.
+    #[test]
+    fn a_request_that_outlives_the_server_keeps_the_closure() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+        let _lock = crate::object::test_lock();
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        const GRACE: Duration = Duration::from_millis(100);
+        crate::sched::run(2, || {
+            let server = crate::http::bind_loopback(0).unwrap();
+            let (port, stop) = (server.port(), server.shutdown_handle());
+            let (closure, call) = crate::value::testing::closure(move || {
+                if CALLS.fetch_add(1, Ordering::AcqRel) > 0 {
+                    return;
+                }
+                let slot = crate::http::stream_slot().unwrap();
+                assert_eq!(slot.with(|s| s.write(200, &[], b"slow")), Some(true));
+                stop.shutdown();
+                // Longer than the grace time, whatever is cancelled.
+                let until = Instant::now() + GRACE * 3;
+                while Instant::now() < until {
+                    crate::reactor::sleep(Duration::from_millis(10));
+                }
+                assert_eq!(slot.with(|s| s.finish()), Some(true));
+            });
+            let client = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let request = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";
+                stream.write_all(&request.repeat(2)).unwrap();
+                let _ = stream.read_to_end(&mut Vec::new());
+            });
+            let limits = Limits {
+                grace_time: GRACE,
+                ..Limits::default()
+            };
+            answer_with(server, limits, Shared::new(closure, call)).unwrap();
+            // Not joined before the server returns, nor on its thread after.
+            drop(client);
+        })
+        .unwrap();
+        assert_eq!(CALLS.load(Ordering::Acquire), 2);
+    }
 
     #[test]
     fn paths_and_escapes() {
