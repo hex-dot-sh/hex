@@ -2812,19 +2812,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         if let Some(symbol) = self.cx.native_symbol(id) {
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-            let value = self.let_(ret, Value::Runtime(symbol, args));
-            // A Rust panic was caught at the boundary and recorded. Unwind
-            // this task; `Task.isolate` then sees it (T110).
-            let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
-            let (then, _) = self.nested(|s| {
-                s.leave(Stmt::Unwind);
-            });
-            self.push(Stmt::If {
-                cond: failed,
-                then,
-                else_: Vec::new(),
-            });
-            return value;
+            return self.native_call(symbol, args, ret);
         }
         if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
             // `toSql` or `fromSql` of a record with `@deriving(Sql)`.
@@ -2922,6 +2910,23 @@ impl Builder<'_, '_> {
             .filter(|record| record.trait_def == *trait_id && covers(&record.for_type, self_ty))
             .find_map(|record| record.members.iter().find(|(m, _)| *m == id))
             .map_or(id, |(_, operation)| *operation)
+    }
+
+    /// A call of `symbol`, a function of a native crate.
+    pub(super) fn native_call(&mut self, symbol: &'static str, args: Vec<VarId>, ret: Ty) -> VarId {
+        let value = self.let_(ret, Value::Runtime(symbol, args));
+        // A Rust panic was caught at the boundary and recorded. Unwind
+        // this task; `Task.isolate` then sees it (T110).
+        let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
+        let (then, _) = self.nested(|s| {
+            s.leave(Stmt::Unwind);
+        });
+        self.push(Stmt::If {
+            cond: failed,
+            then,
+            else_: Vec::new(),
+        });
+        value
     }
 
     /// The instance of the function `id` that `callee` calls: the callee's

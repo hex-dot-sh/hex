@@ -689,6 +689,9 @@ impl Builder<'_, '_> {
         if def.span.is_none() && def.name == "panic" {
             return self.panic_value(expr);
         }
+        if let Some(symbol) = self.cx.native_symbol(id) {
+            return self.native_value(expr, symbol);
+        }
         match self.cx.res.def(id).kind {
             DefKind::Value {
                 top_level: true, ..

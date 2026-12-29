@@ -2521,6 +2521,9 @@ pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
 #[export]
 pub fn label(t: &Ticket) -> String { t.label.clone() }
 
+#[export]
+pub fn refuse(t: &Ticket) -> i64 { panic!("no {}", t.label) }
+
 #[export(blocking)]
 pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as usize) }
 "#,
@@ -2549,6 +2552,9 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
          let kept = Arena.scope(() => Native.issue(\"arena\"))\n  \
          Console.log(Native.label(kept))\n  \
          Console.log(Native.label(u))\n  \
+         Console.log([\"x\", \"y\"]->Array.map(Native.issue)->Array.map(Native.label))\n  \
+         let bad = Task.isolate(() => [u]->Array.map(Native.refuse))\n  \
+         Console.log(bad)\n  \
          Ok()\n}\n",
     )
     .unwrap();
@@ -2587,7 +2593,26 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     // blocking call and out of an arena.
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n"
+        "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n[\"x\", \"y\"]\n\
+         Error({message: \"no dog\"})\n"
+    );
+
+    // A field of a type Hex has no other for names its owner.
+    let library = app.join("native/src/lib.rs");
+    let working = std::fs::read_to_string(&library).unwrap();
+    let flag = "#[record]\npub struct Flags { pub on: bool }\n";
+    std::fs::write(&library, format!("{working}\n{flag}")).unwrap();
+    let field = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&field.stderr);
+    assert!(!field.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("a field of `Flags` cannot cross the bridge (`bool`)"),
+        "{stderr}"
     );
 
     // Taking it by value, or in a record, is an error that says to borrow.

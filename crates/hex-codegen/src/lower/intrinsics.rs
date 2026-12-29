@@ -1211,22 +1211,47 @@ impl Builder<'_, '_> {
     /// closure that panics with the message it gets. The panic is where
     /// `panic` is named, so each use has its own code.
     pub(super) fn panic_value(&mut self, expr: &Expr) -> VarId {
-        let Type::Fun(_, ret) = self.cx.unfold(&self.type_at(expr.span)) else {
+        let at = self.cx.loc(expr.span);
+        self.code_value(expr, "panic.value", |inner, params, _| {
+            inner.leave(Stmt::Panic(params[0], at));
+        })
+    }
+
+    /// A function of a native crate used as a value, as in
+    /// `titles->Array.map(Native.slugify)`.
+    pub(super) fn native_value(&mut self, expr: &Expr, symbol: &'static str) -> VarId {
+        self.code_value(expr, symbol, |inner, params, ret| {
+            let result = inner.native_call(symbol, params.to_vec(), ret);
+            inner.leave(Stmt::Return(result));
+        })
+    }
+
+    /// The closure, with nothing in it, of a function named at `expr` that
+    /// has no code of its own: `body` writes it, from the parameters and
+    /// the type of the result.
+    fn code_value(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+        body: impl FnOnce(&mut Builder, &[VarId], Ty),
+    ) -> VarId {
+        let Type::Fun(params, ret) = self.cx.unfold(&self.type_at(expr.span)) else {
             return self.unit();
         };
-        // It never returns, so nothing else may have decided its result.
+        let types = self.cx.param_tys(&params, expr.span);
+        // What `panic` gives nothing else may have decided.
         let ret = match *ret {
             Type::Var(_) => Ty::Unit,
             ret => self.cx.ty(&ret, expr.span),
         };
-        let at = self.cx.loc(expr.span);
-        let mut inner = Builder::new(self.cx, "panic.value".to_string(), self.subst.clone());
+        let mut inner = Builder::new(self.cx, name.to_string(), self.subst.clone());
         inner.file = self.file;
-        let params = vec![inner.var(Ty::Obj), inner.var(Ty::Obj)];
-        inner.leave(Stmt::Panic(params[1], at));
+        let mut params = vec![inner.var(Ty::Obj)];
+        params.extend(types.iter().map(|ty| inner.var(*ty)));
+        body(&mut inner, &params[1..], ret);
         let (vars, body) = inner.into_parts();
         let code = self.cx.add(Function {
-            name: "panic.value".to_string(),
+            name: name.to_string(),
             export: None,
             conv: Conv::Hex,
             params,

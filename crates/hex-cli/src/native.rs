@@ -702,8 +702,19 @@ fn idents(ty: &str, out: &mut Vec<String>) {
     }
 }
 
+/// What to use for a type that has no Hex one.
+const CAN_CROSS: &str = "use `String`, `Vec<T>`, `Option<T>`, `Result<T, E>`, a number, or a \
+                         type with `#[record]`, `#[variant]` or `#[opaque]`";
+
 fn emit_type(ty: &RawType, names: &HashMap<String, String>) -> Result<String, String> {
-    let hex_of = |rust: &str| hex_type_known(rust, names);
+    let (RawType::Record { name: owner, .. }
+    | RawType::Variant { name: owner, .. }
+    | RawType::Opaque { name: owner }) = ty;
+    let hex_of = |rust: &str| {
+        hex_type_known(rust, names).map_err(|message| {
+            format!("a field of `{owner}` cannot cross the bridge ({message}); {CAN_CROSS}")
+        })
+    };
     match ty {
         RawType::Opaque { name } => {
             let hex = names[name].as_str();
@@ -776,7 +787,7 @@ fn scan_exports(
             .map_err(|message| format!("`{}`: {message}", display_at(path, clean, abs)))?;
         let ret = hex_type_known(&parsed.ret, known).map_err(|message| {
             format!(
-                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                "`{}` cannot cross the bridge ({message}); {CAN_CROSS}",
                 display_at(path, clean, parsed.name_at)
             )
         })?;
@@ -784,7 +795,7 @@ fn scan_exports(
         for ty in &parsed.params {
             params.push(hex_type_known(ty, known).map_err(|message| {
                 format!(
-                    "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                    "`{}` cannot cross the bridge ({message}); {CAN_CROSS}",
                     display_at(path, clean, parsed.name_at)
                 )
             })?);
