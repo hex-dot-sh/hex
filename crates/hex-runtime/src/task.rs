@@ -911,6 +911,59 @@ impl Waker {
     }
 }
 
+extern "C" fn task_entry(arg: *mut u8) -> ! {
+    let task = arg.cast::<Task>();
+    // SAFETY: the first switch to this stack just came here.
+    #[cfg(feature = "asan")]
+    unsafe {
+        (*task).scheduler = crate::asan::arrived(ptr::null_mut());
+    }
+    // SAFETY: `arg` is the task `new_task` prepared, alive while it runs.
+    let work = unsafe { (*task).work.take() };
+    if let Some(work) = work {
+        // A panic must not unwind into the trampoline, which has no frame
+        // to unwind through.
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(work)) {
+            // SAFETY: as above.
+            unsafe { (*task).panic = Some(panic) };
+        }
+    }
+    // Where the stack is committed to, for the task that has it next.
+    // SAFETY: this task's own header.
+    #[cfg(windows)]
+    unsafe {
+        (*(*task).stack.header()).limit = crate::windows::stack::limit();
+    }
+    leave(state::DONE);
+    // The scheduler drops a finished task and never switches back to it.
+    std::process::abort()
+}
+
+/// Called by compiled code when the running task's budget is spent (D30):
+/// refills it and lets the other tasks run. Gives whether the task was
+/// cancelled, as it then unwinds (T69).
+#[no_mangle]
+pub extern "C" fn hex_preempt() -> bool {
+    if running().is_none() {
+        return false;
+    }
+    let marker = 0u8;
+    let header = header_of(&marker as *const u8 as usize);
+    // SAFETY: a task is running, and this function runs on its stack, so
+    // `header` is the start of that task's region.
+    unsafe { (*header).budget = BUDGET };
+    yield_now();
+    crate::scope::cancelled()
+}
+
+/// Called by compiled code when a function starts with less than
+/// [`RED_ZONE`] bytes of stack left (D46). Like the other panics, it only
+/// records the panic; the code then unwinds (D22).
+#[no_mangle]
+pub extern "C" fn hex_stack_overflow() {
+    crate::panic::record("stack overflow", None)
+}
+
 /// For the tests that no task goes on, and may end and be freed, while
 /// something still wakes it: the first wake of a task takes long, so that a
 /// task that can go on meanwhile does.
@@ -967,57 +1020,4 @@ pub(crate) mod slow_wake {
     pub fn went_on() -> bool {
         WENT_ON.load(Ordering::SeqCst)
     }
-}
-
-extern "C" fn task_entry(arg: *mut u8) -> ! {
-    let task = arg.cast::<Task>();
-    // SAFETY: the first switch to this stack just came here.
-    #[cfg(feature = "asan")]
-    unsafe {
-        (*task).scheduler = crate::asan::arrived(ptr::null_mut());
-    }
-    // SAFETY: `arg` is the task `new_task` prepared, alive while it runs.
-    let work = unsafe { (*task).work.take() };
-    if let Some(work) = work {
-        // A panic must not unwind into the trampoline, which has no frame
-        // to unwind through.
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(work)) {
-            // SAFETY: as above.
-            unsafe { (*task).panic = Some(panic) };
-        }
-    }
-    // Where the stack is committed to, for the task that has it next.
-    // SAFETY: this task's own header.
-    #[cfg(windows)]
-    unsafe {
-        (*(*task).stack.header()).limit = crate::windows::stack::limit();
-    }
-    leave(state::DONE);
-    // The scheduler drops a finished task and never switches back to it.
-    std::process::abort()
-}
-
-/// Called by compiled code when the running task's budget is spent (D30):
-/// refills it and lets the other tasks run. Gives whether the task was
-/// cancelled, as it then unwinds (T69).
-#[no_mangle]
-pub extern "C" fn hex_preempt() -> bool {
-    if running().is_none() {
-        return false;
-    }
-    let marker = 0u8;
-    let header = header_of(&marker as *const u8 as usize);
-    // SAFETY: a task is running, and this function runs on its stack, so
-    // `header` is the start of that task's region.
-    unsafe { (*header).budget = BUDGET };
-    yield_now();
-    crate::scope::cancelled()
-}
-
-/// Called by compiled code when a function starts with less than
-/// [`RED_ZONE`] bytes of stack left (D46). Like the other panics, it only
-/// records the panic; the code then unwinds (D22).
-#[no_mangle]
-pub extern "C" fn hex_stack_overflow() {
-    crate::panic::record("stack overflow", None)
 }
