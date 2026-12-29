@@ -837,6 +837,40 @@ mod tests {
         assert_eq!(*RAN.lock().unwrap(), ["handler", "later"]);
     }
 
+    /// A connection whose task cannot start is closed, and the server goes
+    /// on: it neither waits for that connection nor counts it.
+    #[test]
+    fn a_connection_that_cannot_start_is_closed() {
+        use std::io::{Read, Write};
+        let _lock = crate::object::test_lock();
+        // One worker, as the failure is asked for on its thread.
+        crate::sched::run(1, || {
+            let server = crate::http::bind_loopback(0).unwrap();
+            let (port, stop) = (server.port(), server.shutdown_handle());
+            let state = server.state.clone();
+            let ask = move || {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let _ = stream.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+                let mut answer = Vec::new();
+                let _ = stream.read_to_end(&mut answer);
+                answer
+            };
+            let client = std::thread::spawn(move || {
+                let answers = [ask(), ask()];
+                stop.shutdown();
+                answers
+            });
+            crate::sched::FAIL_SPAWN.set(true);
+            let (closure, call) = crate::value::testing::closure(|| ());
+            answer_with(server, Limits::default(), Shared::new(closure, call)).unwrap();
+            assert_eq!(state.busy.load(std::sync::atomic::Ordering::Acquire), 0);
+            let [refused, answered] = client.join().unwrap();
+            assert_eq!(refused, b"");
+            assert!(answered.starts_with(b"HTTP/1.1 "));
+        })
+        .unwrap();
+    }
+
     fn request(streamed: bool) -> Request {
         let form = "multipart/form-data; boundary=x";
         Request {
