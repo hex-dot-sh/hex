@@ -9,7 +9,7 @@ use hex_syntax::Span;
 
 use crate::check::lambdas::children;
 use crate::check::main_at;
-use crate::ide::{loc_of_def, loc_of_span, name_at, Analysis, Place};
+use crate::ide::{loc_of_def, loc_of_span, name_at, Analysis, Place, SourceLoc};
 use crate::resolve::{DefId, DefKind, Resolution};
 
 /// The name a rename starts from, and where the program defines it.
@@ -114,6 +114,32 @@ pub fn renames(analysis: &Analysis, target: &Place, new: &str) -> Vec<Edit> {
         (&a.place.file, a.place.span.start).cmp(&(&b.place.file, b.place.span.start))
     });
     edits
+}
+
+/// What each name in the files of the program stands for: where the name
+/// is, and where its definition is, if that is not in the stdlib. A rename
+/// after which everything has its type can still change it: with `two`
+/// renamed to `one`, an `one` after it is no longer the first.
+pub fn meanings(analysis: &Analysis) -> Vec<(Place, Option<Place>)> {
+    let res = &analysis.resolution;
+    let mut files: HashMap<u32, Option<String>> = HashMap::new();
+    let mut place = |loc: SourceLoc| {
+        let file = files.entry(loc.file).or_insert_with(|| {
+            let own = !res.stdlib_files.contains(&loc.file);
+            own.then(|| analysis.place(loc)).flatten().map(|p| p.file)
+        });
+        let base = analysis.source(loc.file)?.base();
+        Some(Place {
+            file: file.clone()?,
+            span: Span::new(loc.span.start - base, loc.span.end - base),
+        })
+    };
+    (res.uses.iter())
+        .filter_map(|(span, id)| {
+            let name = place(loc_of_span(analysis, *span)?)?;
+            Some((name, loc_of_def(analysis, *id).and_then(&mut place)))
+        })
+        .collect()
 }
 
 /// A label at a call, `~age` or `~age=e`, and the function called, when it

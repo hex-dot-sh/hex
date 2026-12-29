@@ -9,9 +9,10 @@ use hex_syntax::format::{self, FormatError};
 use hex_syntax::{Diagnostic as HexDiagnostic, Severity, SourceFile, Span};
 use hex_types::loader::Mounts;
 use hex_types::{
-    analyze, complete, definition, document_symbols, file_symbols, hover, inlay_hints, references,
-    rename_target, renames, signature_help, type_definition, Analysis, Edit, Loader, ModuleName,
-    ModuleOrigin, NoFiles, PackageLoader, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
+    analyze, complete, definition, document_symbols, file_symbols, hover, inlay_hints, meanings,
+    references, rename_target, renames, signature_help, type_definition, Analysis, Edit, Loader,
+    ModuleName, ModuleOrigin, NoFiles, PackageLoader, Place, SourceLoc, Symbol,
+    SymbolKind as HexSymbolKind,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, ProtocolError, Request, Response};
 use lsp_types::notification::{
@@ -404,7 +405,8 @@ impl World {
 
     /// Renames the definition at the cursor and all its uses, in every
     /// file of the workspace and of the packages it uses (T115). It is
-    /// refused when a file would have more errors with the new name.
+    /// refused when a file would have more errors with the new name, or a
+    /// name in it another meaning.
     // `WorkspaceEdit` keys its changes by `Uri`, which clippy calls mutable.
     #[allow(clippy::mutable_key_type)]
     fn rename(&self, req: Request) -> Result<serde_json::Value, String> {
@@ -426,7 +428,8 @@ impl World {
             let analysis = check_file(Some(&file), &text, &open);
             let found = renames(&analysis, &target.place, &new_name);
             if !found.is_empty() {
-                reached.push((file, text, error_messages(&analysis)));
+                let before = (error_messages(&analysis), meanings(&analysis));
+                reached.push((file, text, before));
             }
             for edit in found {
                 let of_file = edits.entry(key_path(Path::new(&edit.place.file)));
@@ -435,10 +438,10 @@ impl World {
         }
         let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
         let mut renamed = open.clone();
-        for (path, edits) in edits {
-            let mut text = match open.get(&path) {
+        for (path, edits) in &edits {
+            let mut text = match open.get(path) {
                 Some(text) => text.clone(),
-                None => std::fs::read_to_string(&path).unwrap_or_default(),
+                None => std::fs::read_to_string(path).unwrap_or_default(),
             };
             let file = SourceFile::new(path.display().to_string(), text.clone());
             for edit in edits.values().rev() {
@@ -449,7 +452,7 @@ impl World {
                 }
             }
             renamed.insert(path.clone(), text);
-            let Some(uri) = self.uri_of_path(&path).or_else(|| file_uri(&path)) else {
+            let Some(uri) = self.uri_of_path(path).or_else(|| file_uri(path)) else {
                 continue;
             };
             let text_edits = edits.values().map(|edit| TextEdit {
@@ -458,17 +461,28 @@ impl World {
             });
             changes.insert(uri, text_edits.collect());
         }
-        for (file, text, before) in reached {
+        let edits: HashMap<&str, &BTreeMap<u32, Edit>> = (edits.values())
+            .filter_map(|edits| Some((edits.values().next()?.place.file.as_str(), edits)))
+            .collect();
+        for (file, text, (errors, meant)) in reached {
             let text = renamed.get(&key_path(&file)).unwrap_or(&text);
-            let after = error_messages(&check_file(Some(&file), text, &renamed));
-            if after.len() > before.len() {
-                let new = after.iter().find(|message| !before.contains(message));
-                return Err(format!(
-                    "`{}` cannot become `{new_name}`: `{}` would have the error \"{}\"",
-                    target.name,
-                    file.file_name().unwrap_or_default().to_string_lossy(),
-                    new.unwrap_or(&after[0]),
-                ));
+            let analysis = check_file(Some(&file), text, &renamed);
+            let refused = |file: &Path, why: String| {
+                let file = file.file_name().unwrap_or_default().to_string_lossy();
+                let name = &target.name;
+                Err(format!(
+                    "`{name}` cannot become `{new_name}`: `{file}` {why}"
+                ))
+            };
+            let after = error_messages(&analysis);
+            if after.len() > errors.len() {
+                let new = after.iter().find(|message| !errors.contains(message));
+                let new = new.unwrap_or(&after[0]);
+                return refused(&file, format!("would have the error \"{new}\""));
+            }
+            if let Some(place) = changed_meaning(&meant, &meanings(&analysis), &edits) {
+                let why = format!("has another `{new_name}`, and one would be taken for the other");
+                return refused(Path::new(&place.file), why);
             }
         }
         json(Some(lsp_types::WorkspaceEdit {
@@ -939,6 +953,44 @@ fn error_messages(analysis: &Analysis) -> Vec<String> {
         .filter(|d| d.severity == Severity::Error)
         .map(|d| d.message.clone())
         .collect()
+}
+
+/// A name whose definition is no longer the one it was, after `edits`,
+/// given the [`meanings`] of the names before and after.
+fn changed_meaning<'a>(
+    before: &'a [(Place, Option<Place>)],
+    after: &[(Place, Option<Place>)],
+    edits: &HashMap<&str, &BTreeMap<u32, Edit>>,
+) -> Option<&'a Place> {
+    // Where what started at `place` is now: anywhere in the text of an edit.
+    let moved = |place: &Place| {
+        let (start, mut shift) = (place.span.start, 0);
+        for edit in (edits.get(place.file.as_str()).into_iter()).flat_map(|e| e.range(..=start)) {
+            let (old, new) = (edit.1.place.span, edit.1.text.len() as u32);
+            if old.start == start {
+                return start.wrapping_add(shift)..start.wrapping_add(shift) + new;
+            }
+            shift = shift.wrapping_add(new).wrapping_sub(old.end - old.start);
+        }
+        start.wrapping_add(shift)..start.wrapping_add(shift) + 1
+    };
+    let mut now: HashMap<&str, BTreeMap<u32, &Option<Place>>> = HashMap::new();
+    for (name, def) in after {
+        let file = now.entry(name.file.as_str()).or_default();
+        file.insert(name.span.start, def);
+    }
+    let same = |was: &Option<Place>, is: &Option<Place>| match (was, is) {
+        (Some(was), Some(is)) => was.file == is.file && moved(was).contains(&is.span.start),
+        (None, None) => true,
+        _ => false,
+    };
+    (before.iter())
+        .find(|(name, def)| {
+            let names = now.get(name.file.as_str()).into_iter();
+            let mut names = names.flat_map(|names| names.range(moved(name)));
+            !names.any(|(_, is)| same(def, is))
+        })
+        .map(|(name, _)| name)
 }
 
 /// Whether `new` can replace the name `old`: a name of the same kind,
@@ -2644,7 +2696,11 @@ mod tests {
                     let by = 2\n\
                     let four = Plant.grow(2, ~by)\n\
                     let rename = Plant.grow\n\
-                    let five = rename(3, ~by=2)\n";
+                    let five = rename(3, ~by=2)\n\
+                    let one = 1\n\
+                    let two = 2\n\
+                    let sum = one + one\n\
+                    let add = (n: int): int => sum + n\n";
         let main = dir.join("src/main.hex");
         std::fs::write(&main, text).unwrap();
         let uri = file_uri(&key_path(&main)).unwrap();
@@ -2712,9 +2768,23 @@ mod tests {
             "`by` cannot become `step`: `main.hex` would have the error \
              \"`rename` has no parameter `~by`\""
         );
+        // Every type is right after these, and a name means another: the last
+        // `one` there is, and the parameter.
+        for (id, needle, old, new) in [(5, "two = 2", "two", "one"), (6, "sum = one", "sum", "n")] {
+            assert_eq!(
+                rename(id, &uri, text, needle, new),
+                format!(
+                    "`{old}` cannot become `{new}`: `main.hex` has another `{new}`, and one \
+                     would be taken for the other"
+                )
+            );
+        }
+        // Another name that nothing reads after is no reason.
+        let edits = rename(7, &uri, text, "one = 1", "four");
+        assert_eq!(edits[uri.as_str()].as_array().unwrap().len(), 3, "{edits}");
 
         client.send(Message::Request(Request::new(
-            RequestId::from(5),
+            RequestId::from(8),
             "shutdown".into(),
             json!(null),
         )));
