@@ -13,10 +13,11 @@ prints. The program is built twice, as `hex build` and as
 0, and free all it made (HEX_LEAK_CHECK). So a wrong output, a crash, a leak,
 a build that fails and one that never ends are all found:
 
-  values   values that share memory, changed in place (gen_values.py)
-  tasks    the same values changed by eight tasks at once (gen_values.py)
-  loops    loops over arrays, with indexes in and out of range (gen_loops.py)
-  numbers  numbers of every size, in records and variants (gen_numbers.py)
+  values    values that share memory, changed in place (gen_values.py)
+  tasks     the same values changed by eight tasks at once (gen_values.py)
+  loops     loops over arrays, with indexes in and out of range (gen_loops.py)
+  numbers   numbers of every size, in records and variants (gen_numbers.py)
+  generics  the same code at types of every shape (gen_generics.py)
 
 The other kinds know something else about their programs:
 
@@ -53,6 +54,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 import gen_calls
 import gen_escapes
+import gen_generics
 import gen_loops
 import gen_numbers
 import gen_switches
@@ -217,6 +219,7 @@ KINDS = {
     "tasks": printing(gen_values.tasks_program, 12),
     "loops": printing(gen_loops.program, 12),
     "numbers": printing(gen_numbers.program, 12),
+    "generics": printing(gen_generics.program, 4),
     "switches": gen_switches.check,
     "escapes": gen_escapes.check,
     "calls": gen_calls.check,
