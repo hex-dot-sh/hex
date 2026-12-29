@@ -4111,6 +4111,90 @@ let rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)
 }
 
 #[test]
+fn a_record_takes_the_type_expected_in_a_constructor_an_array_and_a_tuple() {
+    // D447: two types have these fields, and the place says which it is, as
+    // for a constructor of two types (D331, D367).
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type opts = {a?: int, b?: string}
+let ok = (n: int): result<cell, string> => {
+  if n == 0 { return Error("none") }
+  Ok({x: n, y: 1})
+}
+let some: option<cell> = Some({x: 1, y: 1})
+let many: array<cell> = [{x: 1, y: 1}, {x: 1, y: 2}]
+let pair: (cell, step) = ({x: 1, y: 1}, {x: 1, y: 1})
+let deep: option<array<(int, cell)>> = Some([(1, {x: 1, y: 1})])
+let first = (c: cell): int => c.x
+let read = {x: 1, y: 1}->first
+let same = (c: cell): bool => c == {x: 1, y: 1}
+let after = (c: cell) => [c, {x: 1, y: 1}]
+let wrapped: option<opts> = Some({a: 1})
+"#
+    ), @r#"
+ok: int => result<cell, string>
+some: option<cell>
+many: array<cell>
+pair: (cell, step)
+deep: option<array<(int, cell)>>
+first: cell => int
+read: int
+same: cell => bool
+after: cell => array<cell>
+wrapped: option<opts>
+"#);
+    // With no type expected, the fields decide as before; and a record that
+    // is not of the expected type is an error at the record.
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type point = {x: int, z: int}
+let open_ = Some({x: 1, y: 1})
+let nearest = [{x: 1, z: 1}]
+let wrong: option<cell> = Some({x: 1, z: 1})
+let text: option<string> = Some({x: 1, z: 1})
+"#
+    ), @r#"
+open_: option<'a>
+nearest: array<point>
+wrong: option<cell>
+text: option<string>
+
+error: cannot tell which record type this is
+ --> test.hex:4:18
+  |
+4 | let open_ = Some({x: 1, y: 1})
+  |                  ^^^^^^^^^^^^ this could be `step` or `cell`
+  |
+  = help: annotate it, as in `let x: step = {...}`
+
+error: `cell` has no field `z`
+ --> test.hex:6:39
+  |
+6 | let wrong: option<cell> = Some({x: 1, z: 1})
+  |                                       ^ unknown field
+  |
+  = help: did you mean `x`?
+
+error: missing field `y` in `cell`
+ --> test.hex:6:32
+  |
+6 | let wrong: option<cell> = Some({x: 1, z: 1})
+  |                                ^^^^^^^^^^^^ `y` not given
+  |
+  = help: add `y` with a value, as in `y: ...`
+
+error: mismatched types
+ --> test.hex:7:28
+  |
+7 | let text: option<string> = Some({x: 1, z: 1})
+  |           -------------- expected because of this annotation
+  |                            ^^^^^^^^^^^^^^^^^^ expected `option<string>`, found `option<point>`
+"#);
+}
+
+#[test]
 fn a_shared_constructor_without_an_expected_type_names_its_types() {
     // D331 (2) rule 3: with no expected type, a name that two visible
     // types have is an error that names them and suggests an annotation;
@@ -5279,7 +5363,7 @@ let strings = (a: string) => Set.fromArray([{v: a, n: 1}])->Set.size
 same: ('a, 'a) => bool where 'a: Eq
 count: ('a, 'a) => int where 'a: Eq
 held: 'a => int where 'a: Eq, 'a: Hash
-less: ('a, 'b) => bool where 'a: Eq
+less: ('a, 'a) => bool where 'a: Eq
 strings: string => int
 
 error: `box<'a>` does not implement `Hash`

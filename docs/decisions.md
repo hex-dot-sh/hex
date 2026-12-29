@@ -13880,3 +13880,16 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Yang perlu dijawab:** cukupkah migrasi otomatis itu, atau perlu catatan
   khusus di pengumuman rilis karena tabel besar terkunci selama ditulis ulang?
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D447. Record di dalam `Some`, `Ok`, array, dan tuple memakai tipe yang diharapkan
+- **Konteks:** dua tipe record boleh punya field yang sama. `let a: step = {x: 1,
+  y: 1}` memilih `step`, tetapi `let a: option<step> = Some({x: 1, y: 1})`,
+  `Ok({x: 1, y: 1})` di fungsi yang mengembalikan `result<step, string>`, dan
+  isi `array<step>` atau tuple ditolak dengan "cannot tell which record type this
+  is", padahal tipenya sudah ditulis. Spec bagian 7 menyebut aturan ini untuk
+  konstruktor (`Some(Center)`), tidak untuk record.
+- **Yang dibuat:** record mengikuti aturan konstruktor (D331, D367): isi
+  konstruktor, elemen array, dan tempat di tuple memakai tipe yang diharapkan di
+  situ. Tanpa tipe yang diharapkan, record dicari dari fieldnya seperti dulu.
+- **Pilihan lain:** tetap menolak, dan meminta `let x: step = {...}` lebih dulu.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

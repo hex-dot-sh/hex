@@ -152,14 +152,16 @@ impl Checker<'_> {
     }
 
     /// Whether `expr` is a constructor written without its module, alone
-    /// or called, or `{}`: what an expected type changes (D331), and so
-    /// where a comparison, an array and a constructor's argument pass one.
+    /// or called, or a record: what an expected type changes (D331, D447),
+    /// and so where a comparison, an array and a constructor's argument
+    /// pass one.
     pub(super) fn wants_hint(expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Constructor(path) => path.segments.len() == 1,
             ExprKind::Call { callee, .. } => {
                 matches!(&callee.kind, ExprKind::Constructor(p) if p.segments.len() == 1)
             }
+            ExprKind::Record { .. } => true,
             ExprKind::Block(stmts) => stmts.is_empty(),
             // `(1, Center)` and `[Center]` pass it on to their elements.
             ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().any(Self::wants_hint),

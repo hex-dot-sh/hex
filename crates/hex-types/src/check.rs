@@ -6558,8 +6558,8 @@ impl Checker<'_> {
                 self.block(stmts, hint)
             }
             ExprKind::Tuple(elements) => {
-                // A bare constructor or `{}` takes the expected type of its
-                // place, as in an array (D367).
+                // A bare constructor or a record takes the expected type of
+                // its place, as in an array (D367).
                 let expected = match hint.as_ref().map(|h| self.subst.shallow(h)) {
                     Some(Type::Tuple(types)) if types.len() == elements.len() => Some(types),
                     _ => None,
@@ -6574,7 +6574,7 @@ impl Checker<'_> {
             }
             ExprKind::Array(elements) => {
                 let element = self.subst.fresh();
-                // A bare constructor or `{}` takes the expected element
+                // A bare constructor or a record takes the expected element
                 // type, else that of the elements before it (D331).
                 let expected = match hint.as_ref().map(|h| self.subst.shallow(h)) {
                     Some(Type::Con(TyCon::Array, args)) => args[0].clone(),
@@ -6618,7 +6618,7 @@ impl Checker<'_> {
                     return self.derive_call(expr.span, func, intrinsic, Some(value), args);
                 }
                 // `xs[i]->Array.push(v)`: the piped value is the place (D9).
-                // A bare constructor or `{}` piped in takes the type of the
+                // A bare constructor or a record piped in takes the type of the
                 // function's first parameter, so the function is read
                 // first: `Center->f` (D367).
                 let early = Self::wants_hint(value).then(|| self.expr(func));
@@ -7476,19 +7476,18 @@ impl Checker<'_> {
                         Some(Type::Error)
                     } else {
                         positional_params.get(slots.len()).map(|p| {
-                            // A closure's or a record's hint takes what the
-                            // arguments before it tell: in `router->Http.get(
-                            // path, req => ...)` its error type is the
-                            // router's (T75), and in `items->Array.push({id:
-                            // 1})` the record is the array's (T80).
-                            if matches!(value.kind, ExprKind::Function(_) | ExprKind::Record { .. })
-                            {
+                            // A closure's hint takes what the arguments
+                            // before it tell: in `router->Http.get(path,
+                            // req => ...)` its error type is the router's
+                            // (T75).
+                            if matches!(value.kind, ExprKind::Function(_)) {
                                 self.hint_after(&slots, &positional_params, &p.ty)
                             } else if Self::wants_hint(value) {
-                                // A bare constructor or `{}` takes the
+                                // A bare constructor or a record takes the
                                 // expected result's type, else what the
                                 // arguments before it tell: `xs->Array.push(
-                                // Center)` with `xs: array<align>` (D367).
+                                // Center)` with `xs: array<align>` (D367),
+                                // and `items->Array.push({id: 1})` (T80).
                                 let from_result = result_hint
                                     .as_ref()
                                     .map(|(ret, hint)| self.arg_hint(&p.ty, ret, hint))
