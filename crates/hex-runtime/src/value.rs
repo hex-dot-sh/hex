@@ -410,8 +410,9 @@ unsafe impl<'a, T: HexOpaque> Arg<'a> for Opaque<'a, T> {
 
     #[inline(always)]
     unsafe fn from_abi(raw: &'a *mut Header) -> Opaque<'a, T> {
-        // SAFETY: a live value of this type, held for `'a`.
-        Opaque(unsafe { T::borrow(raw.cast()) })
+        // SAFETY: a live value of this type, held for `'a`; `hex_ffi`
+        // names the same header by a type of its own.
+        Opaque(unsafe { T::borrow(&*std::ptr::from_ref(raw).cast()) })
     }
 }
 

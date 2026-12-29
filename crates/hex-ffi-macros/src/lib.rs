@@ -161,12 +161,12 @@ fn expand_in(
             }
             Abi::Bytes => {
                 binds.push(quote! {
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
                 raw_lets.push(quote! { let #raw = #name as usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
                 call.push(quote!(#binding));
             }
@@ -176,12 +176,12 @@ fn expand_in(
                 };
                 let ty = &*refer.elem;
                 binds.push(quote! {
-                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
                 });
                 raw_lets.push(quote! { let #raw = #name as usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
                 });
                 call.push(quote!(#binding));
             }

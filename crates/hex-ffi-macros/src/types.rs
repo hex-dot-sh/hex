@@ -226,8 +226,8 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
         }
 
         impl ::hex_ffi::HexOpaque for #name {
-            unsafe fn borrow<'a>(object: *mut ::hex_ffi::Header) -> &'a Self {
-                unsafe { &*(::hex_ffi::read_ptr(object, 0) as *const Self) }
+            unsafe fn borrow(value: &*mut ::hex_ffi::Header) -> &Self {
+                unsafe { &*(::hex_ffi::read_ptr(*value, 0) as *const Self) }
             }
         }
 

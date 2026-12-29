@@ -69,7 +69,7 @@ fn exported_entries_copy_and_do_not_leak() {
     let mut raw = vec![1u8, 2, 3];
     let ptr = raw.as_mut_ptr();
     let buffer = Bytes::from(raw).into_abi();
-    assert_eq!(unsafe { hex_ffi::bytes_of(buffer) }.as_ptr(), ptr);
+    assert_eq!(unsafe { hex_ffi::bytes_of(&buffer) }.as_ptr(), ptr);
     let during = hex_runtime::object::live_objects();
     let sum = unsafe { hex_export_hex_ffi_sumBytes(buffer) };
     assert_eq!(sum, 6);

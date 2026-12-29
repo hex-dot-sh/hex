@@ -221,13 +221,16 @@ pub unsafe fn str_of(value: &*mut Header) -> &str {
     std::str::from_utf8_unchecked(bytes)
 }
 
-/// The bytes of `object`, borrowed. The caller keeps the object alive for
-/// `'a` (D90). An empty buffer is an empty slice.
+/// The bytes of `value`, borrowed for as long as `value` (D90), which the
+/// entry of an export holds in a variable: an export that asks for
+/// `&'static [u8]`, to keep it after the call, does not build. An empty
+/// buffer is an empty slice.
 ///
 /// # Safety
 ///
-/// `object` is a live `bytes` value.
-pub unsafe fn bytes_of<'a>(object: *const Header) -> &'a [u8] {
+/// `value` holds a live `bytes` value.
+pub unsafe fn bytes_of(value: &*mut Header) -> &[u8] {
+    let object = *value;
     let len = read_u64(object, BYTES_LEN) as usize;
     if len == 0 {
         return &[];
@@ -392,9 +395,10 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
 pub trait HexOpaque: Sized + Send + Sync {
     /// # Safety
     ///
-    /// `object` is a live Hex value of this type, which the caller keeps
-    /// for as long as the reference is used.
-    unsafe fn borrow<'a>(object: *mut Header) -> &'a Self;
+    /// `value` holds a live Hex value of this type, which the caller keeps
+    /// for as long as the reference is used. The reference lives no longer
+    /// than `value`, as in [`bytes_of`].
+    unsafe fn borrow(value: &*mut Header) -> &Self;
 }
 
 /// Runs the `Drop` of an opaque value. A panic there cannot unwind into
@@ -573,7 +577,7 @@ impl HexValue for Bytes {
 
     unsafe fn from_abi(value: *mut Header) -> Self {
         Self {
-            data: bytes_of(value).to_vec(),
+            data: bytes_of(&value).to_vec(),
         }
     }
 
@@ -967,16 +971,16 @@ mod tests {
         let mut data = vec![1u8, 2, 3, 4];
         let ptr = data.as_mut_ptr();
         let object = Bytes::from(data).into_abi();
-        let view = unsafe { bytes_of(object) };
+        let view = unsafe { bytes_of(&object) };
         assert_eq!(view.as_ptr(), ptr);
         assert_eq!(view, &[1, 2, 3, 4]);
         let back = unsafe { Bytes::from_abi(object) };
         assert_eq!(back.as_slice(), &[1, 2, 3, 4]);
         // Reading it back copied; the Hex value still owns the original.
-        assert_eq!(unsafe { bytes_of(object) }.as_ptr(), ptr);
+        assert_eq!(unsafe { bytes_of(&object) }.as_ptr(), ptr);
         unsafe { release(object) };
         let empty = Bytes::from(Vec::new()).into_abi();
-        assert!(unsafe { bytes_of(empty) }.is_empty());
+        assert!(unsafe { bytes_of(&empty) }.is_empty());
         unsafe { release(empty) };
         assert_eq!(live(), before);
     }

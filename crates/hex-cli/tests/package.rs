@@ -2478,6 +2478,51 @@ use hex_ffi::export;
 }
 
 #[test]
+fn an_export_cannot_keep_what_it_borrows() {
+    // An export that asked for `&'static [u8]` or `&'static Book` got one,
+    // kept it in a `static` with no `unsafe` at all, and read it after Hex
+    // had released the value. `&'static str` was refused already.
+    runtime();
+    let root = TempDir::new("native-borrows");
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    for borrowed in ["str", "[u8]", "Book"] {
+        for export in ["export", "export(blocking)"] {
+            let source = format!(
+                "use hex_ffi::{{export, opaque}};\n\
+                 #[opaque]\npub struct Book {{ pub title: String }}\n\
+                 static KEPT: std::sync::Mutex<Vec<&'static {borrowed}>> = std::sync::Mutex::new(Vec::new());\n\
+                 #[{export}]\n\
+                 pub fn keep(value: &'static {borrowed}) -> i64 {{ KEPT.lock().unwrap().push(value); 0 }}\n"
+            );
+            write_native_crate(&app.join("native"), "native", &source);
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .current_dir(&app)
+                .env_remove("CARGO_TARGET_DIR")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&built.stderr);
+            assert!(!built.status.success(), "{source}");
+            assert!(
+                stderr.contains("does not live long enough"),
+                "{source}\n{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_records_variants_and_opaque_drop_once() {
     // T109: a record and a variant use the runtime layout, and an opaque
     // value's Rust Drop runs once, when Hex releases it.
