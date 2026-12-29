@@ -101,7 +101,7 @@ use crate::resolve::{
 use crate::suggest::closest;
 use crate::types::{
     collect_vars, holds_function, holds_no_eq, overlaps, positional, substitute, CtorPayload,
-    CtorType, DeclBody, FieldType, ImplHead, Mismatch, Param, Printer, Scheme, Subst, Trait,
+    CtorType, DeclBody, FieldType, Held, ImplHead, Mismatch, Param, Printer, Scheme, Subst, Trait,
     Traits, TyCon, TyVar, Type, TypeDecl,
 };
 
@@ -1625,6 +1625,7 @@ impl Checker<'_> {
         {
             self.mark_lacks();
         }
+        self.mark_conditional();
         if let Some(first) = items.first() {
             self.declared_with(Declared::Heads(first.span), reported);
         }
@@ -3507,8 +3508,8 @@ impl Checker<'_> {
                 self.record_from_fields(span, &names, true).map(|id| {
                     let args = self.fresh_args(id);
                     let record = Type::Con(TyCon::Named(id), args.clone());
-                    // A fresh variable always unifies with a type.
-                    let _ = self.subst.unify(ty, &record);
+                    // Refused when the value needs a trait the record has not.
+                    self.expect(ty, span, &record, None);
                     (id, args)
                 })
             }
@@ -3963,6 +3964,78 @@ impl Checker<'_> {
         self.mark_incomparable();
         self.mark_no_eq();
         self.mark_lacks();
+        self.mark_conditional();
+    }
+
+    /// Finds the types whose structural traits depend on an `impl` that is
+    /// not for every type ([`Subst::conditional`]).
+    fn mark_conditional(&mut self) {
+        let for_some = |scheme: &Scheme| match &scheme.ty {
+            Type::Con(_, args) => {
+                let variables: HashSet<&Type> = (args.iter())
+                    .filter(|arg| matches!(arg, Type::Var(_)))
+                    .collect();
+                !scheme.bounds.is_empty()
+                    || !scheme.declared.is_empty()
+                    || variables.len() < args.len()
+            }
+            _ => true,
+        };
+        let mut found: HashSet<DefId> = (self.subst.builtin_impls.iter())
+            .filter(|(t, scheme)| t.structural() && for_some(scheme))
+            .filter_map(|(_, scheme)| match &scheme.ty {
+                Type::Con(TyCon::Named(id), _) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        self.subst.conditional.clear();
+        // The common case: every `impl` is for a whole type.
+        if found.is_empty() {
+            return;
+        }
+        let held = |decl: &TypeDecl| -> Vec<Type> {
+            match &decl.body {
+                DeclBody::Alias(ty) => vec![ty.clone()],
+                DeclBody::Record(fields) => fields.iter().map(|f| f.ty.clone()).collect(),
+                DeclBody::Variant(ctors) => (ctors.iter())
+                    .flat_map(|ctor| match &ctor.payload {
+                        CtorPayload::None => Vec::new(),
+                        CtorPayload::Tuple(types) => types.clone(),
+                        CtorPayload::Record => {
+                            let args = decl.params.iter().map(|v| Type::Var(*v)).collect();
+                            vec![Type::Con(TyCon::Named(ctor.id), args)]
+                        }
+                    })
+                    .collect(),
+            }
+        };
+        let types: Vec<(DefId, Held, Vec<DefId>)> = (self.out.types.iter())
+            .map(|(id, decl)| {
+                let held = Held {
+                    params: decl.params.clone(),
+                    types: held(decl),
+                    no_show: decl.no_show,
+                };
+                let mut names = Vec::new();
+                held.types.iter().for_each(|ty| declared_in(ty, &mut names));
+                (*id, held, names)
+            })
+            .collect();
+        loop {
+            let before = found.len();
+            for (id, _, names) in &types {
+                if names.iter().any(|name| found.contains(name)) {
+                    found.insert(*id);
+                }
+            }
+            if found.len() == before {
+                break;
+            }
+        }
+        self.subst.conditional = (types.into_iter())
+            .filter(|(id, ..)| found.contains(id))
+            .map(|(id, held, _)| (id, held))
+            .collect();
     }
 
     /// Which structural `Eq`, `Ord` and `Hash` each declared type lacks
@@ -5063,8 +5136,8 @@ impl Checker<'_> {
                     Type::Var(var) if !self.subst.is_rigid(var) => {
                         let element = self.subst.fresh();
                         let array = Type::Con(TyCon::Array, vec![element.clone()]);
-                        // A fresh variable always unifies with a type.
-                        let _ = self.subst.unify(&ty, &array);
+                        // Refused when the value needs a trait no array has.
+                        self.expect(&ty, items.span, &array, None);
                         element
                     }
                     other => {
@@ -5876,8 +5949,9 @@ impl Checker<'_> {
                         let arity = self.out.types[owner].params.len();
                         let args: Vec<Type> = (0..arity).map(|_| self.subst.fresh()).collect();
                         let record = Type::Con(TyCon::Named(*owner), args.clone());
-                        // A fresh variable always unifies with a type.
-                        let _ = self.subst.unify(ty, &record);
+                        // Refused when the value needs a trait the record
+                        // has not.
+                        self.expect(ty, name.span, &record, None);
                         (*owner, args)
                     }
                     several => {

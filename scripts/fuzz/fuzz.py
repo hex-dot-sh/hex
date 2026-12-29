@@ -2,7 +2,7 @@
 """Tries `hex` with random programs about which something is known.
 
   cargo build -p hex-cli -p hex-runtime
-  cargo build -p hex-codegen --example mutants      # for the kind `mutants`
+  cargo build -p hex-codegen --example mutants      # for the kinds `mutants` and `escapes`
   scripts/fuzz/fuzz.py                              # seeds 1 to 25 of each kind
   scripts/fuzz/fuzz.py --kinds numbers --start 17 --count 1    # one of them
   scripts/fuzz/fuzz.py --start 5000 --minutes 30    # new ones, for a while
@@ -24,7 +24,8 @@ The other kinds know something else about their programs:
   switches  which cases of a `switch` are missing or never reached, and which
             one a value takes (gen_switches.py)
   escapes   a closure that is kept changes a `let mut`: every way to keep it
-            has to be refused (gen_escapes.py)
+            has to be refused, by the type checker and by the second look at
+            closures in the code made of the program (gen_escapes.py)
   calls     functions of the stdlib with extreme arguments: a panic is fine,
             a crash is not (gen_calls.py)
   rebuilds  programs built one over the other in one folder: each prints what
@@ -70,7 +71,8 @@ def options():
     parser.add_argument("--hex", type=pathlib.Path, default=ROOT / "target/debug/hex",
                         help="the compiler to try (target/debug/hex)")
     parser.add_argument("--mutants", type=pathlib.Path,
-                        help="the program for the kind `mutants` (examples/mutants beside --hex)")
+                        help="the program for the kinds `mutants` and `escapes` "
+                             "(examples/mutants beside --hex)")
     parser.add_argument("--kinds", default=",".join(KINDS),
                         help="kinds of programs, with commas between (all)")
     parser.add_argument("--start", type=int, default=1, help="the first seed (1)")
@@ -90,7 +92,7 @@ def options():
     if not args.hex.is_file():
         parser.error(f"there is no {args.hex}: `cargo build -p hex-cli -p hex-runtime` makes it")
     args.mutants = (args.mutants or args.hex.parent / "examples/mutants").resolve()
-    if "mutants" in args.kinds and not args.mutants.is_file():
+    if {"mutants", "escapes"} & set(args.kinds) and not args.mutants.is_file():
         parser.error(f"there is no {args.mutants}: "
                      "`cargo build -p hex-codegen --example mutants` makes it")
     return args

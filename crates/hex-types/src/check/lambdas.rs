@@ -636,6 +636,24 @@ impl Checker<'_> {
         build: &mut Build,
         reader: &QueryReader,
     ) -> NodeKind {
+        if let Some(function) = self.reader_function(callee, reader) {
+            // With `_` or `...` nothing would read what it is called with.
+            let missing = (args.iter()).find(|arg| !matches!(arg.kind, ArgKind::Positional(_)));
+            if let Some(arg) = missing {
+                self.report(
+                    Diagnostic::error(
+                        format!("`Query.{function}` must be called with its arguments in order"),
+                        arg.span,
+                    )
+                    .with_label("an argument left out")
+                    .with_help(
+                        "write each argument in its place, or put the call in a function that takes \
+                         the one left out",
+                    ),
+                );
+                return NodeKind::Other("a call with an argument left out");
+            }
+        }
         let mut values: Vec<&Expr> = piped.into_iter().collect();
         for arg in args {
             match &arg.kind {

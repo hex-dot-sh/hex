@@ -256,7 +256,9 @@ impl Builder<'_, '_> {
         }
         // A type with `impl Iterable` walks the array of its `toArray`
         // (T101, D77).
-        let to_array = self.own_operation("Iterable", "toArray", &ty, items.span);
+        let to_array = self.written_at(items.span, |s| {
+            s.own_operation("Iterable", "toArray", &ty, items.span)
+        });
         let (element, value) = match to_array {
             Some((func, Type::Fun(_, array))) => {
                 let Some(element) = self.cx.element_type(&array) else {

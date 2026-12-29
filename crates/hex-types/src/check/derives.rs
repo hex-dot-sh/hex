@@ -1324,39 +1324,52 @@ impl Checker<'_> {
                         // The type that lacks it: the field's, or one
                         // inside it, as `member` in `Map.t<member, int>`,
                         // whose `impl` asks it of its types inside.
-                        let lacking = match self.builtin_trait(t) {
-                            Some(builtin) => (self.subst)
-                                .require(&ty, Traits::of(&[builtin]), field.span)
-                                .err()
-                                .map(|_| ty.clone()),
+                        let failed = match self.builtin_trait(t) {
+                            Some(builtin) => {
+                                self.subst.require(&ty, Traits::of(&[builtin]), field.span)
+                            }
                             None => {
                                 let args = self.bound_args(t);
-                                match self.subst.require_declared(&ty, t, &args, None) {
-                                    Err(Mismatch::Declared { ty: inner, missing })
-                                        if missing == t =>
-                                    {
-                                        Some(inner)
-                                    }
-                                    Err(Mismatch::Declared { .. } | Mismatch::Ambiguous { .. }) => {
-                                        Some(ty.clone())
-                                    }
-                                    _ => None,
-                                }
+                                self.subst.require_declared(&ty, t, &args, None)
                             }
+                        };
+                        // The trait that the `impl` of the field's type, or
+                        // of one inside it, needs of what that holds.
+                        let mut needs = None;
+                        let lacking = match failed {
+                            Ok(()) => None,
+                            Err(Mismatch::Declared { ty: inner, missing }) if missing == t => {
+                                Some(inner)
+                            }
+                            Err(Mismatch::Declared { ty: inner, missing }) => {
+                                needs = Some((inner, self.res.def(missing).name.clone()));
+                                Some(ty.clone())
+                            }
+                            Err(Mismatch::Trait { ty: inner, missing })
+                                if self.builtin_trait(t) != Some(missing) =>
+                            {
+                                needs = Some((inner, missing.name().to_string()));
+                                Some(ty.clone())
+                            }
+                            Err(_) => Some(ty.clone()),
                         };
                         if let Some(inner) = lacking {
                             // Shown now: the rollback forgets its variables.
                             let [shown, inner_shown] =
                                 self.show(&[&ty, &inner]).try_into().expect("two");
                             let inner = self.subst.resolve(&inner);
-                            missing.push((field, shown, inner, inner_shown, t));
+                            let needs = needs.map(|(ty, name)| {
+                                let [shown] = self.show(&[&ty]).try_into().expect("one");
+                                (shown, name)
+                            });
+                            missing.push((field, shown, inner, inner_shown, t, needs));
                             continue 'fields;
                         }
                     }
                 }
             }
             self.subst.rollback(snapshot);
-            for (field, shown, ty, inner_shown, t) in missing {
+            for (field, shown, ty, inner_shown, t, needs) in missing {
                 // A trait with a derive written in Hex is named by its path
                 // and the derive as `@deriving` names it (`derive_name`):
                 // `Symmetry.Rename` and `Symmetry`.
@@ -1403,7 +1416,12 @@ impl Checker<'_> {
                     Some((ctor, true)) => format!("`{ctor}`"),
                     _ => format!("`{}`", field.name),
                 };
-                let help = if own {
+                let help = if let Some((inner, needed)) = needs {
+                    format!(
+                        "its `impl` of `{trait_name}` is only for a type that holds one with \
+                         `{needed}`, which `{inner}` does not have"
+                    )
+                } else if own {
                     format!("add `@deriving({derive_name})` to `{shown}`{inside}")
                 } else if elsewhere && self.res.is_json_codec(t) {
                     // What has a JSON form (D323).

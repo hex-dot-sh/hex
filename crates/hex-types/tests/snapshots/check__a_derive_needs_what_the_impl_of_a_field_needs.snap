@@ -1,0 +1,24 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type box<'a> = {v: 'a}\ntrait Look = { let look: self => string }\nimpl Look for box<'a> where 'a: Num, 'a: Show = { let look = a => `${a.v + a.v}` }\nderive Look for record where 'field: Look = {\n  let look = value => Fields.map(value, f => Look.look(f.value))->Array.join(\",\")\n}\n@deriving(Look)\ntype holder<'a> = {b: box<'a>}\n@deriving(Look)\ntype names = {b: box<string>}\n@deriving(Look)\ntype numbers = {b: box<int>}\n\"#)"
+---
+
+error: field `b` of `holder` is a `box<'a>`, which has no `Look`
+ --> test.hex:8:20
+  |
+7 | @deriving(Look)
+  |           ---- `@deriving(Look)` asks it of every field
+8 | type holder<'a> = {b: box<'a>}
+  |                    ^ `box<'a>` does not implement `Look`
+  |
+  = help: its `impl` of `Look` is only for a type that holds one with `Show`, which `'a` does not have
+
+error: field `b` of `names` is a `box<string>`, which has no `Look`
+  --> test.hex:10:15
+   |
+ 9 | @deriving(Look)
+   |           ---- `@deriving(Look)` asks it of every field
+10 | type names = {b: box<string>}
+   |               ^ `box<string>` does not implement `Look`
+   |
+   = help: its `impl` of `Look` is only for a type that holds one with `Num`, which `string` does not have

@@ -704,3 +704,19 @@ let k = orders->Query.map(o => users->Query.find(u => u.id == u.id))
     );
     insta::assert_snapshot!(errors(&program));
 }
+
+#[test]
+fn a_query_with_an_argument_left_out() {
+    // The row was not checked, and the compiler stopped later, saying that
+    // `Query.insert` "cannot be compiled yet".
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+let a = Query.insert(posts, _)
+let b = 5->Query.insert(posts, _)
+let c = Query.insert(posts, ...)
+let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}

@@ -629,7 +629,20 @@ impl Walker<'_> {
         if let Some(&id) = self.res.uses.get(&path.last().span) {
             let name = name.join(".");
             let def = self.res.def(id);
-            return if self.res.stdlib_files.contains(&def.file) {
+            // A parameter or a local value of a stdlib function is not known
+            // more than one of any other, except where it is an iterator:
+            // `Iter.t` is `opaque`, and each one made in its file runs what
+            // it gets on the spot (D157), which `hex_codegen::spot` checks.
+            let local = matches!(
+                def.kind,
+                DefKind::Value {
+                    top_level: false,
+                    ..
+                }
+            ) && !self.params.contains_key(&id);
+            let module = self.res.file_modules.get(def.file as usize);
+            let iterators = module.is_some_and(|module| module == "Iter");
+            return if self.res.stdlib_files.contains(&def.file) && (iterators || !local) {
                 let marks = self.res.closure_marks.get(&id).cloned().unwrap_or_default();
                 let labels = self.res.label_marks.get(&id).cloned().unwrap_or_default();
                 let values = self.res.value_params.get(&id).cloned().unwrap_or_default();

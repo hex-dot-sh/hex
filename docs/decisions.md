@@ -212,6 +212,7 @@ Masih di sini (2026-11-14):
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 | D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
 | D423 | dibuat, menunggu tinjauan | Hitungan referensi setiap fungsi diperiksa sekali lagi oleh modul terpisah; pemeriksaan batas yang dihapus bisa ditahan |
+| D424 | dibuat, menunggu tinjauan | Pemeriksa kedua untuk sisa aturan tipe: closure yang mengubah variabel, trait bawaan, `switch`, anotasi, dan pasangan yang tidak ditulis tipe |
 | D425 | dibuat, menunggu tinjauan | kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread (`scripts/loom.py`, `loom.yml`) |
 | D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
 
@@ -13365,6 +13366,38 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Batas:** yang dipercaya begitu saja ditulis di modulnya: apa yang dilakukan
   fungsi runtime, variabel mana yang memegang kotak, dan larangan pemeriksa
   tipe untuk menyimpan closure yang mengubah variabel.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D424. Pemeriksa kedua untuk sisa aturan tipe
+- **Konteks:** `recheck.rs` memeriksa ulang tipe setiap ekspresi, tetapi lima
+  hal masih dipercaya begitu saja: closure mana yang boleh mengubah `let mut`,
+  trait bawaan, `switch` yang lengkap, anotasi, dan pasangan yang tidak
+  dikatakan tipe mana pun (`Query.insert`, `Http.contract`, `Sql.rows`,
+  `Flag.parse`, `Http.client`).
+- **Keputusan:** setiap aturan itu diputuskan sekali lagi dengan cara lain,
+  tanpa kode yang sama dengan yang pertama:
+  1. **Closure:** `spot.rs` di `hex-codegen` mengikuti setiap closure yang
+     mengubah variabel di IR, sampai ke fungsi runtime. Yang disimpan, dikirim
+     ke task lain, atau dipanggil sesudah fungsinya selesai adalah error.
+  2. **Trait bawaan** (`recheck/traits.rs`): tipenya ditelusuri sampai field
+     terakhir, dan `impl` ditanya apa yang dipakai operasinya sendiri.
+  3. **`switch`** (`recheck/arms.rs`): nilainya dibuat, dipecah hanya di
+     tempat pola bertanya, paling banyak 20.000 nilai.
+  4. **Anotasi** (`recheck/written.rs`): tipe yang ditulis dibaca ulang dari
+     sintaks. `'a` tidak boleh menjadi tipe tertentu atau `'b`, dan setiap
+     trait yang dibutuhkannya ada di `where`.
+  5. **Pasangan** (`recheck/ties.rs`): baris `insert` dicocokkan dengan kolom
+     tabelnya, handler dengan router dan kontraknya.
+- **Aturan yang diperketat di pemeriksa kedua:** `-x` dan template dengan
+  `${}` dihitung sekali, dan `let` yang membaca `let mut` tidak generik. Spec
+  belum menulis kedua aturan ini.
+- **Sakelar:** sama dengan `recheck.rs`: menyala di build debug compiler dan
+  dengan `HEX_RECHECK=1`. Yang gagal dilaporkan sebagai bug compiler.
+- **Batas:** fungsi runtime di daftar `ON_THE_SPOT` dan pemanggilan di dalam
+  modul `Iter` dipercaya. `spot.rs` hanya melihat kode yang dipakai program.
+  `switch` yang butuh lebih banyak nilai tidak diputuskan. Tipe baris
+  `Sql.rows` di fungsi generik baru ditolak saat kode dibuat. SQL sebuah
+  query dan isi derive bawaan compiler tidak diperiksa.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
 ## [2026-12-29] D425. Kode antar-task di runtime diperiksa dalam setiap urutan thread

@@ -4401,3 +4401,142 @@ derive Chk for record = {
 "#
     ));
 }
+
+#[test]
+fn a_type_that_holds_one_with_an_impl_for_some_needs_what_that_needs() {
+    // Each was accepted, and crashed: `==`, `Map`, `${}` and a derive ran
+    // the `impl` of `box` on a string, as if it were a number.
+    let types = r#"type box<'a> = {v: 'a}
+impl Eq for box<'a> where 'a: Num, 'a: Eq = { let equal = (a, b) => a.v + a.v == b.v + b.v }
+impl Show for box<'a> where 'a: Num, 'a: Show = { let show = a => `${a.v + a.v}` }
+type holder<'a> = {b: box<'a>}
+type names = {only: box<string>}
+type rec tree<'a> = Leaf | Node({at: array<tree<'a>>, b: option<box<'a>>})
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let eq = {{b: {{v: "x"}}}} == {{b: {{v: "y"}}}}
+let inside = {{only: {{v: "x"}}}} == {{only: {{v: "y"}}}}
+let shown = `${{{{b: {{v: "x"}}}}}}`
+let deep = (a: tree<string>, b: tree<string>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq => a == b
+"#
+    )));
+    let right = dump(&format!(
+        r#"{types}let eq = {{b: {{v: 1}}}} == {{b: {{v: 2}}}}
+let shown = `${{{{b: {{v: 1.5}}}}}}`
+let deep = (a: tree<int>, b: tree<int>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq, 'a: Num => a == b
+let open_ = (a, b) => {{b: {{v: a}}}} == {{b: {{v: b}}}}
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn an_impl_for_one_type_says_nothing_of_the_others() {
+    // `holder<string>` compared the functions: code no backend takes.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a, f: () => int}
+impl Eq for box<int> = { let equal = (a, b) => a.v == b.v }
+type holder<'a> = {b: box<'a>}
+let numbers = {b: {v: 1, f: () => 1}} == {b: {v: 1, f: () => 2}}
+let names = {b: {v: "x", f: () => 1}} == {b: {v: "x", f: () => 2}}
+"#
+    ));
+}
+
+#[test]
+fn a_derive_needs_what_the_impl_of_a_field_needs() {
+    // Both were accepted, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a}
+trait Look = { let look: self => string }
+impl Look for box<'a> where 'a: Num, 'a: Show = { let look = a => `${a.v + a.v}` }
+derive Look for record where 'field: Look = {
+  let look = value => Fields.map(value, f => Look.look(f.value))->Array.join(",")
+}
+@deriving(Look)
+type holder<'a> = {b: box<'a>}
+@deriving(Look)
+type names = {b: box<string>}
+@deriving(Look)
+type numbers = {b: box<int>}
+"#
+    ));
+}
+
+#[test]
+fn what_a_value_turns_out_to_be_has_the_traits_asked_before() {
+    // The error was dropped, and its type left unknown.
+    insta::assert_snapshot!(dump(
+        r#"type held = {v: int, f: () => int}
+let field = x => {
+  let _ = x + x
+  x.v
+}
+let pattern = x => {
+  let _ = x == x
+  let {f} = x
+  f()
+}
+let loop = x => {
+  let _ = x + x
+  for y in x { Console.log(y) }
+}
+"#
+    ));
+}
+
+#[test]
+fn an_opaque_alias_has_what_its_impls_say_in_its_own_file() {
+    // The traits of what it stands for were enough there, and the `impl`
+    // ran on a string: it crashed. They are needed too: an operator there is
+    // that of what it stands for, so `+` on an array is still refused.
+    let types = r#"opaque type t<'a> = array<'a>
+let list = (a: t<'a>): array<'a> => a
+let make = (v: 'a): t<'a> => [v]
+impl Eq for t<'a> where 'a: Num, 'a: Eq = {
+  let equal = (a, b) => list(a)->Array.map(x => x + x) == list(b)->Array.map(x => x + x)
+}
+impl Show for t<'a> where 'a: Num, 'a: Show = {
+  let show = a => `${list(a)->Array.map(x => x + x)}`
+}
+impl Num for t<'a> where 'a: Num = {
+  let add = (a, _) => a
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let same = make("x") == make("y")
+let shown = `${{[make("x")]}}`
+let sum = make(1) + make(2)
+"#
+    )));
+    let right = dump(&format!(
+        r#"{types}let same = make(1) == make(2)
+let shown = `${{[make(1)]}}`
+let sorted = make(1) < make(2)
+let lists = list(make("x")) == ["x"]
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_switch_on_128_bits_says_what_it_misses() {
+    // Its size does not fit in an `i128`: a compiler with overflow checks
+    // stopped, and another took the type for a small one.
+    insta::assert_snapshot!(dump(
+        "let a = (n: i128) => switch n {
+| 0i128 => 0
+}
+let b = (n: u128) => switch n {
+| 0u128..5u128 => 0
+}
+"
+    ));
+}

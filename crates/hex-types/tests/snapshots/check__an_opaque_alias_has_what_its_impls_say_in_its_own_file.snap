@@ -1,0 +1,35 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(&format!(r#\"{types}let same = make(\"x\") == make(\"y\")\nlet shown = `${{[make(\"x\")]}}`\nlet sum = make(1) + make(2)\n\"#))"
+---
+list: t<'a> => array<'a>
+make: 'a => t<'a>
+same: bool
+shown: string
+sum: t<int>
+
+error: cannot use `==` on `t<string>`
+  --> test.hex:18:12
+   |
+18 | let same = make("x") == make("y")
+   |            ^^^^^^^^^ it contains `string`, which does not implement `Num`
+   |                      -- `==` needs `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `${}` on `array<t<string>>`
+  --> test.hex:19:16
+   |
+19 | let shown = `${[make("x")]}`
+   |                ^^^^^^^^^^^ it contains `string`, which does not implement `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `+` on `t<int>`
+  --> test.hex:20:11
+   |
+20 | let sum = make(1) + make(2)
+   |           ^^^^^^^ it contains `array<int>`, which does not implement `Num`
+   |                   - `+` needs `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`

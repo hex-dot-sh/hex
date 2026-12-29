@@ -16,12 +16,16 @@
 //! is what the tests and the random programs of CI use, and in any build
 //! with `HEX_RECHECK=1`.
 //!
-//! Not checked: the built-in traits (`Eq`, `Ord`, `Hash`, `Show`, `Num`),
-//! annotations, exhaustive `switch`, which closures may change a variable
-//! ([`crate::escape`]), and the ties of `Query.insert`, `Http.contract`,
-//! `Sql.rows` and `Flag.parse` that no type says.
+//! Not checked here: which closures may change a variable, which
+//! [`crate::escape`] decides and `spot.rs` in `hex-codegen` looks at again;
+//! the SQL of a query; and what a derive of the compiler writes.
 
-use std::collections::HashMap;
+mod arms;
+mod ties;
+mod traits;
+mod written;
+
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
@@ -29,10 +33,11 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 use crate::check::derives::{AttrOwner, AttrRead, AttrRecord, DeriveCall, Intrinsic};
 use crate::resolve::{DefId, Resolution};
 use crate::types::{
-    collect_vars, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme, TyCon,
-    TyVar, Type, TypeDecl,
+    collect_vars, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme, Trait,
+    TyCon, TyVar, Type, TypeDecl,
 };
 use crate::Checked;
+use traits::{implied, Has, Lacking};
 
 /// How many problems are reported: one mistake shows in many places.
 const LIMIT: usize = 10;
@@ -51,14 +56,16 @@ pub fn enabled() -> bool {
 
 /// The error for a program the compiler itself got wrong.
 pub fn internal_error(message: impl Into<String>, span: Span) -> Diagnostic {
-    Diagnostic::error(
-        "internal error: the types of this program do not agree",
-        span,
-    )
-    .with_label(message)
-    .with_help(
-        "this is a bug in Hex, not in your program: please report it with the code that shows it",
-    )
+    compiler_bug("the types of this program do not agree", message, span)
+}
+
+/// The error for `what` went wrong in the compiler, found by a second look.
+pub fn compiler_bug(what: &str, message: impl Into<String>, span: Span) -> Diagnostic {
+    Diagnostic::error(format!("internal error: {what}"), span)
+        .with_label(message)
+        .with_help(
+            "this is a bug in Hex, not in your program: please report it with the code that shows it",
+        )
 }
 
 /// Checks the types `checked` has for `module` and the files it uses,
@@ -71,6 +78,11 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
         quantified: Vec::new(),
         around: Vec::new(),
         implements: Vec::new(),
+        having: Vec::new(),
+        names: HashMap::new(),
+        wheres: Vec::new(),
+        called: HashSet::new(),
+        read: Vec::new(),
         returns: Vec::new(),
         attribute: None,
         out: Vec::new(),
@@ -82,6 +94,8 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
     r.file = 0;
     r.items(&module.items);
     r.impls();
+    r.derived();
+    r.contracts();
     r.attributes();
     r.out
 }
@@ -106,6 +120,17 @@ struct Recheck<'a> {
     around: Vec<TyVar>,
     /// The declared traits that the variables in `quantified` have.
     implements: Vec<Bound>,
+    /// The built-in traits they have.
+    having: Vec<Has>,
+    /// What each type variable an annotation names stands for.
+    names: HashMap<DefId, Type>,
+    /// The traits that each `where` says a variable has, by the variable:
+    /// a built-in one, or the declared one.
+    wheres: Vec<(DefId, Option<Trait>, Option<DefId>)>,
+    /// The callees of the calls that [`Recheck::tie`] checks.
+    called: HashSet<Span>,
+    /// Each use so far of a variable that can change, as `let mut` makes.
+    read: Vec<DefId>,
     /// What each function around the code returns, innermost last.
     returns: Vec<Type>,
     /// The use of an attribute whose arguments are checked: the types there
@@ -258,14 +283,18 @@ impl<'a> Recheck<'a> {
         &mut self,
         vars: &[TyVar],
         bounds: Vec<Bound>,
+        having: Vec<Has>,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let (vars_before, bounds_before) = (self.quantified.len(), self.implements.len());
+        let having_before = self.having.len();
         self.quantified.extend(vars);
         self.implements.extend(bounds);
+        self.having.extend(having);
         let result = f(self);
         self.quantified.truncate(vars_before);
         self.implements.truncate(bounds_before);
+        self.having.truncate(having_before);
         result
     }
 
@@ -273,17 +302,33 @@ impl<'a> Recheck<'a> {
 
     fn items(&mut self, items: &[Item]) {
         for item in items {
+            // `'a` of one item says nothing of `'a` in the next.
+            let (names, wheres) = (self.names.clone(), self.wheres.len());
             match &item.kind {
                 ItemKind::Let(binding) => self.scoped(|r| r.let_(binding)),
                 ItemKind::LetRec(bindings) => self.scoped(|r| r.let_rec(bindings)),
-                ItemKind::Module { items, .. } | ItemKind::Impl { items, .. } => self.items(items),
+                ItemKind::Module { items, .. } => self.items(items),
+                ItemKind::Impl {
+                    trait_ref,
+                    for_type,
+                    bounds,
+                    items,
+                } => {
+                    self.impl_(trait_ref, for_type, bounds);
+                    self.items(items);
+                }
                 ItemKind::Derive(derive) => self.items(&derive.items),
-                ItemKind::LetDecl { .. }
-                | ItemKind::Type(_)
-                | ItemKind::Trait { .. }
-                | ItemKind::Open(_)
-                | ItemKind::Include(_) => {}
+                ItemKind::LetDecl {
+                    name,
+                    annotation,
+                    bounds,
+                } => self.let_decl(name, annotation, bounds),
+                ItemKind::Type(item) => item.defs.iter().for_each(|def| self.type_def(def)),
+                ItemKind::Trait { name, members, .. } => self.trait_(name, members),
+                ItemKind::Open(_) | ItemKind::Include(_) => {}
             }
+            self.names = names;
+            self.wheres.truncate(wheres);
         }
     }
 
@@ -340,18 +385,20 @@ impl<'a> Recheck<'a> {
 
     /// The variables the names in `pattern` are generic in, and the traits
     /// those have.
-    fn generic_in(&self, names: &[DefId]) -> (Vec<TyVar>, Vec<Bound>) {
+    fn generic_in(&self, names: &[DefId]) -> (Vec<TyVar>, Vec<Bound>, Vec<Has>) {
         let mut vars = Vec::new();
         let mut bounds = Vec::new();
+        let mut having = Vec::new();
         for id in names {
             if let Some(scheme) = self.scheme(*id) {
                 vars.extend(scheme.vars.iter().copied());
                 bounds.extend(
                     (scheme.declared.iter()).map(|(var, t, args)| (*var, *t, Some(args.clone()))),
                 );
+                having.extend(scheme.bounds.iter().map(|(var, has)| (*var, Some(*has))));
             }
         }
-        (vars, bounds)
+        (vars, bounds, having)
     }
 
     /// Checks that a binding of `value` may be generic in `vars`.
@@ -386,12 +433,29 @@ impl<'a> Recheck<'a> {
         }
     }
 
+    /// Checks that the generic value at `value`, which is made again at each
+    /// use, reads no variable from outside it that may have changed since:
+    /// `read` is how many reads there were before it.
+    fn reads_nothing_that_changes(&mut self, read: usize, value: Span) {
+        let outside = (self.read[read..].iter()).find(|id| {
+            (self.res.def(**id).span)
+                .is_some_and(|at| at.end <= value.start || value.end <= at.start)
+        });
+        if let Some(id) = outside {
+            let name = &self.res.def(*id).name;
+            let message = format!("this is generic, and reads `{name}`, which may change");
+            self.report(message, value);
+        }
+    }
+
     fn let_(&mut self, binding: &Let) {
         let mut names = Vec::new();
         self.names_in(&binding.pattern, &mut names);
-        let (mut vars, bounds) = self.generic_in(&names);
+        let (mut vars, bounds, mut having) = self.generic_in(&names);
         let constant = !binding.mutable && is_constant(&binding.value);
         self.may_be_generic(&vars, constant, binding.pattern.span);
+        let generic = !vars.is_empty();
+        let read = self.read.len();
         // A value no name holds, as in `let _ = (a, b) => a + b`, is
         // generic too, though nothing can use it.
         if constant {
@@ -399,17 +463,30 @@ impl<'a> Recheck<'a> {
                 let mut open = Vec::new();
                 collect_vars(ty, &mut open);
                 open.retain(|v| !self.quantified.contains(v) && !vars.contains(v));
+                having.extend(open.iter().map(|v| (*v, None)));
                 vars.extend(open);
             }
         }
-        self.generic(&vars, bounds, |r| {
+        self.generic(&vars, bounds, having, |r| {
             let ty = r.expr(&binding.value);
             if let Some(ty) = &ty {
                 r.pattern(&binding.pattern, ty);
+                if let Some(annotation) = &binding.annotation {
+                    r.written("this", annotation, ty);
+                }
+                if binding.else_block.is_none() {
+                    r.always_matches(&binding.pattern, ty);
+                }
             }
         });
+        if generic {
+            self.reads_nothing_that_changes(read, binding.value.span);
+        }
         if let Some(block) = &binding.else_block {
             self.expr(block);
+        }
+        for id in &names {
+            self.says_all(*id, binding.pattern.span);
         }
         for id in names {
             let free = self.free(id);
@@ -421,21 +498,39 @@ impl<'a> Recheck<'a> {
         let names: Vec<DefId> = (bindings.iter())
             .filter_map(|b| self.res.bindings.get(&b.name.span).copied())
             .collect();
-        let (vars, bounds) = self.generic_in(&names);
+        let (vars, bounds, having) = self.generic_in(&names);
         let constant = bindings.iter().all(|b| is_constant(&b.value));
         self.may_be_generic(&vars, constant, bindings[0].name.span);
         for id in &names {
             let free = self.free(*id);
             self.around.extend(free);
         }
-        self.generic(&vars, bounds, |r| {
+        let generic = !vars.is_empty();
+        self.generic(&vars, bounds, having, |r| {
             for binding in bindings {
+                let read = r.read.len();
                 let found = r.expr(&binding.value);
                 if let Some(found) = found {
                     r.bound(&binding.name, &found);
+                    if let Some(annotation) = &binding.annotation {
+                        r.written(&format!("`{}`", binding.name.text), annotation, &found);
+                    }
+                }
+                if generic {
+                    r.reads_nothing_that_changes(read, binding.value.span);
                 }
             }
         });
+        for id in names {
+            self.says_all(id, bindings[0].name.span);
+        }
+    }
+
+    fn says_all(&mut self, id: DefId, span: Span) {
+        if let Some(scheme) = self.scheme(id) {
+            let name = self.res.def(id).name.clone();
+            self.all_written(&name, scheme, span);
+        }
     }
 
     /// Checks that the name bound at `name` has the type `ty`.
@@ -683,10 +778,18 @@ impl<'a> Recheck<'a> {
     // Traits.
 
     /// Checks that `ty` has the trait `t` with the arguments `args`, whose
-    /// variables `open` nothing has decided yet.
-    fn implements(&self, ty: &Type, t: DefId, args: &[Type], open: &[TyVar]) -> bool {
+    /// variables `open` nothing has decided yet, and gives what is missing.
+    fn implements(
+        &self,
+        ty: &Type,
+        t: DefId,
+        args: &[Type],
+        open: &[TyVar],
+        asked: &mut HashSet<(Type, Trait)>,
+    ) -> Result<(), Lacking> {
+        let lacks = || Err(self.lacking(ty, t));
         if let Type::Var(var) = ty {
-            return (self.implements.iter())
+            let known = (self.implements.iter())
                 .filter(|(v, of, _)| v == var && *of == t)
                 .any(|(_, _, known)| match known {
                     Some(known) => {
@@ -695,8 +798,14 @@ impl<'a> Recheck<'a> {
                     }
                     None => true,
                 });
+            return if known || self.unknown(*var) {
+                Ok(())
+            } else {
+                lacks()
+            };
         }
-        let by = |ty: &Type| {
+        let mut found = None;
+        let mut by = |ty: &Type| {
             self.checked.impls.iter().any(|record| {
                 let mut vars = Vec::new();
                 collect_vars(&record.for_type, &mut vars);
@@ -705,7 +814,7 @@ impl<'a> Recheck<'a> {
                     return false;
                 }
                 let mut decided = Map::new();
-                (args.iter().zip(&record.args)).all(|(wanted, given)| {
+                let fits = (args.iter().zip(&record.args)).all(|(wanted, given)| {
                     // A variable of the `impl` that only its trait's
                     // arguments have is any type.
                     let given = substitute(given, &map);
@@ -714,10 +823,19 @@ impl<'a> Recheck<'a> {
                     rest.retain(|v| !self.quantified.contains(v));
                     self.fits(wanted, open, &given, &mut decided)
                         || self.fits(&given, &rest, wanted, &mut Map::new())
-                })
+                });
+                if fits {
+                    found = Some(self.conditions(record, &map, asked));
+                }
+                fits
             })
         };
-        by(ty) || self.unfold(ty).is_some_and(|ty| by(&ty))
+        if !by(ty) {
+            if let Some(ty) = self.unfold(ty) {
+                by(&ty);
+            }
+        }
+        found.unwrap_or_else(lacks)
     }
 
     /// The type `used` of a use of a value with the type `scheme`, at
@@ -741,22 +859,23 @@ impl<'a> Recheck<'a> {
                 continue;
             };
             let args: Vec<Type> = args.iter().map(|a| substitute(a, &map)).collect();
-            if !self.implements(ty, *t, &args, &open) {
-                let mut types = vec![ty];
-                types.extend(&args);
-                let shown = self.show(&types);
+            let asked = &mut HashSet::new();
+            if let Err(lacking) = self.implements(ty, *t, &args, &open, asked) {
+                let shown = self.show(&args.iter().collect::<Vec<_>>());
                 let trait_name = &self.res.def(*t).name;
-                let args = match &shown[1..] {
-                    [] => String::new(),
-                    args => format!("<{}>", args.join(", ")),
+                let wanted = match &shown[..] {
+                    [] => trait_name.clone(),
+                    args => format!("{trait_name}<{}>", args.join(", ")),
                 };
-                self.report(
-                    format!(
-                        "`{name}` needs `{}` to have `{trait_name}{args}`, and it does not",
-                        shown[0]
-                    ),
-                    span,
-                );
+                let ty = ty.clone();
+                self.report_lacking(&format!("`{name}`"), &ty, &wanted, &lacking, span);
+            }
+        }
+        for (var, traits) in &scheme.bounds {
+            if let Some(ty) = map.get(var) {
+                for t in traits.minimal() {
+                    self.needs(&format!("`{name}`"), ty, t, span);
+                }
             }
         }
     }
@@ -764,6 +883,12 @@ impl<'a> Recheck<'a> {
     /// The type of the name `name`, whose type is recorded at `at`.
     fn name_at(&mut self, name: &Name, at: Span) -> Option<Type> {
         let used = self.recorded(at)?;
+        if let Some(id) = self.res.uses.get(&name.span) {
+            let kind = &self.res.def(*id).kind;
+            if matches!(kind, crate::DefKind::Value { mutable: true, .. }) {
+                self.read.push(*id);
+            }
+        }
         match (self.res.uses.get(&name.span)).and_then(|id| self.scheme(*id)) {
             Some(scheme) => self.instance(scheme, &used, &name.text, at),
             None => self.report(format!("`{}` has no type", name.text), at),
@@ -826,7 +951,9 @@ impl<'a> Recheck<'a> {
             ExprKind::Template(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {
-                        self.expr(e);
+                        if let Some(ty) = self.expr(e) {
+                            self.needs("`${}`", &ty, Trait::Show, e.span);
+                        }
                     }
                 }
                 whole(self, &Type::con(TyCon::String));
@@ -836,6 +963,9 @@ impl<'a> Recheck<'a> {
             ExprKind::Unit => whole(self, &Type::unit()),
             ExprKind::Var(path) | ExprKind::Constructor(path) => {
                 self.name_at(path.last(), span);
+                if let Some(name) = self.tied(expr).filter(|_| !self.called.contains(&span)) {
+                    self.report(format!("nothing ties the types of `{name}` here"), span);
+                }
             }
             ExprKind::Block(stmts) => {
                 if stmts.is_empty() && self.checked.empty_records.contains(&span) {
@@ -893,7 +1023,12 @@ impl<'a> Recheck<'a> {
                 }
             }
             ExprKind::Unary { op, operand } => match op {
-                UnaryOp::Neg => self.expr_as("this number", operand, &known),
+                UnaryOp::Neg => {
+                    self.expr_as("this number", operand, &known);
+                    if ty.is_some() {
+                        self.needs("`-`", &known, Trait::Num, span);
+                    }
+                }
                 UnaryOp::Not => {
                     self.expr_as("the operand of `!`", operand, &Type::bool());
                     whole(self, &Type::bool());
@@ -921,11 +1056,11 @@ impl<'a> Recheck<'a> {
             }
             ExprKind::Switch { value, arms } => {
                 let value_ty = self.expr(value);
-                self.arms(arms, value_ty.as_ref(), &known);
+                self.arms(arms, value_ty.as_ref(), &known, value.span);
             }
             ExprKind::TryCatch { value, arms } => {
                 let error = self.result(value, &known);
-                self.arms(arms, error.as_ref(), &known);
+                self.arms(arms, error.as_ref(), &known, value.span);
             }
             ExprKind::Try(value) => {
                 let error = self.result(value, &known);
@@ -954,6 +1089,7 @@ impl<'a> Recheck<'a> {
                         let ty = self.expr(start);
                         if let Some(ty) = &ty {
                             self.expr_as("the end of this range", end, ty);
+                            self.needs("a range", ty, Trait::Integer, start.span);
                         }
                         ty
                     }
@@ -971,6 +1107,7 @@ impl<'a> Recheck<'a> {
                 self.scoped(|r| {
                     if let Some(element) = &element {
                         r.pattern(pattern, element);
+                        r.always_matches(pattern, element);
                     }
                     r.enter(pattern);
                     r.expr(body);
@@ -1014,7 +1151,10 @@ impl<'a> Recheck<'a> {
         })
     }
 
-    fn arms(&mut self, arms: &[Arm], value: Option<&Type>, whole: &Type) {
+    fn arms(&mut self, arms: &[Arm], value: Option<&Type>, whole: &Type, span: Span) {
+        if let Some(value) = value {
+            self.takes_each(arms, value, span);
+        }
         for arm in arms {
             self.scoped(|r| {
                 if let Some(value) = value {
@@ -1056,8 +1196,13 @@ impl<'a> Recheck<'a> {
         let conversion = (self.checked.traits.keys())
             .copied()
             .find(|t| self.res.def(*t).name == "From" && self.is_stdlib(*t));
-        Some(*id) == self.res.error_type
-            || conversion.is_some_and(|t| self.implements(to, t, std::slice::from_ref(from), &[]))
+        let asked = &mut HashSet::new();
+        // Any error that can be shown becomes an `Error.t`.
+        (Some(*id) == self.res.error_type && self.has(from, Trait::Show, asked).is_ok())
+            || conversion.is_some_and(|t| {
+                self.implements(to, t, std::slice::from_ref(from), &[], asked)
+                    .is_ok()
+            })
             || self.declared(to).is_some_and(|(decl, map)| {
                 matches!(&decl.body, DeclBody::Variant(ctors) if ctors.iter().any(|ctor| {
                     matches!(&ctor.payload, crate::CtorPayload::Tuple(types)
@@ -1079,6 +1224,7 @@ impl<'a> Recheck<'a> {
                 if self.res.def(record.trait_def).name == "Iterable"
                     && self.is_stdlib(record.trait_def)
                     && self.fits(&record.for_type, &vars, ty, &mut map)
+                    && self.conditions(record, &map, &mut HashSet::new()).is_ok()
                 {
                     return record.args.first().map(|a| substitute(a, &map));
                 }
@@ -1116,12 +1262,26 @@ impl<'a> Recheck<'a> {
             _ if op.is_comparison() => {
                 if let Some(ty) = self.expr(lhs) {
                     self.expr_as("this side", rhs, &ty);
+                    let t = match op {
+                        BinaryOp::Eq | BinaryOp::NotEq => Trait::Eq,
+                        _ => Trait::Ord,
+                    };
+                    self.needs(&format!("`{}`", op.as_str()), &ty, t, span);
                 }
                 self.agree("this", known, &Type::bool(), span);
             }
             _ => {
                 self.expr_as("this side", lhs, known);
                 self.expr_as("this side", rhs, known);
+                let t = match op {
+                    BinaryOp::WrappingAdd | BinaryOp::WrappingSub | BinaryOp::WrappingMul => {
+                        Trait::Integer
+                    }
+                    _ => Trait::Num,
+                };
+                if *known != Type::Error {
+                    self.needs(&format!("`{}`", op.as_str()), known, t, span);
+                }
             }
         }
     }
@@ -1176,17 +1336,30 @@ impl<'a> Recheck<'a> {
         if types.len() != function.params.len() {
             return self.report("this function has another number of parameters", span);
         }
+        self.wheres(&function.bounds);
         self.scoped(|r| {
             for (param, ty) in function.params.iter().zip(&types) {
                 match &param.kind {
-                    ParamKind::Positional { pattern, .. } => {
+                    ParamKind::Positional {
+                        pattern,
+                        annotation,
+                        ..
+                    } => {
+                        if let Some(annotation) = annotation {
+                            r.written("this parameter", annotation, &ty.ty);
+                        }
                         if ty.label.is_some() {
                             r.report("this parameter has a label in its type", param.span);
                         }
                         r.pattern(pattern, &ty.ty);
+                        r.always_matches(pattern, &ty.ty);
                         r.enter(pattern);
                     }
-                    ParamKind::Labeled { label, default, .. } => {
+                    ParamKind::Labeled {
+                        label,
+                        default,
+                        annotation,
+                    } => {
                         if ty.label.as_ref() != Some(&label.text)
                             || ty.optional != default.is_some()
                         {
@@ -1202,12 +1375,18 @@ impl<'a> Recheck<'a> {
                             None => ty.ty.clone(),
                         };
                         r.bound(label, &inside);
+                        if let Some(annotation) = annotation {
+                            r.written("this parameter", annotation, &inside);
+                        }
                         if let Some(id) = r.res.bindings.get(&label.span) {
                             let free = r.free(*id);
                             r.around.extend(free);
                         }
                     }
                 }
+            }
+            if let Some(annotation) = &function.return_type {
+                r.written("the result", annotation, &ret);
             }
             r.returns.push((*ret).clone());
             r.expr_as("what this function gives", &function.body, &ret);
@@ -1225,6 +1404,15 @@ impl<'a> Recheck<'a> {
         known: &Type,
         span: Span,
     ) {
+        let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
+        let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
+        // `x->f(_)` is `f(x)`.
+        let holes = (args.iter()).filter(|a| matches!(a.kind, ArgKind::Placeholder));
+        let whole = !partial && holes.count() <= usize::from(first.is_some());
+        let tied = self.tied(callee).filter(|_| whole);
+        if tied.is_some() {
+            self.called.insert(callee.span);
+        }
         let callee_ty = self.expr(callee);
         let used = match &callee.kind {
             ExprKind::Var(path) => self.res.uses.get(&path.last().span).copied(),
@@ -1238,8 +1426,6 @@ impl<'a> Recheck<'a> {
             self.is_core(id, "Postgres", "schema") || self.is_core(id, "Sqlite", "schema")
         });
 
-        let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
-        let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
         // The positional arguments in order; `None` for `_`.
         let mut slots: Vec<Option<(Type, Span)>> = Vec::new();
         let mut complete = true;
@@ -1344,6 +1530,10 @@ impl<'a> Recheck<'a> {
             }
         };
         self.agree("the result of this call", known, &result, span);
+        if let Some(name) = tied {
+            let given: Vec<&Type> = slots.iter().flatten().map(|(ty, _)| ty).collect();
+            self.tie(name, &given, known, span);
+        }
     }
 
     /// `[users, orders]` given to `Postgres.schema`: an array of the first
@@ -1495,7 +1685,8 @@ impl<'a> Recheck<'a> {
         for (type_def, records) in &self.checked.derive_attrs {
             for record in records {
                 self.attribute = Some(record);
-                self.generic(&record.params, Vec::new(), |r| {
+                let having = record.params.iter().map(|v| (*v, None)).collect();
+                self.generic(&record.params, Vec::new(), having, |r| {
                     r.attribute_use(*type_def, record);
                 });
                 self.attribute = None;
@@ -1601,7 +1792,7 @@ impl<'a> Recheck<'a> {
             })
             .flat_map(|derive| derive.bounds.iter().map(|t| (var, *t, None)))
             .collect();
-        let found = self.generic(&[var], bounds, |r| r.expr(function));
+        let found = self.generic(&[var], bounds, Vec::new(), |r| r.expr(function));
         let Some(found) = found else {
             return;
         };
@@ -1708,9 +1899,12 @@ fn is_constant(expr: &Expr) -> bool {
         | ExprKind::Var(_)
         | ExprKind::Constructor(_)
         | ExprKind::Function(_) => true,
-        // Its type is `string`, with nothing to be generic in.
-        ExprKind::Template(_) => true,
-        ExprKind::Unary { operand, .. } => is_constant(operand),
+        // `${}` runs code, and so may the `-` of a type of the program.
+        ExprKind::Template(parts) => !parts.iter().any(|p| matches!(p, TemplatePart::Expr(_))),
+        ExprKind::Unary { op, operand } => {
+            *op == UnaryOp::Neg
+                && matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. })
+        }
         ExprKind::Tuple(parts) | ExprKind::Array(parts) => parts.iter().all(is_constant),
         ExprKind::Record { spread, fields } => {
             spread.is_none() && (fields.iter()).all(|f| f.value.as_ref().is_none_or(is_constant))
