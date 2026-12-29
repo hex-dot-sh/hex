@@ -19802,6 +19802,66 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_cancelled_task_gives_back_what_it_took_of_a_database() {
+    // A place in a `Sql.Pool` was lost for good when the task that had it
+    // was cancelled, by a `Task.timeout` around a query for one: after
+    // `max` of those, every query waited forever. And a transaction went on
+    // holding SQLite's write lock while a `tx` was kept somewhere.
+    let run = run(
+        "sqlcancelled",
+        r##"let late = (f: () => 'a): string =>
+  switch Task.timeout(~ms=20, f) {
+  | Ok(_) => "in time"
+  | Error(Timeout) => "late"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let opened = Shared.make(0)
+  let pool = Sql.Pool.make(~max=1, () => {
+    let n = opened->Shared.update(n => n + 1)
+    if n == 2 { Task.sleep(~ms=60000) }
+    if n == 3 { panic("cannot open it") }
+    Ok(n)
+  })
+  // While it uses one, while it opens one, and a panic that opens one.
+  Console.log(late(() => pool->Sql.Pool.use(c => {
+    Task.sleep(~ms=60000)
+    Ok(c)
+  })))
+  Console.log(late(() => pool->Sql.Pool.use(c => Ok(c))))
+  Console.log(Task.isolate(() => pool->Sql.Pool.use(c => Ok(c))))
+  Console.log(pool->Sql.Pool.use(c => Ok(c)))
+
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table a (k int)")
+  let kept: Shared.t<array<Sqlite.t>> = Shared.make([])
+  Console.log(late(() => db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    let _ = try tx->Sql.execute("insert into a values (1)", [])
+    Task.sleep(~ms=60000)
+    Ok()
+  })))
+  let _ = try db->Sql.execute("insert into a values (2)", [])
+  let rows = try db->Sql.execute("select k from a", [])
+  Console.log(rows.rows)
+  for tx in kept->Shared.get {
+    Console.log(tx->Sql.execute("insert into a values (3)", [])->Result.mapError(Sql.message))
+  }
+  db->Sql.close
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "late\nlate\nError({message: \"cannot open it\"})\nOk(4)\n\
+         late\n[[Int(2)]]\nError(\"the transaction has ended\")\n"
+    );
+}
+
+#[test]
 fn sql_rows_read_into_derived_records() {
     // T132 (stdlib §6, D115): `@deriving(Sql)` with `@Sql.case` and
     // `@Sql.column`: `toSql` gives named arguments, with `None` as NULL;

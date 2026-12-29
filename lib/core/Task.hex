@@ -182,3 +182,23 @@ pub let isolate = (f: () => 'a): result<'a, panic> => {
   | _ => if panicked() { Error({message: panicMessage()}) } else { rethrow() }
   }
 }
+
+// What `f` returns. When `f` panics, or its task is cancelled, `undo` runs
+// first, then the unwinding goes on: it gives back what the caller took
+// for `f`, such as a connection of a pool. A cancelled task goes on to run
+// `undo`, which should not wait: a wait stops it there.
+@onTask(0)
+@runsHere(1)
+pub(package) let undoing = (f: () => 'a, undo: () => unit): 'a =>
+  switch runCaught(() => Done(f())) {
+  | Done(v) => v
+  | _ =>
+    if panicked() {
+      let message = panicMessage()
+      undo()
+      panic(message)
+    } else {
+      undo()
+      rethrow()
+    }
+  }

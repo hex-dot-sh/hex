@@ -193,18 +193,19 @@ pub(package) let transactionWith = (
   f: t<'d> => result<'a, 'e>,
 ): result<result<'a, 'e>, sqlError> => {
   let (tx, finish) = try begin()
-  switch Task.isolate(() => f(tx)) {
-  | Ok(Ok(v)) => {
+  // Ended here too when `f` panics or is cancelled: a `tx` that `f` kept
+  // somewhere would otherwise hold the database's lock.
+  let outcome = Task.undoing(() => f(tx), () => {
+    let _ = finish(false)
+  })
+  switch outcome {
+  | Ok(v) => {
     try finish(true)
     Ok(Ok(v))
   }
-  | Ok(Error(e)) => {
+  | Error(e) => {
     try finish(false)
     Ok(Error(e))
-  }
-  | Error(failure) => {
-    let _ = finish(false)
-    panic(failure.message)
   }
   }
 }
@@ -238,7 +239,9 @@ let conflicted = (r: result<'a, sqlError>): bool =>
   }
 
 /**
-`transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
+`transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error`, panics (the panic goes on) or its task is cancelled.
+
+The database given to `f` works until the transaction ends; its statements run one at a time, also when several tasks send them. In Postgres, a statement stopped before its answer came, by a `Task.timeout` inside `f`, spoils the transaction: the statements after it give `Connection`, and nothing is committed.
 
 A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Postgres in `repeatable read` that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
 
@@ -426,7 +429,7 @@ Sql.Pool.connect(down) == Error(Sql.Connection("down"))
     switch slot {
     | Some(Some(c)) => Ok(c)
     | _ =>
-      switch p.connect() {
+      switch Task.undoing(p.connect, () => p.slots->Channel.send(None)) {
       | Ok(c) => Ok(c)
       | Error(e) => {
         p.slots->Channel.send(None)
@@ -460,7 +463,7 @@ Sql.Pool.connect(fresh) == Ok("again")
     }
 
   /**
-  `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, or panicked, is dropped; the next one is opened again.
+  `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, panicked or was cancelled is dropped; the next one is opened again.
 
   ## Examples
 
@@ -478,18 +481,18 @@ Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "b
     f: 'c => result<'a, sqlError>,
   ): result<'a, sqlError> => {
     let held = try connect(p)
-    switch Task.isolate(() => f(held)) {
-    | Ok(Error(Connection(m))) => {
+    let outcome = Task.undoing(
+      () => f(held),
+      () => release(p, held, ~broken=true),
+    )
+    switch outcome {
+    | Error(Connection(m)) => {
       release(p, held, ~broken=true)
       Error(Connection(m))
     }
-    | Ok(outcome) => {
+    | outcome => {
       release(p, held)
       outcome
-    }
-    | Error(failure) => {
-      release(p, held, ~broken=true)
-      panic(failure.message)
     }
     }
   }
