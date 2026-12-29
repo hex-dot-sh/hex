@@ -936,9 +936,10 @@ impl Subst {
             // back in (T102).
             Type::Con(..) if self.unfold(&ty).is_some() && !self.no_eq_type(&ty) => {
                 let body = self.unfold(&ty).expect("checked");
-                // Its own `impl`s are still what runs.
-                let rest = self.through_impls(&ty, traits, origin)?;
-                return self.satisfy(&body, rest, origin);
+                // An operator here is the representation's, and a function
+                // elsewhere runs the `impl`: both have to do.
+                self.instantiate_impls(&ty, traits, origin)?;
+                return self.satisfy(&body, traits, origin);
             }
             Type::Con(TyCon::Named(_), _) if !self.builtin_impls.is_empty() => {
                 let rest = self.through_impls(&ty, traits, origin)?;
@@ -997,15 +998,7 @@ impl Subst {
         origin: Option<Span>,
     ) -> Result<Traits, Mismatch> {
         let resolved = self.resolve(ty);
-        let mut rest = traits;
-        for t in traits.iter() {
-            let Some(scheme) = self.builtin_impl(t, &resolved) else {
-                continue;
-            };
-            let fresh = self.fresh_map(&scheme, origin);
-            self.unify(&substitute(&scheme.ty, &fresh), ty)?;
-            rest.remove(t);
-        }
+        let rest = self.instantiate_impls(ty, traits, origin)?;
         if self.builtin_impl(Trait::Eq, &resolved).is_some() {
             if let Some(missing) = [Trait::Ord, Trait::Hash]
                 .into_iter()
@@ -1016,6 +1009,27 @@ impl Subst {
                     missing,
                 });
             }
+        }
+        Ok(rest)
+    }
+
+    /// Requires what each `impl` for `ty` of a trait in `traits` needs of
+    /// the parts of `ty`, giving the traits without one.
+    fn instantiate_impls(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<Traits, Mismatch> {
+        let resolved = self.resolve(ty);
+        let mut rest = traits;
+        for t in traits.iter() {
+            let Some(scheme) = self.builtin_impl(t, &resolved) else {
+                continue;
+            };
+            let fresh = self.fresh_map(&scheme, origin);
+            self.unify(&substitute(&scheme.ty, &fresh), ty)?;
+            rest.remove(t);
         }
         Ok(rest)
     }

@@ -129,11 +129,20 @@ impl Recheck<'_> {
                 name: t.name().to_string(),
             })
         };
+        // In its own file an operator on an `opaque` alias is that of what
+        // it stands for, and a function elsewhere runs the `impl`: there
+        // both have to do.
+        let own = (self.checked.types.get(&id))
+            .is_some_and(|decl| decl.opaque && matches!(decl.body, DeclBody::Alias(_)))
+            && self.res.def(id).file == self.file;
         if let Some((record, map)) = self.impl_of(ty, |of| self.built_in(of) == Some(t)) {
-            return self.conditions(record, &map, asked);
+            let conditions = self.conditions(record, &map, asked);
+            if !own || conditions.is_err() {
+                return conditions;
+            }
         }
         let own_eq = || self.impl_of(ty, |of| self.built_in(of) == Some(Trait::Eq));
-        if matches!(t, Trait::Ord | Trait::Hash) && own_eq().is_some() {
+        if !own && matches!(t, Trait::Ord | Trait::Hash) && own_eq().is_some() {
             return lacks();
         }
         let Some((decl, map)) = self.declared(ty) else {

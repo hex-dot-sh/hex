@@ -4490,7 +4490,8 @@ let loop = x => {
 #[test]
 fn an_opaque_alias_has_what_its_impls_say_in_its_own_file() {
     // The traits of what it stands for were enough there, and the `impl`
-    // ran on a string: it crashed. One of `Num` was not found.
+    // ran on a string: it crashed. They are needed too: an operator there is
+    // that of what it stands for, so `+` on an array is still refused.
     let types = r#"opaque type t<'a> = array<'a>
 let list = (a: t<'a>): array<'a> => a
 let make = (v: 'a): t<'a> => [v]
@@ -4512,13 +4513,13 @@ impl Num for t<'a> where 'a: Num = {
     insta::assert_snapshot!(dump(&format!(
         r#"{types}let same = make("x") == make("y")
 let shown = `${{[make("x")]}}`
-let sorted = make(1) < make(2)
+let sum = make(1) + make(2)
 "#
     )));
     let right = dump(&format!(
         r#"{types}let same = make(1) == make(2)
 let shown = `${{[make(1)]}}`
-let sum = make(1) + make(2)
+let sorted = make(1) < make(2)
 let lists = list(make("x")) == ["x"]
 "#
     ));
