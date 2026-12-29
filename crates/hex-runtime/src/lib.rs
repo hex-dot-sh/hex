@@ -71,6 +71,7 @@ pub mod file;
 pub mod flag;
 pub mod fs;
 pub mod fuzz;
+pub mod gate;
 pub mod hash;
 pub mod http;
 pub mod io;

@@ -12,6 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{Limits, Request, Response};
+use crate::gate::{Gate, Gated};
 use crate::unwind::take_failure;
 use crate::value::{
     abi, blob, holding, in_arena, text, texts, Array, Blob, Borrowed, Call, Func, Holding, Items,
@@ -19,9 +20,16 @@ use crate::value::{
 };
 
 /// A request as Hex code sees it, and the answer it writes.
-type Raw = Arc<Mutex<Inner>>;
+type Raw = Arc<RawRequest>;
 
-pub struct Inner {
+pub struct RawRequest {
+    /// Locked for a moment at a time, never while the task waits.
+    inner: Mutex<Inner>,
+    /// Held while a body the server left for the handler is read whole.
+    loading: Gate,
+}
+
+struct Inner {
     request: Request,
     status: u16,
     headers: Vec<(String, String)>,
@@ -39,8 +47,8 @@ pub struct Inner {
     refusal: u16,
 }
 
-fn new_raw(request: Request) -> Own<Holding<Mutex<Inner>>> {
-    holding(Arc::new(Mutex::new(Inner {
+fn new_raw(request: Request) -> Own<Holding<RawRequest>> {
+    let inner = Mutex::new(Inner {
         request,
         status: 500,
         headers: Vec::new(),
@@ -49,11 +57,16 @@ fn new_raw(request: Request) -> Own<Holding<Mutex<Inner>>> {
         taken: false,
         temps: Vec::new(),
         refusal: 0,
-    })))
+    });
+    holding(Arc::new(RawRequest {
+        inner,
+        loading: Gate::default(),
+    }))
 }
 
+/// Runs `f`, which must not wait, with what the request holds.
 fn with<T>(raw: &Raw, f: impl FnOnce(&mut Inner) -> T) -> T {
-    f(&mut raw.lock().unwrap_or_else(|e| e.into_inner()))
+    f(&mut raw.inner.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// The pairs `names[i]`, `values[i]`.
@@ -72,7 +85,7 @@ pub fn hex_http_raw_new(
     body: &[u8],
     names: Items<'_, Text>,
     values: Items<'_, Text>,
-) -> Own<Holding<Mutex<Inner>>> {
+) -> Own<Holding<RawRequest>> {
     new_raw(Request {
         method: method.to_string(),
         target: target.to_string(),
@@ -247,8 +260,15 @@ fn content_type(request: &Request) -> &str {
 /// Starts reading the request's form (`Http.Request.formData`), with a
 /// body of at most `max` bytes.
 #[abi]
-pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Mutex<FormReader>>> {
+pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Gated<FormReader>>> {
     let max = usize::try_from(max).unwrap_or(0);
+    // Another task may be reading the body whole.
+    let streamed = with(raw, |inner| inner.request.streamed);
+    let loaded = streamed.then(|| raw.loading.enter());
+    if let Some(None) = loaded {
+        let closed = FormReader::failed(Failure::Closed, String::new());
+        return holding(Arc::new(Gated::new(closed)));
+    }
     let reader = {
         with(raw, |inner| {
             let ct = content_type(&inner.request).to_string();
@@ -314,50 +334,47 @@ pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Mutex<FormReader>>
             }
         })
     };
-    holding(Arc::new(Mutex::new(reader)))
-}
-
-fn form<T>(reader: &Mutex<FormReader>, f: impl FnOnce(&mut FormReader) -> T) -> T {
-    f(&mut reader.lock().unwrap_or_else(|e| e.into_inner()))
+    holding(Arc::new(Gated::new(reader)))
 }
 
 /// The next event of a form reader (see [`FormReader::next`]).
 #[abi]
-pub fn hex_http_form_next(reader: &Arc<Mutex<FormReader>>) -> i64 {
-    form(reader, FormReader::next)
+pub fn hex_http_form_next(reader: &Arc<Gated<FormReader>>) -> i64 {
+    reader.with(FormReader::next).unwrap_or(4)
 }
 
 /// The latest part's field name (0), file name (1) or content type (2),
 /// or the failure's message (3).
 #[abi]
-pub fn hex_http_form_text(reader: &Arc<Mutex<FormReader>>, which: i64) -> Own<Text> {
-    form(reader, |r| match which {
+pub fn hex_http_form_text(reader: &Arc<Gated<FormReader>>, which: i64) -> Own<Text> {
+    let found = reader.with(|r| match which {
         0 => text(&r.name),
         1 => text(r.file.as_ref().map_or("", |(f, _)| f)),
         2 => text(r.file.as_ref().map_or("", |(_, t)| t)),
         _ => text(r.failure.as_ref().map_or("", |(_, m)| m)),
-    })
+    });
+    found.unwrap_or_else(|| text(""))
 }
 
 /// Whether the latest part is a file.
 #[abi]
-pub fn hex_http_form_is_file(reader: &Arc<Mutex<FormReader>>) -> bool {
-    form(reader, |r| r.file.is_some())
+pub fn hex_http_form_is_file(reader: &Arc<Gated<FormReader>>) -> bool {
+    reader.with(|r| r.file.is_some()).unwrap_or(false)
 }
 
 /// The latest piece of a part's contents.
 #[abi]
-pub fn hex_http_form_piece(reader: &Arc<Mutex<FormReader>>) -> Own<Blob> {
-    form(reader, |r| {
-        let piece = std::mem::take(&mut r.piece);
-        blob(&piece)
-    })
+pub fn hex_http_form_piece(reader: &Arc<Gated<FormReader>>) -> Own<Blob> {
+    let piece = reader.with(|r| std::mem::take(&mut r.piece));
+    blob(&piece.unwrap_or_default())
 }
 
 /// What the failure of a form reader was (see [`Failure`]), 0 for none.
+/// For a task cancelled while another used the reader, the connection's end.
 #[abi]
-pub fn hex_http_form_failure(reader: &Arc<Mutex<FormReader>>) -> i64 {
-    form(reader, |r| r.failure.as_ref().map_or(0, |(f, _)| *f as i64))
+pub fn hex_http_form_failure(reader: &Arc<Gated<FormReader>>) -> i64 {
+    (reader.with(|r| r.failure.as_ref().map_or(0, |(f, _)| *f as i64)))
+        .unwrap_or(Failure::Closed as i64)
 }
 
 /// Reads a body the server left for the handler (T215) whole, so
@@ -367,34 +384,49 @@ pub fn hex_http_form_failure(reader: &Arc<Mutex<FormReader>>) -> i64 {
 #[abi]
 pub fn hex_http_body_load(raw: &Raw, max: i64) -> i64 {
     let max = usize::try_from(max).unwrap_or(0);
-    with(raw, |inner| {
+    if !with(raw, |inner| inner.request.streamed) {
+        return 0;
+    }
+    // One task reads it; another that wants it waits, then finds it here.
+    let Some(_loading) = raw.loading.enter() else {
+        return 2;
+    };
+    let before = with(raw, |inner| {
         if !inner.request.streamed {
-            return 0;
+            return Some(0);
         }
-        if inner.taken {
-            return 3;
-        }
-        inner.taken = true;
+        std::mem::replace(&mut inner.taken, true).then_some(3)
+    });
+    if let Some(status) = before {
+        return status;
+    }
+    let (status, body) = read_whole(max);
+    with(raw, |inner| {
         inner.request.streamed = false;
-        let Some(slot) = super::stream_slot() else {
-            return 2;
-        };
-        let mut body = Vec::new();
-        loop {
-            match slot.with(|stream| stream.read_body()) {
-                Some(Ok(Some(piece))) => {
-                    body.extend_from_slice(&piece);
-                    if body.len() > max {
-                        return 1;
-                    }
-                }
-                Some(Ok(None)) => break,
-                _ => return 2,
-            }
-        }
         inner.request.body = body;
-        0
-    })
+    });
+    status
+}
+
+/// The body the server left for the handler, with the status
+/// [`hex_http_body_load`] gives.
+fn read_whole(max: usize) -> (i64, Vec<u8>) {
+    let Some(slot) = super::stream_slot() else {
+        return (2, Vec::new());
+    };
+    let mut body = Vec::new();
+    loop {
+        match slot.with(|stream| stream.read_body()) {
+            Some(Ok(Some(piece))) => {
+                body.extend_from_slice(&piece);
+                if body.len() > max {
+                    return (1, Vec::new());
+                }
+            }
+            Some(Ok(None)) => return (0, body),
+            _ => return (2, Vec::new()),
+        }
+    }
 }
 
 /// Keeps `path`, a temporary file of the request's form, to be removed
@@ -782,6 +814,131 @@ mod tests {
         })
         .unwrap();
         assert_eq!(CALLS.load(Ordering::Acquire), 2);
+    }
+
+    fn request(streamed: bool) -> Request {
+        let form = "multipart/form-data; boundary=x";
+        Request {
+            method: "POST".to_string(),
+            target: "/".to_string(),
+            headers: vec![("content-type".to_string(), form.to_string())],
+            body: Vec::new(),
+            streamed,
+        }
+    }
+
+    /// A body that arrives in two pieces, each after a wait. `check` runs
+    /// after each wait, where a task may be on another thread than before.
+    struct Slow<'a> {
+        pieces: Vec<&'static [u8]>,
+        check: &'a (dyn Fn() + Sync),
+    }
+
+    impl crate::http::Stream for Slow<'_> {
+        fn write(&mut self, _: u16, _: &[(String, String)], _: &[u8]) -> bool {
+            false
+        }
+        fn finish(&mut self) -> bool {
+            false
+        }
+        fn read_body(&mut self) -> Result<Option<Vec<u8>>, crate::http::BodyStop> {
+            crate::reactor::sleep(std::time::Duration::from_millis(20));
+            (self.check)();
+            Ok(self.pieces.pop().map(<[u8]>::to_vec))
+        }
+    }
+
+    const BODY: [&[u8]; 2] = [
+        b"\r\nhello\r\n--x--\r\n",
+        b"--x\r\ncontent-disposition: form-data; name=\"a\"\r\n",
+    ];
+
+    /// Runs `first` with a request whose body arrives as [`BODY`], and
+    /// `second` on another task while `first` waits for it, both on one
+    /// worker: a second task that held the thread up would stop both for
+    /// ever, so the test ends with a failure after a while.
+    fn at_once(first: fn(&Raw), second: fn(&Raw)) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lock = crate::object::test_lock();
+        let done = Arc::new(AtomicBool::new(false));
+        let watched = done.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            if !watched.load(Ordering::Acquire) {
+                eprintln!("two tasks with one request hold each other up");
+                std::process::abort();
+            }
+        });
+        crate::sched::run(1, move || {
+            let raw = new_raw(request(true));
+            let raw: Raw = raw.held().clone();
+            let ended = Arc::new(AtomicBool::new(false));
+            let check = || assert!(raw.inner.try_lock().is_ok(), "the request is locked");
+            let mut stream = Slow {
+                pieces: BODY.to_vec(),
+                check: &check,
+            };
+            let handler: crate::http::Handler = {
+                let (raw, ended) = (raw.clone(), ended.clone());
+                Arc::new(move |_| {
+                    let (other, ended) = (raw.clone(), ended.clone());
+                    let scope = crate::scope::Cancel::inside();
+                    crate::sched::spawn(move || {
+                        crate::reactor::sleep(std::time::Duration::from_millis(5));
+                        scope.run(|| second(&other));
+                        ended.store(true, Ordering::Release);
+                    })
+                    .unwrap();
+                    first(&raw);
+                    Response::text(200, "")
+                })
+            };
+            crate::http::with_stream(&handler, request(true), &mut stream);
+            while !ended.load(Ordering::Acquire) {
+                crate::reactor::sleep(std::time::Duration::from_millis(1));
+            }
+        })
+        .unwrap();
+        done.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn two_tasks_may_read_one_body() {
+        fn read(raw: &Raw) {
+            assert_eq!(hex_http_body_load(raw, 1000), 0);
+            let whole = [BODY[1], BODY[0]].concat();
+            assert_eq!(*hex_http_body_bytes(raw), *whole);
+        }
+        at_once(read, read);
+    }
+
+    #[test]
+    fn a_form_waits_for_the_body_another_task_reads() {
+        at_once(
+            |raw| assert_eq!(hex_http_body_load(raw, 1000), 0),
+            |raw| {
+                let form = hex_http_form_open(raw, 1000);
+                assert_eq!(hex_http_form_next(form.held()), 1);
+                assert_eq!(&*hex_http_form_text(form.held(), 0), "a");
+            },
+        );
+    }
+
+    #[test]
+    fn two_tasks_may_use_one_form() {
+        static FORM: Mutex<Option<Arc<Gated<FormReader>>>> = Mutex::new(None);
+        at_once(
+            |raw| {
+                let form = hex_http_form_open(raw, 1000);
+                *FORM.lock().unwrap() = Some(form.held().clone());
+                assert_eq!(hex_http_form_next(form.held()), 1);
+            },
+            |_| {
+                let form = FORM.lock().unwrap().take().unwrap();
+                // Once the first has its event, not before.
+                assert_eq!(&*hex_http_form_text(&form, 0), "a");
+            },
+        );
     }
 
     #[test]

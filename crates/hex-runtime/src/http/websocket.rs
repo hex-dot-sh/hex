@@ -26,18 +26,16 @@
 //! No extension (`permessage-deflate`) and no subprotocol is offered.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use mio::net::TcpStream;
 use mio::Interest;
 
+use crate::gate::{Gate, Gated};
 use crate::reactor::{register, Registration, Wait};
 use crate::scope::Cancel;
-use crate::task::Waker;
 use crate::value::{abi, blob, holding, text, Blob, Holding, Items, Own, Text};
 
 /// The GUID of RFC 6455 §1.3, appended to the client's key.
@@ -322,87 +320,6 @@ fn check_text(data: &[u8], checked: &mut usize) -> bool {
     }
 }
 
-/// One task at a time may hold it; others park until it is free. A
-/// cancelled task stops waiting.
-#[derive(Default)]
-struct Gate {
-    state: Mutex<GateState>,
-}
-
-#[derive(Default)]
-struct GateState {
-    held: bool,
-    waiting: VecDeque<Arc<Turn>>,
-}
-
-struct Turn {
-    woken: AtomicBool,
-    waker: Option<Waker>,
-}
-
-struct Held<'a>(&'a Gate);
-
-impl Gate {
-    fn lock_state(&self) -> MutexGuard<'_, GateState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Takes the gate, or gives `None` when the task was cancelled while
-    /// it waited.
-    fn enter(&self) -> Option<Held<'_>> {
-        loop {
-            let turn = {
-                let mut state = self.lock_state();
-                if !state.held {
-                    state.held = true;
-                    return Some(Held(self));
-                }
-                let turn = Arc::new(Turn {
-                    woken: AtomicBool::new(false),
-                    waker: Waker::current(),
-                });
-                state.waiting.push_back(turn.clone());
-                turn
-            };
-            let woken = if turn.waker.is_some() {
-                crate::scope::park_until(|| turn.woken.load(Ordering::Acquire))
-            } else {
-                while !turn.woken.load(Ordering::Acquire) {
-                    std::thread::yield_now();
-                }
-                true
-            };
-            if !woken {
-                let mut state = self.lock_state();
-                if turn.woken.load(Ordering::Acquire) {
-                    // Woken as the cancellation came: pass the turn on.
-                    wake_first(&mut state.waiting);
-                } else {
-                    state.waiting.retain(|t| !Arc::ptr_eq(t, &turn));
-                }
-                return None;
-            }
-        }
-    }
-}
-
-fn wake_first(waiting: &mut VecDeque<Arc<Turn>>) {
-    if let Some(next) = waiting.pop_front() {
-        next.woken.store(true, Ordering::Release);
-        if let Some(waker) = next.waker {
-            waker.wake();
-        }
-    }
-}
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.lock_state();
-        state.held = false;
-        wake_first(&mut state.waiting);
-    }
-}
-
 /// How the connection stands.
 #[derive(Default)]
 struct Flags {
@@ -429,7 +346,9 @@ pub struct Ws {
     stream: Option<TcpStream>,
     tls: Option<Mutex<Box<rustls::Connection>>>,
     max: usize,
-    reader: Mutex<(Reader, Instant, bool)>,
+    /// What the reader has read, when the last frame came and whether a
+    /// ping went out since.
+    reader: Gated<(Reader, Instant, bool)>,
     gate: Gate,
     flags: Mutex<Flags>,
     /// The scope of the reader's wait, cancelled to wake it.
@@ -451,7 +370,7 @@ impl Ws {
             stream: None,
             tls: None,
             max: 0,
-            reader: Mutex::new((Reader::default(), Instant::now(), false)),
+            reader: Gated::new((Reader::default(), Instant::now(), false)),
             gate: Gate::default(),
             flags: Mutex::new(Flags {
                 ended: true,
@@ -476,7 +395,7 @@ impl Ws {
             stream: Some(stream),
             tls: tls.map(Mutex::new),
             max,
-            reader: Mutex::new((Reader { buf, partial: None }, Instant::now(), false)),
+            reader: Gated::new((Reader { buf, partial: None }, Instant::now(), false)),
             gate: Gate::default(),
             flags: Mutex::new(Flags::default()),
             wake: Mutex::new(None),
@@ -684,11 +603,11 @@ impl Ws {
 
     /// The next message, as [`hex_ws_read`] gives it.
     fn read(&self) -> (i64, Vec<u8>) {
-        let Ok(mut guard) = self.reader.try_lock() else {
-            // Another task is reading: only `Http.hex`'s reader reads.
-            return (ENDED, Vec::new());
-        };
-        let (reader, last, pinged) = &mut *guard;
+        // Another task is reading: only `Http.hex`'s reader reads.
+        (self.reader.try_with(|state| self.read_with(state))).unwrap_or((ENDED, Vec::new()))
+    }
+
+    fn read_with(&self, (reader, last, pinged): &mut (Reader, Instant, bool)) -> (i64, Vec<u8>) {
         loop {
             if self.flags().ended {
                 return (ENDED, Vec::new());
@@ -930,6 +849,41 @@ mod tests {
         out.extend_from_slice(&mask);
         out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
         out
+    }
+
+    /// The reader waits for hours, and may go on on another thread: no lock
+    /// is held meanwhile, and a second reader does not wait for it.
+    #[test]
+    fn nothing_is_locked_while_the_reader_waits() {
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            let ws = Arc::new(Ws::new(
+                Taken {
+                    stream: TcpStream::from_std(stream),
+                    tls: None,
+                    buf: Vec::new(),
+                },
+                100,
+            ));
+            let other = ws.clone();
+            crate::sched::spawn(move || {
+                while other.wake.lock().unwrap().is_none() {
+                    crate::reactor::sleep(Duration::from_millis(1));
+                }
+                assert!(other.reader.is_unlocked());
+                assert_eq!(other.read(), (ENDED, Vec::new()));
+                client
+                    .write_all(&masked(0x81, b"hi", [1, 2, 3, 4]))
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(ws.read(), (GOT_TEXT, b"hi".to_vec()));
+        })
+        .unwrap();
     }
 
     #[test]
