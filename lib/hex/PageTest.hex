@@ -1284,27 +1284,102 @@ let months = [
   "dec",
 ]
 
-// The time of an `Expires`, as a server writes it: `Thu, 01 Jan 1970
-// 00:00:00 GMT`.
-let httpDate = (text: string): option<int> => {
-  let parts = collapse(text)->String.split(" ")
-  switch (
-    parts->Array.get(1),
-    parts->Array.get(2),
-    parts->Array.get(3),
-    parts->Array.get(4),
-  ) {
-  | (Some(day), Some(month), Some(year), Some(clock)) =>
-    switch months->Array.findIndex(m => m == String.toLowerCase(month)) {
-    | Some(i) => {
-      let mm = `${i + 1}`->String.padStart(2, "0")
-      let dd = day->String.padStart(2, "0")
-      Date.fromString(`${year}-${mm}-${dd}T${clock}Z`)->Option.map(Date.getTime)
-    }
-    | None => None
-    }
-  | _ => None
+// The number of the `least` to `most` digits `text` starts with, if what
+// follows them is no digit.
+let digitsAt = (text: string, least: int, most: int): option<int> => {
+  let mut n = 0
+  let mut count = 0
+  for c in text->String.chars {
+    if !Char.isDigit(c) { break }
+    count = count + 1
+    if count > most { return None }
+    n = n * 10 + Char.codePoint(c) - 48
   }
+  if count < least { None } else { Some(n) }
+}
+
+// The time `text` starts with: `08:49:37`, with one digit or two each.
+let clockAt = (text: string): option<(int, int, int)> => {
+  let parts = text->String.split(":")
+  if Array.length(parts) < 3 { return None }
+  let whole = (i: int): option<int> => {
+    let part = parts->Array.get(i)->Option.getOr("")
+    if part->String.chars->Array.every(Char.isDigit) { digitsAt(part, 1, 2) } else { None }
+  }
+  let Some(h) = whole(0) else { return None }
+  let Some(m) = whole(1) else { return None }
+  let Some(s) = digitsAt(parts->Array.get(2)->Option.getOr(""), 1, 2) else { return None }
+  Some((h, m, s))
+}
+
+// The time of an `Expires`, as a browser reads it (RFC 6265 §5.1.1): the
+// first part that may be each of the time, the day, the month and the
+// year, in any order, as in `Thu, 01-Jan-70 00:00:00 GMT`.
+let httpDate = (text: string): option<int> => {
+  let mut parts: array<string> = []
+  let mut part = ""
+  for c in text->String.chars {
+    let n = Char.codePoint(c)
+    let between = n == 9
+      || n >= 32 && n <= 47
+      || n >= 59 && n <= 64
+      || n >= 91 && n <= 96
+      || n >= 123 && n <= 126
+    if between {
+      if part != "" { parts->Array.push(part) }
+      part = ""
+    } else {
+      part = `${part}${c}`
+    }
+  }
+  if part != "" { parts->Array.push(part) }
+  let mut clock: option<(int, int, int)> = None
+  let mut day: option<int> = None
+  let mut month: option<int> = None
+  let mut year: option<int> = None
+  for part in parts {
+    let named = if String.length(part) >= 3 {
+      let first = part->String.unsafeSlice(0, 3)->String.toLowerCase
+      months->Array.findIndex(m => m == first)
+    } else {
+      None
+    }
+    if clock == None && clockAt(part) != None {
+      clock = clockAt(part)
+    } else if day == None && digitsAt(part, 1, 2) != None {
+      day = digitsAt(part, 1, 2)
+    } else if month == None && named != None {
+      month = named
+    } else if year == None && digitsAt(part, 2, 4) != None {
+      year = digitsAt(part, 2, 4)
+    }
+  }
+  let Some((h, m, s)) = clock else { return None }
+  let Some(day) = day else { return None }
+  let Some(month) = month else { return None }
+  let Some(year) = year else { return None }
+  let year = if year >= 70 && year <= 99 {
+    year + 1900
+  } else if year < 70 {
+    year + 2000
+  } else {
+    year
+  }
+  if day < 1 || day > 31 || year < 1601 || h > 23 || m > 59 || s > 59 { return None }
+  let date = Date.utc(year, month, ~day, ~hours=h, ~minutes=m, ~seconds=s)
+  if Date.getUTCDate(date) != day { return None }
+  Some(Date.getTime(date))
+}
+
+// The seconds of a `Max-Age`, if it is a number: a browser keeps no cookie
+// longer than 400 days, so more of them say no more.
+let maxAgeOf = (text: string): option<int> => {
+  let past = text->String.startsWith("-")
+  let digits = if past { text->String.unsafeSlice(1, String.length(text)) } else { text }
+  if digits == "" || !(digits->String.chars->Array.every(Char.isDigit)) { return None }
+  let longest = 400 * 24 * 60 * 60
+  let seconds = Int.parse(digits)->Option.getOr(longest)
+  Some(if past { 0 } else { Math.min(seconds, longest) })
 }
 
 // The folder of `path`, which a cookie with no `Path` is kept for.
@@ -1344,7 +1419,7 @@ let setFrom = (jar: array<cookie>, header: string, target: string): array<cookie
     | None => (part->String.toLowerCase, "")
     }
     if key == "path" && rest->String.startsWith("/") { path = rest }
-    if key == "max-age" { maxAge = Int.parse(rest) }
+    if key == "max-age" { maxAge = maxAgeOf(rest) }
     if key == "expires" { expires = httpDate(rest) }
   }
   let now = nowMs()

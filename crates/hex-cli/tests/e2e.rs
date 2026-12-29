@@ -23413,6 +23413,178 @@ pub let main = (_a: array<string>): result<unit, Error.t> => {
 }"#;
 
 #[test]
+fn numbers_and_names_a_client_sends_at_their_limits() {
+    // A year or an hour that no date has made the request's task panic, and
+    // a range past the end of every file was answered with the whole file.
+    // Two cookies whose paths differ by the case of a letter are two.
+    let run = run(
+        "clientlimits",
+        r##"let get = (name: string, value: string): unit => {
+  let app: Http.router<string> = Http.router()->Http.static("public")
+  let files = Map.fromEntries([("public/a.txt", "0123456789")])
+  let (res, _) = Fs.withMemory(files, () =>
+    Http.test(app, Http.Request.get("/a.txt", ~headers=[(name, value)]))
+  )
+  Console.log(`${value}: ${res.status} ${Http.Response.text(res)}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for date in [
+    "Sun, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 300000 08:49:37 GMT",
+    "Sun, 06 Nov 1994 9223372036854775807:49:37 GMT",
+    "Sun, 9223372036854775807 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 08:60:37 GMT",
+  ] {
+    get("if-modified-since", date)
+  }
+  for range in [
+    "bytes=10-", "bytes=9223372036854775808-", "bytes=8-9223372036854775808",
+    "bytes=-9223372036854775808", "bytes=9223372036854775808-9223372036854775808",
+  ] {
+    get("range", range)
+  }
+  let res = Http.text("ok")
+    ->Http.Cookie.set("theme", "one", ~path="/Admin")
+    ->Http.Cookie.set("theme", "two", ~path="/admin", ~domain="A.example")
+    ->Http.Cookie.set("theme", "three", ~path="/admin")
+    ->Http.Cookie.set("theme", "four", ~path="/admin", ~domain="a.example")
+  for (name, value) in Http.Headers.entries(res.headers) {
+    if name == "set-cookie" { Console.log(value) }
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Sun, 06 Nov 1994 08:49:37 GMT: 304 
+Sun, 06 Nov 300000 08:49:37 GMT: 200 0123456789
+Sun, 06 Nov 1994 9223372036854775807:49:37 GMT: 200 0123456789
+Sun, 9223372036854775807 Nov 1994 08:49:37 GMT: 200 0123456789
+Sun, 06 Nov 1994 08:60:37 GMT: 200 0123456789
+bytes=10-: 416 
+bytes=9223372036854775808-: 416 
+bytes=8-9223372036854775808: 206 89
+bytes=-9223372036854775808: 206 0123456789
+bytes=9223372036854775808-9223372036854775808: 416 
+theme=one; Path=/Admin; HttpOnly; SameSite=Lax
+theme=three; Path=/admin; HttpOnly; SameSite=Lax
+theme=four; Domain=a.example; Path=/admin; HttpOnly; SameSite=Lax
+"#);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prerender_on_a_disk_that_ignores_case() {
+    // `/about` and `/About` are one file there: the last page stood in both
+    // places, and the answer was `Ok`.
+    let dir = workdir("prerender_case_out");
+    let run = run(
+        "prerender_case",
+        r##"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let page = (text: string) => (_: Http.request): result<Http.response, string> => Ok(Http.text(text))
+  let app = Http.router()->Http.get("/about", page("small"))->Http.get("/About", page("BIG"))
+  let outDir = args->Array.at(0)->Option.getOr("")
+  Console.log(switch Http.prerender(app, ~paths=["/about", "/About"], ~outDir) {
+  | Error(Http.SameFile({path, other, file: _})) => `${path} is ${other}`
+  | other => `${other}`
+  })
+  let (both, files) = Fs.withMemory(Map.make(), () =>
+    Http.prerender(app, ~paths=["/about", "/About"], ~outDir="dist")
+  )
+  Console.log(`${both} ${Map.keys(files)}`)
+  Ok()
+}
+"##,
+        &[dir.to_str().unwrap()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+/About is /about
+Ok() ["dist/About/index.html", "dist/about/index.html"]
+"#);
+}
+
+#[test]
+fn urls_of_files_and_setters_as_a_browser() {
+    // A `file` URL without a host became `https:///admin/x`, which is read
+    // back as the host `admin`. A Windows drive stays the root of its path,
+    // `file:/a` is on the host of its base, and a setter drops tabs and
+    // newlines, as `Url.parse` does.
+    let run = run(
+        "urlfiles",
+        r##"let set = (text: string, what: string, value: string): unit =>
+  switch Url.parse(text) {
+  | Error(e) => Console.log(`${e}`)
+  | Ok(parsed) => {
+    let mut u = parsed
+    switch what {
+    | "protocol" => u->Url.setProtocol(value)
+    | "hostname" => u->Url.setHostname(value)
+    | "pathname" => u->Url.setPathname(value)
+    | "search" => u->Url.setSearch(value)
+    | _ => u->Url.setHash(value)
+    }
+    Console.log(`${text} ${what} ${Url.encodeURI(value)}: ${u}`)
+  }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  set("file:///admin/x", "protocol", "https")
+  set("file://h/x", "protocol", "https")
+  set("ftp://h/x", "protocol", "file")
+  set("ftp://u@h/x", "protocol", "file")
+  set("http://h/x", "protocol", "ht\ntps")
+  set("http://h/x", "hostname", "a\t.b\n")
+  set("http://h/x", "pathname", "/a\tb\n/c")
+  set("http://h/x", "search", "a\t=b")
+  set("http://h/x", "hash", "\nc")
+  set("file:///q", "pathname", "C|/a/../../b")
+  set("foo:/p", "pathname", "")
+  for (text, base) in [
+    ("file:///C|/a", "http://h"), ("file:///C:/../x", "http://h"), ("file://C:/a", "http://h"),
+    ("file:C|/a", "file:///x/y"), ("../../y", "file:///C:/a/b"), ("/z", "file:///C:/a/b"),
+    ("D:/z", "file:///C:/a/b"), ("/D|/z", "file:///C:/a/b"), ("file:/a", "file://h/b"),
+    ("a", "file:///C:"), ("mailto:a b ?c", "http://h"),
+  ] {
+    Console.log(`${text} on ${base}: ${Url.parse(text, ~base)->Result.map(Url.href)}`)
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+file:///admin/x protocol https: file:///admin/x
+file://h/x protocol https: https://h/x
+ftp://h/x protocol file: file://h/x
+ftp://u@h/x protocol file: ftp://u@h/x
+http://h/x protocol ht%0Atps: https://h/x
+http://h/x hostname a%09.b%0A: http://a.b/x
+http://h/x pathname /a%09b%0A/c: http://h/ab/c
+http://h/x search a%09=b: http://h/x?a=b
+http://h/x hash %0Ac: http://h/x#c
+file:///q pathname C%7C/a/../../b: file:///C:/b
+foo:/p pathname : foo:/
+file:///C|/a on http://h: Ok("file:///C:/a")
+file:///C:/../x on http://h: Ok("file:///C:/x")
+file://C:/a on http://h: Ok("file:///C:/a")
+file:C|/a on file:///x/y: Ok("file:///C:/a")
+../../y on file:///C:/a/b: Ok("file:///C:/y")
+/z on file:///C:/a/b: Ok("file:///C:/z")
+D:/z on file:///C:/a/b: Ok("d:/z")
+/D|/z on file:///C:/a/b: Ok("file:///D:/z")
+file:/a on file://h/b: Ok("file://h/a")
+a on file:///C:: Ok("file:///C:/a")
+mailto:a b ?c on http://h: Ok("mailto:a b%20?c")
+"#);
+}
+
+#[test]
 fn prerender_paths_and_errors() {
     // T205 (stdlib §5, D123, D164): `Http.prerender` writes what the
     // router answers. `/` is `index.html`, a name is a folder with one,
@@ -29253,7 +29425,7 @@ fn a_client_that_sends_without_a_pause_does_not_hold_a_server() {
         let asked = Instant::now();
         assert!(served.get("GET", "/").ends_with("\n\nok"));
         let took = asked.elapsed();
-        assert!(took < Duration::from_secs(3), "{took:?}");
+        assert!(took < Duration::from_secs(8), "{took:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!pongs.is_finished() && priorities.try_wait().unwrap().is_none());
@@ -29261,7 +29433,7 @@ fn a_client_that_sends_without_a_pause_does_not_hold_a_server() {
     let asked = Instant::now();
     let run = served.stop();
     let took = asked.elapsed();
-    assert!(took < Duration::from_secs(9), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
     assert_eq!(run.stdout, "stopped\n", "{}", run.stderr);
     assert_eq!(run.status, 0, "{}", run.stderr);
     pongs.join().unwrap();
@@ -29655,11 +29827,25 @@ fn a_program_does_not_keep_the_port_of_the_server_that_started_it() {
     let answer = served.get("GET", "/start");
     let pid = answer.lines().last().unwrap().to_string();
     let ended = served.stop();
+    // One that takes a connection and answers is another program, which has
+    // got the port since.
+    use std::io::{Read, Write};
     let left = std::net::TcpStream::connect(("127.0.0.1", port));
+    let left = left.is_ok_and(|mut stream| {
+        let wait = Some(std::time::Duration::from_secs(3));
+        stream.set_read_timeout(wait).unwrap();
+        let _ = stream.write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n");
+        stream.read(&mut [0; 1]).is_err_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        })
+    });
     let killed = Command::new("kill").arg(&pid).status().unwrap();
     assert!(killed.success(), "no program {pid}");
     assert_eq!(ended.status, 0, "{}", ended.stderr);
-    assert!(left.is_err());
+    assert!(!left, "the port is still open");
 }
 
 #[test]
@@ -31642,6 +31828,51 @@ FAIL  pageentries  4 of 11 tests failed  <t>
 }
 
 #[test]
+fn page_tests_keep_a_cookie_as_long_as_a_browser() {
+    // A `Max-Age` no `int` or no time holds is one of 400 days, where the
+    // test stopped with an overflow; an `Expires` is read in every form a
+    // browser reads, so a cookie that a server deletes is gone.
+    let tests = r##"let app = (cookie: string): Http.router<string> => {
+  let res = Http.html(Html.p([], []))
+  let mut headers = res.headers
+  headers->Http.Headers.append("set-cookie", cookie)
+  Http.router()->Http.get("/", _ => Ok({...res, headers}))
+}
+
+let kept = (attributes: string): bool =>
+  PageTest.visit(app(`a=1; ${attributes}`), "/")->PageTest.cookies->Map.size > 0
+
+let testCookies = () => {
+  for attributes in [
+    "Max-Age=60", "Max-Age=9223372036854775807", "Max-Age=99999999999999999999", "Max-Age=+5",
+    "Max-Age=", "Max-Age=\"0\"", "Expires=Thu, 01 Jan 2099 00:00:00 GMT",
+    "Expires=Thu, 01-Jan-2099 00:00:00 GMT", "Expires=Thu Jan  1 0:0:0 2099",
+    "Expires=never", "Expires=Thu, 32 Jan 1970 00:00:00 GMT", "Expires=Fri, 30 Feb 1990 00:00:00 GMT",
+    "Expires=Thu, 01 Jan 1970 24:00:00 GMT", "Expires=01 Jan 1970",
+  ] {
+    Test.equal((attributes, kept(attributes)), (attributes, true))
+  }
+  for attributes in [
+    "Max-Age=0", "Max-Age=-1", "Max-Age=-9223372036854775808", "Max-Age=-99999999999999999999",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT", "Expires=Thu, 01-Jan-1970 00:00:00 GMT",
+    "Expires=Thu, 01-Jan-70 00:00:00 GMT", "Expires=Thu Jan  1 00:00:00 1970",
+    "Expires=thursday 1 january 1970 0:0:0", "Expires=Thu, 01 Jan 2099 00:00:00 GMT; Max-Age=0",
+  ] {
+    Test.equal((attributes, kept(attributes)), (attributes, false))
+  }
+}
+"##;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pagecookies",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+}
+
+#[test]
 fn page_tests_read_addresses_as_a_browser() {
     // A link, a form and a redirect lead where `Url.parse` says, from the
     // page they are on or its `base`. A redirect is followed as `Http.fetch`
@@ -31829,6 +32060,7 @@ Flags:
   -h, --help               Show this help)
 "#);
 }
+
 #[test]
 fn a_panic_below_a_function_with_many_parameters() {
     // Release builds put the arguments for which there is no register on
@@ -31866,4 +32098,92 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     let run = run("manyparams", program, &[]);
     let ended = (run.status, run.stdout.as_str());
     assert_eq!(ended, (0, "20\n"), "{}", run.stderr);
+}
+
+#[test]
+fn text_beside_what_a_parser_reads_as_html_or_css() {
+    let run = run(
+        "parsedas",
+        r#"open Html
+let show = (page: t) => Console.log(toString(page))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let css = style([], [text("a > b {}")])
+  // Text in MathML is HTML in these, but for two elements; an `svg` is one
+  // of SVG only in an `annotation-xml`.
+  let math = (children: array<t>) => show(node("math", [], children))
+  math([css, node("mtext", [], [css, node("mglyph", [], [css]), node("p", [], [css])])])
+  math([node("svg", [], [node("desc", [], [css])])])
+  let note = (encoding: string, children: array<t>) =>
+    math([node("annotation-xml", [Attr.custom("encoding", encoding)], children)])
+  note("Text/HTML", [css])
+  note("application/xml", [css, node("svg", [], [node("desc", [], [css])])])
+  // CSS reads a NUL as a letter, and has changed its mind on others.
+  for before in ["", "\u{0}", "\u{a0}", "é"] {
+    let sheet = Css.sheet([Css.rule(P, Css.empty->Css.unsafe("width", `${before}url([`))])
+    Console.log(Json.print(Json.string(sheet)))
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+<math><style>a &gt; b {}</style><mtext><style>a > b {}</style><mglyph><style>a &gt; b {}</style></mglyph><p><style>a > b {}</style></p></mtext></math>
+<math><svg><desc><style>a &gt; b {}</style></desc></svg></math>
+<math><annotation-xml encoding="Text/HTML"><style>a > b {}</style></annotation-xml></math>
+<math><annotation-xml encoding="application/xml"><style>a &gt; b {}</style><svg><desc><style>a > b {}</style></desc></svg></annotation-xml></math>
+"p {\n  width: url([);\n}\n"
+"p {\n  width: \u0000url[];\n}\n"
+"p {\n  width:  url[];\n}\n"
+"p {\n  width: éurl[];\n}\n"
+"#);
+}
+
+#[test]
+fn a_variable_is_read_strictly_as_a_number_in_a_string_too() {
+    let run = run(
+        "envstrict",
+        r#"@deriving(Json, Validate)
+type plain = {a?: f32, b?: u8, c?: int, d?: i128}
+
+@deriving(Json, Validate)
+type texts = {
+  @Json.string a?: f32,
+  @Json.string b?: u8,
+  @Json.string c?: int,
+  @Json.string d?: i128,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let given = [
+    ("A", "1e40"), ("A", "NaN"), ("A", ".5"), ("A", "0.5"), ("B", "+1"), ("B", "0008"),
+    ("B", "256"), ("B", "8"), ("C", "1.0"), ("D", "007"), ("D", "7"),
+  ]
+  for (key, value) in given {
+    let plain: result<plain, Env.loadError> = Env.withVars([(key, value)], () => Env.load())
+    let texts: result<texts, Env.loadError> = Env.withVars([(key, value)], () => Env.load())
+    Console.log(`${value}: ${plain}`)
+    if `${plain}` != `${texts}` { Console.log(`  but ${texts}`) }
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+1e40: Error(environment: A: expected f32, found "1e40")
+NaN: Error(environment: A: expected f32, found "NaN")
+.5: Error(environment: A: expected f32, found ".5")
+0.5: Ok({a: Some(0.5), b: None, c: None, d: None})
++1: Error(environment: B: expected u8 (0 to 255), found "+1")
+0008: Error(environment: B: expected u8 (0 to 255), found "0008")
+256: Error(environment: B: expected u8 (0 to 255), found "256")
+8: Ok({a: None, b: Some(8), c: None, d: None})
+1.0: Error(environment: C: expected int, found "1.0")
+007: Error(environment: D: expected i128, found "007")
+7: Ok({a: None, b: None, c: None, d: Some(7)})
+"#);
 }

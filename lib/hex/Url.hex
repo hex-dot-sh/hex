@@ -169,6 +169,10 @@ let schemeLength = (b: bytes): int => {
   if end < n && byteAt(b, end) == 58 { end } else { -1 }
 }
 
+// `text` without its tabs and newlines, as a setter reads it.
+let unbroken = (text: string): string =>
+  text->String.replaceAll("\t", "")->String.replaceAll("\n", "")->String.replaceAll("\u{d}", "")
+
 // The input without leading and trailing C0 controls and spaces, and
 // without tabs and newlines.
 let cleaned = (input: string): bytes => {
@@ -558,10 +562,34 @@ let isDoubleDot = (s: string): bool => {
   low == ".." || low == ".%2e" || low == "%2e." || low == "%2e%2e"
 }
 
+// Whether `s` is a Windows drive, as `C:` or `C|`, which WHATWG reads in a
+// `file` URL on every system.
+let isDrive = (s: string): bool => {
+  let b = Bytes.fromString(s)
+  Bytes.length(b) == 2 && isAlpha(byteAt(b, 0)) && (byteAt(b, 1) == 58 || byteAt(b, 1) == 124)
+}
+
+// Whether a path starts at `from` with a Windows drive.
+let hasDrive = (b: bytes, from: int): bool => {
+  let c = byteAt(b, from + 2)
+  Bytes.length(b) >= from + 2
+    && isDrive(textOf(b, from, from + 2))
+    && (Bytes.length(b) == from + 2 || c == 47 || c == 92 || c == 63 || c == 35)
+}
+
+// The drive the path `s` of a `file` URL starts with, or nothing.
+let driveOf = (s: array<string>): array<string> =>
+  switch s->Array.get(0) {
+  | Some(first) if isDrive(first) && first->String.endsWith(":") => [first]
+  | _ => []
+  }
+
 // The segments `start` becomes with the path in `b[from, until)`, read
 // as WHATWG's path state: `.` and `..` resolved, each segment
-// percent-encoded.
-let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, special: bool): array<string> => {
+// percent-encoded. In a `file` URL, `..` never leaves a drive.
+let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, scheme: string): array<string> => {
+  let special = isSpecial(scheme)
+  let file = scheme == "file"
   let mut out = start
   let mut pieceStart = from
   for i in from to until {
@@ -569,7 +597,7 @@ let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, speci
       let piece = textOf(b, pieceStart, i)
       let final = i == until
       if isDoubleDot(piece) {
-        if Array.length(out) > 0 {
+        if Array.length(out) > 0 && !(file && Array.length(out) == 1 && driveOf(out) != []) {
           let _ = out->Array.pop
         }
         if final {
@@ -579,6 +607,8 @@ let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, speci
         if final {
           out->Array.push("")
         }
+      } else if file && Array.length(out) == 0 && isDrive(piece) {
+        out->Array.push(`${piece->String.unsafeSlice(0, 1)}:`)
       } else {
         out->Array.push(encodeBytes(b, pieceStart, i, inPathSet))
       }
@@ -590,12 +620,13 @@ let segmentsFrom = (start: array<string>, b: bytes, from: int, until: int, speci
 
 // The path from `from`: a leading separator is skipped. A special URL
 // always has a path; another one may have none.
-let pathAt = (b: bytes, from: int, until: int, special: bool): array<string> => {
+let pathAt = (b: bytes, from: int, until: int, scheme: string): array<string> => {
+  let special = isSpecial(scheme)
   if from == until {
     return if special { [""] } else { [] }
   }
   let skip = if isSeparator(byteAt(b, from), special) { 1 } else { 0 }
-  segmentsFrom([], b, from + skip, until, special)
+  segmentsFrom([], b, from + skip, until, scheme)
 }
 
 // The query and fragment after the path, which ends at `at`.
@@ -618,7 +649,13 @@ let pathEnd = (b: bytes, from: int): int => findFrom(b, from, Bytes.length(b), c
 let withAuthority = (b: bytes, from: int, scheme: string): option<t> => {
   let n = Bytes.length(b)
   let special = isSpecial(scheme)
-  let end = findFrom(b, from, n, c => c == 47 || c == 63 || c == 35 || (special && c == 92))
+  // `file://C:/a` has a drive where its host would be.
+  let end =
+    if scheme == "file" && hasDrive(b, from) {
+      from
+    } else {
+      findFrom(b, from, n, c => c == 47 || c == 63 || c == 35 || (special && c == 92))
+    }
   let at = lastFrom(b, from, end, 64)
   let (username, password, hostFrom) =
     if at >= from && scheme != "file" {
@@ -665,7 +702,7 @@ let withAuthority = (b: bytes, from: int, scheme: string): option<t> => {
       }
     }
   let until = pathEnd(b, end)
-  let path = pathAt(b, end, until, special)
+  let path = pathAt(b, end, until, scheme)
   let (query, fragment) = tail(b, until, special)
   Some({scheme, username, password, host: Some(host), port, path: Segments(path), query, fragment})
 }
@@ -700,7 +737,9 @@ let relativeTo = (b: bytes, from: int, base: t): option<t> => {
     }
     let until = pathEnd(b, from)
     let (query, fragment) = tail(b, until, special)
-    return Some({...base, path: Segments(segmentsFrom([], b, from + 1, until, special)), query, fragment})
+    // `/a` is on the drive of the base, unless it names its own.
+    let start = if base.scheme == "file" && !hasDrive(b, from + 1) { driveOf(segmentsOf(base)) } else { [] }
+    return Some({...base, path: Segments(segmentsFrom(start, b, from + 1, until, base.scheme)), query, fragment})
   }
   if from >= n {
     return Some({...base, fragment: None})
@@ -711,10 +750,16 @@ let relativeTo = (b: bytes, from: int, base: t): option<t> => {
     return Some({...base, query, fragment})
   }
   let kept = segmentsOf(base)
-  let start = kept->Array.slice(0, Array.length(kept) - 1)
+  let start = if base.scheme == "file" && hasDrive(b, from) {
+    []
+  } else if base.scheme == "file" && Array.length(kept) == 1 && driveOf(kept) != [] {
+    kept
+  } else {
+    kept->Array.slice(0, Array.length(kept) - 1)
+  }
   let until = pathEnd(b, from)
   let (query, fragment) = tail(b, until, special)
-  Some({...base, path: Segments(segmentsFrom(start, b, from, until, special)), query, fragment})
+  Some({...base, path: Segments(segmentsFrom(start, b, from, until, base.scheme)), query, fragment})
 }
 
 let parsed = (b: bytes, base: option<t>): option<t> => {
@@ -733,7 +778,7 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
     // With the scheme of the base, only `//` starts a host: `http:/a` is a
     // path on the host of the base.
     let hasHost = if scheme == "file" {
-      isSeparator(byteAt(b, rest), true)
+      isSeparator(byteAt(b, rest), true) && isSeparator(byteAt(b, rest + 1), true)
     } else {
       byteAt(b, rest) == 47 && byteAt(b, rest + 1) == 47
     }
@@ -751,7 +796,7 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
         password: "",
         host: Some(""),
         port: None,
-        path: Segments(pathAt(b, rest, until, true)),
+        path: Segments(pathAt(b, rest, until, scheme)),
         query,
         fragment,
       })
@@ -768,9 +813,12 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
   let (query, fragment) = tail(b, until, false)
   let path =
     if byteAt(b, rest) == 47 {
-      Segments(pathAt(b, rest, until, false))
+      Segments(pathAt(b, rest, until, scheme))
     } else {
-      Opaque(encodeBytes(b, rest, until, inC0Set))
+      // A space at its end would be lost before a query or a fragment.
+      let spaced = until > rest && until < n && byteAt(b, until - 1) == 32
+      let path = encodeBytes(b, rest, if spaced { until - 1 } else { until }, inC0Set)
+      Opaque(if spaced { `${path}%20` } else { path })
     }
   Some({scheme, username: "", password: "", host: None, port: None, path, query, fragment})
 }
@@ -1052,13 +1100,20 @@ let hasCredentials = (u: t): bool =>
   }
 
 let withProtocol = (u: t, value: string): t => {
-  let b = Bytes.fromString(`${value}:`)
+  let b = Bytes.fromString(`${unbroken(value)}:`)
   let length = schemeLength(b)
   if length < 0 {
     return u
   }
   let scheme = textOf(b, 0, length)->String.toLowerCase
-  if isSpecial(scheme) != isSpecial(u.scheme) || (scheme == "file" && (hasCredentials(u) || u.port != None)) {
+  if isSpecial(scheme) != isSpecial(u.scheme) {
+    return u
+  }
+  // A `file` has no user and no port, and what is no `file` has a host.
+  if scheme == "file" && (u.username != "" || u.password != "" || u.port != None) {
+    return u
+  }
+  if u.scheme == "file" && u.host->Option.getOr("") == "" {
     return u
   }
   let port = if u.port == defaultPort(scheme) { None } else { u.port }
@@ -1098,7 +1153,7 @@ let withHostOf = (u: t, b: bytes, end: int): option<t> => {
 }
 
 let withHostname = (u: t, value: string): t => {
-  let b = Bytes.fromString(value)
+  let b = Bytes.fromString(unbroken(value))
   let end = hostEnd(b, isSpecial(u.scheme))
   if byteAt(b, end) == 58 { u } else { withHostOf(u, b, end)->Option.getOr(u) }
 }
@@ -1115,7 +1170,7 @@ let withPort = (u: t, value: option<int>): t =>
   }
 
 let withHost = (u: t, value: string): t => {
-  let b = Bytes.fromString(value)
+  let b = Bytes.fromString(unbroken(value))
   let n = Bytes.length(b)
   let end = hostEnd(b, isSpecial(u.scheme))
   if byteAt(b, end) != 58 {
@@ -1138,13 +1193,16 @@ let withPathname = (u: t, value: string): t =>
   switch u.path {
   | Opaque(_) => u
   | Segments(_) => {
-      let b = Bytes.fromString(value)
-      {...u, path: Segments(pathAt(b, 0, Bytes.length(b), isSpecial(u.scheme)))}
+      let b = Bytes.fromString(unbroken(value))
+      let path = pathAt(b, 0, Bytes.length(b), u.scheme)
+      // Without a host, an empty path would be no path at all.
+      {...u, path: Segments(if u.host == None && path == [] { [""] } else { path })}
     }
   }
 
 let withSearch = (u: t, value: string): t => {
   let text = if value->String.startsWith("?") { value->String.unsafeSlice(1, String.length(value)) } else { value }
+  let text = unbroken(text)
   if value == "" {
     {...u, query: None}
   } else {
@@ -1154,6 +1212,7 @@ let withSearch = (u: t, value: string): t => {
 
 let withHash = (u: t, value: string): t => {
   let text = if value->String.startsWith("#") { value->String.unsafeSlice(1, String.length(value)) } else { value }
+  let text = unbroken(text)
   if value == "" { {...u, fragment: None} } else { {...u, fragment: Some(encode(text, inFragmentSet))} }
 }
 

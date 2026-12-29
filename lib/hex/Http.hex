@@ -4218,11 +4218,9 @@ pub module Cookie = {
     | None => parts->Array.unsafeGet(0)
     }
     let attribute = (label: string): string =>
-      switch parts->Array.find(p => p->String.startsWith(label)) {
-      | Some(p) => String.toLowerCase(p)
-      | None => ""
-      }
-    `${name}\n${attribute("Domain=")}\n${attribute("Path=")}`
+      parts->Array.find(p => p->String.startsWith(label))->Option.getOr("")
+    // A path is compared as it is written, a domain is not.
+    `${name}\n${String.toLowerCase(attribute("Domain="))}\n${attribute("Path=")}`
   }
 
   // The `set-cookie` header for a cookie, after the checks that panic.
@@ -4555,6 +4553,22 @@ pub let stream = (
 let headerOf = (req: request, name: string): option<string> =>
   Headers.get(Request.headers(req), name)
 
+// A number written in digits alone (no sign, no spaces), or `None`.
+let digitsOf = (text: string): option<int> =>
+  if text == "" || text->String.chars->Array.some(c => !Char.isDigit(c)) {
+    None
+  } else {
+    Int.parse(text)
+  }
+
+// The same, where a number no `int` holds is one past the end of any file.
+let bytesOf = (text: string): option<int> =>
+  if text != "" && text->String.chars->Array.every(Char.isDigit) {
+    Some(Int.parse(text)->Option.getOr(9223372036854775807))
+  } else {
+    None
+  }
+
 // Whether `text` holds a line break, which would end a line of a stream's
 // framing early.
 let breaksLine = (text: string): bool =>
@@ -4710,9 +4724,12 @@ pub module Sse = {
         | "event" => e = {...e, event: Some(value)}
         | "id" => e = {...e, id: Some(value)}
         | "retry" =>
-          switch Int.parse(value) {
-          | Some(ms) => e = {...e, retry: Some(Duration.milliseconds(ms))}
-          | None => ()
+          // A browser reads digits alone; more of them than a `Duration`
+          // holds say nothing of use.
+          switch digitsOf(value) {
+          | Some(ms) if ms <= 9223372036854775807 / 1000000 =>
+            e = {...e, retry: Some(Duration.milliseconds(ms))}
+          | _ => ()
           }
         | _ => ()
         }
@@ -4933,8 +4950,10 @@ pub module Multipart = {
           let start = at + 4
           let length = pairs
           ->Array.find(((name, _)) => name == "content-length")
-          ->Option.flatMap(((_, value)) => Int.parse(value))
+          ->Option.flatMap(((_, value)) => bytesOf(value))
           let bodyEnd = switch length {
+          // Not there yet, or never.
+          | Some(n) if n > Bytes.length(rest) => -1
           | Some(n) => start + n
           | None =>
             switch Bytes.indexOf(
@@ -5437,16 +5456,9 @@ let httpDate = (ms: int): string => {
   `${day} ${date} ${clock} GMT`
 }
 
-// A number written in digits alone (no sign, no spaces), or `None`.
-let digitsOf = (text: string): option<int> =>
-  if text == "" || text->String.chars->Array.some(c => !Char.isDigit(c)) {
-    None
-  } else {
-    Int.parse(text)
-  }
-
 // The milliseconds of a date in the form `httpDate` writes, `None` for
-// another form (the two older ones of RFC 9110 are not read).
+// another form (the two older ones of RFC 9110 are not read) and for what
+// is no time of a day.
 let parseHttpDate = (text: string): option<int> => {
   let parts = text->String.trim->String.split(" ")
   if Array.length(parts) != 6 || parts->Array.unsafeGet(5) != "GMT" { return None }
@@ -5461,7 +5473,8 @@ let parseHttpDate = (text: string): option<int> => {
   for i in 0 to 11 {
     if httpMonth(i) == parts->Array.unsafeGet(2) { month = i }
   }
-  if month < 0 { return None }
+  if month < 0 || day < 1 || day > 31 || year > 9999 { return None }
+  if hours > 23 || minutes > 59 || seconds > 60 { return None }
   let date = Date.utc(year, month, ~day=day, ~hours=hours, ~minutes=minutes, ~seconds=seconds)
   Some(Date.getTime(date))
 }
@@ -5481,15 +5494,15 @@ let parseRange = (header: string, size: int): rangeAsked => {
   let first = spec->String.unsafeSlice(0, dash)->String.trim
   let last = spec->String.unsafeSlice(dash + 1, String.length(spec))->String.trim
   if first == "" {
-    let Some(n) = digitsOf(last) else { return WholeFile }
+    let Some(n) = bytesOf(last) else { return WholeFile }
     if n == 0 || size == 0 { return Unsatisfiable }
     Span(if n > size { 0 } else { size - n }, size - 1)
   } else {
-    let Some(start) = digitsOf(first) else { return WholeFile }
+    let Some(start) = bytesOf(first) else { return WholeFile }
     if last == "" {
       if start >= size { Unsatisfiable } else { Span(start, size - 1) }
     } else {
-      let Some(stop) = digitsOf(last) else { return WholeFile }
+      let Some(stop) = bytesOf(last) else { return WholeFile }
       if stop < start {
         WholeFile
       } else if start >= size {
@@ -6349,6 +6362,9 @@ pub let prerender = (
   ~notFound: option<string>=?,
 ): result<unit, prerenderError> where 'e: Show => {
   let mut written = Map.make()
+  // The last file by its name in lower case: a disk may ignore the case,
+  // so `/about` and `/About` are one file there, and two elsewhere.
+  let mut similar = Map.make()
   let put = (path: string, file: string, res: response): result<unit, prerenderError> => {
     let folder = Path.dirname(file)
     switch Fs.mkdir(folder, ~recursive=true) {
@@ -6368,7 +6384,14 @@ pub let prerender = (
     }
     let res = test(app, made("GET", path, "", None))
     if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
+    let earlier = similar->Map.get(String.toLowerCase(file))
+    let before = earlier->Option.map(((_, at)) => Fs.readBytes(at))
     try put(path, file, res)
+    switch earlier {
+    | Some((other, at)) if before != Some(Fs.readBytes(at)) =>
+      return Error(SameFile({path, other, file}))
+    | _ => similar->Map.set(String.toLowerCase(file), (path, file))
+    }
   }
   // The answer for paths no route takes (D239), asked of the same router
   // with no files and no routes, so that only `Http.notFound` answers it.
@@ -6389,7 +6412,14 @@ pub let prerender = (
     let bare = {...app, routes: [], typed: [], statics: []}
     let res = test(bare, made("GET", path, "", None))
     if res.status != 404 { return Error(NotFoundStatus({file: name, status: res.status})) }
+    let earlier = similar->Map.get(String.toLowerCase(file))
+    let before = earlier->Option.map(((_, at)) => Fs.readBytes(at))
     try put(path, file, res)
+    switch earlier {
+    | Some((other, at)) if before != Some(Fs.readBytes(at)) =>
+      return Error(SameFile({path, other, file}))
+    | _ => ()
+    }
   }
   }
   Ok()

@@ -1224,19 +1224,35 @@ let push = (
 
 // What the elements around a node are to a parser. In `Svg` and `Math`, a
 // `script` or `style` is an element like any other, whose text is HTML:
-// `Svg` until an element of it that holds HTML again.
-type around = Page | Svg | Math
+// until an element that holds HTML again. In one of `math` that does, a few
+// names are still of `Math` (`Token`), and an `svg` in its `annotation-xml`
+// is one of SVG (`Annotation`).
+type around = Page | Svg | Math | Token | Annotation
 
-let inside = (name: string, place: around): around =>
-  switch place {
-  | Page => if name == "svg" { Svg } else if name == "math" { Math } else { Page }
-  | Svg =>
-    switch name {
-    | "foreignObject" | "foreignobject" | "desc" | "title" => Page
-    | _ => Svg
+let inside = (name: string, attrs: array<Attr.t>, place: around): around => {
+  // The first `encoding`, which is the one a parser keeps.
+  let encoding = (): string =>
+    attrs
+    ->Array.filterMap(Attr.parts)
+    ->Array.find(((key, _)) => key->String.toLowerCase == "encoding")
+    ->Option.flatMap(((_, value)) => value)
+    ->Option.getOr("")
+    ->String.toLowerCase
+  if place == Page && name != "svg" && name != "math" { return Page }
+  switch (place, name->String.toLowerCase) {
+  | (Page | Token | Annotation, "svg") => Svg
+  | (Page | Token, "math") | (Token, "mglyph" | "malignmark") => Math
+  | (Page | Token, _) | (Svg, "foreignobject" | "desc" | "title") => Page
+  | (Svg, _) => Svg
+  | (Math | Annotation, "mi" | "mo" | "mn" | "ms" | "mtext") => Token
+  | (Math | Annotation, "annotation-xml") =>
+    switch encoding() {
+    | "text/html" | "application/xhtml+xml" => Page
+    | _ => Annotation
     }
-  | Math => Math
+  | (Math | Annotation, _) => Math
   }
+}
 
 // How many bytes after a `<` in a `script`, or a `style` with `css`, are read
 // as something other than text: an end tag, or in a `script` the `<!--` and
@@ -1336,18 +1352,19 @@ let rec emit = (
   | Element(name, attrs, children) => {
     let opening = `<${name}${attributeText(attrs)}>`
     let mut state = push(parts, size, opening, out)
-    if place == Page && (name == "script" || name == "style") {
+    let html = place == Page || place == Token
+    if html && (name == "script" || name == "style") {
       let (contents, fixed) = together(children, "", [])
       let (p, n) = state
       state = push(p, n, guarded(contents, fixed, name == "style"), out)
     } else {
       // A parser leaves out a line break right after these tags.
-      let drops = name == "pre" || name == "listing" || name == "textarea" && place == Page
+      let drops = name == "pre" || name == "listing" || name == "textarea" && html
       if drops && breaksFirst(children) == Some(true) {
         let (p, n) = state
         state = push(p, n, "\n", out)
       }
-      let within = inside(name, place)
+      let within = inside(name, attrs, place)
       for child in children {
         let (p, n) = state
         state = emit(p, n, child, within, out)
@@ -3182,8 +3199,10 @@ pub module Css = {
       || n >= 128
 
   // What a `(` starts: an address without quotes when the word before it is
-  // `url`, else a block. `Unclear` is `u+26url(`, once a range of characters
-  // and then an address, and now a number with its unit and then a block.
+  // `url`, else a block. `Unclear` is what CSS has read in both ways:
+  // `u+26url(`, once a range of characters and then an address, and now a
+  // number with its unit and then a block; and `url` right after a character
+  // past ASCII, some of which are no longer part of a word.
   type opening = Block | Address | Unclear
 
   let openingAfter = (text: string): opening => {
@@ -3191,13 +3210,16 @@ pub module Css = {
     if !lower->String.endsWith("url") { return Block }
     let bytes = Bytes.fromString(lower)
     let mut i = Bytes.length(bytes) - 4
-    let mut before = bytes->Bytes.get(i)->Option.getOr(0)
+    let byte = (i: int): int => bytes->Bytes.get(i)->Option.getOr(32)
+    let mut before = byte(i)
     // `#url` is a color or an id, and `@url` the name of a rule.
     if before == 35 || before == 64 { return Block }
+    // CSS reads a NUL as a character past ASCII (U+FFFD).
+    if before >= 128 || before == 0 { return Unclear }
     if !isWord(before) { return Address }
     while before >= 48 && before <= 57 || before >= 97 && before <= 102 || before == 45 {
       i = i - 1
-      before = bytes->Bytes.get(i)->Option.getOr(0)
+      before = byte(i)
     }
     if before == 43 { Unclear } else { Block }
   }
