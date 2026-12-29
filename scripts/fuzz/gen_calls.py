@@ -4,9 +4,8 @@ scripts/fuzz/fuzz.py.
 The signatures are read from `lib/`, and each parameter gets a value of its
 type: the largest numbers, NaN, text with every kind of character, empty and
 nested containers. Nothing is known of what a call gives, only that it gives
-something: a `panic` is taken by `Task.isolate`, and anything else that ends
-the program is a bug. What is freed is not checked: a `panic` may leave data
-behind, as a stopped task does.
+something, and the same in both builds: a `panic` is taken by
+`Task.isolate`, and anything else that ends the program is a bug.
 
 A call whose arguments do not fit after all, as for a type that this does not
 know well, is left out by the compiler's errors.
@@ -24,6 +23,8 @@ INTEGERS = {"Int": 64, "I8": 8, "I16": 16, "I32": 32, "I64": 64, "I128": 128,
             "U8": 8, "U16": 16, "U32": 32, "U64": 64, "U128": 128}
 # `Iter.fromChannel` waits for a sender, and `unwind` ends a task.
 LEFT_OUT = {"Iter.fromChannel", "Task.unwind"}
+# What gives something else at each run.
+BY_CHANCE = re.compile(r"Crypto|Math\.random|Date\.(make|now)|Shared")
 
 TEXTS = [
     '""', '"a"', '"héllo wörld"', '"👨‍👩‍👧 e\\u{301}"', '"\\u{0}"', f'"{"a" * 51}"', '"a,b,,c"',
@@ -259,11 +260,13 @@ def call(signature):
                 before, given = f"let mut changed = {given}\n", "changed"
             place += 1
         args.append(f"~{label}={given}" if label else given)
+    use = "use" if BY_CHANCE.search(before + signature.name + "".join(args)) else "show"
     gives = f": {GIVES[signature.name]}" if signature.name in GIVES else ""
-    return f"{before}let given{gives} = {signature.name}({', '.join(args)})\nuse(given)"
+    return f"{before}let given{gives} = {signature.name}({', '.join(args)})\n{use}(given)"
 
 
 HEAD = """let use = (_x: 'a) => ()
+let show = (x: 'a): unit where 'a: Show => Console.log(`${x}`)
 let must = (r: result<'a, 'e>): 'a => switch r {
 | Ok(v) => v
 | Error(_) => panic("no value")
@@ -275,7 +278,8 @@ def program(calls):
     """The program, and the call that each of its lines is of."""
     lines, places = HEAD.split("\n"), {}
     for i, text in enumerate(calls):
-        added = f'Console.error("#{i}")\nlet _ = Task.isolate(() => {{\n{text}\n}})'.split("\n")
+        added = (f'Console.error("#{i}")\nswitch Task.isolate(() => {{\n{text}\n}}) {{\n'
+                 "| Ok() => ()\n| Error(p) => Console.log(p.message)\n}").split("\n")
         places.update({len(lines) + k + 1: i for k in range(len(added))})
         lines += added
     return "\n".join([*lines, "Ok()", "}", ""]), places
@@ -297,7 +301,7 @@ def check(seed, trial, count=30):
         if code != 1 or not wrong or None in wrong or "internal error" in said:
             return [f"hex build: exit {code}:\n{said[-900:]}"]
         calls = [text for i, text in enumerate(calls) if i not in wrong]
-    found = []
+    found, printed = [], []
     for release in (False, True):
         name = f"hex build{' --release' if release else ''}"
         if release:
@@ -305,12 +309,18 @@ def check(seed, trial, count=30):
             if wrong:
                 found.append(f"{name}: {wrong}")
                 continue
-        code, _, err = trial.run(trial.folder / "program")
+        code, out, err = trial.run(trial.folder / "program")
+        printed.append(out)
         # The system gives no memory for an array that large, which ends
         # any program; it says so and exits as for a `panic`.
         if code == 0 or (code == 101 and err.endswith("panic: out of memory\n")):
             continue
         last = re.findall(r"^#(\d+)", err, re.M)
         at = calls[int(last[-1])] if last else "the start"
-        found.append(f"{name}: exit {code} (None: it did not end) at\n{at}\n{err[-300:]}")
+        ended = "it did not end" if code is None else f"it exited with {code}"
+        found.append(f"{name}: {ended} at\n{at}\n{err[-300:]}")
+    if not found and printed[0] != printed[1]:
+        for debug, release in zip(*(text.splitlines() for text in printed)):
+            if debug != release:
+                return [f"hex build prints {debug}\nhex build --release {release}"]
     return found
