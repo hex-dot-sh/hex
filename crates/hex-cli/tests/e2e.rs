@@ -6322,6 +6322,44 @@ let testLetGo = () => {
 }
 
 #[test]
+fn a_value_of_another_file_is_not_read_before_it_is_computed() {
+    // D427: `A` does not name `Z`, whose `impl` it runs, so its value is
+    // computed first; the program read a null reference.
+    let dir = workdir("tooearly");
+    std::fs::write(dir.join("A.hex"), "pub let early = `${{xq: 1, yq: 2}}`\n").unwrap();
+    std::fs::write(
+        dir.join("Z.hex"),
+        "pub type t = {xq: int, yq: int}
+pub let k = 3
+let later = [`x${1 + 1}`]->Array.map(x => `${x}s`)
+impl Show for t = { let show = _ => `${later}` }
+",
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        "let run = () => Console.log(`${A.early} ${Z.k}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  run()
+  Ok()
+}
+",
+    )
+    .unwrap();
+    let (_, stderr) = text(&hex_build(&dir, &file));
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = stderr.replace(&format!("{}/", dir.display()), "");
+    assert!(
+        stderr.contains("error: `Z.later` is read before it is computed"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("A.hex:1:9"), "{stderr}");
+    assert!(stderr.contains("Z.hex:3:5"), "{stderr}");
+}
+
+#[test]
 fn top_level_values_across_files() {
     // Values are computed before `main`, a module after the modules it
     // uses, and each file in order (D15); two modules may use one name.
@@ -15399,13 +15437,31 @@ fn fetch_over_https() {
     let ca = format!("{dir}/ca.pem");
     let run = run_with_env(
         "fetchtls",
-        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+        r#"let rec at = (depth: int, f: () => bool): bool =>
+  if depth == 0 { f() } else { at(depth - 1, f) == true }
+
+let fits = (depth: int, f: () => bool): bool =>
+  Task.isolate(() => at(depth, f)) == Ok(true)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
   let home = try Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)
   Console.log(`${home.status} ${home->Http.Response.text} ${home.url}`)
   let json = try Http.fetch(`https://127.0.0.1:${args->Array.unsafeGet(0)}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(json->Http.Response.json)
   Console.log(Http.fetch(`https://localhost:${args->Array.unsafeGet(1)}/`))
   Console.log(Http.fetch(`http://localhost:${args->Array.unsafeGet(0)}/`))
+
+  // Near the end of a stack: the certificates are checked with more than
+  // compiled code leaves (D429), which ended the program.
+  let secure = () => Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)->Result.isOk
+  let mut low = 0
+  let mut high = 1000000
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(middle, () => true) { low = middle } else { high = middle }
+  }
+  let fit = Array.fromInitializer(40, i => i)->Array.filter(i => fits(low - i * 30, secure))
+  Console.log(`near the end: ${Array.length(fit) > 20}`)
   Ok()
 }
 "#,
@@ -15423,6 +15479,7 @@ fn fetch_over_https() {
 Ok([1,2])
 Error(Tls(certificate has expired))
 Error(InvalidResponse(\"the answer is not HTTP: invalid HTTP version\"))
+near the end: true
 ",
             port = port
         ),
@@ -20008,6 +20065,54 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn sqlite_transactions_wait_for_one_another() {
+    // D429: a task that waited for SQLite's one writer had a thread of the
+    // blocking calls to itself, so with 60 transactions at once the one that
+    // wrote found none to go on with, and none ever ended. A database in
+    // memory has one connection, and a statement through `db` inside a
+    // transaction waited for it for ever, past a `Task.timeout` as well.
+    let dir = workdir("sqliteturns-db");
+    let url = format!("sqlite:{}", dir.join("turns.db").display());
+    let run = run(
+        "sqliteturns",
+        r##"let write = (db: Sqlite.t, n: int): bool =>
+  switch db->Sql.transaction(tx => {
+    let _ = try tx->Sql.execute("insert into t values (?)", [Sql.Int(n)])
+    Task.sleep(~ms=1)
+    tx->Sql.execute("insert into t values (?)", [Sql.Int(-n)])
+  }) {
+  | Ok(Ok(_)) => true
+  | _ => false
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for url in [args->Array.unsafeGet(0), "sqlite::memory:"] {
+    let db = try Sqlite.connect(url)
+    try db->Sql.executeMultiple("create table t (k int)")
+    let wrote = Array.fromInitializer(150, i => i)->Task.map(i => db->write(i))
+    let rows = try db->Sql.execute("select count(*), sum(k) from t", [])
+    Console.log(`${wrote->Array.filter(ok => ok)->Array.length} ${rows.rows}`)
+    db->Sql.close
+  }
+
+  let db = try Sqlite.connect("sqlite::memory:")
+  Console.log(Task.timeout(~ms=50, () => db->Sql.transaction(_ => db->Sql.execute("select 1", []))))
+  // The connection is back.
+  Console.log((try db->Sql.execute("select 1", [])).rows)
+  Ok()
+}
+"##,
+        &[&url],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "150 [[Int(300), Int(0)]]\n150 [[Int(300), Int(0)]]\nError(Timeout)\n[[Int(1)]]\n"
+    );
+}
+
+#[test]
 fn a_task_cancelled_as_its_turn_ends_gives_back_its_place() {
     // A cancelled task also stops where its turn ends (D30), which is any
     // call or loop round: also in the calls that give back its place in a
@@ -21896,6 +22001,80 @@ fn regex_like_node() {
         assert_eq!(got, want, "line {}", i + 1);
     }
     assert_eq!(run.stdout.lines().count(), expected.lines().count());
+}
+
+#[test]
+fn libraries_with_large_frames_run_near_the_end_of_a_stack() {
+    // D429: compiled code leaves 64 KB of the stack, and these need more:
+    // the end of the stack was a bus error, or the end of the program. They
+    // now run on the stack of the worker, so each either works or its task
+    // panics with `stack overflow`. The last lines are what nests too deep
+    // to be given to a library that recurses.
+    let run = run(
+        "largeframes",
+        r##"let rec at = (depth: int, f: () => bool): bool =>
+  if depth == 0 { f() } else { at(depth - 1, f) == true }
+
+let fits = (depth: int, f: () => bool): bool =>
+  switch Task.isolate(() => at(depth, f)) {
+  | Ok(ok) => ok
+  | Error({message: "stack overflow"}) => false
+  | Error({message}) => panic(message)
+  }
+
+let deepest = (): int => {
+  let mut low = 0
+  let mut high = 1000000
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(middle, () => true) { low = middle } else { high = middle }
+  }
+  low
+}
+
+let nested = (n: int): string => `${String.repeat("(", n)}a${String.repeat(")", n)}`
+
+let rec list = (n: int): Toml.t =>
+  if n == 0 { Toml.int(1) } else { Toml.array([list(n - 1)], x => x) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let data = Bytes.fromString(String.repeat("hello world ", 2000))
+  let small = Compress.gzip(data)
+  let smaller = Compress.brotliCompress(data)
+  let toml = `a = ${String.repeat("[", 60)}1${String.repeat("]", 60)}`
+  let pattern = nested(100)
+  let cases: array<(string, () => bool)> = [
+    ("gzip", () => Compress.gzip(data)->Bytes.length < 2000),
+    ("gunzip", () => Compress.gunzip(small) == Ok(data)),
+    ("brotli", () => Compress.brotliDecompress(smaller) == Ok(data)),
+    ("toml", () => Toml.parse(toml)->Result.isOk),
+    ("regex", () => Regex.make(pattern)->Result.isOk),
+  ]
+  let end = deepest()
+  for (name, f) in cases {
+    // From 0 to some 100 KB away from the end.
+    let fit = Array.fromInitializer(60, i => i)->Array.filter(i => fits(end - i * 20, f))
+    Console.log(`${name} ${f()} ${Array.length(fit) > 30}`)
+  }
+
+  Console.log(Regex.make(nested(250))->Result.isOk)
+  for depth in [251, 100000] {
+    switch Regex.make(nested(depth)) {
+    | Ok(_) => Console.log("taken")
+    | Error(e) => Console.log(Regex.message(e))
+    }
+  }
+  for depth in [499, 501] {
+    let written = Task.isolate(() => Toml.stringify(Toml.table([("a", list(depth))])))
+    Console.log(written->Result.map(r => Result.isOk(r)))
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
 }
 
 #[test]

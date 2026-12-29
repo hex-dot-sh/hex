@@ -22,6 +22,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, Connection, DigitallySignedStruct, RootCertStore};
 use rustls::{ServerConfig, SignatureScheme};
 
+use crate::blocking::with_room;
 use crate::net::{
     classify, connect_to, record_wait, set_last, wait_for, Busy, Server, Socket, END, OTHER, RESET,
 };
@@ -419,20 +420,39 @@ fn drive(
     tls: &TlsSocket,
     call: &str,
     deadline: Option<Instant>,
+    step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+) -> Step {
+    drive_with(tls, call, deadline, step, |step| step())
+}
+
+/// [`drive`] for the handshake, which checks the other side's certificates
+/// with more stack than a task may have left (D429). The connection is
+/// locked in there, not around it: a lock is not held across a wait.
+fn shake_hands(tls: &TlsSocket, call: &str, deadline: Option<Instant>) -> Step {
+    let step = |conn: &mut Connection, stream: &mio::net::TcpStream| handshake(conn, stream);
+    drive_with(tls, call, deadline, step, |step| with_room(step))
+}
+
+fn drive_with(
+    tls: &TlsSocket,
+    call: &str,
+    deadline: Option<Instant>,
     mut step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+    run: impl Fn(&mut dyn FnMut() -> Step) -> Step,
 ) -> Step {
     let (Some(stream), Some(registration)) = (&tls.net.stream, &tls.net.registration) else {
         set_last(OTHER, format!("{call} EBADF"));
         return Step::Failed(Problem::Closed);
     };
     loop {
-        let done = {
-            let Some(mut conn) = tls.lock() else {
-                set_last(OTHER, format!("{call} EBADF"));
-                return Step::Failed(Problem::Closed);
-            };
-            step(&mut conn, stream)
-        };
+        if tls.conn.is_none() {
+            set_last(OTHER, format!("{call} EBADF"));
+            return Step::Failed(Problem::Closed);
+        }
+        let done = run(&mut || match tls.lock() {
+            Some(mut conn) => step(&mut conn, stream),
+            None => Step::End,
+        });
         match done {
             Step::Wait(readable) => match wait_for(registration, readable, deadline) {
                 Wait::Ready => {}
@@ -460,7 +480,8 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<Tls
             return empty_tls();
         }
     };
-    let conn = match rustls::ClientConnection::new(Arc::new(config), server_name) {
+    let conn = with_room(|| rustls::ClientConnection::new(Arc::new(config), server_name));
+    let conn = match conn {
         Ok(c) => Connection::Client(c),
         Err(e) => {
             set_last(HANDSHAKE, e.to_string());
@@ -472,9 +493,7 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<Tls
         conn: Some(Mutex::new(conn)),
     };
     let deadline = tls.net.deadline();
-    match drive(&tls, "connect", deadline, |conn, stream| {
-        handshake(conn, stream)
-    }) {
+    match shake_hands(&tls, "connect", deadline) {
         Step::Ready(_) => {
             crate::net::ok();
             holding(Arc::new(tls))
@@ -757,9 +776,7 @@ pub fn hex_tls_serve(
         };
         // A client that never finishes its handshake is dropped.
         let deadline = Some(Instant::now() + std::time::Duration::from_secs(10));
-        match drive(&tls, "accept", deadline, |conn, stream| {
-            handshake(conn, stream)
-        }) {
+        match shake_hands(&tls, "accept", deadline) {
             Step::Ready(_) => Some(holding(Arc::new(tls))),
             _ => None,
         }

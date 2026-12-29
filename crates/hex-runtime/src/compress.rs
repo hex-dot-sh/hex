@@ -18,6 +18,8 @@
 //! The functions are written with `hex-ffi`: `compress_new` is the symbol
 //! `hex_export_hex_runtime_compressNew`. A program that does not name
 //! `Compress` calls none of them, and the linker leaves the crates out.
+//! The crates build a stream's state, more than 100 KB, on the stack before
+//! they box it, so each call runs on the worker's ([`with_room`]).
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -26,6 +28,8 @@ use brotli::enc::StandardAlloc;
 use brotli::{BrotliDecompressStream, BrotliResult, BrotliState, CompressorWriter};
 use flate2::{Compress, Compression, Crc, Decompress, FlushCompress, FlushDecompress, Status};
 use hex_ffi::{export, opaque, variant, Bytes};
+
+use crate::blocking::with_room;
 
 /// The formats, as `lib/hex/Compress.hex` numbers them.
 const GZIP: i64 = 0;
@@ -84,6 +88,10 @@ unsafe impl Send for Encoder {}
 /// deflate formats, 0 to 11 for brotli; `Compress.hex` checks it).
 #[export]
 pub fn compress_new(format: i64, level: i64) -> Compressor {
+    with_room(|| compressor(format, level))
+}
+
+fn compressor(format: i64, level: i64) -> Compressor {
     let level = level.clamp(0, 11) as u32;
     let encoder = match format {
         BROTLI => Encoder::Brotli(Box::new(CompressorWriter::new(
@@ -118,6 +126,10 @@ fn gzip_header(level: u32) -> Vec<u8> {
 /// are ready, or `None` for a stream already ended.
 #[export]
 pub fn compress_write(compressor: &Compressor, chunk: &[u8], mode: i64) -> Option<Bytes> {
+    with_room(|| compress(compressor, chunk, mode))
+}
+
+fn compress(compressor: &Compressor, chunk: &[u8], mode: i64) -> Option<Bytes> {
     let mut state = compressor.state.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::new();
     match state.as_mut()? {
@@ -239,6 +251,10 @@ enum Member {
 /// bytes in all (none when negative).
 #[export]
 pub fn decompress_new(format: i64, limit: i64) -> Decompressor {
+    with_room(|| decompressor(format, limit))
+}
+
+fn decompressor(format: i64, limit: i64) -> Decompressor {
     let format = match format {
         GZIP => Format::Gzip {
             member: Member::Header(Vec::new()),
@@ -281,6 +297,10 @@ pub fn decompress_write(
     chunk: &[u8],
     end: i64,
 ) -> Result<Bytes, Problem> {
+    with_room(|| decompress(decompressor, chunk, end))
+}
+
+fn decompress(decompressor: &Decompressor, chunk: &[u8], end: i64) -> Result<Bytes, Problem> {
     let mut decoder = decompressor.state.lock().unwrap_or_else(|e| e.into_inner());
     if decoder.ended {
         return Err(Problem::Ended);

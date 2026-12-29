@@ -180,8 +180,20 @@ let add = (mut out: array<item>, x: item): array<item> => {
   out
 }
 
-// A value as the items that cross the boundary, after those in `out`.
-let rec flatten = (out: array<item>, node: node): array<item> =>
+// How deep a value that is written may nest. The runtime recurses, with
+// some 1 KB of stack for each level (D429); `parse` reads 80 levels.
+let deepest = 500
+
+// A value as the items that cross the boundary, after those in `out`;
+// `depth` is how many others it is inside.
+let rec flatten = (
+  out: array<item>,
+  node: node,
+  ~depth: int=0,
+): array<item> => {
+  if depth > deepest {
+    panic(`a TOML value nests more than ${deepest} levels deep`)
+  }
   switch node {
   | Text(s) => add(out, Str(s))
   | Integer(n) => add(out, Int(n))
@@ -193,22 +205,26 @@ let rec flatten = (out: array<item>, node: node): array<item> =>
   | Moment(LocalTime(s)) => add(out, Clock(s))
   | List(xs) => {
     let mut all = add(out, Array(Array.length(xs)))
-    for x in xs { all = flatten(all, x) }
+    for x in xs { all = flatten(all, x, ~depth=depth + 1) }
     all
   }
   | Fields(pairs) => {
     let mut all = add(out, Table(Array.length(pairs)))
-    for (key, x) in pairs { all = flatten(add(all, Key(key)), x) }
+    for (key, x) in pairs {
+      all = flatten(add(all, Key(key)), x, ~depth=depth + 1)
+    }
     all
   }
   }
+}
 
 /**
 `stringify(toml)` writes a table as a TOML document, keys in the order of
 the table. The root must be a table (`NotATable` otherwise), and a table
 may not have one key twice (`DuplicateKey`). `parse` reads back what
 `stringify` writes. Shown, a table is that document and any other value is
-the text after `=`. A value that cannot be written shows as empty.
+the text after `=`. A value that cannot be written shows as empty, and one
+nested more than 500 levels deep panics.
 
 ## Examples
 

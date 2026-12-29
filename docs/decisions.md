@@ -217,6 +217,7 @@ Masih di sini (2026-11-14):
 | D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
 | D427 | dibuat, menunggu tinjauan | Nilai top-level yang mungkin membaca nilai yang belum dihitung adalah error, bukan diurutkan ulang (melengkapi D15) |
 | D428 | dibuat, menunggu tinjauan | Fungsi yang butuh lebih dari 64 KB stack mengakhiri program dengan pesan, bukan hanya task-nya (melengkapi D46) |
+| D429 | dibuat, menunggu tinjauan | Library Rust yang butuh banyak stack berjalan di stack worker; transaksi SQLite antre sebagai task, paling lama 30 detik; batas kedalaman regex dan TOML; siklus lewat `Channel` disebut di spec |
 
 ---
 
@@ -13507,4 +13508,38 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Opsi lain:** ukuran frame dibaca setelah kode dibuat, lalu fungsi itu diberi
   pembungkus yang mengecek ukuran sebenarnya. Panic-nya lalu tetap milik task,
   dengan kompilasi kedua di kedua backend untuk kasus yang sangat jarang.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D429. Yang ditemukan serangan ke runtime
+- **Konteks:** satu putaran serangan ke runtime (task, scope, stack, database,
+  library Rust) menemukan program biasa yang berakhir dengan bus error, dua
+  program SQLite yang tidak pernah selesai, dan satu kebocoran yang tidak
+  disebut spec. Tidak ada nilai yang salah atau memori yang rusak.
+- **Yang dibuat:**
+  - **Library dengan frame besar atau rekursi** berjalan di stack worker
+    (`blocking::with_room`), bukan di stack task yang mungkin tinggal 64 KB:
+    kompilasi `Regex`, `Toml`, `Compress` dan jabat tangan TLS. Yang diperiksa:
+    50 fungsi stdlib dipanggil di setiap jarak dari ujung stack, dengan kedua
+    backend; semuanya selesai atau panic `stack overflow` di task-nya.
+  - **Kedalaman dibatasi** kalau library-nya rekursif menurut isi masukan:
+    grup regex 250 (batas crate-nya juga; lebih dari itu `Error`), nilai TOML
+    yang ditulis 500 (lebih dari itu panic; yang dibaca sudah 80).
+  - **Membatalkan scope** memakai daftar, bukan panggilan per scope: scope
+    bisa bersarang sebanyak jumlah task.
+  - **SQLite:** transaksi menunggu giliran menulis sebagai task, di luar
+    panggilan yang memakai thread. Dulu setiap yang menunggu memegang satu
+    thread, jadi dengan 60 transaksi sekaligus yang sedang menulis tidak
+    mendapat thread untuk selesai. Giliran berurutan, bisa dibatalkan, dan
+    menjadi `Error` setelah 30 detik tanpa giliran yang bergerak. Hal yang
+    sama untuk satu-satunya koneksi database di memori: perintah lewat `db`
+    di dalam transaksinya sendiri dulu menunggu selamanya.
+- **Spec:** `Channel` yang dikirimi ujungnya sendiri juga membuat siklus dan
+  bocor, sama seperti `Shared`; kalimat di `overview.md` hanya menyebut
+  `Shared`. Kalimatnya yang diperbaiki, bukan bahasanya: melarangnya butuh
+  aturan tipe baru, dan bocornya tetap aman untuk memori.
+- **Yang bisa diubah Damaera:** angka 250, 500 dan 30 detik, dan apakah TOML
+  yang terlalu dalam sebaiknya `Error` (perlu varian baru di
+  `stringifyError`) daripada panic.
+- **Batas:** paket `turso` di luar repo ini menyalin antrean lama SQLite, jadi
+  kemungkinan punya masalah yang sama.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

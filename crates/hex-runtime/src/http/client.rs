@@ -36,6 +36,7 @@ use rustls::pki_types::ServerName;
 
 use super::parse::Chunked;
 use super::Limits;
+use crate::blocking::with_room;
 use crate::net::{
     connect_one, record, resolve, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
 };
@@ -338,7 +339,9 @@ fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
         );
         return Err(());
     };
-    let conn = match rustls::ClientConnection::new(config, name) {
+    // Checking the server's certificates takes more stack than a task may
+    // have left (D429).
+    let conn = match with_room(|| rustls::ClientConnection::new(config, name)) {
         Ok(conn) => conn,
         Err(e) => {
             set_last(crate::tls::HANDSHAKE, e.to_string());
@@ -348,7 +351,7 @@ fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
     let mut conn = rustls::Connection::Client(conn);
     let stream = transport.socket.stream.as_ref().ok_or(())?;
     loop {
-        match crate::tls::handshake(&mut conn, stream) {
+        match with_room(|| crate::tls::handshake(&mut conn, stream)) {
             Step::Ready(_) => break,
             Step::Wait(readable) => transport.wait(readable, ask.deadline)?,
             Step::End => {

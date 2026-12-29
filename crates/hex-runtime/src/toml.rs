@@ -17,6 +17,8 @@ use hex_ffi::{export, record, variant};
 use toml::value::Datetime;
 use toml::{Table, Value};
 
+use crate::blocking::with_room;
+
 /// One step of a TOML value, as described in the module comment.
 #[variant]
 pub enum Item {
@@ -53,7 +55,8 @@ pub struct Problem {
 /// Reads `text` as a TOML document: the items of its root table.
 #[export]
 pub fn toml_parse(text: &str) -> Result<Vec<Item>, Problem> {
-    match text.parse::<Table>() {
+    // The crate recurses, as far as it lets values nest.
+    with_room(|| match text.parse::<Table>() {
         Ok(table) => {
             let mut out = Vec::new();
             push_table(&table, &mut out);
@@ -63,20 +66,22 @@ pub fn toml_parse(text: &str) -> Result<Vec<Item>, Problem> {
             let at = e.span().map_or(0, |s| s.start).min(text.len());
             Err(problem(text, at, e.message()))
         }
-    }
+    })
 }
 
 /// The root table of `items`, written as a TOML document. A key given
-/// twice in one table is an error naming it.
+/// twice in one table is an error naming it. The crate recurses, with some
+/// 1 KB of stack for each level; `flatten` in `lib/hex/Toml.hex` limits them.
 #[export]
 pub fn toml_stringify(items: Vec<Item>) -> Result<String, String> {
-    let mut at = 0;
-    let value = pull(&items, &mut at)?;
-    match value {
-        Value::Table(table) if at == items.len() => Ok(table.to_string()),
-        Value::Table(_) => Err("more values than the table holds".to_string()),
-        _ => Err("the root is not a table".to_string()),
-    }
+    with_room(|| {
+        let mut at = 0;
+        match pull(&items, &mut at)? {
+            Value::Table(table) if at == items.len() => Ok(table.to_string()),
+            Value::Table(_) => Err("more values than the table holds".to_string()),
+            _ => Err("the root is not a table".to_string()),
+        }
+    })
 }
 
 /// `text` as the date or time it names, in one item; an error says why

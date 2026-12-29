@@ -63,3 +63,26 @@ pub fn blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
         Err(panic) => resume_unwind(panic),
     }
 }
+
+/// Runs `work` on the stack of the task's worker, as [`blocking`] does: for
+/// a library whose functions have large frames or recurse. Compiled code
+/// leaves a runtime function [`crate::task::RED_ZONE`] bytes at least, and
+/// one that needs more would reach the end of the task's stack (D429).
+pub fn with_room<R>(work: impl FnOnce() -> R) -> R {
+    let mut result = None;
+    let run: Box<dyn FnOnce() + '_> = Box::new(|| result = Some(work()));
+    struct Lent(Box<dyn FnOnce()>);
+    // SAFETY: a task's stack moves between threads with whatever is on it,
+    // and nothing of the task runs while its worker makes the call.
+    unsafe impl Send for Lent {}
+    // SAFETY: only the lifetime changes. `blocking` returns, or raises the
+    // panic of `run`, only after `run` has ended, so all that it borrows is
+    // still there.
+    let run =
+        Lent(unsafe { std::mem::transmute::<Box<dyn FnOnce() + '_>, Box<dyn FnOnce()>>(run) });
+    blocking(move || {
+        let Lent(run) = { run };
+        run()
+    });
+    result.expect("the call was made")
+}

@@ -86,7 +86,7 @@ Memory is reclaimed by compile-time reference counting with in-place reuse, foll
 4. **Mutable value semantics.** `let mut` variables can be reassigned and changed in place. If the data is also held elsewhere, the first write copies it, so a change is never visible through another name; later writes are free.
 5. **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and `hex prof` reports unexpected heap allocations; there are no ownership annotations.
 
-Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
+Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these and through a `Channel` that is sent one of its own ends; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
 
 ## Errors
 

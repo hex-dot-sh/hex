@@ -20,6 +20,11 @@
 use hex_ffi::{export, opaque, variant};
 use regex::{CaptureLocations, Regex};
 
+use crate::blocking::with_room;
+
+/// The most groups inside one another: the crate takes no more either.
+const DEEPEST: usize = 250;
+
 /// Why `Regex.make` refused a pattern (`Regex.regexError`).
 #[variant]
 pub enum Problem {
@@ -46,7 +51,7 @@ const DOT_ALL: i64 = 4;
 /// `MULTILINE` and `DOT_ALL`).
 #[export]
 pub fn regex_compile(pattern: &str, flags: i64) -> Result<Compiled, Problem> {
-    compile(pattern, flags)
+    with_room(|| compile(pattern, flags))
 }
 
 /// The names of the groups, from group 1; `""` for a group without one.
@@ -310,6 +315,7 @@ fn translate(pattern: &str, flags: i64) -> Result<Translated, Problem> {
         at: 0,
         names: Vec::new(),
         groups: count_groups(pattern),
+        depth: 0,
     };
     let mut source = String::new();
     if flags & IGNORE_CASE != 0 {
@@ -363,6 +369,8 @@ struct Translator<'a> {
     at: usize,
     names: Vec<String>,
     groups: usize,
+    /// How many groups the place it reads is inside.
+    depth: usize,
 }
 
 /// A character class item, as the crate writes it inside `[...]`.
@@ -627,7 +635,15 @@ impl<'a> Translator<'a> {
             self.names.push(String::new());
             out.push('(');
         }
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err(Problem::Unsupported(format!(
+                "the group at index {start} is inside {DEEPEST} others; \
+                 Hex regexes nest at most {DEEPEST} groups"
+            )));
+        }
         self.disjunction(inner, out)?;
+        self.depth -= 1;
         if !self.eat(')') {
             return Err(self.invalid(start, "this `(` is never closed"));
         }
