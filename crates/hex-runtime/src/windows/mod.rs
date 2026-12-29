@@ -67,6 +67,8 @@ pub fn error(code: i32) -> io::Error {
         libc::ENOTDIR => (NotADirectory, "Not a directory"),
         libc::EEXIST => (AlreadyExists, "File exists"),
         libc::EINVAL => (InvalidInput, "Invalid argument"),
+        libc::ENOENT => (NotFound, "No such file or directory"),
+        libc::EFBIG => (FileTooLarge, "File too large"),
         libc::EBADF => (Other, "Bad file descriptor"),
         _ => (Other, "Input/output error"),
     };

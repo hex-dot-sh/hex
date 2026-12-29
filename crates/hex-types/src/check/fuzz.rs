@@ -2,8 +2,10 @@
 //! in a `.test.hex` file takes one or more positional parameters and gives
 //! `unit`. `hex test -fuzz` generates their values, so each parameter's
 //! type must be one whose values can be built from JSON: numbers, `bool`,
-//! `char`, `string`, `bytes`, and `array`, `option`, `result`, tuples,
-//! records and variants of those.
+//! `char`, `string`, `bytes`, `unit`, and `array`, `option`, `result`,
+//! tuples, records and variants of those. An `opaque` type of another
+//! module is not one: a value of it is made only by its module, which may
+//! promise something about it that a generated one would break.
 
 use std::collections::HashSet;
 
@@ -11,8 +13,7 @@ use hex_syntax::ast::Name;
 use hex_syntax::Diagnostic;
 
 use super::Checker;
-use crate::resolve::DefId;
-use crate::types::{CtorPayload, DeclBody, TyCon, Type};
+use crate::types::{code_fits, substitute, CtorPayload, DeclBody, TyCon, Type};
 
 impl Checker<'_> {
     /// Checks the fuzz target `name` of type `value`.
@@ -58,8 +59,9 @@ impl Checker<'_> {
                     .with_label(label)
                     .with_help(
                         "a fuzz target takes numbers, `bool`, `char`, `string`, `bytes`, \
-                         and arrays, options, results, tuples, records and variants of \
-                         them; build anything else inside the target from those",
+                         `unit`, and arrays, options, results, tuples, records and \
+                         variants of them, but no `opaque` type of another module; build \
+                         anything else inside the target from those",
                     ),
                 );
                 return;
@@ -68,76 +70,59 @@ impl Checker<'_> {
     }
 
     /// `Ok` when values of `ty` can be generated and read from JSON;
-    /// otherwise the part that cannot.
-    fn fuzzable(&self, ty: &Type, seen: &mut HashSet<DefId>) -> Result<(), Type> {
+    /// otherwise the part that cannot. `seen` holds the declared types met
+    /// on the way, so a type that uses itself ends.
+    fn fuzzable(&self, ty: &Type, seen: &mut HashSet<Type>) -> Result<(), Type> {
         match ty {
             // An error is reported where it is.
             Type::Error => Ok(()),
-            Type::Con(TyCon::Int | TyCon::Float | TyCon::Bool | TyCon::Char, _)
-            | Type::Con(TyCon::String | TyCon::Bytes, _) => Ok(()),
+            Type::Con(con, _) if con.is_integer() || con.is_float() => Ok(()),
+            Type::Con(TyCon::Bool | TyCon::Char | TyCon::String, _)
+            | Type::Con(TyCon::Bytes | TyCon::Unit, _) => Ok(()),
             Type::Con(TyCon::Array | TyCon::Option | TyCon::Result, args) => {
-                for arg in args {
-                    self.fuzzable(arg, seen)?;
-                }
-                Ok(())
+                args.iter().try_for_each(|arg| self.fuzzable(arg, seen))
             }
-            Type::Tuple(items) => {
-                for item in items {
-                    self.fuzzable(item, seen)?;
-                }
-                Ok(())
-            }
-            Type::Con(TyCon::Named(id), args) if args.is_empty() => {
-                if !seen.insert(*id) {
+            Type::Tuple(items) => items.iter().try_for_each(|t| self.fuzzable(t, seen)),
+            Type::Con(TyCon::Named(id), args) => {
+                // A type that grows without end is reported where its code
+                // is made.
+                if !code_fits(args) || !seen.insert(ty.clone()) {
                     return Ok(());
                 }
                 let Some(decl) = self.out.types.get(id) else {
                     return Err(ty.clone());
                 };
-                if decl.opaque && self.is_foreign(*id) {
+                if decl.opaque && !self.is_own(*id) {
                     return Err(ty.clone());
                 }
+                let given = decl.args_map(args);
+                let mut parts = Vec::new();
                 match &decl.body {
-                    DeclBody::Record(fields) => {
-                        for field in fields {
-                            self.fuzzable(&field.ty, seen)?;
-                        }
-                        Ok(())
-                    }
+                    DeclBody::Alias(inner) => parts.push(inner),
+                    DeclBody::Record(fields) => parts.extend(fields.iter().map(|f| &f.ty)),
                     DeclBody::Variant(ctors) => {
                         for ctor in ctors {
                             match &ctor.payload {
                                 CtorPayload::None => {}
-                                CtorPayload::Tuple(types) => {
-                                    for t in types {
-                                        self.fuzzable(t, seen)?;
-                                    }
-                                }
+                                CtorPayload::Tuple(types) => parts.extend(types),
                                 CtorPayload::Record => {
-                                    let Some(record) = self.out.types.get(&ctor.id) else {
+                                    // The type of the fields has the same
+                                    // parameters.
+                                    let fields = self.out.types.get(&ctor.id);
+                                    let Some(DeclBody::Record(fields)) = fields.map(|d| &d.body)
+                                    else {
                                         return Err(ty.clone());
                                     };
-                                    if let DeclBody::Record(fields) = &record.body {
-                                        for field in fields {
-                                            self.fuzzable(&field.ty, seen)?;
-                                        }
-                                    }
+                                    parts.extend(fields.iter().map(|f| &f.ty));
                                 }
                             }
                         }
-                        Ok(())
                     }
-                    DeclBody::Alias(inner) => self.fuzzable(inner, seen),
                 }
+                (parts.into_iter())
+                    .try_for_each(|part| self.fuzzable(&substitute(part, &given), seen))
             }
             _ => Err(ty.clone()),
         }
-    }
-
-    /// Whether the type `id` is declared in the stdlib, whose `opaque`
-    /// types (`Shared.t`, `Sql.pool`) are never built from outside.
-    fn is_foreign(&self, id: DefId) -> bool {
-        let file = self.res.def(id).file;
-        self.res.stdlib_files.contains(&file)
     }
 }

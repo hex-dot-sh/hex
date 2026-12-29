@@ -693,7 +693,10 @@ let relativeTo = (b: bytes, from: int, base: t): option<t> => {
   }
   if from < n && isSeparator(c, special) {
     if from + 1 < n && isSeparator(byteAt(b, from + 1), special) {
-      return withAuthority(b, from + 2, base.scheme)
+      // A special scheme but `file` skips any more of them, as after `http:`.
+      let more = special && base.scheme != "file"
+      let host = if more { findFrom(b, from + 2, n, c => !isSeparator(c, true)) } else { from + 2 }
+      return withAuthority(b, host, base.scheme)
     }
     let until = pathEnd(b, from)
     let (query, fragment) = tail(b, until, special)
@@ -727,11 +730,16 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
   let rest = length + 1
   let special = isSpecial(scheme)
   if special {
+    // With the scheme of the base, only `//` starts a host: `http:/a` is a
+    // path on the host of the base.
+    let hasHost = if scheme == "file" {
+      isSeparator(byteAt(b, rest), true)
+    } else {
+      byteAt(b, rest) == 47 && byteAt(b, rest + 1) == 47
+    }
     switch base {
     | Some(base) =>
-      if base.scheme == scheme && !isSeparator(byteAt(b, rest), true) {
-        return relativeTo(b, rest, base)
-      }
+      if base.scheme == scheme && !hasHost { return relativeTo(b, rest, base) }
     | None => ()
     }
     if scheme == "file" && !(isSeparator(byteAt(b, rest), true) && isSeparator(byteAt(b, rest + 1), true)) {
@@ -794,6 +802,9 @@ Url.parse("https://example.com:443/")->Result.map(Url.href) == Ok("https://examp
 Url.parse("ftp://example.com:21/")->Result.map(Url.href) == Ok("ftp://example.com/")
 Url.parse("http://1.2.3.4.5/")->Result.isError == true
 Url.parse("http://[:::1]/")->Result.isError == true
+Url.parse("///b", ~base="http://h/a")->Result.map(Url.href) == Ok("http://b/")
+Url.parse("http:/b", ~base="http://h/a")->Result.map(Url.href) == Ok("http://h/b")
+Url.parse("http://b", ~base="http://h/a")->Result.map(Url.href) == Ok("http://b/")
 Url.parse("foo:///a")->Result.map(Url.href) == Ok("foo:///a")
 Url.parse("foo://:443/a")->Result.isError == true
 switch Url.parse("https://example.com/") {

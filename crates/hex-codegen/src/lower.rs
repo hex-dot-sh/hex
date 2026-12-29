@@ -136,6 +136,7 @@ fn lower_as(
         drops: HashMap::new(),
         derived: HashMap::new(),
         json_codecs: HashMap::new(),
+        plain_json: false,
         sql_codecs: HashMap::new(),
         query_sql: Vec::new(),
         wrappers: HashMap::new(),
@@ -393,8 +394,11 @@ struct Lowerer<'a> {
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
     /// The JSON writers and readers of `Fuzz` and `Flag` (T61, T413), by
-    /// role and type.
-    json_codecs: HashMap<(u8, String), FuncId>,
+    /// role, whether they are plain, and type.
+    json_codecs: HashMap<(u8, bool, String), FuncId>,
+    /// While the readers of a fuzz target's values are made: every type is
+    /// read by its fields' own names, not through its `Json.Codec`.
+    plain_json: bool,
     /// The writers and readers of `@deriving(Sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
     /// The functions giving the SQL of a query, one per dialect the

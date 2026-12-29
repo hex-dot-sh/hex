@@ -1,7 +1,9 @@
 //! The JSON form of the values of a fuzz target (T138, D124) and of the
 //! record of `Flag.parse` (T140). `@deriving(Json)` is written in Hex
-//! (T413); a type with it is read and written here through its
-//! `Json.Codec`, and the others by their fields' own names.
+//! (T413); in the record of `Flag.parse` a type with it is read and
+//! written through its `Json.Codec`, and the others by their fields' own
+//! names. The values of a fuzz target are all read by their fields' own
+//! names (`Lowerer::plain_json`), as the runtime writes them.
 //!
 //! The compiler writes a writer and a reader for each type the JSON form
 //! needs, and for `option`, `array` and the scalars inside them, so a
@@ -55,10 +57,11 @@ enum Form {
     Record,
     Variant(Vec<DefId>),
     /// Read only, for the values of a fuzz target (T138, D124): `bytes`
-    /// in base64, a `char` as a one-char string, a tuple as an array, and
-    /// a `result` as the variant `Ok` or `Error`.
+    /// in base64, a `char` as a one-char string, `unit` as `null`, a tuple
+    /// as an array, and a `result` as the variant `Ok` or `Error`.
     Bytes,
     Char,
+    Unit,
     Tuple(Vec<Type>),
     Result(Type, Type),
 }
@@ -104,6 +107,12 @@ impl Lowerer<'_> {
         if self.is_json_value(ty) {
             return Some(Form::Json);
         }
+        // An `opaque` alias is a type of its own only for its codec.
+        let unfolded = self.unfold(ty);
+        let ty = match self.plain_json {
+            true => &unfolded,
+            false => ty,
+        };
         Some(match ty {
             Type::Con(TyCon::Int, _) => Form::Int,
             Type::Con(TyCon::Float, _) => Form::Float,
@@ -114,6 +123,7 @@ impl Lowerer<'_> {
             Type::Con(TyCon::Array, args) => Form::Array(args.first()?.clone()),
             Type::Con(TyCon::Bytes, _) => Form::Bytes,
             Type::Con(TyCon::Char, _) => Form::Char,
+            Type::Con(TyCon::Unit, _) => Form::Unit,
             Type::Con(TyCon::Result, args) => {
                 Form::Result(args.first()?.clone(), args.get(1)?.clone())
             }
@@ -121,7 +131,9 @@ impl Lowerer<'_> {
             // A type with `@deriving(Json)` has the keys of its `Codec`; one
             // without has its fields' own names.
             Type::Con(TyCon::Named(id), _)
-                if self.checked.json.contains_key(id) && !self.tags.contains_key(id) =>
+                if !self.plain_json
+                    && self.checked.json.contains_key(id)
+                    && !self.tags.contains_key(id) =>
             {
                 Form::Codec
             }
@@ -161,7 +173,7 @@ impl Lowerer<'_> {
 
     /// The writer or reader of `ty`, written the first time.
     fn json_codec(&mut self, role: Role, ty: &Type, at: Span) -> FuncId {
-        let key = (role as u8, format!("{ty:?}"));
+        let key = (role as u8, self.plain_json, format!("{ty:?}"));
         if let Some(func) = self.json_codecs.get(&key) {
             return *func;
         }
@@ -171,6 +183,7 @@ impl Lowerer<'_> {
         let stored = self.ty(ty, at);
         let (verb, params, vars) = match role {
             Role::Write => ("toJson", vec![VarId(0)], vec![stored]),
+            Role::Body if self.plain_json => ("readPlain", vec![VarId(0)], vec![Ty::Obj]),
             Role::Body => ("readJson", vec![VarId(0)], vec![Ty::Obj]),
             Role::Read => (
                 "readJsonAt",
@@ -254,7 +267,7 @@ impl Builder<'_, '_> {
                 self.write_variant(value, ty, &ctors, at);
                 return;
             }
-            Form::Bytes | Form::Char | Form::Tuple(_) | Form::Result(..) => {
+            Form::Bytes | Form::Char | Form::Unit | Form::Tuple(_) | Form::Result(..) => {
                 self.json_unsupported(ty, at);
                 return;
             }
@@ -384,6 +397,7 @@ impl Builder<'_, '_> {
             }
             Form::Bytes => self.json_call("bytesAt", &[json], at),
             Form::Char => self.json_call("charAt", &[json], at),
+            Form::Unit => self.json_call("unitAt", &[json], at),
             Form::Result(ok, error) => {
                 let f = self.body_closure(&ok, at);
                 let g = self.body_closure(&error, at);
@@ -486,6 +500,10 @@ impl Builder<'_, '_> {
         let pair_slots = slots(&[Ty::Obj, Ty::Obj]);
         let name = self.field(pair, pair_slots[0], Ty::Obj);
         let value = self.field(pair, pair_slots[1], Ty::Obj);
+        let args = match self.cx.unfold(ty) {
+            Type::Con(_, args) => args,
+            _ => Vec::new(),
+        };
         for &ctor in ctors {
             let ctor_name = self.cx.res.def(ctor).name.clone();
             let number = self.cx.tags[&ctor];
@@ -495,7 +513,7 @@ impl Builder<'_, '_> {
                 let types = s.payload_types(ctor, ty);
                 let built = if s.cx.checked.types.contains_key(&ctor) {
                     // The inline record's reader builds the variant's object.
-                    let record = Type::Con(TyCon::Named(ctor), Vec::new());
+                    let record = Type::Con(TyCon::Named(ctor), args.clone());
                     let read = s.read_payload(value, &record, at);
                     s.ok_or_return(read, Ty::Obj)
                 } else if types.is_empty() {
@@ -694,7 +712,7 @@ fn array(ty: Type) -> Type {
 }
 
 /// `'a` of an optional field, stored as `option<'a>`.
-fn inner_of(ty: &Type) -> Type {
+pub(super) fn inner_of(ty: &Type) -> Type {
     match ty {
         Type::Con(TyCon::Option, args) if !args.is_empty() => args[0].clone(),
         other => other.clone(),

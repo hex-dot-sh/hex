@@ -1031,7 +1031,7 @@ fn send(
         } else {
             !connection.contains("close")
         };
-        let bodiless = head_only || status == 204 || status == 304 || status < 200;
+        let bodiless = bodiless(head_only, status);
         let chunked = find("transfer-encoding")
             .last()
             .is_some_and(|te| te.to_ascii_lowercase().trim_end().ends_with("chunked"));
@@ -1144,6 +1144,12 @@ fn last_status() -> i64 {
     crate::net::hex_net_status()
 }
 
+/// Whether an answer has no body, by its status or since the request asked
+/// for its head alone (RFC 9110 §6.4.1).
+fn bodiless(head_only: bool, status: u16) -> bool {
+    head_only || status == 204 || status == 304 || status < 200
+}
+
 // The mocks of `Http.withMock` (T125).
 
 /// The answers of `Http.withMock` by URL, and the requests made.
@@ -1175,6 +1181,15 @@ fn mocked(mock: &Mock, method: &str, url: &str, ask: &Ask<'_>) -> Option<Arc<Ans
     let routes = mock.routes.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, answer)) = routes.iter().find(|(u, _)| u == url) {
         crate::net::ok();
+        // What a server sends no body with has none here.
+        if bodiless(method == "HEAD", answer.status) && !answer.body.is_empty() {
+            return Some(Arc::new(Answer {
+                status: answer.status,
+                reason: answer.reason.clone(),
+                headers: answer.headers.clone(),
+                body: Vec::new(),
+            }));
+        }
         return Some(answer.clone());
     }
     let known = if routes.is_empty() {

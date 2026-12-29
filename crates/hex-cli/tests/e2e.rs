@@ -18797,7 +18797,7 @@ let cases: array<(S.t, Html.t)> = [
   (S.And([S.Li, S.NthChild(-1, 1)]), ul([], [li([], [text("here")]), li([], [])])),
   (S.And([S.Div, S.Not(S.Class("off"))]), fragment([div([class("off")], []), div([], [text("here")])])),
   (S.And([S.Div, S.Has(S.Strong)]), fragment([div([], []), div([], [strong([], [text("here")])])])),
-  (S.And([S.Input, S.Checked]), fragment([input([]), input([checked(true)]), p([], [text("here")])])),
+  (S.And([S.Input, S.Checked]), fragment([input([type_("checkbox")]), input([type_("checkbox"), checked(true)]), p([], [text("here")])])),
   (S.And([S.Button, S.Disabled]), fragment([button([], []), button([disabled(true)], [text("here")])])),
   (S.And([S.Div, S.Not(S.Any([S.Class("a"), S.Class("b")]))]), fragment([div([class("a")], []), div([class("b")], []), div([], [text("here")])])),
 ]
@@ -18973,7 +18973,7 @@ let testSelectorsReadBack = () => {
     let span = html->String.indexOf("<span class=\"got\">")->Option.getOr(-1)
     let before = html->String.unsafeSlice(0, span)
     let here = before->String.lastIndexOf("here</")->Option.getOr(-1000)
-    let right = if k == 16 { before->String.endsWith("<input checked=\"\">") } else { span - here < 26 }
+    let right = if k == 16 { before->String.endsWith("checked=\"\">") } else { span - here < 26 }
     Test.equal((k, right), (k, true))
   }
 }
@@ -30897,5 +30897,832 @@ Flags:
       --names <string>...               (default ["a"])
   -h, --help                            Show this help)
 Ok({modes: [FastMode], mode: SlowMode, names: ["a"]})
+"#);
+}
+
+#[test]
+fn html_script_and_style_text_ends_no_tag() {
+    // What a parser reads inside `<script>` and `<style>` is text until the
+    // end tag, except that `<!--` and `<script` in a script hide that end
+    // tag from it. So text there is written in another way that JavaScript,
+    // JSON and CSS read as the same, in any case and split over many nodes.
+    // A line break first in `<pre>` and `<textarea>` is dropped by a parser,
+    // so one more is written. Inside an `svg`, `<style>` is markup.
+    let run = run(
+        "htmlrawtext",
+        r##"let show = (n: Html.t) => Console.log(Html.toString(n))
+let inScript = (c: array<Html.t>) => show(Html.script([], c))
+let inStyle = (c: array<Html.t>) => show(Html.style([], c))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  open Html
+  inScript([text("let name = \"<!--<script>\"")])
+  inScript([text("a </SCRIPT > b < c << d <"), text("/script>")])
+  inScript([text("<"), fragment([text(""), text("Scr")]), text("ipt")])
+  inScript([raw("let x = '<"), text("/script>'")])
+  inScript([raw("let x = '</scr"), text("ipt>'")])
+  inScript([text("let x = '<"), raw("/script>'")])
+  inScript([raw("let x = '<!-- as it is'")])
+  inScript([text("é<é</é<scrié && '")])
+  inStyle([text("a::before{content:'</style><!--<script>'}")])
+  inStyle([raw("a{content:'</"), text("style>'}")])
+  inStyle([raw("a{content:'</st"), text("Yle>'}")])
+  let drawing = [style([], [text("a > b{content:'<img onerror=x>'}")])]
+  show(node("SVG", [], Array.concat(drawing, [node("foreignObject", [], drawing)])))
+  show(pre([], [text("\nabc")]))
+  show(pre([], [text(""), fragment([]), fragment([text("\u{d}\nabc")])]))
+  show(pre([], [b([], [text("\nabc")])]))
+  show(textarea([], [text("\nabc")]))
+  show(textarea([], [text("abc\n")]))
+  show(div([], [text("\nabc")]))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+<script>let name = "<\u0021--<\u0073cript>"</script>
+<script>a <\/SCRIPT > b < c << d <\/script></script>
+<script><\u0053cript</script>
+<script>let x = '<\/script>'</script>
+<script>let x = '</scr\u0069pt>'</script>
+<script>let x = '\u003c/script>'</script>
+<script>let x = '<!-- as it is'</script>
+<script>é<é<\/é<scrié && '</script>
+<style>a::before{content:'<\/style><!--<script>'}</style>
+<style>a{content:'</\73 tyle>'}</style>
+<style>a{content:'</st\59 le>'}</style>
+<svg><style>a &gt; b{content:'&lt;img onerror=x&gt;'}</style><foreignObject><style>a > b{content:'<img onerror=x>'}</style></foreignObject></svg>
+<pre>
+
+abc</pre>
+<pre>
+
+abc</pre>
+<pre><b>
+abc</b></pre>
+<textarea>
+
+abc</textarea>
+<textarea>abc
+</textarea>
+<div>
+abc</div>
+"#);
+}
+
+#[test]
+fn html_css_closes_what_a_text_leaves_open() {
+    // A free text in CSS cannot take in what is written after it: a quote,
+    // `(` or `[` it leaves open is closed at its end, and a `)` or `]` that
+    // closes nothing is left out, as `;`, `{` and `}` are anywhere. What is
+    // balanced stays as it is. The same in a rule, a media query, `unsafe`
+    // and a `style` attribute.
+    let run = run(
+        "htmlcssopen",
+        r##"open Html.Css
+open Html.Css.Selector
+
+let show = (value: string) => {
+  let css: Html.Css.t = {width: Raw(value), color: Hex("333")}
+  Console.log(Html.Css.sheet([rule(P, css), rule(Li, {display: Display.None})]))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for value in [
+    "calc(1px",
+    "calc((1px + [2px",
+    "url(a b",
+    "\"a) b",
+    "f('a",
+    "{a: b",
+    "\"a\\",
+    "1px) 2px",
+    "1px; color: red",
+    "1px } b { x: y",
+    "/* a",
+    "calc(1px + (2px * 3))",
+    "\"a ( b\" [c] f('}')",
+  ] {
+    show(value)
+  }
+  let free = empty->unsafe("--x", "{ \"a")->unsafe("grid-area", "f(1")
+  Console.log(Html.Css.sheet([
+    media(Media.MinWidth(Raw("calc(1px")), [rule(P, free)]),
+    rule(Li, {fontFamily: "\"A", zIndex: 1}),
+  ]))
+  Console.log(Html.toString(Html.p([Html.css({width: Raw("calc(1px"), zIndex: 2})], [])))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+p {
+  width: calc(1px);
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: calc((1px + [2px]));
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: url(a b);
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a) b";
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: f('a');
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: a: b;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a";
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px 2px;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px color: red;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px  b  x: y;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: / a;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: calc(1px + (2px * 3));
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a ( b" [c] f('');
+  color: #333;
+}
+li {
+  display: none;
+}
+
+@media (min-width: calc(1px)) {
+  p {
+    --x:  "a";
+    grid-area: f(1);
+  }
+}
+li {
+  z-index: 1;
+  font-family: "A";
+}
+
+<p style="z-index: 2; width: calc(1px)"></p>
+"#);
+}
+
+#[test]
+fn files_in_memory_act_as_files_on_the_disk() {
+    // The same steps on the disk and inside `Fs.withMemory` print the same
+    // lines: a folder read or written as a file, a path below a file, a read
+    // past the end (which leaves the position), a file removed while it is
+    // open, one copied onto itself, and a write further than a file can be,
+    // which is an `Error` and takes no memory. The one difference is that
+    // in memory a file needs no folder made for it.
+    let files = workdir("fs_same");
+    let dir = files.join("work");
+    let dir = dir.to_str().unwrap();
+    let run = run(
+        "samefiles",
+        r##"let steps = (d: string): result<array<string>, Fs.fsError> => {
+  let mut out = []
+  let show = (r: result<'a, Fs.fsError>): string where 'a: Show => `${r}`
+  let open_ = (path: string, mode: Fs.mode) => Fs.openFile(path, ~mode)
+  try Fs.mkdir(`${d}/dir`, ~recursive=true)
+  try Fs.writeText(`${d}/file`, "abc")
+  out->Array.push(show(Fs.readText(`${d}/dir`)))
+  out->Array.push(show(Fs.readBytes(`${d}/file/x`)))
+  out->Array.push(show(Fs.writeText(`${d}/file/x`, "")))
+  out->Array.push(show(Fs.writeText(`${d}/dir`, "")))
+  out->Array.push(show(open_(`${d}/dir`, Fs.Read)->Result.flatMap(f => f->File.read(3))))
+  out->Array.push(show(open_(`${d}/dir`, Fs.Write)->Result.map(_ => 1)))
+  out->Array.push(show(open_(`${d}/file/x`, Fs.Append)->Result.map(_ => 1)))
+  out->Array.push(show(Fs.mkdir(`${d}/file`)))
+  out->Array.push(show(Fs.mkdir(`${d}/file/x`, ~recursive=true)))
+  out->Array.push(show(Fs.readDir(`${d}/file`)->Result.map(Array.length)))
+  out->Array.push(show(Fs.remove(`${d}/file/x`)))
+  out->Array.push(show(Fs.copy(`${d}/file`, `${d}/dir`)))
+  out->Array.push(show(Fs.copy(`${d}/dir`, `${d}/file`)))
+  // A file copied onto itself stays as it is.
+  out->Array.push(show(Fs.copy(`${d}/file`, `${d}/./file`)))
+  out->Array.push(show(Fs.readText(`${d}/file`)))
+  // A read past the end leaves the position, so the write goes there.
+  let f = try open_(`${d}/file`, Fs.ReadWrite)
+  out->Array.push(show(f->File.seek(5)))
+  out->Array.push(show(f->File.read(2)))
+  out->Array.push(show(f->File.seek(0, ~from=File.Current)))
+  out->Array.push(show(f->File.write("x")))
+  out->Array.push(show(Fs.readBytes(`${d}/file`)->Result.map(Bytes.toHex)))
+  let far = f->File.seek(4611686018427387904)->Result.flatMap(_ => f->File.write("x"))
+  out->Array.push(`a far write is an error: ${Result.isError(far)}`)
+  // A file that is gone stays gone, and can still be read where it is open.
+  try Fs.remove(`${d}/file`)
+  try Fs.mkdir(`${d}/file`)
+  let _ = try f->File.seek(0)
+  out->Array.push(show(f->File.write("z")))
+  let _ = try f->File.seek(0)
+  out->Array.push(show(f->File.read(3)->Result.map(Bytes.toHex)))
+  out->Array.push(show(Fs.readDir(`${d}/file`)->Result.map(Array.length)))
+  Ok(out)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let d = args->Array.at(0)->Option.getOr("")
+  let disk = try steps(d)
+  try Fs.remove(d, ~recursive=true)
+  let (memory, _) = Fs.withMemory(Map.make(), () => steps(d))
+  let memory = try memory
+  for line in memory {
+    Console.log(line)
+  }
+  Console.log(`the same on the disk: ${memory == disk}`)
+  if memory != disk {
+    Console.log(disk)
+  }
+  Fs.withMemory(Map.make(), () => Fs.writeText("no/folder/made", "x"))->Console.log
+  let both = Map.fromEntries([("logs", "a file"), ("logs/today", "and a folder")])
+  let _ = Fs.withMemory(both, () => ())
+  Ok()
+}
+"##,
+        &[dir],
+    );
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.status, 101);
+    insta::assert_snapshot!(run.stderr, @r#"
+panic: Fs.withMemory: "logs/today" cannot be there, since "logs" is a file
+  at hex/Fs.hex:136:5
+"#);
+    insta::assert_snapshot!(run.stdout.replace(dir, "<dir>"), @r#"
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file: File exists"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file: Not a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file: Not a directory"))
+Error(Other("<dir>/./file: Invalid argument"))
+Ok("abc")
+Ok(5)
+Ok()
+Ok(5)
+Ok()
+Ok("616263000078")
+a far write is an error: true
+Ok()
+Ok("7a6263")
+Ok(0)
+the same on the disk: true
+(Ok(), Map.fromEntries([("no/folder/made", "x")]))
+"#);
+}
+
+#[test]
+fn hex_test_fuzzes_every_number_and_json_type() {
+    // A target takes numbers of every width, `unit`, generic types, and
+    // types with their own JSON: an input is written by the names of its
+    // fields, whatever `@Json...` or an `impl Json.Codec` says, so every
+    // field is filled and read back. `-fuzz` with a target's whole name
+    // means that one, also when another name holds it. A type that only
+    // another module can build is refused, wherever it stands.
+    let types = r#"@deriving(Json)
+pub type wide = {
+  @Json.string id: int,
+  @Json.key("full_name") name: string,
+  @Json.skip cache?: int,
+  @Json.default(3) tries: int,
+}
+
+pub type hour = {hour: int}
+
+impl Json.Codec for hour = {
+  let toJson = (v: hour): Json.t => Json.string(`${v.hour}h`)
+  let fromJson = (_: Json.t): result<hour, Json.decodeError> => Ok({hour: 0})
+}
+
+pub type box<'a> = {value: 'a, more?: 'a}
+pub type rec tree<'a> = Node({left: tree<'a>, value: 'a, right: tree<'a>}) | Leaf | Both(box<'a>, u8)
+pub type rec expr = Add(pair) | Num(u8)
+and pair = {left: expr, right: expr}
+
+pub opaque type even = Even(int)
+pub let even = (n: int): even => Even(n * 2)
+"#;
+    let tests = r#"open Types
+
+let fuzzNumbers = (a: (i8, i16, i32, i64, i128), b: (u8, u16, u32, u64, u128), c: (f32, float), d: unit) =>
+  Test.equal((a, b, c, d), (a, b, c, d))
+
+let rec depth = (e: expr): int => switch e {
+| Add({left, right}) => 1 + Math.max(depth(left), depth(right))
+| Num(_) => 0
+}
+
+let fuzzTypes = (x: tree<box<string>>, y: expr, z: array<hour>) => {
+  Test.equal(x, x)
+  Test.equal(depth(y) >= 0 && z->Array.every(h => h == h), true)
+}
+
+let fuzzWide = (big: i128, w: wide, h: hour, small: f32) =>
+  if big < 0i128 && w.cache != None && w.id > 5 && h.hour > 20 && small > 1.0f32 {
+    Test.error("found")
+  }
+
+let fuzzWideToo = (n: u8) => Test.equal(n, n)
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let dir = test_package(
+        "fuzztypes",
+        &[
+            ("src/main.hex", main),
+            ("src/types.hex", types),
+            ("src/targets.test.hex", tests),
+        ],
+    );
+    for name in ["Numbers", "Types", "fuzzWideToo"] {
+        let held = hex_test_in(&dir, &["-fuzz", name, "-fuzztime", "2000x"]);
+        assert_eq!(held.status, 0, "{}{}", held.stdout, held.stderr);
+        assert!(
+            held.stdout.contains("2000 runs, no failure"),
+            "{}",
+            held.stdout
+        );
+    }
+    let found = hex_test_in(&dir, &["-fuzz", "fuzzWide", "-fuzztime", "60s"]);
+    assert_eq!(found.status, 1, "{}{}", found.stdout, found.stderr);
+    let kept: Vec<_> = std::fs::read_dir(dir.join("src/testdata/fuzz/fuzzWide"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    insta::assert_snapshot!(std::fs::read_to_string(&kept[0]).unwrap(), @r#"
+hex fuzz v1
+"-1"
+{"id":6,"name":"","cache":0,"tries":0}
+{"hour":21}
+47.0
+"#);
+    // The kept input is read back, and fails again.
+    let again = hex_test_in(&dir, &[]);
+    assert_eq!(again.status, 1, "{}{}", again.stdout, again.stderr);
+
+    // The compiler says which types a target can take.
+    std::fs::remove_dir_all(dir.join("src/testdata")).unwrap();
+    std::fs::write(
+        dir.join("src/targets.test.hex"),
+        "let fuzzEven = (n: Types.box<Types.even>) => Test.equal(n, n)\n",
+    )
+    .unwrap();
+    let wrong = hex_test_in(&dir, &[]);
+    assert_eq!(wrong.status, 1);
+    insta::assert_snapshot!(wrong.stderr, @r#"
+error: the fuzz target `fuzzEven` takes a value that cannot be fuzzed
+ --> src/targets.test.hex:1:5
+  |
+1 | let fuzzEven = (n: Types.box<Types.even>) => Test.equal(n, n)
+  |     ^^^^^^^^ `Types.box<Types.even>` holds `Types.even`, which cannot be generated
+  |
+  = help: a fuzz target takes numbers, `bool`, `char`, `string`, `bytes`, `unit`, and arrays, options, results, tuples, records and variants of them, but no `opaque` type of another module; build anything else inside the target from those
+
+hex: could not build `fuzztypes` (1 error)
+"#);
+    // One of its own module is built as any other.
+    std::fs::write(
+        dir.join("src/targets.test.hex"),
+        "opaque type id = Id(u8)\n\nlet fuzzId = (n: Types.box<id>) => Test.equal(n, n)\n",
+    )
+    .unwrap();
+    let own = hex_test_in(&dir, &["-fuzz", "Id", "-fuzztime", "500x"]);
+    assert_eq!(own.status, 0, "{}{}", own.stdout, own.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn http_test_and_mock_send_what_a_server_sends() {
+    // `Http.test` leaves the body of an answer to `HEAD` out, whatever
+    // answered: a route, a middleware, `onError`, no route at all, and the
+    // server itself after a panic. So does an answer of `Http.withMock`. A
+    // 204 and a 304 have none either, and what the server cannot send is the
+    // 500 it sends instead.
+    let tests = r#"let app = Http.router(~onError=e => Http.text(`failed: ${e}`, ~status=400))
+  ->Http.use((req, next) => if Http.Request.headers(req)->Http.Headers.has("x-shut") { Http.text("shut", ~status=403) } else { next(req) })
+  ->Http.get("/page", _ => Ok(Http.html(Html.p([], [Html.text("hi")]))))
+  ->Http.get("/fails", _ => Error("bad"))
+  ->Http.get("/panics", _ => panic("no"))
+  ->Http.get("/status/:n", req => {
+    let status = req->Http.param("n")->Int.parse->Option.getOr(0)
+    Ok(Http.text("a body", ~status))
+  })
+  ->Http.get("/split", _ => Ok({
+    ...Http.text("a body"),
+    headers: Http.Headers.fromArray([("location", "/x\u{d}\nset-cookie: a=1")]),
+  }))
+
+let ask = (path: string, ~headers=[]): (int, string) => {
+  let res = Http.test(app, Http.Request.head(path, ~headers))
+  (res.status, Http.Response.text(res))
+}
+
+let testHead = () => {
+  Test.equal(ask("/page"), (200, ""))
+  Test.equal(ask("/fails"), (400, ""))
+  Test.equal(ask("/page", ~headers=[("x-shut", "1")]), (403, ""))
+  Test.equal(ask("/nowhere"), (404, ""))
+  let (panicked, _) = Log.collect(() => ask("/panics"))
+  Test.equal(panicked, (500, ""))
+  let (asked, _) = Log.collect(() => Http.test(app, Http.Request.get("/panics")))
+  Test.equal(asked->Http.Response.text != "", true)
+}
+
+let testWhatTheServerSends = () => {
+  let get = (path: string): (int, string) => {
+    let res = Http.test(app, Http.Request.get(path))
+    (res.status, Http.Response.text(res))
+  }
+  Test.equal(get("/status/204"), (204, ""))
+  Test.equal(get("/status/304"), (304, ""))
+  Test.equal(get("/status/599"), (599, "a body"))
+  Test.equal(get("/status/600"), (500, "internal server error"))
+  Test.equal(get("/split"), (500, "internal server error"))
+}
+
+let testMockedHead = () => {
+  let routes = [
+    ("http://h/a", Http.text("a body")),
+    ("http://h/b", {...Http.text("a body"), status: 204}),
+  ]
+  let fetched = (url: string, method: string): string =>
+    Http.fetch(url, ~method)->Result.map(Http.Response.text)->Result.getOr("failed")
+  let (got, _) = Http.withMock(routes, () => (
+    fetched("http://h/a", "GET"),
+    fetched("http://h/a", "HEAD"),
+    fetched("http://h/b", "GET"),
+  ))
+  Test.equal(got, ("a body", "", ""))
+}
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "httphead",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ok    httphead  3 tests  <t>\n");
+}
+
+#[test]
+fn page_tests_send_what_a_browser_sends() {
+    // The fields a form sends are those of HTML's "constructing the entry
+    // list": line ends as CR LF, no disabled field (in a disabled
+    // `fieldset` too, but for its first `legend`), no disabled option, one
+    // radio button of a name, a slider and a number as their `input` holds
+    // them. The button that sends it may give its own method, address and
+    // encoding. What a visitor cannot do is a failure.
+    let tests = r#"open Html
+
+let app = (fields: array<Html.t>, more: array<Attr.t>) => {
+  let form = form(
+    Array.concat([method("post"), action("/p")], more),
+    Array.concat(fields, [button([], [text("Go")])]),
+  )
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(form)))
+  ->Http.get("/q", _ => Ok(Http.text("asked")))
+  ->Http.post("/p", req => {
+    let kind = Http.Request.headers(req)->Http.Headers.get("content-type")->Option.getOr("")
+    let kind = kind->String.split(";")->Array.unsafeGet(0)
+    Ok(Http.text(`${kind} ${Http.Request.text(req)}`))
+  })
+}
+
+let press = (s: PageTest.t, label: string): PageTest.t =>
+  s->PageTest.click(PageTest.Role(PageTest.Button, label))
+
+let sent = (fields: array<Html.t>, ~more=[]): string => {
+  let answer = PageTest.visit(app(fields, more), "/")->press("Go")->PageTest.response
+  answer->Http.Response.text->String.replace("application/x-www-form-urlencoded ", "")
+}
+
+let off = disabled(true)
+let on = checked(true)
+let typed = (kind: string, v: string, more: array<Attr.t>) =>
+  input(Array.concat([name("x"), type_(kind), value(v)], more))
+
+let testLineEnds = () => {
+  Test.equal(sent([textarea([name("t")], [text("a\nb\u{d}\nc\u{d}d")])]), "t=a%0D%0Ab%0D%0Ac%0D%0Ad")
+  Test.equal(sent([typed("hidden", "a\nb", [])]), "x=a%0D%0Ab")
+  // One line holds no line end.
+  Test.equal(sent([typed("text", "a\nb", [])]), "x=ab")
+  Test.equal(sent([typed("text", "it's (~!*)", [])]), "x=it%27s+%28%7E%21*%29")
+}
+
+let testDisabled = () => {
+  let field = (n: string) => input([name(n), value("1")])
+  let set = fieldset([off], [
+    legend([], [field("in-legend")]),
+    legend([], [field("second")]),
+    field("a"),
+    fieldset([], [legend([], [field("nested")])]),
+  ])
+  Test.equal(sent([set, field("b"), input([name("c"), off])]), "in-legend=1&b=1")
+  let choose = select([name("s")], [
+    option([off], [text("Choose")]),
+    optgroup([off], [option([], [text("One")])]),
+    option([], [text("Two")]),
+  ])
+  Test.equal(sent([choose]), "s=Two")
+  Test.equal(sent([select([name("s")], [option([off, selected(true)], [text("No")])])]), "")
+}
+
+let testChosen = () => {
+  let radio = (v: string, more: array<Attr.t>) =>
+    input(Array.concat([type_("radio"), name("r"), value(v)], more))
+  Test.equal(sent([radio("1", [on]), radio("2", [on]), radio("3", [])]), "r=2")
+  let one = [option([selected(true)], [text("a")]), option([selected(true)], [text("b")])]
+  Test.equal(sent([select([name("s")], one)]), "s=b")
+  Test.equal(sent([select([name("s"), multiple(true)], one)]), "s=a&s=b")
+  Test.equal(sent([select([name("s")], [option([], [text("  two \n words ")])])]), "s=two+words")
+}
+
+let testWhatAFieldHolds = () => {
+  Test.equal(sent([typed("number", "12a", [])]), "x=")
+  Test.equal(sent([typed("number", "1e2", [])]), "x=1e2")
+  Test.equal(sent([typed("range", "", [])]), "x=50")
+  Test.equal(sent([typed("range", "7", [Attr.custom("max", "5")])]), "x=5")
+  Test.equal(sent([typed("color", "red", [])]), "x=%23000000")
+  Test.equal(sent([typed("date", "2023-02-29", [])]), "x=")
+  Test.equal(sent([typed("email", " a@b.c ", [])]), "x=a%40b.c")
+  Test.equal(sent([input([type_("checkbox"), name("x"), on])]), "x=on")
+  Test.equal(sent([input([type_("file"), name("x")])]), "x=")
+  Test.equal(sent([input([type_("hidden"), name("_charset_"), value("?")])]), "_charset_=UTF-8")
+  Test.equal(sent([input([value("no name")]), button([name("b"), value("other")], [text("B")])]), "")
+}
+
+let testEncodings = () => {
+  let fields = [typed("hidden", "a\nb", [])]
+  Test.equal(sent(fields, ~more=[enctype("text/plain")]), "text/plain x=a\u{d}\nb\u{d}\n")
+  Test.equal(sent(fields, ~more=[enctype("what")]), "x=a%0D%0Ab")
+  let parts = sent(fields, ~more=[enctype("Multipart/Form-Data")])
+  Test.equal(parts->String.startsWith("multipart/form-data --"), true)
+  Test.equal(parts->String.includes("name=\"x\"\u{d}\n\u{d}\na\u{d}\nb\u{d}\n--"), true)
+}
+
+let testTheButtonDecides = () => {
+  let own = (label: string, more: array<Attr.t>) => button(more, [text(label)])
+  let s = PageTest.visit(app([
+    input([type_("hidden"), name("x"), value("1")]),
+    own("Ask", [Attr.custom("formmethod", "get"), Attr.custom("formaction", "/q?old=1#end")]),
+    own("Plain", [name("b"), value("2"), Attr.custom("formenctype", "text/plain")]),
+    own("Off", [off]),
+  ], []), "/")
+  Test.equal(s->press("Ask")->PageTest.path, "/q?x=1#end")
+  let plain = s->press("Plain")->PageTest.response->Http.Response.text
+  Test.equal(plain, "text/plain x=1\u{d}\nb=2\u{d}\n")
+}
+
+let testADialogClosesAndSendsNothing = () => {
+  let asked = dialog([Attr.custom("open", ""), id("d")], [
+    form([Attr.custom("method", "dialog")], [button([], [text("Close")])]),
+  ])
+  let s = PageTest.visit(Http.router()->Http.get("/", _ => Ok(Http.html(asked))), "/")
+  let shown = PageTest.Css(Html.Css.Selector.And([
+    Html.Css.Selector.Id("d"),
+    Html.Css.Selector.Attribute("open"),
+  ]))
+  Test.equal(s->PageTest.count(shown), 1)
+  Test.equal(s->press("Close")->PageTest.count(shown), 0)
+}
+
+let visitor = () => PageTest.visit(app([
+  Html.label([], [text("Fixed"), input([name("f"), readonly(true)])]),
+  Html.label([], [text("Shut"), input([name("s"), type_("checkbox"), off])]),
+  Html.label([], [text("Kind"), select([name("k")], [
+    option([], [text("One")]),
+    option([off], [text("Two")]),
+  ])]),
+  button([off], [text("Never")]),
+], []), "/")
+
+let testADisabledButton = () => { let _ = visitor()->press("Never") }
+let testADisabledBox = () => { let _ = visitor()->PageTest.check(PageTest.Label("Shut")) }
+let testAReadonlyField = () => { let _ = visitor()->PageTest.fill(PageTest.Label("Fixed"), "x") }
+let testADisabledChoice = () => { let _ = visitor()->PageTest.select(PageTest.Label("Kind"), "Two") }
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pageentries",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+--- FAIL: testADisabledButton
+    src/main.test.hex:19:3: button "Never" is disabled: a click on it does nothing
+      steps: visit /
+      GET / answered 200
+--- FAIL: testADisabledBox
+    src/main.test.hex:127:40: input[name=s] "Shut" is disabled: it cannot be checked or cleared
+      steps: visit /
+      GET / answered 200
+--- FAIL: testAReadonlyField
+    src/main.test.hex:128:42: input[name=f] "Fixed" is readonly: nothing can be typed in it
+      steps: visit /
+      GET / answered 200
+--- FAIL: testADisabledChoice
+    src/main.test.hex:129:43: the option "Two" of select[name=k] "Kind" is disabled: it cannot be chosen
+      steps: visit /
+      GET / answered 200
+FAIL  pageentries  4 of 11 tests failed  <t>
+"#);
+}
+
+#[test]
+fn page_tests_read_addresses_as_a_browser() {
+    // A link, a form and a redirect lead where `Url.parse` says, from the
+    // page they are on or its `base`. A redirect is followed as `Http.fetch`
+    // follows it: only a 303, and a 301 or 302 of a POST, turns into a GET.
+    // Twenty in a row are followed, and one more is a failure.
+    let tests = r##"let link = (href: string) => Html.a([Attr.custom("href", href)], [Html.text("go")])
+
+let go = (href: string, from: string, ~base=?): string => {
+  let head = base->Option.map(b => Html.base([Html.href(b)]))->Option.getOr(Html.text(""))
+  let page = _ => Ok(Http.html(Html.fragment([head, link(href)])))
+  let app: Http.router<string> = Http.router()->Http.get("/a", page)->Http.get("/a/b", page)
+  PageTest.visit(app, from)->PageTest.click(PageTest.Role(PageTest.Link, "go"))->PageTest.path
+}
+
+let testLinks = () => {
+  for (href, from, to_) in [
+    ("?sort=name:asc", "/a", "/a?sort=name:asc"),
+    ("login?next=http://h/x", "/a", "/login?next=http://h/x"),
+    ("x?file=a/../b", "/a", "/x?file=a/../b"),
+    ("..", "/a/b", "/"),
+    ("/x/../a", "/a/b", "/a"),
+    ("c", "/a/b", "/a/c"),
+    ("./%2e%2e/c", "/a/b", "/c"),
+    ("#part", "/a/b?q=1", "/a/b?q=1#part"),
+    ("", "/a/b?q=1", "/a/b?q=1"),
+    ("\\x y\n", "/a", "/x%20y"),
+    ("  /x  ", "/a", "/x"),
+    ("//other.example/x", "/a", "http://other.example/x"),
+    ("HTTPS://Other.example", "/a", "https://other.example/"),
+    ("mailto:a@b.c", "/a", "mailto:a@b.c"),
+  ] {
+    Test.equal((href, go(href, from)), (href, to_))
+  }
+  Test.equal(go("x", "/a", ~base="/deep/er/"), "/deep/er/x")
+  Test.equal(go("x", "/a/b", ~base="https://cdn.example/y"), "https://cdn.example/x")
+}
+
+let to_ = (status: int, location: string): result<Http.response, string> =>
+  Ok({...Http.text("", ~status), headers: Http.Headers.fromArray([("location", location)])})
+
+let seen = (method: string) => (req: Http.request): result<Http.response, string> =>
+  Ok(Http.text(`${method} ${Http.Request.text(req)}`))
+
+let status = (req: Http.request): int => req->Http.param("status")->Int.parse->Option.getOr(0)
+
+let turns = (req: Http.request): result<Http.response, string> => {
+  let left = req->Http.param("left")->Int.parse->Option.getOr(0)
+  if left == 0 { Ok(Http.text("there")) } else { to_(302, `${left - 1}`) }
+}
+
+let app =
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Html.div([], [301, 302, 303, 307, 308]->Array.flatMap(n => [
+    Html.form([Html.method("post"), Html.action(`/to/${n}`)], [
+      Html.input([Html.type_("hidden"), Html.name("x"), Html.value("1")]),
+      Html.button([], [Html.text(`post ${n}`)]),
+    ]),
+    Html.button([Attr.custom("hx-delete", `/to/${n}`)], [Html.text(`delete ${n}`)]),
+  ])))))
+  ->Http.post("/to/:status", req => to_(status(req), "../seen#here"))
+  ->Http.delete("/to/:status", req => to_(status(req), "/seen"))
+  ->Http.get("/seen", seen("GET"))
+  ->Http.post("/seen", seen("POST"))
+  ->Http.delete("/seen", seen("DELETE"))
+  ->Http.get("/turns/:left", turns)
+  ->Http.get("/nowhere", _ => to_(302, "http://[x"))
+
+let press = (label: string): string =>
+  PageTest.visit(app, "/")
+  ->PageTest.click(PageTest.Role(PageTest.Button, label))
+  ->PageTest.response
+  ->Http.Response.text
+
+let testRedirects = () => {
+  Test.equal([301, 302, 303, 307, 308]->Array.map(n => press(`post ${n}`)), [
+    "GET ", "GET ", "GET ", "POST x=1", "POST x=1",
+  ])
+  Test.equal([301, 302, 303, 307, 308]->Array.map(n => press(`delete ${n}`)), [
+    "DELETE ", "DELETE ", "GET ", "DELETE ", "DELETE ",
+  ])
+  let s = PageTest.visit(app, "/")->PageTest.click(PageTest.Role(PageTest.Button, "post 303"))
+  Test.equal(s->PageTest.path, "/seen#here")
+  Test.equal(PageTest.visit(app, "/turns/20")->PageTest.path, "/turns/0")
+}
+
+let testOneRedirectTooMany = () => { let _ = PageTest.visit(app, "/turns/21") }
+let testARedirectToNoAddress = () => { let _ = PageTest.visit(app, "/nowhere") }
+let testALinkToNoAddress = () => { let _ = go("http://a b/", "/a") }
+"##;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pageaddresses",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+--- FAIL: testOneRedirectTooMany
+    src/main.test.hex:81:46: more than 20 redirects in a row: /turns/21 > /turns/20 > /turns/19 > /turns/18 > /turns/17 > /turns/16 > /turns/15 > /turns/14 > /turns/13 > /turns/12 > /turns/11 > /turns/10 > /turns/9 > /turns/8 > /turns/7 > /turns/6 > /turns/5 > /turns/4 > /turns/3 > /turns/2 > /turns/1 > /turns/0
+      steps: visit /turns/21
+      GET /turns/1 answered 302
+--- FAIL: testARedirectToNoAddress
+    src/main.test.hex:82:48: the redirect of /nowhere leads to "http://[x", which is no address
+      steps: visit /nowhere
+      GET /nowhere answered 302
+--- FAIL: testALinkToNoAddress
+    src/main.test.hex:7:3: a link leads to "http://a b/", which is no address
+      steps: visit /a
+      GET /a answered 200
+FAIL  pageaddresses  3 of 5 tests failed  <t>
 "#);
 }

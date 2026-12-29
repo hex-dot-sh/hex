@@ -440,6 +440,7 @@ let inside = (at: array<int>, scope: array<int>): bool =>
 let collapse = (text: string): string =>
   text
   ->String.replaceAll("\n", " ")
+  ->String.replaceAll("\u{c}", " ")
   ->String.replaceAll("\t", " ")
   ->String.replaceAll("\u{d}", " ")
   ->String.split(" ")
@@ -706,6 +707,162 @@ let nameOf = (names: names, e: el): string => {
   collapse(textOf(children(e.me.node), true, true))
 }
 
+// ---- Forms ----------------------------------------------------------------
+
+// Every element of `nodes`, the unseen too (a hidden field goes with its
+// form), but not what a `template` holds.
+let rec every = (
+  nodes: array<Html.Node.t>,
+  at: array<int>,
+  ups: array<info>,
+): array<el> => {
+  let mut found = []
+  for (i, me) in infos(nodes) {
+    if me.tag != "template" {
+      let here = Array.concat(at, [i])
+      found->Array.push({at: here, me, ups})
+      for e in every(children(me.node), here, Array.concat(ups, [me])) {
+        found->Array.push(e)
+      }
+    }
+  }
+  found
+}
+
+// The place of the form `e` belongs to: its `form` attribute's, else the
+// form around it.
+let formOf = (all: array<el>, e: el): option<el> =>
+  switch attr(e.me.attributes, "form") {
+  | Some(id) =>
+    all
+    ->Array.find(f => attr(f.me.attributes, "id") == Some(id))
+    ->Option.filter(f => f.me.tag == "form")
+  | None => {
+    let mut found = None
+    let mut k = Array.length(e.ups) - 1
+    while found == None && k >= 0 {
+      switch e.ups->Array.get(k) {
+      | Some(u) if u.tag == "form" => {
+        let place = e.at->Array.slice(0, k + 1)
+        found = all->Array.find(f => f.at == place)
+      }
+      | _ => ()
+      }
+      k = k - 1
+    }
+    found
+  }
+  }
+
+let typeOf = (e: el): string => lower(e.me.attributes, "type")
+
+let fieldTags = ["input", "select", "textarea", "button"]
+
+// Whether a `fieldset` among `ups` disables `me`, inside it: one that is
+// `disabled`, unless `me` is in its first `legend`.
+let inDisabledSet = (me: info, ups: array<info>): bool => {
+  let line = Array.concat(ups, [me])
+  ups
+  ->Array.mapWithIndex((u, k) =>
+    if u.tag == "fieldset" && has(u.attributes, "disabled") {
+      let legend =
+        infos(children(u.node))->Array.find(((_, c)) => c.tag == "legend")
+      let within = line->Array.get(k + 1)->Option.map(c => c.index)
+      legend == None || legend->Option.map(((_, c)) => c.index) != within
+    } else {
+      false
+    }
+  )
+  ->Array.includes(true)
+}
+
+// Whether `me`, with `ups` around it, is disabled (`:disabled`): by its own
+// attribute, by the `fieldset` around it, or, an `option`, by its
+// `optgroup`.
+let isDisabled = (me: info, ups: array<info>): bool => {
+  let own = has(me.attributes, "disabled")
+  if fieldTags->Array.includes(me.tag) || me.tag == "fieldset" {
+    own || inDisabledSet(me, ups)
+  } else if me.tag == "option" {
+    let set = ups->Array.findLast(u => u.tag == "optgroup")
+    own || set->Option.map(u => has(u.attributes, "disabled"))->Option.getOr(false)
+  } else {
+    own && me.tag == "optgroup"
+  }
+}
+
+// The options of the `select` whose element is `me`, at `at`.
+let optionsOf = (me: info, at: array<int>): array<el> =>
+  every(children(me.node), at, [])->Array.filter(o => o.me.tag == "option")
+
+// Those of `options` that are chosen in the `select` with `attrs`: the ones
+// that are `selected`, of which one with no `multiple` keeps the last; when
+// there is none, a `select` that drops down has its first that is not
+// disabled.
+let chosenOf = (attrs: array<(string, string)>, options: array<el>): array<el> => {
+  let selected = options->Array.filter(o => has(o.me.attributes, "selected"))
+  let n = Array.length(selected)
+  if has(attrs, "multiple") { return selected }
+  if n > 0 { return selected->Array.slice(n - 1, n) }
+  let size = attr(attrs, "size")->Option.flatMap(v => Int.parse(String.trim(v)))
+  if size->Option.getOr(0) > 1 { return [] }
+  options->Array.filter(o => !isDisabled(o.me, o.ups))->Array.slice(0, 1)
+}
+
+// The radio buttons of `all` that go with `e`: the same name, in the same
+// form. One with no name goes with no other.
+let groupOf = (all: array<el>, e: el): array<el> => {
+  let mine = formOf(all, e)->Option.map(f => f.at)
+  let name = attr(e.me.attributes, "name")->Option.getOr("")
+  all->Array.filter(r =>
+    r.at == e.at
+      || name != ""
+        && r.me.tag == "input"
+        && typeOf(r) == "radio"
+        && attr(r.me.attributes, "name") == Some(name)
+        && formOf(all, r)->Option.map(f => f.at) == mine
+  )
+}
+
+// Whether the radio button `e` is checked: of those that go together only
+// the last that is `checked` stays so.
+let radioChecked = (all: array<el>, e: el): bool =>
+  groupOf(all, e)
+  ->Array.findLast(r => has(r.me.attributes, "checked"))
+  ->Option.map(r => r.at) == Some(e.at)
+
+// Whether `me`, with `ups` around it, is checked or chosen (`:checked`).
+let isChecked = (me: info, ups: array<info>): bool => {
+  // The place of an element below the first `skip` around it, by the
+  // places among elements, which `info` has.
+  let place = (ups: array<info>, me: info, skip: int): array<int> =>
+    Array.concat(ups->Array.slice(skip, Array.length(ups)), [me])->Array.map(u => u.index)
+  switch (me.tag, lower(me.attributes, "type")) {
+  | ("input", "checkbox") => has(me.attributes, "checked")
+  | ("input", "radio") =>
+    has(me.attributes, "checked") && switch ups->Array.get(0) {
+    | Some(root) => {
+      let all = every([root.node], [], [])
+      let here = place(ups, me, 1)
+      let mine = all->Array.find(e => Array.length(e.ups) > 0 && place(e.ups, e.me, 1) == here)
+      mine->Option.map(e => radioChecked(all, e))->Option.getOr(true)
+    }
+    | None => true
+    }
+  | ("option", _) =>
+    switch ups->Array.findLastIndex(u => u.tag == "select") {
+    | Some(k) => {
+      let list = ups->Array.unsafeGet(k)
+      let here = place(ups, me, k + 1)
+      chosenOf(list.attributes, optionsOf(list, []))
+      ->Array.some(o => place(o.ups, o.me, 0) == here)
+    }
+    | None => has(me.attributes, "selected")
+    }
+  | _ => false
+  }
+}
+
 // ---- Selectors ------------------------------------------------------------
 
 let classes = (attrs: array<(string, string)>): array<string> =>
@@ -745,9 +902,8 @@ let rec matches = (
   | Html.Css.Selector.Custom(name) => me.tag == name
   | Html.Css.Selector.Root => me.tag == "html" && Array.length(ups) == 0
   | Html.Css.Selector.Universal => true
-  | Html.Css.Selector.Checked =>
-    has(me.attributes, "checked") || has(me.attributes, "selected")
-  | Html.Css.Selector.Disabled => has(me.attributes, "disabled")
+  | Html.Css.Selector.Checked => isChecked(me, ups)
+  | Html.Css.Selector.Disabled => isDisabled(me, ups)
   | Html.Css.Selector.FirstChild => me.index == 1
   | Html.Css.Selector.LastChild => me.index == me.count
   | Html.Css.Selector.NthChild(a, b) =>
@@ -856,16 +1012,50 @@ let search = (v: view, l: locator): array<el> =>
   | Css(selector) => v.elements->Array.filter(e => matches(selector, e.me, e.ups))
   }
 
-// Whether `address` is outside the app: one with a scheme, or `//host`.
-let outside = (address: string): bool =>
-  address->String.startsWith("//")
-    || switch address->String.indexOf(":") {
-    | Some(i) => {
-      let slash = address->String.indexOf("/")->Option.getOr(String.length(address))
-      i < slash
+// Where the app is while it is tested, to read addresses with `Url`: a host
+// that is nobody's, so an address that names a host is outside the app.
+let home = "http://pagetest.invalid"
+
+// Whether `address`, one that `resolve` gave, is outside the app: in the
+// app an address is a path.
+let outside = (address: string): bool => !(address->String.startsWith("/"))
+
+// `href` read from the page at `base`, as a browser reads it: the path, the
+// query and the fragment of an address in the app, and the whole of one
+// outside it. `None` when it is no address.
+let resolve = (base: string, href: string): option<string> => {
+  let from = if outside(base) { base } else { `${home}${base}` }
+  switch Url.parse(href, ~base=from) {
+  | Ok(url) => {
+    let whole = Url.href(url)
+    if Url.origin(url) == home {
+      // What comes after the host: its first `/` past `http://`.
+      let rest = whole->String.unsafeSlice(7, String.length(whole))
+      let path = rest->String.indexOf("/")->Option.getOr(0)
+      Some(rest->String.unsafeSlice(path, String.length(rest)))
+    } else {
+      Some(whole)
     }
-    | None => false
-    }
+  }
+  | Error(_) => None
+  }
+}
+
+// `address` and its fragment, with the `#`, or an empty one.
+let fragmentOf = (address: string): (string, string) =>
+  switch address->String.indexOf("#") {
+  | Some(i) => (
+    address->String.unsafeSlice(0, i),
+    address->String.unsafeSlice(i, String.length(address)),
+  )
+  | None => (address, "")
+  }
+
+// `address` without its fragment: what a request asks for.
+let wire = (address: string): string => {
+  let (bare, _) = fragmentOf(address)
+  bare
+}
 
 // ---- Messages -------------------------------------------------------------
 
@@ -1196,53 +1386,79 @@ let cookieHeader = (jar: array<cookie>, target: string): option<string> => {
 type ask = {
   method: string,
   target: string,
-  form: option<Form.t>,
+  // The bytes and their content type.
+  body: option<(bytes, string)>,
   headers: array<(string, string)>,
 }
 
+// The address the page of `s` reads its addresses from: its own, or that of
+// its `base`.
+let baseOf = (s: t): string =>
+  every(s.page->Option.getOr([]), [], [])
+  ->Array.find(e => e.me.tag == "base" && has(e.me.attributes, "href"))
+  ->Option.flatMap(e => attr(e.me.attributes, "href"))
+  ->Option.flatMap(href => resolve(s.address, href))
+  ->Option.getOr(s.address)
+
+// Where `href` leads from `base`; a failure when it is no address, which
+// `what` names: `a link`, `a redirect`.
+let leads = (s: t, base: string, href: string, what: string, at: string): option<string> => {
+  let found = resolve(base, href)
+  if found == None {
+    fail(s, [`${what} leads to "${cut(href, 200)}", which is no address`], at)
+  }
+  found
+}
+
 let requestOf = (jar: array<cookie>, a: ask): Http.request => {
-  let headers = switch cookieHeader(jar, a.target) {
+  let target = wire(a.target)
+  let headers = switch cookieHeader(jar, target) {
   | Some(c) => Array.concat(a.headers, [("cookie", c)])
   | None => a.headers
   }
-  switch (a.method, a.form) {
-  | ("GET", _) => Http.Request.get(a.target, ~headers)
-  | ("DELETE", _) => Http.Request.delete(a.target, ~headers)
-  | ("POST", Some(form)) => Http.Request.post(a.target, ~form, ~headers)
-  | ("POST", None) => Http.Request.post(a.target, ~headers)
-  | ("PUT", Some(form)) => Http.Request.put(a.target, ~form, ~headers)
-  | ("PUT", None) => Http.Request.put(a.target, ~headers)
-  | ("PATCH", Some(form)) => Http.Request.patch(a.target, ~form, ~headers)
-  | ("PATCH", None) => Http.Request.patch(a.target, ~headers)
-  | (_, Some(form)) => Http.Request.query(a.target, ~form, ~headers)
-  | (_, None) => Http.Request.query(a.target, ~headers)
-  }
+  Http.sent(a.method, target, a.body, headers)
 }
 
-// `href` read from the page at `base`, as a browser reads it.
-let resolve = (base: string, href: string): string => {
-  let bare = base->String.split("#")->Array.get(0)->Option.getOr(base)
-  let path = bare->String.split("?")->Array.get(0)->Option.getOr(bare)
-  if href == "" {
-    bare
-  } else if outside(href) || href->String.startsWith("/") {
-    href
-  } else if href->String.startsWith("?") {
-    `${path}${href}`
-  } else if href->String.startsWith("#") {
-    `${bare}${href}`
-  } else {
-    let mut parts = path->String.split("/")
-    let _ = parts->Array.pop
-    for piece in href->String.split("/") {
-      if piece == ".." {
-        if Array.length(parts) > 1 { let _ = parts->Array.pop }
-      } else if piece != "." {
-        parts->Array.push(piece)
-      }
-    }
-    parts->Array.join("/")
+// The cookies of `s` after the answer `res` to `a`.
+let jarAfter = (s: t, a: ask, res: Http.response): array<cookie> =>
+  Http.Headers.entries(res.headers)
+  ->Array.filter(((n, _)) => String.toLowerCase(n) == "set-cookie")
+  ->Array.reduce(s.cookies, (jar, (_, v)) => setFrom(jar, v, wire(a.target)))
+
+let redirects = [301, 302, 303, 307, 308]
+
+// The address the answer `res` to `a` redirects to, if it does. One with no
+// fragment keeps the fragment of the address before it.
+let redirectOf = (s: t, a: ask, res: Http.response, at: string): option<string> =>
+  switch Http.Headers.get(res.headers, "location") {
+  | Some(location) if redirects->Array.includes(res.status) =>
+    leads(s, a.target, location, `the redirect of ${wire(a.target)}`, at)->Option.map(next => {
+      let (_, before) = fragmentOf(a.target)
+      if next->String.includes("#") { next } else { `${next}${before}` }
+    })
+  | _ => None
   }
+
+// The request after a redirect with `status` to `next`, as `Http.fetch` and
+// a browser make it: a 303, or a 301 or 302 of a POST, becomes a GET with
+// no body; any other stays what it is.
+let redirected = (a: ask, status: int, next: string): ask =>
+  if status == 303 && a.method != "HEAD"
+    || (status == 301 || status == 302) && a.method == "POST" {
+    {...a, method: "GET", target: next, body: None}
+  } else {
+    {...a, target: next}
+  }
+
+// Whether one more redirect, to `next`, is one too many: `hops` are the
+// address asked for and those redirected to so far.
+let endless = (s: t, hops: array<string>, next: string, at: string): bool => {
+  let over = Array.length(hops) > 20
+  if over {
+    let trail = Array.concat(hops, [next])->Array.join(" > ")
+    fail(s, [`more than 20 redirects in a row: ${trail}`], at)
+  }
+  over
 }
 
 // ---- Changing the page ----------------------------------------------------
@@ -1298,51 +1514,6 @@ let setChildren = (n: Html.Node.t, children: array<Html.Node.t>): Html.Node.t =>
   | other => other
   }
 
-// ---- Forms ----------------------------------------------------------------
-
-// Every element of `nodes`, the unseen too (a hidden field goes with its
-// form), but not what a `template` holds.
-let rec every = (
-  nodes: array<Html.Node.t>,
-  at: array<int>,
-  ups: array<info>,
-): array<el> => {
-  let mut found = []
-  for (i, me) in infos(nodes) {
-    if me.tag != "template" {
-      let here = Array.concat(at, [i])
-      found->Array.push({at: here, me, ups})
-      for e in every(children(me.node), here, Array.concat(ups, [me])) {
-        found->Array.push(e)
-      }
-    }
-  }
-  found
-}
-
-// The place of the form `e` belongs to: its `form` attribute's, else the
-// form around it.
-let formOf = (all: array<el>, e: el): option<el> =>
-  switch attr(e.me.attributes, "form") {
-  | Some(id) =>
-    all->Array.find(f => f.me.tag == "form" && attr(f.me.attributes, "id") == Some(id))
-  | None => {
-    let mut found = None
-    let mut k = Array.length(e.ups) - 1
-    while found == None && k >= 0 {
-      switch e.ups->Array.get(k) {
-      | Some(u) if u.tag == "form" => {
-        let place = e.at->Array.slice(0, k + 1)
-        found = all->Array.find(f => f.at == place)
-      }
-      | _ => ()
-      }
-      k = k - 1
-    }
-    found
-  }
-  }
-
 let verbs = ["get", "post", "put", "patch", "delete", "query"]
 
 // The mark of an element with a `load` trigger that has just entered the
@@ -1392,8 +1563,6 @@ let answered = (
 
 // ---- Navigating -----------------------------------------------------------
 
-let redirects = [301, 302, 303, 307, 308]
-
 // The session after sending `a`, with the cookies the answer sets, and the
 // redirects it leads to followed as a browser follows them; `hops` are the
 // addresses so far.
@@ -1405,58 +1574,197 @@ let rec follow = (
   at: string,
 ): t => {
   let res = s.send(requestOf(s.cookies, a))
-  let jar =
-    Http.Headers.entries(res.headers)
-    ->Array.filter(((n, _)) => String.toLowerCase(n) == "set-cookie")
-    ->Array.reduce(s.cookies, (j, (_, v)) => setFrom(j, v, a.target))
-  let now = answered({...s, cookies: jar}, `${a.method} ${a.target}`, a.target, res, step)
-  let location = Http.Headers.get(res.headers, "location")
-  switch location {
-  | Some(loc) if redirects->Array.includes(res.status) => {
-    let next = resolve(a.target, loc)
-    if outside(next) {
-      return {...now, address: next, page: None}
-    }
-    if Array.length(hops) >= 20 {
-      let trail = Array.concat(hops, [next])->Array.join(" > ")
-      fail(now, [`more than 20 redirects in a row: ${trail}`], at)
-      return now
-    }
-    let keep = res.status == 307 || res.status == 308
-    let method = if keep || a.method == "HEAD" { a.method } else { "GET" }
-    let form = if keep { a.form } else { None }
+  let asked = `${a.method} ${wire(a.target)}`
+  let now = answered({...s, cookies: jarAfter(s, a, res)}, asked, a.target, res, step)
+  switch redirectOf(now, a, res, at) {
+  | Some(next) if outside(next) => {...now, address: next, page: None}
+  | Some(next) if !endless(now, hops, next, at) => {
     let again = {...now, steps: s.steps}
-    follow(again, {...a, method, target: next, form}, step, Array.concat(hops, [next]), at)
+    follow(again, redirected(a, res.status, next), step, Array.concat(hops, [next]), at)
   }
   | _ => now
   }
 }
 
-// The session after opening `target`, as a browser given the address does.
-let open_ = (s: t, target: string, step: string, at: string): t =>
-  if outside(target) {
+// The session after sending `a`, which leaves the app when its address is
+// outside it.
+let sendTo = (s: t, a: ask, step: string, at: string): t =>
+  if outside(a.target) {
     let mut steps = s.steps
     steps->Array.push(step)
-    {...s, address: target, page: None, scope: None, steps}
+    {...s, address: a.target, page: None, scope: None, steps}
   } else {
-    follow(s, {method: "GET", target, form: None, headers: []}, step, [target], at)
+    follow(s, a, step, [a.target], at)
   }
 
+// The session after opening `target`, as a browser given the address does.
+let open_ = (s: t, target: string, step: string, at: string): t =>
+  sendTo(s, {method: "GET", target, body: None, headers: []}, step, at)
 
 // ---- Fields ---------------------------------------------------------------
 
-let typeOf = (e: el): string => lower(e.me.attributes, "type")
+// Whether the whole of `text` has the form of the pattern `like`.
+let fits = (text: string, like: string): bool =>
+  switch Regex.make(`^(?:${like})$`) {
+  | Ok(re) => Regex.test(re, text)
+  | Error(_) => false
+  }
 
-// The query of a form sent with `GET`, as `Http.Request.post` writes the
-// body of one.
-let formQuery = (f: Form.t): string => {
-  let enc = (text: string) =>
-    Url.encodeURIComponent(text)->String.replaceAll("%20", "+")
-  Form.entries(f)->Array.map(((n, v)) => `${enc(n)}=${enc(v)}`)->Array.join("&")
+// The number `text` is as HTML writes one, if it is one.
+let numberOf = (text: string): option<float> =>
+  if fits(text, "-?(\\d+(\\.\\d+)?|\\.\\d+)([eE][+-]?\\d+)?") {
+    Float.parse(text)
+  } else {
+    None
+  }
+
+// Whether `text` is a day of the calendar, `2024-02-29`.
+let isDay = (text: string): bool => {
+  let parts = text->String.split("-")->Array.map(p => Int.parse(p)->Option.getOr(0))
+  switch parts {
+  | [year, month, day] if fits(text, "\\d{4,}-\\d\\d-\\d\\d") && month >= 1 && month <= 12 => {
+    let leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0
+    let days = switch month {
+    | 2 => if leap { 29 } else { 28 }
+    | 4 | 6 | 9 | 11 => 30
+    | _ => 31
+    }
+    year > 0 && day >= 1 && day <= days
+  }
+  | _ => false
+  }
 }
 
-// What a form sends for `field`: its name and value, or a file.
-type sent = Pair(string, string) | Upload(Form.file) | Nothing
+let isTime = (text: string): bool =>
+  fits(text, "([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d{1,3})?)?")
+
+// `n` as a form writes it: `50`, `2.5`, and `0.3` for `0.1 * 3.0`.
+let written = (n: float): string => {
+  let text = `${Math.floor(n * 1000000000.0 + 0.5) / 1000000000.0}`
+  if text->String.endsWith(".0") {
+    text->String.unsafeSlice(0, String.length(text) - 2)
+  } else {
+    text
+  }
+}
+
+// The number a slider stands at: its value, or the middle, moved into its
+// range and to its nearest step.
+let sliderValue = (attrs: array<(string, string)>, value: string): string => {
+  let limit = (name: string) => attr(attrs, name)->Option.flatMap(numberOf)
+  let low = limit("min")->Option.getOr(0.0)
+  let high = Math.max(limit("max")->Option.getOr(100.0), low)
+  let given = numberOf(value)->Option.getOr(low + (high - low) / 2.0)
+  let inRange = Math.min(Math.max(given, low), high)
+  let asIs = if numberOf(value) == Some(inRange) { value } else { written(inRange) }
+  if lower(attrs, "step") == "any" { return asIs }
+  let step = limit("step")->Option.filter(n => n > 0.0)->Option.getOr(1.0)
+  // The steps count from `min`, else from the value the page was made with.
+  let from = switch limit("min") {
+  | Some(n) => n
+  | None => numberOf(value)->Option.getOr(0.0)
+  }
+  let steps = (inRange - from) / step
+  let whole = Math.floor(steps + 0.5)
+  if Math.abs(steps - whole) < 0.000001 { return asIs }
+  let nearest = from + whole * step
+  let kept = if nearest > high {
+    nearest - step
+  } else if nearest < low {
+    nearest + step
+  } else {
+    nearest
+  }
+  if kept < low || kept > high { asIs } else { written(kept) }
+}
+
+// `text` with its line ends as `\n`, as a `textarea` holds them.
+let lined = (text: string): string =>
+  text->String.replaceAll("\u{d}\n", "\n")->String.replaceAll("\u{d}", "\n")
+
+// `text` with its line ends as a form sends them, CR LF.
+let sentLines = (text: string): string => lined(text)->String.replaceAll("\n", "\u{d}\n")
+
+// What an `input` of the type `kind` holds of `value`, by its "value
+// sanitization algorithm": one line of text, and nothing, or the default,
+// for what is no number, date or color.
+let held = (kind: string, attrs: array<(string, string)>, value: string): string => {
+  let line = value->String.replaceAll("\n", "")->String.replaceAll("\u{d}", "")
+  let only = (ok: bool) => if ok { value } else { "" }
+  switch kind {
+  | "hidden" | "submit" | "button" | "reset" | "image" => value
+  | "url" => String.trim(line)
+  | "email" =>
+    if has(attrs, "multiple") {
+      line->String.split(",")->Array.map(String.trim)->Array.join(",")
+    } else {
+      String.trim(line)
+    }
+  | "number" => only(numberOf(value) != None)
+  | "range" => sliderValue(attrs, value)
+  | "color" =>
+    if fits(value, "#[0-9a-fA-F]{6}") { String.toLowerCase(value) } else { "#000000" }
+  | "date" => only(isDay(value))
+  | "month" => only(fits(value, "\\d{4,}-(0[1-9]|1[0-2])"))
+  | "week" => only(fits(value, "\\d{4,}-W(0[1-9]|[1-4]\\d|5[0-3])"))
+  | "time" => only(isTime(value))
+  | "datetime-local" => {
+    let parts = value->String.replace(" ", "T")->String.split("T")
+    switch parts {
+    | [day, time] if isDay(day) && isTime(time) => {
+      // The shortest way to write the time.
+      let short = if fits(time, "\\d\\d:\\d\\d:00(\\.0+)?") {
+        time->String.unsafeSlice(0, 5)
+      } else {
+        time
+      }
+      `${day}T${short}`
+    }
+    | _ => ""
+    }
+  }
+  | _ => line
+  }
+}
+
+// Whether `text` starts from the right: its first letter is of a script
+// that is written so.
+let fromRight = (text: string): bool => {
+  let isRight = (c: int): bool =>
+    c >= 0x590 && c <= 0x8ff
+      || c >= 0xfb1d && c <= 0xfdff
+      || c >= 0xfe70 && c <= 0xfeff
+      || c >= 0x10800 && c <= 0x10fff
+      || c >= 0x1e800 && c <= 0x1efff
+  let isLetter = (c: int): bool =>
+    c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xc0
+  let first = text->String.chars->Array.map(Char.codePoint)->Array.find(isLetter)
+  first->Option.map(isRight)->Option.getOr(false)
+}
+
+// The direction of the text `value` of the field `f`, for its `dirname`.
+let directionOf = (f: el, value: string): string => {
+  let ways = ["ltr", "rtl", "auto"]
+  let said = (u: info): bool => ways->Array.includes(lower(u.attributes, "dir"))
+  // A telephone number has no direction of the text around it.
+  let near = if said(f.me) {
+    Some(f.me)
+  } else if typeOf(f) == "tel" {
+    None
+  } else {
+    f.ups->Array.findLast(said)
+  }
+  let right = switch near->Option.map(u => (u, lower(u.attributes, "dir"))) {
+  | Some((_, "rtl")) => true
+  | Some((_, "auto")) if said(f.me) => fromRight(value)
+  | Some((u, "auto")) => fromRight(textOf(children(u.node), false, false))
+  | _ => false
+  }
+  if right { "rtl" } else { "ltr" }
+}
+
+// What a form sends for a field: its name and value, or a file.
+type entry = Pair(string, string) | Upload(Form.file)
 
 // The value of an `option`: its `value`, else its text.
 let optionValue = (o: el): string =>
@@ -1465,41 +1773,51 @@ let optionValue = (o: el): string =>
   | None => collapse(textOf(children(o.me.node), false, true))
   }
 
-// What a form sends for the field `f`, sent by `submitter` if a button
-// sent it; a file field with no file sends an empty file when the form is
-// `multipart`.
-let fieldParts = (s: t, f: el, submitter: option<el>, multipart: bool): array<sent> => {
+// What a form sends for the field `f` of the page `all`, sent by
+// `submitter` if a button sent it (HTML, "constructing the entry list"); a
+// file field with no file sends an empty file when the form is `multipart`.
+let entriesOf = (
+  s: t,
+  all: array<el>,
+  f: el,
+  submitter: option<el>,
+  multipart: bool,
+): array<entry> => {
   let isSubmitter = submitter->Option.map(b => b.at) == Some(f.at)
   let attrs = f.me.attributes
-  let Some(name) = attr(attrs, "name") else { return [] }
-  if name == "" { return [] }
+  let name = attr(attrs, "name")->Option.getOr("")
   let value = attr(attrs, "value")
-  switch f.me.tag {
-  | "textarea" => [Pair(name, textOf(children(f.me.node), false, true))]
-  | "select" => {
-    let options = every(children(f.me.node), f.at, [])->Array.filter(o => o.me.tag == "option")
-    let chosen = options->Array.filter(o => has(o.me.attributes, "selected"))
-    let picked = if Array.length(chosen) == 0 && !has(attrs, "multiple") {
-      options->Array.slice(0, 1)
-    } else {
-      chosen
-    }
-    picked->Array.map(o => Pair(name, optionValue(o)))
+  let kind = typeOf(f)
+  if f.me.tag == "input" && kind == "image" {
+    // The one field that sends something without a name: where it was
+    // clicked.
+    let before = if name == "" { "" } else { `${name}.` }
+    return if isSubmitter { [Pair(`${before}x`, "0"), Pair(`${before}y`, "0")] } else { [] }
   }
+  if name == "" { return [] }
+  // A field to write in, with the direction of its text when it has a
+  // `dirname`.
+  let typed = (text: string): array<entry> =>
+    switch attr(attrs, "dirname") {
+    | Some(way) if way != "" => [Pair(name, text), Pair(way, directionOf(f, text))]
+    | _ => [Pair(name, text)]
+    }
+  switch f.me.tag {
+  | "textarea" => typed(lined(textOf(children(f.me.node), false, true)))
+  | "select" =>
+    chosenOf(attrs, optionsOf(f.me, f.at))
+    ->Array.filter(o => !isDisabled(o.me, o.ups))
+    ->Array.map(o => Pair(name, optionValue(o)))
   | "button" =>
     if isSubmitter { [Pair(name, value->Option.getOr(""))] } else { [] }
   | _ =>
-    switch typeOf(f) {
-    | "checkbox" | "radio" =>
-      if has(attrs, "checked") { [Pair(name, value->Option.getOr("on"))] } else {
-        []
-      }
-    | "submit" | "button" | "reset" =>
-      if isSubmitter { [Pair(name, value->Option.getOr(""))] } else { [] }
-    | "image" =>
-      if isSubmitter { [Pair(`${name}.x`, "0"), Pair(`${name}.y`, "0")] } else {
-        []
-      }
+    switch kind {
+    | "checkbox" =>
+      if has(attrs, "checked") { [Pair(name, value->Option.getOr("on"))] } else { [] }
+    | "radio" =>
+      if radioChecked(all, f) { [Pair(name, value->Option.getOr("on"))] } else { [] }
+    | "submit" => if isSubmitter { typed(value->Option.getOr("")) } else { [] }
+    | "button" | "reset" => []
     | "file" =>
       switch s.files->Array.find(((p, _)) => p == f.at) {
       | Some((_, file)) => [Upload(file)]
@@ -1510,10 +1828,43 @@ let fieldParts = (s: t, f: el, submitter: option<el>, multipart: bool): array<se
           [Pair(name, "")]
         }
       }
-    | _ => [Pair(name, value->Option.getOr(""))]
+    // A form says its encoding in a field of this name.
+    | "hidden" if String.toLowerCase(name) == "_charset_" => [Pair(name, "UTF-8")]
+    | "number" | "range" | "color" | "date" | "month" | "week" | "time" | "datetime-local" =>
+      [Pair(name, held(kind, attrs, value->Option.getOr("")))]
+    | _ => typed(held(kind, attrs, value->Option.getOr("")))
     }
   }
 }
+
+// The names and values of `entries` alone: a file is its name.
+let pairsOf = (entries: array<entry>): array<(string, string)> =>
+  entries->Array.map(e =>
+    switch e {
+    | Pair(name, value) => (name, value)
+    | Upload(file) => (file.name, file.filename)
+    }
+  )
+
+let holdsFile = (entries: array<entry>): bool =>
+  entries->Array.some(e =>
+    switch e {
+    | Upload(_) => true
+    | Pair(_, _) => false
+    }
+  )
+
+// `entries` as the body of a request, `multipart/form-data`, in the order
+// of the page.
+let multipartOf = (entries: array<entry>): (bytes, string) =>
+  Http.multipartBody(
+    entries->Array.map(e =>
+      switch e {
+      | Pair(name, value) => (sentLines(name), sentLines(value), None)
+      | Upload(file) => (sentLines(file.name), "", Some(file))
+      }
+    ),
+  )
 
 // ---- Reading selectors -----------------------------------------------------
 
@@ -2189,10 +2540,12 @@ let unread = (s: t, e: el, name: string, bad: string): array<string> => [
   "PageTest reads a selector as Html.Css.Selector writes one: give it typed, with Html.Css.Selector.toString",
 ]
 
-let fieldTags = ["input", "select", "textarea", "button"]
-
+// Whether `f` is a field that a form sends: not a disabled one, nor one
+// inside a `datalist`.
 let enabledField = (f: el): bool =>
-  fieldTags->Array.includes(f.me.tag) && !has(f.me.attributes, "disabled")
+  fieldTags->Array.includes(f.me.tag)
+    && !isDisabled(f.me, f.ups)
+    && !(f.ups->Array.some(u => u.tag == "datalist"))
 
 // The fields of the form at `form`.
 let fieldsOfForm = (all: array<el>, form: el): array<el> =>
@@ -2319,29 +2672,13 @@ type outcome =
 // `follow` does, without opening the answer as a page.
 let rec exchange = (s: t, a: ask, hops: array<string>, at: string): outcome => {
   let res = s.send(requestOf(s.cookies, a))
-  let jar =
-    Http.Headers.entries(res.headers)
-    ->Array.filter(((n, _)) => String.toLowerCase(n) == "set-cookie")
-    ->Array.reduce(s.cookies, (j, (_, v)) => setFrom(j, v, a.target))
-  let location = Http.Headers.get(res.headers, "location")
-  switch location {
-  | Some(loc) if redirects->Array.includes(res.status) => {
-    let next = resolve(a.target, loc)
-    if outside(next) {
-      Left(jar, next, res)
-    } else if Array.length(hops) >= 20 {
-      let trail = Array.concat(hops, [next])->Array.join(" > ")
-      fail(s, [`more than 20 redirects in a row: ${trail}`], at)
-      Failed
-    } else {
-      let keep = res.status == 307 || res.status == 308
-      let method = if keep { a.method } else { "GET" }
-      let form = if keep { a.form } else { None }
-      let again = {...a, method, target: next, form}
-      exchange({...s, cookies: jar}, again, Array.concat(hops, [next]), at)
-    }
-  }
-  | _ => Answer(jar, a, res)
+  let now = {...s, cookies: jarAfter(s, a, res)}
+  switch redirectOf(now, a, res, at) {
+  | Some(next) if outside(next) => Left(now.cookies, next, res)
+  | Some(next) if endless(now, hops, next, at) => Failed
+  | Some(next) =>
+    exchange(now, redirected(a, res.status, next), Array.concat(hops, [next]), at)
+  | None => Answer(now.cookies, a, res)
   }
 }
 
@@ -2582,12 +2919,27 @@ let answerHtmx = (
   at: string,
 ): t => {
   let all = every(s.page->Option.getOr([]), [], [])
-  let asked = `${a.method} ${a.target}`
+  let asked = `${a.method} ${wire(a.target)}`
   let mut steps = s.steps
   steps->Array.push(step)
   let after = {...s, answer: res, asked, steps, scope: None}
   let header = (name: string) => Http.Headers.get(res.headers, name)
-  let page = (dest: string) => open_({...after, steps: s.steps}, resolve(s.address, dest), step, at)
+  let base = baseOf(s)
+  let page = (dest: string) =>
+    switch leads(after, base, dest, `the answer to ${asked}`, at) {
+    | Some(target) => open_({...after, steps: s.steps}, target, step, at)
+    | None => after
+    }
+  // The address the page takes on without being loaded, which a browser
+  // refuses for one outside the app.
+  let taken = (dest: string): option<string> =>
+    switch leads(after, base, dest, `the answer to ${asked}`, at) {
+    | Some(target) if outside(target) => {
+      fail(after, [`the page cannot take the address ${target}: it is outside the app`], at)
+      None
+    }
+    | found => found
+    }
   switch header("hx-redirect") {
   | Some(dest) => return page(dest)
   | None => ()
@@ -2603,15 +2955,15 @@ let answerHtmx = (
   }
   | None => ()
   }
-  if header("hx-refresh") == Some("true") { return page(s.address) }
+  if header("hx-refresh") == Some("true") { return open_({...after, steps: s.steps}, s.address, step, at) }
   let pushed = switch (header("hx-push-url"), header("hx-replace-url")) {
-  | (Some(u), _) if u != "false" => Some(resolve(s.address, u))
-  | (_, Some(u)) if u != "false" => Some(resolve(s.address, u))
+  | (Some(u), _) if u != "false" => taken(u)
+  | (_, Some(u)) if u != "false" => taken(u)
   | _ =>
     switch (htmxValue(e, "hx-push-url"), htmxValue(e, "hx-replace-url")) {
     | (Some("true"), _) | (_, Some("true")) => Some(a.target)
-    | (Some(u), _) if u != "false" => Some(resolve(s.address, u))
-    | (_, Some(u)) if u != "false" => Some(resolve(s.address, u))
+    | (Some(u), _) if u != "false" => taken(u)
+    | (_, Some(u)) if u != "false" => taken(u)
     | _ => if boost { Some(a.target) } else { None }
     }
   }
@@ -2760,7 +3112,12 @@ let sendHtmx = (
 ): t => {
   let all = every(s.page->Option.getOr([]), [], [])
   let (method, path) = request
-  let base = resolve(s.address, path)
+  let Some(whole) = leads(s, baseOf(s), path, `the request of ${shown(s, e)}`, at) else { return s }
+  if outside(whole) {
+    fail(s, [`the request of ${shown(s, e)} goes to ${whole}, outside the app, and PageTest sees only the app's answers`], at)
+    return s
+  }
+  let (base, fragment) = fragmentOf(whole)
   let body = ["POST", "PUT", "PATCH", "QUERY"]->Array.includes(method)
   let form = if e.me.tag == "form" {
     Some(e)
@@ -2788,24 +3145,21 @@ let sendHtmx = (
     }
   | None => ()
   }
-  let parts = fields->Array.flatMap(f => fieldParts(s, f, submitter, multipart))
-  let mut pairs = parts->Array.filterMap(p =>
-    switch p {
-    | Pair(n, v) => Some((n, v))
-    | _ => None
-    })
-  let uploads = parts->Array.filterMap(p =>
-    switch p {
-    | Upload(f) => Some(f)
-    | _ => None
-    })
-  let put = (ps: array<(string, string)>, k: string, v: string) =>
-    Array.concat(ps->Array.filter(((n, _)) => n != k), [(k, v)])
+  let mut entries = fields->Array.flatMap(f => entriesOf(s, all, f, submitter, multipart))
+  let put = (es: array<entry>, k: string, v: string) =>
+    es
+    ->Array.filter(e =>
+      switch e {
+      | Pair(n, _) => n != k
+      | Upload(_) => true
+      }
+    )
+    ->Array.concat([Pair(k, v)])
   for (k, v) in jsonPairs(htmxValue(e, "hx-vals")->Option.getOr("")) {
-    pairs = put(pairs, k, v)
+    entries = put(entries, k, v)
   }
   switch modelOf(all, e) {
-  | Some(m) => pairs = put(pairs, "model", m)
+  | Some(m) => entries = put(entries, "model", m)
   | None => ()
   }
   let named = htmxAttr(e, "hx-target")
@@ -2847,10 +3201,16 @@ let sendHtmx = (
     headers->Array.push((k, v))
   }
   let a = if body {
-    let f = uploads->Array.reduce(Form.fromEntries(pairs), Form.appendFile)
-    {method, target: base, form: Some(f), headers}
+    // JavaScript's `URLSearchParams` leaves the line ends as they are; a
+    // form in parts is sent as the browser's own.
+    let sent = if multipart || holdsFile(entries) {
+      multipartOf(entries)
+    } else {
+      (Bytes.fromString(Http.urlencoded(pairsOf(entries))), "application/x-www-form-urlencoded")
+    }
+    {method, target: whole, body: Some(sent), headers}
   } else {
-    let query = Form.fromEntries(pairs)->formQuery
+    let query = Http.urlencoded(pairsOf(entries->Array.filter(e => !holdsFile([e]))))
     let joined = if query == "" {
       base
     } else if base->String.includes("?") {
@@ -2858,14 +3218,14 @@ let sendHtmx = (
     } else {
       `${base}?${query}`
     }
-    {method, target: joined, form: None, headers}
+    {method, target: `${joined}${fragment}`, body: None, headers}
   }
   switch exchange(s, a, [a.target], at) {
   | Failed => s
   | Left(jar, address, res) => {
     let mut steps = s.steps
     steps->Array.push(step)
-    {...s, cookies: jar, address, answer: res, asked: `${a.method} ${a.target}`, page: None, scope: None, steps}
+    {...s, cookies: jar, address, answer: res, asked: `${a.method} ${wire(a.target)}`, page: None, scope: None, steps}
   }
   | Answer(jar, final, res) =>
     answerHtmx({...s, cookies: jar}, e, target, boost, final, res, step, at)
@@ -2946,6 +3306,13 @@ s->PageTest.expect(PageTest.Role(PageTest.Heading, "Hi"))
 */
 pub let visit: (Http.router<'e>, string) => t where 'e: Show
 
+// The session of `s` after the address `path` is given to its browser.
+let opened = (s: t, path: string, step: string, at: string): t =>
+  switch leads(s, "/", path, "a visit", at) {
+  | Some(target) => settle(open_(s, target, step, at), 0, at)
+  | None => s
+  }
+
 let visitAt = (app: Http.router<'e>, path: string, at: string): t where 'e: Show => {
   let send = (req: Http.request): Http.response => Http.test(app, req)
   let start = {
@@ -2959,7 +3326,7 @@ let visitAt = (app: Http.router<'e>, path: string, at: string): t where 'e: Show
     cookies: [],
     files: [],
   }
-  settle(open_(start, path, `visit ${path}`, at), 0, at)
+  opened(start, path, `visit ${path}`, at)
 }
 
 /**
@@ -2982,7 +3349,7 @@ about->PageTest.expect(PageTest.Role(PageTest.Heading, "About"))
 pub let goto: (t, string) => t
 
 let gotoAt = (s: t, path: string, at: string): t =>
-  settle(open_(s, path, `goto ${path}`, at), 0, at)
+  opened(s, path, `goto ${path}`, at)
 
 /**
 `within(s, locator)` returns the session narrowed to the one element that
@@ -3233,6 +3600,20 @@ let changed = (
   {...s, page: s.page->Option.map(f), steps}
 }
 
+// The session after a form whose method is `dialog` is sent: it closes the
+// `dialog` around it and sends nothing.
+let closed = (s: t, form: el, step: string, at: string): t =>
+  switch form.ups->Array.findLastIndex(u => u.tag == "dialog" && has(u.attributes, "open")) {
+  | Some(k) =>
+    changed(s, step, page =>
+      change(page, form.at->Array.slice(0, k + 1), n => setAttr(n, "open", None))
+    )
+  | None => {
+    fail(s, ["a form with the method dialog sends nothing: it closes an open dialog around it, and there is none"], at)
+    s
+  }
+  }
+
 // The session after sending the form `form`, by `submitter` if a button
 // sent it, as a browser sends it.
 let sendForm = (
@@ -3242,81 +3623,50 @@ let sendForm = (
   step: string,
   at: string,
 ): t => {
-  let page = s.page->Option.getOr([])
-  let all = every(page, [], [])
-  let mine = (f: el): bool =>
-    formOf(all, f)->Option.map(x => x.at) == Some(form.at)
-  let fields =
-    all
-    ->Array.filter(
-      f =>
-        ["input", "select", "textarea", "button"]->Array.includes(f.me.tag)
-          && mine(f)
-          && !has(f.me.attributes, "disabled"),
-    )
-  let by = (name: string): option<string> =>
-    switch submitter->Option.flatMap(b => attr(b.me.attributes, name)) {
-    | Some(v) => Some(v)
-    | None => None
+  let all = every(s.page->Option.getOr([]), [], [])
+  // What the button says for itself, else the form.
+  let said = (byButton: string, byForm: string): string =>
+    switch submitter->Option.flatMap(b => attr(b.me.attributes, byButton)) {
+    | Some(v) => v
+    | None => attr(form.me.attributes, byForm)->Option.getOr("")
     }
-  let method = switch by("formmethod") {
-  | Some(m) => String.toUpperCase(m)
-  | None => attr(form.me.attributes, "method")->Option.getOr("get")->String.toUpperCase
+  let method = said("formmethod", "method")->String.toLowerCase
+  if method == "dialog" { return closed(s, form, step, at) }
+  let enctype = said("formenctype", "enctype")->String.toLowerCase
+  let multipart = method == "post" && enctype == "multipart/form-data"
+  let entries =
+    fieldsOfForm(all, form)->Array.flatMap(f => entriesOf(s, all, f, submitter, multipart))
+  let action = said("formaction", "action")
+  // An empty action is the page itself, whatever its `base`.
+  let led = if action == "" { Some(s.address) } else { leads(s, baseOf(s), action, "a form", at) }
+  let Some(target) = led else { return s }
+  let lines =
+    pairsOf(entries)->Array.map(((name, value)) => (sentLines(name), sentLines(value)))
+  if method != "post" {
+    if outside(target) { return open_(s, target, step, at) }
+    let (bare, fragment) = fragmentOf(target)
+    let path = bare->String.split("?")->Array.get(0)->Option.getOr(bare)
+    return open_(s, `${path}?${Http.urlencoded(lines)}${fragment}`, step, at)
   }
-  let verb = if method == "POST" { "POST" } else { "GET" }
-  let enctype = switch by("formenctype") {
-  | Some(e) => e
-  | None => lower(form.me.attributes, "enctype")
-  }
-  let multipart = verb == "POST" && enctype == "multipart/form-data"
-  let parts = fields->Array.flatMap(f => fieldParts(s, f, submitter, multipart))
-  let pairs = parts->Array.filterMap(p =>
-    switch p {
-    | Pair(n, v) => Some((n, v))
-    | _ => None
-    })
-  let uploads = parts->Array.filterMap(p =>
-    switch p {
-    | Upload(f) => Some(f)
-    | _ => None
-    })
-  let action = switch by("formaction") {
-  | Some(a) => a
-  | None => attr(form.me.attributes, "action")->Option.getOr("")
-  }
-  let target = resolve(s.address, action)
-  if verb == "GET" {
-    let bare = target->String.split("?")->Array.get(0)->Option.getOr(target)
-    let query = Form.fromEntries(pairs)->formQuery
-    open_(s, `${bare}?${query}`, step, at)
+  let body = if multipart || holdsFile(entries) {
+    multipartOf(entries)
+  } else if enctype == "text/plain" {
+    let text = lines->Array.map(((name, value)) => `${name}=${value}\u{d}\n`)->Array.join("")
+    (Bytes.fromString(text), "text/plain")
   } else {
-    let body = uploads->Array.reduce(Form.fromEntries(pairs), Form.appendFile)
-    follow(s, {method: verb, target, form: Some(body), headers: []}, step, [target], at)
+    (Bytes.fromString(Http.urlencoded(lines)), "application/x-www-form-urlencoded")
   }
+  sendTo(s, {method: "POST", target, body: Some(body), headers: []}, step, at)
 }
 
 // The form an element of `s` belongs to.
 let formFor = (s: t, e: el): option<el> =>
   formOf(every(s.page->Option.getOr([]), [], []), e)
 
-// The radio buttons that go with `e`: the same name, in the same form.
-let group = (s: t, e: el): array<el> => {
-  let all = every(s.page->Option.getOr([]), [], [])
-  let mine = formOf(all, e)->Option.map(f => f.at)
-  let name = attr(e.me.attributes, "name")
-  all->Array.filter(r =>
-    r.me.tag == "input"
-      && typeOf(r) == "radio"
-      && name != None
-      && attr(r.me.attributes, "name") == name
-      && formOf(all, r)->Option.map(f => f.at) == mine
-  )
-}
-
 // The session with the checkbox or radio button `e` checked or not.
 let checked = (s: t, e: el, on: bool, step: string): t =>
   if on && typeOf(e) == "radio" {
-    let others = group(s, e)
+    let others = groupOf(every(s.page->Option.getOr([]), [], []), e)
     changed(s, step, page =>
       others->Array.reduce(page, (p, r) =>
         change(p, r.at, n =>
@@ -3339,6 +3689,11 @@ let scripted = (e: el): option<string> =>
   ->Array.find(((k, _)) => k->String.startsWith("hx-on") || k->String.startsWith("hx-live"))
   ->Option.map(((k, _)) => k)
 
+// Whether `href` on the page of `s` leads out of the app: `hx-boost` leaves
+// such a link or form to the browser.
+let leaves = (s: t, href: string): bool =>
+  resolve(baseOf(s), href)->Option.map(outside)->Option.getOr(true)
+
 // The session after a form is sent by its `submit` event: by htmx when the
 // form waits for it or is boosted, else as a browser sends it.
 let submitted = (
@@ -3355,14 +3710,15 @@ let submitted = (
     )
   switch sends {
   | Some((x, request)) => sendHtmx(s, x, request, false, submitter, step, at)
-  | None =>
-    if boosted(form) {
-      let method = attr(form.me.attributes, "method")->Option.getOr("get")->String.toUpperCase
-      let path = attr(form.me.attributes, "action")->Option.getOr(s.address)
+  | None => {
+    let method = attr(form.me.attributes, "method")->Option.getOr("get")->String.toUpperCase
+    let path = attr(form.me.attributes, "action")->Option.getOr(s.address)
+    if boosted(form) && method != "DIALOG" && !leaves(s, path) {
       sendHtmx(s, form, (method, path), true, submitter, step, at)
     } else {
       sendForm(s, form, submitter, step, at)
     }
+  }
   }
 }
 
@@ -3389,13 +3745,22 @@ let fired = (
   settle(sent->Option.getOr(after), 0, at)
 }
 
+// Whether a visitor can use the field `e`; a failure that says `lost` when
+// it is disabled.
+let usable = (s: t, v: view, e: el, lost: string, at: string): bool => {
+  let off = isDisabled(e.me, e.ups)
+  if off { fail(s, [`${describe(v, e)} is disabled: ${lost}`], at) }
+  !off
+}
+
 /**
 `click(s, locator)` returns the session after clicking the one element
 `locator` finds: an element that waits for the click, it or one around it,
 sends its request of htmx; else a link is followed, a submit button sends
 its form, and a checkbox or a radio button is checked (a checkbox that was
-is unchecked). A click on anything else does nothing a test can see, since
-no JavaScript runs, and is a failure.
+is unchecked). A click on anything else, or on a button or a box that is
+disabled, does nothing a test can see, since no JavaScript runs, and is a
+failure.
 
 ## Examples
 
@@ -3414,20 +3779,27 @@ pub let click: (t, locator) => t
 let clickAt = (s: t, l: locator, at: string): t => {
   let step = `click ${l}`
   let Some((v, e)) = one(s, l, at) else { return s }
+  if !usable(s, v, e, "a click on it does nothing", at) { return s }
   let attrs = e.me.attributes
   let submits = switch (e.me.tag, typeOf(e)) {
-  | ("button", "" | "submit") => true
+  | ("button", "button" | "reset") => false
+  | ("button", _) => true
   | ("input", "submit" | "image") => true
   | _ => false
   }
-  let after = switch (e.me.tag, typeOf(e)) {
-  | ("input", "checkbox") => Some(checked(s, e, !has(attrs, "checked"), step))
-  | ("input", "radio") => Some(checked(s, e, true, step))
-  | _ => None
+  // The events of a box that a click changes, and of one it leaves as it
+  // is: a radio button that is checked already.
+  let all = ["click", "input", "change"]
+  switch (e.me.tag, typeOf(e)) {
+  | ("input", "checkbox") => {
+    let toggled = checked(s, e, !has(attrs, "checked"), step)
+    return fired(s, toggled, e.at, all, true, step, at)
   }
-  switch after {
-  | Some(toggled) => return fired(s, toggled, e.at, ["click", "change"], true, step, at)
-  | None => ()
+  | ("input", "radio") => {
+    let was = isChecked(e.me, e.ups)
+    return fired(s, checked(s, e, true, step), e.at, if was { ["click"] } else { all }, !was, step, at)
+  }
+  | _ => ()
   }
   switch fire(s, e.at, "click", true, step, at) {
   | Some(r) => return settle(r, 0, at)
@@ -3436,15 +3808,17 @@ let clickAt = (s: t, l: locator, at: string): t => {
   let result = switch e.me.tag {
   | "a" | "area" if has(attrs, "href") => {
     let href = attr(attrs, "href")->Option.getOr("")
-    let target = resolve(s.address, href)
-    if href->String.startsWith("#") {
+    switch leads(s, baseOf(s), href, "a link", at) {
+    // To a place on the page itself, which stays as it is.
+    | Some(target) if target->String.includes("#") && wire(target) == wire(s.address) => {
       let mut steps = s.steps
       steps->Array.push(step)
       {...s, address: target, steps}
-    } else if boosted(e) {
+    }
+    | Some(target) if boosted(e) && !outside(target) =>
       sendHtmx(s, e, ("GET", href), true, None, step, at)
-    } else {
-      open_(s, target, step, at)
+    | Some(target) => open_(s, target, step, at)
+    | None => s
     }
   }
   | _ if submits =>
@@ -3474,7 +3848,8 @@ let clickAt = (s: t, l: locator, at: string): t => {
 
 /**
 `fill(s, locator, text)` returns the session with `text` in the one `input`
-or `textarea` that `locator` finds, as a visitor types it.
+or `textarea` that `locator` finds, as a visitor types it. One that is
+disabled or `readonly` is a failure.
 
 ## Examples
 
@@ -3500,6 +3875,11 @@ let fillAt = (s: t, l: locator, text: string, at: string): t => {
   }
   if !typed {
     fail(s, [`fill sets an input to type in or a textarea, and ${describe(v, e)} is not one`], at)
+    return s
+  }
+  if !usable(s, v, e, "nothing can be typed in it", at) { return s }
+  if has(e.me.attributes, "readonly") {
+    fail(s, [`${describe(v, e)} is readonly: nothing can be typed in it`], at)
     return s
   }
   let before = if e.me.tag == "textarea" {
@@ -3531,8 +3911,10 @@ let checkWith = (s: t, l: locator, on: bool, at: string): t => {
     fail(s, [`${what}, and ${describe(v, e)} is not one`], at)
     return s
   }
-  let was = has(e.me.attributes, "checked")
-  fired(s, checked(s, e, on, step), e.at, ["click", "change"], was != on, step, at)
+  if !usable(s, v, e, "it cannot be checked or cleared", at) { return s }
+  // One that is so already is left alone, and makes no event.
+  let events = if isChecked(e.me, e.ups) == on { [] } else { ["click", "input", "change"] }
+  fired(s, checked(s, e, on, step), e.at, events, true, step, at)
 }
 
 /**
@@ -3572,7 +3954,8 @@ let uncheckAt = (s: t, l: locator, at: string): t => checkWith(s, l, false, at)
 /**
 `select(s, locator, option)` returns the session with the `option` whose
 text is `option` chosen in the one `select` that `locator` finds; in a
-`select` with `multiple`, it is chosen beside the others.
+`select` with `multiple`, it is chosen beside the others. An option that is
+disabled is a failure.
 
 ## Examples
 
@@ -3593,8 +3976,8 @@ let selectAt = (s: t, l: locator, option: string, at: string): t => {
     fail(s, [`select chooses an option of a select, and ${describe(v, e)} is not one`], at)
     return s
   }
-  let options =
-    every(children(e.me.node), e.at, [])->Array.filter(o => o.me.tag == "option")
+  if !usable(s, v, e, "nothing can be chosen in it", at) { return s }
+  let options = optionsOf(e.me, e.at)
   let text = (o: el) => collapse(textOf(children(o.me.node), false, true))
   let want = collapse(option)
   switch options->Array.find(o => text(o) == want) {
@@ -3603,9 +3986,13 @@ let selectAt = (s: t, l: locator, option: string, at: string): t => {
     fail(s, [`${describe(v, e)} has no option ${quoted(option)}`, `options here: ${listOf(here)}`], at)
     s
   }
+  | Some(chosen) if isDisabled(chosen.me, chosen.ups) => {
+    fail(s, [`the option ${quoted(option)} of ${describe(v, e)} is disabled: it cannot be chosen`], at)
+    s
+  }
   | Some(chosen) => {
     let many = has(e.me.attributes, "multiple")
-    let was = has(chosen.me.attributes, "selected")
+    let was = chosenOf(e.me.attributes, options)->Array.some(o => o.at == chosen.at)
     let after = changed(s, step, page =>
       options->Array.reduce(page, (p, o) =>
         if o.at == chosen.at {
@@ -3617,7 +4004,8 @@ let selectAt = (s: t, l: locator, option: string, at: string): t => {
         }
       )
     )
-    fired(s, after, e.at, ["input", "change"], !was, step, at)
+    // Choosing what is chosen already makes no event.
+    fired(s, after, e.at, if was { [] } else { ["input", "change"] }, true, step, at)
   }
   }
 }
@@ -3638,6 +4026,7 @@ let attachAt = (
     fail(s, [`attach puts a file in a file field, and ${describe(v, e)} is not one`], at)
     return s
   }
+  if !usable(s, v, e, "no file can be put in it", at) { return s }
   let name = attr(e.me.attributes, "name")->Option.getOr("")
   let file = Form.makeFile(name, bytes, ~filename, ~contentType)
   let mut files = s.files->Array.filter(((p, _)) => p != e.at)
@@ -3673,8 +4062,9 @@ pub let attach = (
 
 /**
 `submit(s, locator)` returns the session after sending the one form that
-`locator` finds, or the form of the element it finds, with no button: as
-a visitor who presses Enter in it.
+`locator` finds, or the form of the element it finds, with no button: the
+name and value of a button do not go with it, as with JavaScript's
+`form.requestSubmit()`.
 
 ## Examples
 

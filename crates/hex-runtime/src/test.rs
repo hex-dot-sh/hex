@@ -725,8 +725,16 @@ fn run_fuzz(
         .iter()
         .filter(|t| pattern == "." || t.name.contains(pattern))
         .collect();
-    let target = match matching[..] {
-        [one] => one.clone(),
+    // A whole name is that target, also when others start with it.
+    let named: Vec<_> = (matching.iter().copied())
+        .filter(|t| t.name == pattern)
+        .collect();
+    let target = match if named.is_empty() {
+        &matching[..]
+    } else {
+        &named[..]
+    } {
+        [one] => Arc::clone(one),
         [] => return Err(format!("no fuzz target matches `-fuzz {pattern}`")),
         _ => {
             let names: Vec<&str> = matching.iter().map(|t| t.name.as_str()).collect();
@@ -737,7 +745,7 @@ fn run_fuzz(
         }
     };
     let schema = Schema::parse(&target.schema)
-        .map_err(|e| format!("the description of {} is broken: {e}", target.name))?;
+        .map_err(|e| format!("{} cannot be fuzzed: {e}", target.name))?;
     let case = match fuzz_cases.iter().find(|(t, _)| t.name == target.name) {
         Some((_, case)) => case.clone(),
         None => {

@@ -1562,8 +1562,32 @@ let reply = (
   }
 }
 
+// Whether a character of the name of a header or a cookie is one of a
+// token's (RFC 6265, RFC 9110).
+let isTokenCode = (n: int): bool =>
+  (n >= 48 && n <= 57) ||
+  (n >= 65 && n <= 90) ||
+  (n >= 97 && n <= 122) ||
+  [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]->Array.includes(n)
+
+let isToken = (name: string): bool =>
+  String.length(name) > 0 &&
+  name->String.chars->Array.every(c => isTokenCode(Char.codePoint(c)))
+
+// Whether the server can send `res`: a status from 200 to 599 (the 101 of a
+// WebSocket is its own) and no header that could split the head. It sends a
+// plain 500 in place of any other.
+let sendable = (res: response): bool => {
+  let whole = ((name, value): (string, string)): bool =>
+    isToken(name) && !["\u{d}", "\n", "\u{0}"]->Array.some(c => value->String.includes(c))
+  switch res.body {
+  | Body.Upgrade(_) => true
+  | _ => res.status >= 200 && res.status <= 599 && pairsOf(res.headers)->Array.every(whole)
+  }
+}
+
 /**
-`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, a panic logged and turned into a 500, and the body of an answer to `HEAD` left out.
+`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, a panic logged and turned into a 500, and the body left out of an answer to `HEAD` and of a 204 or a 304. An answer the server cannot send, with a status that is not from 200 to 599 or a line break in a header, is a 500 there and here.
 
 ## Examples
 
@@ -1577,10 +1601,9 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let handle = pipeline(app)
   let answered = Task.isolate(() => handle(req))
   removeTemps(req.raw)
-  switch answered {
-  // To `HEAD` the server sends the head alone (T237).
-  | Ok(res) if req.method == "HEAD" => {...res, body: Body.Full(Bytes.alloc(0))}
-  | Ok(res) => res
+  let broken = text("internal server error", ~status=500)
+  let res = switch answered {
+  | Ok(res) => if sendable(res) { res } else { broken }
   | Error(failure) => {
     Log.error(
       "request panicked",
@@ -1590,9 +1613,13 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
         ("panic", failure.message),
       ],
     )
-    text("internal server error", ~status=500)
+    broken
   }
   }
+  // To `HEAD` the server sends the head alone (T237), whatever answers, and
+  // so it does for a status that has no body (RFC 9110 §8.6).
+  let bare = req.method == "HEAD" || res.status == 204 || res.status == 304
+  if bare { {...res, body: Body.Full(Bytes.alloc(0))} } else { res }
 }
 
 /**
@@ -2012,7 +2039,7 @@ let mockBody: (mock, int) => bytes
 let unwind: () => 'a
 
 /**
-`withMock(routes, f)` runs `f` with `routes` answering its `Http.fetch` calls, and those of the tasks it starts, instead of the network: each URL, as `fetch` writes it, gets its answer, and a redirect in one is followed. Other tasks still use the network. It returns what `f` returns and the requests it made, in order. A URL with no answer panics.
+`withMock(routes, f)` runs `f` with `routes` answering its `Http.fetch` calls, and those of the tasks it starts, instead of the network: each URL, as `fetch` writes it, gets its answer, and a redirect in one is followed. As from a server, an answer to `HEAD` comes without its body, and so does a 204 or a 304. Other tasks still use the network. It returns what `f` returns and the requests it made, in order. A URL with no answer panics.
 
 ## Examples
 
@@ -2115,17 +2142,12 @@ let mediaType = (contentType: string): string =>
 let textLimit = 1048576
 let inMemory = 65536
 
-// A form as a body for `Http.test` (D205): `multipart/form-data` with a
-// boundary of its own when it has files, else urlencoded, with its type.
-let formBody = (form: Form.t): (bytes, string) => {
-  if Array.length(Form.files(form)) == 0 {
-    let pairs = Form.entries(form)->Array.map(((n, v)) => {
-      let name = Url.encodeURIComponent(n)->String.replaceAll("%20", "+")
-      let value = Url.encodeURIComponent(v)->String.replaceAll("%20", "+")
-      `${name}=${value}`
-    })
-    return (Bytes.fromString(pairs->Array.join("&")), "application/x-www-form-urlencoded")
-  }
+// The parts of a form as the body of a request, in their order, and its
+// content type with a boundary of its own (D205): each a name with its text,
+// or with a file.
+pub(package) let multipartBody = (
+  parts: array<(string, string, option<Form.file>)>,
+): (bytes, string) => {
   // As a browser writes a name (WHATWG): `"`, CR and LF escaped.
   let quoted = (text: string): string =>
     text
@@ -2133,29 +2155,53 @@ let formBody = (form: Form.t): (bytes, string) => {
     ->String.replaceAll("\u{d}", "%0D")
     ->String.replaceAll("\n", "%0A")
   let boundary = `----hex${Bytes.toHex(Crypto.randomBytes(12))}`
-  let mut parts = []
-  for (name, value) in Form.entries(form) {
-    parts->Array.push(
+  let mut out = []
+  for (name, value, file) in parts {
+    out->Array.push(
       Bytes.fromString(
-        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(name)}"\u{d}\n\u{d}\n${value}\u{d}\n`,
+        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(name)}"`,
       ),
     )
-  }
-  for file in Form.files(form) {
-    let contents = switch Form.bytes(file) {
-    | Ok(contents) => contents
-    | Error(e) => panic(`Http.Request: cannot read the file ${file.filename} of the form: ${e}`)
+    switch file {
+    | Some(file) => {
+      let contents = switch Form.bytes(file) {
+      | Ok(contents) => contents
+      | Error(e) => panic(`Http.Request: cannot read the file ${file.filename} of the form: ${e}`)
+      }
+      out->Array.push(
+        Bytes.fromString(
+          `; filename="${quoted(file.filename)}"\u{d}\ncontent-type: ${file.contentType}\u{d}\n\u{d}\n`,
+        ),
+      )
+      out->Array.push(contents)
     }
-    parts->Array.push(
-      Bytes.fromString(
-        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(file.name)}"; filename="${quoted(file.filename)}"\u{d}\ncontent-type: ${file.contentType}\u{d}\n\u{d}\n`,
-      ),
-    )
-    parts->Array.push(contents)
-    parts->Array.push(Bytes.fromString("\u{d}\n"))
+    | None => out->Array.push(Bytes.fromString(`\u{d}\n\u{d}\n${value}`))
+    }
+    out->Array.push(Bytes.fromString("\u{d}\n"))
   }
-  parts->Array.push(Bytes.fromString(`--${boundary}--\u{d}\n`))
-  (Bytes.concat(parts), `multipart/form-data; boundary=${boundary}`)
+  out->Array.push(Bytes.fromString(`--${boundary}--\u{d}\n`))
+  (Bytes.concat(out), `multipart/form-data; boundary=${boundary}`)
+}
+
+// The fields of a form as the body of a request, or the query of its
+// address: what a browser writes, `URLSearchParams` too.
+pub(package) let urlencoded = (pairs: array<(string, string)>): string =>
+  Url.SearchParams.fromEntries(pairs)->Url.SearchParams.toString
+
+// A form as a body for `Http.test` (D205): `multipart/form-data` when it has
+// files, else urlencoded, with its type.
+let formBody = (form: Form.t): (bytes, string) => {
+  let files = Form.files(form)
+  if Array.length(files) == 0 {
+    return (
+      Bytes.fromString(urlencoded(Form.entries(form))),
+      "application/x-www-form-urlencoded",
+    )
+  }
+  let fields = Form.entries(form)->Array.map(((name, value)) => (name, value, None))
+  multipartBody(
+    Array.concat(fields, files->Array.map(file => (file.name, "", Some(file)))),
+  )
 }
 
 // A request for `Http.test` with `~body` or `~form`, not both; a form's
@@ -2179,6 +2225,20 @@ let madeWith = (
     madeBytes(method, target, bytes, Some(all))
   }
   | (body, None) => made(method, target, body->Option.getOr(""), headers)
+  }
+
+// A request with a body and its content type, or with none, for `PageTest`,
+// which writes the body of a form itself.
+pub(package) let sent = (
+  method: string,
+  target: string,
+  body: option<(bytes, string)>,
+  headers: array<(string, string)>,
+): request =>
+  switch body {
+  | Some((bytes, contentType)) =>
+    madeBytes(method, target, bytes, Some(Array.concat(headers, [("content-type", contentType)])))
+  | None => madeBytes(method, target, Bytes.alloc(0), Some(headers))
   }
 
 // The target of `req`, its path with its query, for `PageTest.fetch`.
@@ -4037,17 +4097,6 @@ pub module Cookie = {
     }
     }
   }
-
-  // Whether a name's character is one of a token's (RFC 6265, RFC 9110).
-  let isTokenCode = (n: int): bool =>
-    (n >= 48 && n <= 57) ||
-    (n >= 65 && n <= 90) ||
-    (n >= 97 && n <= 122) ||
-    [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]->Array.includes(n)
-
-  let isToken = (name: string): bool =>
-    String.length(name) > 0 &&
-    name->String.chars->Array.every(c => isTokenCode(Char.codePoint(c)))
 
   // Whether `text` has no control character and none of `bad`.
   let isPlain = (text: string, bad: string): bool =>

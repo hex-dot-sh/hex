@@ -118,7 +118,7 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
         let k = key(path);
         return done(match tree.files.get(&k) {
             Some(content) => Ok(Stat {
-                size: content.len() as i64,
+                size: content.lock().len() as i64,
                 modified: 0,
                 dir: 0,
             }),
@@ -127,7 +127,7 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
                 modified: 0,
                 dir: 1,
             }),
-            None => Err(missing(&k)),
+            None => Err((path.to_string(), tree.absent(&k))),
         });
     }
     on_disk(path, move |path| {
@@ -156,7 +156,7 @@ pub fn fs_real_path(path: &str) -> Result<String, Failure> {
         return done(if tree.files.contains_key(&k) || tree.is_dir(&k) {
             Ok(k)
         } else {
-            Err(missing(&k))
+            Err((path.to_string(), tree.absent(&k)))
         });
     }
     on_disk(path, move |path| {
@@ -421,6 +421,12 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
     if there.as_ref().is_ok_and(|m| m.is_dir()) {
         return Err(at(to)(os(libc::EISDIR)));
     }
+    // What is copied over goes first, and would be the file itself; a
+    // symlink over another one loses neither what they lead to.
+    let link = kind.is_symlink() && there.as_ref().is_ok_and(|m| m.is_symlink());
+    if there.is_ok() && !link && same_file(from, to) {
+        return Err(at(to)(os(libc::EINVAL)));
+    }
     if kind.is_symlink() {
         let target = std::fs::read_link(from).map_err(at(from))?;
         if there.is_ok() {
@@ -439,66 +445,59 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
     std::fs::copy(from, to).map(|_| ()).map_err(at(to))
 }
 
-/// The memory file system's side of each call, on keys (D162).
-fn failed(key: &str, code: i32) -> Failed {
-    (key.to_string(), os(code))
+/// Whether two paths lead to one file, also by a symlink or a second name.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    let id = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
+    };
+    #[cfg(windows)]
+    let id = |path: &Path| path.canonicalize();
+    matches!((id(a), id(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-fn missing(key: &str) -> Failed {
-    (key.to_string(), ErrorKind::NotFound.into())
+/// The memory file system's side of each call (D162). A failure has the path
+/// as it was given, with the way down from it for what is inside a folder.
+fn failed(path: &str, code: i32) -> Failed {
+    (path.to_string(), os(code))
+}
+
+/// The path of what is at `rest` below `path`, as the disk's side names it.
+fn beneath(path: &str, rest: &str) -> String {
+    Path::new(path).join(rest).to_string_lossy().into_owned()
 }
 
 fn mkdir_in(tree: &mut Tree, path: &str, recursive: bool) -> Result<(), Failed> {
     let k = key(path);
     if tree.files.contains_key(&k) || (tree.is_dir(&k) && !recursive) {
-        return Err(failed(&k, libc::EEXIST));
+        return Err(failed(path, libc::EEXIST));
     }
     if tree.is_dir(&k) {
         return Ok(());
     }
-    if !recursive {
-        let up = parent(&k).unwrap_or_default();
-        if tree.files.contains_key(&up) {
-            return Err(failed(&up, libc::ENOTDIR));
-        }
-        if !tree.is_dir(&up) {
-            return Err(missing(&k));
-        }
+    let up = parent(&k).unwrap_or_default();
+    if tree.is_below_file(&k) || (!recursive && !tree.is_dir(&up)) {
+        return Err((path.to_string(), tree.absent(&k)));
     }
-    make_dirs(tree, &k)
+    make_dirs(tree, &k);
+    Ok(())
 }
 
-/// Adds the folder `k` and its parents; a file in the way fails on `k`,
-/// as `create_dir_all` does on the disk.
-fn make_dirs(tree: &mut Tree, k: &str) -> Result<(), Failed> {
-    let mut made = Vec::new();
-    let mut at = Some(k.to_string());
-    while let Some(dir) = at {
-        if tree.files.contains_key(&dir) {
-            let code = if dir == k {
-                libc::EEXIST
-            } else {
-                libc::ENOTDIR
-            };
-            return Err(failed(k, code));
-        }
-        if dir.is_empty() || dir == "/" {
-            break;
-        }
-        at = parent(&dir);
-        made.push(dir);
-    }
-    tree.dirs.extend(made);
-    Ok(())
+/// Adds the folder `k` and its parents, none of which is a file.
+fn make_dirs(tree: &mut Tree, k: &str) {
+    let dirs = std::iter::successors(Some(k.to_string()), |dir| parent(dir));
+    tree.dirs
+        .extend(dirs.take_while(|dir| !dir.is_empty() && dir != "/"));
 }
 
 fn read_dir_in(tree: &Tree, path: &str) -> Result<Vec<Entry>, Failed> {
     let k = key(path);
     if tree.files.contains_key(&k) {
-        return Err(failed(&k, libc::ENOTDIR));
+        return Err(failed(path, libc::ENOTDIR));
     }
     if !tree.is_dir(&k) {
-        return Err(missing(&k));
+        return Err((path.to_string(), tree.absent(&k)));
     }
     Ok(tree
         .children(&k)
@@ -516,13 +515,13 @@ fn remove_in(tree: &mut Tree, path: &str, recursive: bool) -> Result<(), Failed>
         return Ok(());
     }
     if !tree.is_dir(&k) {
-        return Err(missing(&k));
+        return Err((path.to_string(), tree.absent(&k)));
     }
     if !recursive {
-        return Err(failed(&k, libc::EISDIR));
+        return Err(failed(path, libc::EISDIR));
     }
     if k.is_empty() || k == "/" {
-        return Err(failed(&k, libc::EINVAL));
+        return Err(failed(path, libc::EINVAL));
     }
     let below: Vec<(String, bool)> = tree.below(&k).map(|(p, d)| (p.clone(), d)).collect();
     for (p, is_dir) in below {
@@ -538,51 +537,76 @@ fn remove_in(tree: &mut Tree, path: &str, recursive: bool) -> Result<(), Failed>
 
 fn copy_in(tree: &mut Tree, source: &str, destination: &str) -> Result<(), Failed> {
     let (from, to) = (key(source), key(destination));
-    if let Some(content) = tree.files.get(&from).cloned() {
-        if tree.is_dir(&to) {
-            return Err(failed(&to, libc::EISDIR));
-        }
-        if let Some(up) = parent(&to) {
-            make_dirs(tree, &up)?;
-        }
-        tree.files.insert(to, content);
-        return Ok(());
+    if tree.files.contains_key(&from) {
+        return copy_file(tree, &from, &to, destination);
     }
     if !tree.is_dir(&from) {
-        return Err(missing(&from));
+        return Err((source.to_string(), tree.absent(&from)));
     }
     let root = from.is_empty() || from == "/";
     if root || to == from || to.starts_with(&format!("{from}/")) {
-        return Err(failed(&to, libc::EINVAL));
+        return Err(failed(destination, libc::EINVAL));
     }
-    if tree.files.contains_key(&to) {
-        return Err(failed(&to, libc::ENOTDIR));
+    if tree.files.contains_key(&to) || tree.is_below_file(&to) {
+        return Err(failed(destination, libc::ENOTDIR));
     }
-    make_dirs(tree, &to)?;
+    make_dirs(tree, &to);
     let skip = from.len() + 1;
     let below: Vec<(String, bool)> = tree.below(&from).map(|(p, d)| (p.clone(), d)).collect();
-    // Folders first, so a file never lands where a folder is meant to be.
-    for (p, _) in below.iter().filter(|(_, d)| *d) {
-        let target = child(&to, &p[skip..]);
-        if tree.files.contains_key(&target) {
-            return Err(failed(&target, libc::ENOTDIR));
+    for (p, is_dir) in below {
+        let rest = &p[skip..];
+        let target = child(&to, rest);
+        // The folder of this one, or one around it, may be a file in the
+        // destination, also where `below` has only what is in the folder.
+        let way = std::iter::successors(Some(target.clone()), |k| parent(k));
+        let folders = way.skip(usize::from(!is_dir));
+        if let Some(file) = folders.filter(|k| tree.files.contains_key(k)).last() {
+            let inside = file.strip_prefix(&to).unwrap_or_default();
+            let inside = inside.trim_start_matches('/');
+            return Err(failed(&beneath(destination, inside), libc::ENOTDIR));
         }
-        tree.dirs.insert(target);
-    }
-    for (p, _) in below.iter().filter(|(_, d)| !*d) {
-        let target = child(&to, &p[skip..]);
-        if tree.is_dir(&target) {
-            return Err(failed(&target, libc::EISDIR));
+        if is_dir {
+            tree.dirs.insert(target);
+        } else {
+            copy_file(tree, &p, &target, &beneath(destination, rest))?;
         }
-        let content = tree.files[p].clone();
-        tree.files.insert(target, content);
     }
+    Ok(())
+}
+
+/// Copies the file `from` over what is at `to`, which failures call `path`:
+/// into the file there, if one is, so that who has it open sees it.
+fn copy_file(tree: &mut Tree, from: &str, to: &str, path: &str) -> Result<(), Failed> {
+    if from == to {
+        return Err(failed(path, libc::EINVAL));
+    }
+    if tree.is_dir(to) {
+        return Err(failed(path, libc::EISDIR));
+    }
+    if let Some(up) = parent(to) {
+        // The disk makes the folder first, and names it when it cannot.
+        let folder = || match Path::new(path).parent() {
+            Some(dir) => dir.to_string_lossy().into_owned(),
+            None => up.clone(),
+        };
+        if tree.files.contains_key(&up) {
+            return Err(failed(&folder(), libc::EEXIST));
+        }
+        if tree.is_below_file(&up) {
+            return Err(failed(&folder(), libc::ENOTDIR));
+        }
+        make_dirs(tree, &up);
+    }
+    let bytes = tree.files[from].lock().clone();
+    let content = tree.files.entry(to.to_string()).or_default();
+    *content.lock() = bytes;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::Content;
 
     fn names(entries: &[Entry]) -> Vec<(&str, i64)> {
         entries.iter().map(|e| (e.name.as_str(), e.dir)).collect()
@@ -744,9 +768,13 @@ mod tests {
     #[test]
     fn folders_in_memory() {
         let mut tree = Tree::default();
-        tree.files.insert("logs/a.gz".into(), b"a".to_vec());
-        tree.files.insert("logs/old/b.txt".into(), b"b".to_vec());
-        tree.files.insert("top.txt".into(), b"t".to_vec());
+        for (path, bytes) in [
+            ("logs/a.gz", b"a"),
+            ("logs/old/b.txt", b"b"),
+            ("top.txt", b"t"),
+        ] {
+            tree.files.insert(path.into(), Content::new(bytes.to_vec()));
+        }
         let entries = read_dir_in(&tree, "./logs/").unwrap();
         assert_eq!(names(&entries), [("a.gz", 0), ("old", 1)]);
         assert_eq!(
@@ -771,7 +799,7 @@ mod tests {
         assert_eq!(names(&read_dir_in(&tree, "x").unwrap()), [("y", 1)]);
 
         copy_in(&mut tree, "logs", "x/y/logs").unwrap();
-        assert_eq!(tree.files["x/y/logs/old/b.txt"], b"b");
+        assert_eq!(*tree.files["x/y/logs/old/b.txt"].lock(), b"b");
         assert!(copy_in(&mut tree, "logs", "logs/inner").is_err());
         copy_in(&mut tree, "top.txt", "deep/er/t.txt").unwrap();
         assert!(tree.is_dir("deep/er"));
@@ -786,5 +814,97 @@ mod tests {
             tree.files.keys().collect::<Vec<_>>(),
             ["deep/er/t.txt", "logs/old/b.txt", "top.txt"]
         );
+    }
+
+    /// Folders and files in each other's way: the same steps, with the same
+    /// answers, on the disk and in memory.
+    #[test]
+    fn memory_folders_act_as_disk_folders() {
+        let root = std::env::temp_dir().join(format!("hex-dir-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("top/dir/sub")).unwrap();
+        std::fs::create_dir_all(root.join("top/src")).unwrap();
+        for path in ["top/file", "top/dir/x", "top/src/a", "top/src/sub"] {
+            std::fs::write(root.join(path), path).unwrap();
+        }
+        let p = |s: &str| root.join(s).to_string_lossy().into_owned();
+        let mut tree = Tree::default();
+        make_dirs(&mut tree, &p("top/dir/sub"));
+        for path in ["top/file", "top/dir/x", "top/src/a", "top/src/sub"] {
+            let content = Content::new(path.as_bytes().to_vec());
+            tree.files.insert(p(path), content);
+        }
+        let same = |disk: Result<i64, Failure>, memory: Result<(), Failed>| {
+            assert_eq!(disk, done(memory.map(|()| 0)));
+        };
+        for path in [
+            "top/file/x",
+            "top/file/x/y",
+            "top/file",
+            "top/./dir",
+            "no/x",
+        ] {
+            let path = p(path);
+            same(fs_mkdir(&path, 0), mkdir_in(&mut tree, &path, false));
+        }
+        for path in ["top/file/x", "top/./file/x/y", "top/file", "top/./dir"] {
+            let path = p(path);
+            same(fs_mkdir(&path, 1), mkdir_in(&mut tree, &path, true));
+        }
+        for path in [
+            "top/file/x",
+            "top/./file",
+            "top/./no",
+            "top/dir",
+            "top/src/",
+        ] {
+            let path = p(path);
+            assert_eq!(fs_read_dir(&path), done(read_dir_in(&tree, &path)));
+        }
+        for path in ["top/file/x", "top/./no", "top/./dir"] {
+            let path = p(path);
+            same(fs_remove(&path, 0), remove_in(&mut tree, &path, false));
+        }
+        for (from, to) in [
+            ("top/file/x", "top/z"),
+            ("top/./no", "top/z"),
+            // A file onto itself would lose what it holds.
+            ("top/file", "top/./file"),
+            ("top/file", "top/./dir"),
+            ("top/file", "top/file/x"),
+            ("top/file", "top/file/x/y"),
+            ("top/src", "top/./file"),
+            ("top/src", "top/file/x"),
+            ("top/src", "top/src/x"),
+            // `src/sub` is a file and `dir/sub` a folder; then the other way.
+            ("top/src", "top/./dir"),
+            ("top/dir", "top/./src"),
+        ] {
+            let (from, to) = (p(from), p(to));
+            same(fs_copy(&from, &to), copy_in(&mut tree, &from, &to));
+        }
+        assert_eq!(std::fs::read(p("top/file")).unwrap(), b"top/file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Copying over a file empties it first, which must not be the file that
+    /// is copied, by whatever name.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_not_copied_onto_itself() {
+        let root = std::env::temp_dir().join(format!("hex-dir-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let p = |s: &str| root.join(s).to_string_lossy().into_owned();
+        std::fs::write(p("a"), "a").unwrap();
+        std::fs::hard_link(p("a"), p("second")).unwrap();
+        std::os::unix::fs::symlink(p("a"), p("link")).unwrap();
+        for (from, to) in [("a", "a"), ("a", "second"), ("a", "link"), ("link", "a")] {
+            let failed = fs_copy(&p(from), &p(to)).err().unwrap();
+            assert_eq!((failed.code, failed.path), (3, p(to)));
+            assert_eq!(std::fs::read(p("a")).unwrap(), b"a");
+        }
+        assert_eq!(fs_copy(&p("link"), &p("link")), Ok(0));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
