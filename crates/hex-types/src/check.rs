@@ -2314,20 +2314,21 @@ impl Checker<'_> {
         module: Option<DefId>,
     ) {
         let for_ty = &for_ty;
-        let place = |checker: &Self, id: DefId| {
-            let module = checker.res.enclosing.get(&id).copied().flatten();
-            (checker.res.def(id).file, module)
+        // The test file of a module is part of it, and what it declares is
+        // in the module's file.
+        let here = |checker: &Self, id: DefId| {
+            checker.res.enclosing.get(&id).copied().flatten() == module
+                && checker.sees_inside(checker.res.def(id).file)
         };
-        let here = (self.file, module);
         let resolved = self.subst.resolve(for_ty);
         let type_def = match &resolved {
             Type::Con(TyCon::Named(id), _) => Some(*id),
             _ => None,
         };
-        let home = type_def.is_some_and(|id| place(self, id) == here);
+        let home = type_def.is_some_and(|id| here(self, id));
         let own_type =
             type_def.is_some_and(|id| !self.res.stdlib_files.contains(&self.res.def(id).file));
-        if place(self, trait_id) != here && !home && self.is_prelude(trait_id) && !own_type {
+        if !here(self, trait_id) && !home && self.is_prelude(trait_id) && !own_type {
             let [shown] = self.show(&[for_ty]).try_into().expect("one type");
             self.report(
                 Diagnostic::error(
@@ -2340,7 +2341,7 @@ impl Checker<'_> {
                      and implement `{trait_name}` for that"
                 )),
             );
-        } else if place(self, trait_id) != here && !home {
+        } else if !here(self, trait_id) && !home {
             let [shown] = self.show(&[for_ty]).try_into().expect("one type");
             let help = match type_def {
                 Some(_) if self.is_prelude(trait_id) => format!(

@@ -4,6 +4,7 @@
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 
 mod abi;
 mod types;
@@ -110,7 +111,7 @@ fn expand_in(
     let blocking = check_attr(attr)?;
     let func: syn::ItemFn = syn::parse2(item)?;
     check_fn(&func)?;
-    let camel = camel(&func.sig.ident.to_string());
+    let camel = camel(&func.sig.ident.unraw().to_string());
     let export_name = format_ident!(
         "hex_export_{}_{}",
         package_ident(package),
@@ -131,7 +132,9 @@ fn expand_in(
                 "export a free function. A method has no C entry of its own",
             ));
         };
-        let name = param_name(&typed.pat)?;
+        param_name(&typed.pat)?;
+        // Not its own name, which may be that of the function called below.
+        let name = format_ident!("__hex_in{index}");
         let abi = classify(&typed.ty, Place::Param)?;
         let c_ty = c_type(&typed.ty, abi);
         match (abi, strip(&typed.ty)) {

@@ -989,8 +989,21 @@ impl<'a> Lowerer<'a> {
         ty: &Type,
         at: Span,
     ) -> Option<FuncId> {
-        self.builtin_operation(trait_name, member, ty, at)
-            .map(|(func, _)| func)
+        let found = (self.builtin_operation(trait_name, member, ty, at)).map(|(func, _)| func);
+        // §8, which the type checker sees to: a type with its own `Eq` is
+        // neither ordered nor a key by the structural trait.
+        if self.recheck
+            && found.is_none()
+            && matches!(trait_name, "Ord" | "Hash")
+            && self.builtin_operation("Eq", "equal", ty, at).is_some()
+        {
+            let shown = self.show(ty);
+            self.diagnostics.push(hex_types::recheck::internal_error(
+                format!("`{shown}` has its own `Eq` and no `{trait_name}` of its own"),
+                at,
+            ));
+        }
+        found
     }
 
     /// [`Lowerer::builtin_impl`], with the operation's concrete type.

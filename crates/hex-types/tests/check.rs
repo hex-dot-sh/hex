@@ -4906,3 +4906,92 @@ warning: unreachable case
    = help: remove it, or move it above the cases that cover it
 "#);
 }
+
+#[test]
+fn a_type_with_an_eq_for_some_is_a_key_only_with_a_hash_for_them() {
+    // `count` was taken because `box<string>` has a `Hash`, and `box<int>`,
+    // whose own `Eq` says that two are equal, was then hashed by its fields.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a, n: int}
+type holder<'a> = {h: array<box<'a>>}
+impl Eq for box<int> = { let equal = (a, b) => a.v == b.v }
+impl Hash for box<string> = { let hash = b => b.v->hash }
+impl Ord for box<string> = { let compare = (a, b) => compare(a.v, b.v) }
+
+let same = (a, b) => {v: a, n: 1} == {v: b, n: 2}
+let count = (a, b) => Set.fromArray([{v: a, n: 1}, {v: b, n: 2}])->Set.size
+let held = a => Set.fromArray([{h: [{v: a, n: 1}]}])->Set.size
+let less = (a, b) => {v: a, n: 1} < {v: b, n: 2}
+let strings = (a: string) => Set.fromArray([{v: a, n: 1}])->Set.size
+"#
+    ), @r#"
+same: ('a, 'a) => bool where 'a: Eq
+count: ('a, 'a) => int where 'a: Eq
+held: 'a => int where 'a: Eq, 'a: Hash
+less: ('a, 'b) => bool where 'a: Eq
+strings: string => int
+
+error: `box<'a>` does not implement `Hash`
+ --> test.hex:8:37
+  |
+8 | let count = (a, b) => Set.fromArray([{v: a, n: 1}, {v: b, n: 2}])->Set.size
+  |                       ------------- the parameter's type comes from here
+  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this needs `box<'a>` to implement `Hash`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<'a> = { ... }` next to the type
+
+error: `box<'a>` does not implement `Hash`
+ --> test.hex:9:31
+  |
+9 | let held = a => Set.fromArray([{h: [{v: a, n: 1}]}])->Set.size
+  |                 ------------- the parameter's type comes from here
+  |                               ^^^^^^^^^^^^^^^^^^^^^ this needs `box<'a>` to implement `Hash`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<'a> = { ... }` next to the type
+
+error: cannot use `<` on `box<'a>`
+  --> test.hex:10:22
+   |
+10 | let less = (a, b) => {v: a, n: 1} < {v: b, n: 2}
+   |                      ^^^^^^^^^^^^ `box<'a>` does not implement `Ord`
+   |                                   - `<` needs `Ord`
+   |
+   = help: `box<'a>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<'a> = { ... }` next to the type
+"#);
+}
+
+#[test]
+fn an_impl_for_some_asks_no_more_of_generic_code() {
+    // `box<wrap<'b>>` needs `'b: Eq`, which the `Eq` of `wrap` does not ask
+    // for: `same` is for boxes of a `wrap` alone, and not for functions in
+    // one. `label` says as much of `'b` as the `impl` asks.
+    insta::assert_snapshot!(dump(
+        r#"type wrap<'a> = {w: 'a}
+type box<'a> = {v: 'a}
+impl Eq for wrap<'x> = { let equal = (_, _) => true }
+impl Eq for box<wrap<'b>> where 'b: Eq = { let equal = (a, b) => a.v.w == b.v.w }
+impl Show for box<wrap<'b>> where 'b: Show = { let show = x => `${x.v.w}` }
+
+let label = x => `${{v: x}}`
+let labelled = (x: 'a): string where 'a: Show => `${{v: x}}`
+let same = (a, b) => {v: a} == {v: b}
+let wrong = same({w: () => 1}, {w: () => 2})
+"#
+    ), @r#"
+label: 'a => string where 'a: Show
+labelled: 'a => string where 'a: Show
+same: (wrap<'a>, wrap<'a>) => bool where 'a: Eq
+wrong: bool
+
+error: `() => int` does not implement `Eq`
+  --> test.hex:10:22
+   |
+ 1 | type wrap<'a> = {w: 'a}
+   |                  - the field's type is declared here
+...
+10 | let wrong = same({w: () => 1}, {w: () => 2})
+   |                      ^^^^^^^ expected a type that implements `Eq`, found `() => int`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead
+"#);
+}

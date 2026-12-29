@@ -634,7 +634,7 @@ impl<'a> Context<'a> {
             flags: BTreeSet::new(),
             why: HashMap::new(),
             targets: Vec::new(),
-            reads: Reads::default(),
+            live: Live::of(function),
             at: None,
             seen,
         };
@@ -796,7 +796,7 @@ struct Check<'a, 'b> {
     /// Where a name of each variable last ended, and what ended it.
     why: HashMap<VarId, (Option<&'a Stmt>, &'static str)>,
     targets: Vec<Target>,
-    reads: Reads,
+    live: Live,
     /// The statement at hand.
     at: Option<&'a Stmt>,
     /// The answer of [`Context::looked_at`], by the address of the
@@ -804,95 +804,156 @@ struct Check<'a, 'b> {
     seen: Option<&'b mut HashMap<(usize, VarId), Seen>>,
 }
 
-/// Where the statements of a function read its variables, by the place of
-/// each statement in the order they are written, nested ones too.
-#[derive(Default)]
-struct Reads {
-    /// The first and the last place in a statement, by its address.
-    places: HashMap<usize, (usize, usize)>,
-    /// Those of the loops.
-    loops: Vec<(usize, usize)>,
-    /// In order.
-    of: HashMap<VarId, Vec<usize>>,
-    count: usize,
+/// Where paths meet at a statement.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Meet {
+    /// After it; after a jump, that is where it goes.
+    After,
+    /// Where a round of a loop starts.
+    Round,
+    /// Where the `step` of a loop starts.
+    Step,
 }
 
-impl Reads {
-    fn add(&mut self, stmts: &[Stmt]) {
-        for stmt in stmts {
-            let place = self.count;
-            self.count += 1;
-            let mut read = |vars: &[VarId]| {
-                for v in vars {
-                    self.of.entry(*v).or_default().push(place);
-                }
-            };
+/// Which variables with objects may still be read, before they are set
+/// again, where the paths of a function meet.
+#[derive(Default)]
+struct Live {
+    /// The bit of each variable in the sets.
+    bits: HashMap<VarId, usize>,
+    /// By the address of the statement.
+    at: HashMap<(usize, Meet), Bits>,
+}
+
+type Bits = Vec<u64>;
+
+/// Where the jumps in a list of statements go, and what is read there.
+enum Jumps {
+    Loop { exit: Bits, step: Bits },
+    Block { label: u32, exit: Bits },
+}
+
+impl Live {
+    fn of(function: &Function) -> Live {
+        let objects = (0..).zip(&function.vars).filter(|(_, ty)| **ty == Ty::Obj);
+        let mut live = Live {
+            bits: objects.map(|(v, _)| VarId(v)).zip(0..).collect(),
+            at: HashMap::new(),
+        };
+        let none = vec![0; live.bits.len() / 64 + 1];
+        live.before(&function.body, none, &mut Vec::new());
+        live
+    }
+
+    /// Whether `v` may be read where paths meet at `stmt`.
+    fn read(&self, stmt: &Stmt, meet: Meet, v: VarId) -> bool {
+        let bit = self.bits[&v];
+        self.at[&(std::ptr::from_ref(stmt) as usize, meet)][bit / 64] & (1 << (bit % 64)) != 0
+    }
+
+    fn add(&self, to: &mut Bits, vars: &[VarId]) {
+        for bit in vars.iter().filter_map(|v| self.bits.get(v)) {
+            to[bit / 64] |= 1 << (bit % 64);
+        }
+    }
+
+    fn remove(&self, from: &mut Bits, v: VarId) {
+        if let Some(bit) = self.bits.get(&v) {
+            from[bit / 64] &= !(1 << (bit % 64));
+        }
+    }
+
+    /// What may be read from the start of `stmts` on, if that is `after`
+    /// from their end on.
+    fn before(&mut self, stmts: &[Stmt], after: Bits, jumps: &mut Vec<Jumps>) -> Bits {
+        let mut live = after;
+        for stmt in stmts.iter().rev() {
+            let here = std::ptr::from_ref(stmt) as usize;
             match stmt {
-                Stmt::Let(_, value) => {
-                    read(&value.uses().iter().map(|(v, _)| *v).collect::<Vec<_>>());
+                Stmt::Let(v, value) => {
+                    self.remove(&mut live, *v);
+                    let uses: Vec<VarId> = value.uses().iter().map(|(v, _)| *v).collect();
+                    self.add(&mut live, &uses);
+                }
+                Stmt::Assign(v, other) => {
+                    self.remove(&mut live, *v);
+                    self.add(&mut live, &[*other]);
                 }
                 Stmt::Inc(v)
                 | Stmt::Dec(v)
                 | Stmt::DecField(v, _)
-                | Stmt::Assign(_, v)
-                | Stmt::Return(v)
-                | Stmt::Panic(v, _)
                 | Stmt::Shape(v, _)
                 | Stmt::Free(v, _)
-                | Stmt::SetGlobal(_, v)
-                | Stmt::If { cond: v, .. } => read(&[*v]),
-                Stmt::DecElement(v, w) | Stmt::Store(v, _, w) => read(&[*v, *w]),
-                Stmt::StoreElement(v, i, w) => read(&[*v, *i, *w]),
-                Stmt::Results(vars) | Stmt::OnPanic(vars) | Stmt::Loop { held: vars, .. } => {
-                    read(vars);
+                | Stmt::SetGlobal(_, v) => self.add(&mut live, &[*v]),
+                Stmt::DecElement(v, w) | Stmt::Store(v, _, w) => self.add(&mut live, &[*v, *w]),
+                Stmt::StoreElement(v, i, w) => self.add(&mut live, &[*v, *i, *w]),
+                Stmt::Results(vars) | Stmt::OnPanic(vars) => self.add(&mut live, vars),
+                Stmt::Cover(_) => {}
+                Stmt::Return(v) | Stmt::Panic(v, _) => {
+                    live.fill(0);
+                    self.add(&mut live, &[*v]);
                 }
-                Stmt::Block { .. }
-                | Stmt::Exit(_)
-                | Stmt::Unreachable
-                | Stmt::Break
-                | Stmt::Continue
-                | Stmt::Unwind
-                | Stmt::Cover(_) => {}
-            }
-            match stmt {
+                Stmt::Unreachable | Stmt::Unwind => live.fill(0),
+                Stmt::Break | Stmt::Continue | Stmt::Exit(_) => {
+                    let to = jumps.iter().rev().find_map(|to| match (stmt, to) {
+                        (Stmt::Break, Jumps::Loop { exit, .. }) => Some(exit),
+                        (Stmt::Continue, Jumps::Loop { step, .. }) => Some(step),
+                        (Stmt::Exit(to), Jumps::Block { label, exit }) if to == label => Some(exit),
+                        _ => None,
+                    });
+                    match to {
+                        Some(to) => live.clone_from(to),
+                        // An error, found where the jump is checked.
+                        None => live.fill(0),
+                    }
+                    self.at.insert((here, Meet::After), live.clone());
+                }
                 Stmt::If { then, else_, .. } => {
-                    self.add(then);
-                    self.add(else_);
+                    self.at.insert((here, Meet::After), live.clone());
+                    let then = self.before(then, live.clone(), jumps);
+                    live = self.before(else_, live, jumps);
+                    live.iter_mut().zip(then).for_each(|(to, more)| *to |= more);
                 }
-                Stmt::Loop { body, step, .. } => {
-                    self.add(body);
-                    self.add(step);
-                    self.loops.push((place, self.count - 1));
+                Stmt::Block { label, body } => {
+                    self.at.insert((here, Meet::After), live.clone());
+                    jumps.push(Jumps::Block {
+                        label: *label,
+                        exit: live.clone(),
+                    });
+                    live = self.before(body, live, jumps);
+                    jumps.pop();
                 }
-                Stmt::Block { body, .. } => self.add(body),
-                _ => {}
+                Stmt::Loop {
+                    body, step, held, ..
+                } => {
+                    let exit = live;
+                    // What an earlier look at it from a loop around found
+                    // is read still.
+                    live = (self.at.get(&(here, Meet::Round)).cloned())
+                        .unwrap_or_else(|| vec![0; exit.len()]);
+                    loop {
+                        let to = |step| Jumps::Loop {
+                            exit: exit.clone(),
+                            step,
+                        };
+                        jumps.push(to(Vec::new()));
+                        let next = self.before(step, live.clone(), jumps);
+                        jumps.pop();
+                        jumps.push(to(next.clone()));
+                        let mut round = self.before(body, next.clone(), jumps);
+                        jumps.pop();
+                        self.add(&mut round, held);
+                        self.at.insert((here, Meet::Round), round.clone());
+                        self.at.insert((here, Meet::Step), next);
+                        if round == live {
+                            break;
+                        }
+                        live = round;
+                    }
+                }
             }
-            let address = std::ptr::from_ref(stmt) as usize;
-            self.places.insert(address, (place, self.count - 1));
         }
-    }
-
-    /// The variables that may still be read where paths meet at `stmt`: at
-    /// the start of a loop, after another statement. A variable is, if a
-    /// statement further on reads it, or one in a loop around.
-    fn after(&self, stmt: &Stmt) -> impl Fn(VarId) -> bool + '_ {
-        let (first, last) = self.places[&(std::ptr::from_ref(stmt) as usize)];
-        let here = if matches!(stmt, Stmt::Loop { .. }) {
-            first
-        } else {
-            last
-        };
-        let around: Vec<(usize, usize)> = (self.loops.iter().copied())
-            .filter(|(from, to)| (*from..=*to).contains(&here))
-            .collect();
-        move |v| {
-            let Some(reads) = self.of.get(&v) else {
-                return false;
-            };
-            let next = |from: usize| reads.get(reads.partition_point(|at| *at < from));
-            next(here + 1).is_some()
-                || (around.iter()).any(|(from, to)| next(*from).is_some_and(|at| at <= to))
-        }
+        live
     }
 }
 
@@ -988,7 +1049,6 @@ impl<'a> Check<'a, '_> {
             _ => {}
         });
         self.constants.retain(|v, _| sets[v] == 1);
-        self.reads.add(&function.body);
         let mut state = State {
             names: BTreeMap::new(),
             objects: BTreeMap::new(),
@@ -1124,7 +1184,7 @@ impl<'a> Check<'a, '_> {
                     }
                     self.at = Some(stmt);
                     state = match (ends.pop(), ends.pop()) {
-                        (Some(b), Some(a)) => self.merge(&a, &b)?,
+                        (Some(b), Some(a)) => self.merge(&a, &b, (stmt, Meet::After))?,
                         (Some(a), None) => a,
                         _ => return Ok(None),
                     };
@@ -1151,7 +1211,7 @@ impl<'a> Check<'a, '_> {
                         unreachable!("pushed above");
                     };
                     self.at = Some(stmt);
-                    match self.join(exit, end)? {
+                    match self.join(exit, end, (stmt, Meet::After))? {
                         Some(end) => state = end,
                         None => return Ok(None),
                     }
@@ -1266,7 +1326,7 @@ impl<'a> Check<'a, '_> {
         charge: Charge,
         state: State,
     ) -> Result<Option<State>, Wrong> {
-        let mut head = self.merge(&state, &state)?;
+        let mut head = self.merge(&state, &state, (stmt, Meet::Round))?;
         loop {
             self.see(&head, stmt);
             match charge {
@@ -1290,7 +1350,7 @@ impl<'a> Check<'a, '_> {
                 Some(Target::Loop { next, .. }) => next.take(),
                 _ => unreachable!("pushed above"),
             };
-            let back = match self.join(next, end)? {
+            let back = match self.join(next, end, (stmt, Meet::Step))? {
                 Some(next) => self.block(step, next)?,
                 None => None,
             };
@@ -1301,7 +1361,7 @@ impl<'a> Check<'a, '_> {
             let Some(back) = back else {
                 return Ok(exit);
             };
-            let merged = self.merge(&head, &back)?;
+            let merged = self.merge(&head, &back, (stmt, Meet::Round))?;
             if merged == head {
                 return Ok(exit);
             }
@@ -1326,14 +1386,19 @@ impl<'a> Check<'a, '_> {
             }
         }
         let before = slot(&mut self.targets[found], stmt).take();
-        let joined = self.join(before, Some(state))?;
+        let joined = self.join(before, Some(state), (stmt, Meet::After))?;
         *slot(&mut self.targets[found], stmt) = joined;
         Ok(())
     }
 
-    fn join(&mut self, a: Option<State>, b: Option<State>) -> Result<Option<State>, Wrong> {
+    fn join(
+        &mut self,
+        a: Option<State>,
+        b: Option<State>,
+        at: (&Stmt, Meet),
+    ) -> Result<Option<State>, Wrong> {
         match (a, b) {
-            (Some(a), Some(b)) => self.merge(&a, &b).map(Some),
+            (Some(a), Some(b)) => self.merge(&a, &b, at).map(Some),
             (a, b) => Ok(a.or(b)),
         }
     }
@@ -2345,8 +2410,9 @@ impl<'a> Check<'a, '_> {
 
     // Paths that meet.
 
-    /// What holds on both `a` and `b`, which must own the same.
-    fn merge(&mut self, a: &State, b: &State) -> Result<State, Wrong> {
+    /// What holds on both `a` and `b`, which must own the same, where they
+    /// meet.
+    fn merge(&mut self, a: &State, b: &State, at: (&Stmt, Meet)) -> Result<State, Wrong> {
         if a.parts != b.parts {
             self.parts_read(a)?;
             self.parts_read(b)?;
@@ -2354,22 +2420,20 @@ impl<'a> Check<'a, '_> {
         // Each object after is one of `a` and one of `b` at once, and has
         // the number of its first name: so what holds at the start of a
         // loop can be compared.
-        // A name that nothing reads any more says nothing of which of two
-        // objects has a reference. That of a box stays: what is read from
-        // the box is alive only until a closure sets it.
+        // A name that nothing reads any more, or not before it is set
+        // again, says nothing of which of two objects has a reference. That
+        // of a box stays: what is read from the box is alive only until a
+        // closure sets it.
         let mut pairs: BTreeMap<(Id, Id), Id> = BTreeMap::new();
         let mut names = BTreeMap::new();
-        {
-            let read = self.at.map(|stmt| self.reads.after(stmt));
-            let read = |v: &VarId| read.as_ref().is_none_or(|read| read(*v));
-            for (v, ia) in &a.names {
-                let Some(ib) = b.names.get(v) else {
-                    continue;
-                };
-                if a.objects[ia].boxed || b.objects[ib].boxed || read(v) {
-                    let id = *pairs.entry((*ia, *ib)).or_insert(v.0);
-                    names.insert(*v, id);
-                }
+        for (v, ia) in &a.names {
+            let Some(ib) = b.names.get(v) else {
+                continue;
+            };
+            let boxed = a.objects[ia].boxed || b.objects[ib].boxed;
+            if boxed || self.live.read(at.0, at.1, *v) {
+                let id = *pairs.entry((*ia, *ib)).or_insert(v.0);
+                names.insert(*v, id);
             }
         }
         let owns = |state: &State| -> BTreeMap<Id, u32> {

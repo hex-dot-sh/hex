@@ -32,7 +32,7 @@
 
 use crate::target::{Os, Target};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Mutex};
 
 use cranelift_codegen::control::ControlPlane;
@@ -179,6 +179,7 @@ fn build_on(
         globals: Vec::new(),
         tables: Vec::new(),
         runtime: HashMap::new(),
+        wide_orders: HashMap::new(),
         bytes: HashMap::new(),
         no_reuse: None,
         uses: Vec::new(),
@@ -398,6 +399,8 @@ struct Backend {
     cover: Option<DataId>,
     /// The runtime functions declared so far, by symbol.
     runtime: HashMap<&'static str, ClifFunc>,
+    /// Those whose parameters go in another order ([`Backend::wide_order`]).
+    wide_orders: HashMap<&'static str, Vec<Option<usize>>>,
     /// Read-only bytes for panic messages and file names.
     bytes: HashMap<String, DataId>,
     /// The static object a token with no memory is (T84), once used.
@@ -485,6 +488,10 @@ enum Callee {
 }
 
 /// The Cranelift type of a value, or `None` for `unit`.
+fn is_wide(param: &AbiParam) -> bool {
+    param.value_type == types::I128
+}
+
 fn clif_type(ty: Ty, pointer: ClifType) -> Option<ClifType> {
     Some(match ty {
         Ty::Int { bits: 8, .. } | Ty::Bool => types::I8,
@@ -747,13 +754,69 @@ impl Backend {
         } else {
             Conv::C
         };
-        let signature = self.signature(params, ret, &[], conv);
+        let mut signature = self.signature(params, ret, &[], conv);
+        if conv == Conv::C {
+            if let Some(order) = self.wide_order(&signature) {
+                let given = std::mem::take(&mut signature.params);
+                (signature.params).extend(order.iter().map(|at| match at {
+                    Some(at) => given[*at],
+                    None => AbiParam::new(types::I64),
+                }));
+                self.wide_orders.insert(symbol, order);
+            }
+        }
         let id = self
             .module
             .declare_function(symbol, Linkage::Import, &signature)
             .map_err(|e| e.to_string())?;
         self.runtime.insert(symbol, id);
         Ok(id)
+    }
+
+    /// The order to give Cranelift the parameters of the C function
+    /// `signature` in, `None` for one that is only there to fill a register;
+    /// or `None` when it is their own.
+    ///
+    /// A 128-bit integer that finds one integer register left goes on the
+    /// stack whole, and what the next parameter gets is then not what the
+    /// platform says: on arm64 the last register stays empty, and Cranelift
+    /// uses it; on x86-64 it is used, and Cranelift leaves it empty.
+    fn wide_order(&self, signature: &Signature) -> Option<Vec<Option<usize>>> {
+        let arm64 = self.module.isa().name() == "aarch64";
+        let registers = if arm64 { 8 } else { 6 };
+        // On Apple's a pair may start at an odd register.
+        let even = arm64 && signature.call_conv != CallConv::AppleAarch64;
+        let params = &signature.params;
+        if !params.iter().any(is_wide) {
+            return None;
+        }
+        let mut order = Vec::new();
+        let mut taken = HashSet::new();
+        let mut used = 0;
+        for (at, param) in params.iter().enumerate() {
+            if !taken.insert(at) {
+                continue;
+            }
+            if is_wide(param) {
+                if used + 1 == registers {
+                    if arm64 {
+                        order.push(None);
+                    } else {
+                        let next = (at + 1..params.len())
+                            .find(|i| params[*i].value_type.is_int() && !is_wide(&params[*i]));
+                        order.extend(next.filter(|i| taken.insert(*i)).map(Some));
+                    }
+                    used = registers;
+                } else if used < registers {
+                    used += if even { used % 2 } else { 0 } + 2;
+                }
+            } else if param.value_type.is_int() {
+                used = registers.min(used + 1);
+            }
+            order.push(Some(at));
+        }
+        let own = order.iter().copied().eq((0..params.len()).map(Some));
+        (!own).then_some(order)
     }
 
     /// `x op y` on numbers of type `ty`; integer operations panic at `at`
@@ -1677,6 +1740,7 @@ impl Emit<'_> {
         symbol: &str,
         args: &[ClifValue],
     ) -> Option<ClifValue> {
+        debug_assert!(!self.backend.wide_orders.contains_key(symbol));
         let f = self
             .backend
             .module
@@ -2014,7 +2078,14 @@ impl Emit<'_> {
                     .backend
                     .module
                     .declare_func_in_func(self.backend.runtime[symbol], b.func);
-                let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                let mut args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                if let Some(order) = self.backend.wide_orders.get(symbol) {
+                    let given = std::mem::take(&mut args);
+                    args.extend(order.iter().map(|at| match at {
+                        Some(at) => given[*at],
+                        None => b.ins().iconst(types::I64, 0),
+                    }));
+                }
                 let call = b.ins().call(f, &args);
                 b.inst_results(call).first().copied()
             }

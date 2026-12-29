@@ -13755,3 +13755,21 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Akibat:** `| Pair(x, _) | Pair(_, x) if x > 0` untuk `Pair(0, 1)` sekarang
   lanjut ke kasus berikutnya. Untuk mencoba keduanya, tulis dua kasus.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D440. Nama crate native, nama tipenya, dan `impl` di file tes
+- **Konteks:** dua crate native dengan `name` yang sama dalam satu program
+  memakai simbol yang sama, jadi fungsi crate yang satu dipanggil untuk yang
+  lain tanpa pesan. Tipe Rust bernama `Float` atau `Int` menjadi `float` dan
+  `int` di Hex dan menutupi tipe bawaan. Dan `impl` di file `.test.hex` untuk
+  tipe atau trait di file itu sendiri ditolak.
+- **Yang dibuat:** `hex build` menolak dua crate native dengan satu nama;
+  menolak tipe Rust yang namanya menjadi tipe bawaan, dan tipe atau field yang
+  namanya menjadi kata kunci Hex; menolak `#[cfg]` pada field atau case; dan file
+  tes dihitung sebagai modulnya untuk aturan letak `impl`.
+- **Opsi lain:** nama paket Hex ikut di dalam simbol, supaya dua paket boleh
+  memakai nama crate yang sama. Itu mengubah `hex-ffi` dan pustaka jadi yang
+  sudah diterbitkan, jadi tidak untuk v0.1.
+- **Akibat:** contoh di dokumentasi memakai `native` sebagai nama folder; paket
+  yang juga menamai crate-nya `native` akan bentrok dengan paket lain yang
+  begitu. Usulan: crate dinamai menurut paketnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

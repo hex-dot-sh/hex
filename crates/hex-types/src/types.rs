@@ -1076,10 +1076,18 @@ impl Subst {
             };
             // One for `box<int>` says nothing yet of `box<'a>`, with an `'a`
             // still to be found: what the structural trait asks for does for
-            // it too, when it asks for nothing itself.
-            if self.for_some(t, &resolved) {
+            // it too, when the `impl` asks for no more than that.
+            if let Some(some) = self.for_some(t, &resolved) {
+                if self.unlike_eq(t, &resolved) {
+                    return Err(Mismatch::Trait {
+                        ty: ty.clone(),
+                        missing: t,
+                    });
+                }
                 let saved = self.snapshot();
-                if self.structural(ty, Traits::of(&[t]), origin).is_ok() {
+                let holds = self.structural(ty, Traits::of(&[t]), origin).is_ok()
+                    && some.iter().all(|scheme| self.implied(scheme, ty));
+                if holds {
                     self.commit(saved);
                     rest.remove(t);
                     continue;
@@ -1093,16 +1101,74 @@ impl Subst {
         Ok(rest)
     }
 
-    /// Whether each `impl` of the built-in trait `t` that could be for `ty`
-    /// is only for some of what `ty` can still be, and asks for no trait.
-    fn for_some(&self, t: Trait, ty: &Type) -> bool {
+    /// The `impl`s of the built-in trait `t` that could be for `ty`, when
+    /// each is only for some of what `ty` can still be.
+    fn for_some(&self, t: Trait, ty: &Type) -> Option<Vec<Scheme>> {
         (self.builtin_impls.iter())
             .filter(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
-            .all(|(_, scheme)| {
-                scheme.bounds.is_empty()
-                    && scheme.declared.is_empty()
-                    && !covers(&scheme.ty, ty, &mut HashMap::new())
+            .map(|(_, scheme)| {
+                (!covers(&scheme.ty, ty, &mut HashMap::new())).then(|| scheme.clone())
             })
+            .collect()
+    }
+
+    /// Whether `ty` can become a type with an `Eq` of its own and no `t`,
+    /// `Ord` or `Hash`, of its own: the structural one is not for it (§8).
+    fn unlike_eq(&self, t: Trait, ty: &Type) -> bool {
+        let of = |t: Trait| (self.builtin_impls.iter()).filter(move |(of, _)| *of == t);
+        matches!(t, Trait::Ord | Trait::Hash)
+            && (of(Trait::Eq))
+                .filter(|(_, eq)| overlaps(&eq.ty, ty))
+                .any(|(_, eq)| !of(t).any(|(_, own)| covers(&own.ty, &eq.ty, &mut HashMap::new())))
+    }
+
+    /// Whether the types for which `scheme`, an `impl`, is for `ty` have
+    /// what it asks for already, from what is known of the variables of
+    /// `ty`. Where `box<'a>` needs `'a: Show`, `box<wrap<'b>>` needs what
+    /// that asks of `wrap<'b>`: `'b: Show`, unless `wrap` has an `impl`.
+    fn implied(&mut self, scheme: &Scheme, ty: &Type) -> bool {
+        if scheme.bounds.is_empty() && scheme.declared.is_empty() {
+            return true;
+        }
+        if !scheme.declared.is_empty() {
+            return false;
+        }
+        let saved = self.snapshot();
+        // A variable of an annotation becomes any type too, at each use.
+        let ty = self.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        let open: HashMap<TyVar, Type> = (vars.into_iter())
+            .map(|var| {
+                let (traits, declared) = (self.traits(var), self.declared(var).to_vec());
+                let new = self.fresh();
+                if let Type::Var(new) = new {
+                    let info = self.var_mut(new.0 as usize);
+                    (info.traits, info.declared) = (traits, declared);
+                }
+                (var, new)
+            })
+            .collect();
+        let ty = &substitute(&ty, &open);
+        let bare = Scheme {
+            bounds: Vec::new(),
+            ..scheme.clone()
+        };
+        let fresh = self.fresh_map(&bare, None);
+        let fits = self.unify(&substitute(&scheme.ty, &fresh), ty).is_ok();
+        let implied = scheme.bounds.iter().all(|(var, traits)| {
+            // What the variable stands for has them, with nothing asked
+            // anew of a variable in it.
+            let known = self.resolve(&fresh[var]);
+            let mut vars = Vec::new();
+            collect_vars(&known, &mut vars);
+            let before: Vec<Traits> = vars.iter().map(|v| self.traits(*v)).collect();
+            self.satisfy(&known, *traits, None).is_ok()
+                && vars.iter().map(|v| self.traits(*v)).eq(before)
+        });
+        self.rollback(saved);
+        // One that cannot be for `ty` after all asks for nothing.
+        !fits || implied
     }
 
     /// The `impl` of the built-in trait `t` that covers `ty`, if any.

@@ -24,15 +24,37 @@ pub(crate) fn prepare(
     release: bool,
     target: Target,
 ) -> Result<Vec<PathBuf>, String> {
-    let mut libs = Vec::new();
-    libs.extend(prepare_one(package_dir, release, target)?);
-    for dep in deps {
-        let Some(dir) = dep.src.parent() else {
+    (crates(package_dir, deps)?.iter())
+        .map(|(found, dir)| build(found, dir, release, target))
+        .collect()
+}
+
+/// The native crates of the package and of its dependencies, each with the
+/// directory of its package.
+///
+/// No two have one name: it is part of each symbol, so one crate's functions
+/// would be called for the other's, and the linker says nothing.
+fn crates<'a>(
+    package_dir: &'a Path,
+    deps: &'a [DepRoot],
+) -> Result<Vec<(NativeCrate, &'a Path)>, String> {
+    let mut crates: Vec<(NativeCrate, &Path)> = Vec::new();
+    for dir in std::iter::once(package_dir).chain(deps.iter().filter_map(|dep| dep.src.parent())) {
+        let Some(found) = NativeCrate::read(dir)? else {
             continue;
         };
-        libs.extend(prepare_one(dir, release, target)?);
+        if let Some((other, _)) = crates.iter().find(|(c, _)| c.symbol == found.symbol) {
+            return Err(format!(
+                "two native crates of this program have the name `{}`: `{}` and `{}`; give one \
+                 another `name` in its `Cargo.toml`, such as the name of its package",
+                found.symbol,
+                other.manifest.display(),
+                found.manifest.display()
+            ));
+        }
+        crates.push((found, dir));
     }
-    Ok(libs)
+    Ok(crates)
 }
 
 /// Writes `src/native.hex` of the package and of each dependency that has
@@ -40,19 +62,15 @@ pub(crate) fn prepare(
 /// makes no program of it, such as `hex db`, which may be the first to run
 /// after a package was added.
 pub(crate) fn write_bindings(package_dir: &Path, deps: &[DepRoot]) -> Result<(), String> {
-    let dirs = deps.iter().filter_map(|dep| dep.src.parent());
-    for dir in std::iter::once(package_dir).chain(dirs) {
-        if let Some(found) = NativeCrate::read(dir)? {
-            found.write(dir)?;
-        }
-    }
-    Ok(())
+    (crates(package_dir, deps)?.iter()).try_for_each(|(found, dir)| found.write(dir))
 }
 
 /// The crate `[native]` of a package names, and the bindings to it.
 struct NativeCrate {
     dir: PathBuf,
     manifest: PathBuf,
+    /// Its name as it is in the symbols of its functions.
+    symbol: String,
     bindings: String,
 }
 
@@ -77,6 +95,7 @@ impl NativeCrate {
         Ok(Some(NativeCrate {
             dir,
             manifest,
+            symbol,
             bindings,
         }))
     }
@@ -105,14 +124,14 @@ fn crate_dir(package_dir: &Path) -> Option<PathBuf> {
     Some(package_dir.join(spec))
 }
 
-fn prepare_one(
+/// Builds the crate `found` of the package in `package_dir`, or finds the
+/// library that came with it, and writes its bindings.
+fn build(
+    found: &NativeCrate,
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<Option<PathBuf>, String> {
-    let Some(found) = NativeCrate::read(package_dir)? else {
-        return Ok(None);
-    };
+) -> Result<PathBuf, String> {
     let crate_dir = &found.dir;
     let lib = match prebuilt(crate_dir, target) {
         Ok(lib) => lib,
@@ -143,7 +162,7 @@ fn prepare_one(
         }
     };
     found.write(package_dir)?;
-    Ok(Some(lib))
+    Ok(lib)
 }
 
 /// Where a native crate keeps its prebuilt libraries (D89, D128):
@@ -408,6 +427,16 @@ enum RawType {
     },
 }
 
+impl RawType {
+    fn name(&self) -> &String {
+        match self {
+            RawType::Record { name, .. }
+            | RawType::Variant { name, .. }
+            | RawType::Opaque { name } => name,
+        }
+    }
+}
+
 enum RawCase {
     Unit(String),
     Tuple(String, Vec<String>),
@@ -429,6 +458,7 @@ fn parse_types(path: &Path, clean: &str) -> Result<Vec<RawType>, String> {
             TypeAttr::Record | TypeAttr::Opaque => parse_struct(clean, header),
             TypeAttr::Variant => parse_enum(clean, header),
         }
+        .and_then(|ty| check_type_name(ty.name()).map(|()| ty))
         .map_err(|message| format!("`{}`: {message}", display_at(path, clean, at)))?;
         let typed = match kind {
             TypeAttr::Record | TypeAttr::Variant => parsed,
@@ -533,7 +563,22 @@ fn parse_enum(text: &str, mut i: usize) -> Result<RawType, String> {
     Ok(RawType::Variant { name, cases })
 }
 
+/// `part`, a field or a case, without the attributes before it. One that
+/// may leave it out of the crate leaves the bindings wrong.
+fn without_attrs<'t>(part: &'t str, what: &str) -> Result<&'t str, String> {
+    let start = skip_ws_and_attrs(part, 0);
+    let attrs = &part[..start];
+    if attrs.contains("cfg") {
+        return Err(format!(
+            "`#[cfg(...)]` on a {what} is not read here, so Hex would see one that is not \
+             there; put it on the whole type or leave it out"
+        ));
+    }
+    Ok(part[start..].trim())
+}
+
 fn parse_case(part: &str) -> Result<RawCase, String> {
+    let part = without_attrs(part, "case")?;
     let name_len = part
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .unwrap_or(part.len());
@@ -553,12 +598,13 @@ fn parse_case(part: &str) -> Result<RawCase, String> {
                 "`{name}` should be written `{{ fields }}`, not `({{ fields }})`"
             ));
         }
-        let types = split_top(inner, ',')
-            .into_iter()
-            .map(str::trim)
-            .filter(|ty| !ty.is_empty())
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let mut types = Vec::new();
+        for ty in split_top(inner, ',') {
+            let ty = without_attrs(ty, "field")?;
+            if !ty.is_empty() {
+                types.push(ty.to_string());
+            }
+        }
         if types.is_empty() {
             return Err(format!(
                 "`{name}` has an empty payload; leave out the parentheses"
@@ -577,7 +623,7 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
     let end = close_at(text, open, '{', '}')?;
     let mut fields = Vec::new();
     for part in split_top(&text[open + 1..end], ',') {
-        let mut part = part.trim();
+        let mut part = without_attrs(part, "field")?;
         if part.is_empty() {
             continue;
         }
@@ -602,6 +648,7 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
                 "`{name}` is not a field name; use a lowercase name such as `x`"
             ));
         }
+        check_word(name, name, "field")?;
         fields.push((name.to_string(), ty.trim().to_string()));
     }
     Ok((fields, end + 1))
@@ -618,18 +665,53 @@ fn expect_pub(text: &str, i: usize) -> Result<usize, String> {
     Ok(i)
 }
 
+/// The types the bindings are written with ([`hex_type_known`]): one of the
+/// crate's own under such a name would be meant wherever they are.
+const WRITTEN: [&str; 21] = [
+    "int", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "float", "f32",
+    "bool", "char", "string", "bytes", "unit", "array", "option", "result",
+];
+
+/// Refuses the type `rust` when Hex cannot have one of its name.
+fn check_type_name(rust: &str) -> Result<(), String> {
+    let hex = hex_type_name(rust);
+    if WRITTEN.contains(&hex.as_str()) {
+        return Err(format!(
+            "`{rust}` becomes `{hex}`, a type that Hex has already; rename it, such as `My{rust}`"
+        ));
+    }
+    check_word(&hex, rust, "type")
+}
+
+/// Refuses `hex`, what the `what` (`type`, `field`) `rust` becomes, when it
+/// is a word of Hex's syntax.
+fn check_word(hex: &str, rust: &str, what: &str) -> Result<(), String> {
+    if hex_syntax::TokenKind::keyword(hex).is_none() {
+        return Ok(());
+    }
+    let becomes = if hex == rust {
+        format!("`{hex}` is")
+    } else {
+        format!("`{rust}` becomes `{hex}`,")
+    };
+    Err(format!(
+        "{becomes} a word of Hex's syntax, so Hex cannot name it; rename the {what}"
+    ))
+}
+
 fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
     let mut names = HashMap::new();
     for ty in raw {
-        let rust = match ty {
-            RawType::Record { name, .. }
-            | RawType::Variant { name, .. }
-            | RawType::Opaque { name } => name,
-        };
+        let rust = ty.name();
         let hex = hex_type_name(rust);
-        if names.insert(rust.clone(), hex.clone()).is_some() {
-            return Err(format!("`{rust}` is declared twice"));
+        if let Some((other, _)) = names.iter().find(|(_, name)| **name == hex) {
+            return Err(if other == rust {
+                format!("`{rust}` is declared twice")
+            } else {
+                format!("`{other}` and `{rust}` both become `{hex}`; rename one of them")
+            });
         }
+        names.insert(rust.clone(), hex);
     }
     let mut lines = Vec::new();
     let mut pending: Vec<&RawType> = raw.iter().collect();
@@ -647,11 +729,7 @@ fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
             );
         };
         let ty = pending.remove(index);
-        let rust = match ty {
-            RawType::Record { name, .. }
-            | RawType::Variant { name, .. }
-            | RawType::Opaque { name } => name.clone(),
-        };
+        let rust = ty.name().clone();
         lines.push(emit_type(ty, &names)?);
         emitted.insert(rust);
     }
@@ -707,9 +785,7 @@ const CAN_CROSS: &str = "use `String`, `Vec<T>`, `Option<T>`, `Result<T, E>`, a 
                          type with `#[record]`, `#[variant]` or `#[opaque]`";
 
 fn emit_type(ty: &RawType, names: &HashMap<String, String>) -> Result<String, String> {
-    let (RawType::Record { name: owner, .. }
-    | RawType::Variant { name: owner, .. }
-    | RawType::Opaque { name: owner }) = ty;
+    let owner = ty.name();
     let hex_of = |rust: &str| {
         hex_type_known(rust, names).map_err(|message| {
             format!("a field of `{owner}` cannot cross the bridge ({message}); {CAN_CROSS}")
@@ -936,7 +1012,7 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
     }
     let mut params = Vec::new();
     for part in split_top(list, ',') {
-        let part = part.trim();
+        let part = without_attrs(part, "parameter")?;
         // The comma after the last parameter, as rustfmt writes a list
         // that does not fit on one line.
         if part.is_empty() {
@@ -1362,12 +1438,18 @@ fn strip_noise(text: &str) -> String {
             out.push(' ');
             chars.next();
             out.push(' ');
+            // Rust's comments hold each other.
+            let mut depth = 1;
             while let Some(n) = chars.next() {
-                if n == '*' && chars.peek() == Some(&'/') {
+                let ends = n == '*' && chars.peek() == Some(&'/');
+                if ends || (n == '/' && chars.peek() == Some(&'*')) {
                     chars.next();
-                    out.push(' ');
-                    out.push(' ');
-                    break;
+                    out.push_str("  ");
+                    depth = if ends { depth - 1 } else { depth + 1 };
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
                 }
                 out.push(if n == '\n' { '\n' } else { ' ' });
             }
@@ -1404,11 +1486,16 @@ fn strip_noise(text: &str) -> String {
     out
 }
 
+/// Whether an `r` after `out` starts a raw string or a raw name: it is no
+/// part of a name, but may follow the `b` or `c` of `br"..."` and `cr"..."`.
 fn starts_raw(out: &str, next: Option<char>) -> bool {
-    let ident = out
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut before = out.chars().rev();
+    let last = before.next();
+    let ident = match last {
+        Some('b' | 'c') => before.next().is_some_and(part),
+        last => last.is_some_and(part),
+    };
     !ident && matches!(next, Some('"' | '#'))
 }
 
@@ -1441,23 +1528,18 @@ fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut Stri
     }
     chars.next();
     out.push(' ');
-    let mut seen = 0;
+    // It ends at a quote with as many `#` behind it, and holds others.
+    let mut seen = None;
     for c in chars.by_ref() {
-        if c == '"' {
-            seen = 0;
-            out.push(' ');
-            continue;
-        }
-        if c == '#' {
-            seen += 1;
-            out.push(' ');
-            if seen == hashes {
-                return;
-            }
-            continue;
-        }
-        seen = 0;
+        seen = match (c, seen) {
+            ('"', _) => Some(0),
+            ('#', Some(n)) => Some(n + 1),
+            _ => None,
+        };
         out.push(if c == '\n' { '\n' } else { ' ' });
+        if seen == Some(hashes) {
+            return;
+        }
     }
 }
 
@@ -1692,5 +1774,92 @@ pub fn after(text: String) -> String { text + "\"" }
             staticlib_path(lines).unwrap(),
             PathBuf::from("/tmp/libnative.a")
         );
+    }
+
+    /// The bindings of a crate whose `src/lib.rs` is `text`, or what is
+    /// wrong with it.
+    fn scan(text: &str) -> Result<String, String> {
+        let clean = strip_noise(text);
+        assert_eq!(clean.lines().count(), text.lines().count(), "{clean}");
+        let path = Path::new("lib.rs");
+        let known = resolve_types(&parse_types(path, &clean)?)?;
+        let exports = scan_exports(path, &clean, &known.names)?;
+        Ok(bindings(
+            "native",
+            &Scanned {
+                types: known.lines,
+                exports,
+            },
+        ))
+    }
+
+    #[test]
+    fn strings_and_comments_hold_no_exports() {
+        let found = scan(
+            r###"
+/* an older one /* with a note */
+#[export]
+pub fn old(x: i32) -> i32 { x }
+*/
+const WORDS: &str = r"[a-z]+\";
+const BYTES: &[u8] = br"\";
+const COLOR: &str = r##"the color "#fff" #[export] pub fn no(a: i64) -> i64 "##;
+#[export]
+pub fn words() -> String { WORDS.to_string() }
+"###,
+        );
+        let found = found.unwrap();
+        assert!(found.contains("pub let words: () => string\n"), "{found}");
+        assert!(!found.contains("old") && !found.contains("no:"), "{found}");
+    }
+
+    #[test]
+    fn attributes_of_fields_and_cases_are_passed_over() {
+        let found = scan(
+            r#"
+#[variant]
+#[derive(Default)]
+pub enum State { #[default] Idle, #[allow(unused)] Busy(#[allow(unused)] i32) }
+#[record]
+pub struct User { pub name: String, #[allow(dead_code)] #[doc = "years"] pub age: u32 }
+"#,
+        )
+        .unwrap();
+        assert!(found.contains("  | Idle\n  | Busy(i32)\n"), "{found}");
+        assert!(found.contains("{ name: string, age: u32 }"), "{found}");
+        // Hex would see a field that the crate may not have.
+        let gone = "#[record]\npub struct User { pub id: i64, #[cfg(unix)] pub uid: i64 }\n";
+        let error = scan(gone).unwrap_err();
+        assert!(error.contains("`#[cfg(...)]` on a field"), "{error}");
+    }
+
+    #[test]
+    fn a_type_does_not_take_the_name_of_a_built_in_one() {
+        // `f64` was then the crate's own type, and read as an object.
+        for (text, says) in [
+            (
+                "#[opaque]\npub struct Float { digits: String }",
+                "`lib.rs:1`: `Float` becomes `float`, a type that Hex has already",
+            ),
+            (
+                "\n#[record]\npub struct Int { value: i64 }",
+                "`lib.rs:2`: `Int` becomes `int`, a type that Hex has already",
+            ),
+            (
+                "#[record]\npub struct Type { id: i64 }",
+                "`Type` becomes `type`, a word of Hex's syntax",
+            ),
+            (
+                "#[record]\npub struct Candle { pub open: f64 }",
+                "`open` is a word of Hex's syntax, so Hex cannot name it; rename the field",
+            ),
+            (
+                "#[record]\npub struct Dot { x: i64 }\n#[record]\npub struct dot { x: i64 }",
+                "`Dot` and `dot` both become `dot`",
+            ),
+        ] {
+            let error = scan(text).unwrap_err();
+            assert!(error.contains(says), "{error}");
+        }
     }
 }

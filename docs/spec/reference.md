@@ -331,7 +331,7 @@ type appError = Database(dbError) | Network(netError)
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing. (`@noWildcard`, the third bare attribute of a type, is about `switch`; see section 6.)
-- **Coherence:** a program has at most one implementation of a trait for a type, and an `impl` must live in the trait's module or the type's module.
+- **Coherence:** a program has at most one implementation of a trait for a type, and an `impl` must live in the trait's module or the type's module; a module's test file counts as the module.
 - **Left out of v0.1:** associated types, trait objects (`dyn`) and specialization.
 - **Speed:** monomorphization specializes every use, so derived comparisons run as fast as hand-written code.
 
@@ -899,7 +899,8 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `#[variant] enum` | Variant |
 | `#[opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
 
-- **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
+- **Names** are converted to Hex style: `resize_image` becomes `resizeImage`. A type whose name becomes that of a built-in one (`Float`), and a type or a field that becomes a word of Hex's syntax (`type`), are errors, as is `#[cfg]` on a field or a case.
+- **One name each:** no two native crates of a program, those of its dependencies too, have the same `name` in their `Cargo.toml`, as it is part of the symbols of their functions; `hex build` refuses them (D440).
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130). At most 16 long calls run at once, and further ones wait for their turn. A task cancelled while it waits does not make the call; one that was cancelled before runs it at once, so that code which undoes something can (D436).
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.

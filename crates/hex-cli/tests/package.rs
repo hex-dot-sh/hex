@@ -2769,6 +2769,61 @@ fn another_rust() -> Option<String> {
 }
 
 #[test]
+fn two_native_crates_do_not_have_one_name() {
+    // The name is part of the symbols: the package's `version` was called
+    // for its dependency's, and with other types that crashed.
+    let root = TempDir::new("native-one-name");
+    for (package, more, crate_name) in [
+        (
+            "app",
+            "\n[dependencies]\ndep = { path = \"../dep\" }\n",
+            "my-lib",
+        ),
+        ("dep", "", "my_lib"),
+    ] {
+        let dir = root.path().join(package);
+        write_native_crate(
+            &dir.join("native"),
+            crate_name,
+            &format!(
+                "use hex_ffi::export;\n\n\
+                 #[export]\npub fn version() -> String {{ \"{package}\".to_string() }}\n"
+            ),
+        );
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            format!(
+                "[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+                 [native]\ncrate = \"native\"\n{more}"
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.path().join("dep/src/lib.hex"),
+        "pub let version = () => Native.version()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("app/src/main.hex"),
+        program("  Console.log((Native.version(), Dep.version()))"),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(root.path().join("app"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("two native crates of this program have the name `my_lib`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
     // R28: a crate that is itself the native crate of a package, used as a
     // Cargo dependency, makes a staticlib too, and cargo reports it first.

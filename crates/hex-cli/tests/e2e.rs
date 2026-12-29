@@ -30109,6 +30109,12 @@ type fn<'a> = {f: 'a => int, n: int}
 impl Eq for fn<int> = {
   let equal = (x, y) => x.n == y.n
 }
+type wrap<'a> = {w: 'a}
+type crate_<'a> = {v: 'a}
+impl Show for crate_<wrap<'b>> where 'b: Show = {
+  let show = x => `crate of ${x.v.w}`
+}
+let shipped = x => `${{v: x}}`
 let label = x => `${Box(x)}`
 let labelled = (x: 'a): string where 'a: Show => `${Box(x)}!`
 let same = (a, b) => {a: a, b: 1} == {a: b, b: 2}
@@ -30135,6 +30141,7 @@ let second = x => switch x->First.first {
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log((label(1), label("a"), labelled(1), labelled("a")))
+  Console.log((shipped("a"), shipped({w: 1})))
   Console.log((same(1, 1), same("a", "a"), sameF(n => n, n => n + 1)))
   Console.log((isEmpty({items: ["a"]}), isEmpty({items: []})))
   Console.log(second({next: Some({items: ["a"]}), name: ""}))
@@ -30149,6 +30156,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(
         run.stdout,
         "(\"int box 1\", \"Box(\\\"a\\\")\", \"int box 1!\", \"Box(\\\"a\\\")!\")\n\
+         (\"{v: \\\"a\\\"}\", \"crate of 1\")\n\
          (true, false, true)\n(false, true)\nfalse\n(true, false)\n"
     );
     assert_eq!(run.status, 0);
@@ -30388,4 +30396,215 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 Error("fell with 1")
 2
 "#);
+}
+
+#[test]
+fn native_functions_get_their_arguments_in_every_place() {
+    // A 128-bit integer that finds one register left goes on the stack
+    // whole. What the next argument gets is then not what Cranelift gave
+    // it: after seven integers on arm64, and after five on x86-64, Rust
+    // read another piece of memory.
+    let kinds = |kind: char, n: usize| -> (&str, String, String) {
+        let (ty, value, shown) = match kind {
+            'i' => ("i64", format!("{n}i64"), format!("{n}")),
+            'w' => (
+                "i128",
+                format!("-170141183460469231731687303715884105{n:03}i128"),
+                format!("-170141183460469231731687303715884105{n:03}"),
+            ),
+            'f' => ("f64", format!("{n}.5"), format!("{n}.5")),
+            'h' => ("i16", format!("-{n}i16"), format!("-{n}")),
+            's' => ("String", format!("\"text {n}\""), format!("text {n}")),
+            _ => unreachable!("no such kind"),
+        };
+        (ty, value, shown)
+    };
+    let mut shapes: Vec<String> = Vec::new();
+    for before in 0..10 {
+        shapes.push(format!("{}wishwfi", "i".repeat(before)));
+    }
+    // The next integer is not the next argument, and there may be none.
+    for before in ["iiiii", "iiiiiii"] {
+        for after in ["", "f", "ffffffffffi", "wwi", "wfwhs", "fhhhhhhi"] {
+            shapes.push(format!("{before}w{after}"));
+        }
+    }
+    let mut rust = String::from("use hex_ffi::export;\n");
+    let mut hex = String::new();
+    let mut expected = String::new();
+    for (at, shape) in shapes.iter().enumerate() {
+        let args: Vec<_> = (shape.chars().enumerate())
+            .map(|(n, kind)| kinds(kind, n))
+            .collect();
+        let params: Vec<_> = (args.iter().enumerate())
+            .map(|(n, (ty, _, _))| format!("a{n}: {ty}"))
+            .collect();
+        let shown: Vec<_> = (0..args.len()).map(|n| format!("{{a{n}}}")).collect();
+        rust += &format!(
+            "#[export]\npub fn take{at}({}) -> String {{ format!(\"{}\") }}\n",
+            params.join(", "),
+            shown.join(" ")
+        );
+        let given: Vec<_> = args.iter().map(|(_, value, _)| value.as_str()).collect();
+        hex += &format!("  Console.log(Native.take{at}({}))\n", given.join(", "));
+        let read: Vec<_> = args.iter().map(|(_, _, shown)| shown.as_str()).collect();
+        expected += &format!("{}\n", read.join(" "));
+    }
+    // An argument with the name of its function, and one with a raw name.
+    rust += "#[export]\npub fn name(name: String) -> String { name }\n\
+             #[export]\npub fn r#match(r#loop: i64) -> i64 { r#loop }\n";
+    hex += "  Console.log(Native.name(\"itself\"))\n";
+    expected += "itself\n";
+
+    let dir = workdir("nativearguments");
+    let ffi = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    std::fs::create_dir_all(dir.join("native/src")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = format!(
+        "[package]\nname = \"arguments\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\nhex-ffi = {{ path = {:?} }}\n",
+        ffi.canonicalize().unwrap()
+    );
+    for (file, text) in [
+        ("native/Cargo.toml", manifest),
+        ("native/src/lib.rs", rust),
+        (
+            "hex.toml",
+            "[package]\nname = \"arguments\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [native]\ncrate = \"native\"\n"
+                .to_string(),
+        ),
+        ("src/main.hex", program(&hex)),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let built = build_command()
+        .current_dir(&dir)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "{stderr}");
+    let ran = Command::new(dir.join("arguments")).output().unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!((stdout.as_str(), stderr.as_str()), (expected.as_str(), ""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn arrays_swapped_in_a_loop_are_counted_right() {
+    // The check of the reference counts gave a reference to a name that is
+    // set again before anything reads it, and then missed it elsewhere.
+    let run = run(
+        "arraysswapped",
+        r#"let make = (s: string): array<string> => [s]
+
+let skipping = (s: string, skip: bool): string => {
+  let mut p = [s]
+  let mut q = p
+  for _ in 0 to 3 {
+    let before = q
+    p = make(s)
+    if skip { continue }
+    let t = p
+    p = q
+    q = t
+  }
+  let last = p
+  s
+}
+
+type both = {s: string, xs: array<string>}
+
+let nested = (s: string, r: both): string => {
+  let mut p = [s]
+  for _ in p {
+    let mut q = r.xs
+    p = ({...r, xs: p}).xs
+    for _ in r.xs {
+      let t = p
+      p = q
+      q = t
+    }
+  }
+  s
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(skipping(`a${1}`, false))
+  Console.log(skipping(`a${2}`, true))
+  Console.log(nested(`a${3}`, {s: "a", xs: [`b${1}`]}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "a1\na2\na3\n");
+}
+
+#[test]
+fn a_test_file_implements_traits_for_its_types() {
+    // Of the module it tests too, and a trait of its own. Each was "in
+    // neither the module of `Show` nor of the type".
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/shape.hex", "pub type disc = {r: int}\n"),
+        (
+            "src/Shape.test.hex",
+            r#"type box = {v: int}
+
+impl Show for box = {
+  let show = b => `box ${b.v}`
+}
+
+impl Show for disc = {
+  let show = d => `disc ${d.r}`
+}
+
+trait Area = {
+  let area: self => int
+}
+
+impl Area for box = {
+  let area = b => b.v
+}
+
+impl Area for array<int> = {
+  let area = xs => xs->Array.length
+}
+
+let testArea = () => {
+  let (b, d): (box, disc) = ({v: 1}, {r: 2})
+  Test.equal(`${b} ${d}`, "box 1 disc 2")
+  Test.equal(Area.area(b) + Area.area([1, 1, 1]), 4)
+}
+"#,
+        ),
+    ];
+    let run = hex_test("dottest-impl", &files, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    assert_eq!(run.stdout, "ok    dottest-impl  1 test  <t>\n");
+
+    // One for a type and a trait that are both of other modules is not.
+    let elsewhere = [
+        files[0],
+        files[1],
+        (
+            "src/Other.test.hex",
+            "impl Show for Shape.disc = {\n  let show = _ => \"\"\n}\n\n\
+             let testNone = () => Test.equal(1, 1)\n",
+        ),
+        ("src/other.hex", "pub let one = 1\n"),
+    ];
+    let run = hex_test("dottest-impl-elsewhere", &elsewhere, &[]);
+    assert_ne!(run.status, 0);
+    assert!(
+        run.stderr.contains("in neither the module of `Show`"),
+        "{}",
+        run.stderr
+    );
 }
