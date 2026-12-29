@@ -4151,6 +4151,32 @@ let fine = (db: Sql.t<Sqlite.dialect>) => {
 }
 
 #[test]
+fn a_parameter_with_two_names_keeps_a_closure_by_either() {
+    // `h` is the closure too, so `later` gives it to another task: eight
+    // tasks changed one array, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"let later = (s: Task.scope, (g as h): () => unit) => {
+  let _ = s->Task.spawn(() => h())
+}
+let keep = ((g as h)) => g
+let either = ((g | g)) => g
+let here = ((g as h)) => {
+  g()
+  h()
+}
+let run = () => {
+  let mut xs = []
+  Task.scope(s => later(s, () => xs->Array.push(1)))
+  let f = keep(() => xs->Array.push(2))
+  let g = either(() => xs->Array.push(3))
+  here(() => xs->Array.push(4))
+  (f, g, xs)
+}
+"#
+    ));
+}
+
+#[test]
 fn closures_in_a_derive_change_no_let_mut_later() {
     // The body of a derive follows the rules of any function: `Fields.map`
     // runs its closure on the spot, `Task.both` does not.

@@ -94,8 +94,9 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
 struct Param {
     /// `Some` for a labeled parameter.
     label: Option<String>,
-    /// `None` when the parameter is a pattern other than a name.
-    id: Option<DefId>,
+    /// The names its whole value has ([`whole_names`]): one for `g`, two
+    /// for `(g as h)`, none for a pattern that takes it apart.
+    ids: Vec<DefId>,
     /// Where it is first kept, if anywhere.
     kept: Option<Kept>,
     /// Whether a call can give it a closure, as its annotation tells: not
@@ -106,6 +107,8 @@ struct Param {
 /// Where a parameter is kept, and whether it goes to another task there.
 #[derive(Clone, Copy, Debug)]
 struct Kept {
+    /// The parameter, by the name that is kept.
+    id: DefId,
     span: Span,
     task: bool,
 }
@@ -134,7 +137,7 @@ enum Reason {
     Keeps {
         callee: String,
         span: Span,
-        param: Option<(String, Span)>,
+        param: (String, Span),
         /// The parameter goes to another task (reference §12).
         task: bool,
     },
@@ -325,27 +328,28 @@ impl Walker<'_> {
             let (ParamKind::Positional { annotation, .. } | ParamKind::Labeled { annotation, .. }) =
                 &param.kind;
             let closure = annotation.as_ref().is_none_or(|ty| self.may_be_closure(ty));
-            let (label, id) = match &param.kind {
+            let (label, names) = match &param.kind {
                 ParamKind::Positional { pattern, .. } => {
                     self.bind(pattern);
-                    let id = match &pattern.kind {
-                        PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
-                        _ => None,
-                    };
-                    (None, id)
+                    let mut names = Vec::new();
+                    whole_names(pattern, &mut names);
+                    (None, names)
                 }
                 ParamKind::Labeled { label, default, .. } => {
                     if let Some(ParamDefault::Value(value)) = default {
                         self.expr(value, KEPT);
                     }
                     self.bind_name(label);
-                    let id = self.res.bindings.get(&label.span).copied();
-                    (Some(label.text.clone()), id)
+                    (Some(label.text.clone()), vec![label])
                 }
             };
+            let ids = names
+                .into_iter()
+                .filter_map(|name| self.res.bindings.get(&name.span).copied())
+                .collect();
             params.push(Param {
                 label,
-                id,
+                ids,
                 kept: None,
                 closure,
             });
@@ -353,8 +357,8 @@ impl Walker<'_> {
         if let Some(named) = named {
             if !self.params.contains_key(&named) {
                 for (index, param) in params.iter().enumerate() {
-                    if let Some(id) = param.id {
-                        self.param_of.insert(id, (named, index));
+                    for id in &param.ids {
+                        self.param_of.insert(*id, (named, index));
                     }
                 }
                 self.params.insert(named, params);
@@ -709,13 +713,10 @@ impl Walker<'_> {
                 let Some(kept) = param.kept else {
                     return Runs::Here;
                 };
-                let param = param
-                    .id
-                    .map(|id| (self.res.def(id).name.clone(), kept.span));
                 Runs::Later(Reason::Keeps {
                     callee: name.clone(),
                     span: *span,
-                    param,
+                    param: (self.res.def(kept.id).name.clone(), kept.span),
                     task: kept.task,
                 })
             }
@@ -792,7 +793,7 @@ impl Walker<'_> {
             Some(kept) => task && !kept.task,
         };
         if upgrade {
-            param.kept = Some(Kept { span, task });
+            param.kept = Some(Kept { id, span, task });
             self.changed = true;
         }
     }
@@ -921,6 +922,32 @@ impl Walker<'_> {
     }
 }
 
+/// The names that `pattern` gives the whole value it matches: `g` and `h` in
+/// `g as h`. A name inside, as in `(g, h)`, has a part of the value, and what
+/// holds a closure keeps it already.
+fn whole_names<'p>(pattern: &'p Pattern, names: &mut Vec<&'p Name>) {
+    match &pattern.kind {
+        PatternKind::Var(name) => names.push(name),
+        PatternKind::As { pattern, name } => {
+            whole_names(pattern, names);
+            names.push(name);
+        }
+        PatternKind::Or(alternatives) => {
+            for alternative in alternatives {
+                whole_names(alternative, names);
+            }
+        }
+        PatternKind::Wildcard
+        | PatternKind::Literal(_)
+        | PatternKind::Range { .. }
+        | PatternKind::Unit
+        | PatternKind::Constructor { .. }
+        | PatternKind::Tuple(_)
+        | PatternKind::Record(_)
+        | PatternKind::Array { .. } => {}
+    }
+}
+
 /// The error for changing the `let mut` variable `id` at `span` inside the
 /// closure at `closure`, which may run later for `reason`.
 fn changed_in_closure(
@@ -1022,7 +1049,7 @@ fn changed_in_closure(
     }
     if let Reason::Keeps {
         callee,
-        param: Some((param, kept)),
+        param: (param, kept),
         task,
         ..
     } = reason

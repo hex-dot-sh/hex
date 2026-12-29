@@ -1,0 +1,53 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let later = (s: Task.scope, (g as h): () => unit) => {\n  let _ = s->Task.spawn(() => h())\n}\nlet keep = ((g as h)) => g\nlet either = ((g | g)) => g\nlet here = ((g as h)) => {\n  g()\n  h()\n}\nlet run = () => {\n  let mut xs = []\n  Task.scope(s => later(s, () => xs->Array.push(1)))\n  let f = keep(() => xs->Array.push(2))\n  let g = either(() => xs->Array.push(3))\n  here(() => xs->Array.push(4))\n  (f, g, xs)\n}\n\"#)"
+---
+later: (Task.scope, () => unit) => unit
+keep: 'a => 'a
+either: 'a => 'a
+here: (() => 'a) => 'a
+run: () => (() => unit, () => unit, array<int>)
+
+error: `later` runs this closure on another task
+  --> test.hex:12:34
+   |
+ 2 |   let _ = s->Task.spawn(() => h())
+   |                               - `later` passes `h` to another task here
+...
+11 |   let mut xs = []
+   |           -- declared outside the closure
+12 |   Task.scope(s => later(s, () => xs->Array.push(1)))
+   |                   ----- the closure is passed here
+   |                                  ^^ so it cannot change `xs` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `xs`, or keep data that many tasks change in `Shared`
+
+error: `keep` may keep this closure and call it after this function returns
+  --> test.hex:13:22
+   |
+ 4 | let keep = ((g as h)) => g
+   |                          - `keep` keeps `g` here
+...
+11 |   let mut xs = []
+   |           -- declared outside the closure
+...
+13 |   let f = keep(() => xs->Array.push(2))
+   |           ---- the closure is passed here
+   |                      ^^ so it cannot change `xs` here
+   |
+   = help: change `xs` outside the closure, or have the closure return the new value
+
+error: `either` may keep this closure and call it after this function returns
+  --> test.hex:14:24
+   |
+ 5 | let either = ((g | g)) => g
+   |                           - `either` keeps `g` here
+...
+11 |   let mut xs = []
+   |           -- declared outside the closure
+...
+14 |   let g = either(() => xs->Array.push(3))
+   |           ------ the closure is passed here
+   |                        ^^ so it cannot change `xs` here
+   |
+   = help: change `xs` outside the closure, or have the closure return the new value
