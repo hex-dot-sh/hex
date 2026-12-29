@@ -30608,3 +30608,78 @@ let testArea = () => {
         run.stderr
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_gives_no_end_while_a_wait_has_the_output() {
+    // The child has closed its output and goes on. The task that waits for
+    // it has read the text, and is cut: another task's `read` said `None`
+    // before, and gave the text after.
+    let run = run(
+        "readinwait",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let script = "echo hello; exec >&- 2>&-; sleep 3"
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  let _ = Task.both(
+    () => Console.log(Task.timeout(~ms=1500, () => Process.wait(p))),
+    () => {
+      Task.sleep(~ms=800)
+      Console.log(Process.read(p)->Result.isError)
+    },
+  )
+  Console.log(Process.read(p)->Result.map(b => b->Option.map(Bytes.toString(_))))
+  Console.log(Process.read(p)->Result.map(Option.isNone(_)))
+  Console.log(Process.wait(p))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+true
+Error(Timeout)
+Ok(Some(Ok("hello\n")))
+Ok(true)
+Ok({stdout: "", stderr: "", status: Some(0), signal: None})
+"#);
+}
+
+#[test]
+fn a_connection_that_changed_its_protocol_is_not_fetched_on() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (n, conn) in (1..).zip(server.incoming()) {
+            let mut conn = conn.unwrap();
+            let answer = match n {
+                1 => "HTTP/1.1 101 Switching Protocols\r\nUpgrade: other\r\n\r\n".to_string(),
+                _ => format!("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{n}"),
+            };
+            std::thread::spawn(move || {
+                while conn.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {
+                    let _ = conn.write_all(answer.as_bytes());
+                }
+            });
+        }
+    });
+    let run = run(
+        "fetch101",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.at(0)->Option.getOr("")
+  // The second connection answers both of the last.
+  for _ in 1 to 3 {
+    switch Http.fetch(url) {
+    | Ok(r) => Console.log(`${r.status} ${r->Http.Response.text}`)
+    | Error(e) => Console.log(`${e}`)
+    }
+  }
+  Ok()
+}
+"#,
+        &[&url],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "101 \n200 2\n200 2\n");
+}

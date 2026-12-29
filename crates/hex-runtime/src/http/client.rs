@@ -1088,7 +1088,8 @@ fn send(
         };
         // Bytes past the answer: the server is not speaking in turn. Or it
         // answered before it had the whole request, whose rest is not sent.
-        if !on.t.buf.is_empty() || !on.sent || on.broken.is_some() {
+        // Or it speaks another protocol from here on (101).
+        if !on.t.buf.is_empty() || !on.sent || on.broken.is_some() || status == 101 {
             reusable = false;
         }
         let answer = Answer {

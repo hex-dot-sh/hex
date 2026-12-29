@@ -586,12 +586,16 @@ impl Real {
                 return Err(cancelled());
             }
         }
-        // The pipes are closed now: put back as closed.
+        // The pipes are closed now: put back as closed. Those of the output
+        // only once the child has ended: were this cut before, a `read` in
+        // between would say that nothing is left, and then give what `output`
+        // puts back, which it does before they are.
         self.stdin.closed.store(true, Ordering::Release);
-        drop((stdin, stdout, stderr));
+        drop(stdin);
         let Some(status) = self.exit.wait() else {
             return Err(cancelled());
         };
+        drop((stdout, stderr));
         let (status, signal) = match status {
             Status::Code(code) => (Some(code as i64), None),
             Status::Signal(n) => (None, Some(signal_name(n))),

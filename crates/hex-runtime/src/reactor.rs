@@ -506,69 +506,24 @@ impl Registration {
     }
 
     fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let alarm = {
-            let (timed_out, ready) = (timed_out.clone(), self.ready.clone());
-            after(deadline.saturating_duration_since(now()), move || {
-                // Under the lock, as the reactor wakes: the task clears its
-                // waker under it before it goes on.
-                let mut ready = lock(&ready);
-                timed_out.store(true, Ordering::Release);
-                let waker = if read {
-                    ready.reader.take()
-                } else {
-                    ready.writer.take()
-                };
-                if let Some(waker) = waker {
-                    waker.wake();
+        if !task::can_park() {
+            // Not a scheduler's task: nothing would wake this thread.
+            loop {
+                if self.poll_ready(read) {
+                    return Wait::Ready;
                 }
-            })
-        };
-        fn flag(ready: &mut Ready, read: bool) -> &mut bool {
-            if read {
-                &mut ready.readable
-            } else {
-                &mut ready.writable
-            }
-        }
-        let result = loop {
-            {
-                let mut ready = lock(&self.ready);
-                if std::mem::take(flag(&mut ready, read)) {
-                    break Wait::Ready;
+                if now() >= deadline {
+                    return Wait::TimedOut;
                 }
-                if timed_out.load(Ordering::Acquire) {
-                    break Wait::TimedOut;
-                }
-                let waker = Waker::current();
-                if read {
-                    ready.reader = waker;
-                } else {
-                    ready.writer = waker;
-                }
-            }
-            if !task::can_park() {
                 std::thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-            let woken = crate::scope::park_until(|| {
-                *flag(&mut lock(&self.ready), read) || timed_out.load(Ordering::Acquire)
-            });
-            if !woken {
-                break Wait::Cancelled;
-            }
-        };
-        {
-            // Nothing may wake this task once it has gone on.
-            let mut ready = lock(&self.ready);
-            if read {
-                ready.reader = None;
-            } else {
-                ready.writer = None;
             }
         }
-        alarm.stop();
-        result
+        // The timer has a waker of its own. One that took the waker here
+        // could take that of the wait after this one, whose own timer then
+        // finds none: the task would sleep for good.
+        let wait = park_until(Some(deadline), || self.poll_ready(read));
+        self.forget_waiter(read);
+        wait
     }
 
     /// Waits until the source may be readable or writable, whichever is
@@ -607,9 +562,17 @@ impl Registration {
     /// Wakes no task left by [`Registration::poll_ready`] from now on: the
     /// task goes on without this source, and may end.
     pub fn forget_waiters(&self) {
+        self.forget_waiter(true);
+        self.forget_waiter(false);
+    }
+
+    fn forget_waiter(&self, read: bool) {
         let mut ready = lock(&self.ready);
-        ready.reader = None;
-        ready.writer = None;
+        if read {
+            ready.reader = None;
+        } else {
+            ready.writer = None;
+        }
     }
 
     /// Stops reporting `source`, which this registration was made for.

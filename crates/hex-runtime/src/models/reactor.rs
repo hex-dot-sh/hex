@@ -134,6 +134,25 @@ fn a_wait_that_is_cancelled_as_its_source_is_ready() {
     });
 }
 
+/// A source becomes ready as the time is up, and the task waits for it
+/// again: what is left of the first wait's alarm does not take the wake-up
+/// of the second.
+#[test]
+fn a_wait_after_one_that_ended_as_its_time_was_up() {
+    model(2, || {
+        let reactor = running();
+        let registration = register(&mut Nothing, Interest::READABLE).unwrap();
+        run(|| {
+            let deadline = now() + SOON;
+            super::reactor().registry.report(Token(registration.token));
+            if registration.wait_readable_until(deadline) == Wait::Ready {
+                assert_eq!(registration.wait_readable_until(deadline), Wait::TimedOut);
+            }
+        });
+        drop(reactor);
+    });
+}
+
 /// A source becomes ready as the time is up. The readiness that no wait
 /// took is there for the next one.
 #[test]
