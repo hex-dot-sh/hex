@@ -94,6 +94,7 @@ type nativeFailure = {code: int, message: string}
 
 type strings = array<string>
 type started = result<native, nativeFailure>
+type ended = result<output, nativeFailure>
 
 let spawnRaw: (string, strings, string, int, strings, strings) => started
 let pidRaw: native => int
@@ -101,13 +102,10 @@ let killRaw: (native, int) => int
 let writeRaw: (native, bytes) => result<int, nativeFailure>
 let endRaw: native => int
 let readRaw: (native, int) => result<option<bytes>, nativeFailure>
-let waitRaw: (native, bytes) => result<output, nativeFailure>
+let waitRaw: (native, bytes) => ended
 // Starts a program as `spawnRaw` and waits for it as `waitRaw`, in one call:
 // a task cancelled meanwhile does not leave the program running.
-let runRaw: (string, strings, string, int, strings, strings, bytes) => result<
-  output,
-  nativeFailure,
->
+let runRaw: (string, strings, string, int, strings, strings, bytes) => ended
 
 // Whether the task was cancelled during the call (reference §12), and the
 // unwinding it then does (T69).

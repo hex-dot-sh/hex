@@ -30346,3 +30346,46 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn closures_after_a_panic_are_not_made() {
+    // Their code was made of what the values before them are stored as, and
+    // a `panic` has no value: Cranelift refused it.
+    let run = run(
+        "closuresafterpanic",
+        r#"let fall = (held: array<string>): int => {
+  let n = panic(`fell with ${held->Array.length}`)
+  let again = () => n
+  let rec odd = (i: int): bool => i != n && even(i - 1)
+  and even = (i: int): bool => i == n || odd(i - 1)
+  let same = x => (x, n)
+  let _ = same("a")
+  let (_, m) = same(1)
+  if odd(3) { again() } else { m }
+}
+
+let early = (xs: array<int>): int => {
+  for x in xs {
+    if x > 1 {
+      return x
+      let later = () => x + xs->Array.length
+      let _ = later()
+    }
+  }
+  0
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.isolate(() => fall(["a"]))->Result.mapError(p => p.message))
+  Console.log(early([1, 2, 3]))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error("fell with 1")
+2
+"#);
+}

@@ -39,6 +39,8 @@ FLOATS = ["0.0", "-0.0", "1.5", "Float.nan", "Float.infinity", "-Float.infinity"
 BYTES = ["Bytes.alloc(0)", "Bytes.alloc(32)", "Bytes.alloc(70)",
          "Bytes.fromArray([255u8, 0u8, 128u8, 1u8])", "Bytes.fromString($string)",
          "Compress.gzip(Bytes.fromString($string))", "Crypto.sha256(Bytes.alloc(3))"]
+# A million rounds for each of a million bytes take hours, here as in Node.
+ROUNDS = ["-1", "0", "1", "2", "1000"]
 # How to make a value of a type; `$x` is a value of the type `x`.
 MAKERS = {
     "string": TEXTS,
@@ -250,7 +252,10 @@ def call(signature):
     for label, t, optional in signature.params:
         if optional and random.random() < .4:
             continue
-        given = value(t, signature.module) if t else random.choice(INTS)
+        if label == "iterations":
+            given = random.choice(ROUNDS)
+        else:
+            given = value(t, signature.module) if t else random.choice(INTS)
         if given is None:
             if optional:
                 continue

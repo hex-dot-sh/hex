@@ -466,6 +466,11 @@ impl Builder<'_, '_> {
         group: &[Member],
         subst: HashMap<hex_types::TyVar, Type>,
     ) -> Vec<VarId> {
+        // After a `panic` nothing makes them, and what they would capture
+        // has no code either: it is not stored as its type says.
+        if self.dead {
+            return group.iter().map(|_| self.var(Ty::Obj)).collect();
+        }
         // The values to capture, in the order they are first used: what any
         // of the functions uses, for each of them.
         let mut ids = Vec::new();
