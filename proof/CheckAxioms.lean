@@ -18,7 +18,11 @@ def mainTheorems : List Name := [
   ``HexCore.ignoring_what_is_around_is_unsound,
   ``HexCore.ignoring_the_value_is_unsound,
   ``HexCore.changing_when_kept_is_unsound,
-  ``HexCore.example1_never_stuck]
+  ``HexCore.example1_never_stuck,
+  ``HexCore.Counts.counting_is_right,
+  ``HexCore.Counts.inserted_counts_are_right,
+  ``HexCore.Counts.missing_inc_not_balanced,
+  ``HexCore.Counts.missing_dec_not_balanced]
 
 def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 

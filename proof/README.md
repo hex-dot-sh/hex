@@ -6,9 +6,15 @@ right: **a program that they give a type never gets stuck.** Stuck means an
 operation given a value it is not for: a number called as a function, `if` on
 a string, a `switch` with no case for its value.
 
-It is a proof about the *rules*. It says nothing about the *compiler*: the type
-checker in Rust may have a mistake that these rules do not have, and so may the
-generated code and the runtime. What the core leaves out is listed below.
+A second part (`HexCore/Counts/`) states the rules by which reference counts
+are put into a program, and proves that **a program counted by them never uses
+an object that was freed, leaves none behind, and computes what it would if
+every change made a copy.**
+
+Both are proofs about the *rules*. They say nothing about the *compiler*: the
+type checker in Rust may have a mistake that these rules do not have, and so
+may the code that counts, the generated code and the runtime. What is left out
+is listed below.
 
 ## Checking it
 
@@ -39,6 +45,13 @@ To believe the result you need to read the statements, not the proofs:
 | `HexCore/Soundness.lean` | The proof, and the main theorems at its end |
 | `HexCore/Counterexample.lean` | Three wrong rules, and the programs that get stuck |
 | `HexCore/Examples.lean` | Two programs that use most rules, with their types and results |
+| `HexCore/Counts/Heap.lean` | A small language with `inc` and `dec`, and its two meanings: with copies, and on a heap with counts |
+| `HexCore/Counts/Rules.lean` | When the counts of a program are balanced |
+| `HexCore/Counts/Insert.lean` | Where `inc` and `dec` are put, and the theorem about it at its end |
+| `HexCore/Counts/Examples.lean` | Counted programs and what is on the heap after; two counted wrongly |
+
+(`HexCore/Counts/Invariant.lean` and `Sound.lean` are proof, but for
+`counting_is_right`, told of below.)
 
 Names in programs are numbers: 0 is the innermost name in scope. Each example
 shows the program as Hex beside it, and `crates/hex-types/tests/core_proof.rs`
@@ -99,6 +112,74 @@ memory as it was:
 theorem evalConst_runs (M : Mem) (env : Env) : ∀ (e : Expr) (v : Val),
     evalConst M.cells env e = some v → ∀ K, Steps ⟨.eval env e, K, M⟩ ⟨.value v, K, M⟩
 ```
+
+## The reference counts
+
+This part has a language of its own, close to what the compiler counts
+(`crates/hex-codegen/src/ir.rs`): no types, each variable set once, one thing
+per step. A `Prog` has two meanings. In `Copies.call` a value is a tree, a
+change makes a new tree, and `inc` and `dec` do nothing. In `Counted.call`
+there is a heap of objects with counts: an object is freed when its count comes
+to 0, and an array is changed in place when its count is 1 and copied when it
+is not. An address is never used again, so any use of an object that was freed
+gives `wrong`.
+
+**A program with the counts put in is right.** Take a program `P` without
+counts, that uses only names in scope and gives calls the right number of
+arguments (`P.Scoped`). Put the counts in (`P.insert`) and call its function
+`f`, with at most `n` calls inside each other. Then the heap gives the same
+result as copies do, `t`; and when that result is given back, no object is
+left. Where one panics the other does.
+
+```lean
+theorem inserted_counts_are_right {P : Prog} (s : P.Scoped) {n f : Nat} :
+    match Copies.call P n f [] with
+    | .ok t => ∃ w H, Counted.call P.insert n f [] [] = .ok (w, H) ∧ Rep H t w ∧
+        ∃ H', Counted.dec H w = some H' ∧ ∀ l, H'.at l = none
+    | .panic => Counted.call P.insert n f [] [] = .panic
+    | .timeout => Counted.call P.insert n f [] [] = .timeout
+    | .wrong => True
+```
+
+The last line is for programs that make no sense even with copies, such as
+adding to an array; refusing those is what types are for. `Rep H t w` says that
+the word `w` on the heap `H` stands for the tree `t`.
+
+Each parameter is owned (the function takes over the argument's reference) or
+borrowed (the caller keeps it). The theorem holds **whichever is said of each**.
+Here a step that changes an array takes it over, so a borrowed one gets an
+`inc` first and is copied. In the compiler the check whether an array is unique
+is a step of its own that only reads, so there `Modes::infer` must make such a
+parameter owned; that it does is not proved.
+
+**Where the counts are does not matter, only that they add up.** `insert` is
+one way; `counting_is_right` says the same of any program where every
+reference is used up exactly once (`Prog.Balanced`), so also of one where a
+`dec` was moved:
+
+```lean
+theorem counting_is_right {P : Prog} (b : P.Balanced) {n f : Nat} :
+    match Copies.call P n f [] with
+    | .ok t => ∃ w H, Counted.call P n f [] [] = .ok (w, H) ∧ Rep H t w ∧
+        ∃ H', Counted.dec H w = some H' ∧ ∀ l, H'.at l = none
+    | ...
+```
+
+`missing_inc_not_balanced` and `missing_dec_not_balanced` are two programs the
+rules refuse; the first uses an object that was freed, the second leaves one.
+
+| Here | Says | In `rc.rs` |
+| --- | --- | --- |
+| `Rhs.takes`, `Rhs.lends` | What a step takes over, and what it only reads | `uses` |
+| `incs`, `extra` | An `inc` before a variable is taken over that stays live, is borrowed, is also read by the step, or is taken over again | `insert_block` |
+| `decs` where a block goes on | A `dec` after the last use, or where a variable is set and never used | `insert_block` |
+| `decs` where a branch or function starts | What it does not use is given up first | `insert_block`, `insert` |
+| `Rhs.peek` | What is read from a borrowed variable is borrowed, and not counted | `borrowed` |
+| `Fun.owned` | Which parameters are taken over | `Modes` |
+| `unshare` | Changed in place when nothing else holds it, else copied | overview, Memory model |
+
+That `insert` and `insert_block` agree was seen by reading them; nothing checks
+it by machine.
 
 ## Each rule, and where it comes from
 
@@ -169,6 +250,15 @@ in a program. In all of them Hex refuses more than it must, so none is a hole.
 - `Shared.update` inside its own function on the same value, which panics in
   Hex; here the outer one wins.
 - Finding the types: the rules say whether types fit, not how to infer them.
-- Memory: an array is copied when it changes. That Hex does it in place, and
-  how it counts references, is not in these theorems.
+- The two parts are not joined: no theorem says that a program of the first
+  part, brought into the language of the second, means the same. In the first
+  an array is simply copied when it changes.
+- Of the counts: what a **panic** gives back (`on panic`), so after a panic the
+  theorem says nothing of what is left; loops, `break`, and variables that are
+  set again (recursion stands for loops); `Shared`, boxes and closures, and
+  with them cycles; counts changed by several tasks at once; reading without
+  counting from a variable that is owned (`lend_reads`); top-level values,
+  which are never freed; and what is done to make counting cheaper: building
+  in the memory of a dead object (`reuse`), `dec` of a known shape
+  (`specialize`), taking a part out before it is changed (`take_over_parts`).
 - Native code, the compiler, the runtime and the standard library.
