@@ -1907,7 +1907,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             }
             Stmt::Shape(..) => {}
             Stmt::Cover(index) => self.cover(*index)?,
-            Stmt::Free(var) => {
+            Stmt::Free(var, _) => {
                 let object = self.get_ptr(*var)?;
                 self.call_runtime("hex_free", &[(object.into(), Ty::Obj)], Ty::Unit)?;
             }
@@ -2442,7 +2442,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 alloc,
             } => Some(self.construct(*tag, fields, *drop, *alloc)?.into()),
             Value::Reset(_) => unreachable!("expanded by rc"),
-            Value::Emptied(object) => {
+            Value::Emptied(object, _) => {
                 let object = self.get_ptr(*object)?;
                 self.store(ptr.const_null().into(), object, DROP_OFFSET)?;
                 Some(object.into())

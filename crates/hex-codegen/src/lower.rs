@@ -222,13 +222,43 @@ impl Lowerer<'_> {
                 crate::once::hoist(&mut program, &self.uncounted);
             }
             crate::inline::inline(&mut program, &self.uncounted);
-            crate::checks::remove(&mut program, &self.uncounted);
+            crate::checks::remove(&mut program, &self.uncounted, crate::checks::kept());
             crate::unique::hoist(&mut program, &self.uncounted);
         }
         crate::parts::split(&mut program, &self.uncounted);
         rc::insert_all(&mut program, &self.uncounted);
+        program.uncounted = self.uncounted;
+        if self.recheck {
+            let problems = crate::recount::recount(&program);
+            if !problems.is_empty() {
+                let errors = problems.iter().take(COUNT_ERRORS);
+                return Err(errors.map(miscounted).collect());
+            }
+        }
         Ok(program)
     }
+}
+
+/// How many functions whose reference counts are wrong are reported: one
+/// mistake of the compiler shows in many.
+const COUNT_ERRORS: usize = 3;
+
+/// The error for a function whose reference counts the compiler itself got
+/// wrong ([`crate::recount`]).
+fn miscounted(problem: &crate::recount::Problem) -> Diagnostic {
+    Diagnostic::error(
+        format!(
+            "internal error: the reference counts of `{}` are wrong",
+            problem.function
+        ),
+        Span::empty(0),
+    )
+    .with_label(format!("at `{}`: {}", problem.at, problem.message))
+    .with_help(format!(
+        "this is a bug in Hex, not in your program: please report it with the code that shows \
+         it, and with what the compiler made of the function:\n{}",
+        problem.ir
+    ))
 }
 
 /// An instance waiting to be lowered: its function, the function's
@@ -438,6 +468,7 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.instances.insert(key, func);
         self.queue.push_back((func, id, subst, omitted));
@@ -505,6 +536,7 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.endless = Some(func);
         Some(func)
@@ -526,9 +558,10 @@ impl<'a> Lowerer<'a> {
             let params = builder.params(function, &param_types, &omitted);
             builder.cover_body(&function.body);
             builder.tail(&function.body);
-            let (vars, body) = builder.into_parts();
+            let (vars, body, boxes) = builder.into_parts_and_boxes();
             let target = &mut self.program.functions[func.0 as usize];
             target.params = params;
+            target.boxes = boxes;
             target.vars = vars;
             target.body = body;
         }
@@ -614,6 +647,7 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.drops.insert(fields.to_vec(), func);
         self.uncounted.insert(func);
@@ -973,6 +1007,7 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let global = self.globals.get(&operation).copied();
@@ -1116,6 +1151,8 @@ struct Builder<'a, 'b> {
     locals: HashMap<DefId, VarId>,
     /// The locals whose variable holds their box (see `closures`).
     boxes: HashSet<DefId>,
+    /// The variables that hold a box, for [`Function::boxes`].
+    box_vars: Vec<VarId>,
     /// The local generic functions, lowered where they are used.
     lazy: HashMap<DefId, closures::Lazy>,
     /// Set after a `return`, `break`, `continue` or `panic`: the code after
@@ -1173,6 +1210,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             body: Vec::new(),
             locals: HashMap::new(),
             boxes: HashSet::new(),
+            box_vars: Vec::new(),
             lazy,
             dead: false,
             labels: 0,
@@ -1190,9 +1228,18 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The function's variables and statements, without the copies of
     /// `let mut` variables nothing needs (see `copies`).
-    fn into_parts(mut self) -> (Vec<Ty>, Vec<Stmt>) {
-        copies::settle(&mut self.vars, &mut self.body, &self.copies);
-        (self.vars, self.body)
+    fn into_parts(self) -> (Vec<Ty>, Vec<Stmt>) {
+        let (vars, body, boxes) = self.into_parts_and_boxes();
+        debug_assert!(boxes.is_empty(), "no one is told of the boxes");
+        (vars, body)
+    }
+
+    /// The same, and which variables hold a box
+    /// ([`crate::ir::Function::boxes`]).
+    fn into_parts_and_boxes(mut self) -> (Vec<Ty>, Vec<Stmt>, Vec<VarId>) {
+        let boxes = &mut self.box_vars;
+        copies::settle(&mut self.vars, &mut self.body, boxes, &self.copies);
+        (self.vars, self.body, self.box_vars)
     }
 
     /// The value of the `let mut` variable `var` here: a copy, which later
@@ -3205,4 +3252,34 @@ fn int_value(digits: &str) -> i128 {
     // A literal too large for `i128` is a `u128` above `i128::MAX`; its
     // bits are kept.
     u128::from_str_radix(rest, radix).map_or(0, |n| n as i128)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrong_counts_are_an_error_of_the_compiler() {
+        let problem = crate::recount::Problem {
+            function: "Main.sum".to_string(),
+            message: "v0 is never released".to_string(),
+            at: "return v1".to_string(),
+            ir: "fn Main.sum(v0: obj) -> i64 {\n  v1: i64 = length v0\n  return v1\n}\n"
+                .to_string(),
+        };
+        let file = SourceFile::new("main.hex", "pub let main = args => Ok()\n");
+        insta::assert_snapshot!(miscounted(&problem).render(&file), @r"
+        error: internal error: the reference counts of `Main.sum` are wrong
+         --> main.hex:1:1
+          |
+        1 | pub let main = args => Ok()
+          | ^ at `return v1`: v0 is never released
+          |
+          = help: this is a bug in Hex, not in your program: please report it with the code that shows it, and with what the compiler made of the function:
+        fn Main.sum(v0: obj) -> i64 {
+          v1: i64 = length v0
+          return v1
+        }
+        ");
+    }
 }

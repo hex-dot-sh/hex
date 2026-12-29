@@ -149,6 +149,7 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let values: Vec<(&'a Let, String)> = self.values.clone();
         let mut b = Builder::new(self, "init".to_string(), HashMap::new());
@@ -175,8 +176,9 @@ impl<'a> Lowerer<'a> {
         }
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
-        let (vars, body) = b.into_parts();
+        let (vars, body, boxes) = b.into_parts_and_boxes();
         let target = &mut self.program.functions[func.0 as usize];
+        target.boxes = boxes;
         target.vars = vars;
         target.body = body;
         Some(func)
@@ -199,6 +201,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let mut b = Builder::new(self, "hex_release_globals".to_string(), HashMap::new());
         let unit = b.unit();

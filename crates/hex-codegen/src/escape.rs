@@ -409,6 +409,7 @@ mod tests {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         }
     }
 

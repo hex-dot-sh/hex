@@ -267,6 +267,7 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
             uncounted,
             recursive: &recursive,
             vars: function.vars.clone(),
+            boxes: function.boxes.clone(),
             labels: facts[id.0 as usize].labels,
             sets: Vec::new(),
             addrs: HashMap::new(),
@@ -294,11 +295,12 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         if !cx.changed {
             continue;
         }
-        let (mut vars, gone) = (cx.vars, cx.gone);
+        let (mut vars, gone, boxes) = (cx.vars, cx.gone, cx.boxes);
         sweep(&mut body, &function.params, vars.len(), &gone);
         unbox(&mut body, &function.params, &mut vars);
         let function = &mut program.functions[id.0 as usize];
         function.vars = vars;
+        function.boxes = boxes;
         function.body = body;
         let called = std::mem::take(&mut facts[id.0 as usize].called);
         facts[id.0 as usize] = Facts::of(id, function);
@@ -516,6 +518,8 @@ struct Cx<'a> {
     recursive: &'a [bool],
     /// The function's variables, and those of what was put in it.
     vars: Vec<Ty>,
+    /// Those that hold a box ([`crate::ir::Function::boxes`]).
+    boxes: Vec<VarId>,
     /// How many block labels are taken.
     labels: u32,
     /// How many statements set each variable; a parameter is set once as
@@ -604,6 +608,9 @@ impl Cx<'_> {
                                 && self.sets[x.0 as usize] == 1 =>
                         {
                             self.changed = true;
+                            if self.boxes.contains(&x) {
+                                self.boxes.push(field);
+                            }
                             self.captured.insert(x, field);
                         }
                         _ => out.push(Stmt::Let(x, Value::Field(object, slot))),
@@ -636,6 +643,9 @@ impl Cx<'_> {
                                 let copy = VarId(self.vars.len() as u32);
                                 self.vars.push(self.vars[field.0 as usize]);
                                 self.sets.push(1);
+                                if self.boxes.contains(field) {
+                                    self.boxes.push(copy);
+                                }
                                 out.push(Stmt::Assign(copy, *field));
                                 *field = copy;
                                 self.changed = true;
@@ -818,6 +828,8 @@ impl Cx<'_> {
         if call == Call::Closure {
             self.gone.insert(map[function.params[0].0 as usize]);
         }
+        let boxes = function.boxes.iter().map(|v| map[v.0 as usize]);
+        self.boxes.extend(boxes);
         let mut body = function.body.clone();
         rename(&mut body, &|v| map[v.0 as usize], labels);
         if tail {
@@ -938,7 +950,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
         | Stmt::Return(v)
         | Stmt::Panic(v, _)
         | Stmt::Shape(v, _)
-        | Stmt::Free(v)
+        | Stmt::Free(v, _)
         | Stmt::SetGlobal(_, v)
         | Stmt::If { cond: v, .. } => set(v),
         Stmt::DecElement(a, b) | Stmt::Store(a, _, b) | Stmt::Assign(a, b) => {
@@ -991,7 +1003,7 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
             }
         }
         Value::Reset(v)
-        | Value::Emptied(v)
+        | Value::Emptied(v, _)
         | Value::Tag(v)
         | Value::Bare(v, _)
         | Value::Neg(v, _)
@@ -1024,7 +1036,7 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
         | Stmt::Assign(_, v)
         | Stmt::Return(v)
         | Stmt::Panic(v, _)
-        | Stmt::Free(v)
+        | Stmt::Free(v, _)
         | Stmt::SetGlobal(_, v)
         | Stmt::If { cond: v, .. } => f(*v),
         Stmt::DecElement(a, b) | Stmt::Store(a, _, b) => {

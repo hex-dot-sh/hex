@@ -599,7 +599,7 @@ fn changes(stmt: &Stmt) -> Vec<VarId> {
         Stmt::Let(_, Value::Runtime(symbol, args)) if symbol.ends_with("_is_unique") => {
             args.clone()
         }
-        Stmt::Let(_, Value::Reset(x) | Value::Emptied(x)) => vec![*x],
+        Stmt::Let(_, Value::Reset(x) | Value::Emptied(x, _)) => vec![*x],
         _ => Vec::new(),
     }
 }
@@ -1145,14 +1145,14 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                     x,
                     &objects,
                     vars,
-                    Stmt::Free(x),
+                    Stmt::Free(x, shapes[&x].clone()),
                     vec![Stmt::Dec(x)],
                 );
             }
             Stmt::Let(token, Value::Reset(x)) => {
                 let fields = shapes.remove(&x).expect("a reset of a known shape");
                 let objects = object_slots(&fields);
-                let unique = Stmt::Let(token, Value::Emptied(x));
+                let unique = Stmt::Let(token, Value::Emptied(x, fields));
                 let shared = vec![Stmt::Dec(x), Stmt::Let(token, Value::NoReuse)];
                 release(&mut out, x, &objects, vars, unique, shared);
             }
@@ -1267,7 +1267,7 @@ fn taken_fields(out: &[Stmt], x: VarId, objects: &[u32], vars: &[Ty]) -> Vec<(us
             | Stmt::OnPanic(_)
             | Stmt::Inc(_)
             | Stmt::Dec(_)
-            | Stmt::Free(_) => break,
+            | Stmt::Free(..) => break,
             Stmt::Let(_, Value::Runtime("hex_is_unique" | "hex_array_is_unique", _)) => break,
             Stmt::Let(y, Value::Unbox(object))
                 if *object == x
@@ -1325,7 +1325,7 @@ pub(crate) fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
             .map(|(i, v)| (*v, modes.owns(*callee, i)))
             .collect(),
         Stmt::Let(_, value) => value.uses(),
-        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v) => {
+        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v, _) => {
             vec![(*v, true)]
         }
         Stmt::Results(vars) => vars.iter().map(|v| (*v, true)).collect(),
@@ -1486,7 +1486,7 @@ pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::StoreElement(..)
         | Stmt::SetGlobal(..)
         | Stmt::Shape(..)
-        | Stmt::Free(_)
+        | Stmt::Free(..)
         | Stmt::OnPanic(_)
         | Stmt::Results(_)
         | Stmt::Cover(_) => {}
@@ -1700,6 +1700,7 @@ mod tests {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         }
     }
 

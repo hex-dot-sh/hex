@@ -27722,3 +27722,35 @@ fn m7_acceptance() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A bounds check that cannot fail is left out of a release build, and with
+/// `HEX_KEEP_CHECKS=1` stays as an assertion (D423), also when the program
+/// was built without just before. The two print the same.
+#[test]
+fn a_release_build_can_keep_the_checks_that_cannot_fail() {
+    let dir = workdir("keep-checks");
+    let file = dir.join("sum.hex");
+    let program = "let total = (xs: array<int>): int => {\n  let mut t = 0\n  \
+         for i in 0 to Array.length(xs) - 1 { t = t + xs->Array.unsafeGet(i) }\n  t\n}\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(total([1, 2, Array.length(args)]))\n  Ok()\n}\n";
+    std::fs::write(&file, program).unwrap();
+    let built = |keep: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release"])
+            .arg(&file)
+            .current_dir(&dir)
+            .env("HEX_KEEP_CHECKS", keep)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", text(&built).1);
+        let binary = std::fs::read(dir.join("sum")).unwrap();
+        let ran = Command::new(dir.join("sum")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "3\n");
+        let said = b"was left out as one that cannot fail, and it fails";
+        binary.windows(said.len()).any(|part| part == said)
+    };
+    assert!(!built("0"), "the check is left out");
+    assert!(built("1"), "the check stays");
+    assert!(!built("0"), "the check is left out again");
+}

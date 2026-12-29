@@ -211,6 +211,7 @@ Masih di sini (2026-11-14):
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 | D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
+| D423 | dibuat, menunggu tinjauan | Hitungan referensi setiap fungsi diperiksa sekali lagi oleh modul terpisah; pemeriksaan batas yang dihapus bisa ditahan |
 | D425 | dibuat, menunggu tinjauan | kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread (`scripts/loom.py`, `loom.yml`) |
 | D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
 
@@ -13324,6 +13325,46 @@ dijawab D377 (`0.1.0-pre.1`).
   menunggu memakai `gate.rs`.
 - **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
   tidak membuktikan bahwa codegen melepas nilai yang sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D423. Hitungan referensi diperiksa sekali lagi
+- **Konteks:** `rc.rs` menentukan di mana referensi diambil dan dilepas, apa
+  yang dipinjam, dan kapan sebuah objek boleh diubah di tempat. Kesalahannya
+  hanya kelihatan kalau ada program yang mati, bocor, atau salah output.
+  Itu sudah pernah terjadi, misalnya isi variabel yang diubah closure saat
+  masih dibaca.
+- **Yang dibuat:** `crates/hex-codegen/src/recount.rs`. Modul ini membaca
+  program setelah hitungannya disisipkan, mengikuti setiap objek di setiap
+  jalur, lalu melaporkan:
+  - objek yang dipakai setelah dilepas, dilepas dua kali, atau tidak pernah
+    dilepas;
+  - daftar pelepasan saat panic, pembatalan, atau stack penuh yang tidak
+    sama dengan yang dimiliki;
+  - jalur yang bertemu dengan kepemilikan berbeda, juga di loop;
+  - isi variabel yang bisa diubah closure, dipakai setelah kode lain jalan;
+  - objek yang diubah di tempat padahal mungkin masih dipegang yang lain;
+  - objek di stack yang bisa disimpan di luar fungsinya.
+- **Aturannya** ditulis di awal modul, dari arti IR dan kedua backend. Modul
+  ini tidak memakai fungsi bersama dengan `rc.rs`, supaya salah paham di sana
+  tidak terulang di sini.
+- **Kapan jalan:** seperti pemeriksa tipe kedua: di build debug compiler, atau
+  dengan `HEX_RECHECK=1`. Kegagalannya error internal yang menyebut fungsi,
+  variabel dan pernyataannya, dengan IR fungsi itu. Build rilis compiler
+  tidak menjalankannya.
+- **Tambahan di IR:** `Function.boxes` (variabel yang memegang kotak sebuah
+  `let mut`), tipe field di `free` dan `emptied`, dan `Program.uncounted`.
+  Kode yang dihasilkan tidak berubah.
+- **Pengaman:** `tests/recount.rs` merusak hitungan program sungguhan dengan
+  dua puluh cara, dan setiap kerusakan harus dilaporkan atau berada di tempat
+  yang hitungannya tidak pernah dilihat. Setiap kesalahan lama punya test
+  bentuk kecilnya.
+- **Pemeriksaan batas:** dengan `HEX_KEEP_CHECKS=1`, pemeriksaan indeks yang
+  dihapus `checks.rs` tetap ada sebagai pernyataan. Kalau gagal, program
+  menulis error internal dan berhenti. Tidak menyala sendiri di build debug
+  compiler, karena test di sana melihat hasil build rilis yang sebenarnya.
+- **Batas:** yang dipercaya begitu saja ditulis di modulnya: apa yang dilakukan
+  fungsi runtime, variabel mana yang memegang kotak, dan larangan pemeriksa
+  tipe untuk menyimpan closure yang mengubah variabel.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
 ## [2026-12-29] D425. Kode antar-task di runtime diperiksa dalam setiap urutan thread

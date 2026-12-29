@@ -119,6 +119,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.derived.insert(key, func);
         self.uncounted.insert(func);
@@ -174,6 +175,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.derived.insert(key, func);
         self.uncounted.insert(func);
