@@ -30,8 +30,14 @@ type Dirty = BTreeSet<VarId>;
 
 /// Drops the copies of `copies` (each `(copy, variable)`) that nothing
 /// needs, from `body` and from `vars`. The variables made before the
-/// first copy, the parameters among them, keep their numbers.
-pub(super) fn settle(vars: &mut Vec<Ty>, body: &mut Vec<Stmt>, copies: &[(VarId, VarId)]) {
+/// first copy, the parameters among them, keep their numbers; those of
+/// `boxes` ([`crate::ir::Function::boxes`]) get their new ones.
+pub(super) fn settle(
+    vars: &mut Vec<Ty>,
+    body: &mut Vec<Stmt>,
+    boxes: &mut [VarId],
+    copies: &[(VarId, VarId)],
+) {
     if copies.is_empty() {
         return;
     }
@@ -83,6 +89,9 @@ pub(super) fn settle(vars: &mut Vec<Ty>, body: &mut Vec<Stmt>, copies: &[(VarId,
         number[v.0 as usize]
     };
     rename(body, &renamed, 0);
+    for v in boxes {
+        *v = renamed(*v);
+    }
     let mut i = 0;
     vars.retain(|_| {
         i += 1;
@@ -297,7 +306,7 @@ mod tests {
             Stmt::Let(v(2), Value::Arith(ArithOp::Add, v(1), v(1), LocId(0))),
             Stmt::Assign(v(0), v(2)),
         ];
-        settle(&mut vars, &mut body, &[(v(1), v(0))]);
+        settle(&mut vars, &mut body, &mut [], &[(v(1), v(0))]);
         assert_eq!(vars, vec![INT, INT]);
         assert_eq!(
             body,
@@ -321,7 +330,7 @@ mod tests {
             Stmt::Return(v(1)),
         ];
         let mut settled = body.clone();
-        settle(&mut vars, &mut settled, &[(v(1), v(0))]);
+        settle(&mut vars, &mut settled, &mut [], &[(v(1), v(0))]);
         assert_eq!(settled, body);
         assert_eq!(vars.len(), 3);
     }
@@ -343,7 +352,7 @@ mod tests {
             Stmt::Return(v(1)),
         ];
         let mut settled = body.clone();
-        settle(&mut vars, &mut settled, &[(v(1), v(0))]);
+        settle(&mut vars, &mut settled, &mut [], &[(v(1), v(0))]);
         assert_eq!(settled, body);
     }
 
@@ -371,7 +380,7 @@ mod tests {
             },
         ];
         let mut settled = body.clone();
-        settle(&mut vars, &mut settled, &[(v(1), v(0))]);
+        settle(&mut vars, &mut settled, &mut [], &[(v(1), v(0))]);
         assert_eq!(settled, body);
     }
 
@@ -386,7 +395,7 @@ mod tests {
             Stmt::Return(v(1)),
         ];
         let mut settled = body.clone();
-        settle(&mut vars, &mut settled, &[(v(1), v(0))]);
+        settle(&mut vars, &mut settled, &mut [], &[(v(1), v(0))]);
         assert_eq!(settled, body);
     }
 
@@ -404,7 +413,7 @@ mod tests {
             held: Vec::new(),
             charge: Charge::One,
         }];
-        settle(&mut vars, &mut body, &[(v(1), v(0))]);
+        settle(&mut vars, &mut body, &mut [], &[(v(1), v(0))]);
         assert_eq!(vars, vec![INT, Ty::Bool]);
         assert_eq!(
             body,

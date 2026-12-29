@@ -1250,8 +1250,7 @@ impl Builder<'_, '_> {
         let mut params = vec![inner.var(Ty::Obj)];
         params.extend(types.iter().map(|ty| inner.var(*ty)));
         body(&mut inner, &params[1..], ret);
-        let boxes = std::mem::take(&mut inner.box_vars);
-        let (vars, body) = inner.into_parts();
+        let (vars, body, boxes) = inner.into_parts_and_boxes();
         let code = self.cx.add(Function {
             name: name.to_string(),
             export: None,

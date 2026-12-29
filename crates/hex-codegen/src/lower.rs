@@ -558,8 +558,7 @@ impl<'a> Lowerer<'a> {
             let params = builder.params(function, &param_types, &omitted);
             builder.cover_body(&function.body);
             builder.tail(&function.body);
-            let boxes = std::mem::take(&mut builder.box_vars);
-            let (vars, body) = builder.into_parts();
+            let (vars, body, boxes) = builder.into_parts_and_boxes();
             let target = &mut self.program.functions[func.0 as usize];
             target.params = params;
             target.boxes = boxes;
@@ -1229,9 +1228,18 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The function's variables and statements, without the copies of
     /// `let mut` variables nothing needs (see `copies`).
-    fn into_parts(mut self) -> (Vec<Ty>, Vec<Stmt>) {
-        copies::settle(&mut self.vars, &mut self.body, &self.copies);
-        (self.vars, self.body)
+    fn into_parts(self) -> (Vec<Ty>, Vec<Stmt>) {
+        let (vars, body, boxes) = self.into_parts_and_boxes();
+        debug_assert!(boxes.is_empty(), "no one is told of the boxes");
+        (vars, body)
+    }
+
+    /// The same, and which variables hold a box
+    /// ([`crate::ir::Function::boxes`]).
+    fn into_parts_and_boxes(mut self) -> (Vec<Ty>, Vec<Stmt>, Vec<VarId>) {
+        let boxes = &mut self.box_vars;
+        copies::settle(&mut self.vars, &mut self.body, boxes, &self.copies);
+        (self.vars, self.body, self.box_vars)
     }
 
     /// The value of the `let mut` variable `var` here: a copy, which later
@@ -3244,4 +3252,34 @@ fn int_value(digits: &str) -> i128 {
     // A literal too large for `i128` is a `u128` above `i128::MAX`; its
     // bits are kept.
     u128::from_str_radix(rest, radix).map_or(0, |n| n as i128)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrong_counts_are_an_error_of_the_compiler() {
+        let problem = crate::recount::Problem {
+            function: "Main.sum".to_string(),
+            message: "v0 is never released".to_string(),
+            at: "return v1".to_string(),
+            ir: "fn Main.sum(v0: obj) -> i64 {\n  v1: i64 = length v0\n  return v1\n}\n"
+                .to_string(),
+        };
+        let file = SourceFile::new("main.hex", "pub let main = args => Ok()\n");
+        insta::assert_snapshot!(miscounted(&problem).render(&file), @r"
+        error: internal error: the reference counts of `Main.sum` are wrong
+         --> main.hex:1:1
+          |
+        1 | pub let main = args => Ok()
+          | ^ at `return v1`: v0 is never released
+          |
+          = help: this is a bug in Hex, not in your program: please report it with the code that shows it, and with what the compiler made of the function:
+        fn Main.sum(v0: obj) -> i64 {
+          v1: i64 = length v0
+          return v1
+        }
+        ");
+    }
 }

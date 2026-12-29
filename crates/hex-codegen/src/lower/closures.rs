@@ -614,8 +614,7 @@ impl Builder<'_, '_> {
         }
         inner.cover_body(&function.body);
         inner.tail(&function.body);
-        let boxes = std::mem::take(&mut inner.box_vars);
-        let (vars, body) = inner.into_parts();
+        let (vars, body, boxes) = inner.into_parts_and_boxes();
         let target = &mut self.cx.program.functions[code.0 as usize];
         target.params = params;
         target.boxes = boxes;

@@ -93,7 +93,14 @@
 //! from a box ends at anything that may run code of the program: a call,
 //! or a runtime function not known to run none ([`QUIET`]). An argument
 //! lent from the box ends too soon then, as it must live until the call
-//! returns. And a box must not have a hole while other code may read it.
+//! returns.
+//!
+//! A box has a hole while what it held is changed: `xs->Array.sort(f)`
+//! takes the array out, calls the library, and puts the new one back. Code
+//! that is given the box meanwhile, by itself or in a closure that captured
+//! it, is an error. Other code may run, `f` for one: the type checker
+//! refuses an `f` that changes `xs`, directly or through a closure it was
+//! given, and one that only reads `xs` captures its value and not the box.
 //!
 //! # Paths
 //!
@@ -111,7 +118,9 @@
 //!   [`KEEPS_NONE`], which no signature tells.
 //! - That lowering says which variables hold a box, and how the fields of an
 //!   object are stored where the function does not build it itself.
-//! - That no other task holds a box.
+//! - That no other task holds a box, and that no value a function is given
+//!   or gives back does, but the closure that captured it: the type checker
+//!   refuses to keep a closure that changes a variable.
 //! - Index `i` of an array is only known to be the same place while the
 //!   variable `i` is not set again, or by its constant.
 //! - An array of `()` stores nothing, so an array whose elements are never
@@ -359,6 +368,10 @@ struct Object {
     /// The constructor that built it, if on the stack.
     stack: Option<usize>,
     holes: BTreeMap<At, Hole>,
+    /// The boxes it holds, itself or through what it holds, as far as they
+    /// were put there in this function: those of the variables a closure
+    /// captured.
+    holds: BTreeSet<Id>,
     /// Of a new array, how many elements it has and which were stored.
     unfilled: Option<(i128, BTreeSet<i128>)>,
 }
@@ -376,6 +389,7 @@ impl Object {
             shape: None,
             stack: None,
             holes: BTreeMap::new(),
+            holds: BTreeSet::new(),
             unfilled: None,
         }
     }
@@ -457,14 +471,16 @@ type Wrong = String;
 /// What the check of one function knows of the program.
 pub struct Context<'a> {
     program: &'a Program,
-    /// The parameters a function borrows and may take a reference to that
-    /// it leaves somewhere: the argument is not unique after.
+    /// The parameters a function borrows and may leave a reference to
+    /// somewhere: the argument is not unique after, and not on the stack.
     keeps: HashSet<(FuncId, usize)>,
 }
 
 /// Finds [`Context::keeps`]: a borrowed parameter that some statement, on
-/// any path, counts, gives to a runtime function that may keep it, or
-/// passes on to a parameter that is kept.
+/// any path, puts in an object, returns, gives to a closure, to a parameter
+/// that is owned or to a runtime function that may keep it, or passes on to
+/// a parameter that is kept. A reference taken and released again in the
+/// function keeps nothing, and one never released is a leak there.
 fn keeps(program: &Program) -> HashSet<(FuncId, usize)> {
     let mut kept = HashSet::new();
     // Where each borrowed parameter is passed on to.
@@ -502,11 +518,18 @@ fn keeps(program: &Program) -> HashSet<(FuncId, usize)> {
         }
         each(&function.body, &mut |stmt| {
             let named = |v: &VarId| names.get(v).into_iter().flatten().copied();
+            let mut keep = |vars: &[VarId]| {
+                kept.extend(vars.iter().flat_map(named).map(|p| (id, p)));
+            };
             match stmt {
-                Stmt::Inc(v) => kept.extend(named(v).map(|p| (id, p))),
-                Stmt::Let(_, Value::Runtime(symbol, args)) if may_keep(symbol) => {
-                    kept.extend(args.iter().flat_map(named).map(|p| (id, p)));
+                Stmt::Return(v) | Stmt::Store(_, _, v) | Stmt::StoreElement(_, _, v) => keep(&[*v]),
+                Stmt::Results(vars) => keep(vars),
+                Stmt::Let(_, Value::Construct { fields, .. }) => keep(fields),
+                Stmt::Let(_, Value::CallClosure(closure, args)) => {
+                    keep(&[*closure]);
+                    keep(args);
                 }
+                Stmt::Let(_, Value::Runtime(symbol, args)) if may_keep(symbol) => keep(args),
                 Stmt::Let(_, Value::Call(callee, args) | Value::Borrow(callee, args)) => {
                     for (at, v) in args.iter().enumerate() {
                         for p in named(v) {
@@ -518,10 +541,15 @@ fn keeps(program: &Program) -> HashSet<(FuncId, usize)> {
             }
         });
     }
+    // What a function takes over it may put anywhere.
+    let owns = |(callee, at): &(FuncId, usize)| {
+        let function = &program.functions[callee.0 as usize];
+        !program.uncounted.contains(callee) && !function.borrowed.contains(&function.params[*at])
+    };
     loop {
         let before = kept.len();
         for (from, to) in &passed {
-            if to.iter().any(|to| kept.contains(to)) {
+            if to.iter().any(|to| owns(to) || kept.contains(to)) {
                 kept.insert(*from);
             }
         }
@@ -903,10 +931,6 @@ impl<'a> Check<'a, '_> {
                             for (_, id, unique) in facts.iter().filter(|(f, ..)| f == cond) {
                                 if let Some(object) = state.objects.get_mut(id) {
                                     object.unique = object.unique.max(*unique);
-                                    // So what it was read from does not hold
-                                    // it: a place that runs has only the
-                                    // function's reference.
-                                    object.lent = None;
                                 }
                             }
                         }
@@ -1290,9 +1314,24 @@ impl<'a> Check<'a, '_> {
         }
     }
 
-    /// Other code of the program may run here.
-    fn other_code(&mut self, state: &mut State) -> Result<(), Wrong> {
-        let open = (state.objects.iter()).find(|(_, o)| o.boxed && o.has_hole());
+    /// The boxes that code given `vars` can reach.
+    fn boxes_in(&self, state: &State, vars: &[VarId]) -> BTreeSet<Id> {
+        let mut found = BTreeSet::new();
+        for id in vars.iter().filter_map(|v| state.names.get(v)) {
+            let object = &state.objects[id];
+            found.extend(&object.holds);
+            if object.boxed {
+                found.insert(*id);
+            }
+        }
+        found
+    }
+
+    /// Other code of the program may run here, which can reach the boxes
+    /// `given`.
+    fn other_code(&mut self, state: &mut State, given: &BTreeSet<Id>) -> Result<(), Wrong> {
+        let open =
+            (state.objects.iter()).find(|(id, o)| o.boxed && o.has_hole() && given.contains(id));
         if let Some((id, _)) = open {
             return Err(format!(
                 "{} is a box with nothing in it while other code may read it",
@@ -1640,7 +1679,9 @@ impl<'a> Check<'a, '_> {
         } else if held.unwrap_or(is_obj) {
             return Err(format!("what {} holds there is never released", name(v)));
         }
+        let holds = self.boxes_in(state, &[value]);
         self.consume(state, value, "stored here")?;
+        (state.objects.get_mut(&id).expect("changed in place").holds).extend(holds);
         self.changed(state, v, id, Some(at));
         if let Some(hole) = now {
             let object = state.objects.get_mut(&id).expect("changed in place");
@@ -1751,8 +1792,9 @@ impl<'a> Check<'a, '_> {
                     return Err(format!("{} has other types", code.name));
                 }
                 let taken: Vec<bool> = (0..args.len()).map(|i| self.cx.takes(*callee, i)).collect();
+                let given = self.boxes_in(state, args);
                 self.arguments(state, args, &taken, false)?;
-                self.other_code(state)?;
+                self.other_code(state, &given)?;
                 if code.conv == Conv::Hex {
                     self.on_panic(state, list, "a panic")?;
                 }
@@ -1764,8 +1806,9 @@ impl<'a> Check<'a, '_> {
             }
             Value::CallClosure(closure, args) => {
                 let all: Vec<VarId> = std::iter::once(closure).chain(args).copied().collect();
+                let given = self.boxes_in(state, &all);
                 self.arguments(state, &all, &vec![true; all.len()], false)?;
-                self.other_code(state)?;
+                self.other_code(state, &given)?;
                 self.on_panic(state, list, "a panic")?;
                 new(self)
             }
@@ -1779,6 +1822,7 @@ impl<'a> Check<'a, '_> {
                 let tys: Vec<Ty> = (fields.iter().map(|f| self.ty(*f)))
                     .filter(|ty| *ty != Ty::Unit)
                     .collect();
+                let holds = self.boxes_in(state, fields);
                 for field in fields {
                     self.consume(state, *field, "taken over here")?;
                 }
@@ -1806,6 +1850,7 @@ impl<'a> Check<'a, '_> {
                     unique: Unique::Object,
                     shape: Some(tys),
                     stack: (*alloc == Alloc::Stack).then_some(site),
+                    holds,
                     ..Object::owned()
                 })
             }
@@ -1979,8 +2024,10 @@ impl<'a> Check<'a, '_> {
             at,
             deep: false,
         };
+        let holds = object.holds.clone();
         Ok(Gives::New(Object {
             own: u32::from(counted),
+            holds,
             ..Object::lent(BTreeSet::from([origin]))
         }))
     }
@@ -2015,9 +2062,10 @@ impl<'a> Check<'a, '_> {
         }
         // It asks the box only whether it is in an arena.
         let asks_where = symbol == "hex_arena_keep";
+        let given = self.boxes_in(state, args);
         self.arguments(state, args, &taken, asks_where)?;
         if may_run_code(symbol) {
-            self.other_code(state)?;
+            self.other_code(state, &given)?;
         }
         if CHANGES.contains(&symbol) {
             let id = self.in_place(state, args[0], Unique::Buffer)?;
@@ -2059,11 +2107,13 @@ impl<'a> Check<'a, '_> {
         };
         if let Some((_, unique)) = TESTS.iter().find(|(test, _)| *test == symbol) {
             let object = &state.objects[&id];
-            if object.own == 1 {
-                state.facts.insert((v, id, *unique));
-            } else if object.own > 1 || object.immortal {
-                // Another reference is the function's as well.
+            if object.own > 1 || object.immortal || (object.own == 1 && object.lent.is_some()) {
+                // Another reference is the function's as well, or is in the
+                // place it is lent from. So the branch for a unique object
+                // never runs, and is not followed.
                 state.bools.insert(v, false);
+            } else if object.own == 1 {
+                state.facts.insert((v, id, *unique));
             }
         }
         if MAKES_ROOM.contains(&symbol) {
@@ -2216,6 +2266,9 @@ impl<'a> Check<'a, '_> {
                     token: oa.token,
                     shape,
                     stack: oa.stack.or(ob.stack),
+                    holds: (oa.holds.iter().filter_map(|id| after(true, *id)))
+                        .chain(ob.holds.iter().filter_map(|id| after(false, *id)))
+                        .collect(),
                     holes,
                     unfilled: if oa.unfilled == ob.unfilled {
                         oa.unfilled.clone()
@@ -2316,6 +2369,7 @@ fn show(vars: &[VarId]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::StrId;
 
     /// Each function of the runtime the compiler may call: its name and its
     /// parameters as they are written.
@@ -2380,6 +2434,330 @@ mod tests {
         let mut listed = CHANGES.to_vec();
         listed.sort_unstable();
         assert_eq!(found, listed);
+    }
+
+    const V: fn(u32) -> VarId = VarId;
+    const O: Ty = Ty::Obj;
+    const U: Ty = Ty::Unit;
+    const I: Ty = Ty::Int {
+        bits: 64,
+        signed: true,
+    };
+
+    /// `v = value`.
+    fn set(v: u32, value: Value) -> Stmt {
+        Stmt::Let(V(v), value)
+    }
+
+    fn log(v: u32) -> Value {
+        Value::Runtime("hex_console_log_string", vec![V(v)])
+    }
+
+    fn call(f: u32, args: &[u32]) -> Value {
+        Value::Call(FuncId(f), args.iter().map(|v| V(*v)).collect())
+    }
+
+    fn run(closure: u32) -> Value {
+        Value::CallClosure(V(closure), Vec::new())
+    }
+
+    fn list(vars: &[u32]) -> Stmt {
+        Stmt::OnPanic(vars.iter().map(|v| V(*v)).collect())
+    }
+
+    /// What [`recount`] says of a function whose first variables are its
+    /// `params`, of them `borrowed`, and the others `vars`, and which ends
+    /// giving back `()`, its last variable. It may call `look`, function 1,
+    /// which borrows its parameter, and `keep`, function 2, which owns it.
+    fn said(params: &[Ty], borrowed: &[u32], vars: &[Ty], mut body: Vec<Stmt>) -> String {
+        let function = |name: &str, params: &[Ty], borrowed: &[u32], vars: &[Ty], body| {
+            let is_owned = |v: &VarId| params[v.0 as usize] == O && !borrowed.contains(&v.0);
+            let all: Vec<VarId> = (0..params.len() as u32).map(VarId).collect();
+            Function {
+                name: name.to_string(),
+                export: None,
+                conv: Conv::Hex,
+                params: all.clone(),
+                ret: U,
+                vars: [params, vars].concat(),
+                body,
+                entry_cleanup: all.into_iter().filter(is_owned).collect(),
+                borrowed: borrowed.iter().map(|v| V(*v)).collect(),
+                // The tests have the box, if any, in the first variable.
+                boxes: Vec::new(),
+                parts: Vec::new(),
+            }
+        };
+        let unit = (params.len() + vars.len()) as u32;
+        body.push(set(unit, Value::Const(Const::Unit)));
+        body.push(Stmt::Return(V(unit)));
+        let mut main = function("f", params, borrowed, &[vars, &[U]].concat(), body);
+        if format!("{:?}", main.body).contains("Unbox") {
+            main.boxes.push(V(0));
+        }
+        let reads = vec![set(1, log(0)), Stmt::Return(V(1))];
+        let takes = vec![set(1, log(0)), Stmt::Dec(V(0)), Stmt::Return(V(1))];
+        // Releases, shares or promotes the one field of an object.
+        let mode = |given: i128| Value::Compare(CmpOp::Eq, V(1), V(2 + given as u32));
+        let shared = |symbol, to: u32| {
+            vec![
+                set(6, Value::Peek(V(0), 0)),
+                set(to, Value::Runtime(symbol, vec![V(6)])),
+            ]
+        };
+        let drop_one = Function {
+            conv: Conv::C,
+            ..function(
+                "drop(obj)",
+                &[O, I],
+                &[0],
+                &[I, I, Ty::Bool, Ty::Bool, O, U, O],
+                vec![
+                    set(2, Value::Const(Const::Int(0))),
+                    set(3, Value::Const(Const::Int(1))),
+                    set(4, mode(0)),
+                    set(5, mode(1)),
+                    Stmt::If {
+                        cond: V(4),
+                        then: vec![Stmt::DecField(V(0), 0)],
+                        else_: vec![Stmt::If {
+                            cond: V(5),
+                            then: shared("hex_share", 7),
+                            else_: [
+                                shared("hex_promote_field", 8),
+                                vec![Stmt::Store(V(0), 0, V(8))],
+                            ]
+                            .concat(),
+                        }],
+                    },
+                    set(7, Value::Const(Const::Unit)),
+                    Stmt::Return(V(7)),
+                ],
+            )
+        };
+        let program = Program {
+            strings: vec![b"s".to_vec()],
+            uncounted: HashSet::from([FuncId(3)]),
+            functions: vec![
+                main,
+                function("look", &[O], &[0], &[U], reads),
+                function("keep", &[O], &[], &[U], takes),
+                drop_one,
+            ],
+            ..Program::default()
+        };
+        let found = recount(&program);
+        assert!(found.len() <= 1, "{found:#?}");
+        found.first().map_or("fine".to_string(), |p| {
+            assert_eq!(p.function, "f");
+            format!("{}: {}", p.at, p.message)
+        })
+    }
+
+    // The mistakes made in counting so far, each in its smallest form, and
+    // beside it what was done instead.
+
+    #[test]
+    fn what_a_box_holds_is_not_used_after_a_closure_ran() {
+        // Fixed by "A loop over a captured variable goes on when a closure
+        // changes it" and "What a closure may change is held while a call
+        // reads it".
+        let lent = |middle: Vec<Stmt>| {
+            let mut body = vec![set(2, Value::Peek(V(0), 0)), set(6, Value::Unbox(V(0)))];
+            body.push(Stmt::Dec(V(6)));
+            body.extend(middle);
+            said(&[O, O], &[0, 1], &[O, U, U, U, O], body)
+        };
+        let ran = vec![Stmt::Inc(V(1)), list(&[]), set(3, run(1)), set(4, log(2))];
+        insta::assert_snapshot!(lent(ran), @"v4: unit = runtime hex_console_log_string(v2): v2 is used after its object may be gone: a closure may have changed the variable it was read from, at `v3: unit = call closure v1()`");
+        // Nothing runs in between.
+        insta::assert_snapshot!(lent(vec![set(4, log(2))]), @"fine");
+        // A call reads it until it returns.
+        insta::assert_snapshot!(lent(vec![list(&[]), set(3, call(1, &[2]))]), @"v3: unit = call look(v2): v2 is used after its object may be gone: a closure may have changed the variable it was read from, at `v3: unit = call look(v2)`");
+        // With a reference of its own.
+        let held = vec![
+            set(2, Value::Unbox(V(0))),
+            Stmt::Inc(V(1)),
+            list(&[2]),
+            set(3, run(1)),
+            list(&[2]),
+            set(4, call(1, &[2])),
+            Stmt::Dec(V(2)),
+        ];
+        insta::assert_snapshot!(said(&[O, O], &[0, 1], &[O, U, U], held), @"fine");
+    }
+
+    #[test]
+    fn an_empty_box_is_not_in_reach_of_a_closure() {
+        // What the box `v0` held is out while the closure `v2` runs, which
+        // captured the box, or `v4`, which did not.
+        let body = |captured: Vec<Stmt>| {
+            [
+                vec![Stmt::Inc(V(0)), set(5, Value::Unbox(V(0))), Stmt::Dec(V(5))],
+                captured,
+                vec![
+                    set(1, Value::Const(Const::Int(0))),
+                    set(3, Value::Peek(V(0), 0)),
+                    Stmt::Store(V(0), 0, V(1)),
+                    list(&[0, 3]),
+                    set(4, run(2)),
+                    Stmt::Store(V(0), 0, V(3)),
+                    Stmt::Dec(V(0)),
+                ],
+            ]
+            .concat()
+        };
+        let holds = |v: u32| Value::Construct {
+            tag: 0,
+            fields: vec![V(v)],
+            drop: Some(FuncId(3)),
+            alloc: Alloc::Heap,
+        };
+        let vars = [I, O, O, U, O, O];
+        let given = body(vec![set(2, holds(0))]);
+        insta::assert_snapshot!(said(&[O], &[0], &vars, given), @"v4: unit = call closure v2(): v0 is a box with nothing in it while other code may read it");
+        let other = vec![set(6, Value::Const(Const::Str(StrId(0)))), set(2, holds(6))];
+        insta::assert_snapshot!(said(&[O], &[0], &vars, body(other)), @"fine");
+    }
+
+    #[test]
+    fn a_parameter_set_again_gives_up_what_it_came_with() {
+        // Fixed by "A `mut` parameter set once is not a copy of what it is
+        // set to": `p = p.next`, and `p = p` counted as a copy.
+        let next = |release: bool| {
+            let mut body = vec![set(1, Value::Field(V(0), 0))];
+            body.extend(release.then_some(Stmt::Dec(V(0))));
+            body.extend([Stmt::Assign(V(0), V(1)), set(2, log(0)), Stmt::Dec(V(0))]);
+            said(&[O], &[], &[O, U], body)
+        };
+        insta::assert_snapshot!(next(false), @"v0 = v1: v0 is set again, and what it held is never released");
+        insta::assert_snapshot!(next(true), @"fine");
+        let same = vec![Stmt::Inc(V(0)), Stmt::Assign(V(0), V(0)), Stmt::Dec(V(0))];
+        insta::assert_snapshot!(said(&[O], &[], &[], same), @"return v1: v0 is never released");
+    }
+
+    #[test]
+    fn a_part_taken_out_is_not_released_with_its_parent() {
+        // Fixed by "a panic while a part of a place is out no longer
+        // releases it twice": the hole has to hold what releasing skips.
+        let change = |null: bool| {
+            let mut body = vec![
+                set(1, Value::Runtime("hex_is_unique", vec![V(0)])),
+                Stmt::If {
+                    cond: V(1),
+                    then: Vec::new(),
+                    else_: vec![Stmt::Dec(V(0)), Stmt::Unreachable],
+                },
+                set(2, Value::Field(V(0), 0)),
+                Stmt::DecField(V(0), 0),
+                set(3, Value::Const(Const::Int(0))),
+            ];
+            body.extend(null.then_some(Stmt::Store(V(0), 0, V(3))));
+            body.extend([
+                list(&[0, 2]),
+                set(4, call(1, &[2])),
+                Stmt::Store(V(0), 0, V(2)),
+                Stmt::Dec(V(0)),
+            ]);
+            said(&[O], &[], &[Ty::Bool, O, I, U], body)
+        };
+        insta::assert_snapshot!(change(false), @"v4: unit = call look(v2): a panic releases v0, which has a place empty");
+        insta::assert_snapshot!(change(true), @"fine");
+    }
+
+    // What else can go wrong, once each.
+
+    #[test]
+    fn each_reference_is_given_up_once() {
+        let one = |body: Vec<Stmt>| said(&[O], &[], &[U, U], body);
+        insta::assert_snapshot!(one(vec![set(1, log(0)), Stmt::Dec(V(0))]), @"fine");
+        insta::assert_snapshot!(one(vec![set(1, log(0))]), @"return v3: v0 is never released");
+        insta::assert_snapshot!(one(vec![Stmt::Dec(V(0)), Stmt::Dec(V(0))]), @"dec v0: v0 is used after its object may be gone: released here, at `dec v0`");
+        insta::assert_snapshot!(one(vec![Stmt::Dec(V(0)), set(1, log(0))]), @"v1: unit = runtime hex_console_log_string(v0): v0 is used after its object may be gone: released here, at `dec v0`");
+        // One the caller only lends.
+        let body = vec![set(1, log(0)), Stmt::Dec(V(0))];
+        insta::assert_snapshot!(said(&[O], &[0], &[U], body), @"dec v0: v0 is released here, and the function owns no reference to it");
+    }
+
+    #[test]
+    fn a_call_takes_what_the_function_owns() {
+        let give = |borrowed: &[u32], mut body: Vec<Stmt>| {
+            body.extend([list(&[]), set(1, call(2, &[0]))]);
+            said(&[O], borrowed, &[U, U], body)
+        };
+        insta::assert_snapshot!(give(&[], vec![]), @"fine");
+        insta::assert_snapshot!(give(&[0], vec![]), @"v1: unit = call keep(v0): v0 is taken over by the call, and the function owns no reference to it");
+        insta::assert_snapshot!(give(&[0], vec![Stmt::Inc(V(0))]), @"fine");
+        // `look` borrows: the caller has to give it up, and on a panic too.
+        let lend = |held: &[u32], after: Vec<Stmt>| {
+            let body = [vec![list(held), set(1, call(1, &[0]))], after].concat();
+            said(&[O], &[], &[U], body)
+        };
+        insta::assert_snapshot!(lend(&[0], vec![]), @"return v2: v0 is never released");
+        insta::assert_snapshot!(lend(&[], vec![Stmt::Dec(V(0))]), @"v1: unit = call look(v0): a panic never releases v0");
+        insta::assert_snapshot!(lend(&[0], vec![Stmt::Dec(V(0))]), @"fine");
+        insta::assert_snapshot!(lend(&[0, 0], vec![Stmt::Dec(V(0))]), @"v1: unit = call look(v0): a panic releases v0, and the function owns no reference to it");
+    }
+
+    #[test]
+    fn paths_that_meet_agree() {
+        let branch = |then: Vec<Stmt>, else_: Vec<Stmt>| {
+            let cond = V(1);
+            said(
+                &[O, Ty::Bool],
+                &[],
+                &[],
+                vec![Stmt::If { cond, then, else_ }],
+            )
+        };
+        let dec = || vec![Stmt::Dec(V(0))];
+        insta::assert_snapshot!(branch(dec(), dec()), @"fine");
+        insta::assert_snapshot!(branch(dec(), vec![]), @"if v1: v0 is owned on one of the paths that meet here, and not on the other");
+        // A loop that releases in each round what it was given once.
+        let round = |body: Vec<Stmt>, held: &[u32], after: Vec<Stmt>| {
+            let end = Stmt::If {
+                cond: V(1),
+                then: vec![Stmt::Break],
+                else_: Vec::new(),
+            };
+            let looped = Stmt::Loop {
+                body: [body, vec![end]].concat(),
+                step: Vec::new(),
+                held: held.iter().map(|v| V(*v)).collect(),
+                charge: Charge::One,
+            };
+            said(&[O, Ty::Bool], &[], &[], [vec![looped], after].concat())
+        };
+        insta::assert_snapshot!(round(vec![], &[0], dec()), @"fine");
+        insta::assert_snapshot!(round(dec(), &[0], vec![]), @"loop, on cancel dec v0: v0 is owned on one of the paths that meet here, and not on the other");
+        insta::assert_snapshot!(round(vec![], &[], dec()), @"loop: a task cancelled here never releases v0");
+    }
+
+    #[test]
+    fn only_what_no_one_else_holds_changes_in_place() {
+        let store = |test: bool| {
+            let change = vec![
+                Stmt::DecField(V(0), 0),
+                Stmt::Store(V(0), 0, V(1)),
+                Stmt::Dec(V(0)),
+            ];
+            let other = vec![Stmt::Dec(V(0)), Stmt::Dec(V(1))];
+            let body = if test {
+                vec![
+                    set(2, Value::Runtime("hex_is_unique", vec![V(0)])),
+                    Stmt::If {
+                        cond: V(2),
+                        then: change,
+                        else_: other,
+                    },
+                ]
+            } else {
+                change
+            };
+            said(&[O, O], &[], &[Ty::Bool], body)
+        };
+        insta::assert_snapshot!(store(true), @"fine");
+        insta::assert_snapshot!(store(false), @"dec v0.0: v0 changes in place, and may be held elsewhere");
     }
 
     #[test]

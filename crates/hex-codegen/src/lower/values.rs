@@ -176,8 +176,7 @@ impl<'a> Lowerer<'a> {
         }
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
-        let boxes = std::mem::take(&mut b.box_vars);
-        let (vars, body) = b.into_parts();
+        let (vars, body, boxes) = b.into_parts_and_boxes();
         let target = &mut self.program.functions[func.0 as usize];
         target.boxes = boxes;
         target.vars = vars;
