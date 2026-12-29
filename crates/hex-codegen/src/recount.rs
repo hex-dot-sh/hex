@@ -25,7 +25,7 @@
 //! - whether it is **immortal** (a literal, a constructor without fields, a
 //!   top-level value): its count is never looked at, so counting it wrongly
 //!   changes nothing;
-//! - whether it is **unique**: this function's reference is the only one;
+//! - whether it is **unique**: no one but this function has a reference;
 //! - its **holes**: the places whose reference was released or moved out.
 //!
 //! An object the function neither owns nor is lent is gone, and so are its
@@ -77,12 +77,12 @@
 //! # In place
 //!
 //! `store`, `dec x.i`, `free`, `emptied` and the runtime functions that
-//! change their argument ([`CHANGES`]) need `x` unique: just built, or after
-//! a test (`hex_is_unique`, and for an array `hex_array_is_unique`) said so,
-//! and nothing since that could take another reference: an `inc`, or lending
-//! it to something that may keep it ([`Context::keeps`]). An object on the
-//! stack is never lent to such either, and never given away. A test's answer may be kept in a
-//! `bool` and asked again ([`crate::unique`]), so what a `bool` being true
+//! change their argument ([`CHANGES`]) need `x` unique, and owned once: just
+//! built, or after a test (`hex_is_unique`, and for an array
+//! `hex_array_is_unique`) said so, and since then not given to something
+//! that may keep it ([`Context::keeps`]). An object on the stack is never
+//! lent to such either, and never given away. A test's answer may be kept
+//! in a `bool` and asked again ([`crate::unique`]), so what a `bool` being true
 //! says is followed too.
 //!
 //! A change of one place ends what was lent from it. Other names of the
@@ -321,7 +321,7 @@ struct Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Unique {
     No,
-    /// The function's reference is the only one.
+    /// The function has the only references.
     Object,
     /// And, of an array, its buffer is its own.
     Buffer,
@@ -471,32 +471,30 @@ type Wrong = String;
 /// What the check of one function knows of the program.
 pub struct Context<'a> {
     program: &'a Program,
-    /// The parameters a function borrows and may leave a reference to
+    /// The parameters a function may leave a reference to
     /// somewhere: the argument is not unique after, and not on the stack.
     keeps: HashSet<(FuncId, usize)>,
 }
 
-/// Finds [`Context::keeps`]: a borrowed parameter that some statement, on
-/// any path, puts in an object, returns, gives to a closure, to a parameter
-/// that is owned or to a runtime function that may keep it, or passes on to
-/// a parameter that is kept. A reference taken and released again in the
+/// Finds [`Context::keeps`]: a parameter, borrowed or owned, that some
+/// statement, on any path, puts in an object, returns, gives to a closure or
+/// to a runtime function that may keep it, or passes on to a parameter that
+/// is kept. A reference taken and released again in the
 /// function keeps nothing, and one never released is a leak there.
 fn keeps(program: &Program) -> HashSet<(FuncId, usize)> {
     let mut kept = HashSet::new();
-    // Where each borrowed parameter is passed on to.
+    // Where each parameter is passed on to.
     let mut passed: HashMap<(FuncId, usize), Vec<(FuncId, usize)>> = HashMap::new();
     for (i, function) in program.functions.iter().enumerate() {
         let id = FuncId(i as u32);
-        let lends = program.uncounted.contains(&id);
-        let borrowed: Vec<(usize, VarId)> = (function.params.iter().copied().enumerate())
+        let objects: Vec<(usize, VarId)> = (function.params.iter().copied().enumerate())
             .filter(|(_, p)| function.vars[p.0 as usize] == Ty::Obj)
-            .filter(|(_, p)| lends || function.borrowed.contains(p))
             .collect();
-        if borrowed.is_empty() {
+        if objects.is_empty() {
             continue;
         }
         // The parameters each variable may be a name of.
-        let mut names: HashMap<VarId, BTreeSet<usize>> = (borrowed.iter())
+        let mut names: HashMap<VarId, BTreeSet<usize>> = (objects.iter())
             .map(|(index, p)| (*p, BTreeSet::from([*index])))
             .collect();
         let mut copies = Vec::new();
@@ -541,15 +539,10 @@ fn keeps(program: &Program) -> HashSet<(FuncId, usize)> {
             }
         });
     }
-    // What a function takes over it may put anywhere.
-    let owns = |(callee, at): &(FuncId, usize)| {
-        let function = &program.functions[callee.0 as usize];
-        !program.uncounted.contains(callee) && !function.borrowed.contains(&function.params[*at])
-    };
     loop {
         let before = kept.len();
         for (from, to) in &passed {
-            if to.iter().any(|to| owns(to) || kept.contains(to)) {
+            if to.iter().any(|to| kept.contains(to)) {
                 kept.insert(*from);
             }
         }
@@ -891,7 +884,6 @@ impl<'a> Check<'a, '_> {
                     let object = state.objects.get_mut(&id).expect("named");
                     if !object.immortal {
                         object.own += 1;
-                        not_unique(&mut state, id);
                     }
                 }
                 Stmt::Dec(v) => {
@@ -1067,7 +1059,7 @@ impl<'a> Check<'a, '_> {
             if let Some(object) = object.filter(|o| !o.immortal) {
                 let what = seen.entry((at, v)).or_default();
                 what.last |= object.own <= 1 && object.lent.is_none();
-                what.shared |= object.unique == Unique::No;
+                what.shared |= object.unique == Unique::No || object.own > 1;
             }
         }
     }
@@ -1223,17 +1215,24 @@ impl<'a> Check<'a, '_> {
             ));
         }
         object.own -= 1;
-        if object.own > 0 || object.lent.is_some() {
-            not_unique(state, id);
-        } else {
+        if object.own == 0 && object.lent.is_none() {
             self.gone(state, id, what);
         }
         Ok(())
     }
 
-    /// Gives the reference in `v` to something else, if `v` is an object:
-    /// a whole one, not on the stack.
+    /// Gives the reference in `v` to something else that holds it from now
+    /// on, if `v` is an object: a whole one, not on the stack.
     fn consume(&mut self, state: &mut State, v: VarId, what: &'static str) -> Result<(), Wrong> {
+        self.hand_over(state, v, what)?;
+        if let Some(id) = state.names.get(&v).copied() {
+            not_unique(state, id);
+        }
+        Ok(())
+    }
+
+    /// The same, to something that may only release it.
+    fn hand_over(&mut self, state: &mut State, v: VarId, what: &'static str) -> Result<(), Wrong> {
         self.read(state, v)?;
         if !self.is_obj(v) {
             return Ok(());
@@ -1793,21 +1792,22 @@ impl<'a> Check<'a, '_> {
                 }
                 let taken: Vec<bool> = (0..args.len()).map(|i| self.cx.takes(*callee, i)).collect();
                 let given = self.boxes_in(state, args);
-                self.arguments(state, args, &taken, false)?;
+                let kept: Vec<bool> = (0..args.len())
+                    .map(|i| self.cx.keeps.contains(&(*callee, i)))
+                    .collect();
+                self.arguments(state, args, &taken, &kept, false)?;
                 self.other_code(state, &given)?;
                 if code.conv == Conv::Hex {
                     self.on_panic(state, list, "a panic")?;
                 }
-                let kept: Vec<bool> = (0..args.len())
-                    .map(|i| self.cx.keeps.contains(&(*callee, i)))
-                    .collect();
                 self.borrowed(state, args, &taken, &kept)?;
                 new(self)
             }
             Value::CallClosure(closure, args) => {
                 let all: Vec<VarId> = std::iter::once(closure).chain(args).copied().collect();
                 let given = self.boxes_in(state, &all);
-                self.arguments(state, &all, &vec![true; all.len()], false)?;
+                let every = vec![true; all.len()];
+                self.arguments(state, &all, &every, &every, false)?;
                 self.other_code(state, &given)?;
                 self.on_panic(state, list, "a panic")?;
                 new(self)
@@ -1919,13 +1919,14 @@ impl<'a> Check<'a, '_> {
         })
     }
 
-    /// Gives the arguments in `taken` away. The others must be whole, but
+    /// Gives the arguments in `taken` away, for good those in `kept`. The others must be whole, but
     /// where the function called reads nothing in them (`asks_where`).
     fn arguments(
         &mut self,
         state: &mut State,
         args: &[VarId],
         taken: &[bool],
+        kept: &[bool],
         asks_where: bool,
     ) -> Result<(), Wrong> {
         for (v, taken) in args.iter().zip(taken) {
@@ -1938,8 +1939,13 @@ impl<'a> Check<'a, '_> {
                 self.filled(object, *v)?;
             }
         }
-        for (v, _) in args.iter().zip(taken).filter(|(_, taken)| **taken) {
-            self.consume(state, *v, "taken over by the call")?;
+        for (i, v) in args.iter().enumerate().filter(|(i, _)| taken[*i]) {
+            let what = "taken over by the call";
+            if kept[i] {
+                self.consume(state, *v, what)?;
+            } else {
+                self.hand_over(state, *v, what)?;
+            }
         }
         Ok(())
     }
@@ -2063,7 +2069,8 @@ impl<'a> Check<'a, '_> {
         // It asks the box only whether it is in an arena.
         let asks_where = symbol == "hex_arena_keep";
         let given = self.boxes_in(state, args);
-        self.arguments(state, args, &taken, asks_where)?;
+        let kept = vec![may_keep(symbol); args.len()];
+        self.arguments(state, args, &taken, &kept, asks_where)?;
         if may_run_code(symbol) {
             self.other_code(state, &given)?;
         }
@@ -2080,7 +2087,6 @@ impl<'a> Check<'a, '_> {
                 self.read(state, *v)?;
             }
         } else {
-            let kept = vec![may_keep(symbol); args.len()];
             self.borrowed(state, args, &taken, &kept)?;
         }
         if !self.is_obj(v) {
@@ -2468,7 +2474,8 @@ mod tests {
     /// What [`recount`] says of a function whose first variables are its
     /// `params`, of them `borrowed`, and the others `vars`, and which ends
     /// giving back `()`, its last variable. It may call `look`, function 1,
-    /// which borrows its parameter, and `keep`, function 2, which owns it.
+    /// which borrows its parameter, and `keep`, function 2, which owns it
+    /// and only releases it.
     fn said(params: &[Ty], borrowed: &[u32], vars: &[Ty], mut body: Vec<Stmt>) -> String {
         let function = |name: &str, params: &[Ty], borrowed: &[u32], vars: &[Ty], body| {
             let is_owned = |v: &VarId| params[v.0 as usize] == O && !borrowed.contains(&v.0);
@@ -2496,7 +2503,11 @@ mod tests {
             main.boxes.push(V(0));
         }
         let reads = vec![set(1, log(0)), Stmt::Return(V(1))];
-        let takes = vec![set(1, log(0)), Stmt::Dec(V(0)), Stmt::Return(V(1))];
+        let takes = vec![
+            Stmt::Dec(V(0)),
+            set(1, Value::Const(Const::Unit)),
+            Stmt::Return(V(1)),
+        ];
         // Releases, shares or promotes the one field of an object.
         let mode = |given: i128| Value::Compare(CmpOp::Eq, V(1), V(2 + given as u32));
         let shared = |symbol, to: u32| {
@@ -2758,6 +2769,42 @@ mod tests {
         };
         insta::assert_snapshot!(store(true), @"fine");
         insta::assert_snapshot!(store(false), @"dec v0.0: v0 changes in place, and may be held elsewhere");
+    }
+
+    #[test]
+    fn an_object_given_to_what_only_releases_it_stays_unique() {
+        // Shaped as `Array.pop`, where the call that reads the last element
+        // takes the array over: found on the website's program.
+        let change = |given: Vec<Stmt>| {
+            let then = [
+                given,
+                vec![
+                    Stmt::DecField(V(0), 0),
+                    Stmt::Store(V(0), 0, V(1)),
+                    Stmt::Dec(V(0)),
+                ],
+            ]
+            .concat();
+            let body = vec![
+                set(2, Value::Runtime("hex_is_unique", vec![V(0)])),
+                Stmt::If {
+                    cond: V(2),
+                    then,
+                    else_: vec![Stmt::Dec(V(0)), Stmt::Dec(V(1))],
+                },
+            ];
+            said(&[O, O], &[], &[Ty::Bool, U, O], body)
+        };
+        let released = vec![Stmt::Inc(V(0)), list(&[0, 1]), set(3, call(2, &[0]))];
+        insta::assert_snapshot!(change(released), @"fine");
+        let held = Value::Construct {
+            tag: 0,
+            fields: vec![V(0)],
+            drop: Some(FuncId(3)),
+            alloc: Alloc::Heap,
+        };
+        let kept = vec![Stmt::Inc(V(0)), set(4, held)];
+        insta::assert_snapshot!(change(kept), @"dec v0.0: v0 changes in place, and may be held elsewhere");
     }
 
     #[test]
