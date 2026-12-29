@@ -5383,7 +5383,8 @@ fn file_handles_close_when_dropped() {
     // T160 (stdlib §1, principle 3): a `File` is closed when its last
     // reference drops, with no `close`. The program runs with 64 file
     // descriptors, and opens files thousands of times: in a loop, kept in
-    // a record, in tasks, in tasks that panic, and failing. Holding 100
+    // a record, in tasks (25 at once: on a slow machine each holds its file
+    // while it waits to read), in tasks that panic, and failing. Holding 100
     // at once fails, which shows the limit holds, and once they are
     // dropped, opening works again.
     let files = workdir("fs_fds");
@@ -5412,8 +5413,13 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   }
   let mut tasks = []
   for i in 1 to 500 { tasks->Array.push(i) }
-  let read = Task.map(tasks, _ => (try openA(dir))->File.read(5))
-  Console.log(read->Array.every(r => r == Ok(Bytes.fromString("hello"))))
+  let few = tasks->Array.slice(0, 25)
+  let mut read = true
+  for _ in 1 to 20 {
+    let each = Task.map(few, _ => (try openA(dir))->File.read(5))
+    read = read && each->Array.every(r => r == Ok(Bytes.fromString("hello")))
+  }
+  Console.log(read)
   let panicked = Task.map(tasks, i => Task.isolate(() => {
     let f = openA(dir)
     if i > 0 { panic("dropped while unwinding") }
