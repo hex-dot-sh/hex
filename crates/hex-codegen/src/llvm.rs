@@ -51,8 +51,8 @@ use inkwell::targets::{
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
-    LLVMTailCallKind, PointerValue, ValueKind,
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -90,9 +90,8 @@ const U64: Ty = Ty::Int {
 /// LLVM's `tailcc` calling convention.
 const TAILCC: u32 = 18;
 
-/// How many registers arm64 has for arguments that are integers and
-/// addresses, and how many for floats.
-const REGISTERS: usize = 8;
+/// The convention of C, LLVM's own default.
+const CCC: u32 = 0;
 
 /// LLVM's `x86_64_sysvcc` calling convention.
 const X86_64_SYSV: u32 = 78;
@@ -213,7 +212,7 @@ const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
-const COMPILED_AS: &str = "release 3 default<O2>";
+const COMPILED_AS: &str = "release 4 default<O2>";
 
 /// Whether compiled code asks AddressSanitizer about each address it reads
 /// and writes (D421): with `HEX_ASAN_CODE` set, for `scripts/asan.sh`. Such
@@ -318,45 +317,45 @@ fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
     gen.module
         .run_passes(passes, machine, PassBuilderOptions::create())
         .map_err(|e| e.to_string())?;
-    return_from_stack(gen)
+    keep_off_the_stack(gen)
 }
 
-/// Sees to it that a function with arguments on the stack removes them
-/// itself. On arm64 LLVM 19 makes the last call of such a function a
-/// jump also when it is to a C function, which leaves them there; its caller
-/// takes them for removed, and its stack is 16 bytes too low from then on.
-/// Only the calls that are written as tail calls may be jumps here.
-fn return_from_stack(gen: &Gen) -> Result<()> {
-    if gen.arch != Arch::Aarch64 {
-        return Ok(());
-    }
-    for f in gen.module.get_functions() {
-        if f.get_call_conventions() != TAILCC || f.count_basic_blocks() == 0 {
-            continue;
-        }
+/// Sees to it that no `tailcc` function has arguments on the stack
+/// ([`Gen::in_registers`]). LLVM gives a function of this module other
+/// parameters when all its calls are here and none is a tail call, such as
+/// the fields of an object for its address, and those may be more than
+/// there are registers. Such a function can have the convention of C.
+fn keep_off_the_stack(gen: &Gen) -> Result<()> {
+    let functions = || gen.module.get_functions();
+    let mut changed = Vec::new();
+    for f in functions().filter(|f| f.get_call_conventions() == TAILCC) {
         let params = f.get_type().get_param_types();
         let params = params.into_iter().map(|t| {
             BasicTypeEnum::try_from(t).map_err(|()| format!("a parameter of {:?}", f.get_name()))
         });
         let params: Vec<_> = params.collect::<Result<_>>()?;
-        let (laid_out, stacked) = gen.layout(params.clone());
-        if stacked == 0 {
+        if !gen.in_registers(&params).contains(&false) {
             continue;
         }
-        if laid_out != params {
-            // `keep_types` is there so that it does not.
+        if f.get_linkage() != Linkage::Internal {
             return Err(format!("LLVM changed the parameters of {:?}", f.get_name()));
         }
-        // For the calls that LLVM adds as it writes code, such as `fmod`.
-        let attribute = gen.string_attribute("disable-tail-calls", "true");
-        f.add_attribute(AttributeLoc::Function, attribute);
-        for instruction in f.get_basic_block_iter().flat_map(|b| b.get_instructions()) {
-            let Ok(call) = CallSiteValue::try_from(instruction) else {
-                continue;
-            };
-            if call.get_tail_call_kind() == LLVMTailCallKind::LLVMTailCallKindTail {
-                call.set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNone);
+        f.set_call_conventions(CCC);
+        changed.push(f);
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let blocks = functions().flat_map(|f| f.get_basic_block_iter());
+    for instruction in blocks.flat_map(|b| b.get_instructions()) {
+        let Ok(call) = CallSiteValue::try_from(instruction) else {
+            continue;
+        };
+        if (call.get_called_fn_value()).is_some_and(|f| changed.contains(&f)) {
+            if call.get_tail_call_kind() == LLVMTailCallKind::LLVMTailCallKindMustTail {
+                return Err("LLVM changed the arguments of a tail call".to_string());
             }
+            call.set_call_convention(CCC);
         }
     }
     Ok(())
@@ -465,7 +464,7 @@ fn module<'ctx>(
             gen.c_main(entry, release, table)?;
         }
     }
-    gen.keep_types(program, units, unit);
+    gen.keep_tail_returns(program, units, unit);
     gen.module.verify().map_err(|e| e.to_string())?;
     Ok((gen, machine))
 }
@@ -503,21 +502,17 @@ impl<'ctx> Gen<'ctx> {
     /// LLVM 19's dead argument pass changes what an internal function
     /// returns when no caller reads part of it, even when the function
     /// ends in a `musttail` call that returns the whole struct, and the
-    /// call then no longer matches (D309). It also takes away a parameter
-    /// that nothing reads, such as the one that makes those on the stack
-    /// even ([`Gen::layout`]). A function with parts and a tail call, or
-    /// with arguments on the stack, is listed in `llvm.compiler.used`, a
-    /// use that is not a call, so the pass leaves it as it is; it stays
-    /// internal. One that other units call keeps its type anyway.
-    fn keep_types(&mut self, program: &Program, units: &Units, unit: usize) {
+    /// call then no longer matches (D309). A function with parts and a
+    /// tail call is listed in `llvm.compiler.used`, a use that is not a
+    /// call, so the pass leaves it as it is; it stays internal.
+    /// One that other units call keeps its type anyway.
+    fn keep_tail_returns(&mut self, program: &Program, units: &Units, unit: usize) {
         let ptr = self.context.ptr_type(AddressSpace::default());
         let kept: Vec<_> = (units.units[unit].owned.iter())
             .filter(|&&i| {
                 let f = &program.functions[i];
-                let split = !f.parts.is_empty() && tail_calls(&f.body);
-                let params = f.params.iter().map(|p| f.vars[p.0 as usize]);
-                let types = params.flat_map(|t| self.param_types(t, f.conv)).collect();
-                f.conv == Conv::Hex && !units.shared[i] && (split || self.layout(types).1 > 0)
+                let split = f.conv == Conv::Hex && !f.parts.is_empty();
+                split && !units.shared[i] && tail_calls(&f.body)
             })
             .filter_map(|&i| self.functions[i])
             .map(|f| f.as_global_value().as_pointer_value())
@@ -591,12 +586,8 @@ impl<'ctx> Gen<'ctx> {
 
     /// The types of the parameters that carry a value of type `ty` to a
     /// function of convention `conv`: none for a `unit`, and two halves for
-    /// a 128-bit integer to Hex code. On x86-64 LLVM 19 aligns such an
-    /// integer to 16 bytes when it goes on the stack, and then a `tailcc`
-    /// caller may count 16 bytes more of arguments than the callee removes:
-    /// the stack moved with each call, until a return went astray. On arm64
-    /// [`Gen::layout`] counts registers, and an integer in two of them may
-    /// leave one out.
+    /// a 128-bit integer to Hex code, each with a place of its own
+    /// ([`Gen::in_registers`]).
     fn param_types(&self, ty: Ty, conv: Conv) -> Vec<BasicTypeEnum<'ctx>> {
         match self.ty(ty) {
             Some(t) if self.halves(t, conv) => vec![self.i64().into(); 2],
@@ -611,56 +602,36 @@ impl<'ctx> Gen<'ctx> {
         conv == Conv::Hex && is_128_bits(ty)
     }
 
-    /// The types that carry parameters of `types` to Hex code, and how many
-    /// of them go on the stack. On arm64 the caller of a `tailcc`
-    /// function in LLVM 19 makes room for just the bytes of the arguments,
-    /// and the callee takes them for a multiple of 16: it then writes over
-    /// what the caller keeps next to them. So each on the stack takes 8
-    /// bytes (Apple's convention packs smaller ones), and there are an even
-    /// number of them, one more than the parameters if need be.
+    /// Which of the arguments of `types` to a Hex function have a register.
+    /// The caller puts the others in the memory that the task's header names
+    /// ([`task::TaskHeader::args`]), and the callee takes them out before it
+    /// does anything else.
     ///
-    /// On x86-64 both count the same, and nothing is changed or counted.
-    fn layout(&self, types: Vec<BasicTypeEnum<'ctx>>) -> (Vec<BasicTypeEnum<'ctx>>, usize) {
-        if self.arch != Arch::Aarch64 {
-            return (types, 0);
+    /// None goes on the stack, where a tail call to a function with more of
+    /// them than its caller has makes room by moving the stack pointer. A
+    /// panic below it unwound to a stack pointer that is off by as much, and
+    /// what the caller then released was not what it held. And LLVM 19 has
+    /// errors of its own there: caller and callee do not always count the
+    /// same bytes.
+    fn in_registers(&self, types: &[BasicTypeEnum<'ctx>]) -> Vec<bool> {
+        let (mut ints, mut floats) = match self.arch {
+            Arch::Aarch64 => (8, 8),
+            Arch::X86_64 => (6, 8),
+        };
+        if self.os == Os::Windows {
+            // Four, for both kinds together.
+            return (0..types.len()).map(|i| i < 4).collect();
         }
-        let (f32, f64) = (self.context.f32_type(), self.context.f64_type());
-        let (mut ints, mut floats, mut stacked) = (0, 0, 0);
-        let mut out: Vec<BasicTypeEnum> = Vec::with_capacity(types.len() + 1);
-        for t in types {
-            if t.is_float_type() && floats < REGISTERS {
-                floats += 1;
-                out.push(t);
-            } else if t == f64.into() {
-                stacked += 1;
-                out.push(t);
-            } else if t != f32.into() && ints < REGISTERS {
-                ints += 1;
-                out.push(t);
-            } else {
-                // A `f32` for which there is no register of its kind may
-                // find one of the other.
-                if ints < REGISTERS {
-                    ints += 1;
-                } else {
-                    stacked += 1;
-                }
-                out.push(match t {
-                    BasicTypeEnum::PointerType(_) => t,
-                    _ => self.i64().into(),
-                });
-            }
-        }
-        if stacked % 2 == 1 {
-            stacked += 1;
-            // Of the kind that has no register left.
-            out.push(if ints == REGISTERS {
-                self.i64().into()
-            } else {
-                f64.into()
-            });
-        }
-        (out, stacked)
+        let mut has = |t: &BasicTypeEnum| {
+            let left = match t.is_float_type() {
+                true => &mut floats,
+                false => &mut ints,
+            };
+            let has = *left > 0;
+            *left -= usize::from(has);
+            has
+        };
+        types.iter().map(&mut has).collect()
     }
 
     fn fn_type(&self, params: &[Ty], ret: Ty, conv: Conv) -> FunctionType<'ctx> {
@@ -681,7 +652,8 @@ impl<'ctx> Gen<'ctx> {
             .flat_map(|t| self.param_types(*t, conv))
             .collect();
         if conv == Conv::Hex {
-            params = self.layout(params).0;
+            let mut has = self.in_registers(&params).into_iter();
+            params.retain(|_| has.next() == Some(true));
         }
         let params: Vec<BasicMetadataTypeEnum> = params.into_iter().map(Into::into).collect();
         if !parts.is_empty() {
@@ -778,12 +750,10 @@ impl<'ctx> Gen<'ctx> {
             value.set_call_conventions(TAILCC);
             // Only these: what the runtime calls takes what the
             // runtime gives it.
-            let mut index = 0;
-            for ty in &params {
-                if *ty == Ty::Obj {
-                    self.object_attributes(value, AttributeLoc::Param(index));
+            for (index, param) in value.get_param_iter().enumerate() {
+                if param.is_pointer_value() {
+                    self.object_attributes(value, AttributeLoc::Param(index as u32));
                 }
-                index += self.param_types(*ty, function.conv).len() as u32;
             }
             if function.ret == Ty::Obj {
                 self.object_attributes(value, AttributeLoc::Return);
@@ -1177,19 +1147,15 @@ impl<'ctx> Gen<'ctx> {
             last_parts: Vec::new(),
             results: Vec::new(),
         };
-        let mut params = value.get_param_iter();
+        let mut params = emit.params()?.into_iter();
         for p in &function.params {
             if let Some((slot, ty)) = emit.vars[p.0 as usize] {
-                let param = params.next().expect("a parameter per value");
-                let param = if emit.gen.halves(ty, function.conv) {
-                    let i64 = emit.gen.i64().into();
+                let mut param = params.next().expect("a parameter per value");
+                if emit.gen.halves(ty, function.conv) {
                     let high = params.next().expect("the other half");
-                    let (low, high) = (emit.carry(param, i64)?, emit.carry(high, i64)?);
-                    let (low, high) = (low.into_int_value(), high.into_int_value());
-                    joined(&emit.builder, low, high)?.into()
-                } else {
-                    emit.carry(param, ty)?
-                };
+                    let (low, high) = (param.into_int_value(), high.into_int_value());
+                    param = joined(&emit.builder, low, high)?.into();
+                }
                 emit.builder.build_store(slot, param).map_err(err)?;
             }
         }
@@ -1669,16 +1635,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 given.push(*arg);
             }
         }
-        let (types, _) = self
-            .gen
-            .layout(given.iter().map(|v| v.get_type()).collect());
-        for (i, ty) in types.into_iter().enumerate() {
-            match given.get(i) {
-                Some(arg) => given[i] = self.carry(*arg, ty)?,
-                // Only there to make the number even.
-                None => given.push(ty.const_zero()),
-            }
-        }
+        self.store_args(&mut given)?;
         let args = &given;
         if self.held.is_empty() {
             let args: Vec<BasicMetadataValueEnum> = args.iter().map(|v| (*v).into()).collect();
@@ -1713,6 +1670,91 @@ impl<'ctx> Emit<'_, 'ctx> {
         self.builder.build_resume(caught).map_err(err)?;
         self.builder.position_at_end(normal);
         Ok(call)
+    }
+
+    /// The parameters of the function, those without a register out of
+    /// memory ([`Gen::in_registers`]).
+    fn params(&self) -> Result<Vec<BasicValueEnum<'ctx>>> {
+        let given = self.value.get_param_iter();
+        let function = self.function;
+        if function.conv != Conv::Hex {
+            return Ok(given.collect());
+        }
+        let types = (function.params.iter())
+            .flat_map(|p| (self.gen).param_types(function.vars[p.0 as usize], Conv::Hex));
+        let types: Vec<_> = types.collect();
+        let has = self.gen.in_registers(&types);
+        let (mut given, mut memory) = (given, None);
+        let mut at = 0;
+        let mut params = Vec::with_capacity(types.len());
+        for (ty, has) in types.into_iter().zip(has) {
+            if has {
+                params.push(given.next().expect("a parameter per register"));
+                continue;
+            }
+            let base = match memory {
+                Some(base) => base,
+                None => *memory.insert(self.args()?),
+            };
+            let param = self.load(ty, base, at)?;
+            self.tag(param.as_instruction_value(), "argument")?;
+            params.push(param);
+            at += 8;
+        }
+        Ok(params)
+    }
+
+    /// Puts those of the arguments `given` that have no register in memory,
+    /// and leaves the others.
+    fn store_args(&self, given: &mut Vec<BasicValueEnum<'ctx>>) -> Result<()> {
+        let types: Vec<_> = given.iter().map(|v| v.get_type()).collect();
+        let has = self.gen.in_registers(&types);
+        let stored = has.iter().filter(|has| !**has).count();
+        if stored == 0 {
+            return Ok(());
+        }
+        if stored > task::ARGS {
+            let most = task::ARGS;
+            return Err(format!("a function takes more than {most} parameters"));
+        }
+        let base = self.args()?;
+        let mut left = Vec::with_capacity(given.len() - stored);
+        let mut offset = 0;
+        for (value, has) in given.drain(..).zip(has) {
+            if has {
+                left.push(value);
+                continue;
+            }
+            let at = self.at(base, offset)?;
+            let store = self.builder.build_store(at, value).map_err(err)?;
+            self.tag(Some(store), "argument")?;
+            offset += 8;
+        }
+        *given = left;
+        Ok(())
+    }
+
+    /// Where the running task's calls put arguments, of the thread it runs
+    /// on: read again for each call, as a task may go on on another.
+    fn args(&self) -> Result<PointerValue<'ctx>> {
+        let args = self.load(self.gen.ptr().into(), self.header()?, task::ARGS_AT as u64)?;
+        self.tag(args.as_instruction_value(), "arguments")?;
+        Ok(args.into_pointer_value())
+    }
+
+    /// Says that a load or a store is of a `kind` of memory that none of
+    /// another kind is in (`!tbaa`). So LLVM sees that storing an argument
+    /// leaves the address of the next where it was, and in a call it has
+    /// inlined it finds what is loaded.
+    fn tag(&self, access: Option<InstructionValue<'ctx>>, kind: &str) -> Result<()> {
+        let c = self.gen.context;
+        let root = c.metadata_node(&[c.metadata_string("Hex").into()]);
+        let zero = self.i64(0).into();
+        let kind = c.metadata_node(&[c.metadata_string(kind).into(), root.into(), zero]);
+        let tag = c.metadata_node(&[kind.into(), kind.into(), zero]);
+        (access.expect("a load or a store"))
+            .set_metadata(tag, c.get_kind_id("tbaa"))
+            .map_err(|e| e.to_string())
     }
 
     /// Goes on in `then` when `cond` (an `i1`) holds, else in a new block.

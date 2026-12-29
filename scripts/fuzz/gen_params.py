@@ -9,7 +9,9 @@ is called last hands on to the next one. So each function here
 - or ends in what the runtime or a library of C does: text, the rest of a
   division of floats, a division of 128 bits.
 
-Some calls go through a closure.
+Some calls go through a closure. At the end each call runs again and again, to
+be ended by a panic at another depth or while it waits, and its callers release
+what they hold.
 """
 import math
 import random
@@ -140,10 +142,14 @@ def make(functions, f):
     lets = "\n".join(f"let v{i} = last({i % 4}, n + {i})" for i in range(held))
     taken = "".join(f", p{i}: {kind}" for i, kind in enumerate(f.kinds))
     text = f"""f{f.index} = (n: int{taken}): {f.result} =>
-if n <= 0 {{ {base} }} else if n % 3 != {f.index % 3} {{
+if n <= 0 {{
+pause(n)
+{base}
+}} else if n % 3 != {f.index % 3} {{
 {written(next_one, "n - 1", next_args)}
 }} else {{
 {lets}
+pause(n)
 let a = {written(first, "n / 3 - 1", first_args)}
 let b = {written(second, "n / 4 - 1", second_args)}
 {uses}
@@ -196,9 +202,9 @@ def program(seed, size):
         values = [random.choice(VALUES[kind]) for kind in f.kinds]
         n = random.choice([0, 1, 2, 3, 4, 5, 20, 300])
         given = ", ".join([str(n)] + [literal(k, x) for k, x in zip(f.kinds, values)])
-        calls.append(f"Console.log(`{f.index} ${{f{f.index}({given})}}`)")
+        calls.append(f"() => `{f.index} ${{f{f.index}({given})}}`")
         expected.append(f"{f.index} {shown(f.result, result(f, n, values))}")
-    group, calls = "\nand ".join(texts), "\n".join(calls)
+    group, calls = "\nand ".join(texts), ",\n".join(calls)
     return f"""let rec last = (k: int, a: int): int => if k <= 0 {{ a }} else {{ last(k - 1, (a * 3 + 1) % 1000) }}
 let rec same = (k: int, x: 'a): 'a => if k <= 0 {{ x }} else {{ same(k - 1, x) }}
 let one = (x: 'a): 'a => same(2, x)
@@ -206,9 +212,27 @@ let short = (s: string): string => {{
 let n = String.length(s)
 if n < 40 {{ s }} else {{ `${{s->String.slice(0, 20) ?? ""}}${{n}}` }}
 }}
+let fuse = Shared.make(0)
+let pause = (n: int): unit => {{
+let left = Shared.update(fuse, x => x - 1)
+if left % 4 == 0 {{ Task.sleep(~ms=0) }}
+if left == 0 {{ panic(`at ${{n}}`) }}
+}}
 let rec {group}
+let calls = [
+{calls},
+]
 pub let main = (_args: array<string>): result<unit, Error.t> => {{
-{calls}
+for call in calls {{ Console.log(call()) }}
+for k in 1 to 12 {{
+for call in calls {{
+let _ = Shared.update(fuse, _ => k * k)
+let _ = Task.isolate(call)
+let _ = Shared.update(fuse, _ => 0)
+let _ = Task.timeout(~ms=0, call)
+}}
+}}
+for call in calls {{ Console.log(call()) }}
 Ok()
 }}
-""", "\n".join(expected) + "\n"
+""", "\n".join(expected * 2) + "\n"

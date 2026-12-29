@@ -21,7 +21,7 @@
 //! finish; each [`yield_now`] lets the next one run. The M:N scheduler of
 //! T64 builds on the same stacks and switch.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::io;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -109,10 +109,15 @@ pub struct TaskHeader {
     /// not left halfway: cancelled, it stops only where it waits, not at a
     /// preemption point ([`crate::scope::hex_task_steady`]).
     pub steady: bool,
-    /// The lowest committed byte of the stack, below which it grows
-    /// (`windows::stack`), while no task runs on it.
-    #[cfg(windows)]
-    pub limit: usize,
+    /// Where a release build puts the arguments of a call for which there
+    /// is no register, up to [`ARGS`] of them: memory of the thread the task
+    /// runs on, set as it goes on ([`resume`]). The function called takes
+    /// them out before it does anything else, so no other use of it comes
+    /// between.
+    ///
+    /// On Windows it is the lowest committed byte of the stack, below which
+    /// it grows (`windows::stack`), while no task runs on it.
+    pub args: *mut u64,
 }
 
 const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
@@ -121,6 +126,10 @@ const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
 pub const BUDGET_AT: usize = std::mem::offset_of!(TaskHeader, budget);
 /// Where [`TaskHeader::arena_tag`] is, which compiled code reads.
 pub const ARENA_TAG: usize = std::mem::offset_of!(TaskHeader, arena_tag);
+/// Where [`TaskHeader::args`] is, which compiled code reads.
+pub const ARGS_AT: usize = std::mem::offset_of!(TaskHeader, args);
+/// How many arguments have room at [`TaskHeader::args`].
+pub const ARGS: usize = 8 << 10;
 
 /// Where compiled code finds the field of the header at `offset` (such as
 /// [`ARENA_TAG`]): from the region's last byte, `sp | (STACK_ALIGN - 1)`,
@@ -271,7 +280,7 @@ unsafe fn shrink(base: usize) -> bool {
     use crate::windows::stack;
     // SAFETY: as the caller promises; the header is committed.
     unsafe {
-        (*((base + HEADER_AT) as *mut TaskHeader)).limit = base + stack::FRESH_LIMIT;
+        (*((base + HEADER_AT) as *mut TaskHeader)).args = (base + stack::FRESH_LIMIT) as *mut u64;
         stack::shrink(base)
     }
 }
@@ -304,9 +313,11 @@ impl Stack {
         unsafe {
             crate::asan::unpoison(stack.base.add(GUARD), STACK_ALIGN - GUARD)
         };
+        #[cfg(not(windows))]
+        let args = ptr::null_mut();
         // SAFETY: the header of a kept or a fresh stack.
         #[cfg(windows)]
-        let limit = unsafe { (*stack.header()).limit };
+        let args = unsafe { (*stack.header()).args };
         // SAFETY: the header is at the end of the region, readable and
         // writable.
         unsafe {
@@ -318,8 +329,7 @@ impl Stack {
                 arena: ptr::null_mut(),
                 arena_tag: 0,
                 steady: false,
-                #[cfg(windows)]
-                limit,
+                args,
             })
         };
         Ok(stack)
@@ -333,7 +343,9 @@ impl Stack {
             base: base as *mut u8,
         };
         // SAFETY: the header of a fresh region, committed and zeroed.
-        unsafe { (*stack.header()).limit = base + crate::windows::stack::FRESH_LIMIT };
+        unsafe {
+            (*stack.header()).args = (base + crate::windows::stack::FRESH_LIMIT) as *mut u64;
+        }
         Ok(stack)
     }
 
@@ -705,6 +717,11 @@ pub(crate) fn set_running(running: Option<Running>) -> Option<Running> {
     RUNNING.with(|r| r.replace(running))
 }
 
+thread_local! {
+    /// The memory of this thread that [`TaskHeader::args`] names.
+    static ARGUMENTS: UnsafeCell<Box<[u64]>> = UnsafeCell::new(vec![0; ARGS].into());
+}
+
 /// Runs `task` on this thread until it switches back, and returns the state
 /// it left with.
 ///
@@ -719,6 +736,10 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
     }));
     #[cfg(feature = "loom")]
     task.runs.changed();
+    let args = ARGUMENTS.with(|args| args.get());
+    // SAFETY: only the task that runs on this thread uses the memory, and
+    // the header is of a task that no other thread runs.
+    unsafe { (*task.stack.header()).args = (*args).as_mut_ptr() };
     let profiled = crate::prof::enter_task(region_of(task.stack.header() as usize));
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
@@ -995,7 +1016,7 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
     // SAFETY: this task's own header.
     #[cfg(windows)]
     unsafe {
-        (*(*task).stack.header()).limit = crate::windows::stack::limit();
+        (*(*task).stack.header()).args = crate::windows::stack::limit() as *mut u64;
     }
     leave(state::DONE);
     // The scheduler drops a finished task and never switches back to it.

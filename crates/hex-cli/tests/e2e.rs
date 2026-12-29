@@ -31806,3 +31806,41 @@ Flags:
   -h, --help               Show this help)
 "#);
 }
+#[test]
+fn a_panic_below_a_function_with_many_parameters() {
+    // Release builds put the arguments for which there is no register on
+    // the stack, and a last call to a function with more of them moved the
+    // stack pointer. A panic or a cancelled wait below it unwound to a
+    // stack pointer that was off by as much: a caller that holds more than
+    // fits in registers then released other words, and the program crashed.
+    let program = r#"let stop = (k: int): int => if k == 1 { panic("boom") } else { Task.sleep(~ms=5000)
+  k }
+let big = (
+  k: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int, l: int, m: int,
+): int => stop(k) + a + b + c + d + e + f + g + h + i + j + l + m
+let bigs = [big, big]
+let first = (k: int): int => (bigs[k % 2] ?? big)(k, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+let firsts = [first, first]
+let hold = (k: int, s: string): string => {
+  let (a, b, c, d) = (`a ${s}`, `b ${s}`, `c ${s}`, `d ${s}`)
+  let (e, f, g, h) = (`e ${s}`, `f ${s}`, `g ${s}`, `h ${s}`)
+  let (i, j, l, m) = (`i ${s}`, `j ${s}`, `l ${s}`, `m ${s}`)
+  let n = (firsts[k % 2] ?? first)(k)
+  `${n} ${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${l} ${m}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut stopped = 0
+  for i in 1 to 20 {
+    let one = Task.isolate(() => hold(1, `value ${i}`))
+    let two = Task.timeout(~ms=1, () => hold(2, `value ${i}`))
+    if Result.isError(one) && Result.isError(two) { stopped = stopped + 1 }
+  }
+  Console.log(stopped)
+  Ok()
+}
+"#;
+    let run = run("manyparams", program, &[]);
+    let ended = (run.status, run.stdout.as_str());
+    assert_eq!(ended, (0, "20\n"), "{}", run.stderr);
+}
