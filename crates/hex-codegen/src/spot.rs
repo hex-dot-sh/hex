@@ -139,6 +139,7 @@ pub fn check(program: &Program, iterators: &Iterators) -> Vec<Problem> {
         program,
         iterators,
         codes: &codes,
+        made: makers(program, &codes),
         problems: Vec::new(),
     };
     for (i, function) in program.functions.iter().enumerate() {
@@ -178,11 +179,46 @@ fn addresses(function: &Function) -> HashMap<VarId, FuncId> {
     found
 }
 
+/// Of the code of a closure, each place that makes one of it: the function
+/// there, and the fields.
+type Makers<'a> = HashMap<FuncId, Vec<(FuncId, &'a [VarId])>>;
+
+fn makers<'a>(program: &'a Program, codes: &[HashMap<VarId, FuncId>]) -> Makers<'a> {
+    fn walk<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a [VarId])) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(_, Value::Construct { fields, .. }) => f(fields),
+                Stmt::If { then, else_, .. } => {
+                    walk(then, f);
+                    walk(else_, f);
+                }
+                Stmt::Loop { body, step, .. } => {
+                    walk(body, f);
+                    walk(step, f);
+                }
+                Stmt::Block { body, .. } => walk(body, f),
+                _ => {}
+            }
+        }
+    }
+    let mut made = Makers::new();
+    for (i, function) in program.functions.iter().enumerate() {
+        walk(&function.body, &mut |fields| {
+            if let Some(code) = fields.first().and_then(|first| codes[i].get(first)) {
+                let maker = (FuncId(i as u32), fields);
+                made.entry(*code).or_default().push(maker);
+            }
+        });
+    }
+    made
+}
+
 struct Look<'a> {
     program: &'a Program,
     iterators: &'a Iterators,
     /// [`addresses`] of each function.
     codes: &'a [HashMap<VarId, FuncId>],
+    made: Makers<'a>,
     problems: Vec<Problem>,
 }
 
@@ -204,7 +240,10 @@ impl Look<'_> {
             let (id, vars) = match place {
                 Place::Param(id, index) => match self.function(id).params.get(index) {
                     Some(param) => (id, HashSet::from([*param])),
-                    None => continue,
+                    None => {
+                        kept = Some("a call of it gives more than it takes".to_string());
+                        continue;
+                    }
                 },
                 Place::Captured(id, slot) => (id, captured(self.function(id), Some(slot))),
             };
@@ -294,9 +333,20 @@ impl Look<'_> {
                 next.extend(at(args).into_iter().map(|i| Place::Param(*callee, i)));
                 None
             }
-            Value::CallClosure(_, args) => (!at(args).is_empty()
-                && !self.iterators.inside.contains(&id))
-            .then(|| "gives it to a function that is not known there".to_string()),
+            Value::CallClosure(closure, args) => {
+                let inside = at(args);
+                if inside.is_empty() || self.iterators.inside.contains(&id) {
+                    return None;
+                }
+                let Some(codes) = self.codes_of(id, *closure) else {
+                    return Some("gives it to a function that is not known there".to_string());
+                };
+                // The closure itself is the first parameter.
+                for code in codes {
+                    next.extend(inside.iter().map(|i| Place::Param(code, i + 1)));
+                }
+                None
+            }
             Value::Runtime(symbol, args) => (at(args).into_iter())
                 .find(|i| !ON_THE_SPOT.contains(&(*symbol, *i)))
                 .map(|_| format!("gives it to `{symbol}`")),
@@ -349,19 +399,80 @@ impl Look<'_> {
         self.codes[id.0 as usize].get(fields.first()?).copied()
     }
 
-    /// Finds the closures that assign what they captured.
-    fn copies(&mut self) {
-        let mut closures = HashSet::new();
-        for (i, function) in self.program.functions.iter().enumerate() {
+    /// The codes that the closure in `var` of the function `id` may have:
+    /// that of a local function, which is made there or was captured. `None`
+    /// when it may come from anywhere else.
+    fn codes_of(&self, id: FuncId, var: VarId) -> Option<HashSet<FuncId>> {
+        let mut codes = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut next = vec![(id, var)];
+        while let Some((id, var)) = next.pop() {
+            if !seen.insert((id, var)) {
+                continue;
+            }
+            let function = self.function(id);
+            // A closure is its own first parameter; any other is given.
+            let itself = function
+                .params
+                .first()
+                .filter(|_| self.made.contains_key(&id));
+            let mut known = 0;
+            let mut unknown = false;
+            if itself == Some(&var) {
+                codes.insert(id);
+                known += 1;
+            } else if function.params.contains(&var) {
+                return None;
+            }
             each_block(&function.body, &mut |stmts| {
                 for stmt in stmts {
-                    if let Stmt::Let(_, Value::Construct { fields, .. }) = stmt {
-                        closures.extend(self.code_of(FuncId(i as u32), fields));
+                    match stmt {
+                        Stmt::Assign(to, from) if *to == var => {
+                            next.push((id, *from));
+                            known += 1;
+                        }
+                        Stmt::Let(to, value) if *to == var => {
+                            known += 1;
+                            unknown |= !match value {
+                                Value::Construct { fields, .. } => {
+                                    let code = self.code_of(id, fields);
+                                    codes.extend(code);
+                                    code.is_some()
+                                }
+                                Value::Field(object, slot) | Value::Peek(object, slot)
+                                    if itself == Some(object) =>
+                                {
+                                    self.captured_from(id, *slot, &mut next)
+                                }
+                                _ => false,
+                            };
+                        }
+                        _ => {}
                     }
                 }
             });
+            if unknown || known == 0 {
+                return None;
+            }
         }
-        let mut found: Vec<FuncId> = closures.into_iter().collect();
+        Some(codes)
+    }
+
+    /// Adds to `next` what is put in the `slot` of each closure with the
+    /// code `id`, where it is made; whether something is each time.
+    fn captured_from(&self, id: FuncId, slot: u32, next: &mut Vec<(FuncId, VarId)>) -> bool {
+        self.made[&id].iter().all(|(maker, fields)| {
+            let function = self.function(*maker);
+            let found = (slots(function, fields).into_iter().zip(*fields))
+                .find(|(at, v)| *at == slot && function.vars[v.0 as usize] != Ty::Unit);
+            next.extend(found.map(|(_, v)| (*maker, *v)));
+            found.is_some()
+        })
+    }
+
+    /// Finds the closures that assign what they captured.
+    fn copies(&mut self) {
+        let mut found: Vec<FuncId> = self.made.keys().copied().collect();
         found.sort();
         for id in found {
             let function = self.function(id);

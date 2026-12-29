@@ -25,6 +25,15 @@ error: mismatched types
    |
    = help: `'b` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'b` if only `int` is meant
 
+error: this binding cannot be generic over `'b`
+  --> test.hex:16:10
+   |
+16 |   let y: 'b = computed()
+   |          ^^ `'b` would have to be one fixed type
+   |               ---------- this is computed once, so it has one type
+   |
+   = help: only functions, constructors and literals can be generic; write a concrete type instead of `'b`
+
 error: mismatched types
   --> test.hex:17:3
    |

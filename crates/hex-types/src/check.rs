@@ -2938,10 +2938,11 @@ impl Checker<'_> {
                 self.out.taken_apart.insert(binding.value.span, defaults);
             }
         } else {
-            self.subst.keep_mono(&value);
+            // First, while the annotation's own variables are told by level.
             if let Some(annotation) = &binding.annotation {
                 self.not_generic(&value, annotation, &binding.value);
             }
+            self.subst.keep_mono(&value);
         }
     }
 
@@ -3171,17 +3172,17 @@ impl Checker<'_> {
         scheme
     }
 
-    /// A top-level binding that is not generalized cannot keep a type
-    /// variable from its annotation: `'a` would be one fixed type, which is
-    /// not what `'a` means (D5).
+    /// A binding that is not generalized cannot keep a type variable that
+    /// its own annotation brings: `'a` would be one fixed type, which is
+    /// not what `'a` means (D5). One of the function around it is a type
+    /// that its caller chose.
     fn not_generic(&mut self, ty: &Type, annotation: &TypeExpr, value: &Expr) {
-        if self.subst.level() != 0 {
-            return;
-        }
         let ty = self.subst.resolve(ty);
         let mut vars = Vec::new();
         collect_vars(&ty, &mut vars);
-        let Some(var) = vars.into_iter().find(|v| self.subst.is_rigid(*v)) else {
+        let own =
+            |v: &TyVar| self.subst.is_rigid(*v) && self.subst.level_of(*v) > self.subst.level();
+        let Some(var) = vars.into_iter().find(own) else {
             return;
         };
         let [name] = self.show(&[&Type::Var(var)]).try_into().expect("one");

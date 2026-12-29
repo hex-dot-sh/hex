@@ -320,7 +320,9 @@ fn annotation_variables_are_rigid() {
          let swap = (x: 'a, y: 'b): 'a => y\n\
          let inc = (x: 'a) => x + 1\n\
          let five: 'a = 5\n\
-         let computed: array<'a> = panic(\"no\")\n"
+         let computed: array<'a> = panic(\"no\")\n\
+         let local = (n: int) => {\n  let mut s: array<'a> = []\n  s->Array.length + n\n}\n\
+         let around = (x: 'a): array<'a> => {\n  let mut s: array<'a> = []\n  s->Array.push(x)\n  s\n}\n"
     ));
 }
 

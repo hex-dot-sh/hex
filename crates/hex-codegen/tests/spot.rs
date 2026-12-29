@@ -48,6 +48,9 @@ fn a_closure_run_on_the_spot_is_no_problem() {
         ("", "Task.scope(_ => { xs->Array.push(1) })"),
         ("", "[1]->Array.forEach(_ => [2]->Array.forEach(n => { xs->Array.push(n) }))"),
         ("", "let s = Shared.make(1)\ns->Shared.modify((mut v) => {\nv = 2\nxs->Array.push(v)\n})"),
+        // A local function, also one that another closure captured.
+        ("", "let each = (f: () => unit): unit => f()\neach($change)\n[1]->Array.forEach(_ => each($change))"),
+        ("", "let rec down = (n: int, f: () => unit): unit => if n > 0 {\nf()\ndown(n - 1, f)\n}\ndown(2, $change)"),
         // A closure that only reads it has its value.
         ("", "[1]->Array.forEach(_ => { xs->Array.push(1) })\nlet keep = [() => xs->Array.length]\nlet _ = keep"),
     ] {
@@ -87,6 +90,16 @@ fn each_way_to_keep_a_closure_is_found() {
         (
             "",
             "let mut f = () => ()\nf = $change\nlet g = [f]\nlet _ = g",
+        ),
+        // Through a local function, which is followed like any other.
+        ("", "let id = (f: () => unit): (() => unit) => f\nlet g = id($change)\ng()"),
+        (
+            "",
+            "let later = (f: () => unit) => Task.scope(s => {\nlet _ = s->Task.spawn(() => f())\n})\nlater($change)",
+        ),
+        (
+            "",
+            "let each = (f: () => unit): unit => f()\nlet other = (f: () => unit): unit => { let _ = [f] }\nlet one = if Array.length(xs) > 0 { each } else { other }\none($change)",
         ),
     ];
     let mut out = Vec::new();
