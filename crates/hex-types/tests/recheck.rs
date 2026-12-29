@@ -214,3 +214,251 @@ fn a_type_without_the_trait_that_code_needs_of_it() {
     assert!(reports.iter().all(|r| !r.is_empty()), "{reports:?}");
     insta::assert_snapshot!(reports.join("\n---\n"));
 }
+
+/// Random patterns for the types of [`SHAPES`].
+struct Patterns(u64);
+
+const SHAPES: &str = "type small = Low | High(bool) | Both(bool, u8)
+type held = {on: bool, n: u8, o?: small}
+type tree<'a> = Leaf | One('a) | Rec({at: 'a, more: bool}) | All(array<'a>)
+";
+
+/// The types that a `switch` of [`Patterns`] is on.
+const ON: [&str; 13] = [
+    "bool",
+    "small",
+    "held",
+    "tree<bool>",
+    "tree<small>",
+    "option<small>",
+    "result<unit, bool>",
+    "(bool, small)",
+    "(u8, option<bool>)",
+    "array<bool>",
+    "array<option<bool>>",
+    "char",
+    "i128",
+];
+
+impl Patterns {
+    fn next(&mut self, below: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % below
+    }
+
+    fn one_of<'t>(&mut self, all: &[&'t str]) -> &'t str {
+        all[self.next(all.len() as u64) as usize]
+    }
+
+    fn pattern(&mut self, ty: &str, depth: u32) -> String {
+        if depth == 0 || self.next(4) == 0 {
+            return "_".to_string();
+        }
+        if self.next(6) == 0 {
+            let (a, b) = (self.pattern(ty, depth), self.pattern(ty, depth));
+            return if a == "_" || b == "_" {
+                a
+            } else {
+                format!("({a} | {b})")
+            };
+        }
+        let depth = depth - 1;
+        match ty {
+            "unit" => "()".to_string(),
+            "bool" => self.one_of(&["true", "false"]).to_string(),
+            "u8" => {
+                let all = [
+                    "0u8",
+                    "255u8",
+                    "0u8..127u8",
+                    "128u8..255u8",
+                    "3u8..200u8",
+                    "0x80u8",
+                ];
+                self.one_of(&all).to_string()
+            }
+            "i128" => {
+                let low = "-170141183460469231731687303715884105728i128";
+                let high = "170141183460469231731687303715884105727i128";
+                match self.next(4) {
+                    0 => format!("{low}..-1i128"),
+                    1 => format!("0i128..{high}"),
+                    2 => "0i128".to_string(),
+                    _ => format!("1i128..{high}"),
+                }
+            }
+            "char" => {
+                let all = ["'a'", "'a'..'z'", "'\\u{0}'..'`'", "'b'..'\\u{10FFFF}'"];
+                self.one_of(&all).to_string()
+            }
+            "small" => match self.next(3) {
+                0 => "Low".to_string(),
+                1 => format!("High({})", self.pattern("bool", depth)),
+                _ => {
+                    let first = self.pattern("bool", depth);
+                    format!("Both({first}, {})", self.pattern("u8", depth))
+                }
+            },
+            "held" => {
+                let mut fields = Vec::new();
+                for (name, ty) in [("on", "bool"), ("n", "u8"), ("o", "option<small>")] {
+                    if self.next(3) > 0 || (name == "o" && fields.is_empty()) {
+                        fields.push(format!("{name}: {}", self.pattern(ty, depth)));
+                    }
+                }
+                format!("{{{}}}", fields.join(", "))
+            }
+            "(bool, small)" => {
+                let first = self.pattern("bool", depth);
+                format!("({first}, {})", self.pattern("small", depth))
+            }
+            "(u8, option<bool>)" => {
+                let first = self.pattern("u8", depth);
+                format!("({first}, {})", self.pattern("option<bool>", depth))
+            }
+            "result<unit, bool>" => match self.next(2) {
+                0 => "Ok()".to_string(),
+                _ => format!("Error({})", self.pattern("bool", depth)),
+            },
+            _ => {
+                let (outer, inner) = ty.trim_end_matches('>').split_once('<').unwrap();
+                // `option<bool` of `array<option<bool>>`.
+                let inner = match inner.contains('<') {
+                    true => format!("{inner}>"),
+                    false => inner.to_string(),
+                };
+                match (outer, self.next(4)) {
+                    ("option", 0 | 1) => "None".to_string(),
+                    ("option", _) => format!("Some({})", self.pattern(&inner, depth)),
+                    ("tree", 0) => "Leaf".to_string(),
+                    ("tree", 1) => format!("One({})", self.pattern(&inner, depth)),
+                    ("tree", 2) => {
+                        let at = self.pattern(&inner, depth);
+                        format!("Rec({{at: {at}, more: {}}})", self.pattern("bool", depth))
+                    }
+                    ("tree", _) => {
+                        format!("All({})", self.pattern(&format!("array<{inner}>"), depth))
+                    }
+                    _ => {
+                        let mut parts: Vec<String> = (0..self.next(3))
+                            .map(|_| self.pattern(&inner, depth))
+                            .collect();
+                        if self.next(2) == 0 {
+                            parts.push("...rest".to_string());
+                        }
+                        format!("[{}]", parts.join(", "))
+                    }
+                }
+            }
+        }
+    }
+
+    fn switch(&mut self, name: usize) -> String {
+        let ty = ON[self.next(ON.len() as u64) as usize];
+        let mut text = format!("let f{name} = (v: {ty}, g: bool) => switch v {{\n");
+        for _ in 0..=self.next(7) {
+            // `...rest` in one side of an `|` only is an error of its own.
+            let pattern = self.pattern(ty, 3).replace("...rest", "..._");
+            let guard = if self.next(8) == 0 { " if g" } else { "" };
+            text.push_str(&format!("| {pattern}{guard} => 0\n"));
+        }
+        text + "}\n"
+    }
+}
+
+/// Two ways to decide whether a `switch` handles every case give the same
+/// answer, for random ones.
+#[test]
+fn both_checks_of_exhaustive_switches_agree() {
+    let (mut handled, mut missing) = (0, 0);
+    for seed in 1..=60u64 {
+        let mut patterns = Patterns(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        // As many as are reported.
+        let text = (0..10).fold(SHAPES.to_string(), |text, i| text + &patterns.switch(i));
+        let file = SourceFile::new("test.hex", &text);
+        let parsed = parse(&file);
+        assert!(parsed.diagnostics.is_empty(), "{text}");
+        let mut res = resolve(&parsed.module);
+        let checked = check(&parsed.module, &mut res);
+        let line = |span: Span| text[..span.start as usize].matches('\n').count();
+        let errors: Vec<_> = (res.diagnostics.iter().chain(&checked.diagnostics))
+            .filter(|d| d.severity == hex_syntax::Severity::Error)
+            .collect();
+        for d in &errors {
+            assert!(
+                d.message.contains("does not handle every"),
+                "{}",
+                d.render(&file)
+            );
+        }
+        let mut first: Vec<usize> = errors.iter().map(|d| line(d.primary.span)).collect();
+        let second = recheck(&parsed.module, &res, &checked);
+        for d in &second {
+            assert!(d.primary.message.contains("no case here takes"), "{d:?}");
+        }
+        let mut second: Vec<usize> = second.iter().map(|d| line(d.primary.span)).collect();
+        first.sort_unstable();
+        second.sort_unstable();
+        assert_eq!(first, second, "seed {seed}:\n{text}");
+        missing += first.len();
+        handled += 10 - first.len();
+    }
+    assert!(handled > 100 && missing > 100, "{handled} and {missing}");
+}
+
+#[test]
+fn a_value_that_no_pattern_takes() {
+    // Programs the first check refuses, and the second must too.
+    let file = SourceFile::new(
+        "test.hex",
+        "type color = Red | Green | Blue
+let first = (c: color) => {
+  let Red = c
+  1
+}
+let second = ((Some(n), _): (option<int>, int)) => n
+let third = (xs: array<option<int>>) => {
+  for Some(x) in xs { Console.log(x) }
+}
+let fourth = (r: result<int, color>) => try r catch {
+| Red => 1
+| Green if true => 2
+| Green => 3
+}
+let fifth = (x: float, s: string) => switch (x, s) {
+| (0.0, _) | (_, \"a\") => 1
+| (-0.0, _) => 2
+}
+",
+    );
+    let module = parse(&file).module;
+    let mut res = resolve(&module);
+    let checked = check(&module, &mut res);
+    let reports: Vec<_> = (recheck(&module, &res, &checked).iter())
+        .map(|d| d.render(&file))
+        .collect();
+    insta::assert_snapshot!(reports.join("\n"));
+}
+
+#[test]
+fn a_constructor_the_first_check_did_not_see() {
+    let mut program = Program::new(
+        "type color = Red | Green
+let name = (c: color) => switch c {
+| Red => \"red\"
+| Green => \"green\"
+}
+",
+    );
+    let color = program.def_type("color");
+    let DeclBody::Variant(ctors) = &mut program.checked.types.get_mut(&color).unwrap().body else {
+        panic!("a variant");
+    };
+    let mut blue = ctors[0].clone();
+    blue.name = "Blue".to_string();
+    ctors.push(blue);
+    let reports = program.reports();
+    assert!(reports.contains("no case here takes `Blue`"), "{reports}");
+}

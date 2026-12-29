@@ -16,10 +16,11 @@
 //! is what the tests and the random programs of CI use, and in any build
 //! with `HEX_RECHECK=1`.
 //!
-//! Not checked: annotations, exhaustive `switch`, which closures may change a variable
+//! Not checked: annotations, which closures may change a variable
 //! ([`crate::escape`]), and the ties of `Query.insert`, `Http.contract`,
 //! `Sql.rows` and `Flag.parse` that no type says.
 
+mod arms;
 mod traits;
 
 use std::collections::{HashMap, HashSet};
@@ -421,6 +422,9 @@ impl<'a> Recheck<'a> {
             let ty = r.expr(&binding.value);
             if let Some(ty) = &ty {
                 r.pattern(&binding.pattern, ty);
+                if binding.else_block.is_none() {
+                    r.always_matches(&binding.pattern, ty);
+                }
             }
         });
         if let Some(block) = &binding.else_block {
@@ -967,11 +971,11 @@ impl<'a> Recheck<'a> {
             }
             ExprKind::Switch { value, arms } => {
                 let value_ty = self.expr(value);
-                self.arms(arms, value_ty.as_ref(), &known);
+                self.arms(arms, value_ty.as_ref(), &known, value.span);
             }
             ExprKind::TryCatch { value, arms } => {
                 let error = self.result(value, &known);
-                self.arms(arms, error.as_ref(), &known);
+                self.arms(arms, error.as_ref(), &known, value.span);
             }
             ExprKind::Try(value) => {
                 let error = self.result(value, &known);
@@ -1018,6 +1022,7 @@ impl<'a> Recheck<'a> {
                 self.scoped(|r| {
                     if let Some(element) = &element {
                         r.pattern(pattern, element);
+                        r.always_matches(pattern, element);
                     }
                     r.enter(pattern);
                     r.expr(body);
@@ -1061,7 +1066,10 @@ impl<'a> Recheck<'a> {
         })
     }
 
-    fn arms(&mut self, arms: &[Arm], value: Option<&Type>, whole: &Type) {
+    fn arms(&mut self, arms: &[Arm], value: Option<&Type>, whole: &Type, span: Span) {
+        if let Some(value) = value {
+            self.takes_each(arms, value, span);
+        }
         for arm in arms {
             self.scoped(|r| {
                 if let Some(value) = value {
@@ -1251,6 +1259,7 @@ impl<'a> Recheck<'a> {
                             r.report("this parameter has a label in its type", param.span);
                         }
                         r.pattern(pattern, &ty.ty);
+                        r.always_matches(pattern, &ty.ty);
                         r.enter(pattern);
                     }
                     ParamKind::Labeled { label, default, .. } => {
