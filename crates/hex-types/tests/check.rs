@@ -3647,6 +3647,24 @@ fn derive_code_is_checked_once() {
 }
 
 #[test]
+fn what_walks_the_fields_is_called() {
+    // As a value it passed the check, and the compiler then said that it
+    // could not compile it yet.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         pub derive Encode for record = {\n\
+         \x20 let encode = value => {\n\
+         \x20   let map = Fields.map\n\
+         \x20   let _ = Fields.map(_, f => f.name)\n\
+         \x20   let _ = value->Fields.map\n\
+         \x20   Json.null\n\
+         \x20 }\n\
+         }\n\
+         let outside = () => {\n  Constructors.match\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
 fn derive_code_for_variants_is_checked_once() {
     // T408 (D329): `Constructors` only in a derive for a variant, whose
     // fields are those of a constructor `c`: `Fields` reads the `c` of a

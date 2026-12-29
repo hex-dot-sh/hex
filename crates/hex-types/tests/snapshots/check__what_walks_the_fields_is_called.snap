@@ -1,0 +1,43 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         pub derive Encode for record = {\\n\\\n         \\x20 let encode = value => {\\n\\\n         \\x20   let map = Fields.map\\n\\\n         \\x20   let _ = Fields.map(_, f => f.name)\\n\\\n         \\x20   let _ = value->Fields.map\\n\\\n         \\x20   Json.null\\n\\\n         \\x20 }\\n\\\n         }\\n\\\n         let outside = () => {\\n  Constructors.match\\n  Ok()\\n}\\n\")"
+---
+outside: () => result<unit, 'a>
+
+error: `Fields.map` must be called directly
+ --> test.hex:6:15
+  |
+6 |     let map = Fields.map
+  |               ^^^^^^^^^^ used here as a value
+  |
+  = help: write `Fields.map(value, f => ...)`
+
+error: `Fields.map` takes no such argument
+ --> test.hex:7:24
+  |
+7 |     let _ = Fields.map(_, f => f.name)
+  |                        ^ not an argument of it
+  |
+  = help: write `Fields.map(value, f => ...)`, with `~optional=f => ...` for the optional fields
+
+error: no type has a field `name`
+ --> test.hex:7:34
+  |
+7 |     let _ = Fields.map(_, f => f.name)
+  |                                  ^^^^ unknown field
+
+error: `Fields.map` takes 2 arguments
+ --> test.hex:8:13
+  |
+8 |     let _ = value->Fields.map
+  |             ^^^^^^^^^^^^^^^^^ 1 given
+  |
+  = help: write `Fields.map(value, f => ...)`
+
+error: `Constructors.match` must be called directly
+  --> test.hex:13:3
+   |
+13 |   Constructors.match
+   |   ^^^^^^^^^^^^^^^^^^ used here as a value
+   |
+   = help: write `Constructors.match(value, c => ...)`

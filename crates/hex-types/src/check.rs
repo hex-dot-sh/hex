@@ -6492,6 +6492,9 @@ impl Checker<'_> {
             ExprKind::Unit => Type::unit(),
             ExprKind::Var(path) => {
                 self.note_expected_at(path, hint.as_ref());
+                if let Some(intrinsic) = self.derive_intrinsic(expr) {
+                    return self.intrinsic_value(intrinsic, expr.span);
+                }
                 if self.is_flag_parse(expr) {
                     self.flag_refs.push(expr.span);
                 }

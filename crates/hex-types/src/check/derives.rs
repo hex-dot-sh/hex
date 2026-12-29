@@ -271,6 +271,19 @@ impl Checker<'_> {
         var
     }
 
+    /// `Fields.map` and the like without a call: there is no function, as a
+    /// call is unrolled into the code for each field.
+    pub(super) fn intrinsic_value(&mut self, intrinsic: Intrinsic, at: Span) -> Type {
+        let variant = (self.derive.as_ref()).is_some_and(|d| d.shape == DeriveShape::Variant);
+        let name = format!("{}.{}", intrinsic.module(), intrinsic.name());
+        self.report(
+            Diagnostic::error(format!("`{name}` must be called directly"), at)
+                .with_label("used here as a value")
+                .with_help(format!("write `{}`", intrinsic.example(variant))),
+        );
+        Type::Error
+    }
+
     /// The intrinsic of `Fields` that `callee` names, if it names one.
     pub(super) fn derive_intrinsic(&self, callee: &Expr) -> Option<Intrinsic> {
         let ExprKind::Var(path) = &callee.kind else {
