@@ -1808,6 +1808,10 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
+            // The members of modules below are used as names already.
+            if self.res.def(module).kind == DefKind::Trait {
+                self.res.uses.insert(first.span, module);
+            }
         }
         for (index, name) in segments.iter().enumerate().skip(consumed) {
             module = self.member(module, &segments[..index], Ns::Module, name)?;

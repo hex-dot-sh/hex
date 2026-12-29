@@ -1,7 +1,7 @@
 //! The language server loop: check an open file, then answer hover, go to
 //! definition, references, outline and formatting from that check.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -9,10 +9,9 @@ use hex_syntax::format::{self, FormatError};
 use hex_syntax::{Diagnostic as HexDiagnostic, Severity, SourceFile, Span};
 use hex_types::loader::Mounts;
 use hex_types::{
-    analyze, complete, definition, definition_place, document_symbols, file_symbols, hover,
-    inlay_hints, occurrences, references, signature_help, type_definition, Analysis, Loader,
-    ModuleName, ModuleOrigin, NoFiles, PackageLoader, Place, SourceLoc, Symbol,
-    SymbolKind as HexSymbolKind,
+    analyze, complete, definition, document_symbols, file_symbols, hover, inlay_hints, references,
+    rename_target, renames, signature_help, type_definition, Analysis, Edit, Loader, ModuleName,
+    ModuleOrigin, NoFiles, PackageLoader, SourceLoc, Symbol, SymbolKind as HexSymbolKind,
 };
 use lsp_server::{Connection, ErrorCode, Message, Notification, ProtocolError, Request, Response};
 use lsp_types::notification::{
@@ -404,58 +403,73 @@ impl World {
     }
 
     /// Renames the definition at the cursor and all its uses, in every
-    /// file of the workspace and of the packages it uses (T115).
+    /// file of the workspace and of the packages it uses (T115). It is
+    /// refused when a file would have more errors with the new name.
     // `WorkspaceEdit` keys its changes by `Uri`, which clippy calls mutable.
     #[allow(clippy::mutable_key_type)]
     fn rename(&self, req: Request) -> Result<serde_json::Value, String> {
         let (_, params) = extract::<lsp_types::RenameParams>(req)?;
         let at = params.text_document_position;
         let new_name = params.new_name;
-        let (target, old_name, path) = self
+        let (target, path) = self
             .with_doc(&at.text_document.uri, |doc| {
                 let offset = offset_in(doc, at.position, self.encoding);
-                let place = definition_place(&doc.analysis, offset)?;
-                let source = doc
-                    .analysis
-                    .resolution
-                    .files
-                    .iter()
-                    .find(|f| f.file.name() == place.file)
-                    .map(|f| f.file.text().to_string())
-                    .unwrap_or_else(|| doc.text.clone());
-                let old = source
-                    .get(place.span.start as usize..place.span.end as usize)?
-                    .to_string();
-                Some((place, old, doc.path.clone()))
+                rename_target(&doc.analysis, offset).map(|target| (target, doc.path.clone()))
             })
-            .flatten()
-            .ok_or("there is no name of the program here to rename")?;
-        valid_rename(&old_name, &new_name)?;
+            .ok_or("this file is not open")??;
+        valid_rename(&target.name, &new_name)?;
         let open = open_texts(&self.docs);
-        let mut places: Vec<Place> = Vec::new();
+        let mut edits: BTreeMap<PathBuf, BTreeMap<u32, Edit>> = BTreeMap::new();
+        // The files the rename reaches, with the errors they have now.
+        let mut reached = Vec::new();
         for (file, text) in self.workspace_files(path.as_deref()) {
             let analysis = check_file(Some(&file), &text, &open);
-            places.extend(occurrences(&analysis, &target));
+            let found = renames(&analysis, &target.place, &new_name);
+            if !found.is_empty() {
+                reached.push((file, text, error_messages(&analysis)));
+            }
+            for edit in found {
+                let of_file = edits.entry(key_path(Path::new(&edit.place.file)));
+                of_file.or_default().insert(edit.place.span.start, edit);
+            }
         }
         let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
-        let mut seen = std::collections::HashSet::new();
-        for place in places {
-            let full = key_path(Path::new(&place.file));
-            if !seen.insert((full.clone(), place.span.start)) {
-                continue;
-            }
-            let Some(uri) = self.uri_of_path(&full).or_else(|| file_uri(&full)) else {
-                continue;
-            };
-            let text = match open.get(&full) {
+        let mut renamed = open.clone();
+        for (path, edits) in edits {
+            let mut text = match open.get(&path) {
                 Some(text) => text.clone(),
-                None => std::fs::read_to_string(&full).unwrap_or_default(),
+                None => std::fs::read_to_string(&path).unwrap_or_default(),
             };
-            let file = SourceFile::new(place.file.clone(), text);
-            changes.entry(uri).or_default().push(TextEdit {
-                range: span_range(&file, place.span, self.encoding),
-                new_text: new_name.clone(),
+            let file = SourceFile::new(path.display().to_string(), text.clone());
+            for edit in edits.values().rev() {
+                let range = edit.place.span.start as usize..edit.place.span.end as usize;
+                // The file may have changed on disk since it was checked.
+                if text.get(range.clone()).is_some() {
+                    text.replace_range(range, &edit.text);
+                }
+            }
+            renamed.insert(path.clone(), text);
+            let Some(uri) = self.uri_of_path(&path).or_else(|| file_uri(&path)) else {
+                continue;
+            };
+            let text_edits = edits.values().map(|edit| TextEdit {
+                range: span_range(&file, edit.place.span, self.encoding),
+                new_text: edit.text.clone(),
             });
+            changes.insert(uri, text_edits.collect());
+        }
+        for (file, text, before) in reached {
+            let text = renamed.get(&key_path(&file)).unwrap_or(&text);
+            let after = error_messages(&check_file(Some(&file), text, &renamed));
+            if after.len() > before.len() {
+                let new = after.iter().find(|message| !before.contains(message));
+                return Err(format!(
+                    "`{}` cannot become `{new_name}`: `{}` would have the error \"{}\"",
+                    target.name,
+                    file.file_name().unwrap_or_default().to_string_lossy(),
+                    new.unwrap_or(&after[0]),
+                ));
+            }
         }
         json(Some(lsp_types::WorkspaceEdit {
             changes: Some(changes),
@@ -918,6 +932,13 @@ fn hex_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
             out.push(key_path(&path));
         }
     }
+}
+
+fn error_messages(analysis: &Analysis) -> Vec<String> {
+    (analysis.diagnostics.iter())
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message.clone())
+        .collect()
 }
 
 /// Whether `new` can replace the name `old`: a name of the same kind,
@@ -2608,12 +2629,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn error_messages(analysis: &Analysis) -> Vec<String> {
-        analysis
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == Severity::Error)
-            .map(|diagnostic| diagnostic.message.clone())
-            .collect()
+    #[test]
+    fn a_rename_that_breaks_a_program_is_refused() {
+        let dir = std::env::temp_dir().join(format!("hex-lsp-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let toml = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
+        std::fs::write(dir.join("hex.toml"), toml).unwrap();
+        let grow = "pub let grow = (n: int, ~by: int): int => n + by\n\
+                    pub trait Named = {\n  let label: self => string\n}\n";
+        std::fs::write(dir.join("src/plant.hex"), grow).unwrap();
+        let text = "type user = {name: string}\n\
+                    impl Plant.Named for user = {\n  let label = ({name}) => name\n}\n\
+                    let by = 2\n\
+                    let four = Plant.grow(2, ~by)\n\
+                    let rename = Plant.grow\n\
+                    let five = rename(3, ~by=2)\n";
+        let main = dir.join("src/main.hex");
+        std::fs::write(&main, text).unwrap();
+        let uri = file_uri(&key_path(&main)).unwrap();
+        let plant = file_uri(&key_path(&dir.join("src/plant.hex"))).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        let root = file_uri(&key_path(&dir)).unwrap();
+        ask(
+            &client,
+            1,
+            "initialize",
+            json!({
+                "capabilities": { "general": { "positionEncodings": ["utf-8"] } },
+                "workspaceFolders": [{ "uri": root, "name": "app" }]
+            }),
+        );
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        for (uri, text) in [(&uri, text), (&plant, grow)] {
+            client.send(Message::Notification(Notification::new(
+                "textDocument/didOpen".into(),
+                json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text } }),
+            )));
+        }
+        let rename = |id: i32, uri: &Uri, text: &str, needle: &str, new: &str| {
+            let at = text.find(needle).unwrap();
+            let line = text[..at].matches('\n').count();
+            let character = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            client.send(Message::Request(Request::new(
+                RequestId::from(id),
+                "textDocument/rename".into(),
+                json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": line, "character": character },
+                    "newName": new
+                }),
+            )));
+            loop {
+                match client.recv() {
+                    Message::Response(response) => match response.response_result {
+                        Ok(edit) => return edit["changes"].clone(),
+                        Err(error) => return json!(error.message),
+                    },
+                    Message::Notification(_) => continue,
+                    other => panic!("expected a response, got {other:?}"),
+                }
+            }
+        };
+
+        // The variable alone: the label stays.
+        let edits = rename(2, &uri, text, "by = 2", "step");
+        assert_eq!(edits[uri.as_str()][1]["newText"], "by=step", "{edits}");
+        // An operation is renamed in its trait and in the `impl`.
+        let edits = rename(3, &uri, text, "label", "title");
+        assert_eq!(edits[uri.as_str()].as_array().unwrap().len(), 1, "{edits}");
+        let of_trait = edits[plant.as_str()].as_array().unwrap();
+        assert_eq!(of_trait.len(), 1, "{edits}");
+        // A function under a second name has the label too, which only its
+        // type says.
+        assert_eq!(
+            rename(4, &plant, grow, "by: int", "step"),
+            "`by` cannot become `step`: `main.hex` would have the error \
+             \"`rename` has no parameter `~by`\""
+        );
+
+        client.send(Message::Request(Request::new(
+            RequestId::from(5),
+            "shutdown".into(),
+            json!(null),
+        )));
+        while !matches!(client.recv(), Message::Response(_)) {}
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
