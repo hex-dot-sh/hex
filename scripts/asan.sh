@@ -140,12 +140,17 @@ finished-task-stack use-after-poison"
 # - its second run of itself with --release: the part `release` is that;
 # - two that compare programs byte by byte, which the linker writes in
 #   another way each time with the sanitizer;
-# - one that measures memory, of which freed blocks stay a while.
+# - one that measures memory, of which freed blocks stay a while;
+# - one that limits how long a build takes;
+# - one that looks for what is not in a program: the sanitizer keeps a table
+#   of all data, and so the linker all data.
 skipped=(
     --skip every_test_passes_with_release_builds
     --skip a_debug_build_is_the_same_on_one_thread_and_on_many
     --skip a_release_build_compiles_only_the_units_that_changed
     --skip a_thousand_event_streams
+    --skip a_long_literal_of_constants_builds_in_seconds
+    --skip tzdata_puts_the_database_in_the_binary_only_with_the_key
 )
 
 e2e() {
