@@ -496,7 +496,15 @@ fn drive_with(
 
 /// A TLS client over `net`, after its handshake; empty with the failure
 /// recorded otherwise.
-fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<TlsSocket>> {
+fn secure(net: &Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<TlsSocket>> {
+    // The handshake reads and writes, and a socket wakes one task for each: a
+    // task of the program that does one of them now would wait for good.
+    let taken = (Busy::try_take(&net.reading), Busy::try_take(&net.writing));
+    let (Some(_reading), Some(_writing)) = taken else {
+        let message = "connect EBUSY: another task is reading from or writing to the socket";
+        set_last(OTHER, message.to_string());
+        return empty_tls();
+    };
     let server_name = match ServerName::try_from(name.to_string()) {
         Ok(n) => n,
         Err(_) => {
@@ -513,7 +521,7 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<Tls
         }
     };
     let tls = TlsSocket {
-        net,
+        net: net.clone(),
         conn: Some(Mutex::new(conn)),
     };
     let deadline = tls.net.deadline();
@@ -561,7 +569,7 @@ pub fn hex_tls_connect(
     } else {
         servername
     };
-    secure(Arc::new(net), name, config)
+    secure(&Arc::new(net), name, config)
 }
 
 /// `Tls.connect(~socket)`: TLS over the open `Net` socket `socket`, as
@@ -578,13 +586,12 @@ pub fn hex_tls_upgrade(
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let net = socket.clone();
     let name = if servername.is_empty() {
         host
     } else {
         servername
     };
-    secure(net, name, config)
+    secure(socket, name, config)
 }
 
 /// Up to 64 KiB of plain bytes from `socket`, waiting for some; empty with
@@ -1070,6 +1077,31 @@ mod tests {
         assert!(server_config(key, other, "")
             .unwrap_err()
             .starts_with("~key and ~cert cannot be used together"));
+    }
+
+    #[test]
+    fn a_socket_another_task_uses_is_not_upgraded() {
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let net = Arc::new(connect_to("127.0.0.1", i64::from(port), 0).unwrap());
+            // Nobody answers the handshake.
+            crate::net::hex_net_set_timeout(&net, 5_000_000_000);
+            let ca = include_str!("../../hex-cli/tests/tls/ca.pem");
+            let upgrade = || {
+                let config = client_config(ca, Vec::new(), true).unwrap();
+                drop(secure(&net, "localhost", config));
+                crate::net::last().1
+            };
+            for used in [&net.reading, &net.writing] {
+                let _busy = Busy::try_take(used).unwrap();
+                assert!(upgrade().starts_with("connect EBUSY"));
+            }
+            crate::net::hex_net_set_timeout(&net, 1_000_000);
+            assert!(upgrade().starts_with("connect ETIMEDOUT"));
+        })
+        .unwrap();
     }
 
     #[test]
