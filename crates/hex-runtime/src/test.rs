@@ -50,11 +50,10 @@ use std::time::Instant;
 
 use crate::bench::{parse_benchtime, BenchTime};
 use crate::fuzz::{self as inputs, Rng, Schema, Source};
-use crate::object::{hex_dec, hex_inc, hex_share, Header};
 use crate::scope::Cancel;
-use crate::string::bytes;
 use crate::task::Waker;
-use crate::unwind::{enter, take_failure, Entry};
+use crate::unwind::take_failure;
+use crate::value::{abi, text, Call, Func, Own, Shared, Text};
 
 /// A test or a subtest, and how it went.
 pub struct Case {
@@ -134,14 +133,10 @@ impl Case {
 
 struct Registered {
     name: String,
-    closure: *mut Header,
-    call: Entry,
+    closure: Shared,
     /// Expected output and the place of `// Output:`, for an example.
     example: Option<(String, String)>,
 }
-
-// SAFETY: each closure is shared (D41) as it is registered.
-unsafe impl Send for Registered {}
 
 static TESTS: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 static BENCHES: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
@@ -155,13 +150,8 @@ struct FuzzTarget {
     dir: String,
     arity: usize,
     /// A `string => unit` that runs the target on an input.
-    closure: *mut Header,
-    call: Entry,
+    closure: Shared,
 }
-
-// SAFETY: as for `Registered`.
-unsafe impl Send for FuzzTarget {}
-unsafe impl Sync for FuzzTarget {}
 
 impl FuzzTarget {
     fn corpus_dir(&self) -> std::path::PathBuf {
@@ -176,38 +166,24 @@ static FUZZES: Mutex<Vec<Arc<FuzzTarget>>> = Mutex::new(Vec::new());
 
 /// Registers the fuzz target `name` (T138). Takes over the strings and
 /// the closure.
-///
-/// # Safety
-///
-/// The strings must be live, `closure` a live `string => unit` closure
-/// that `call` runs with the input.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_add_fuzz(
-    name: *const Header,
-    schema: *const Header,
-    dir: *const Header,
+#[abi]
+pub fn hex_test_add_fuzz(
+    name: Own<Text>,
+    schema: Own<Text>,
+    dir: Own<Text>,
     arity: i64,
-    closure: *mut Header,
-    call: u64,
+    closure: Own<Func>,
+    call: Call,
 ) {
-    unsafe { hex_share(closure) };
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    let owned = |object: *const Header| unsafe {
-        let text = text(object);
-        hex_dec(object.cast_mut());
-        text
-    };
-    let (name, schema, dir) = (owned(name), owned(schema), owned(dir));
     FUZZES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(Arc::new(FuzzTarget {
-            name,
-            schema,
-            dir,
+            name: name.to_string(),
+            schema: schema.to_string(),
+            dir: dir.to_string(),
             arity: arity.max(1) as usize,
-            closure,
-            call,
+            closure: Shared::new(closure, call),
         }));
 }
 
@@ -218,20 +194,14 @@ fn run_input(case: &Arc<Case>, target: &FuzzTarget, input: &str, quiet: bool) {
     scope.run(|| {
         // What it prints is kept for its result (FV33), or dropped.
         *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-        // SAFETY: the call takes over a reference to the closure, which
-        // stays registered, and the new string.
-        let finished = unsafe {
-            let text = crate::string::hex_string_new(input.as_ptr(), input.len() as u64);
-            hex_inc(target.closure);
-            enter(target.call, target.closure as usize, text as usize)
-        };
+        let finished = target.closure.run_with(crate::value::text(input));
         if quiet {
             case.capture
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take();
         }
-        if finished.is_some() {
+        if finished {
             return;
         }
         match take_failure() {
@@ -277,39 +247,16 @@ fn run_corpus(case: &Arc<Case>, target: &FuzzTarget, pattern: Option<&str>) {
     }
 }
 
-/// # Safety
-///
-/// `s` must be a live string.
-unsafe fn text(s: *const Header) -> String {
-    String::from_utf8_lossy(unsafe { bytes(&s) }).into_owned()
-}
-
 /// Registers the test `name`, which `call` runs `closure`, a `() => unit`
 /// the stdlib made, for. Takes over both.
-///
-/// # Safety
-///
-/// `name` must be a live string, `closure` a live closure that `call`
-/// runs with no arguments.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_add(name: *const Header, closure: *mut Header, call: u64) {
-    unsafe { hex_share(closure) };
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    // Taken over, as every argument is.
-    let name = unsafe {
-        let text = text(name);
-        hex_dec(name.cast_mut());
-        text
-    };
+#[abi]
+pub fn hex_test_add(name: Own<Text>, closure: Own<Func>, call: Call) {
     TESTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(Registered {
-            name,
-            closure,
-            call,
+            name: name.to_string(),
+            closure: Shared::new(closure, call),
             example: None,
         });
 }
@@ -317,60 +264,34 @@ pub unsafe extern "C" fn hex_test_add(name: *const Header, closure: *mut Header,
 /// Registers the example `name`. After it runs, what it printed with
 /// `Console.log` is compared with `output`; `at` is the `// Output:` line
 /// (T112). Takes over the strings and the closure.
-///
-/// # Safety
-///
-/// `name`, `output` and `at` must be live strings, `closure` a live
-/// closure that `call` runs with no arguments.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_add_example(
-    name: *const Header,
-    closure: *mut Header,
-    call: u64,
-    output: *const Header,
-    at: *const Header,
+#[abi]
+pub fn hex_test_add_example(
+    name: Own<Text>,
+    closure: Own<Func>,
+    call: Call,
+    output: Own<Text>,
+    at: Own<Text>,
 ) {
-    unsafe { hex_share(closure) };
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    let owned = |object: *const Header| unsafe {
-        let text = text(object);
-        hex_dec(object.cast_mut());
-        text
-    };
-    let (name, output, at) = (owned(name), owned(output), owned(at));
     TESTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(Registered {
-            name,
-            closure,
-            call,
-            example: Some((output, at)),
+            name: name.to_string(),
+            closure: Shared::new(closure, call),
+            example: Some((output.to_string(), at.to_string())),
         });
 }
 
 /// Registers the benchmark `name`, which `call` runs `closure` for (T137).
 /// Takes over both.
-///
-/// # Safety
-///
-/// As for [`hex_test_add`].
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_add_bench(name: *const Header, closure: *mut Header, call: u64) {
-    unsafe { hex_share(closure) };
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    let name = unsafe {
-        let text = text(name);
-        hex_dec(name.cast_mut());
-        text
-    };
+#[abi]
+pub fn hex_test_add_bench(name: Own<Text>, closure: Own<Func>, call: Call) {
     BENCHES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(Registered {
-            name,
-            closure,
-            call,
+            name: name.to_string(),
+            closure: Shared::new(closure, call),
             example: None,
         });
 }
@@ -470,8 +391,8 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 
 /// Runs every registered test and prints the report; gives the exit
 /// status, 0 when every test passed.
-#[no_mangle]
-pub extern "C" fn hex_test_main() -> i32 {
+#[abi]
+pub fn hex_test_main() -> i32 {
     let options = Arc::new(options());
     UPDATE.store(options.update, Ordering::Release);
     VERIFY.store(options.verify, Ordering::Release);
@@ -483,8 +404,6 @@ pub extern "C" fn hex_test_main() -> i32 {
     let waiter: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(Waker::current()));
     for test in registered {
         if !wanted(options.run.as_deref(), &test.name) {
-            // SAFETY: the registered reference, never run.
-            unsafe { hex_dec(test.closure) };
             continue;
         }
         let case = Case::new(test.name.clone());
@@ -493,9 +412,8 @@ pub extern "C" fn hex_test_main() -> i32 {
         left.fetch_add(1, Ordering::AcqRel);
         let (left, waiter) = (left.clone(), waiter.clone());
         let spawned = crate::sched::spawn(move || {
-            let test = test;
             let scope = Cancel::with_context(case.clone());
-            scope.run(|| run_case(&case, &test));
+            scope.run(|| run_case(&case, || test.closure.run_once(), test.example.as_ref()));
             case.release_serial();
             // The last one wakes the runner, with the lock held so it is
             // still waiting.
@@ -533,6 +451,8 @@ pub extern "C" fn hex_test_main() -> i32 {
         );
         let spawned = crate::sched::spawn(move || {
             run_corpus(&case, &target, options.run.as_deref());
+            // Released before the runner goes on, which may end the program.
+            drop(target);
             let waiter = waiter.lock().unwrap_or_else(|e| e.into_inner());
             if left.fetch_sub(1, Ordering::AcqRel) == 1 {
                 if let Some(waker) = *waiter {
@@ -548,7 +468,7 @@ pub extern "C" fn hex_test_main() -> i32 {
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
     if options.verify == VERIFY_HTML {
-        release_fuzzes(fuzzes);
+        drop(fuzzes);
         // The pages are files. A report with a problem, or a check that
         // failed, is a failure of the one test that wrote them.
         let (text, failed, _) = failures(&cases, false);
@@ -556,17 +476,17 @@ pub extern "C" fn hex_test_main() -> i32 {
         return i32::from(failed > 0);
     }
     if options.verify != 0 {
-        release_fuzzes(fuzzes);
+        drop(fuzzes);
         return documents(&options, &cases);
     }
     if let Some(pattern) = options.fuzz.as_deref() {
         if let Err(problem) = run_fuzz(pattern, &options, &fuzzes, &mut fuzz_cases, &mut cases) {
             eprintln!("hex test: {problem}");
-            release_fuzzes(fuzzes);
+            drop(fuzzes);
             return 1;
         }
     }
-    release_fuzzes(fuzzes);
+    drop(fuzzes);
     let (failures, failed, subtests) = failures(&cases, options.verbose);
     crate::io::write_stdout(failures.as_bytes());
     crate::io::write_stdout(updated_report().as_bytes());
@@ -708,16 +628,12 @@ fn json_string(text: &str) -> String {
 /// `Test.verifyMode(at)`: what `hex verify` asks for, 0 under `hex test`.
 /// A model check calls it as it starts, and its place is kept for a
 /// failure.
-///
-/// # Safety
-///
-/// `at` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_verify_mode(at: *const Header) -> i64 {
+#[abi]
+pub fn hex_test_verify_mode(at: &str) -> i64 {
     let mode = VERIFY.load(Ordering::Acquire);
     if mode != 0 {
         if let Some(case) = current() {
-            *case.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(unsafe { text(at) });
+            *case.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(at.to_string());
         }
     }
     mode
@@ -725,14 +641,10 @@ pub unsafe extern "C" fn hex_test_verify_mode(at: *const Header) -> i64 {
 
 /// `Test.document(text, problem)`: the document of the running model
 /// check under `hex verify`, and whether its report has a problem.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_document(document: *const Header, problem: bool) {
+#[abi]
+pub fn hex_test_document(document: &str, problem: bool) {
     if let Some(case) = current() {
-        let text = unsafe { text(document) };
+        let text = document.to_string();
         *case.document.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, problem));
     }
 }
@@ -740,13 +652,9 @@ pub unsafe extern "C" fn hex_test_document(document: *const Header, problem: boo
 /// `Test.logAlways(text)`: `Console.log`, but a test that passes shows it
 /// too (D267 (p), FV33): the line with the bounds of `Formal.verify`.
 /// Outside a test it is `Console.log`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_log_always(text: *const Header) {
-    let bytes = crate::string::bytes(&text);
+#[abi]
+pub fn hex_test_log_always(text: &str) {
+    let bytes = text.as_bytes();
     if let Some(case) = current() {
         let mut capture = case.capture.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(buf) = capture.as_mut() {
@@ -758,22 +666,18 @@ pub unsafe extern "C" fn hex_test_log_always(text: *const Header) {
             return;
         }
     }
-    crate::io::hex_console_log_string(std::str::from_utf8_unchecked(bytes))
+    crate::io::hex_console_log_string(text)
 }
 
 /// `Test.subtestFailure(name)`: what the last subtest `name` of the running
 /// test failed with, a line each, or an empty string when it passed or
 /// there is none. `hex verify --play` runs each model check as a subtest
 /// and lists one that failed with this (stdlib §7).
-///
-/// # Safety
-///
-/// `name` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_subtest_failure(name: *const Header) -> *mut Header {
+#[abi]
+pub fn hex_test_subtest_failure(name: &str) -> Own<Text> {
     let mut out = String::new();
     if let Some(case) = current() {
-        let full = format!("{}/{}", case.name, unsafe { text(name) });
+        let full = format!("{}/{}", case.name, name);
         if let Some(child) = case.subtests().into_iter().rev().find(|c| c.name == full) {
             if child.failed() {
                 let lines = child.lines.lock().unwrap_or_else(|e| e.into_inner());
@@ -785,16 +689,7 @@ pub unsafe extern "C" fn hex_test_subtest_failure(name: *const Header) -> *mut H
             }
         }
     }
-    // SAFETY: valid UTF-8 of that length.
-    unsafe { crate::string::hex_string_new(out.as_ptr(), out.len() as u64) }
-}
-
-/// Lets go of the registered closures of the fuzz targets.
-fn release_fuzzes(fuzzes: Vec<Arc<FuzzTarget>>) {
-    for target in fuzzes {
-        // SAFETY: the reference `hex_test_add_fuzz` kept, once.
-        unsafe { hex_dec(target.closure) };
-    }
+    text(&out)
 }
 
 /// Runs `f` on a task of its own and waits for it.
@@ -949,17 +844,10 @@ fn bench_wanted(pattern: &str, name: &str) -> bool {
 fn run_benches(options: &Options) -> (usize, usize) {
     let registered: Vec<Registered> =
         std::mem::take(&mut *BENCHES.lock().unwrap_or_else(|e| e.into_inner()));
-    let (wanted, unwanted): (Vec<Registered>, Vec<Registered>) =
-        registered.into_iter().partition(|bench| {
-            options
-                .bench
-                .as_deref()
-                .is_some_and(|pattern| bench_wanted(pattern, &bench.name))
-        });
-    for bench in unwanted {
-        // SAFETY: the registered reference, never run.
-        unsafe { hex_dec(bench.closure) };
-    }
+    let mut wanted = registered;
+    wanted.retain(|bench| {
+        (options.bench.as_deref()).is_some_and(|pattern| bench_wanted(pattern, &bench.name))
+    });
     if wanted.is_empty() {
         return (0, 0);
     }
@@ -975,9 +863,8 @@ fn run_benches(options: &Options) -> (usize, usize) {
         let waiter: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(Waker::current()));
         let (done, wake, ran) = (finished.clone(), waiter.clone(), case.clone());
         let spawned = crate::sched::spawn(move || {
-            let bench = bench;
             let scope = Cancel::with_context(ran.clone());
-            scope.run(|| run_case(&ran, &bench));
+            scope.run(|| run_case(&ran, || bench.closure.run_once(), None));
             ran.release_serial();
             let waiter = wake.lock().unwrap_or_else(|e| e.into_inner());
             done.store(true, Ordering::Release);
@@ -1008,16 +895,15 @@ fn run_benches(options: &Options) -> (usize, usize) {
     (count, failed)
 }
 
-/// Runs the closure of `case` on this task, in its scope.
-fn run_case(case: &Case, test: &Registered) {
+/// Runs `closure`, which says whether it finished, as `case` on this task,
+/// in its scope; `example` is as in [`Registered`].
+fn run_case(case: &Case, closure: impl FnOnce() -> bool, example: Option<&(String, String)>) {
     // What a test prints is kept and printed with its result (FV33, D340
     // (b)); an example compares it with its output, and a model check
     // under `hex verify` has it in its document.
     *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-    // SAFETY: the call takes over the closure's reference.
-    let finished = unsafe { enter(test.call, test.closure as usize, 0) };
-    if finished.is_some() {
-        if let Some((want, at)) = &test.example {
+    if closure() {
+        if let Some((want, at)) = example {
             let got = {
                 let bytes = case
                     .capture
@@ -1143,21 +1029,12 @@ fn current() -> Option<Arc<Case>> {
 
 /// A failed `Test.equal` at `at`: records it and gives `true`, after which
 /// the stdlib stops the test; `false` outside a test (D48.8).
-///
-/// # Safety
-///
-/// The arguments must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_unequal(
-    got: *const Header,
-    want: *const Header,
-    at: *const Header,
-) -> bool {
+#[abi]
+pub fn hex_test_unequal(got: &str, want: &str, at: &str) -> bool {
     let Some(case) = current() else {
         return false;
     };
-    let (got, want, at) = unsafe { (text(got), text(want), text(at)) };
-    case.fail(diff_report(&at, "Test.equal", &got, &want));
+    case.fail(diff_report(at, "Test.equal", got, want));
     true
 }
 
@@ -1214,17 +1091,12 @@ fn diff_report(at: &str, what: &str, got: &str, want: &str) -> Vec<String> {
 const LONG: usize = 30;
 
 /// `Test.error(msg)` at `at`: records a failure, and the test goes on.
-///
-/// # Safety
-///
-/// The arguments must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_error(message: *const Header, at: *const Header) -> bool {
+#[abi]
+pub fn hex_test_error(message: &str, at: &str) -> bool {
     let Some(case) = current() else {
         return false;
     };
-    let (message, at) = unsafe { (text(message), text(at)) };
-    case.fail(message_lines(&at, &message));
+    case.fail(message_lines(at, message));
     true
 }
 
@@ -1244,16 +1116,11 @@ fn message_lines(at: &str, message: &str) -> Vec<String> {
 }
 
 /// An `Error` a test returned, shown as `text`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_returned(error: *const Header) {
+#[abi]
+pub fn hex_test_returned(error: &str) {
     let Some(case) = current() else {
         return;
     };
-    let error = unsafe { text(error) };
     // Its own lines are indented already, as `caused by:` is (D7).
     let mut lines = Vec::new();
     for (i, line) in error.lines().enumerate() {
@@ -1269,33 +1136,14 @@ pub unsafe extern "C" fn hex_test_returned(error: *const Header) {
 /// `Test.run(name, f)`: runs the subtest `name` on this task, through
 /// `call`. Takes over the name and the closure; gives `false` outside a
 /// test.
-///
-/// # Safety
-///
-/// `name` must be a live string, `closure` a live closure that `call`
-/// runs with no arguments.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_run(
-    name: *const Header,
-    closure: *mut Header,
-    call: u64,
-) -> bool {
-    // Taken over, as every argument is.
-    let name = unsafe {
-        let text = text(name);
-        hex_dec(name.cast_mut());
-        text
-    };
+#[abi]
+pub fn hex_test_run(name: Own<Text>, closure: Own<Func>, call: Call) -> bool {
     let Some(parent) = current() else {
-        unsafe { hex_dec(closure) };
         return false;
     };
-    // SAFETY: as in `hex_test_add`.
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
     let full = format!("{}/{name}", parent.name);
     let options = options();
     if !wanted(options.run.as_deref(), &full) {
-        unsafe { hex_dec(closure) };
         return true;
     }
     let child = Case::child(full, &parent);
@@ -1304,14 +1152,8 @@ pub unsafe extern "C" fn hex_test_run(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(child.clone());
-    let registered = Registered {
-        name: String::new(),
-        closure,
-        call,
-        example: None,
-    };
     let scope = Cancel::with_context(child.clone());
-    scope.run(|| run_case(&child, &registered));
+    scope.run(|| run_case(&child, || call.run_once(closure), None));
     true
 }
 
@@ -1414,36 +1256,25 @@ fn golden_lines(
 /// `Test.golden(name, output)` at `at`: compares `output` with the golden
 /// file and records a failure when it differs or is missing; with
 /// `-update`, writes it instead. `false` outside a test (D166).
-///
-/// # Safety
-///
-/// The arguments must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_test_golden(
-    name: *const Header,
-    output: *const Header,
-    at: *const Header,
-) -> bool {
-    let (name, at) = unsafe { (text(name), text(at)) };
-    let output = unsafe { bytes(&output).to_vec() };
+#[abi]
+pub fn hex_test_golden(name: &str, output: &str, at: &str) -> bool {
     let Some(case) = current() else {
         return false;
     };
-    let path = match golden_path(&name, &at) {
+    let path = match golden_path(name, at) {
         Ok(path) => path,
         Err(problem) => {
-            case.fail(message_lines(&at, &problem));
+            case.fail(message_lines(at, &problem));
             return true;
         }
     };
-    let got = String::from_utf8_lossy(&output).into_owned();
     let want = match std::fs::read(&path) {
-        Ok(want) if want == output => return true,
+        Ok(want) if want == output.as_bytes() => return true,
         Ok(want) => Some(want),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             let at_path = path.display();
-            case.fail(message_lines(&at, &format!("cannot read {at_path}: {e}")));
+            case.fail(message_lines(at, &format!("cannot read {at_path}: {e}")));
             return true;
         }
     };
@@ -1451,7 +1282,7 @@ pub unsafe extern "C" fn hex_test_golden(
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, &output));
+            .and_then(|()| std::fs::write(&path, output));
         match written {
             Ok(()) => {
                 UPDATED
@@ -1461,13 +1292,13 @@ pub unsafe extern "C" fn hex_test_golden(
             }
             Err(e) => {
                 let at_path = path.display();
-                case.fail(message_lines(&at, &format!("cannot write {at_path}: {e}")));
+                case.fail(message_lines(at, &format!("cannot write {at_path}: {e}")));
             }
         }
         return true;
     }
     let want = want.map(|w| String::from_utf8_lossy(&w).into_owned());
-    case.fail(golden_lines(&at, &name, &path, &got, want.as_deref()));
+    case.fail(golden_lines(at, name, &path, output, want.as_deref()));
     true
 }
 
@@ -1512,8 +1343,8 @@ fn serial_release() {
 /// `Test.serial()`: waits for the serial lock, without holding up a
 /// worker, and keeps it until the test ends. A test that holds it already
 /// goes on. `false` outside a test (D166).
-#[no_mangle]
-pub extern "C" fn hex_test_serial() -> bool {
+#[abi]
+pub fn hex_test_serial() -> bool {
     let Some(case) = current() else {
         return false;
     };

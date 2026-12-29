@@ -164,6 +164,12 @@ impl<K> Clone for Borrowed<'_, K> {
 impl<K> Copy for Borrowed<'_, K> {}
 
 impl<K> Borrowed<'_, K> {
+    /// The value, which this only lends.
+    #[inline(always)]
+    pub fn as_raw(self) -> *const Header {
+        self.object
+    }
+
     /// A reference of its own to the value.
     #[inline]
     pub fn to_own(self) -> Own<K> {
@@ -314,7 +320,7 @@ macro_rules! passed_as_they_are {
     )*};
 }
 
-passed_as_they_are!(i64, u64, i128, u128, u32, f64, f32, bool);
+passed_as_they_are!(i64, u64, i128, u128, i32, u32, f64, f32, bool);
 
 // SAFETY: a `string`, whose bytes are UTF-8: in its object, or in `raw`.
 unsafe impl<'a> Arg<'a> for &'a str {
@@ -542,6 +548,59 @@ unsafe fn held<'a, T>(object: *const Header) -> &'a Arc<T> {
     unsafe { &(*object.cast::<Holder<T>>()).held }
 }
 
+/// The text that a compound value's `Show` writes (T43), as an object.
+pub enum Buffer {}
+
+/// The object of a [`Buffer`].
+#[repr(C)]
+struct Writing {
+    header: Header,
+    text: String,
+}
+
+/// The drop function of a [`Writing`].
+unsafe extern "C" fn drop_buffer(object: *mut Header, mode: u64) {
+    // A buffer holds no objects to share.
+    if mode == RELEASE {
+        // SAFETY: a `Writing` being freed, whose text goes with it.
+        unsafe { (&raw mut (*object.cast::<Writing>()).text).drop_in_place() };
+    }
+}
+
+/// A new, empty buffer.
+pub fn buffer() -> Own<Buffer> {
+    // SAFETY: the size of a `Writing`, whose drop function this is, with
+    // its field written before anything reads it.
+    unsafe {
+        let object = alloc_heap(std::mem::size_of::<Writing>() as u64, Some(drop_buffer));
+        (&raw mut (*object.cast::<Writing>()).text).write(String::new());
+        Own::from_raw(object)
+    }
+}
+
+// SAFETY: a buffer, which the compiler's functions hand from one to the
+// next: only the call that has it now can reach it.
+unsafe impl<'a> Arg<'a> for &'a mut String {
+    type Abi = *mut Header;
+
+    #[inline(always)]
+    unsafe fn from_abi(raw: &'a *mut Header) -> &'a mut String {
+        // SAFETY: a live buffer, held for `'a` and used by nothing else.
+        unsafe { &mut (*raw.cast::<Writing>()).text }
+    }
+}
+
+// SAFETY: a buffer, which nothing writes to meanwhile.
+unsafe impl<'a> Arg<'a> for &'a String {
+    type Abi = *const Header;
+
+    #[inline(always)]
+    unsafe fn from_abi(raw: &'a *const Header) -> &'a String {
+        // SAFETY: a live buffer, held for `'a`.
+        unsafe { &(*raw.cast::<Writing>()).text }
+    }
+}
+
 /// The compiler's function that calls the closure given next to it, with
 /// the C convention.
 #[derive(Clone, Copy)]
@@ -559,6 +618,13 @@ unsafe impl Arg<'_> for Call {
 }
 
 impl Call {
+    /// Runs `closure` without an argument on the running task, and releases
+    /// it; whether it finished, rather than panicked or was cancelled.
+    pub fn run_once(self, closure: Own<Func>) -> bool {
+        // SAFETY: the call takes over the reference to the closure.
+        unsafe { enter(self.0, closure.into_raw() as usize, 0) }.is_some()
+    }
+
     /// Runs `closure`, which gives an object, in `scope` on the running
     /// task. `None` when it panicked or was cancelled.
     pub fn run_in(self, scope: &Cancel, closure: Borrowed<'_, Func>) -> Option<Own<Any>> {
@@ -620,9 +686,12 @@ impl Shared {
     /// Runs the closure without an argument on the running task; whether it
     /// finished, rather than panicked or was cancelled.
     pub fn run(&self) -> bool {
-        let closure = self.closure.borrow().to_own();
-        // SAFETY: the call takes over a reference to the closure.
-        unsafe { enter(self.call.0, closure.into_raw() as usize, 0) }.is_some()
+        self.call.run_once(self.closure.borrow().to_own())
+    }
+
+    /// Runs the closure as [`Shared::run`], and releases it with that.
+    pub fn run_once(self) -> bool {
+        self.call.run_once(self.closure)
     }
 
     /// Runs the closure with `argument`, as [`Shared::run`].

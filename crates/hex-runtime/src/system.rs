@@ -2,7 +2,6 @@
 //! safe form of, for the server and `Net` (D422).
 
 use std::io;
-use std::net::Ipv6Addr;
 
 use mio::net::{TcpListener, TcpStream};
 
@@ -80,6 +79,7 @@ pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
 /// A listener on `[::]` that takes IPv4 too.
 #[cfg(unix)]
 pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    use std::net::Ipv6Addr;
     use std::os::fd::FromRawFd;
     // SAFETY: plain socket calls on a socket this function owns until it
     // hands it to `TcpListener`.
