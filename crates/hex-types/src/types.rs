@@ -11,7 +11,7 @@ use crate::resolve::DefId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyVar(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Var(TyVar),
     /// A named type with its arguments: `int`, `array<string>`, `shape`.
@@ -27,7 +27,7 @@ pub enum Type {
 
 /// A parameter of a function type: positional, or labeled (`~name`),
 /// which a call may leave out when it is `optional` (§5, T32).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Param {
     pub label: Option<String>,
     /// Declared with a default (`~greeting="Hello"`) or `=?`.
@@ -247,7 +247,7 @@ impl Trait {
     }
 
     /// Whether a compound type has this trait when its parts do.
-    fn structural(self) -> bool {
+    pub fn structural(self) -> bool {
         matches!(self, Trait::Eq | Trait::Ord | Trait::Hash | Trait::Show)
     }
 }
@@ -612,11 +612,29 @@ pub struct Subst {
     /// `Num` (T101): the type each is for, generic in the `impl`'s
     /// variables with their bounds. One replaces the structural trait.
     pub builtin_impls: Vec<(Trait, Scheme)>,
+    /// The declared types with an `impl` of a built-in trait that is not for
+    /// all of them, as `impl Eq for box<'a> where 'a: Num`, and those whose
+    /// body holds one: the structural trait of such a type needs that
+    /// `impl` for what it holds, so its body is looked through.
+    pub conditional: HashMap<DefId, Held>,
+    /// The types [`Subst::through_body`] has looked through, or is in.
+    looked: HashSet<(DefId, Vec<Type>, u8)>,
+    /// How many types it is in.
+    looking: u32,
     /// While a [`Snapshot`] is open, each variable as it was before a
     /// change, to put back on [`Subst::rollback`].
     journal: Vec<(u32, VarInfo)>,
     /// How many snapshots are open.
     open: u32,
+}
+
+/// What a declared type holds, for [`Subst::conditional`].
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub params: Vec<TyVar>,
+    pub types: Vec<Type>,
+    /// `@noShow`: what it holds is not shown.
+    pub no_show: bool,
 }
 
 /// What [`Subst::rollback`] puts back: a trial unification that is undone
@@ -1023,7 +1041,44 @@ impl Subst {
             unreachable!("a declared type");
         };
         let has = con_traits(*con).without(self.lacks.get(id).copied().unwrap_or_default());
-        self.satisfy_parts(ty, traits, has, args, origin)
+        self.satisfy_parts(ty, traits, has, args, origin)?;
+        self.through_body(*id, args, traits, origin)
+    }
+
+    /// Requires `traits` of what the declared type `id` holds at `args`,
+    /// where an `impl` in it is not for every type ([`Subst::conditional`]).
+    /// Elsewhere its arguments and [`Subst::lacks`] say it all.
+    fn through_body(
+        &mut self,
+        id: DefId,
+        args: &[Type],
+        mut traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<(), Mismatch> {
+        // A type that holds itself at ever larger types has no end; making
+        // code for it is an error of its own.
+        const MOST: usize = 1000;
+        let Some(held) = self.conditional.get(&id) else {
+            return Ok(());
+        };
+        if held.no_show {
+            traits.remove(Trait::Show);
+        }
+        let map = (held.params.iter().copied())
+            .zip(args.iter().cloned())
+            .collect();
+        let types: Vec<Type> = held.types.iter().map(|t| substitute(t, &map)).collect();
+        let args = args.iter().map(|arg| self.resolve(arg)).collect();
+        if self.looked.len() >= MOST || !self.looked.insert((id, args, traits.0)) {
+            return Ok(());
+        }
+        self.looking += 1;
+        let result = (types.iter()).try_for_each(|ty| self.satisfy(ty, traits, origin));
+        self.looking -= 1;
+        if self.looking == 0 {
+            self.looked.clear();
+        }
+        result
     }
 
     /// `ty` with its outermost variables followed, compressing paths.

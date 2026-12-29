@@ -4401,3 +4401,46 @@ derive Chk for record = {
 "#
     ));
 }
+
+#[test]
+fn a_type_that_holds_one_with_an_impl_for_some_needs_what_that_needs() {
+    // Each was accepted, and crashed: `==`, `Map`, `${}` and a derive ran
+    // the `impl` of `box` on a string, as if it were a number.
+    let types = r#"type box<'a> = {v: 'a}
+impl Eq for box<'a> where 'a: Num, 'a: Eq = { let equal = (a, b) => a.v + a.v == b.v + b.v }
+impl Show for box<'a> where 'a: Num, 'a: Show = { let show = a => `${a.v + a.v}` }
+type holder<'a> = {b: box<'a>}
+type names = {only: box<string>}
+type rec tree<'a> = Leaf | Node({at: array<tree<'a>>, b: option<box<'a>>})
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let eq = {{b: {{v: "x"}}}} == {{b: {{v: "y"}}}}
+let inside = {{only: {{v: "x"}}}} == {{only: {{v: "y"}}}}
+let shown = `${{{{b: {{v: "x"}}}}}}`
+let deep = (a: tree<string>, b: tree<string>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq => a == b
+"#
+    )));
+    let right = dump(&format!(
+        r#"{types}let eq = {{b: {{v: 1}}}} == {{b: {{v: 2}}}}
+let shown = `${{{{b: {{v: 1.5}}}}}}`
+let deep = (a: tree<int>, b: tree<int>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq, 'a: Num => a == b
+let open_ = (a, b) => {{b: {{v: a}}}} == {{b: {{v: b}}}}
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn an_impl_for_one_type_says_nothing_of_the_others() {
+    // `holder<string>` compared the functions: code no backend takes.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a, f: () => int}
+impl Eq for box<int> = { let equal = (a, b) => a.v == b.v }
+type holder<'a> = {b: box<'a>}
+let numbers = {b: {v: 1, f: () => 1}} == {b: {v: 1, f: () => 2}}
+let names = {b: {v: "x", f: () => 1}} == {b: {v: "x", f: () => 2}}
+"#
+    ));
+}
