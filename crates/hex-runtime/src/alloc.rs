@@ -181,7 +181,23 @@ fn physical() -> usize {
 /// `memory` must come from [`object`], and not be used again.
 #[inline(always)]
 pub unsafe fn free_object(memory: *mut u8) {
+    // A model keeps it, for a use by mistake to find.
+    #[cfg(feature = "loom")]
+    return crate::sync::bury(Box::new(Kept(memory)));
+    #[cfg(not(feature = "loom"))]
     mi_free(memory.cast());
+}
+
+/// The memory of an object that a model keeps for a while.
+#[cfg(feature = "loom")]
+struct Kept(*mut u8);
+
+#[cfg(feature = "loom")]
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // SAFETY: what `free_object` was given; the model is over.
+        unsafe { mi_free(self.0.cast()) };
+    }
 }
 
 /// `size` zeroed bytes for an array's elements; null for none.

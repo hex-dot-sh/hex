@@ -131,6 +131,15 @@ fn code() -> &'static Code {
 }
 
 /// The header of the running task's stack; `None` outside a task.
+#[cfg(feature = "loom")]
+pub fn current_header() -> Option<*mut TaskHeader> {
+    // A task of a model may run on another stack than its own.
+    // SAFETY: the running task is alive while it runs.
+    task::running().map(|running| unsafe { (*running.task).stack.header() })
+}
+
+/// The header of the running task's stack; `None` outside a task.
+#[cfg(not(feature = "loom"))]
 pub fn current_header() -> Option<*mut TaskHeader> {
     task::running()?;
     let marker = 0u8;

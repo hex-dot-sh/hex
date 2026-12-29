@@ -17,6 +17,10 @@ crate-type = ["rlib"]
 # from the system's allocator, and switches between stacks that the
 # sanitizer knows of (`src/asan.rs`). Off, nothing of it is compiled.
 asan = []
+# For `scripts/loom.py` alone (D425): the locks and atomics between tasks
+# become those of `loom`, which runs a small test in every order of its
+# threads (`src/sync.rs`). A runtime built with it runs no program.
+loom = ["dep:loom"]
 
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).
@@ -76,3 +80,5 @@ brotli = { version = "9.1", default-features = false, features = ["std"] }
 hex-ffi = { path = "../hex-ffi" }
 # `#[abi]`, which writes the C entries of the runtime's own functions (D422).
 hex-ffi-macros = { path = "../hex-ffi-macros" }
+# Only with the feature `loom`, so never in a program or in `hex` (D425).
+loom = { version = "0.7.3", optional = true }

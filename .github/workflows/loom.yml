@@ -1,0 +1,72 @@
+# The runtime's code between tasks, in every order of its threads
+# (scripts/loom.py, D425): a wake that is lost, or that comes after the task
+# has ended, fails here though it may never happen on a processor.
+#
+# - Every push to main and every pull request that touches the runtime. A
+#   model does the same each time, so a failure comes from the change.
+# - By hand, for some of the models:
+#
+#     gh workflow run loom.yml --ref <branch> -f models='shared:: sched::'
+name: Loom
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'crates/hex-runtime/**'
+      - 'crates/hex-ffi-macros/**'
+      - 'scripts/loom.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/loom.yml'
+      - '.github/actions/**'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      models:
+        description: The models with one of these in the name (all of them)
+        default: ''
+
+permissions:
+  contents: read
+
+# As in fuzz.yml: a newer push stops the run of the older one, except on
+# `main`; runs by hand never stop.
+concurrency:
+  group: loom-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUSTUP_TOOLCHAIN: 1.101.0
+
+jobs:
+  loom:
+    name: models
+    # The models try the orders of the language, not of a processor: one
+    # machine is enough.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Without LLVM, which the runtime does not need.
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: loom
+          workspaces: . -> target/loom
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run
+        env:
+          HEX_LOOM_JOBS: '4'
+          MODELS: ${{ inputs.models }}
+        # Several names, so not quoted.
+        run: scripts/loom.py $MODELS

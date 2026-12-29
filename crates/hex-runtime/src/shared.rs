@@ -43,11 +43,12 @@
 //! [`release`] changes the model first.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, ALIGN, RELEASE};
+use crate::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use crate::sync::{locals, Mutex, MutexGuard};
 use crate::task::Waker;
 
 /// Set in [`Cell::state`] while an update holds the lock; the bits below
@@ -62,7 +63,7 @@ const QUEUED: u64 = 2;
 
 /// How many times a task looks at a held lock again before it parks:
 /// about 4 µs on Apple M3 (D321 (d1)).
-const SPINS: u32 = 300;
+const SPINS: u32 = if cfg!(feature = "loom") { 1 } else { 300 };
 
 /// How long a task waits before the lock is handed to it, rather than
 /// freed for whoever takes it first (D321 (c1)).
@@ -340,7 +341,10 @@ pub unsafe extern "C" fn hex_shared_put_object(guard: *mut Header, value: *mut H
         let old = cell.word.swap(value as u64, Ordering::SeqCst) as *mut Header;
         let epoch = cell.epoch.fetch_add(1, Ordering::SeqCst);
         let readers = &cell.readers[(epoch % 2) as usize];
-        wait_until(|| readers.load(Ordering::Acquire) == 0);
+        // `SeqCst`, as a reader's count before it looks at the epoch again:
+        // else this could miss a count that is there, and the reader still see
+        // the old epoch (D425).
+        wait_until(|| readers.load(Ordering::SeqCst) == 0);
         hex_dec(old);
     }
 }
@@ -452,13 +456,13 @@ fn acquire(cell: &Cell) -> bool {
         // wake that found the lock taken again.
         if spin {
             for _ in 0..SPINS {
-                std::hint::spin_loop();
+                crate::sync::spin_loop();
                 if take_free(cell, owner) {
                     return true;
                 }
             }
         }
-        let since = *since.get_or_insert_with(Instant::now);
+        let since = *since.get_or_insert_with(crate::sync::now);
         let waiter = {
             let mut queue = cell.queue();
             // Marked before the last look, so a release from now on takes
@@ -567,7 +571,7 @@ fn take_free(cell: &Cell, owner: u64) -> bool {
     taken
 }
 
-thread_local! {
+locals! {
     /// Set by an `acquire` that found its own task holding the lock, until
     /// the stdlib asks.
     static REENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -612,7 +616,7 @@ fn release(cell: &Cell) {
         return;
     };
     let more = if queue.waiting.is_empty() { 0 } else { QUEUED };
-    if next.since.elapsed() >= FAIR {
+    if crate::sync::now() - next.since >= FAIR {
         cell.holder.store(next.owner, Ordering::Relaxed);
         cell.lock.store(LOCKED | more, Ordering::Release);
         next.turn.store(HANDED, Ordering::Release);
@@ -631,15 +635,19 @@ fn wait_until(done: impl Fn() -> bool) {
     let mut spins = 0u32;
     while !done() {
         if spins < 100 {
-            std::hint::spin_loop();
+            crate::sync::spin_loop();
             spins += 1;
         } else {
-            std::thread::yield_now();
+            crate::sync::yield_now();
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/shared.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use crate::object::{hex_alloc, live_objects, test_lock, HEADER_SIZE};

@@ -30,14 +30,15 @@
 //! belongs to, for the checks.
 
 use std::any::Any;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use crate::object::{hex_dec, hex_share, Header, HEADER_SIZE, STATIC_RC};
 use crate::panic::Failure;
 use crate::string::hex_string_new;
+use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::sync::{statics, HashMap, Mutex, MutexGuard};
 use crate::task::{park, TaskHeader, Waker};
 use crate::unwind::{current_header, enter, take_failure, Entry};
 use crate::value::{self, Borrowed, Call, Own};
@@ -206,9 +207,11 @@ impl Drop for Scope {
     }
 }
 
-static SCOPES: OnceLock<Mutex<HashMap<u64, Arc<Scope>>>> = OnceLock::new();
-static NEXT: AtomicU64 = AtomicU64::new(1);
-static NEXT_WAIT: AtomicU64 = AtomicU64::new(0);
+statics! {
+    static SCOPES: OnceLock<Mutex<HashMap<u64, Arc<Scope>>>> = OnceLock::new();
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static NEXT_WAIT: AtomicU64 = AtomicU64::new(0);
+}
 
 fn scopes() -> MutexGuard<'static, HashMap<u64, Arc<Scope>>> {
     SCOPES
@@ -713,7 +716,11 @@ pub extern "C" fn hex_task_cancelled() -> bool {
     cancelled()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/scope.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use crate::object::{live_objects, test_lock};

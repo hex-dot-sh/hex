@@ -12,15 +12,14 @@
 //! readiness that came first is remembered, so it is never lost.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use mio::event::Source;
-use mio::{Events, Interest, Poll, Registry, Token};
-
+use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::sync::mio::{self, event::Source, Events, Interest, Poll, Registry, Token};
+use crate::sync::{now, statics, HashMap, Mutex, MutexGuard};
 use crate::task::{self, park, Waker};
 use crate::value::abi;
 
@@ -65,7 +64,7 @@ struct Reactor {
 }
 
 /// How many shards the timers are in.
-const SHARDS: usize = 16;
+const SHARDS: usize = if cfg!(feature = "loom") { 2 } else { 16 };
 
 impl Reactor {
     /// The shard of timer `id`.
@@ -86,8 +85,10 @@ struct Timers {
     pending: HashMap<u64, Arc<Timer>>,
 }
 
-static REACTOR: OnceLock<Reactor> = OnceLock::new();
-static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
+statics! {
+    static REACTOR: OnceLock<Reactor> = OnceLock::new();
+    static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
+}
 
 /// The reactor, started the first time.
 fn reactor() -> &'static Reactor {
@@ -95,10 +96,7 @@ fn reactor() -> &'static Reactor {
         let poll = Poll::new().expect("the system's poll is available");
         let registry = poll.registry().try_clone().expect("a poll registry");
         let wake = mio::Waker::new(poll.registry(), WAKE).expect("a poll waker");
-        std::thread::Builder::new()
-            .name("hex-reactor".to_string())
-            .spawn(move || run(poll))
-            .expect("the reactor thread starts");
+        start(poll);
         Reactor {
             registry,
             wake,
@@ -106,19 +104,47 @@ fn reactor() -> &'static Reactor {
             free: Mutex::new(Vec::new()),
             timers: std::array::from_fn(|_| Mutex::new(Timers::default())),
             next: AtomicU64::new(0),
-            epoch: Instant::now(),
+            epoch: now(),
         }
     })
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(not(feature = "loom"))]
+fn start(poll: Poll) {
+    std::thread::Builder::new()
+        .name("hex-reactor".to_string())
+        .spawn(move || run(poll))
+        .expect("the reactor thread starts");
+}
+
+#[cfg(feature = "loom")]
+std::thread_local! {
+    /// The poll of a model's reactor, which the model's threads run.
+    static POLL: std::cell::RefCell<Option<Poll>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "loom")]
+fn start(poll: Poll) {
+    POLL.set(Some(poll));
+}
+
 /// The reactor thread: polls for readiness until the next timer is due.
+#[cfg(not(feature = "loom"))]
 fn run(mut poll: Poll) {
     let mut events = Events::with_capacity(256);
     loop {
+        round(&mut poll, &mut events);
+    }
+}
+
+/// One poll, and what comes of it.
+#[cfg_attr(not(feature = "loom"), inline(always))]
+fn round(poll: &mut Poll, events: &mut Events) {
+    {
         let reactor = reactor();
         // While it looks, `next` is 0, so a timer added meanwhile wakes
         // it: either it is seen here, or it was added after its shard was
@@ -133,8 +159,8 @@ fn run(mut poll: Poll) {
             first.map_or(u64::MAX, |at| reactor.nanos(at).max(1)),
             Ordering::SeqCst,
         );
-        let timeout = first.map(|at| at.saturating_duration_since(Instant::now()));
-        if let Err(error) = poll.poll(&mut events, timeout) {
+        let timeout = first.map(|at| at.saturating_duration_since(now()));
+        if let Err(error) = poll.poll(events, timeout) {
             if error.kind() != io::ErrorKind::Interrupted {
                 crate::panic::panic_message(&format!("the io poll failed: {error}"), None);
             }
@@ -142,7 +168,7 @@ fn run(mut poll: Poll) {
         // The sources of all the events, under one lock of the table (T89).
         let found: Vec<_> = {
             let sources = lock(&reactor.sources);
-            (&events)
+            (&*events)
                 .into_iter()
                 .filter(|event| event.token() != WAKE)
                 .filter_map(|event| {
@@ -174,7 +200,7 @@ fn run(mut poll: Poll) {
 }
 
 fn fire_due(reactor: &Reactor) {
-    let now = Instant::now();
+    let now = now();
     let mut fired = Vec::new();
     for timers in &reactor.timers {
         let mut timers = lock(timers);
@@ -211,7 +237,7 @@ fn fire_due(reactor: &Reactor) {
 fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
     let reactor = reactor();
     let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
-    let at = Instant::now() + duration;
+    let at = now() + duration;
     {
         let mut timers = lock(reactor.shard(id));
         timers.due.push(Reverse((at, id)));
@@ -428,23 +454,20 @@ impl Registration {
         let timed_out = Arc::new(AtomicBool::new(false));
         let alarm = {
             let (timed_out, ready) = (timed_out.clone(), self.ready.clone());
-            after(
-                deadline.saturating_duration_since(Instant::now()),
-                move || {
-                    // Under the lock, as the reactor wakes: the task clears its
-                    // waker under it before it goes on.
-                    let mut ready = lock(&ready);
-                    timed_out.store(true, Ordering::Release);
-                    let waker = if read {
-                        ready.reader.take()
-                    } else {
-                        ready.writer.take()
-                    };
-                    if let Some(waker) = waker {
-                        waker.wake();
-                    }
-                },
-            )
+            after(deadline.saturating_duration_since(now()), move || {
+                // Under the lock, as the reactor wakes: the task clears its
+                // waker under it before it goes on.
+                let mut ready = lock(&ready);
+                timed_out.store(true, Ordering::Release);
+                let waker = if read {
+                    ready.reader.take()
+                } else {
+                    ready.writer.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            })
         };
         fn flag(ready: &mut Ready, read: bool) -> &mut bool {
             if read {
@@ -539,7 +562,11 @@ impl Drop for Registration {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/reactor.rs"]
+pub(crate) mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 

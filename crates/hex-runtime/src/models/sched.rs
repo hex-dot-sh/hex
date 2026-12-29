@@ -1,0 +1,177 @@
+//! The workers (D425): these run whole, and switch to the stacks of their
+//! tasks.
+
+use super::*;
+use crate::scope::Cancel;
+use crate::sync::model;
+
+/// Runs `f` on a thread that is no worker, as the reactor's.
+fn elsewhere(f: impl FnOnce() + 'static) -> loom::thread::JoinHandle<()> {
+    loom::thread::spawn(f)
+}
+
+#[test]
+fn a_task_runs_and_the_workers_stop() {
+    model(2, || {
+        run(2, || {
+            spawn(|| {}).unwrap();
+        })
+        .unwrap();
+    });
+}
+
+/// One worker holds its thread up: the other, asleep or about to be, takes
+/// the task.
+#[test]
+fn an_idle_worker_steals_the_task() {
+    model(2, || {
+        run(2, || {
+            let ran = Arc::new(AtomicBool::new(false));
+            let stolen = ran.clone();
+            spawn(move || stolen.store(true, Ordering::Release)).unwrap();
+            // Without letting this worker run it.
+            while !ran.load(Ordering::Acquire) {
+                crate::sync::yield_now();
+            }
+        })
+        .unwrap();
+    });
+}
+
+/// A task that parks is woken from a thread that is no worker, while the
+/// workers fall asleep.
+#[test]
+fn a_wake_from_elsewhere_finds_a_worker() {
+    model(2, || {
+        run(2, || {
+            let me = Waker::current().unwrap();
+            let woken = Arc::new((AtomicBool::new(false), Mutex::new(())));
+            let waking = woken.clone();
+            elsewhere(move || {
+                let _guard = waking.1.lock().unwrap();
+                waking.0.store(true, Ordering::Release);
+                me.wake();
+            });
+            while !woken.0.load(Ordering::Acquire) {
+                park();
+            }
+            drop(woken.1.lock().unwrap());
+        })
+        .unwrap();
+    });
+}
+
+/// Two tasks that wake each other, each from its worker.
+#[test]
+fn a_task_wakes_another_from_its_worker() {
+    model(2, || {
+        run(2, || {
+            let me = Waker::current().unwrap();
+            let woken = Arc::new((AtomicBool::new(false), Mutex::new(())));
+            let waking = woken.clone();
+            spawn(move || {
+                let _guard = waking.1.lock().unwrap();
+                waking.0.store(true, Ordering::Release);
+                me.wake();
+            })
+            .unwrap();
+            while !woken.0.load(Ordering::Acquire) {
+                park();
+            }
+            drop(woken.1.lock().unwrap());
+        })
+        .unwrap();
+    });
+}
+
+/// The scheduler of the running task, with the monitor's loop kept from
+/// starting: it looks again and again, which a model cannot follow to an
+/// end. [`look_once`] is what it does.
+fn unwatched() -> Arc<Shared> {
+    let shared = scheduler().unwrap();
+    // SAFETY: `run` made it with `Arc::new`, and holds it while tasks live.
+    let shared = unsafe {
+        Arc::increment_strong_count(shared);
+        Arc::from_raw(shared)
+    };
+    shared.watched.store(true, Ordering::Relaxed);
+    shared
+}
+
+/// What the monitor does when it finds the first worker still in the call
+/// it saw last.
+fn look_once(shared: &Arc<Shared>) {
+    let slot = &shared.slots[0].call;
+    let seen = slot.load(Ordering::Acquire);
+    if seen != 0 && seen != REPLACED {
+        shared.replace(slot, seen);
+    }
+}
+
+/// The only worker stays in a blocking call that ends only once another
+/// task ran: a spare runs it.
+#[test]
+fn a_spare_runs_the_tasks_behind_a_long_call() {
+    model(2, || {
+        run(1, || {
+            let shared = unwatched();
+            let ran = Arc::new((Mutex::new(false), Condvar::new()));
+            let runs = ran.clone();
+            spawn(move || {
+                *runs.0.lock().unwrap() = true;
+                runs.1.notify_one();
+                // Waits, with the only spare at work, until the worker in
+                // the call above is a spare itself.
+                wait_for_a_call();
+            })
+            .unwrap();
+            crate::task::call_on_worker(Box::new(move || {
+                elsewhere(move || look_once(&shared));
+                let mut done = ran.0.lock().unwrap();
+                while !*done {
+                    done = ran.1.wait(done).unwrap();
+                }
+            }));
+        })
+        .unwrap();
+    });
+}
+
+/// The call returns as a spare is sent in the worker's place: one of the
+/// two goes on with the task, and no more than one.
+#[test]
+fn a_call_returns_as_a_spare_is_sent() {
+    model(2, || {
+        run(1, || {
+            let shared = unwatched();
+            crate::task::call_on_worker(Box::new(move || {
+                elsewhere(move || look_once(&shared));
+            }));
+        })
+        .unwrap();
+    });
+}
+
+/// A spare is free again as the task that waits for one is cancelled.
+#[test]
+fn a_task_is_woken_as_a_spare_is_free() {
+    model(2, || {
+        run(1, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared: &'static Shared = unsafe { &*scheduler().unwrap() };
+            shared.full.store(true, Ordering::SeqCst);
+            let scope = Cancel::default();
+            let me = Waker::current().unwrap();
+            let freeing = elsewhere(move || {
+                shared.full.store(false, Ordering::SeqCst);
+                shared.wake_waiting();
+            });
+            // Another wake, that is over before the task ends.
+            let waking = elsewhere(move || me.wake());
+            scope.run(wait_for_a_call);
+            waking.join().unwrap();
+            let _ = freeing;
+        })
+        .unwrap();
+    });
+}
