@@ -87,6 +87,59 @@ fn the_programs_of_the_repository_are_counted_right() {
     assert!(tried > 500, "only {tried} programs were tried");
 }
 
+#[test]
+fn a_variant_built_and_matched_in_one_function_is_counted_right() {
+    // It is no object but a tag and its fields, which are on the stack for
+    // some of the tags, and are kept for others.
+    let text = r#"
+type user = {name: string, age: int}
+type point = {x: int, y: int, z: int}
+type shape = Point(point) | Pair((int, int)) | Names(array<string>) | Name(string)
+
+let built = (n: int): string => {
+  let w: result<string, user> = Error({name: "Ana", age: n})
+  switch w {
+  | Ok(name) => name
+  | Error({name, age}) => `${name} ${age}`
+  }
+}
+
+let pair = (n: int): int => {
+  let w = Pair((n, 2))
+  switch w {
+  | Point({x, y, z}) => x + y + z
+  | Pair((x, y)) => x * y
+  | _ => 0
+  }
+}
+
+let met = (xs: array<int>): option<string> => {
+  let w = switch xs {
+  | [] => Names(["none"])
+  | [x] => Pair((x, x))
+  | [x, y] => Point({x, y, z: 0})
+  | _ => Name("many")
+  }
+  switch w {
+  | Name(name) => Some(name)
+  | _ => Some("few")
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(built(4))
+  Console.log(pair(3))
+  for xs in [[], [1], [1, 2], [1, 2, 3]] {
+    Console.log(met(xs))
+  }
+  Ok()
+}
+"#;
+    for result in counted(text).expect("the program is right") {
+        assert_eq!(result.err(), None);
+    }
+}
+
 /// A way to damage a function at one statement: its name, and what it does
 /// to the list `stmts` at `at`: the variable whose count is then wrong, if
 /// it can do anything there.

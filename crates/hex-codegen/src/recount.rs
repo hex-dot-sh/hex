@@ -349,6 +349,12 @@ pub struct Seen {
     pub shared: bool,
 }
 
+/// What a variable may be: a few numbers.
+type Numbers = BTreeSet<i128>;
+
+/// The most numbers a variable is known to be one of.
+const FEW: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 struct Object {
     own: u32,
@@ -367,6 +373,9 @@ struct Object {
     shape: Option<Vec<Ty>>,
     /// The constructor that built it, if on the stack.
     stack: Option<usize>,
+    /// It is on the stack only while each of these variables is one of
+    /// these numbers: paths met, and the tag of a variant says which.
+    only_if: BTreeMap<VarId, Numbers>,
     holes: BTreeMap<At, Hole>,
     /// The boxes it holds, itself or through what it holds, as far as they
     /// were put there in this function: those of the variables a closure
@@ -388,6 +397,7 @@ impl Object {
             tag: None,
             shape: None,
             stack: None,
+            only_if: BTreeMap::new(),
             holes: BTreeMap::new(),
             holds: BTreeSet::new(),
             unfilled: None,
@@ -432,9 +442,11 @@ struct State {
     objects: BTreeMap<Id, Object>,
     /// The `bool` variables whose value is known.
     bools: BTreeMap<VarId, bool>,
-    /// The numbers a test of a constructor's tag gave, where known: the
+    /// The tags of constructors, where known, and the constants assigned: the
     /// cases of a `switch` on what the function built itself never run.
-    numbers: BTreeMap<VarId, i128>,
+    numbers: BTreeMap<VarId, Numbers>,
+    /// The `bool` variables that say whether a variable is a number.
+    tests: BTreeMap<VarId, (VarId, i128)>,
     /// While the `bool` is true, the object is unique.
     facts: BTreeSet<(VarId, Id, Unique)>,
     /// The objects a call returned after its first value that are not read
@@ -455,6 +467,32 @@ impl State {
         (self.names.iter())
             .find(|(_, i)| **i == id)
             .map(|(v, _)| *v)
+    }
+
+    /// The one number `v` is, if known.
+    fn number(&self, v: VarId) -> Option<i128> {
+        let few = self.numbers.get(&v).filter(|few| few.len() == 1)?;
+        few.first().copied()
+    }
+
+    /// Whether the object `id` may be on the stack.
+    fn on_stack(&self, id: Id) -> bool {
+        let object = &self.objects[&id];
+        object.stack.is_some()
+            && (object.only_if.iter())
+                .all(|(v, few)| self.numbers.get(v).is_none_or(|n| !n.is_disjoint(few)))
+    }
+
+    /// What `flag` says of the number it tested, when it is `value`.
+    fn tested(&mut self, flag: VarId, value: bool) {
+        let Some((v, n)) = self.tests.get(&flag) else {
+            return;
+        };
+        if value {
+            self.numbers.insert(*v, BTreeSet::from([*n]));
+        } else if let Some(few) = self.numbers.get_mut(v) {
+            few.remove(n);
+        }
     }
 
     /// What `fact` says holds when `flag` is true.
@@ -763,7 +801,8 @@ struct Check<'a, 'b> {
     seen: Option<&'b mut HashMap<(usize, VarId), Seen>>,
 }
 
-/// What a value gives its variable.
+/// What a value gives its variable. There is one at a time.
+#[allow(clippy::large_enum_variant)]
 enum Gives {
     Number,
     Known(i128),
@@ -807,6 +846,7 @@ impl<'a> Check<'a, '_> {
             objects: BTreeMap::new(),
             bools: BTreeMap::new(),
             numbers: BTreeMap::new(),
+            tests: BTreeMap::new(),
             facts: BTreeSet::new(),
             parts: BTreeSet::new(),
             set: vec![0; function.vars.len() / 64 + 1],
@@ -864,6 +904,11 @@ impl<'a> Check<'a, '_> {
                     self.constructs_once(&state, stmt, value)?;
                     let gives = self.value(&mut state, *v, value, stmt, list)?;
                     self.bind(&mut state, *v, gives)?;
+                    if let Value::Compare(CmpOp::Eq, a, b) = value {
+                        if let Some(n) = self.constants.get(b).filter(|_| a != v) {
+                            state.tests.insert(*v, (*a, *n));
+                        }
+                    }
                     self.see(&state, stmt);
                     if let Value::Runtime(symbol, args) = value {
                         self.after_runtime(&mut state, *v, symbol, args);
@@ -918,6 +963,7 @@ impl<'a> Check<'a, '_> {
                         }
                         let mut state = state.clone();
                         state.bools.insert(*cond, value);
+                        state.tested(*cond, value);
                         if value {
                             let facts = state.facts.clone();
                             for (_, id, unique) in facts.iter().filter(|(f, ..)| f == cond) {
@@ -1020,8 +1066,7 @@ impl<'a> Check<'a, '_> {
             if matches!(stmt, Stmt::Let(..)) && crate::ir::tail_return(stmts, i).is_some() {
                 if let Stmt::Let(_, Value::Call(_, args) | Value::Borrow(_, args)) = stmt {
                     for v in args {
-                        let object = state.names.get(v).map(|id| &state.objects[id]);
-                        if object.is_some_and(|o| o.stack.is_some()) {
+                        if state.names.get(v).is_some_and(|id| state.on_stack(*id)) {
                             return Err(format!("{} is in the frame a tail call ends", name(*v)));
                         }
                     }
@@ -1237,11 +1282,12 @@ impl<'a> Check<'a, '_> {
         if !self.is_obj(v) {
             return Ok(());
         }
-        let object = &state.objects[&state.names[&v]];
+        let id = state.names[&v];
+        let object = &state.objects[&id];
         if object.has_hole() {
             return Err(format!("{} is {what} with a place empty", name(v)));
         }
-        if object.stack.is_some() {
+        if state.on_stack(id) {
             return Err(format!("{} is {what}, and is on the stack", name(v)));
         }
         self.filled(object, v)?;
@@ -1445,6 +1491,10 @@ impl<'a> Check<'a, '_> {
             }
             state.bools.remove(&v);
             state.numbers.remove(&v);
+            state.tests.retain(|flag, (of, _)| *flag != v && *of != v);
+            for object in state.objects.values_mut() {
+                object.only_if.remove(&v);
+            }
             state.facts.retain(|(f, ..)| *f != v);
         }
         if let Some(old) = old {
@@ -1461,7 +1511,7 @@ impl<'a> Check<'a, '_> {
         let id = match gives {
             Gives::Number => return Ok(()),
             Gives::Known(n) => {
-                state.numbers.insert(v, n);
+                state.numbers.insert(v, BTreeSet::from([n]));
                 return Ok(());
             }
             Gives::Bool(value) => {
@@ -1505,10 +1555,12 @@ impl<'a> Check<'a, '_> {
             return self.bind(state, v, Gives::Named(id, false));
         }
         self.read(state, other)?;
-        let known = match state.numbers.get(&other) {
-            Some(n) => Gives::Known(*n),
-            None => (state.bools.get(&other)).map_or(Gives::Number, |b| Gives::Bool(*b)),
-        };
+        let known = (state.bools.get(&other)).map_or(Gives::Number, |b| Gives::Bool(*b));
+        // A constant too: `crate::parts` turns a variant that the function
+        // builds itself into its tag and its fields.
+        let constant = self.constants.get(&other).map(|n| BTreeSet::from([*n]));
+        let few = state.numbers.get(&other).cloned().or(constant);
+        let test = state.tests.get(&other).copied();
         let facts: Vec<(Id, Unique)> = (state.facts.iter())
             .filter(|(f, ..)| *f == other)
             .map(|(_, id, unique)| (*id, *unique))
@@ -1517,6 +1569,17 @@ impl<'a> Check<'a, '_> {
         state
             .facts
             .extend(facts.into_iter().map(|(id, unique)| (v, id, unique)));
+        if let Some(few) = few {
+            state.numbers.insert(v, few);
+        }
+        if let Some(test) = test.filter(|(of, _)| *of != v) {
+            state.tests.insert(v, test);
+        }
+        for object in state.objects.values_mut() {
+            if let Some(few) = object.only_if.get(&other).cloned() {
+                object.only_if.insert(v, few);
+            }
+        }
         Ok(())
     }
 
@@ -1889,7 +1952,8 @@ impl<'a> Check<'a, '_> {
             Value::Compare(op, a, b) => {
                 self.read(state, *a)?;
                 self.read(state, *b)?;
-                let number = |v| state.numbers.get(v).or(self.constants.get(v));
+                let number =
+                    |v: &VarId| state.number(*v).or_else(|| self.constants.get(v).copied());
                 match (op, number(a), number(b)) {
                     (CmpOp::Eq, Some(a), Some(b)) => Gives::Bool(a == b),
                     _ => Gives::Number,
@@ -1963,7 +2027,7 @@ impl<'a> Check<'a, '_> {
             self.read(state, *v)?;
             if self.is_obj(*v) && kept[i] {
                 let id = state.names[v];
-                if state.objects[&id].stack.is_some() {
+                if state.on_stack(id) {
                     return Err(format!(
                         "{} is on the stack, and may be kept after the call",
                         name(*v)
@@ -2283,6 +2347,7 @@ impl<'a> Check<'a, '_> {
                 (Some(x), None) | (None, Some(x)) if oa.token => Some(x.clone()),
                 _ => None,
             };
+            let (stack, only_if) = on_stack(a, *ia, b, *ib);
             objects.insert(
                 *id,
                 Object {
@@ -2294,7 +2359,8 @@ impl<'a> Check<'a, '_> {
                     boxed: oa.boxed || ob.boxed,
                     token: oa.token,
                     shape,
-                    stack: oa.stack.or(ob.stack),
+                    stack,
+                    only_if,
                     holds: (oa.holds.iter().filter_map(|id| after(true, *id)))
                         .chain(ob.holds.iter().filter_map(|id| after(false, *id)))
                         .collect(),
@@ -2331,8 +2397,12 @@ impl<'a> Check<'a, '_> {
                 .map(|(v, value)| (*v, *value))
                 .collect(),
             numbers: (a.numbers.iter())
-                .filter(|(v, value)| b.numbers.get(v) == Some(value))
-                .map(|(v, value)| (*v, *value))
+                .filter_map(|(v, few)| Some((*v, few | b.numbers.get(v)?)))
+                .filter(|(_, few)| few.len() <= FEW)
+                .collect(),
+            tests: (a.tests.iter())
+                .filter(|(v, test)| b.tests.get(v) == Some(test))
+                .map(|(v, test)| (*v, *test))
                 .collect(),
             facts,
             parts: a.parts.clone(),
@@ -2348,6 +2418,32 @@ impl<'a> Check<'a, '_> {
         }
         Ok(state)
     }
+}
+
+/// The [`Object::stack`] and [`Object::only_if`] of the object that is `ia`
+/// on one of the paths that meet, and `ib` on the other: which numbers a
+/// variable is where it is on the stack, if it is none of them where it is
+/// not.
+fn on_stack(a: &State, ia: Id, b: &State, ib: Id) -> (Option<usize>, BTreeMap<VarId, Numbers>) {
+    let (oa, ob) = (&a.objects[&ia], &b.objects[&ib]);
+    let (in_a, in_b) = (a.on_stack(ia), b.on_stack(ib));
+    let stack = (oa.stack.filter(|_| in_a)).or(ob.stack.filter(|_| in_b));
+    let always = |on: bool, o: &Object| on && o.only_if.is_empty();
+    if stack.is_none() || (always(in_a, oa) && always(in_b, ob)) {
+        return (stack, BTreeMap::new());
+    }
+    let few = |state: &State, on: bool, o: &Object, v: &VarId| match on {
+        false => Some(Numbers::new()),
+        true => o.only_if.get(v).or(state.numbers.get(v)).cloned(),
+    };
+    let only_if = (a.numbers.iter())
+        .filter_map(|(v, numbers)| {
+            let all = numbers | b.numbers.get(v)?;
+            let few = &few(a, in_a, oa, v)? | &few(b, in_b, ob, v)?;
+            (few.len() < all.len()).then_some((*v, few))
+        })
+        .collect();
+    (stack, only_if)
 }
 
 /// `lent` with the numbers objects have after paths meet: one with no name
@@ -2765,6 +2861,46 @@ mod tests {
         insta::assert_snapshot!(round(vec![], &[0], dec()), @"fine");
         insta::assert_snapshot!(round(dec(), &[0], vec![]), @"loop, on cancel dec v0: v0 is owned on one of the paths that meet here, and not on the other");
         insta::assert_snapshot!(round(vec![], &[], dec()), @"loop: a task cancelled here never releases v0");
+    }
+
+    #[test]
+    fn a_tag_says_whether_a_value_is_on_the_stack() {
+        // A variant built and matched in one function is its tag and its
+        // field: on one path 4 and an object in the frame, on the other 5
+        // and a string. What is matched as `tested` is kept by a call.
+        let matched = |tested: i128, tags: [i128; 2]| {
+            let int = |n| Value::Const(Const::Int(n));
+            let in_frame = Value::Construct {
+                tag: 0,
+                fields: vec![V(1)],
+                drop: None,
+                alloc: Alloc::Stack,
+            };
+            let string = Value::Const(Const::Str(StrId(0)));
+            let path = |tag: u32, built| vec![set(5, built), Stmt::Assign(V(4), V(tag))];
+            let body = vec![
+                set(1, int(1)),
+                set(2, int(tags[0])),
+                set(3, int(tags[1])),
+                Stmt::If {
+                    cond: V(0),
+                    then: path(2, in_frame),
+                    else_: path(3, string),
+                },
+                set(6, int(tested)),
+                set(7, Value::Compare(CmpOp::Eq, V(4), V(6))),
+                Stmt::If {
+                    cond: V(7),
+                    then: vec![list(&[]), set(8, call(2, &[5]))],
+                    else_: vec![Stmt::Dec(V(5))],
+                },
+            ];
+            said(&[Ty::Bool], &[], &[I, I, I, I, O, I, Ty::Bool, U], body)
+        };
+        insta::assert_snapshot!(matched(5, [4, 5]), @"fine");
+        insta::assert_snapshot!(matched(6, [4, 5]), @"fine");
+        insta::assert_snapshot!(matched(4, [4, 5]), @"v8: unit = call keep(v5): v5 is taken over by the call, and is on the stack");
+        insta::assert_snapshot!(matched(5, [5, 5]), @"v8: unit = call keep(v5): v5 is taken over by the call, and is on the stack");
     }
 
     #[test]
