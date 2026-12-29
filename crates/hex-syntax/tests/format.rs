@@ -314,6 +314,40 @@ fn return_on_the_last_line_goes() {
 }
 
 #[test]
+fn a_minus_does_not_go_on_from_the_line_before() {
+    // `return -x` became `-x` after another statement, and `(-x)` lost its
+    // parentheses: the formatter saw that the program had changed, and left
+    // the file as it was.
+    for text in [
+        "let f = (x: int) => {\n  if x > 3 { return 2 }\n  return -x + 1\n}\n",
+        "let f = (x: int) => {\n  let a = x\n  (-1)\n}\n",
+        "let f = (x: int) => {\n  -x\n}\n",
+        "let f = (x: int) => {\n  (-x)\n  g(-1)\n}\n",
+    ] {
+        let first = text.replace("  (-x)\n", "  -x\n");
+        assert_eq!(fmt(text), first);
+        assert_eq!(fmt(&first), first);
+    }
+    assert_eq!(
+        fmt("let f = (x: int) => { return -x }\n"),
+        "let f = (x: int) => {\n  -x\n}\n"
+    );
+}
+
+#[test]
+fn a_switch_inside_a_template_stays_on_its_line() {
+    let text = "let f = r => `x ${switch r { | Some(n) => n | None => 0 }}`\n\
+                let g = r => `x ${try r catch { | _ => 1 }}`\n";
+    assert_eq!(fmt(text), text);
+}
+
+#[test]
+fn patterns_in_parentheses_keep_them() {
+    let text = "let f = v =>\n  switch v {\n  | A(x) | (B(x) | C(x)) => x\n  }\n";
+    assert_eq!(fmt(text), text);
+}
+
+#[test]
 fn literals_keep_their_spelling() {
     let text = "let a = (1_000, 0xff, 7i32, 1.5e3, \"tab\\t\\u{e9}\", 'x', '\\n')\n";
     assert_eq!(fmt(text), text);
