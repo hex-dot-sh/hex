@@ -2363,6 +2363,87 @@ fn dev_watches_the_native_crate() {
 }
 
 #[test]
+fn a_native_crate_brings_the_libraries_it_links() {
+    // D418: a static library does not hold the libraries its crate links,
+    // and `hex build` asks cargo for them: one in a folder only the build
+    // script knows, and on macOS a framework.
+    runtime();
+    let root = TempDir::new("native-libraries");
+    let app = root.path().join("app");
+    let native = app.join("native");
+    write_native_crate(
+        &native,
+        "native",
+        concat!(
+            "use hex_ffi::export;\n\n",
+            "extern \"C\" {\n    fn side_answer() -> i32;\n}\n\n",
+            "#[cfg(target_os = \"macos\")]\n",
+            "#[link(name = \"CoreGraphics\", kind = \"framework\")]\n",
+            "extern \"C\" {\n",
+            "    fn CGColorSpaceCreateDeviceRGB() -> *const std::ffi::c_void;\n}\n\n",
+            "#[export]\npub fn answer() -> i32 {\n",
+            "    #[cfg(target_os = \"macos\")]\n",
+            "    assert!(!unsafe { CGColorSpaceCreateDeviceRGB() }.is_null());\n",
+            "    unsafe { side_answer() }\n}\n",
+        ),
+    );
+    std::fs::write(
+        native.join("side.c"),
+        "int side_answer(void) { return 42; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        native.join("build.rs"),
+        r#"use std::process::Command;
+
+fn main() {
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("a folder");
+    std::fs::create_dir_all(&out).unwrap();
+    let (object, lib) = (out.join("side.o"), out.join("libside.a"));
+    let cc = Command::new("cc").args(["-c", "side.c", "-o"]).arg(&object).status();
+    assert!(cc.unwrap().success());
+    let ar = Command::new("ar").arg("rcs").arg(&lib).arg(&object).status();
+    assert!(ar.unwrap().success());
+    println!("cargo:rerun-if-changed=side.c");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static:-bundle=side");
+}
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    // The second time cargo builds nothing, and must still tell.
+    for word in ["first", "second"] {
+        std::fs::write(
+            app.join("src/main.hex"),
+            format!(
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 Console.log(`{word} ${{Native.answer()}}`)\n  Ok()\n}}\n"
+            ),
+        )
+        .unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(app.join("app")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), format!("{word} 42\n"));
+    }
+}
+
+#[test]
 fn dev_sees_a_file_saved_while_the_first_build_runs() {
     // The crate's build script reads `word.rs`, says so, and waits:
     // what is saved then is not in the first program.
@@ -2673,6 +2754,104 @@ fn a_native_crate_of_another_rust_links() {
     );
     let ran = Command::new(app.join("app")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n");
+}
+
+#[test]
+fn main_thread_calls_are_on_the_main_thread() {
+    // D418: `#[export(main_thread)]` runs on the thread the program started
+    // on, whatever worker the task is on, while other tasks go on, and a
+    // panic there goes to the task that called.
+    runtime();
+    let root = TempDir::new("native-main-thread");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use hex_ffi::export;
+
+#[cfg(target_os = "macos")]
+fn here() -> bool {
+    extern "C" {
+        fn pthread_main_np() -> i32;
+    }
+    unsafe { pthread_main_np() == 1 }
+}
+
+#[cfg(target_os = "linux")]
+fn here() -> bool {
+    // The main thread has the number of the process.
+    std::fs::read_link("/proc/thread-self").unwrap().file_name().unwrap()
+        == std::process::id().to_string().as_str()
+}
+
+#[export(main_thread)]
+pub fn frame(text: String) -> String {
+    format!("{text} {}", here())
+}
+
+#[export(main_thread)]
+pub fn boom() -> i32 {
+    panic!("no window")
+}
+"#,
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Task.scope(s => {
+    for _ in 1 to 8 {
+      s->Task.spawn(() => {
+        for _ in 1 to 200 {
+          if Native.frame("frame") != "frame true" {
+            Console.log("on another thread")
+          }
+          Task.sleep(~ms=0)
+        }
+      })
+    }
+  })
+  switch Task.isolate(() => { let _ = Native.boom() }) {
+  | Ok(_) => Console.log("missed")
+  | Error(caught) => Console.log(caught.message)
+  }
+  Console.log(Native.frame("after"))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    for workers in ["1", "2", "8"] {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_WORKERS", workers)
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "no window\nafter true\n",
+            "{workers} workers: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert!(ran.status.success());
+    }
 }
 
 #[test]
@@ -3982,7 +4161,13 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         .unwrap();
         std::fs::write(
             greet.join("native/src/lib.rs"),
-            "use hex_ffi::export;\n\n#[export]\npub fn greet(name: String) -> String {\n    \
+            "use hex_ffi::export;\n\n#[link(name = \"resolv\")]\nextern \"C\" {}\n\n\
+             #[cfg(target_os = \"macos\")]\n\
+             #[link(name = \"CoreGraphics\", kind = \"framework\")]\n\
+             extern \"C\" {\n    fn CGMainDisplayID() -> u32;\n}\n\n\
+             #[export]\npub fn greet(name: String) -> String {\n    \
+             #[cfg(target_os = \"macos\")]\n    \
+             std::hint::black_box(CGMainDisplayID as unsafe extern \"C\" fn() -> u32);\n    \
              format!(\"hello, {name}\")\n}\n",
         )
         .unwrap();
@@ -4020,6 +4205,24 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         "{listed}"
     );
     assert!(listed.contains("native/prebuilt/hex.toml"), "{listed}");
+    // The libraries the crate asks for, without where they are here (D418).
+    let flags = Command::new("tar")
+        .arg("-xzOf")
+        .arg(registry.join("test/greet/0.1.0.tar.gz"))
+        .args((listed.lines()).filter(|file| file.ends_with(&format!("prebuilt/{host}/link.txt"))))
+        .output()
+        .unwrap();
+    let flags = String::from_utf8_lossy(&flags.stdout);
+    let flags: Vec<&str> = flags.lines().collect();
+    assert!(flags.contains(&"-lresolv"), "{flags:?}");
+    assert_eq!(
+        flags
+            .windows(2)
+            .any(|w| w == ["-framework", "CoreGraphics"]),
+        cfg!(target_os = "macos"),
+        "{flags:?}"
+    );
+    assert!(!flags.iter().any(|f| f.starts_with("-L")), "{flags:?}");
 
     let app = root.path().join("app");
     let use_version = |version: &str| {

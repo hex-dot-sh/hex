@@ -88,7 +88,7 @@ impl Fresh {
         target: Target,
         output: &Path,
         mounts: &Mounts,
-        natives: &[PathBuf],
+        natives: &[native::NativeLib],
     ) -> Option<Fresh> {
         let root = path.parent()?;
         let root = match root.as_os_str().is_empty() {
@@ -113,7 +113,7 @@ impl Fresh {
         };
         let tool = native::in_path(tool)?;
         let natives = (natives.iter())
-            .map(|lib| Some((lib, identity(lib)?)))
+            .map(|lib| Some((&lib.archive, identity(&lib.archive)?, &lib.flags)))
             .collect::<Option<Vec<_>>>()?;
         let hex = std::env::current_exe().ok()?;
         let runtime = link::runtime_lib(target).ok()?;

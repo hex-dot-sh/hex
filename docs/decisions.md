@@ -210,6 +210,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D418 | diputuskan; main thread dan library sistem dibuat, sisanya di paket | game engine sebagai paket `game`: panggilan main thread, library sistem yang ikut di-link, SDL3, bentuk API dan urutan target; rencana di `docs/plan-game.md` |
 
 ---
 
@@ -13266,3 +13267,38 @@ dijawab D377 (`0.1.0-pre.1`).
   `box` the type `Shared.t<array<int>>`", di file mana pun.
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
+
+## [2026-12-29] D418. Game engine: paket `game`, dan celah di Hex untuknya
+- **Konteks:** D389 menyebut game engine sebagai paket sendiri yang butuh
+  tiga hal dari Hex: main thread, library sistem yang ikut di-link, dan
+  `bool` di jembatan Rust. Damaera meminta rencananya dimulai (2026-12-29)
+  dan menegaskan engine tidak ada di repo Hex. Rencana, hasil uji dan
+  alasannya di `docs/plan-game.md`.
+- **1. Main thread:** (a) `main` selalu di main thread; (b) hanya fungsi
+  dengan `#[export(main_thread)]`. **Usulan:** (b), supaya server tidak
+  berubah.
+- **2. Library sistem:** (a) otomatis dari cargo; (b) ditulis di
+  `hex.toml`; (c) keduanya. **Usulan:** (a).
+- **3. `bool`:** (a) dibuat di `main`; (b) menunggu versi branch `wasm`.
+  **Usulan:** (b).
+- **4. Library engine:** (a) SDL3 statis; (b) `winit` dan `wgpu` dengan
+  library suara dan gamepad; (c) Macroquad. **Usulan:** (a).
+- **5. Loop:** (a) ditulis program; (b) `init`, `update` dan `view`, dengan
+  loop di paket. **Usulan:** (b).
+- **6. Target:** macOS, Windows, iOS, Android, lalu web. **Nama:** paket
+  `game`, di `~/Code/hex-game`.
+- **7. Kapan digabung ke `main`:** (a) sesudah v0.1.0, sesuai D389; (b)
+  sekarang. **Usulan:** (a).
+- **8. Web:** `Task` dan `Channel` di atas JSPI, hanya untuk browser yang
+  punya JSPI (Damaera, 2026-12-29, disampaikan lewat sesi lain; mengubah
+  D390), sesudah iOS dan Android, di branch baru dari `wasm`.
+  **Usulan yang belum dijawab:** JSPI hanya diminta program yang
+  memakainya.
+- **Nomor:** D412–D417 dipakai branch `wasm`; D418 belum dipakai di branch
+  atau worktree mana pun (diperiksa 2026-12-29).
+- **Jawaban Damaera (2026-12-29):** butir 5 (b), butir 6 dengan iOS dan
+  Android sebelum web, butir 7 (a), dan waktu butir 8. Rencananya, termasuk
+  butir 1–3, diajukan sekaligus dan tidak ada yang ditolak.
+  Butir 4 (a), dengan SDL terbaru.
+- **Status:** diputuskan, belum selesai dibuat. Yang masih terbuka hanya
+  usulan di butir 8.

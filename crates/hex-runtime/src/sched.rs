@@ -51,6 +51,7 @@ use std::time::Duration;
 
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 
+use crate::main_thread::Calls;
 use crate::task::{new_task, park, resume, state, Call, Task, Waker};
 
 /// How often a worker takes from the injector before its own deque.
@@ -137,6 +138,8 @@ pub(crate) struct Shared {
     /// of those calls returns.
     full: AtomicBool,
     waiting: Mutex<Vec<Waker>>,
+    /// The calls for the main thread, the one that called [`run`].
+    main: Calls,
 }
 
 thread_local! {
@@ -248,7 +251,10 @@ impl Shared {
     fn sleep(&self) {
         let guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
         self.sleepers.fetch_add(1, Ordering::SeqCst);
-        if self.queued.load(Ordering::SeqCst) == 0 && !self.stop.load(Ordering::SeqCst) {
+        if self.queued.load(Ordering::SeqCst) == 0
+            && !self.stop.load(Ordering::SeqCst)
+            && !self.main.wants_this_thread()
+        {
             // The timeout is a safety net; a push notifies a sleeper.
             let _ = self.wakeup.wait_timeout(guard, Duration::from_millis(100));
         }
@@ -272,9 +278,25 @@ impl Shared {
                 let _guard = self.spares.lock().unwrap_or_else(|e| e.into_inner());
                 self.spare_wanted.notify_all();
             }
+            self.main.stopped();
             let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
             self.look_now.notify_all();
         }
+    }
+
+    pub(crate) fn main_calls(&self) -> &Calls {
+        &self.main
+    }
+
+    /// Wakes the main thread, which sleeps as a worker or as a spare, to
+    /// make calls instead.
+    pub(crate) fn want_main_thread(&self) {
+        {
+            let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+            self.wakeup.notify_all();
+        }
+        let _guard = self.spares.lock().unwrap_or_else(|e| e.into_inner());
+        self.spare_wanted.notify_all();
     }
 
     /// Makes `call`, the `count`th of the worker with the slot `index`,
@@ -386,7 +408,7 @@ impl Shared {
             let shared = self.clone();
             let started = std::thread::Builder::new()
                 .name(format!("hex-spare-{index}"))
-                .spawn(move || work(&shared, deque, index));
+                .spawn(move || work(&shared, deque, index, false));
             if started.is_err() {
                 // No thread to be had: the worker goes on itself when it
                 // steps aside.
@@ -403,8 +425,9 @@ impl Shared {
 
     /// For a worker a spare runs in place of: gives its tasks to the
     /// others, then waits until it is wanted again, as a spare itself, or
-    /// the scheduler stops.
-    fn step_aside(&self, local: &Worker<Queued>) {
+    /// the scheduler stops. Gives whether this is the main thread, wanted
+    /// for its calls meanwhile: another thread then has to wait here.
+    fn step_aside(&self, local: &Worker<Queued>) -> bool {
         self.empty_next();
         // Counted in `queued` already.
         while let Some(task) = local.pop() {
@@ -427,6 +450,10 @@ impl Shared {
             self.empty_next();
         }
         while spares.wanted == 0 && !self.stop.load(Ordering::SeqCst) {
+            if self.main.wants_this_thread() {
+                spares.parked -= 1;
+                return true;
+            }
             spares = self
                 .spare_wanted
                 .wait(spares)
@@ -434,6 +461,7 @@ impl Shared {
         }
         spares.wanted = spares.wanted.saturating_sub(1);
         spares.parked -= 1;
+        false
     }
 }
 
@@ -491,6 +519,14 @@ fn scheduler() -> Option<*const Shared> {
     LOCAL.with(|local| local.borrow().as_ref().map(|(shared, _, _)| *shared))
 }
 
+/// The scheduler of the running worker, which lives while the task that
+/// asks does.
+pub(crate) fn current() -> Option<&'static Shared> {
+    // SAFETY: a worker's scheduler lives while the worker runs, and the
+    // caller is on a worker until it returns.
+    scheduler().map(|shared| unsafe { &*shared })
+}
+
 /// Whether another thread may run at the same time as the running code:
 /// it is not a task of a scheduler with one worker. A `Shared` update
 /// waits a little for the lock only then.
@@ -523,13 +559,40 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
     shared.inject(task);
 }
 
-fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
+/// Runs tasks on this thread until the scheduler stops, as the worker
+/// `index`; as a spare that waits first when `aside`. The main thread stops
+/// earlier once it is wanted for calls of its own, and makes those
+/// ([`crate::main_thread`]), while a new thread goes on in its place.
+fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize, aside: bool) {
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), worker, index))));
     let mut tick = 0u32;
     // The blocking calls this worker has made.
     let mut calls = 0u64;
+    let step_aside = || {
+        LOCAL.with(|local| {
+            let local = local.borrow();
+            let (_, worker, _) = local.as_ref().expect("on a worker");
+            shared.step_aside(worker)
+        })
+    };
+    // Whether the main thread leaves as a waiting spare.
+    let mut spare = aside && step_aside();
     'tasks: loop {
         if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+        // The index first: the other workers look no further.
+        if index == 0 && shared.main.wants_this_thread() {
+            shared.empty_next();
+            let own = LOCAL.with(|local| local.take());
+            let (_, deque, _) = own.expect("on a worker");
+            let others = shared.clone();
+            let thread = std::thread::Builder::new()
+                .name("hex-worker-0".to_string())
+                .spawn(move || work(&others, deque, 0, spare))
+                .expect("cannot start a thread to run tasks beside the main thread");
+            shared.main.serve(&shared.stop);
+            let _ = thread.join();
             break;
         }
         tick = tick.wrapping_add(1);
@@ -564,11 +627,7 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
             // the task goes on wherever a worker is free, and this one
             // waits as a spare.
             shared.inject(task);
-            LOCAL.with(|local| {
-                let local = local.borrow();
-                let (_, worker, _) = local.as_ref().expect("on a worker");
-                shared.step_aside(worker);
-            });
+            spare = step_aside();
             continue 'tasks;
         }
         // SAFETY: the task switched back, so nothing runs on it now.
@@ -653,6 +712,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         look_now: Condvar::new(),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
+        main: Calls::new(),
     });
     let first = new_task(Box::new(main), Arc::as_ptr(&shared))?;
     shared.inject(Box::into_raw(first));
@@ -664,10 +724,10 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
             // A `Worker` is `Send`: each thread takes its own.
             std::thread::Builder::new()
                 .name(format!("hex-worker-{i}"))
-                .spawn(move || work(&shared, deque, i))
+                .spawn(move || work(&shared, deque, i, false))
         })
         .collect::<io::Result<_>>()?;
-    work(&shared, own, 0);
+    work(&shared, own, 0, false);
     for thread in threads {
         let _ = thread.join();
     }

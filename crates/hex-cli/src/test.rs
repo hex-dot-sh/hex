@@ -562,7 +562,7 @@ pub(crate) fn build_tests(
     name: &str,
     binary: &Path,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
     build: Build,
     adjust: &mut dyn FnMut(&mut hex_types::Resolution) -> bool,
 ) -> Result<bool, u8> {

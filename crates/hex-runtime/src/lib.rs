@@ -37,6 +37,7 @@ pub mod http;
 pub mod io;
 pub mod json;
 pub mod log;
+pub mod main_thread;
 pub mod markdown;
 pub mod net;
 pub mod num;

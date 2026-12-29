@@ -17,13 +17,21 @@ use hex_types::native::{self, MARKER};
 use crate::cli;
 use hex_codegen::target::Target;
 
-/// Static libraries to link, one per native crate that built.
+/// A native crate, ready to be linked.
+pub(crate) struct NativeLib {
+    pub(crate) archive: PathBuf,
+    /// For the linker: the system libraries and frameworks the crate and
+    /// what it depends on ask for, and where to look for them.
+    pub(crate) flags: Vec<String>,
+}
+
+/// What to link, one per native crate that built.
 pub(crate) fn prepare(
     package_dir: &Path,
     deps: &[DepRoot],
     release: bool,
     target: Target,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<Vec<NativeLib>, String> {
     let mut libs = Vec::new();
     libs.extend(prepare_one(package_dir, release, target)?);
     for dep in deps {
@@ -109,7 +117,7 @@ fn prepare_one(
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<NativeLib>, String> {
     let Some(found) = NativeCrate::read(package_dir)? else {
         return Ok(None);
     };
@@ -151,9 +159,12 @@ fn prepare_one(
 /// `hex` that built them.
 const PREBUILT: &str = "prebuilt";
 
+/// Beside a prebuilt `lib.a`: the flags to link it with, one to a line.
+const PREBUILT_FLAGS: &str = "link.txt";
+
 /// The prebuilt library of the crate in `crate_dir` for `target`, when it
 /// has one built by this `hex`; otherwise why not.
-fn prebuilt(crate_dir: &Path, target: Target) -> Result<PathBuf, String> {
+fn prebuilt(crate_dir: &Path, target: Target) -> Result<NativeLib, String> {
     let dir = crate_dir.join(PREBUILT);
     let name = target.prebuilt_name();
     let Ok(info) = std::fs::read_to_string(dir.join("hex.toml")) else {
@@ -172,7 +183,12 @@ fn prebuilt(crate_dir: &Path, target: Target) -> Result<PathBuf, String> {
     }
     let lib = dir.join(name).join("lib.a");
     if lib.is_file() {
-        return Ok(lib);
+        // Not there when the crate asks for no library.
+        let flags = std::fs::read_to_string(dir.join(name).join(PREBUILT_FLAGS));
+        return Ok(NativeLib {
+            archive: lib,
+            flags: flags.map_or_else(|_| Vec::new(), |f| f.lines().map(String::from).collect()),
+        });
     }
     let mut have: Vec<String> = Target::PREBUILT
         .iter()
@@ -232,9 +248,28 @@ pub(crate) fn build_prebuilt(
         let rel = format!("{root}/{name}/lib.a");
         let dest = stage.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
-        std::fs::copy(&lib, &dest)
-            .map_err(|e| format!("cannot copy `{}`: {}", lib.display(), cli::io_text(&e)))?;
+        std::fs::copy(&lib.archive, &dest).map_err(|e| {
+            format!(
+                "cannot copy `{}`: {}",
+                lib.archive.display(),
+                cli::io_text(&e)
+            )
+        })?;
         files.push(rel);
+        // Where the libraries are on this machine says nothing about
+        // another one.
+        let flags: Vec<&str> = lib
+            .flags
+            .iter()
+            .map(String::as_str)
+            .filter(|flag| !flag.starts_with("-L") && !flag.starts_with("-F"))
+            .collect();
+        if !flags.is_empty() {
+            let rel = format!("{root}/{name}/{PREBUILT_FLAGS}");
+            std::fs::write(stage.join(&rel), flags.join("\n") + "\n")
+                .map_err(|e| cli::io_text(&e))?;
+            files.push(rel);
+        }
     }
     let info = format!(
         "# Written by `hex publish --native-targets`: the libraries in this\n\
@@ -762,11 +797,7 @@ fn scan_exports(
     let mut exports = Vec::new();
     let mut offset = 0usize;
     while let Some(abs) = find_plain_export(clean, offset) {
-        let after = if clean[abs..].starts_with("#[export(blocking)]") {
-            abs + "#[export(blocking)]".len()
-        } else {
-            abs + "#[export]".len()
-        };
+        let after = abs + export_at(&clean[abs..]).map_or(0, str::len);
         if cfg_test_on_item(clean, abs) {
             offset = after;
             continue;
@@ -809,28 +840,33 @@ fn scan_exports(
     let mut at = 0;
     while let Some(found) = clean[at..].find("#[export(") {
         let abs = at + found;
-        if !clean[abs..].starts_with("#[export(blocking)]") {
+        let Some(form) = export_at(&clean[abs..]) else {
             return Err(format!(
-                "`{}`: write `#[export]` or `#[export(blocking)]`",
+                "`{}`: write `#[export]`, `#[export(blocking)]`, or `#[export(main_thread)]`",
                 display_at(path, clean, abs)
             ));
-        }
-        at = abs + "#[export(blocking)]".len();
+        };
+        at = abs + form.len();
     }
     Ok(exports)
 }
 
+/// The forms of `#[export]`. None is a prefix of another, as each ends in
+/// its bracket.
+const EXPORTS: [&str; 3] = ["#[export]", "#[export(blocking)]", "#[export(main_thread)]"];
+
+/// The form of `#[export]` that `text` starts with.
+fn export_at(text: &str) -> Option<&'static str> {
+    EXPORTS.into_iter().find(|form| text.starts_with(form))
+}
+
 fn find_plain_export(text: &str, from: usize) -> Option<usize> {
     let rest = &text[from..];
-    let blocking = rest.find("#[export(blocking)]").map(|at| from + at);
-    // `#[export]` includes the bracket, so it is not a prefix of
-    // `#[export(blocking)]`.
-    let plain = rest.find("#[export]").map(|at| from + at);
-    match (blocking, plain) {
-        (Some(blocking), Some(plain)) => Some(blocking.min(plain)),
-        (Some(at), None) | (None, Some(at)) => Some(at),
-        (None, None) => None,
-    }
+    EXPORTS
+        .iter()
+        .filter_map(|form| rest.find(form))
+        .min()
+        .map(|at| from + at)
 }
 
 fn display_at(path: &Path, text: &str, index: usize) -> String {
@@ -1165,7 +1201,7 @@ fn cargo_staticlib(
     release: bool,
     target: Target,
     locked: bool,
-) -> Result<PathBuf, String> {
+) -> Result<NativeLib, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(
             "cannot run `cargo` to build `{}`; install the Rust toolchain",
@@ -1198,6 +1234,8 @@ fn cargo_staticlib(
         .join("target")
         .join("hex-tools");
     crate::link::cargo_for(&mut cmd, target, &tools)?;
+    // Last: what follows `--` is for rustc.
+    cmd.arg("--").arg("--print=native-static-libs");
     let output = match cmd.output() {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1235,12 +1273,93 @@ fn cargo_staticlib(
             manifest.parent().unwrap_or(manifest).display()
         ));
     }
-    staticlib_path(&stdout).ok_or_else(|| {
+    let archive = staticlib_path(&stdout).ok_or_else(|| {
         format!(
             "cargo built `{}` but did not report a static library",
             manifest.display()
         )
+    })?;
+    Ok(NativeLib {
+        archive,
+        flags: link_flags(&stdout),
     })
+}
+
+/// The libraries of the C and Rust standard libraries, which every program
+/// is linked with as its target needs ([`crate::link`]). `synchronization`
+/// is of Windows: `zig` has no library of that name, only what it holds.
+const STANDARD: [&str; 12] = [
+    "-lSystem",
+    "-lc",
+    "-lm",
+    "-ldl",
+    "-lrt",
+    "-lutil",
+    "-lpthread",
+    "-lgcc",
+    "-lgcc_s",
+    "-lgcc_eh",
+    "-lunwind",
+    "-lsynchronization",
+];
+
+/// The flags to link a static library with, from what cargo reported while
+/// it built it: where its build scripts say to look, then the libraries
+/// rustc lists in a note, `native-static-libs: -lSDL3 -framework Metal`. A
+/// static library does not hold them, and does not say so itself.
+fn link_flags(stdout: &str) -> Vec<String> {
+    const NOTE: &str = "native-static-libs: ";
+    let mut flags: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        let Some(start) = line.find("\"linked_paths\":[") else {
+            continue;
+        };
+        let paths = &line[start + "\"linked_paths\":".len()..];
+        for path in json_array(paths) {
+            // `native=/opt/lib`, or a path alone.
+            let flag = match path.split_once('=') {
+                Some(("framework", dir)) => format!("-F{dir}"),
+                Some(("native" | "all", dir)) => format!("-L{dir}"),
+                Some(("dependency" | "crate", _)) => continue,
+                _ => format!("-L{path}"),
+            };
+            if !flags.contains(&flag) {
+                flags.push(flag);
+            }
+        }
+    }
+    let Some(note) = stdout.lines().find_map(|line| {
+        let rest = &line[line.find(NOTE)? + NOTE.len()..];
+        // To the end of the text or of its line, as JSON writes them.
+        rest.split(['"', '\\']).next()
+    }) else {
+        return flags;
+    };
+    let mut words = note.split_whitespace();
+    while let Some(word) = words.next() {
+        if word == "-framework" {
+            if let Some(name) = words.next() {
+                flags.extend([word.to_string(), name.to_string()]);
+            }
+        } else if !STANDARD.contains(&word) {
+            flags.push(word.to_string());
+        }
+    }
+    flags
+}
+
+/// The strings of the JSON array that `text` starts with.
+fn json_array(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text.strip_prefix('[').unwrap_or("");
+    while let Some(body) = rest.trim_start_matches([',', ' ']).strip_prefix('"') {
+        let Some(value) = read_json_string(body) else {
+            break;
+        };
+        out.push(unescape(&value));
+        rest = &body[value.len() + 1..];
+    }
+    out
 }
 
 fn rendered_errors(stdout: &str) -> String {
@@ -1661,6 +1780,36 @@ pub fn after(text: String) -> String { text + "\"" }
         assert_eq!(clean.matches("#[export]").count(), 1, "{clean}");
         assert!(clean.contains("fn first<'a>(a: &'a str"), "{clean}");
         assert!(!clean.contains('"'), "{clean}");
+    }
+
+    #[test]
+    fn link_flags_are_those_of_the_crate() {
+        let lines = concat!(
+            r#"{"reason":"build-script-executed","linked_libs":["dylib=SDL3"],"linked_paths":["native=/opt/a b/lib","framework=/Library/F","dependency=/x","/plain"],"env":[["A","b"]]}"#,
+            "\n",
+            r#"{"reason":"build-script-executed","linked_libs":[],"linked_paths":["native=/opt/a b/lib"]}"#,
+            "\n",
+            r#"{"reason":"compiler-message","message":{"rendered":"note: native-static-libs: -lSDL3 -framework Metal -framework AppKit -lobjc -lSystem -lc -lm\n\n","message":"native-static-libs: -lSDL3"}}"#,
+        );
+        assert_eq!(
+            link_flags(lines),
+            [
+                "-L/opt/a b/lib",
+                "-F/Library/F",
+                "-L/plain",
+                "-lSDL3",
+                "-framework",
+                "Metal",
+                "-framework",
+                "AppKit",
+                "-lobjc",
+            ]
+        );
+        assert!(link_flags(r#"{"reason":"build-finished","success":true}"#).is_empty());
+        // Windows: what Rust's standard library asks for by a name that
+        // `zig` does not have is left out.
+        let windows = r#"{"message":"native-static-libs: -lws2_32 -lsynchronization -lgdi32"}"#;
+        assert_eq!(link_flags(windows), ["-lws2_32", "-lgdi32"]);
     }
 
     #[test]

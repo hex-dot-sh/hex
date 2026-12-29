@@ -366,7 +366,7 @@ fn compile(
     dir: &Path,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
     purpose: Purpose,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
@@ -479,7 +479,7 @@ fn compile_file(
     stem: &str,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
     purpose: Purpose,
     fresh: Option<Fresh>,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
@@ -746,7 +746,7 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
 ) -> Result<(), String> {
     let host = Target::host();
     emit_for(program, stem, opt, host, false, output, root, natives)
@@ -763,7 +763,7 @@ pub(crate) fn emit_for(
     windowed: bool,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
 ) -> Result<(), String> {
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;

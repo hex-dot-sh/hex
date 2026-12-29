@@ -66,6 +66,7 @@ extern "C" {
     fn hex_native_panic(message: *const u8, len: u64);
     fn hex_native_placeholder() -> *mut Header;
     fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+    fn hex_on_main_thread(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
 }
 
 /// An immortal object returned when an exported function panics, so the
@@ -93,7 +94,20 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// Runs `work` as a blocking call of this Hex task. `true` means
 /// the call panicked and the message is already recorded on this thread.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
-    match run_blocking(work) {
+    guard_elsewhere(work, hex_blocking)
+}
+
+/// Runs `work` on the main thread of the program while this Hex task
+/// waits. `true` means as in [`guard_blocking`].
+pub fn guard_main_thread(work: impl FnOnce() + Send + 'static) -> bool {
+    guard_elsewhere(work, hex_on_main_thread)
+}
+
+/// A call of the runtime that runs `work(ctx)` before it returns.
+type Elsewhere = unsafe extern "C" fn(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+
+fn guard_elsewhere(work: impl FnOnce() + Send + 'static, runner: Elsewhere) -> bool {
+    match run_job(work, runner) {
         Ok(()) => false,
         Err(message) => {
             fail(message);
@@ -116,8 +130,11 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     "rust panic".to_string()
 }
 
-fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
-    // The runtime makes the call before `hex_blocking` returns, so its
+fn run_job<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+    runner: Elsewhere,
+) -> Result<R, String> {
+    // The runtime makes the call before `runner` returns, so its
     // result is kept in the job itself.
     let mut job = Box::new(Job {
         work: Some(Box::new(work)),
@@ -125,14 +142,14 @@ fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
     });
     unsafe extern "C" fn trampoline<R: Send + 'static>(ctx: *mut u8) {
         let job = unsafe { &mut *(ctx as *mut Job<R>) };
-        let work = job.work.take().expect("the blocking job runs once");
+        let work = job.work.take().expect("the job runs once");
         let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
         job.result = Some(match value {
             Ok(value) => Ok(value),
             Err(payload) => Err(panic_message(&payload)),
         });
     }
-    unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    unsafe { runner(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
     job.result.take().expect("the runtime made the call")
 }
 

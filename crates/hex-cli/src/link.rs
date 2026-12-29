@@ -144,14 +144,15 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 }
 
 /// Links the program's objects with the runtime into `output` for
-/// `target`. `natives` are static libraries from `[native]` crates (T108).
+/// `target`. `natives` are the `[native]` crates (T108), with the libraries
+/// they need.
 /// A `windowed` program for Windows opens no console window (D403).
 pub(crate) fn link(
     target: Target,
     windowed: bool,
     objects: &[PathBuf],
     runtime: &Path,
-    natives: &[PathBuf],
+    natives: &[crate::native::NativeLib],
     output: &Path,
 ) -> Result<(), String> {
     let kind = linker(target, Target::host());
@@ -182,8 +183,8 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos | Os::Windows => cc.arg(native),
-            Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
+            Os::Macos | Os::Windows => cc.arg(&native.archive),
+            Os::Linux => cc.arg(with_weak_personality(&native.archive, &objects[0], i)?),
         };
     }
     if target.os == Os::Windows && !natives.is_empty() {
@@ -192,6 +193,10 @@ pub(crate) fn link(
         cc.arg(runtime);
     }
     cc.arg("-o").arg(output);
+    // After the archives that need them.
+    for native in natives {
+        cc.args(&native.flags);
+    }
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
