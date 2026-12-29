@@ -42,9 +42,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use hex_ffi::{export, opaque, record, Bytes, HexOpaque};
+use hex_ffi::{export, opaque, record, Bytes};
+
+use crate::value::{self, abi, or_failed, Any, Borrowed, Func, Opaque, Own};
 
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "starts processes and waits for them")]
 mod unix;
 #[cfg(unix)]
 use unix::Real;
@@ -341,36 +344,18 @@ pub fn process_mock_calls(mock: &ProcessMock) -> Vec<Call> {
 
 /// Runs `closure`, through `call`, with `mock` answering the processes it
 /// starts, as `hex_fs_memory_run` does with files.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, and `closure` a live closure that `call`
-/// runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_process_mock_run(
-    mock: *mut crate::object::Header,
-    closure: *mut crate::object::Header,
-    call: u64,
-) -> *mut crate::object::Header {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: crate::unwind::Entry =
-        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
-    // SAFETY: a live mock, held by the caller during the call.
-    let mocks = unsafe { ProcessMock::borrow(mock.cast()) }.mocks.clone();
-    let scope = crate::scope::Cancel::with_context(mocks);
-    // SAFETY: the call takes over a reference to the closure.
-    let result = scope.run(|| unsafe {
-        crate::object::hex_inc(closure);
-        crate::unwind::enter(call, closure as usize, 0)
-    });
-    match result {
-        Some(object) => object as *mut crate::object::Header,
-        None => crate::scope::failed(),
-    }
+#[abi]
+pub fn hex_process_mock_run(
+    mock: Opaque<'_, ProcessMock>,
+    closure: Borrowed<'_, Func>,
+    call: value::Call,
+) -> Own<Any> {
+    let scope = crate::scope::Cancel::with_context(mock.mocks.clone());
+    or_failed(call.run_in(&scope, closure))
 }
 
 #[cfg(all(test, unix))]
+#[allow(unsafe_code, reason = "asks the system about the processes it started")]
 mod tests {
     use super::unix::Status;
     use super::*;

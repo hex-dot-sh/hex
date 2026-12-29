@@ -210,6 +210,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
 
 ---
 
@@ -13266,3 +13267,34 @@ dijawab D377 (`0.1.0-pre.1`).
   `box` the type `Shared.t<array<int>>`", di file mana pun.
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
+
+
+## [2026-12-29] D422. `unsafe` runtime hanya di modul inti
+- **Konteks:** `unsafe` tersebar di 48 file `crates/hex-runtime/src`. Hampir
+  semuanya hanya membaca argumen dari kode Hex dan membuat hasilnya, dan
+  setiap salinan pola itu bisa salah sendiri.
+- **Keputusan:**
+  1. `value.rs` memberi nilai Hex sebagai tipe Rust yang aman: yang dipinjam,
+     yang dimiliki, closure, dan hasil. `node.rs` menyimpan bentuk `Json.t`,
+     `http/slot.rs` slot stream, `system.rs` panggilan sistem.
+  2. Fungsi yang dipanggil kode Hex ditulis sebagai fungsi aman dengan
+     `#[abi]` (`hex-ffi-macros`); macro itu membuat pintu masuk
+     `extern "C"`-nya. Nama, ABI dan kepemilikan tidak berubah.
+  3. `lib.rs` memakai `#![deny(unsafe_code)]`. Modul yang boleh ditandai di
+     sana dengan alasannya, dan setiap blok `unsafe` di dalamnya wajib punya
+     komentar `SAFETY`.
+- **Mengapa bukan `#[export]`:** ia mengganti nama simbol, menyalin string dan
+  array, dan membungkus setiap panggilan dengan penangkap panic. Itu cocok
+  untuk paket pengguna, tetapi mengubah ABI dan kecepatan fungsi inti. Yang
+  sudah memakainya (sqlite, toml, regex dan lain-lain) dibiarkan.
+- **Pengaman:** `tests/unsafe_code.rs` menyimpan daftar modulnya.
+  `tests/signatures.rs` mencocokkan setiap fungsi `#[abi]` dengan tabel
+  codegen, deklarasi di `lib/`, dan daftar argumen yang diambil alih.
+  Setiap tipe milik stdlib harus berpasangan dengan tepat satu tipe Rust, dan
+  fungsi tanpa deklarasi harus ada di daftar dengan alasannya.
+- **Kunci dan menunggu:** `std::sync::Mutex` tidak boleh dipegang selama task
+  menunggu, karena task bisa lanjut di thread lain. Yang dipakai sambil
+  menunggu memakai `gate.rs`.
+- **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
+  tidak membuktikan bahwa codegen melepas nilai yang sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use crate::object::Header;
+use crate::value::abi;
 
 /// The key mixed into every hash. `1` keeps it from being zero. Under
 /// `HEX_STATS` it is fixed, so that a `HashMap` probes the same way on
@@ -36,24 +36,20 @@ fn finish(hash: u64) -> i64 {
     (hash & 0x7fff_ffff_ffff_ffff) as i64
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_i64(value: i64) -> i64 {
+#[abi]
+pub fn hex_hash_i64(value: i64) -> i64 {
     finish(mix(seed(), value as u64))
 }
 
-hex_ffi::wide_abi! {
-    #[no_mangle]
-    pub extern "C" fn hex_hash_i128(value: i128) -> i64 {
-        let bits = value as u128;
-        finish(mix(mix(seed(), bits as u64), (bits >> 64) as u64))
-    }
+#[abi]
+pub fn hex_hash_i128(value: i128) -> i64 {
+    let bits = value as u128;
+    finish(mix(mix(seed(), bits as u64), (bits >> 64) as u64))
 }
 
-hex_ffi::wide_abi! {
-    #[no_mangle]
-    pub extern "C" fn hex_hash_u128(value: u128) -> i64 {
-        finish(mix(mix(seed(), value as u64), (value >> 64) as u64))
-    }
+#[abi]
+pub fn hex_hash_u128(value: u128) -> i64 {
+    finish(mix(mix(seed(), value as u64), (value >> 64) as u64))
 }
 
 fn f64_bits(value: f64) -> u64 {
@@ -77,45 +73,37 @@ fn f32_bits(value: f32) -> u64 {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_f64(value: f64) -> i64 {
+#[abi]
+pub fn hex_hash_f64(value: f64) -> i64 {
     finish(mix(seed(), f64_bits(value)))
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_f32(value: f32) -> i64 {
+#[abi]
+pub fn hex_hash_f32(value: f32) -> i64 {
     finish(mix(seed(), f32_bits(value)))
 }
 
 /// Mixes `next` into `acc`. The sign bit is left for [`hex_hash_finish`].
-#[no_mangle]
-pub extern "C" fn hex_hash_mix(acc: i64, next: i64) -> i64 {
+#[abi]
+pub fn hex_hash_mix(acc: i64, next: i64) -> i64 {
     mix(acc as u64, next as u64) as i64
 }
 
-#[no_mangle]
-pub extern "C" fn hex_hash_finish(hash: i64) -> i64 {
+#[abi]
+pub fn hex_hash_finish(hash: i64) -> i64 {
     finish(hash as u64)
 }
 
 /// The hash of the bytes of `object`.
-///
-/// # Safety
-///
-/// `object` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_hash_string(object: *const Header) -> i64 {
-    hash_slice(crate::string::bytes(&object))
+#[abi]
+pub fn hex_hash_string(object: &str) -> i64 {
+    hash_slice(object.as_bytes())
 }
 
 /// The hash of the bytes of `object`.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_hash_bytes(object: *const Header) -> i64 {
-    hash_slice(crate::bytes::bytes(object))
+#[abi]
+pub fn hex_hash_bytes(object: &[u8]) -> i64 {
+    hash_slice(object)
 }
 
 fn hash_slice(data: &[u8]) -> i64 {
@@ -135,12 +123,9 @@ fn hash_slice(data: &[u8]) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{hex_dec, live_objects, test_lock};
 
     #[test]
     fn floats_strings_and_sign() {
-        let _lock = test_lock();
-        let before = live_objects();
         assert_eq!(hex_hash_f64(0.0), hex_hash_f64(-0.0));
         assert_eq!(
             hex_hash_f64(f64::NAN),
@@ -158,17 +143,8 @@ mod tests {
         assert!(hex_hash_i64(-1) >= 0);
         assert!(hex_hash_i128(-99) >= 0);
         assert_eq!(hex_hash_u128(7), hex_hash_u128(7));
-        unsafe {
-            let a = crate::string::hex_string_new(b"ab".as_ptr(), 2);
-            let b = crate::string::hex_string_new(b"ab".as_ptr(), 2);
-            let c = crate::string::hex_string_new(b"ba".as_ptr(), 2);
-            assert_eq!(hex_hash_string(a), hex_hash_string(b));
-            assert_ne!(hex_hash_string(a), hex_hash_string(c));
-            assert!(hex_hash_string(a) >= 0);
-            hex_dec(a);
-            hex_dec(b);
-            hex_dec(c);
-        }
-        assert_eq!(live_objects(), before);
+        assert_eq!(hex_hash_string("ab"), hex_hash_bytes(b"ab"));
+        assert_ne!(hex_hash_string("ab"), hex_hash_string("ba"));
+        assert!(hex_hash_string("ab") >= 0);
     }
 }

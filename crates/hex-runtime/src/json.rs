@@ -2,12 +2,8 @@
 //! stdlib (`lib/core/Json.hex`) builds the value and parses; printing it in
 //! Hex made a string for every character it quoted and every value.
 //!
-//! A value is the compiler's object for a constructor of the stdlib's
-//! `node`, in the order declared: `Null`, `Boolean(bool)`, `Integer(int)`,
-//! `Number(float)`, `Text(string)`, `List(array<node>)`,
-//! `Fields(array<(string, node)>)` and `Unsigned(u64)`: a tag after the
-//! header, then the field.
-//! A member is a tuple of the key and the value.
+//! A value is an object of the stdlib's `node`, which [`crate::node`]
+//! reads and makes.
 //!
 //! `Json.parse` (T97, D76) builds those objects here, with `sonic-rs`,
 //! whose serde visitor makes each value as it reads it: one object per
@@ -24,127 +20,103 @@ use std::fmt;
 
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
-use crate::array::{len, object_at};
-use crate::object::{hex_alloc, hex_dec, DropFn, Header, HEADER_SIZE};
-use crate::string::{bytes, string_of};
-
-const TAG: usize = HEADER_SIZE;
-const FIELD: usize = HEADER_SIZE + 8;
-
-unsafe fn tag(object: *const Header) -> u32 {
-    crate::object::constructor(object) as u32
-}
-
-unsafe fn field<T>(object: *const Header, at: usize) -> T {
-    ((object as *const u8).add(FIELD + at) as *const T).read()
-}
+use crate::node::{self, DropMember, DropNode, Drops, Json, Node, View};
+use crate::value::{abi, text, Own, Text};
 
 /// What is left to write, last first.
-enum Step {
-    Value(*const Header),
-    Member(*const Header),
-    Raw(&'static [u8]),
+enum Step<'a> {
+    Value(Node<'a>),
+    Member(&'a str, Node<'a>),
+    Raw(&'static str),
 }
 
 /// `text` as a JSON string: only `"`, `\` and control characters are
 /// escaped (D48).
-pub fn quote(out: &mut Vec<u8>, text: &[u8]) {
+pub fn quote(out: &mut String, text: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push(b'"');
-    let mut plain = 0;
-    for (i, &b) in text.iter().enumerate() {
-        let escaped: &[u8] = match b {
-            b'"' => b"\\\"",
-            b'\\' => b"\\\\",
-            b'\n' => b"\\n",
-            b'\r' => b"\\r",
-            b'\t' => b"\\t",
-            8 => b"\\b",
-            12 => b"\\f",
-            0..=31 => b"",
-            _ => continue,
-        };
-        out.extend_from_slice(&text[plain..i]);
-        plain = i + 1;
-        if escaped.is_empty() {
-            out.extend_from_slice(b"\\u00");
-            out.push(HEX[(b >> 4) as usize]);
-            out.push(HEX[(b & 15) as usize]);
-        } else {
-            out.extend_from_slice(escaped);
+    let special = |b: u8| b < 32 || b == b'"' || b == b'\\';
+    out.push('"');
+    // Most strings have nothing to escape, and are written whole.
+    let mut rest = text;
+    while let Some(at) = rest.bytes().position(special) {
+        out.push_str(&rest[..at]);
+        match rest.as_bytes()[at] {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            b => {
+                out.push_str("\\u00");
+                out.push(char::from(HEX[(b >> 4) as usize]));
+                out.push(char::from(HEX[(b & 15) as usize]));
+            }
         }
+        rest = &rest[at + 1..];
     }
-    out.extend_from_slice(&text[plain..]);
-    out.push(b'"');
+    out.push_str(rest);
+    out.push('"');
 }
 
 /// The compact text of `json`, a `Json.t` (`Json.print`, D48).
-///
-/// # Safety
-///
-/// `json` must be a live object of the stdlib's `node`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
-    let mut out = Vec::with_capacity(64);
+#[abi]
+pub fn hex_json_print(json: Node<'_>) -> Own<Text> {
+    let mut out = String::with_capacity(64);
     // A stack of its own, so nesting as deep as memory allows writes.
     let mut steps = vec![Step::Value(json)];
     while let Some(step) = steps.pop() {
         let value = match step {
             Step::Raw(text) => {
-                out.extend_from_slice(text);
+                out.push_str(text);
                 continue;
             }
-            Step::Member(pair) => {
-                quote(&mut out, bytes(&field::<*const Header>(pair, 0)));
-                out.push(b':');
-                field::<*const Header>(pair, 8)
+            Step::Member(key, value) => {
+                quote(&mut out, key);
+                out.push(':');
+                value
             }
             Step::Value(value) => value,
         };
-        match tag(value) {
-            0 => out.extend_from_slice(b"null"),
-            1 => {
-                let text: &[u8] = if field::<u8>(value, 0) != 0 {
-                    b"true"
-                } else {
-                    b"false"
-                };
-                out.extend_from_slice(text);
+        match value.view() {
+            View::Null => out.push_str("null"),
+            View::Boolean(value) => out.push_str(if value { "true" } else { "false" }),
+            View::Integer(value) => out.push_str(&value.to_string()),
+            View::Unsigned(value) => out.push_str(&value.to_string()),
+            // NaN and infinities have no JSON form (reference §8).
+            View::Number(x) if x.is_finite() => {
+                out.push_str(&crate::show::float_text(format!("{x:?}")));
             }
-            2 => out.extend_from_slice(field::<i64>(value, 0).to_string().as_bytes()),
-            7 => out.extend_from_slice(field::<u64>(value, 0).to_string().as_bytes()),
-            3 => {
-                // NaN and infinities have no JSON form (reference §8).
-                let x = field::<f64>(value, 0);
-                if x.is_finite() {
-                    out.extend_from_slice(crate::show::float_text(format!("{x:?}")).as_bytes());
-                } else {
-                    out.extend_from_slice(b"null");
-                }
+            View::Number(_) => out.push_str("null"),
+            View::Text(text) => quote(&mut out, text),
+            View::List(items) => {
+                out.push('[');
+                write_later(&mut steps, "]", items.map(Step::Value));
             }
-            4 => quote(&mut out, bytes(&field::<*const Header>(value, 0))),
-            tag @ (5 | 6) => {
-                let items = field::<*const Header>(value, 0);
-                let (open, close): (u8, &'static [u8]) =
-                    if tag == 5 { (b'[', b"]") } else { (b'{', b"}") };
-                out.push(open);
-                steps.push(Step::Raw(close));
-                for i in (0..len(items)).rev() {
-                    let item = object_at(items, i);
-                    steps.push(if tag == 5 {
-                        Step::Value(item)
-                    } else {
-                        Step::Member(item)
-                    });
-                    if i > 0 {
-                        steps.push(Step::Raw(b","));
-                    }
-                }
+            View::Fields(members) => {
+                out.push('{');
+                let members = members.map(|(key, value)| Step::Member(key, value));
+                write_later(&mut steps, "}", members);
             }
-            _ => unreachable!("a node"),
         }
     }
-    string_of(&out)
+    text(&out)
+}
+
+/// Puts `items`, with commas between them, and then `close` on `steps`.
+fn write_later<'a>(
+    steps: &mut Vec<Step<'a>>,
+    close: &'static str,
+    items: impl DoubleEndedIterator<Item = Step<'a>> + ExactSizeIterator,
+) {
+    steps.push(Step::Raw(close));
+    for (i, item) in items.enumerate().rev() {
+        steps.push(item);
+        if i > 0 {
+            steps.push(Step::Raw(","));
+        }
+    }
 }
 
 thread_local! {
@@ -190,69 +162,6 @@ const DEEPEST: u32 = 128;
 /// unoptimized build of `sonic-rs` takes several kilobytes a level.
 const STACK_MARGIN: usize = 64 << 10;
 
-/// The tags of `node`, in the order the stdlib declares them.
-const NULL: u64 = 0;
-const BOOLEAN: u64 = 1;
-const INTEGER: u64 = 2;
-const NUMBER: u64 = 3;
-const TEXT: u64 = 4;
-const LIST: u64 = 5;
-const FIELDS: u64 = 6;
-const UNSIGNED: u64 = 7;
-
-/// A reference this parse owns, released if the parse fails.
-struct Owned(*mut Header);
-
-impl Owned {
-    fn into_raw(self) -> *mut Header {
-        let raw = self.0;
-        std::mem::forget(self);
-        raw
-    }
-}
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: a reference this parse made and still holds.
-        unsafe { hex_dec(self.0) }
-    }
-}
-
-/// The drop functions of the objects a parse makes.
-#[derive(Clone, Copy)]
-struct Drops {
-    /// A `node` whose field is an object, as `Text`, `List` and `Fields`.
-    node: DropFn,
-    /// A member, a tuple of two objects.
-    member: DropFn,
-}
-
-/// A new object with tag `tag` and the 8-byte fields `fields`, as the
-/// compiler builds a constructor.
-fn object(tag: u64, fields: &[u64], drop: Option<DropFn>) -> Owned {
-    if fields.is_empty() {
-        // A constructor without fields is its value (D132).
-        return Owned(crate::object::no_fields(tag) as usize as *mut Header);
-    }
-    let size = FIELD + 8 * fields.len();
-    // SAFETY: room for the tag and the fields after the header, and `drop`
-    // releases what the compiler says those fields hold.
-    unsafe {
-        let object = hex_alloc(size as u64, drop);
-        let base = object as *mut u8;
-        (base.add(TAG) as *mut u64).write(tag);
-        for (i, field) in fields.iter().enumerate() {
-            (base.add(FIELD + 8 * i) as *mut u64).write(*field);
-        }
-        Owned(object)
-    }
-}
-
-/// A `node` whose field is the object `field`, which it takes over.
-fn holding(tag: u64, field: Owned, drops: Drops) -> Owned {
-    object(tag, &[field.into_raw() as u64], Some(drops.node))
-}
-
 /// Reads one value at `depth`: what `sonic-rs` calls for each value.
 #[derive(Clone, Copy)]
 struct Value {
@@ -261,9 +170,9 @@ struct Value {
 }
 
 impl<'de> DeserializeSeed<'de> for Value {
-    type Value = Owned;
+    type Value = Own<Json>;
 
-    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Owned, D::Error> {
+    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Own<Json>, D::Error> {
         d.deserialize_any(self)
     }
 }
@@ -287,130 +196,110 @@ impl Value {
 }
 
 impl<'de> Visitor<'de> for Value {
-    type Value = Owned;
+    type Value = Own<Json>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a JSON value")
     }
 
-    fn visit_unit<E>(self) -> Result<Owned, E> {
-        Ok(object(NULL, &[], None))
+    fn visit_unit<E>(self) -> Result<Own<Json>, E> {
+        Ok(node::null())
     }
 
-    fn visit_bool<E>(self, value: bool) -> Result<Owned, E> {
-        Ok(object(BOOLEAN, &[u64::from(value)], None))
+    fn visit_bool<E>(self, value: bool) -> Result<Own<Json>, E> {
+        Ok(node::boolean(value))
     }
 
-    fn visit_i64<E>(self, value: i64) -> Result<Owned, E> {
-        Ok(object(INTEGER, &[value as u64], None))
+    fn visit_i64<E>(self, value: i64) -> Result<Own<Json>, E> {
+        Ok(node::integer(value))
     }
 
-    fn visit_u64<E>(self, value: u64) -> Result<Owned, E> {
+    fn visit_u64<E>(self, value: u64) -> Result<Own<Json>, E> {
         // Whole, but not an `int`: `Unsigned`, as the stdlib's parser
         // makes when `Int.parse` fails and `U64.parse` does not (D209).
         Ok(match i64::try_from(value) {
-            Ok(value) => object(INTEGER, &[value as u64], None),
-            Err(_) => object(UNSIGNED, &[value], None),
+            Ok(value) => node::integer(value),
+            Err(_) => node::unsigned(value),
         })
     }
 
-    fn visit_f64<E>(self, value: f64) -> Result<Owned, E> {
+    fn visit_f64<E>(self, value: f64) -> Result<Own<Json>, E> {
         if value == 0.0 {
             // Maybe a negative zero, whose sign `sonic-rs` drops: see
             // `negative_zero`.
             ZERO.with(|z| z.set(true));
         }
-        Ok(object(NUMBER, &[value.to_bits()], None))
+        Ok(node::number(value))
     }
 
-    fn visit_str<E>(self, value: &str) -> Result<Owned, E> {
-        Ok(holding(
-            TEXT,
-            Owned(string_of(value.as_bytes())),
-            self.drops,
-        ))
+    fn visit_str<E>(self, value: &str) -> Result<Own<Json>, E> {
+        Ok(self.drops.text(text(value)))
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Owned, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Own<Json>, A::Error> {
         let item = self.deeper()?;
         let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
         while let Some(value) = seq.next_element_seed(item)? {
             items.push(value);
         }
-        Ok(holding(LIST, array(items), self.drops))
+        Ok(self.drops.list(items))
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Owned, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Own<Json>, A::Error> {
         let item = self.deeper()?;
-        let mut members: Vec<(Owned, Owned)> = Vec::new();
+        let mut members: Vec<(Own<Text>, Own<Json>)> = Vec::new();
         // Past a few members, where each key is, to find one seen before.
-        let mut places: Option<std::collections::HashMap<Vec<u8>, usize>> = None;
+        let mut places: Option<std::collections::HashMap<String, usize>> = None;
         while let Some(key) = map.next_key_seed(Key)? {
             let value = map.next_value_seed(item)?;
-            // SAFETY: the keys are live strings.
-            let text = unsafe { bytes(&key.0) };
+            let text: &str = &key;
             let seen = match &places {
                 Some(places) => places.get(text).copied(),
-                None => members
-                    .iter()
-                    .position(|(k, _)| unsafe { bytes(&k.0) } == text),
+                None => members.iter().position(|(k, _)| **k == *text),
             };
             match seen {
                 // The first place, the last value (D48).
                 Some(place) => members[place] = (key, value),
                 None => {
                     if let Some(places) = &mut places {
-                        places.insert(text.to_vec(), members.len());
+                        places.insert(text.to_string(), members.len());
                     }
                     members.push((key, value));
                     if places.is_none() && members.len() > 8 {
                         let found = members
                             .iter()
                             .enumerate()
-                            .map(|(i, (k, _))| (unsafe { bytes(&k.0) }.to_vec(), i))
+                            .map(|(i, (k, _))| (k.to_string(), i))
                             .collect();
                         places = Some(found);
                     }
                 }
             }
         }
-        let pairs = members
-            .into_iter()
-            .map(|(key, value)| {
-                let fields = [key.into_raw() as u64, value.into_raw() as u64];
-                object(0, &fields, Some(self.drops.member))
-            })
-            .collect();
-        Ok(holding(FIELDS, array(pairs), self.drops))
+        Ok(self.drops.fields(members))
     }
-}
-
-/// An array of objects that takes over `items`.
-fn array(items: Vec<Owned>) -> Owned {
-    let raw: Vec<*mut Header> = items.into_iter().map(Owned::into_raw).collect();
-    Owned(crate::array::of_objects(&raw))
 }
 
 /// Reads a key of an object as a string.
 struct Key;
 
 impl<'de> DeserializeSeed<'de> for Key {
-    type Value = Owned;
+    type Value = Own<Text>;
 
-    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Owned, D::Error> {
+    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Own<Text>, D::Error> {
         d.deserialize_str(self)
     }
 }
 
 impl<'de> Visitor<'de> for Key {
-    type Value = Owned;
+    type Value = Own<Text>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a key")
     }
 
-    fn visit_str<E>(self, value: &str) -> Result<Owned, E> {
-        Ok(Owned(string_of(value.as_bytes())))
+    fn visit_str<E>(self, value: &str) -> Result<Own<Text>, E> {
+        Ok(text(value))
     }
 }
 
@@ -419,99 +308,56 @@ impl<'de> Visitor<'de> for Key {
 /// [`hex_json_parsed`] is `true`. When `sonic-rs` refuses the text, it
 /// gives `Null` and [`hex_json_parsed`] is `false`, and the stdlib's parser
 /// reads the text again for the error (T97, D76).
-///
-/// # Safety
-///
-/// `text` must be a live string, and `node` and `member` the drop
-/// functions the compiler uses for an object of one object field and of
-/// two.
-#[no_mangle]
-pub unsafe extern "C" fn hex_json_parse(
-    text: *const Header,
-    node: DropFn,
-    member: DropFn,
-) -> *mut Header {
+#[abi]
+pub fn hex_json_parse(text: &str, node: DropNode, member: DropMember) -> Own<Json> {
     let value = Value {
-        drops: Drops { node, member },
+        drops: Drops::new(node, member),
         depth: 0,
     };
-    let source = bytes(&text);
     ZERO.with(|z| z.set(false));
-    let mut de = sonic_rs::Deserializer::from_slice(source);
+    let mut de = sonic_rs::Deserializer::from_slice(text.as_bytes());
     let parsed = value
         .deserialize(&mut de)
         .and_then(|json| de.end().map(|()| json))
         .ok()
-        .filter(|_| !(ZERO.with(Cell::get) && negative_zero(source)));
+        .filter(|_| !(ZERO.with(Cell::get) && negative_zero(text.as_bytes())));
     PARSED.with(|p| p.set(parsed.is_some()));
-    match parsed {
-        Some(json) => json.into_raw(),
-        None => object(NULL, &[], None).into_raw(),
-    }
+    parsed.unwrap_or_else(node::null)
 }
 
 /// Whether the last [`hex_json_parse`] of this task read its text.
-#[no_mangle]
-pub extern "C" fn hex_json_parsed() -> bool {
+#[abi]
+pub fn hex_json_parsed() -> bool {
     PARSED.with(Cell::get)
 }
 
 /// The characters of `chars` from `start` to `end`, as a string: for the
 /// parser, which collects characters (T91).
-///
-/// # Safety
-///
-/// `chars` must be a live array of `char`, and `start..end` within it.
-#[no_mangle]
-pub unsafe extern "C" fn hex_chars_string(
-    chars: *const Header,
-    start: i64,
-    end: i64,
-) -> *mut Header {
-    let data = crate::array::data(chars) as *const u32;
-    let mut out = Vec::with_capacity((end - start).max(0) as usize);
-    for i in start..end {
-        let c = char::from_u32(data.add(i as usize).read()).unwrap_or(char::REPLACEMENT_CHARACTER);
-        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-    string_of(&out)
+#[abi]
+pub fn hex_chars_string(chars: &[u32], start: i64, end: i64) -> Own<Text> {
+    let chars = &chars[start as usize..end.max(start) as usize];
+    let mut out = String::with_capacity(chars.len());
+    out.extend((chars.iter()).map(|c| char::from_u32(*c).unwrap_or(char::REPLACEMENT_CHARACTER)));
+    text(&out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{live_objects, test_lock, RELEASE};
-    use crate::string::hex_string_new;
-
-    /// The compiler's drop functions, for the tests: release the fields.
-    unsafe extern "C" fn drop_one(object: *mut Header, mode: u64) {
-        if mode == RELEASE {
-            hex_dec(field::<*mut Header>(object, 0));
-        }
-    }
-
-    unsafe extern "C" fn drop_two(object: *mut Header, mode: u64) {
-        if mode == RELEASE {
-            hex_dec(field::<*mut Header>(object, 0));
-            hex_dec(field::<*mut Header>(object, 8));
-        }
-    }
+    use crate::node::testing::drops;
+    use crate::object::{live_objects, test_lock};
 
     /// `text` parsed and printed, or `None` when the stdlib's parser
     /// must read it; no object is left either way.
     fn parsed(text: &str) -> Option<String> {
         let _lock = test_lock();
         let live = live_objects();
-        let printed = unsafe {
-            let source = hex_string_new(text.as_ptr(), text.len() as u64);
-            let json = hex_json_parse(source, drop_one, drop_two);
+        let printed = {
+            let (node, member) = drops();
+            let json = hex_json_parse(text, node, member);
             let ok = hex_json_parsed();
-            let printed = hex_json_print(json);
-            let shown = String::from_utf8(bytes(&printed).to_vec()).unwrap();
-            for object in [source, json, printed] {
-                hex_dec(object);
-            }
-            ok.then_some(shown)
+            let printed = hex_json_print(json.borrow().into());
+            ok.then(|| printed.to_string())
         };
         assert_eq!(live_objects(), live, "{text}: an object is left");
         printed
@@ -614,9 +460,9 @@ mod tests {
     }
 
     fn quoted(text: &str) -> String {
-        let mut out = Vec::new();
-        quote(&mut out, text.as_bytes());
-        String::from_utf8(out).unwrap()
+        let mut out = String::new();
+        quote(&mut out, text);
+        out
     }
 
     #[test]

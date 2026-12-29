@@ -254,7 +254,7 @@ impl Real {
     ) -> Result<Real, Failure> {
         // A child that closed its stdin is `EPIPE` for a write, as in Node,
         // not the end of this program.
-        crate::net::ignore_sigpipe();
+        crate::system::ignore_sigpipe();
         #[cfg(target_os = "macos")]
         let mut command = {
             let path = env.as_ref().map(|env| {

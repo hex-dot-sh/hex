@@ -22,6 +22,7 @@ use mio::event::Source;
 use mio::{Events, Interest, Poll, Registry, Token};
 
 use crate::task::{self, park, Waker};
+use crate::value::abi;
 
 /// The token of the reactor's own waker, which interrupts its poll when a
 /// timer is added.
@@ -302,8 +303,8 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
 
 /// `Task.sleep(~ms)`, for the stdlib (T69): gives whether the task was
 /// cancelled while it slept, as it then unwinds.
-#[no_mangle]
-pub extern "C" fn hex_task_sleep(ms: i64) -> bool {
+#[abi]
+pub fn hex_task_sleep(ms: i64) -> bool {
     // Under `Time.withFixed` the time passes on the frozen clock (D165).
     if let Some(cancelled) = crate::clock::sleep_fixed(ms) {
         return cancelled;

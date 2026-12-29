@@ -19,6 +19,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 use hex_ffi::{export, opaque, variant};
 use tz::TimeZone;
 
+use crate::value::abi;
+
 const MS_PER_DAY: i64 = 86_400_000;
 
 fn zone() -> &'static TimeZone {
@@ -76,14 +78,14 @@ fn local_to_utc_in(zone: &TimeZone, local: i64) -> i64 {
 }
 
 /// `Date.utcOffset(ms)`.
-#[no_mangle]
-pub extern "C" fn hex_date_offset(ms: i64) -> i64 {
+#[abi]
+pub fn hex_date_offset(ms: i64) -> i64 {
     offset_in(zone(), ms)
 }
 
 /// `Date.localToUtc(local)`.
-#[no_mangle]
-pub extern "C" fn hex_date_local_to_utc(local: i64) -> i64 {
+#[abi]
+pub fn hex_date_local_to_utc(local: i64) -> i64 {
     local_to_utc_in(zone(), local)
 }
 
@@ -115,8 +117,8 @@ static EMBEDDED: OnceLock<Embedded> = OnceLock::new();
 /// when the system has none, or not the zone asked for. A program built
 /// with `[build] tzdata = true` calls this as it starts (T165); naming
 /// `jiff_tzdb` here, and only here, is what puts the data in the binary.
-#[no_mangle]
-pub extern "C" fn hex_tzdata_install() {
+#[abi]
+pub fn hex_tzdata_install() {
     let _ = EMBEDDED.set(jiff_tzdb::get);
 }
 

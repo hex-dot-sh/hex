@@ -423,6 +423,67 @@ pub(crate) fn with_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8
     }
 }
 
+/// A number as `Show` writes it (D6).
+#[no_mangle]
+pub extern "C" fn hex_show_i64(n: i64) -> *mut Header {
+    string_of(digits(n.unsigned_abs(), n < 0, &mut [0; 20]))
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_u64(n: u64) -> *mut Header {
+    string_of(digits(n, false, &mut [0; 20]))
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_f64(x: f64) -> *mut Header {
+    with_float_text(x, string_of)
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_f32(x: f32) -> *mut Header {
+    with_float_text(x, string_of)
+}
+
+/// `a` followed by `b`, borrowing both.
+///
+/// # Safety
+///
+/// `a` and `b` must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat(a: *const Header, b: *const Header) -> *mut Header {
+    joined(&[a, b])
+}
+
+/// `a`, `b` and `c` one after the other, for a template of three parts
+/// (T91), borrowing them.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat3(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+) -> *mut Header {
+    joined(&[a, b, c])
+}
+
+/// The same for four parts.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat4(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+    d: *const Header,
+) -> *mut Header {
+    joined(&[a, b, c, d])
+}
+
 /// `a`, handed over, followed by the number as `Show` writes it, written
 /// straight after the text rather than made into a string first (R17).
 ///
@@ -515,6 +576,7 @@ unsafe fn text<V: Value>(object: &V) -> &str {
 }
 
 fn string(text: &str) -> *mut Header {
+    // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
@@ -917,6 +979,39 @@ mod tests {
     }
 
     #[test]
+    fn numbers_and_joined_strings_as_d6_writes_them() {
+        let _lock = test_lock();
+        let live = live_objects();
+        let text = |object: *mut Header| {
+            // SAFETY: a live string, released once it is read.
+            unsafe {
+                let text = String::from_utf8(bytes(&object).to_vec()).unwrap();
+                hex_dec(object);
+                text
+            }
+        };
+        assert_eq!(text(hex_show_i64(-42)), "-42");
+        assert_eq!(text(hex_show_u64(u64::MAX)), "18446744073709551615");
+        assert_eq!(text(hex_show_f64(1.0)), "1.0");
+        assert_eq!(text(hex_show_f64(25.141592653589793)), "25.141592653589793");
+        assert_eq!(text(hex_show_f64(1e21)), "1e21");
+        assert_eq!(text(hex_show_f64(-0.0)), "-0.0");
+        assert_eq!(text(hex_show_f64(f64::NAN)), "NaN");
+        assert_eq!(text(hex_show_f64(f64::NEG_INFINITY)), "-Infinity");
+        assert_eq!(text(hex_show_f32(1.5)), "1.5");
+        let (a, b) = (hex_show_i64(1), string_of(b"a longer string"));
+        // SAFETY: live strings.
+        unsafe {
+            assert_eq!(text(hex_string_concat(a, b)), "1a longer string");
+            assert_eq!(text(hex_string_concat3(a, b, a)), "1a longer string1");
+            assert_eq!(text(hex_string_concat4(a, a, b, a)), "11a longer string1");
+            hex_dec(a);
+            hex_dec(b);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
     fn slices_and_searches_agree_with_the_plain_functions() {
         let _lock = test_lock();
         let live = live_objects();
@@ -1026,8 +1121,8 @@ mod tests {
                 assert!(hex_string_eq(s, object) && hex_string_eq(object, s));
                 assert_eq!(hex_string_compare(s, object), 0);
                 assert_eq!(
-                    crate::hash::hex_hash_string(s),
-                    crate::hash::hex_hash_string(object)
+                    crate::hash::hex_hash_string(super::text(&s)),
+                    crate::hash::hex_hash_string(super::text(&object))
                 );
                 hex_dec(object);
             }

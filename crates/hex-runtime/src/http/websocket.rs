@@ -5,9 +5,8 @@
 //!   `101` answer's headers, with the `sec-websocket-accept` that
 //!   [`hex_ws_accept_key`] makes with SHA-1 and base64 (D200 (f)). The
 //!   server then hands the connection over ([`super::Stream::upgrade`]):
-//!   its descriptor, registered again (the server forgets its own handle
-//!   to it without closing it), its TLS state, and any bytes the client
-//!   sent after its request.
+//!   the socket itself, which the server's connection gives up, its TLS
+//!   state, and any bytes the client sent after its request.
 //! - **Reading:** one task (`Http.hex` starts it beside the handler) reads
 //!   frames with [`hex_ws_read`], whether or not the handler reads: pings
 //!   are answered, a close is answered, and messages are given whole,
@@ -27,20 +26,17 @@
 //! No extension (`permessage-deflate`) and no subprotocol is offered.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use mio::net::TcpStream;
 use mio::Interest;
 
-use crate::net::{handle, inner_of, release};
-use crate::object::Header;
+use crate::gate::{Gate, Gated};
 use crate::reactor::{register, Registration, Wait};
 use crate::scope::Cancel;
-use crate::task::Waker;
+use crate::value::{abi, blob, holding, text, Blob, Holding, Items, Own, Text};
 
 /// The GUID of RFC 6455 §1.3, appended to the client's key.
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -324,87 +320,6 @@ fn check_text(data: &[u8], checked: &mut usize) -> bool {
     }
 }
 
-/// One task at a time may hold it; others park until it is free. A
-/// cancelled task stops waiting.
-#[derive(Default)]
-struct Gate {
-    state: Mutex<GateState>,
-}
-
-#[derive(Default)]
-struct GateState {
-    held: bool,
-    waiting: VecDeque<Arc<Turn>>,
-}
-
-struct Turn {
-    woken: AtomicBool,
-    waker: Option<Waker>,
-}
-
-struct Held<'a>(&'a Gate);
-
-impl Gate {
-    fn lock_state(&self) -> MutexGuard<'_, GateState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Takes the gate, or gives `None` when the task was cancelled while
-    /// it waited.
-    fn enter(&self) -> Option<Held<'_>> {
-        loop {
-            let turn = {
-                let mut state = self.lock_state();
-                if !state.held {
-                    state.held = true;
-                    return Some(Held(self));
-                }
-                let turn = Arc::new(Turn {
-                    woken: AtomicBool::new(false),
-                    waker: Waker::current(),
-                });
-                state.waiting.push_back(turn.clone());
-                turn
-            };
-            let woken = if turn.waker.is_some() {
-                crate::scope::park_until(|| turn.woken.load(Ordering::Acquire))
-            } else {
-                while !turn.woken.load(Ordering::Acquire) {
-                    std::thread::yield_now();
-                }
-                true
-            };
-            if !woken {
-                let mut state = self.lock_state();
-                if turn.woken.load(Ordering::Acquire) {
-                    // Woken as the cancellation came: pass the turn on.
-                    wake_first(&mut state.waiting);
-                } else {
-                    state.waiting.retain(|t| !Arc::ptr_eq(t, &turn));
-                }
-                return None;
-            }
-        }
-    }
-}
-
-fn wake_first(waiting: &mut VecDeque<Arc<Turn>>) {
-    if let Some(next) = waiting.pop_front() {
-        next.woken.store(true, Ordering::Release);
-        if let Some(waker) = next.waker {
-            waker.wake();
-        }
-    }
-}
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.lock_state();
-        state.held = false;
-        wake_first(&mut state.waiting);
-    }
-}
-
 /// How the connection stands.
 #[derive(Default)]
 struct Flags {
@@ -425,13 +340,15 @@ pub struct Taken {
 }
 
 /// A WebSocket connection.
-pub(crate) struct Ws {
+pub struct Ws {
     // Dropped first: the reactor stops reporting before the socket closes.
     registration: Option<Registration>,
     stream: Option<TcpStream>,
     tls: Option<Mutex<Box<rustls::Connection>>>,
     max: usize,
-    reader: Mutex<(Reader, Instant, bool)>,
+    /// What the reader has read, when the last frame came and whether a
+    /// ping went out since.
+    reader: Gated<(Reader, Instant, bool)>,
     gate: Gate,
     flags: Mutex<Flags>,
     /// The scope of the reader's wait, cancelled to wake it.
@@ -453,7 +370,7 @@ impl Ws {
             stream: None,
             tls: None,
             max: 0,
-            reader: Mutex::new((Reader::default(), Instant::now(), false)),
+            reader: Gated::new((Reader::default(), Instant::now(), false)),
             gate: Gate::default(),
             flags: Mutex::new(Flags {
                 ended: true,
@@ -478,7 +395,7 @@ impl Ws {
             stream: Some(stream),
             tls: tls.map(Mutex::new),
             max,
-            reader: Mutex::new((Reader { buf, partial: None }, Instant::now(), false)),
+            reader: Gated::new((Reader { buf, partial: None }, Instant::now(), false)),
             gate: Gate::default(),
             flags: Mutex::new(Flags::default()),
             wake: Mutex::new(None),
@@ -686,11 +603,11 @@ impl Ws {
 
     /// The next message, as [`hex_ws_read`] gives it.
     fn read(&self) -> (i64, Vec<u8>) {
-        let Ok(mut guard) = self.reader.try_lock() else {
-            // Another task is reading: only `Http.hex`'s reader reads.
-            return (ENDED, Vec::new());
-        };
-        let (reader, last, pinged) = &mut *guard;
+        // Another task is reading: only `Http.hex`'s reader reads.
+        (self.reader.try_with(|state| self.read_with(state))).unwrap_or((ENDED, Vec::new()))
+    }
+
+    fn read_with(&self, (reader, last, pinged): &mut (Reader, Instant, bool)) -> (i64, Vec<u8>) {
         loop {
             if self.flags().ended {
                 return (ENDED, Vec::new());
@@ -785,10 +702,6 @@ impl Ws {
     }
 }
 
-unsafe extern "C" fn drop_ws(object: *mut Header, mode: u64) {
-    release::<Ws>(object, mode);
-}
-
 thread_local! {
     /// What the last [`hex_ws_read`] on this thread gave.
     static STATUS: Cell<i64> = const { Cell::new(ENDED) };
@@ -803,22 +716,15 @@ fn set_status(status: i64) {
 
 /// What the last [`hex_ws_read`] gave: [`GOT_TEXT`], [`GOT_BYTES`],
 /// [`ENDED`] or [`CANCELLED`].
-#[no_mangle]
-pub extern "C" fn hex_ws_status() -> i64 {
+#[abi]
+pub fn hex_ws_status() -> i64 {
     STATUS.with(Cell::get)
 }
 
 /// The `sec-websocket-accept` for the key `key`.
-///
-/// # Safety
-///
-/// `key` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_accept_key(key: *const Header) -> *mut Header {
-    let key = unsafe { std::str::from_utf8_unchecked(crate::string::bytes(&key)) };
-    let accept = accept_key(key);
-    // SAFETY: base64 is ASCII.
-    unsafe { crate::string::hex_string_new(accept.as_ptr(), accept.len() as u64) }
+#[abi]
+pub fn hex_ws_accept_key(key: &str) -> Own<Text> {
+    text(&accept_key(key))
 }
 
 /// The connections of a server that became WebSockets, which its shutdown
@@ -856,31 +762,22 @@ impl Open {
 /// WebSocket whose messages are at most `max` bytes. Gives a connection
 /// that has ended already when the request's connection cannot be
 /// upgraded or the answer did not go out.
-///
-/// # Safety
-///
-/// The arrays must be live arrays of strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_accept(
-    names: *const Header,
-    values: *const Header,
+#[abi]
+pub fn hex_ws_accept(
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
     max: i64,
-) -> *mut Header {
-    use crate::array::{len, object_at};
-    let ended = || handle(Arc::new(Ws::ended()), drop_ws);
+) -> Own<Holding<Ws>> {
+    let ended = || holding(Arc::new(Ws::ended()));
     let Some(slot) = super::stream_slot() else {
         return ended();
     };
     let mut head = String::from("HTTP/1.1 101 Switching Protocols\r\n");
-    unsafe {
-        for i in 0..len(names).min(len(values)) {
-            let (name, value) = (object_at(names, i), object_at(values, i));
-            let (name, value) = (super::hex::str_of(&name), super::hex::str_of(&value));
-            if !super::token(name) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
-                return ended();
-            }
-            head.push_str(&format!("{name}: {value}\r\n"));
+    for (name, value) in names.iter().zip(values.iter()) {
+        if !super::token(name) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return ended();
         }
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     let max = usize::try_from(max).unwrap_or(0);
@@ -889,7 +786,7 @@ pub unsafe extern "C" fn hex_ws_accept(
         Some((taken, open, stopping)) => {
             let ws = Arc::new(Ws::new(taken, max));
             open.add(&ws, stopping);
-            handle(ws, drop_ws)
+            holding(ws)
         }
         None => ended(),
     }
@@ -898,61 +795,36 @@ pub unsafe extern "C" fn hex_ws_accept(
 /// Reads the next message of `ws`: its bytes, with [`hex_ws_status`]
 /// telling text from bytes; empty, with [`ENDED`], once the connection
 /// has ended, or [`CANCELLED`] when the task was.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_read(ws: *const Header) -> *mut Header {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_read(ws: &Arc<Ws>) -> Own<Blob> {
     let (status, data) = ws.read();
     set_status(status);
-    unsafe { crate::bytes::hex_bytes_new(data.as_ptr(), data.len() as u64) }
+    blob(&data)
 }
 
 /// Sends `text` as a text message, unless the connection has ended.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `text` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_send_text(ws: *const Header, text: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
-    ws.send(TEXT, unsafe { crate::string::bytes(&text) });
+#[abi]
+pub fn hex_ws_send_text(ws: &Arc<Ws>, text: &str) {
+    ws.send(TEXT, text.as_bytes());
 }
 
 /// Sends `data` as a binary message, unless the connection has ended.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `data` live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_send_bytes(ws: *const Header, data: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
-    ws.send(BINARY, unsafe { crate::bytes::bytes(data) });
+#[abi]
+pub fn hex_ws_send_bytes(ws: &Arc<Ws>, data: &[u8]) {
+    ws.send(BINARY, data);
 }
 
 /// Sends a close with `code` and `reason`, unless one went out already;
 /// the reader then waits a little for the client's.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `reason` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_close(ws: *const Header, code: i64, reason: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_close(ws: &Arc<Ws>, code: i64, reason: &str) {
     let code = u16::try_from(code).unwrap_or(1000);
-    ws.close(code, unsafe { crate::string::bytes(&reason) });
+    ws.close(code, reason.as_bytes());
 }
 
 /// Ends the connection once its handler and reader are done.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_finish(ws: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_finish(ws: &Arc<Ws>) {
     ws.end();
 }
 
@@ -977,6 +849,41 @@ mod tests {
         out.extend_from_slice(&mask);
         out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
         out
+    }
+
+    /// The reader waits for hours, and may go on on another thread: no lock
+    /// is held meanwhile, and a second reader does not wait for it.
+    #[test]
+    fn nothing_is_locked_while_the_reader_waits() {
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            let ws = Arc::new(Ws::new(
+                Taken {
+                    stream: TcpStream::from_std(stream),
+                    tls: None,
+                    buf: Vec::new(),
+                },
+                100,
+            ));
+            let other = ws.clone();
+            crate::sched::spawn(move || {
+                while other.wake.lock().unwrap().is_none() {
+                    crate::reactor::sleep(Duration::from_millis(1));
+                }
+                assert!(other.reader.is_unlocked());
+                assert_eq!(other.read(), (ENDED, Vec::new()));
+                client
+                    .write_all(&masked(0x81, b"hi", [1, 2, 3, 4]))
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(ws.read(), (GOT_TEXT, b"hi".to_vec()));
+        })
+        .unwrap();
     }
 
     #[test]

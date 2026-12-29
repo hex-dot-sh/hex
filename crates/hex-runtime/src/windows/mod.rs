@@ -201,16 +201,6 @@ pub mod socket {
             let _ = set(s, IPPROTO_TCP, TCP_KEEPIDLE, seconds);
         }
     }
-
-    /// The stream of `s` once more, for whoever takes the socket over.
-    ///
-    /// # Safety
-    ///
-    /// Only one of the two may be dropped.
-    pub unsafe fn again(s: RawSocket) -> mio::net::TcpStream {
-        // SAFETY: as the caller promises.
-        unsafe { mio::net::TcpStream::from_raw_socket(s) }
-    }
 }
 
 /// `SYSTEMTIME`. In a zone: with `year` 0, the `day`-th (5: the last)

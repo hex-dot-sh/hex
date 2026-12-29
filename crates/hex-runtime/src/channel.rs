@@ -97,6 +97,7 @@ thread_local! {
 ///
 /// `end` must be a live end of a channel.
 unsafe fn channel<'a>(end: *mut Header) -> &'a Channel {
+    // SAFETY: a live end, which keeps its channel.
     unsafe { &*(*end.cast::<End>()).channel }
 }
 
@@ -189,6 +190,7 @@ pub unsafe extern "C" fn hex_channel_receiver(sender: *mut Header) -> *mut Heade
 /// live object whose reference the caller hands over.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_send_object(sender: *mut Header, value: *mut Header) -> bool {
+    // SAFETY: a live sender, and a reference that the caller hands over.
     unsafe {
         // It may outlive this task's arenas (T87): a new reference, out of
         // them, for the channel. Not yet shared, so this is a plain `dec`.
@@ -204,6 +206,7 @@ pub unsafe extern "C" fn hex_channel_send_object(sender: *mut Header, value: *mu
 /// `sender` must be a live sender of a channel of words.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_send_word(sender: *mut Header, value: i64) -> bool {
+    // SAFETY: a live sender.
     unsafe { send(channel(sender), value as u64) }
 }
 
@@ -212,6 +215,7 @@ pub unsafe extern "C" fn hex_channel_send_word(sender: *mut Header, value: i64) 
 /// `sender` must be a live sender of a channel of `float`s.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_send_float(sender: *mut Header, value: f64) -> bool {
+    // SAFETY: a live sender.
     unsafe { send(channel(sender), value.to_bits()) }
 }
 
@@ -239,6 +243,7 @@ pub unsafe extern "C" fn hex_channel_try_send_object(
     sender: *mut Header,
     value: *mut Header,
 ) -> i64 {
+    // SAFETY: a live sender, and a reference that the caller hands over.
     unsafe {
         let channel = channel(sender);
         // A look first, so that a value that cannot go in is neither
@@ -261,6 +266,7 @@ pub unsafe extern "C" fn hex_channel_try_send_object(
 /// `sender` must be a live sender of a channel of words.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_try_send_word(sender: *mut Header, value: i64) -> i64 {
+    // SAFETY: a live sender.
     unsafe { try_send(channel(sender), value as u64) }
 }
 
@@ -269,6 +275,7 @@ pub unsafe extern "C" fn hex_channel_try_send_word(sender: *mut Header, value: i
 /// `sender` must be a live sender of a channel of `float`s.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_try_send_float(sender: *mut Header, value: f64) -> i64 {
+    // SAFETY: a live sender.
     unsafe { try_send(channel(sender), value.to_bits()) }
 }
 
@@ -281,6 +288,7 @@ pub unsafe extern "C" fn hex_channel_try_send_float(sender: *mut Header, value: 
 /// `receiver` must be a live receiver of a channel of objects.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_take_object(receiver: *mut Header) -> *mut Header {
+    // SAFETY: a live receiver.
     match take(unsafe { channel(receiver) }) {
         Some(word) => word as *mut Header,
         None => (&raw const NOTHING).cast_mut(),
@@ -292,6 +300,7 @@ pub unsafe extern "C" fn hex_channel_take_object(receiver: *mut Header) -> *mut 
 /// `receiver` must be a live receiver of a channel of words.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_take_word(receiver: *mut Header) -> i64 {
+    // SAFETY: a live receiver.
     take(unsafe { channel(receiver) }).unwrap_or(0) as i64
 }
 
@@ -300,6 +309,7 @@ pub unsafe extern "C" fn hex_channel_take_word(receiver: *mut Header) -> i64 {
 /// `receiver` must be a live receiver of a channel of `float`s.
 #[no_mangle]
 pub unsafe extern "C" fn hex_channel_take_float(receiver: *mut Header) -> f64 {
+    // SAFETY: a live receiver.
     f64::from_bits(take(unsafe { channel(receiver) }).unwrap_or(0))
 }
 

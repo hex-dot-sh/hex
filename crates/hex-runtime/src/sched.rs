@@ -682,12 +682,23 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Whether the next [`spawn`] on this thread fails, as it does without
+    /// memory for a task.
+    pub(crate) static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Starts a task of the running scheduler from inside one of its tasks; it
 /// may run on any worker.
 pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let Some(shared) = scheduler() else {
         return Err(io::Error::other("spawn outside a scheduler's task"));
     };
+    #[cfg(test)]
+    if FAIL_SPAWN.take() {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
     // SAFETY: a worker's scheduler lives while the worker runs.
     let shared = unsafe { &*shared };
     let task = new_task(Box::new(work), shared)?;

@@ -34,16 +34,15 @@ pub mod form;
 pub(crate) mod h2;
 pub mod hex;
 pub mod parse;
+#[allow(
+    unsafe_code,
+    reason = "lends the request's stream to its handler, past its lifetime"
+)]
+mod slot;
 pub mod websocket;
 
 use std::io::{self, Read, Write};
-#[cfg(unix)]
-use std::net::Ipv6Addr;
 use std::net::{Ipv4Addr, SocketAddr};
-#[cfg(unix)]
-use std::os::fd::{AsRawFd, FromRawFd};
-#[cfg(windows)]
-use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -54,6 +53,8 @@ use mio::Interest;
 use crate::reactor::{register, Registration, Wait};
 use crate::scope::Cancel;
 use parse::{Chunked, Framing, Reject};
+pub use slot::stream_slot;
+use slot::with_stream;
 
 /// The limits of the server (D48, D59).
 #[derive(Clone, Debug)]
@@ -160,44 +161,6 @@ pub trait Stream {
     fn read_body(&mut self) -> Result<Option<Vec<u8>>, BodyStop> {
         Ok(None)
     }
-}
-
-/// The stream of the request running, which [`stream_slot`] finds: a
-/// context of the request's scope, so it follows the task to any worker.
-pub struct StreamSlot(Mutex<Option<*mut (dyn Stream + 'static)>>);
-
-// SAFETY: the stream is used only by the request's own task, while the
-// server holds it (see `with_stream`), and the pointer is cleared first.
-unsafe impl Send for StreamSlot {}
-unsafe impl Sync for StreamSlot {}
-
-impl StreamSlot {
-    /// Runs `f` with the stream, if the request still has one.
-    pub fn with<T>(&self, f: impl FnOnce(&mut dyn Stream) -> T) -> Option<T> {
-        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: set by `with_stream` to a stream that outlives the slot
-        // being set; the lock keeps it from being cleared meanwhile.
-        slot.map(|stream| f(unsafe { &mut *stream }))
-    }
-}
-
-/// The stream of the request running on this task, if its server can
-/// stream.
-pub fn stream_slot() -> Option<Arc<StreamSlot>> {
-    crate::scope::context::<StreamSlot>()
-}
-
-/// Runs `handler` for `request` with `stream` as where it may write as it
-/// goes.
-fn with_stream(handler: &Handler, request: Request, stream: &mut dyn Stream) -> Response {
-    // SAFETY: only the lifetime changes; the slot is cleared below, before
-    // `stream` goes.
-    let stream: *mut (dyn Stream + 'static) = unsafe { std::mem::transmute(stream) };
-    let slot = Arc::new(StreamSlot(Mutex::new(Some(stream))));
-    let scope = Cancel::with_context(slot.clone());
-    let answer = scope.run(|| handler(request));
-    *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    answer
 }
 
 /// An answer written as it is made, with chunked transfer (HTTP/1.1).
@@ -356,20 +319,12 @@ impl Stream for Chunks<'_> {
             self.failed = true;
             return None;
         }
-        // The WebSocket takes the descriptor itself over and registers it
-        // again: the server stops having it reported now, and lets go of
-        // its own `TcpStream` without closing it once the request is done
-        // (`Conn::taken`). One descriptor per connection, as the limit of
-        // connections counts them (D120).
-        let _ = crate::reactor::deregister_source(&mut self.conn.stream);
-        // SAFETY: the descriptor stays open: `connection` forgets the
-        // server's stream once it sees `taken`, so only this one closes it.
-        #[cfg(unix)]
-        let stream = unsafe { TcpStream::from_raw_fd(self.conn.stream.as_raw_fd()) };
-        // SAFETY: as above.
-        #[cfg(windows)]
-        let stream = unsafe { crate::windows::socket::again(self.conn.stream.as_raw_socket()) };
-        self.conn.taken = true;
+        // The WebSocket takes the stream over and registers it again: the
+        // server stops having it reported now, and has none to close once
+        // the request is done. One descriptor per connection, as the limit
+        // of connections counts them (D120).
+        let mut stream = self.conn.stream.take()?;
+        let _ = crate::reactor::deregister_source(&mut stream);
         self.upgraded = true;
         let taken = websocket::Taken {
             stream,
@@ -521,7 +476,7 @@ pub fn shutdown_all() -> bool {
 /// A listener on `port` on every address, IPv6 and IPv4 when it can (D59.3),
 /// as `Net.listen` with no host uses it; 0 picks a free port.
 pub(crate) fn listen_any(port: u16) -> io::Result<TcpListener> {
-    match listen_v6(port) {
+    match crate::system::listen_v6(port) {
         Ok(listener) => Ok(listener),
         Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))),
     }
@@ -532,8 +487,8 @@ pub fn bind(port: u16) -> io::Result<Server> {
     // A client that goes away while its answer is written, as one reading
     // an event stream does, gives `EPIPE`; it must not end the server
     // (T213).
-    crate::net::ignore_sigpipe();
-    let listener = match listen_v6(port) {
+    crate::system::ignore_sigpipe();
+    let listener = match crate::system::listen_v6(port) {
         Ok(listener) => listener,
         Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?,
     };
@@ -543,7 +498,7 @@ pub fn bind(port: u16) -> io::Result<Server> {
 /// Listens on `port` on 127.0.0.1 alone, as `hex verify --play` does
 /// (stdlib §7); 0 picks a free port.
 pub fn bind_loopback(port: u16) -> io::Result<Server> {
-    crate::net::ignore_sigpipe();
+    crate::system::ignore_sigpipe();
     server_on(TcpListener::bind(SocketAddr::from((
         Ipv4Addr::LOCALHOST,
         port,
@@ -567,58 +522,6 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
         state,
         tls: None,
     })
-}
-
-/// A listener on `[::]` that takes IPv4 too.
-#[cfg(windows)]
-fn listen_v6(port: u16) -> io::Result<TcpListener> {
-    let listener = crate::windows::socket::listen_v6(port)?;
-    listener.set_nonblocking(true)?;
-    Ok(TcpListener::from_std(listener))
-}
-
-/// A listener on `[::]` that takes IPv4 too.
-#[cfg(unix)]
-fn listen_v6(port: u16) -> io::Result<TcpListener> {
-    // SAFETY: plain socket calls on a socket this function owns until it
-    // hands it to `TcpListener`.
-    unsafe {
-        let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let listener = std::net::TcpListener::from_raw_fd(fd);
-        let set = |option, value: libc::c_int| {
-            let ok = libc::setsockopt(
-                fd,
-                if option == libc::IPV6_V6ONLY {
-                    libc::IPPROTO_IPV6
-                } else {
-                    libc::SOL_SOCKET
-                },
-                option,
-                (&raw const value).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            );
-            if ok < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        };
-        set(libc::IPV6_V6ONLY, 0)?;
-        set(libc::SO_REUSEADDR, 1)?;
-        let mut address: libc::sockaddr_in6 = std::mem::zeroed();
-        address.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-        address.sin6_port = port.to_be();
-        address.sin6_addr.s6_addr = Ipv6Addr::UNSPECIFIED.octets();
-        let size = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
-        if libc::bind(fd, (&raw const address).cast(), size) < 0 || libc::listen(fd, 1024) < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        listener.set_nonblocking(true)?;
-        Ok(TcpListener::from_std(listener))
-    }
 }
 
 impl Server {
@@ -711,15 +614,13 @@ enum Stop {
 }
 
 struct Conn {
-    stream: TcpStream,
+    /// `None` once a WebSocket has taken it (T214).
+    stream: Option<TcpStream>,
     registration: Registration,
     /// Bytes read and not used yet.
     buf: Vec<u8>,
     /// The TLS connection over `stream`, for HTTPS.
     tls: Option<Box<rustls::Connection>>,
-    /// A WebSocket owns `stream`'s descriptor now (T214): it must not be
-    /// closed with the connection.
-    taken: bool,
 }
 
 /// Waits as a TLS step asks, until `deadline`.
@@ -772,7 +673,9 @@ pub(crate) fn with_read_buffer<R>(read: impl FnOnce(&mut [u8]) -> R) -> R {
 impl Conn {
     /// Reads more into `buf`, waiting until `deadline`.
     fn fill(&mut self, deadline: Instant) -> Result<usize, Stop> {
-        let (stream, buf) = (&self.stream, &mut self.buf);
+        let (Some(stream), buf) = (&self.stream, &mut self.buf) else {
+            return Err(Stop::Closed);
+        };
         if let Some(tls) = self.tls.as_mut() {
             loop {
                 let step = with_read_buffer(|chunk| {
@@ -794,7 +697,8 @@ impl Conn {
         }
         loop {
             let read = with_read_buffer(|chunk| {
-                let read = (&*stream).read(chunk);
+                let mut stream = stream;
+                let read = stream.read(chunk);
                 if let Ok(n) = read {
                     buf.extend_from_slice(&chunk[..n]);
                 }
@@ -817,9 +721,12 @@ impl Conn {
     }
 
     fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
+        let Some(mut stream) = self.stream.as_ref() else {
+            return Err(Stop::Closed);
+        };
         if let Some(tls) = self.tls.as_mut() {
             loop {
-                match crate::tls::write(tls, &self.stream, &mut bytes) {
+                match crate::tls::write(tls, stream, &mut bytes) {
                     crate::tls::Step::Ready(_) => return Ok(()),
                     crate::tls::Step::Wait(readable) => {
                         wait_tls(&self.registration, readable, deadline)?
@@ -830,7 +737,7 @@ impl Conn {
             }
         }
         while !bytes.is_empty() {
-            match self.stream.write(bytes) {
+            match stream.write(bytes) {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => bytes = &bytes[n..],
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -859,10 +766,13 @@ impl Conn {
                 self.write_all(body, deadline)
             };
         }
+        let Some(mut stream) = self.stream.as_ref() else {
+            return Err(Stop::Closed);
+        };
         let mut sent = 0;
         while sent < head.len() {
             let parts = [io::IoSlice::new(&head[sent..]), io::IoSlice::new(body)];
-            match self.stream.write_vectored(&parts) {
+            match stream.write_vectored(&parts) {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => sent += n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -883,17 +793,19 @@ impl Conn {
     /// writing, then reads what is left for a moment, so the close does not
     /// reset the connection and lose the answer.
     fn close(mut self) {
+        let Some(stream) = &self.stream else {
+            return;
+        };
         let deadline = Instant::now() + Duration::from_millis(500);
         if let Some(tls) = self.tls.as_mut() {
             // TLS's own end first, so the client knows the answer is whole.
-            while let Some(crate::tls::Step::Wait(readable)) = crate::tls::close(tls, &self.stream)
-            {
+            while let Some(crate::tls::Step::Wait(readable)) = crate::tls::close(tls, stream) {
                 if wait_tls(&self.registration, readable, deadline).is_err() {
                     break;
                 }
             }
         }
-        let _ = self.stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut drained = 0;
         while drained < 256 * 1024 {
             self.buf.clear();
@@ -940,11 +852,10 @@ fn connection(
         None => None,
     };
     let mut conn = Conn {
-        stream,
+        stream: Some(stream),
         registration,
         buf: Vec::new(),
         tls,
-        taken: false,
     };
     // The TLS handshake and the head of the first request come within the
     // header time from the start (D120, R10); later requests within the
@@ -987,9 +898,8 @@ fn connection(
                 registration,
                 buf,
                 tls,
-                taken: _,
             } = conn;
-            if let Some(tls) = tls {
+            if let (Some(stream), Some(tls)) = (stream, tls) {
                 h2::serve(stream, registration, *tls, buf, state, limits, handler);
             }
             return;
@@ -1009,14 +919,7 @@ fn connection(
                 }
                 return;
             }
-            Err(None) => {
-                if conn.taken {
-                    // The WebSocket closes the descriptor.
-                    let Conn { stream, .. } = conn;
-                    std::mem::forget(stream);
-                }
-                return;
-            }
+            Err(None) => return,
         }
     }
 }
