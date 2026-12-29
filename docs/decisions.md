@@ -13300,5 +13300,9 @@ dijawab D377 (`0.1.0-pre.1`).
   Android sebelum web, butir 7 (a), dan waktu butir 8. Rencananya, termasuk
   butir 1–3, diajukan sekaligus dan tidak ada yang ditolak.
   Butir 4 (a), dengan SDL terbaru.
+- **Perubahan Damaera (2026-12-29):** engine untuk 2D, 3D dan console, dan
+  butir 5 menjadi bentuk seperti paket `Ui`: `update` dengan pesan, dan
+  `view` yang mengembalikan pohon. Gaya Godot sempat dipilih, lalu diganti
+  di hari yang sama. Rancangannya di `docs/plan-game.md`.
 - **Status:** diputuskan, belum selesai dibuat. Yang masih terbuka hanya
   usulan di butir 8.

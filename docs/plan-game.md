@@ -20,9 +20,9 @@ engine-nya ada di repo game itu sendiri.
 | Program browser, dan JavaScript milik paket | ada di branch `wasm`, digabung sesudah v0.1.0 (D393) |
 | `bool` di jembatan Rust | ada di branch `wasm`, belum di `main` |
 | `Task` dan `Channel` di browser | belum ada; diputuskan di atas JSPI (lihat "Web") |
-| Panggilan yang tetap di main thread | ada di worktree `game-native`, belum di-commit (GE2) |
+| Panggilan yang tetap di main thread | ada di branch `game-native` (GE2) |
 | Program iOS dan Android | belum ada di branch mana pun |
-| Library sistem dari crate ikut di-link | ada di worktree `game-native`, belum di-commit (GE1) |
+| Library sistem dari crate ikut di-link | ada di branch `game-native` (GE1) |
 
 Prototipe `Ui` di desktop menemukan dua celah terakhir yang sama (D174 di
 branch `wasm`), jadi keduanya bukan hanya untuk game.
@@ -96,7 +96,7 @@ disiapkan per platform (Metal, Direct3D 12, Vulkan), dan web butuh versi
 sendiri. Tidak masuk versi pertama. Belum dicoba.
 
 **Suara:** buffer bawaan di mesin itu 1.024 frame pada 48 kHz, sekitar 21 ms.
-Untuk panen berirama perlu diperkecil, dan diukur di GE4.
+Paket `game` meminta 512 frame, sekitar 11 ms; angka ukurnya di bagian GE4.
 
 Harga pilihan ini:
 
@@ -106,62 +106,166 @@ Harga pilihan ini:
 - SDL ikut target macOS di mesin pembuatnya (di uji ini 26.5). Supaya
   program jalan di macOS lama, `MACOSX_DEPLOYMENT_TARGET` harus diatur.
 
-## Bentuk API
+## Bentuk API: mirip `Ui`, untuk 2D, 3D dan console
 
-Pemain engine menulis tiga hal: keadaan awal, `update`, dan `view`.
+Diputuskan Damaera, 2026-12-29: engine harus bisa 2D dan 3D seperti Heaps,
+dan game untuk console, dengan bentuk seperti paket `Ui`: `update` dengan
+pesan, dan `view` yang mengembalikan pohon. Ini jawaban ketiga di hari yang
+sama. Yang pertama `init`, `update`, `view`; yang kedua gaya Godot, dengan
+`Node.behavior` dan `Signal`, yang ternyata tidak terasa familiar.
 
 ```rescript
-type model = {x: float, y: float}
+// src/level.hex; coin, model dan init tidak ditulis di sini
+type msg = Step(float) | Take(int) | Hurt
 
-let farmer = Game.tile("warga.png", 0, 2)
-
-let update = (game, m) => {
-  if game->Game.isDown(Space) {
-    game->Game.play("cangkul.wav")
+let update = (game, m: model, msg) =>
+  switch msg {
+  | Step(delta) => {...m, hero: game->Hero.step(m.hero, delta)}
+  | Take(id) => {...m, coins: m.coins->Array.filter(c => c.id != id), score: m.score + 1}
+  | Hurt => {...m, hero: {...m.hero, lives: m.hero.lives - 1}}
   }
-  let step = if game->Game.isDown(Right) { 1.5 } else { 0.0 }
-  {...m, x: m.x + step}
-}
 
-let view = m => [farmer->Game.sprite(~x=m.x, ~y=m.y)]
+let coin = c =>
+  Game.area(Box(8.0, 8.0), ~color=Rgb(255, 221, 87), ~at=c.at, ~by="hero", ~onTouch=Take(c.id))
+  ->Game.key(c.id)
 
-pub let main = (_: array<string>) =>
-  Game.run({init: {x: 0.0, y: 80.0}, update, view}, ~title="Ladang")
+let view = m =>
+  Game.group([
+    Game.wall(Box(400.0, 16.0), ~color=Rgb(70, 78, 96), ~y=-16.0),
+    Hero.view(m.hero),
+    Game.group(m.coins->Array.map(coin)),
+    Game.area(Box(8.0, 4.0), ~color=Rgb(230, 80, 80), ~x=100.0, ~by="hero", ~onTouch=Hurt),
+    Game.layer([Game.label(`Koin: ${m.score}`, ~align=Left, ~x=-150.0, ~y=80.0)]),
+  ])
 ```
 
-- **Langkah tetap.** `update` jalan 60 kali per detik, `view` sekali per
-  gambar. Kecepatan game tidak bergantung pada layar, dan test memberi hasil
-  yang sama setiap kali.
-- **`game`** membawa input dan mencatat yang diminta, seperti suara. Bentuk
-  ini sama dengan `app` di paket `Ui`.
-- **`view` mengembalikan nilai.** Engine menulis semua sprite ke satu
-  `Bytes` dan menyeberang ke Rust sekali per frame, karena `Vec` disalin
-  setiap menyeberang.
-- **Test tanpa jendela:** `GameTest` menekan tombol, memajukan sekian
-  langkah, lalu memeriksa keadaan dan sprite.
-- **Isi versi pertama,** hanya yang dipakai game pertama: sprite dari atlas,
-  kamera, urutan gambar, teks bitmap, keyboard, gamepad, suara, dan
-  simpanan. Animasi dan peta dibuat di Hex di atas sprite.
-- **Suara dan irama.** Panen berirama butuh waktu suara yang tepat, jadi
-  engine memberi posisi musik, bukan hanya `play`. Selisih suara dan input
-  diukur di langkah pertama.
-- `type model` harus ditulis di atas `update`. Kalau di bawah, compiler
-  bisa mengira modelnya tipe milik engine yang juga punya `x` dan `y`.
+```rescript
+// src/hero.hex; tipe t dan size tidak ditulis di sini
+pub let step = (game, me: t, delta) => {
+  let fall = if me.isOnFloor && game->Game.isDown(Space) { 160.0 } else { me.fall - 400.0 * delta }
+  let x = if game->Game.isDown(ArrowRight) { 60.0 * delta } else { 0.0 }
+  let hit = game->Game.slide(me.at, size, ~x, ~y=fall * delta)
+  {...me, at: hit.at, isOnFloor: hit.isOnFloor, fall: if hit.isOnFloor || hit.isOnCeiling { 0.0 } else { fall }}
+}
 
-### Siapa yang memegang loop
+pub let view = (me: t) =>
+  Game.body(size, ~nodes=[Game.sprite("hero.png")], ~at=me.at, ~id="hero")
+```
 
-| | Program menulis loop sendiri | `init`, `update`, `view` |
+- **Sentuhan menjadi pesan:** `~onTouch=Take(c.id)`, seperti `~onPress` di
+  `Ui`. Tidak ada `Signal`.
+- **`view` bukan fungsi gambar.** Ia mengembalikan pohon; engine yang
+  menggambar.
+- **Seluruh game satu nilai.** Dites: simpan dan muat lewat JSON, lalu maju
+  lagi, memberi hasil yang sama. Main bersama lewat jaringan butuh ini.
+- **Langkah tetap:** `Step(delta)` datang 60 kali per detik di layar apa pun.
+  Gambar di antara dua langkah ada di antara kedua tempatnya.
+- **Tempat dan rupa:** `~at` menerima tempat dari model, `~x` dan `~y`
+  dihitung dari sana. Bentuk dengan `~color` langsung terlihat; `~nodes`
+  untuk gambar di dalamnya.
+- **`y` ke atas,** di 2D dan 3D, dengan (0, 0) di tengah layar.
+- **`Game.wall`** menahan, **`Game.body`** bergerak dengan `Game.slide`, dan
+  **`Game.area`** hanya merasakan. Bentuknya baru kotak. Lereng, benda yang
+  berputar dan benda yang saling dorong belum ada; yang terakhir butuh mesin
+  fisika, dan dependency besar ditanyakan dulu.
+- **Tombol** dibaca dari `game`: `game->Game.isDown(ArrowRight)`, dengan nama
+  `KeyboardEvent.code` di browser. Tombol gamepad dibaca dengan cara yang
+  sama (`PadSouth`), dan `Game.direction` menyatukan panah, WASD, d-pad dan
+  stik kiri. Pemetaan tombol ke aksi, dan beberapa pemain dengan gamepad
+  masing-masing, belum dirancang.
+- **Kekurangannya:** `update` tumbuh bersama game dan harus dipecah per file,
+  seperti `Hero.step`; benda dalam daftar perlu `key`; dan `~by="hero"`
+  adalah teks, jadi salah ketik tidak ditolak compiler.
+
+Waktu satu langkah paketnya tanpa gambar, `--release`, M3 Pro yang sibuk:
+1.000 benda bergerak 0,15 sampai 0,18 ms, 10.000 benda 1,7 sampai 2,0 ms.
+Satu langkah punya 16,7 ms.
+
+### Isi engine (diajukan)
+
+Yang sudah ada di paket: `sprite`, `rect`, `label`, `layer`, `camera`,
+`background`, `body`, `wall`, `area` dan `group`. Sisanya usulan nama.
+
+| | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
-| Desktop | bisa | bisa |
-| Web dengan JSPI | bisa | bisa |
-| Test, langkah tetap | dikerjakan tiap game | dikerjakan engine |
-| Muat ulang aset, jeda | dikerjakan tiap game | dikerjakan engine |
+| Tampilan | `sprite`, `animation`, `tiles`, `label`, `shape`, `particles` | `model`, `mesh`, `sprite3d`, `particles3d` |
+| Kamera | `camera`: ikut node, zoom, batas, guncang | `camera3d`: sudut pandang, arah |
+| Cahaya | tidak ada | `sun`, `lamp`, `spot`, `sky` |
+| Tabrakan | `body`, `wall`, `area` | bentuk 3D untuk ketiganya |
+| Layar | `layer`: tetap di layar, untuk skor dan menu | sama |
+| Suara | `sound`, `music` | suara yang punya tempat |
 
-**Usulan: `init`, `update`, `view`,** dengan loop di dalam paket. Kodenya
-Hex biasa yang menunggu frame berikutnya, dan dengan JSPI bentuknya sama di
-desktop dan web. Biaya jeda bukan alasan memilih: sekali per frame, sekitar
-0,06 µs. Kalau JSPI batal, game tidak berubah; hanya isi `Game.run` untuk
-web yang diganti dengan closure.
+Bukan bagian dari `view`: `Tween`, `Timer`, `Save`, `Random`, `Online` dan
+`Play` (dulu `GameTest`). Menu dan tombol lengkap, shader buatan pemakai, tulang yang
+dicampur dan editor tidak masuk rencana awal.
+
+### Jaringan (diajukan)
+
+Damaera, 2026-12-29: game sekarang kadang memakai jaringan. Modulnya
+`Online`, bukan `Net`, karena `Net` sudah ada di Hex.
+
+- **Layanan** (papan skor, simpanan awan, masuk akun) cukup dengan `Http.fetch`
+  yang sudah ada, di task lain supaya gambar tidak tertahan.
+- **Main bersama:** server yang menentukan. Pemain mengirim tombolnya, bukan
+  posisinya; game bergerak dulu tanpa menunggu, lalu dicocokkan dengan jawaban
+  server. Server menjalankan script yang sama tanpa jendela.
+- **Pengangkut:** UDP (`Dgram`) di desktop dan mobile. Browser tidak punya
+  UDP, jadi web memakai WebSocket. Server WebSocket sudah ada di Hex; klien
+  WebSocket untuk desktop belum.
+- **Console:** jaringan harus lewat layanan pemilik console.
+
+Dicoba 2026-12-29 di satu mesin: server UDP dan empat pemain dalam satu
+program Hex, dengan tipe pesan dan aturan gerak yang sama di kedua sisi.
+24.000 pesan bolak-balik selesai dalam 0,5 sampai 0,7 detik (M3 Pro, JSON,
+`--release`), dan tebakan pemain tidak pernah berbeda dari server. Paket
+hilang dan jeda internet belum dicoba.
+
+Dijaga sejak versi pertama supaya tidak perlu ditulis ulang: langkah tetap,
+`Input` per pemain, `Random` dengan benih, dan game bisa jalan tanpa jendela.
+`Online` sendiri dibuat sesudah game 2D pertama bisa dimainkan.
+
+### Lima gaya yang dibandingkan
+
+Damaera meminta beberapa pilihan (2026-12-29). Game mini yang sama (jalan,
+lompat, ambil koin) ditulis dalam lima gaya, 2D dan 3D, dan semuanya jalan
+di Hex dengan paket tiruan. Waktunya untuk memindahkan 10.000 benda satu
+langkah, dengan `--release` dan runtime rilis, di M3 Pro yang sibuk.
+
+| Gaya | Seperti | Waktu | Di Hex |
+| --- | --- | --- | --- |
+| Fungsi gambar | LÖVE, raylib, PICO-8 | 0,07 ms | pas; `for` biasa untuk menggambar |
+| Gambar sebagai nilai | Elm, React | 0,07 ms | pas; menggabung array terasa kaku |
+| Pohon objek | Godot, Heaps | 2,2 ms | keadaan harus lewat `Shared` |
+| Objek dengan `update` sendiri | Unity | 0,8 ms | bisa lewat closure; antarobjek sulit |
+| Komponen | Bevy ECS | 0,2 ms | record dengan field opsional; tanpa query |
+
+Dua gaya pertama memakai `update` yang sama; waktunya hanya untuk `update`.
+
+Yang dipilih "gambar sebagai nilai". Pohon objek dengan node yang disimpan di
+engine juga dicoba: 0,5 ms untuk 10.000 benda.
+
+### Yang berubah di lapisan gambar
+
+- **SDL3 tetap,** tetapi gambarnya lewat `SDL_GPU` untuk 2D dan 3D, bukan
+  penggambar 2D bawaan SDL. Batching sprite, shader dan kamera ditulis di
+  engine.
+- **Shader** milik engine disiapkan saat paket dibuat, dalam format tiap
+  platform. Shader buatan pemakai menyusul.
+- **Web:** `SDL_GPU` tidak ada di browser, jadi penampil web ditulis sendiri,
+  juga untuk 3D.
+
+### Console
+
+- SDL 3 jalan di Switch, PS4, PS5 dan Xbox. Untuk Nintendo dan Sony port-nya
+  terpisah dan hanya untuk developer yang terikat NDA; untuk Xbox kodenya
+  terbuka, tetapi SDK-nya hanya untuk developer berlisensi.
+- Penghalang terbesarnya runtime Hex, yang memakai library standar Rust. Rust
+  1.101 hanya punya target Switch tanpa library standar, dan tidak punya
+  target PS5 atau Xbox. Belum ada yang diuji.
+- Kode khusus console tidak boleh masuk repo publik.
+- Yang dijaga dari sekarang: semua bisa dimainkan dengan gamepad, simpanan
+  lewat engine, jeda saat aplikasi ditinggal, dan tidak ada shader yang
+  dikompilasi saat game jalan.
 
 ## Yang dikerjakan di repo Hex
 
@@ -292,8 +396,30 @@ sprite, sementara empat task lain menghitung: 100 dari 100 kali berhasil
 dengan worker bawaan dan 30 dari 30 dengan satu worker, semua panggilan di
 main thread (macOS arm64). Kemacetan lama dengan satu worker tidak muncul
 lagi; sebabnya tidak dicari. Program uji Windows yang ada tetap tersambung
-dari macOS, tetapi `.exe`-nya tidak dijalankan. Belum dicek: test di Linux,
-`.exe` dengan SDL3, dan hitungan benchmark; ketiganya lewat CI.
+dari macOS. CI hijau di macOS dan Linux, program uji Windows jalan di
+Windows, dan benchmark tanpa regresi di Linux (kecepatan di macOS tidak
+sempat diukur). Belum dicek: `.exe` dengan SDL3.
+
+**GE3 dibuat 2026-12-29** di `~/Code/hex-game` (repo lokal, belum ada di
+GitHub): jendela, kotak, gambar PNG, dinding, sentuhan, kamera, keyboard dan
+`Play`, digambar lewat `SDL_GPU` dengan Metal. Jendela yang terlihat
+berisi 2.000 kotak jalan sekitar 118 frame per detik di layar 120 Hz (p50
+8,4 ms, p99 16 sampai 27 ms, mesin sibuk). Shader untuk Windows belum ada.
+
+**Teks dari GE4 dibuat 2026-12-29:** `Game.label` dan `Game.layer`. Huruf
+digambar dari font dengan crate kecil `fontdue`, seukuran piksel jendelanya.
+Font bawaannya Atkinson Hyperlegible (OFL, 55 KB); emoji dan aksara selain
+Latin butuh font sendiri.
+
+**Suara dan gamepad dari GE4 dibuat 2026-12-29:** `Game.play` dari `update`,
+`Game.music` di `view`, `Game.musicTime`, tombol gamepad, `leftStick`,
+`rightStick` dan `direction`. WAV dibaca SDL, OGG Vorbis dibaca crate kecil
+`lewton`. Diukur di macOS arm64 dengan mesin yang sangat sibuk, 50 tekanan
+tombol per putaran: dari event tombol sampai sampel pertama dicampur p50
+14,8 ms dan p95 24,6 ms, lalu ditambah satu buffer (11 ms) dan jeda
+perangkatnya sendiri, yang tidak terukur dari dalam program. Jam musik
+berjalan 1,00006 kali waktu nyata selama 14 detik. Belum dicoba: gamepad
+sungguhan (test memakai gamepad tiruan SDL) dan jeda headphone Bluetooth.
 
 GE5 adalah titik berhenti: menurut spec game itu, kalau panen berirama tidak
 seru, inti game dibahas ulang dulu sebelum engine ditambah. Muat ulang
@@ -313,7 +439,7 @@ Dijawab Damaera 2026-12-29.
 | | Pertanyaan | Jawaban |
 | --- | --- | --- |
 | 1 | Apakah SDL3 boleh menjadi dependency paket engine? | Ya, statis, lewat `sdl3-sys`, versi terbaru yang dikunci di paket |
-| 2 | Bentuk API | `init`, `update`, `view`, loop di dalam paket |
+| 2 | Bentuk API | mirip `Ui`: `update` dengan pesan, `view`, loop di dalam paket |
 | 3 | Urutan target | macOS, Windows, iOS, Android, web |
 | 4 | Nama dan letak | paket `game` di `~/Code/hex-game`, repo lokal dulu |
 | 5 | Kapan perubahan di Hex digabung ke `main` | sesudah v0.1.0, sesuai D389; selama itu engine memakai `hex` dari branch `game-native` |
