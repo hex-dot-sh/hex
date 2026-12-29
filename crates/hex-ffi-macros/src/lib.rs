@@ -5,6 +5,7 @@ use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{format_ident, quote};
 
+mod abi;
 mod types;
 
 /// A struct Hex sees as a record. Fields are stored in the runtime's slots.
@@ -60,6 +61,17 @@ pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
         package = "hex-runtime".to_string();
     }
     match expand_in(&package, attr.into(), item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// The C entry of a function of the runtime, under the function's own
+/// name. Not for a `[native]` crate, which `hex-ffi` gives [`macro@export`].
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn abi(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match abi::expand(attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
     }

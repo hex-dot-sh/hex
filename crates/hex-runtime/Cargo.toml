@@ -68,3 +68,5 @@ flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }
+# `#[abi]`, which writes the C entries of the runtime's own functions (D422).
+hex-ffi-macros = { path = "../hex-ffi-macros" }

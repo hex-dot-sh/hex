@@ -63,5 +63,6 @@ pub mod test;
 pub mod tls;
 pub mod toml;
 pub mod unwind;
+pub mod value;
 #[cfg(windows)]
 pub(crate) mod windows;
