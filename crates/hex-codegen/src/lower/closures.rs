@@ -786,7 +786,8 @@ impl Builder<'_, '_> {
                 // Inside another one of itself, as in the `zero` of
                 // `page<page<int>>`, its variables are other types here.
                 scheme.vars.iter().for_each(|v| drop(subst.remove(v)));
-                self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
+                let at = (expr.span, self.file);
+                self.cx.bind_scheme(scheme, &used, &mut subst, at);
             }
             let mut uses = Vec::new();
             self.captures_of(&lazy, &mut uses, &mut HashSet::new());
@@ -844,12 +845,16 @@ impl Builder<'_, '_> {
             let ty = self.type_at(expr.span);
             return self.computed_value(&function, &ty, expr.span);
         }
-        if self.cx.bodies.contains_key(&id) {
-            let scheme = self.cx.checked.def_types[&id].clone();
+        let constructs = self.cx.tags.contains_key(&id);
+        if constructs || self.cx.bodies.contains_key(&id) {
             let used = self.type_at(expr.span);
-            let mut subst = HashMap::new();
-            self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
-            let func = self.cx.instance(id, subst, expr.span);
+            let func = if constructs {
+                // `From.from` of `@deriving(From)`: the constructor.
+                (self.cx).operation_function(id, HashMap::new(), &used, expr.span)
+            } else {
+                let subst = self.types_of(id, &used, expr.span);
+                self.cx.instance(id, subst, expr.span)
+            };
             let Type::Fun(params, ret) = self.cx.unfold(&used) else {
                 return self.unit();
             };

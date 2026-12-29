@@ -173,6 +173,10 @@ pub struct Checked {
     /// Each `impl` of a declared trait, in the order checked (T99), with
     /// those a derive of the reflection layer gives.
     pub impls: Vec<ImplRecord>,
+    /// How each `try` turns the error of its value into the one its
+    /// function returns, by the span of the `try`: what an `opaque` alias
+    /// stands for does not say which conversion was meant.
+    pub conversions: HashMap<Span, Conversion>,
     /// What a derive of the reflection layer computed for a type (D150
     /// tier 2), by the type and the function of the trait's module that
     /// gives it to the program, as `routeTable` (T172).
@@ -236,6 +240,17 @@ pub struct Checked {
     /// again at the types of each use of `none`, and once for `n`.
     pub taken_apart: HashMap<Span, Vec<(TyVar, Type)>>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// What `try` does with an error before it returns it (§11, D16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conversion {
+    /// Nothing: the function returns errors of the same type.
+    Same,
+    /// It becomes an `Error.t` that says what its Show does.
+    Show,
+    /// The `impl` of `From` at this place of [`Checked::impls`] converts it.
+    Impl(usize),
 }
 
 /// The operations of a trait (§8): each one's type, with `self` and the
@@ -1618,6 +1633,9 @@ impl Checker<'_> {
         let reported = self.out.diagnostics.len();
         // Traits first, so an `impl` above its trait knows it (T99), then
         // the heads of `impl`s, so code above an `impl` uses it (T100).
+        // What they name of the types below them is an alias or takes type
+        // arguments, which has to be known here.
+        let early = self.types_below(items);
         for item in items {
             if let ItemKind::Trait { name, members, .. } = &item.kind {
                 self.type_vars.clear();
@@ -1635,6 +1653,10 @@ impl Checker<'_> {
                 self.type_vars.clear();
                 self.impl_head(trait_ref, for_type, bounds);
             }
+        }
+        // Each is declared below, with its body.
+        for id in early {
+            self.out.types.remove(&id);
         }
         if !stdlib {
             self.note_later_types(items);
@@ -1677,6 +1699,41 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// Registers the types of `items`, and of the modules in it, as far as
+    /// a trait or the head of an `impl` above them needs them: with their
+    /// parameters, and what an alias stands for. Gives them; nothing when
+    /// there is no trait and no `impl`.
+    fn types_below(&mut self, items: &[Item]) -> Vec<DefId> {
+        fn each<'i>(items: &'i [Item], found: &mut Vec<&'i TypeItem>) {
+            for item in items {
+                match &item.kind {
+                    ItemKind::Type(type_item) => found.push(type_item),
+                    ItemKind::Module { items, .. } => each(items, found),
+                    _ => {}
+                }
+            }
+        }
+        let needed =
+            |item: &Item| matches!(item.kind, ItemKind::Trait { .. } | ItemKind::Impl { .. });
+        if !items.iter().any(needed) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        each(items, &mut found);
+        // Their own errors come when they are declared.
+        let reported = self.out.diagnostics.len();
+        let mut early = Vec::new();
+        for type_item in found {
+            self.type_vars.clear();
+            let ids = self.register_types(type_item, &[]);
+            self.alias_bodies(type_item.opaque, &ids);
+            early.extend(ids.into_iter().map(|(id, _)| id));
+        }
+        self.type_vars.clear();
+        self.out.diagnostics.truncate(reported);
+        early
     }
 
     /// Keeps the errors since `reported` for `item`.
@@ -1932,6 +1989,10 @@ impl Checker<'_> {
             return;
         };
         let for_ty = self.type_expr(for_type);
+        if for_ty == Type::Error {
+            // Reported with the type.
+            return;
+        }
         self.type_vars.insert(info.self_type, for_ty.clone());
         self.impl_bounds(for_type, bounds);
         let args: Vec<Type> = trait_ref.args.iter().map(|a| self.type_expr(a)).collect();
@@ -1975,6 +2036,7 @@ impl Checker<'_> {
                 trait_def: trait_id,
                 scheme,
                 args,
+                record: self.out.impls.len(),
             }),
         }
         self.impl_states.insert(
@@ -3977,6 +4039,29 @@ impl Checker<'_> {
     /// any body is read; aliases are expanded in dependency order, and an
     /// alias that expands into itself is an error.
     fn type_item(&mut self, type_item: &TypeItem, item_decorators: &[Decorator]) {
+        let ids = self.register_types(type_item, item_decorators);
+        self.alias_bodies(type_item.opaque, &ids);
+        self.pending = ids
+            .iter()
+            .filter(|(_, def)| !matches!(def.body, TypeBody::Alias(_)))
+            .map(|(id, def)| (*id, (*def).clone()))
+            .collect();
+        for (id, _) in &ids {
+            self.declare_body(*id, None);
+        }
+        self.mark_incomparable();
+        self.mark_no_eq();
+        self.mark_lacks();
+        self.mark_conditional();
+    }
+
+    /// Registers the types of a `type` item without what they are made of,
+    /// and gives them.
+    fn register_types<'d>(
+        &mut self,
+        type_item: &'d TypeItem,
+        item_decorators: &'d [Decorator],
+    ) -> Vec<(DefId, &'d TypeDef)> {
         let mut ids = Vec::new();
         // Each type of a `type rec` has its own decorators (R25, D368).
         for (def, decorators) in type_item.each(item_decorators) {
@@ -4026,10 +4111,15 @@ impl Checker<'_> {
             self.out.types.insert(id, decl);
             ids.push((id, def));
         }
-        for (id, def) in self.alias_order(&ids) {
+        ids
+    }
+
+    /// Reads what the aliases of a `type` item stand for.
+    fn alias_bodies(&mut self, opaque: bool, ids: &[(DefId, &TypeDef)]) {
+        for (id, def) in self.alias_order(ids) {
             if let TypeBody::Alias(ty) = &def.body {
                 let body = self.type_expr(ty);
-                if type_item.opaque {
+                if opaque {
                     let params = self.out.types[&id].params.clone();
                     let entry = (params, body.clone());
                     self.subst.transparent.insert(TyCon::Named(id), entry);
@@ -4037,18 +4127,6 @@ impl Checker<'_> {
                 self.set_body(id, DeclBody::Alias(body));
             }
         }
-        self.pending = ids
-            .iter()
-            .filter(|(_, def)| !matches!(def.body, TypeBody::Alias(_)))
-            .map(|(id, def)| (*id, (*def).clone()))
-            .collect();
-        for (id, _) in &ids {
-            self.declare_body(*id, None);
-        }
-        self.mark_incomparable();
-        self.mark_no_eq();
-        self.mark_lacks();
-        self.mark_conditional();
     }
 
     /// Finds the types whose structural traits depend on an `impl` that is
@@ -4781,9 +4859,12 @@ impl Checker<'_> {
     // Errors.
 
     /// Registers a variant with `@deriving(From)`. Each constructor with
-    /// exactly one payload converts that payload's type; two of them with
-    /// one payload type would make `try` ambiguous (D16).
+    /// exactly one payload is an `impl From` of that payload's type; two of
+    /// them whose payloads can be one type would make `try` ambiguous
+    /// (D16).
     fn derive_from(&mut self, type_item: &TypeItem, derived: Span) {
+        let from_trait = self.prelude_trait("From");
+        let from = from_trait.and_then(|id| Some((id, self.out.traits.get(&id)?.members[0].0)));
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
                 continue;
@@ -4821,25 +4902,86 @@ impl Checker<'_> {
                 if payload == Type::Error {
                     continue;
                 }
-                if let Some((_, first)) = seen.iter().find(|(ty, _)| *ty == payload) {
-                    let [shown] = self.show(&[&payload]).try_into().expect("one");
-                    self.report(
-                        Diagnostic::error(
-                            format!("two constructors wrap `{shown}`"),
-                            constructor.name.span,
-                        )
-                        .with_label(format!("`{}` also wraps `{shown}`", constructor.name.text))
-                        .with_secondary(first.name.span, "first wrapped here")
-                        .with_help(
-                            "`@deriving(From)` needs one constructor per error type, so `try` \
-                             knows which to use; remove one, or wrap a different type",
-                        ),
-                    );
-                } else {
-                    seen.push((payload, constructor));
+                if let Some((ty, first)) = seen.iter().find(|(ty, _)| overlaps(ty, &payload)) {
+                    let same = *ty == payload;
+                    self.wrapped_twice((first, ty), (constructor, &payload));
+                    if same {
+                        continue;
+                    }
                 }
+                if let (Some((trait_def, operation)), Some(ctor)) =
+                    (from, self.res.bindings.get(&constructor.name.span))
+                {
+                    self.derived_from(trait_def, id, &payload, (operation, *ctor), derived);
+                }
+                seen.push((payload, constructor));
             }
         }
+    }
+
+    /// Reports two constructors of a type with `@deriving(From)` whose
+    /// payloads are one type, or can be.
+    fn wrapped_twice(
+        &mut self,
+        (first, first_ty): (&ConstructorDecl, &Type),
+        (second, ty): (&ConstructorDecl, &Type),
+    ) {
+        let [first_shown, shown] = self.show(&[first_ty, ty]).try_into().expect("two");
+        let (first_name, name) = (&first.name.text, &second.name.text);
+        self.report(if first_ty == ty {
+            Diagnostic::error(format!("two constructors wrap `{shown}`"), second.name.span)
+                .with_label(format!("`{name}` also wraps `{shown}`"))
+                .with_secondary(first.name.span, "first wrapped here")
+                .with_help(
+                    "`@deriving(From)` needs one constructor per error type, so `try` \
+                 knows which to use; remove one, or wrap a different type",
+                )
+        } else {
+            Diagnostic::error(
+                format!("`{first_name}` and `{name}` can wrap the same type"),
+                second.name.span,
+            )
+            .with_label(format!("this wraps `{shown}`"))
+            .with_secondary(first.name.span, format!("this wraps `{first_shown}`"))
+            .with_help(
+                "`@deriving(From)` needs one constructor per error type, so `try` \
+                 knows which to use, whatever the type arguments are; wrap one of \
+                 them in a type of its own, or remove `From` and convert with `switch`",
+            )
+        });
+    }
+
+    /// The `impl From<payload>` that `@deriving(From)`, at `span`, gives
+    /// the variant `id`: its operation is the constructor itself.
+    fn derived_from(
+        &mut self,
+        trait_def: DefId,
+        id: DefId,
+        payload: &Type,
+        member: (DefId, DefId),
+        span: Span,
+    ) {
+        let for_type = self.declared_type(id);
+        let args = vec![payload.clone()];
+        self.subst.impls.push(ImplHead {
+            trait_def,
+            scheme: Scheme {
+                vars: self.out.types[&id].params.clone(),
+                bounds: Vec::new(),
+                declared: Vec::new(),
+                ty: for_type.clone(),
+            },
+            args: args.clone(),
+            record: self.out.impls.len(),
+        });
+        self.out.impls.push(ImplRecord {
+            trait_def,
+            for_type,
+            args,
+            members: vec![member],
+            span,
+            self_var: None,
+        });
     }
 
     /// An `impl From<...>` written by hand for the declared type `id`,
@@ -4929,6 +5071,7 @@ impl Checker<'_> {
                 let _ = self
                     .subst
                     .unify(&ret, &Type::Con(TyCon::Result, vec![ok_ret, err.clone()]));
+                self.out.conversions.insert(span, Conversion::Same);
                 return ok;
             }
             other => {
@@ -5003,8 +5146,8 @@ impl Checker<'_> {
     }
 
     /// Whether `try` can turn an error of type `from` into `to` (D16): the
-    /// same type, or a constructor of `to` derived with `@deriving(From)`.
-    /// Conversion into `Error.t` comes with the stdlib (T33).
+    /// same type, one an `impl From` converts, as `@deriving(From)` gives,
+    /// or any with Show into `Error.t`. Keeps how.
     fn convert_error(
         &mut self,
         span: Span,
@@ -5012,27 +5155,16 @@ impl Checker<'_> {
         to: &Type,
         set_by: Option<(Span, &'static str)>,
     ) {
-        if self.try_unify(from, to) {
+        // First with the `opaque` types of this file as the types of their
+        // own they are elsewhere: `try` does the same in every file.
+        let transparent = std::mem::take(&mut self.subst.transparent);
+        let exact = self.conversion(from, to, span);
+        self.subst.transparent = transparent;
+        if let Some(found) = exact.or_else(|| self.conversion(from, to, span)) {
+            self.out.conversions.insert(span, found);
             return;
         }
-        if self.converts_through_impl(from, to, span) {
-            return;
-        }
-        if let Type::Con(TyCon::Named(id), args) = self.subst.shallow(to) {
-            if self.from_types.contains(&id) {
-                let decl = self.out.types[&id].clone();
-                let map = decl.args_map(&args);
-                if let DeclBody::Variant(ctors) = &decl.body {
-                    for ctor in ctors {
-                        let Some(payload) = self.wrapped_payload(id, &ctor.name) else {
-                            continue;
-                        };
-                        if self.try_unify(from, &substitute(&payload, &map)) {
-                            return;
-                        }
-                    }
-                }
-            }
+        if let Type::Con(TyCon::Named(id), _) = self.subst.shallow(to) {
             // Any error with Show converts into `Error.t` (D16).
             if Some(id) == self.res.error_type {
                 let saved = self.subst.snapshot();
@@ -5042,6 +5174,7 @@ impl Checker<'_> {
                     .is_ok()
                 {
                     self.subst.commit(saved);
+                    self.out.conversions.insert(span, Conversion::Show);
                     return;
                 }
                 self.subst.rollback(saved);
@@ -5072,14 +5205,17 @@ impl Checker<'_> {
         self.report(diagnostic.with_help(help));
     }
 
-    /// Whether an `impl From<from> for to` converts the error (§11, T101).
-    /// Each `impl` that could is tried; one that fits binds the types.
-    fn converts_through_impl(&mut self, from: &Type, to: &Type, span: Span) -> bool {
-        let Some(from_trait) = self.prelude_trait("From") else {
-            return false;
-        };
+    /// How an error of type `from` becomes one of type `to` when they are
+    /// one type, or when an `impl From<from> for to` converts it (§11,
+    /// T101). Each `impl` that could is tried; one that fits binds the
+    /// types.
+    fn conversion(&mut self, from: &Type, to: &Type, span: Span) -> Option<Conversion> {
+        if self.try_unify(from, to) {
+            return Some(Conversion::Same);
+        }
+        let from_trait = self.prelude_trait("From")?;
         if !matches!(self.subst.shallow(to), Type::Con(TyCon::Named(_), _)) {
-            return false;
+            return None;
         }
         let heads: Vec<ImplHead> = (self.subst.impls.iter())
             .filter(|head| head.trait_def == from_trait)
@@ -5090,11 +5226,11 @@ impl Checker<'_> {
             let (for_ty, args) = self.subst.instantiate_head(&head, Some(span));
             if self.subst.unify(&for_ty, to).is_ok() && self.subst.unify(&args[0], from).is_ok() {
                 self.subst.commit(saved);
-                return true;
+                return Some(Conversion::Impl(head.record));
             }
             self.subst.rollback(saved);
         }
-        false
+        None
     }
 
     /// Unifies `a` and `b` when they can be, and otherwise changes nothing.
@@ -8509,8 +8645,10 @@ fn lower_literal(literal: &Literal) -> Option<Pat> {
         }
         LiteralKind::String(s) => Ctor::Str(s.clone()),
         LiteralKind::Float {
-            negative, digits, ..
-        } => Ctor::Float(float_key(digits, *negative)?),
+            negative,
+            digits,
+            suffix,
+        } => Ctor::Float(float_key(digits, *suffix, *negative)?),
     };
     Some(Pat::Ctor(ctor, Vec::new()))
 }

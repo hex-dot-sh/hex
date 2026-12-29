@@ -136,6 +136,7 @@ impl Checker<'_> {
             trait_def: trait_id,
             scheme: Scheme::mono(for_type.clone()),
             args: Vec::new(),
+            record: self.out.impls.len(),
         });
         self.out.impls.push(ImplRecord {
             trait_def: trait_id,

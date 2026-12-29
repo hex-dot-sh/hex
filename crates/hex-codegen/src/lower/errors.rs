@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
 use hex_types::types::{substitute, Param};
-use hex_types::{DefId, TyCon, TyVar, Type};
+use hex_types::{Conversion, DefId, TyCon, TyVar, Type};
 
 use super::arrays::{I64, U64};
 use super::{Builder, Lowerer};
@@ -211,35 +211,34 @@ impl Builder<'_, '_> {
         self.field(result, (stored != Ty::Unit).then_some(0), stored)
     }
 
-    /// `error`, of type `from`, as an error of type `to` (D16).
+    /// `error`, of type `from`, as an error of type `to` (D16), the way the
+    /// type checker chose for the `try` at `at`.
     fn convert_error(&mut self, error: VarId, from: &Type, to: &Type, at: Span) -> VarId {
-        let same = |s: &Self, a: &Type, b: &Type| {
-            format!("{:?}", s.cx.unfold(a)) == format!("{:?}", s.cx.unfold(b))
-        };
-        if same(self, from, to) {
-            return error;
-        }
-        if self.cx.is_error_t(to) {
-            return self.as_error_value(error, from, at);
-        }
-        // An `impl From<from> for to` (§11, T101).
-        if let Some(func) = self.cx.conversion_impl(from, to, at) {
-            return self.let_(Ty::Obj, Value::Call(func, vec![error]));
-        }
-        // The constructor `@deriving(From)` made: the one whose only
-        // payload is the error's type.
-        for ctor in self.cx.constructors(to) {
-            let payload = self.payload_types(ctor, to);
-            if let [only] = &payload[..] {
-                if same(self, only, from) {
-                    let tag = self.cx.tags[&ctor];
+        let checked = self.cx.checked;
+        match checked.conversions.get(&at) {
+            Some(Conversion::Same) => error,
+            Some(Conversion::Show) => self.as_error_value(error, from, at),
+            // An `impl From<from> for to` (§11, T101).
+            Some(Conversion::Impl(index)) => {
+                let record = &checked.impls[*index];
+                let (_, operation) = record.members[0];
+                // A constructor, in one `@deriving(From)` gives.
+                if let Some(&tag) = self.cx.tags.get(&operation) {
                     return self.construct_fields(tag, vec![error]);
                 }
+                let Some(subst) = self.cx.head_at(record, to, &[Some(from)], self.file) else {
+                    unreachable!("the type checker found the `impl` that fits");
+                };
+                let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+                let func = (self.cx).operation_function(operation, subst, &concrete, at);
+                self.let_(Ty::Obj, Value::Call(func, vec![error]))
+            }
+            None => {
+                self.cx
+                    .unsupported("this conversion of an error", "a later milestone", at);
+                error
             }
         }
-        self.cx
-            .unsupported("this conversion of an error", "a later milestone", at);
-        error
     }
 
     /// `error`, of type `from`, as an `Error.t`: itself, or an `Error.t`

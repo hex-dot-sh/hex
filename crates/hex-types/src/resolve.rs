@@ -1334,6 +1334,8 @@ enum TypeVars {
 #[derive(Default)]
 struct Binder {
     names: Vec<(String, DefId, Span)>,
+    /// Where a later alternative of an or-pattern binds one of them again.
+    later: Vec<(Span, DefId)>,
 }
 
 struct Resolver<'a> {
@@ -5016,16 +5018,22 @@ impl<'a> Resolver<'a> {
         for alternative in rest {
             let mut other = Binder::default();
             self.pattern(alternative, mutable, top_level, &mut other);
-            for (name, _, span) in &other.names {
+            // This occurrence binds the same variable as the first
+            // alternative's, and so do those of an or-pattern inside this
+            // one that bind the same as it.
+            let mut same: Vec<(Span, DefId)> = Vec::new();
+            for (name, id, span) in &other.names {
                 match first_names.iter().find(|(n, ..)| n == name) {
-                    // This occurrence binds the same variable as the first
-                    // alternative's.
                     Some((_, first_id, _)) => {
-                        self.res.bindings.insert(*span, *first_id);
+                        same.push((*span, *first_id));
+                        let later = other.later.iter().filter(|(_, of)| of == id);
+                        same.extend(later.map(|(span, _)| (*span, *first_id)));
                     }
                     None => self.missing_in_alternative(name, *span, first.span),
                 }
             }
+            self.res.bindings.extend(same.iter().copied());
+            binder.later.extend(same);
             for (name, _, span) in &first_names {
                 if !other.names.iter().any(|(n, ..)| n == name) {
                     self.missing_in_alternative(name, *span, alternative.span);

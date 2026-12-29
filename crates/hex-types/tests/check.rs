@@ -4300,6 +4300,65 @@ type wrong = | V({...base})
 }
 
 #[test]
+fn a_document_is_of_a_contract() {
+    // Any type was accepted here, and `Type.make()` alone became `unit`: the
+    // code generator then said it "cannot be compiled yet".
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int}
+@deriving(Http.Route)
+type route = | @Http.Route.get("/users/:id") User({id: int})
+@deriving(Http.Contract)
+@routes(route)
+type api = {user: user}
+type same = api
+
+let fine: Type.t<same> = Type.make()
+let document = Http.Contract.openapi(fine, ~title="t", ~version="1")
+let write = Http.Contract.openapi(_, ~title="t", ~version="1")
+let written = write(fine)
+let which = Http.Contract.openapi(Type.make(), ~title="t", ~version="1")
+let other: Type.t<user> = Type.make()
+let wrong = other->Http.Contract.openapi(~title="t", ~version="1")
+let any = (c: Type.t<'c>) => Http.Contract.openapi(c, ~title="t", ~version="1")
+"#
+    ), @r#"
+fine: Type.t<api>
+document: string
+write: Type.t<api> => string
+written: string
+which: string
+other: Type.t<user>
+wrong: string
+any: Type.t<'c> => string
+
+error: the contract of `Http.Contract.openapi(...)` is not known
+  --> test.hex:14:13
+   |
+14 | let which = Http.Contract.openapi(Type.make(), ~title="t", ~version="1")
+   |             ^^^^^^^^^^^^^^^^^^^^^ the document of which contract?
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+
+error: `Http.Contract.openapi` writes the document of a contract
+  --> test.hex:16:20
+   |
+16 | let wrong = other->Http.Contract.openapi(~title="t", ~version="1")
+   |                    ^^^^^^^^^^^^^^^^^^^^^ `user` is not one
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+
+error: the contract of `Http.Contract.openapi(...)` is not known
+  --> test.hex:17:30
+   |
+17 | let any = (c: Type.t<'c>) => Http.Contract.openapi(c, ~title="t", ~version="1")
+   |                              ^^^^^^^^^^^^^^^^^^^^^ the document of which contract?
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+"#);
+}
+
+#[test]
 fn a_contract_is_served_by_a_call() {
     // The error of the handlers is the router's, which only a call says:
     // through `mount`, the router read an `int` as a `string`, and crashed.
@@ -4701,4 +4760,149 @@ derive Zero for record where 'field: Zero = {
 }
 "#
     ));
+}
+
+#[test]
+fn alternatives_inside_alternatives_have_one_type() {
+    insta::assert_snapshot!(dump(
+        "type t2 = E(int, int) | F\n\
+         type t = A(int) | B(int) | C(string) | D(t2)\n\
+         let bad = (v: t) => switch v {\n| A(x) | (B(x) | C(x)) => x\n| D(_) => 0\n}\n\
+         let missing = (v: t) => switch v {\n| A(x) | (B(x) | C(_)) => x\n| D(_) => 0\n}\n"
+    ), @r#"
+bad: t => int
+missing: t => int
+
+error: `x` is not bound in every alternative
+ --> test.hex:8:13
+  |
+8 | | A(x) | (B(x) | C(_)) => x
+  |             ^ bound here
+  |                  ---- `x` is missing here
+  |
+  = help: every alternative of `|` must bind the same names
+
+error: mismatched types
+ --> test.hex:4:20
+  |
+4 | | A(x) | (B(x) | C(x)) => x
+  |                    ^ expected `int`, found `string`
+  |                    - every alternative must give it one type
+"#);
+}
+
+#[test]
+fn heads_of_impls_know_the_types_of_their_file() {
+    // They are read before the types are declared, and an alias of the
+    // file was a type of its own there.
+    insta::assert_snapshot!(dump(
+        "type id = int\n\
+         type box<'a> = Box('a)\n\
+         type ints = box<int>\n\
+         trait Named = { let named: self => string }\n\
+         impl Named for id = { let named = _ => \"id\" }\n\
+         impl Named for int = { let named = _ => \"int\" }\n\
+         impl Named for ints = { let named = _ => \"ints\" }\n\
+         impl Named for box<int> = { let named = _ => \"box\" }\n\
+         impl Show for id = { let show = _ => \"id\" }\n\
+         impl Eq for box = { let equal = (_, _) => true }\n"
+    ), @r#"
+error: `Named` is implemented twice for `int`
+ --> test.hex:6:6
+  |
+5 | impl Named for id = { let named = _ => "id" }
+  |      ----- first implemented here
+6 | impl Named for int = { let named = _ => "int" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `Named` is implemented twice for `box<int>`
+ --> test.hex:8:6
+  |
+7 | impl Named for ints = { let named = _ => "ints" }
+  |      ----- first implemented here
+8 | impl Named for box<int> = { let named = _ => "box" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: a program cannot implement `Show` for `int`
+ --> test.hex:9:6
+  |
+9 | impl Show for id = { let show = _ => "id" }
+  |      ^^^^ `Show` and `int` both come with Hex
+  |
+  = help: wrap it in a type of your own, as in `type wrapped = Wrapped(int)`, and implement `Show` for that
+
+error: `box` takes 1 type argument, but 0 were given
+  --> test.hex:10:13
+   |
+10 | impl Eq for box = { let equal = (_, _) => true }
+   |             ^^^ wrong number of type arguments
+   |
+   = help: write `box<'a>`
+"#);
+}
+
+#[test]
+fn from_is_not_derived_of_payloads_that_can_be_one_type() {
+    insta::assert_snapshot!(dump(
+        "@deriving(From)\n\
+         type failure<'a, 'b> = Name('a) | Bad('b) | Both('a, 'b)\n\
+         @deriving(From)\n\
+         type listed<'a> = Many(array<'a>) | Names(array<string>) | One(string)\n\
+         @deriving(From)\n\
+         type fine<'a> = Item(array<'a>) | Pair(('a, 'a)) | Text(string)\n"
+    ), @r#"
+error: `Name` and `Bad` can wrap the same type
+ --> test.hex:2:35
+  |
+2 | type failure<'a, 'b> = Name('a) | Bad('b) | Both('a, 'b)
+  |                        ---- this wraps `'a`
+  |                                   ^^^ this wraps `'b`
+  |
+  = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+
+error: `Many` and `Names` can wrap the same type
+ --> test.hex:4:37
+  |
+4 | type listed<'a> = Many(array<'a>) | Names(array<string>) | One(string)
+  |                   ---- this wraps `array<'a>`
+  |                                     ^^^^^ this wraps `array<string>`
+  |
+  = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+"#);
+}
+
+#[test]
+fn chars_have_no_surrogates() {
+    insta::assert_snapshot!(dump(
+        "let all = (c: char) => switch c {\n\
+         | '\\u{0}'..'\\u{D7FF}' => 1\n| '\\u{E000}'..'\\u{10FFFF}' => 2\n}\n\
+         let some = (c: char) => switch c {\n\
+         | '\\u{0}'..'\\u{D7FE}' => 1\n| '\\u{E001}'..'\\u{10FFFF}' => 2\n}\n\
+         let floats = (x: f32) => switch x {\n\
+         | 0.1f32 => 1\n| 0.100000001f32 => 2\n| _ => 3\n}\n"
+    ), @r#"
+all: char => int
+some: char => int
+floats: f32 => int
+
+error: `switch` does not handle every case
+ --> test.hex:5:32
+  |
+5 | let some = (c: char) => switch c {
+  |                                ^ missing case: `'\u{d7ff}'..'\u{e000}'`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+warning: unreachable case
+  --> test.hex:11:3
+   |
+11 | | 0.100000001f32 => 2
+   |   ^^^^^^^^^^^^^^ the cases above already match every value this matches
+   |
+   = help: remove it, or move it above the cases that cover it
+"#);
 }

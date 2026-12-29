@@ -29875,3 +29875,474 @@ fn a_client_that_sends_too_much_gets_the_answer() {
     let ended = served.stop();
     assert_eq!(ended.status, 0, "{}", ended.stderr);
 }
+
+#[test]
+fn dots_after_every_argument_leave_a_function() {
+    // `add(1, 2, ...)` is a function without parameters (§5): the call was
+    // made at once, and its result was then called as a closure.
+    let run = run(
+        "alldots",
+        r#"type pair = P(int, string)
+let add = (a: int, b: int): int => {
+  Console.log("add runs")
+  a + b
+}
+let greet = (~name: string, ~greeting="Hello") => `${greeting}, ${name}`
+let none = () => "nothing"
+let work = (n: int): string => `did ${n}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let later = add(1, 2, ...)
+  Console.log("not run yet")
+  Console.log((later(), later()))
+  let named = greet(~name="Ada", ...)
+  Console.log((named(), named(~greeting="Hi")))
+  let both = greet(~name="Bo", ~greeting="Oi", ...)
+  Console.log(both())
+  let made = P(1, "b", ...)
+  Console.log((made(), made()))
+  let xs = ["a", "bb"]
+  let count = Array.length(xs, ...)
+  let joined = xs->Array.join("-", ...)
+  Console.log((count(), joined(), none(...)()))
+  let f = (a: int, b: string) => `${a}${b}`
+  let given = f(3, "c", ...)
+  Console.log(given())
+  Console.log(Task.isolate(work(4, ...)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "not run yet\nadd runs\nadd runs\n(3, 3)\n(\"Hello, Ada\", \"Hi, Ada\")\nOi, Bo\n\
+         (P(1, \"b\"), P(1, \"b\"))\n(2, \"a-bb\", \"nothing\")\n3c\nOk(\"did 4\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn from_is_the_impl_for_both_types() {
+    // `From.from` called by its name took the first `impl From` for the
+    // type it gives, whatever it was given, and none of
+    // `@deriving(From)`.
+    let run = run(
+        "fromdirect",
+        r#"type dbError = Missing(array<string>) | Timeout
+type netError = Refused(int) | Slow
+type appError = Database(dbError) | Network(netError)
+impl From<dbError> for appError = { let from = e => Database(e) }
+impl From<netError> for appError = { let from = e => Network(e) }
+
+@deriving(From)
+type derived<'a> = Wrapped(array<'a>) | Text(string) | Number(int)
+
+let both = (e: netError): appError => From.from(e)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: appError = From.from(Refused(1234567))
+  let b: appError = Missing(["x"])->From.from
+  Console.log((a, b, both(Slow)))
+  let all: array<appError> = [Refused(1), Slow]->Array.map(From.from)
+  Console.log(all)
+  let t: derived<bool> = From.from("t")
+  let w: derived<bool> = From.from([true])
+  let n: array<derived<bool>> = [1, 2]->Array.map(From.from)
+  let later: () => derived<bool> = From.from(7, ...)
+  Console.log((t, w, n, later()))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(Network(Refused(1234567)), Database(Missing([\"x\"])), Network(Slow))\n\
+         [Network(Refused(1)), Network(Slow)]\n\
+         (Text(\"t\"), Wrapped([true]), [Number(1), Number(2)], Number(7))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn try_converts_by_the_type_and_not_by_what_it_is_made_of() {
+    // Two `opaque` types of `string` in files of their own are two error
+    // types: `try` took the first constructor that holds a string for
+    // both, and skipped an `impl From` between two of them.
+    let dir = workdir("opaqueerrors");
+    let files = [
+        (
+            "parser.hex",
+            "pub opaque type failure = string\n\
+             pub let run = (text: string): result<int, failure> =>\n  \
+             if text == \"\" { Error(\"empty\") } else { Ok(1) }\n",
+        ),
+        (
+            "loader.hex",
+            "pub opaque type failure = string\n\
+             pub let run = (_path: string): result<string, failure> => Error(\"no file\")\n",
+        ),
+        (
+            "high.hex",
+            "pub opaque type failure = string\n\
+             impl From<Parser.failure> for failure = { let from = _ => \"high\" }\n\
+             impl From<int> for failure = { let from = n => `high ${n}` }\n\
+             pub let run = (): result<int, failure> => {\n  \
+             let n = try Parser.run(\"\")\n  Ok(n)\n}\n\
+             pub let number = (): result<int, failure> => {\n  \
+             let n: int = try Error(5)\n  Ok(n)\n}\n",
+        ),
+        (
+            "app.hex",
+            r#"@deriving(From)
+type app = Parse(Parser.failure) | Load(Loader.failure) | Other(string)
+
+let parse = (): result<int, app> => Ok(try Parser.run(""))
+let load = (): result<string, app> => Ok(try Loader.run("a.txt"))
+let other = (r: result<int, string>): result<int, app> => Ok(try r)
+
+// In its own file an `opaque` type is what it stands for, and `try` still
+// does what it does elsewhere.
+opaque type token = string
+@deriving(From)
+type own = Token(token) | Plain(string)
+let token = (r: result<int, token>): result<int, own> => Ok(try r)
+let plain = (r: result<int, string>): result<int, own> => Ok(try r)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((parse(), load(), other(Error("plain"))))
+  Console.log((High.run(), High.number()))
+  Console.log((token(Error("t")), plain(Error("p"))))
+  Ok()
+}
+"#,
+        ),
+    ];
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    let run = run_file(&dir, &dir.join("app.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(Error(Parse(\"empty\")), Error(Load(\"no file\")), Error(Other(\"plain\")))\n\
+         (Error(\"high\"), Error(\"high 5\"))\n\
+         (Error(Token(\"t\")), Error(Plain(\"p\")))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn impls_of_an_alias_are_those_of_what_it_stands_for() {
+    // An `impl` for an alias declared in its own file was checked before
+    // the alias was known: it was never used, so a password was shown. The
+    // types in a trait's operations and arguments are the same.
+    let run = run(
+        "aliasimpl",
+        r#"type creds = {user: string, password: string}
+type login = creds
+impl Show for login = {
+  let show = _ => "<hidden>"
+}
+
+type point<'a> = {x: 'a, y: 'a}
+type pixel = point<int>
+impl Eq for pixel = {
+  let equal = (_, _) => true
+}
+
+type handler = string => string
+trait Greeter = {
+  let greet: (self, handler) => string
+}
+type name = Name(string)
+impl Greeter for name = {
+  let greet = (Name(s), f) => f(s)
+}
+
+type parseError = string
+type app = Parse(string)
+impl From<parseError> for app = {
+  let from = e => Parse(e)
+}
+let parse = (): result<int, parseError> => Error("bad")
+let start = (): result<int, app> => Ok((try parse()) + 1)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let c: login = {user: "ada", password: "secret"}
+  Console.log((c, [c]))
+  let a: pixel = {x: 1, y: 2}
+  Console.log((a == {x: 3, y: 4}, {x: "a", y: "b"} == {x: "a", y: "c"}))
+  Console.log(Name("q")->Greeter.greet(s => `${s}!`))
+  Console.log(start())
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(<hidden>, [<hidden>])\n(true, false)\nq!\nError(Parse(\"bad\"))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn an_impl_for_one_instance_leaves_the_others() {
+    // `impl Show for box<int>` made generic code without annotations take
+    // only `box<int>`.
+    let run = run(
+        "oneinstance",
+        r#"type box<'a> = Box('a)
+impl Show for box<int> = {
+  let show = (Box(n)) => `int box ${n}`
+}
+type pair<'a, 'b> = {a: 'a, b: 'b}
+impl Eq for pair<int, int> = {
+  let equal = (x, y) => x.a == y.a
+}
+type fn<'a> = {f: 'a => int, n: int}
+impl Eq for fn<int> = {
+  let equal = (x, y) => x.n == y.n
+}
+let label = x => `${Box(x)}`
+let labelled = (x: 'a): string where 'a: Show => `${Box(x)}!`
+let same = (a, b) => {a: a, b: 1} == {a: b, b: 2}
+// Only the `impl` compares these, so this one is for `int`.
+let sameF = (f, g) => {f, n: 1} == {f: g, n: 1}
+
+trait First<'b> = {
+  let first: self => option<'b>
+}
+type bag = {items: array<string>}
+impl First<string> for bag = {
+  let first = b => b.items[0]
+}
+type rec chain = {next: option<bag>, name: string}
+impl First<bag> for chain = {
+  let first = c => c.next
+}
+// Their types do not say what `First` gives: the `impl` does.
+let isEmpty = x => x->First.first->Option.isNone
+let second = x => switch x->First.first {
+| Some(y) => y->isEmpty
+| None => true
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((label(1), label("a"), labelled(1), labelled("a")))
+  Console.log((same(1, 1), same("a", "a"), sameF(n => n, n => n + 1)))
+  Console.log((isEmpty({items: ["a"]}), isEmpty({items: []})))
+  Console.log(second({next: Some({items: ["a"]}), name: ""}))
+  let local = x => x->First.first->Option.isSome
+  Console.log((local({items: ["a"]}), local({next: None, name: ""})))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(\"int box 1\", \"Box(\\\"a\\\")\", \"int box 1!\", \"Box(\\\"a\\\")!\")\n\
+         (true, false, true)\n(false, true)\nfalse\n(true, false)\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn names_in_patterns_are_one_variable_each() {
+    // The alternatives of an or-pattern inside a later alternative bound a
+    // variable of their own, which nothing read; and a name of a `let mut`
+    // pattern that a closure changes had no box, so the changes were lost.
+    let run = run(
+        "patternnames",
+        r#"type place = {x: int, y: (array<string>, bool)}
+type shape = Circle(string) | Square(string)
+type item = Plain(shape) | Named(int, shape) | Many(array<shape>)
+
+let label = (x: item): string =>
+  switch x {
+  | Plain(Circle(s) | Square(s)) | Named(_, Circle(s) | Square(s)) => s
+  | Many([Circle(s), ..._] | ([_, Circle(s)] | [_, Square(s), ..._])) => `many ${s}`
+  | Many(_) => "many"
+  }
+
+let sum = (mut (total, seen): (int, array<string>), xs: array<int>): string => {
+  xs->Array.forEach(n => {
+    total = total + n
+    seen->Array.push(`${n}`)
+  })
+  `${total} ${seen}`
+}
+
+// The guard is asked once, with the first alternative that matches.
+let ask = (n: int): bool => {
+  Console.log(`asked ${n}`)
+  n > 4
+}
+let first = (p: (int, int)): string =>
+  switch p {
+  | (n, _) | (_, n) if ask(n) => `first ${n}`
+  | _ => "none"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([Plain(Circle("a")), Plain(Square("b")), Named(1, Circle("c")),
+    Named(1, Square("d")), Many([Circle("e")]), Many([Square("f"), Circle("g")]),
+    Many([Square("h"), Square("i"), Circle("j")]), Many([])]->Array.map(label))
+  let mut (total, names) = (0, ["a"])
+  let before = names
+  [1, 2, 3]->Array.forEach(n => {
+    total = total + n
+    names->Array.push(`${n}`)
+  })
+  Console.log((total, names, before))
+  let given = (10, ["z"])
+  Console.log((sum(given, [4, 5]), given))
+  let place: place = {x: 1, y: (["q"], true)}
+  let mut {x, y: (z, _)} = place
+  [1, 2]->Array.forEach(n => {
+    x = x + n
+    z->Array.push(`${x}`)
+  })
+  Console.log((x, z))
+  Console.log((first((9, 1)), first((1, 9))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[\"a\", \"b\", \"c\", \"d\", \"many e\", \"many g\", \"many i\", \"many\"]\n\
+         (6, [\"a\", \"1\", \"2\", \"3\"], [\"a\"])\n(\"19 [\\\"z\\\", \\\"4\\\", \\\"5\\\"]\", (10, [\"z\"]))\n\
+         (4, [\"q\", \"2\", \"4\"])\nasked 9\nasked 1\n(\"first 9\", \"none\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_switch_takes_the_first_case_that_matches() {
+    // Two literals that are the same `f32` were taken for two values, and
+    // every `char` in two ranges, without the surrogates between them, for
+    // not every one. Cases of many ranges and or-patterns made a tree that
+    // doubled with each: these took minutes to build.
+    let run = run(
+        "firstcase",
+        r#"let float = (x: f32, n: int): string =>
+  switch (x, n) {
+  | (0.1f32, 1) => "first"
+  | (0.100000001f32, 2) => "second"
+  | (-0.0f32, _) => "zero"
+  | _ => "other"
+  }
+
+let side = (c: char): int =>
+  switch c {
+  | '\u{0}'..'\u{D7FF}' => 1
+  | '\u{E000}'..'\u{10FFFF}' => 2
+  }
+
+let ranges = (a: int, b: int, c: int): int =>
+  switch (a, b, c) {
+  | (0..10, 5..15, 1..2) => 1
+  | (1..11, 4..14, 2..3) => 2
+  | (2..12, 3..13, 3..4) => 3
+  | (3..13, 2..12, 4..5) => 4
+  | (4..14, 1..11, 5..6) => 5
+  | (5..15, 0..10, 6..7) => 6
+  | (6..16, 6..16, 7..8) => 7
+  | (7..17, 7..17, 8..9) => 8
+  | (8..18, 8..18, 9..10) => 9
+  | (9..19, 9..19, 10..11) => 10
+  | (10..20, 10..20, 11..12) => 11
+  | (11..21, 11..21, 12..13) => 12
+  | (12..22, 12..22, 13..14) => 13
+  | (13..23, 13..23, 14..15) => 14
+  | (14..24, 14..24, 15..16) => 15
+  | (n, 100, _) if n > 50 => n
+  | (_, m, 100) => m
+  | _ => 0
+  }
+
+type rec word = {text: string, next: option<word>}
+
+let same = (a: (char, char, char, char, char, char, char, char, char, char), w: word): string =>
+  switch (a, w) {
+  | (('h' | 'H', 'e' | 'E', 'l' | 'L', 'l' | 'L', 'o' | 'O', 'w' | 'W', 'o' | 'O', 'r' | 'R',
+      'l' | 'L', 'd' | 'D'), {text: ("a" | "b") as t, next: Some({text, next: None})}) =>
+    `yes ${t} ${text}`
+  | (('h' | 'H', _, _, _, _, _, _, _, _, last), {text, next: _}) => `h ${last} ${text}`
+  | _ => "no"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((float(0.1f32, 2), float(0.1f32, 1), float(0.0f32, 7), float(0.2f32, 2)))
+  Console.log((side('a'), side('\u{D7FF}'), side('\u{E000}'), side('\u{1F600}')))
+  Console.log([(0, 5, 1), (11, 4, 3), (12, 3, 4), (16, 16, 8), (24, 14, 16), (14, 1, 5),
+    (60, 100, 3), (40, 100, 3), (40, 100, 100), (3, 3, 3)]->Array.map(((a, b, c)) =>
+      ranges(a, b, c)))
+  let w = {text: "a", next: Some({text: "z", next: None})}
+  Console.log((
+    same(('h', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), w),
+    same(('H', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'x'), w),
+    same(('h', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), {text: "c", next: None}),
+    same(('x', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), w),
+  ))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(\"second\", \"first\", \"zero\", \"other\")\n(1, 1, 2, 2)\n\
+         [1, 2, 3, 7, 15, 5, 60, 0, 100, 3]\n(\"yes a z\", \"h x a\", \"h D c\", \"no\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_loop_over_a_variable_it_sets() {
+    // The array the loop goes over and the one the variable then has are
+    // two objects on the first round and on the next: the check of the
+    // counts could not tell which reference was whose, and refused this.
+    let run = run(
+        "loopset",
+        r#"let u = (mut x: array<string>, mut y: array<string>, n: int): string => {
+  let mut out: array<string> = []
+  for _ in 0 to 1 {
+    for e in x {
+      x = y
+      if e->String.length > 2 {
+        if n > 0 { continue }
+      }
+      out->Array.push(e)
+    }
+  }
+  out->Array.push(`${x} ${y}`)
+  out->Array.join(",")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(u(["a", `bcd${1}`], [`zz${2}`, "q"], 1))
+  Console.log(u([], [`zz${2}`], 0))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "a,q,[\"zz2\", \"q\"] [\"zz2\", \"q\"]\n[] [\"zz2\"]\n"
+    );
+    assert_eq!(run.status, 0);
+}

@@ -24,7 +24,7 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DeclBody, DefId, TyCon, Type};
 
-use super::{covers, slots, Builder, Lowerer};
+use super::{slots, Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 const I64: Ty = Ty::Int {
@@ -142,7 +142,7 @@ impl Lowerer<'_> {
         let name = if writes { "toJson" } else { "fromJson" };
         let (member, _) = (sig.members.iter()).find(|(m, _)| self.res.def(*m).name == name)?;
         let operation = (checked.impls.iter())
-            .filter(|r| r.trait_def == *trait_id && covers(&r.for_type, ty))
+            .filter(|r| r.trait_def == *trait_id && self.head_seen(r, ty, &[], None).is_some())
             .find_map(|r| r.members.iter().find(|(m, _)| m == member))
             .map(|(_, operation)| *operation)?;
         let (json, error) = self.json_types();

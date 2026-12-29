@@ -540,6 +540,8 @@ pub struct ImplHead {
     pub scheme: Scheme,
     /// The trait's type arguments, in the scheme's variables.
     pub args: Vec<Type>,
+    /// Where the `impl` is in [`crate::Checked::impls`].
+    pub record: usize,
 }
 
 /// Whether code is made at the type arguments `args`: not when they are
@@ -580,6 +582,26 @@ pub fn overlaps(a: &Type, b: &Type) -> bool {
             xs.len() == ys.len()
                 && xs.iter().zip(ys).all(|(a, b)| overlaps(&a.ty, &b.ty))
                 && overlaps(x, y)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` is `general` with a type in place of each of its variables,
+/// the same one everywhere, which `map` gets.
+fn covers<'t>(general: &Type, ty: &'t Type, map: &mut HashMap<TyVar, &'t Type>) -> bool {
+    let mut all = |xs: &[Type], ys: &'t [Type]| {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| covers(x, y, map))
+    };
+    match (general, ty) {
+        (Type::Var(var), _) => *map.entry(*var).or_insert(ty) == ty,
+        (Type::Error, _) | (_, Type::Error) => true,
+        (Type::Con(x, xs), Type::Con(y, ys)) => x == y && all(xs, ys),
+        (Type::Tuple(xs), Type::Tuple(ys)) => all(xs, ys),
+        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+            ps.len() == qs.len()
+                && (ps.iter().zip(qs)).all(|(p, q)| covers(&p.ty, &q.ty, map))
+                && covers(r, s, map)
         }
         _ => false,
     }
@@ -1052,11 +1074,35 @@ impl Subst {
             let Some(scheme) = self.builtin_impl(t, &resolved) else {
                 continue;
             };
+            // One for `box<int>` says nothing yet of `box<'a>`, with an `'a`
+            // still to be found: what the structural trait asks for does for
+            // it too, when it asks for nothing itself.
+            if self.for_some(t, &resolved) {
+                let saved = self.snapshot();
+                if self.structural(ty, Traits::of(&[t]), origin).is_ok() {
+                    self.commit(saved);
+                    rest.remove(t);
+                    continue;
+                }
+                self.rollback(saved);
+            }
             let fresh = self.fresh_map(&scheme, origin);
             self.unify(&substitute(&scheme.ty, &fresh), ty)?;
             rest.remove(t);
         }
         Ok(rest)
+    }
+
+    /// Whether each `impl` of the built-in trait `t` that could be for `ty`
+    /// is only for some of what `ty` can still be, and asks for no trait.
+    fn for_some(&self, t: Trait, ty: &Type) -> bool {
+        (self.builtin_impls.iter())
+            .filter(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
+            .all(|(_, scheme)| {
+                scheme.bounds.is_empty()
+                    && scheme.declared.is_empty()
+                    && !covers(&scheme.ty, ty, &mut HashMap::new())
+            })
     }
 
     /// The `impl` of the built-in trait `t` that covers `ty`, if any.

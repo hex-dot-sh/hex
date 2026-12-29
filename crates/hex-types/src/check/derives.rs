@@ -1111,6 +1111,7 @@ impl Checker<'_> {
                 trait_def,
                 scheme,
                 args: args.clone(),
+                record: self.out.impls.len(),
             }),
         }
         let members = (self.out.traits.get(&trait_def).cloned())

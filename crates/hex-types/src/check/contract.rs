@@ -558,6 +558,8 @@ pub(super) enum Serving {
     Contract,
     Handle,
     Client,
+    /// `Http.Contract.openapi`, which writes the document of a contract.
+    Document,
 }
 
 impl Checker<'_> {
@@ -585,6 +587,8 @@ impl Checker<'_> {
             Some(Serving::Handle)
         } else if self.is_stdlib(callee, "Http", "client") {
             Some(Serving::Client)
+        } else if self.is_stdlib(callee, "Http", "openapi") {
+            Some(Serving::Document)
         } else {
             None
         }
@@ -606,6 +610,8 @@ impl Checker<'_> {
             Serving::Contract => (1, "Http.contract"),
             Serving::Handle => (0, "Http.Contract.handle"),
             Serving::Client => return self.client_calls.push(span),
+            // Checked wherever it is named, called or not.
+            Serving::Document => return,
         };
         let Some(handlers) = values.get(handlers_at) else {
             return;
@@ -671,6 +677,10 @@ impl Checker<'_> {
                 ),
                 // Its type is all there is to check, and it is known.
                 Serving::Client => continue,
+                Serving::Document => {
+                    self.document_ref(span);
+                    continue;
+                }
             };
             if self.serving_callees.contains(&span) {
                 continue;
@@ -680,6 +690,50 @@ impl Checker<'_> {
                     .with_label("used here as a value")
                     .with_help(format!("call it with all its arguments: `{call}`")),
             );
+        }
+    }
+
+    /// `Http.Contract.openapi`, named at `span`: the document is written from
+    /// the contract its `Type.t<'c>` names, so that has to be one.
+    fn document_ref(&mut self, span: Span) {
+        let Some(ty) = self.out.expr_types.get(&span).cloned() else {
+            return;
+        };
+        let Type::Fun(params, _) = self.subst.resolve(&ty) else {
+            return;
+        };
+        let Some(Type::Con(_, named)) = params.first().map(|p| &p.ty) else {
+            return;
+        };
+        let Some(ty) = named.first() else {
+            return;
+        };
+        let ty = &self.unfold_alias(ty);
+        let help = "give it the type `@deriving(Http.Contract)` is written on: \
+                    `let api: Type.t<Api.t> = Type.make()`";
+        match ty {
+            Type::Con(TyCon::Named(id), _)
+                if (self.out.contracts.values()).any(|c| c.table == *id) => {}
+            Type::Error => {}
+            Type::Var(_) => self.report(
+                Diagnostic::error(
+                    "the contract of `Http.Contract.openapi(...)` is not known",
+                    span,
+                )
+                .with_label("the document of which contract?")
+                .with_help(help),
+            ),
+            _ => {
+                let [shown] = self.show(&[ty]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error(
+                        "`Http.Contract.openapi` writes the document of a contract",
+                        span,
+                    )
+                    .with_label(format!("`{shown}` is not one"))
+                    .with_help(help),
+                );
+            }
         }
     }
 

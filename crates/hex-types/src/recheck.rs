@@ -36,7 +36,7 @@ use crate::types::{
     collect_vars, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme, Trait,
     TyCon, TyVar, Type, TypeDecl,
 };
-use crate::Checked;
+use crate::{Checked, Conversion};
 use traits::{implied, Has, Lacking};
 
 /// How many problems are reported: one mistake shows in many places.
@@ -1067,7 +1067,7 @@ impl<'a> Recheck<'a> {
                 let returned = self.returns.last().map(|ret| self.seen(ret));
                 match (error, returned) {
                     (Some(error), Some(Type::Con(TyCon::Result, args))) => {
-                        if !self.converts(&error, &args[1]) {
+                        if !self.converts(&error, &args[1], span) {
                             let shown = self.show(&[&error, &args[1]]);
                             self.report(
                                 format!("`{}` does not become `{}`", shown[0], shown[1]),
@@ -1185,30 +1185,28 @@ impl<'a> Recheck<'a> {
         }
     }
 
-    /// Whether `try` turns an error `from` into `to` (D16).
-    fn converts(&self, from: &Type, to: &Type) -> bool {
-        if self.same(from, to) {
-            return true;
+    /// Whether the `try` at `span` turns an error `from` into `to` (D16),
+    /// the way the checker chose.
+    fn converts(&self, from: &Type, to: &Type, span: Span) -> bool {
+        match self.checked.conversions.get(&span) {
+            Some(Conversion::Same) => self.same(from, to),
+            // Any error that can be shown becomes an `Error.t`.
+            Some(Conversion::Show) => {
+                matches!(to, Type::Con(TyCon::Named(id), _) if Some(*id) == self.res.error_type)
+                    && self.has(from, Trait::Show, &mut HashSet::new()).is_ok()
+            }
+            Some(Conversion::Impl(at)) => self.checked.impls.get(*at).is_some_and(|record| {
+                let mut vars = Vec::new();
+                collect_vars(&record.for_type, &mut vars);
+                let mut map = Map::new();
+                self.is_stdlib(record.trait_def)
+                    && self.res.def(record.trait_def).name == "From"
+                    && self.fits(&record.for_type, &vars, to, &mut map)
+                    && self.fits(&record.args[0], &vars, from, &mut map)
+                    && (self.conditions(record, &map, &mut HashSet::new())).is_ok()
+            }),
+            None => false,
         }
-        let Type::Con(TyCon::Named(id), _) = to else {
-            return false;
-        };
-        let conversion = (self.checked.traits.keys())
-            .copied()
-            .find(|t| self.res.def(*t).name == "From" && self.is_stdlib(*t));
-        let asked = &mut HashSet::new();
-        // Any error that can be shown becomes an `Error.t`.
-        (Some(*id) == self.res.error_type && self.has(from, Trait::Show, asked).is_ok())
-            || conversion.is_some_and(|t| {
-                self.implements(to, t, std::slice::from_ref(from), &[], asked)
-                    .is_ok()
-            })
-            || self.declared(to).is_some_and(|(decl, map)| {
-                matches!(&decl.body, DeclBody::Variant(ctors) if ctors.iter().any(|ctor| {
-                    matches!(&ctor.payload, crate::CtorPayload::Tuple(types)
-                        if types.len() == 1 && self.same(&substitute(&types[0], &map), from))
-                }))
-            })
     }
 
     /// What `for` gives of a value of type `ty`, one by one.

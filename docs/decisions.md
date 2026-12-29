@@ -13736,3 +13736,22 @@ dijawab D377 (`0.1.0-pre.1`).
   folder untuk `Fs`, tetapi `Fs` tidak punya keduanya. Usulan: hapus dari tabel
   untuk v0.1, sesuai D389 (isi stdlib cukup yang sekarang).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D439. Penjaga pola, `@deriving(From)`, dan `try` di file tipe `opaque`
+- **Konteks:** tiga hal yang tidak disebut spec, dan compiler menjawabnya
+  berbeda-beda menurut tempatnya.
+- **Yang dibuat:**
+  1. Penjaga (`if` sesudah pola) ditanya sekali, dengan nama dari alternatif
+     pertama yang cocok. Sebelumnya setiap alternatif yang cocok ditanya, jadi
+     penjaga yang punya efek bisa berjalan dua kali.
+  2. `@deriving(From)` ditolak kalau dua konstruktor membungkus tipe yang bisa
+     sama, misalnya `A('a) | B(string)`: tidak ada satu jawaban untuk `string`.
+     Sebelumnya konstruktor pertama dipakai tanpa pesan.
+  3. `try` di dalam file sebuah tipe `opaque` mengubah error menurut tipenya,
+     sama seperti di file lain. Isi tipe itu baru dilihat kalau menurut tipenya
+     tidak ada `From` yang cocok.
+- **Opsi lain:** (1) setiap alternatif dicoba lagi saat penjaganya gagal, seperti
+  Rust. Yang dipilih mengikuti OCaml dan ReScript.
+- **Akibat:** `| Pair(x, _) | Pair(_, x) if x > 0` untuk `Pair(0, 1)` sekarang
+  lanjut ke kasus berikutnya. Untuk mencoba keduanya, tulis dua kasus.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -219,7 +219,7 @@ let route = (req: request) =>
 | Alias | `Some(x) as whole` | The pattern, and binds the whole value |
 
 - **Constructors** in a pattern are found from the type of the value matched (section 7), so `| Home =>` over a `Routes.t` needs no `open Routes` and no `Routes.` (D331).
-- **Guards** (`if cond` after a pattern) do not count toward exhaustiveness.
+- **Guards** (`if cond` after a pattern) do not count toward exhaustiveness. A guard is asked once, with the names of the first alternative that matches: `| Pair(x, _) | Pair(_, x) if x > 0` over `Pair(0, 1)` asks with `0`, and goes on to the next case (D439).
 - **Missing cases** are a compile error that names an uncovered value; unreachable cases are warnings.
 - **`@noWildcard`** on a variant type (D267 (v)) makes a `switch` name its constructors: outside `.test.hex` files, no `_` in an arm may stand for a value of the type, alone or inside a tuple (`| _ =>` over `(s.status, a)` is an error, as is `Some(_)` over an `option<status>`), and the error lists the constructors that `_` would take; an `opaque` one is held to this only where its constructors can be named. A name the case uses still matches anything (`| (Paid, a) => handle(a)`); one it does not use, in its guard or body, counts as `_`. A `_` over another type is fine (`Checkout(_)`). It is meant for the states and actions of a model, so a constructor added later makes every `switch` over them be read again. On a record or an alias it is an error, and a `let ... else` is not checked.
 - **`if` without `else`** has type `unit`.
@@ -352,7 +352,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | Annotation | Writes |
 | --- | --- |
 | `@deriving(Json)` | The trait `Json.Codec`, so `Json.toJson(value)`, `Json.fromJson(json)` (its type from an annotation), `Http.json` and `Http.Request.jsonAs` take the type (D207, D329); written in Hex, in `Json` |
-| `@deriving(From)` | `From` implementations for each wrapped error, so `try` converts errors |
+| `@deriving(From)` | `From` implementations for each wrapped error, so `try` converts errors; two constructors may not wrap types that can be the same one (D439) |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |

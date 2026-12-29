@@ -255,7 +255,8 @@ impl Builder<'_, '_> {
             });
         }
         let ret_ty = self.cx.ty(&ret, expr.span);
-        if full.iter().all(Option::is_some) {
+        // `...` after every argument leaves a function without parameters.
+        if !partial && full.iter().all(Option::is_some) {
             let args: Vec<Option<VarId>> =
                 canonical(&params).into_iter().map(|i| full[i]).collect();
             if let Some(func) = self.page_test_at(callee, &params, &ret, expr.span) {
@@ -324,10 +325,8 @@ impl Builder<'_, '_> {
                 let id = self.through_trait(id, callee.span);
                 let local = self.locals.contains_key(&id) || self.lazy.contains_key(&id);
                 if !local && self.cx.bodies.contains_key(&id) {
-                    let scheme = self.cx.checked.def_types[&id].clone();
                     let used = self.type_at(callee.span);
-                    let mut subst = std::collections::HashMap::new();
-                    self.cx.bind_at(&scheme.ty, &used, &mut subst, callee.span);
+                    let subst = self.types_of(id, &used, callee.span);
                     let (function, _) = self.cx.bodies[&id];
                     let mut omitted: Vec<String> = Vec::new();
                     for param in &function.params {

@@ -896,6 +896,58 @@ impl Reads {
     }
 }
 
+/// Takes one reference to `id` out of `left`; whether there was one.
+fn take(left: &mut BTreeMap<Id, u32>, id: Id) -> bool {
+    let Some(n) = left.get_mut(&id) else {
+        return false;
+    };
+    *n -= 1;
+    if *n == 0 {
+        left.remove(&id);
+    }
+    true
+}
+
+/// Finds a place for one more reference to `x`, an object of one of two
+/// paths that meet (the `first`), among the pairs of objects `given` counts
+/// the references of: with one of the other path's that is in `left`, or
+/// with one that another object then finds a new place for. `states` has the
+/// path of `x` first. Gives whether there is one.
+fn place(
+    x: Id,
+    first: bool,
+    states: (&State, &State),
+    given: &mut BTreeMap<(Id, Id), u32>,
+    left: &mut BTreeMap<Id, u32>,
+    seen: &mut BTreeSet<Id>,
+) -> bool {
+    let sides = |pair: (Id, Id)| if first { pair } else { (pair.1, pair.0) };
+    let pairs: Vec<(Id, Id)> = given.keys().copied().collect();
+    for &pair in pairs.iter().filter(|pair| sides(**pair).0 == x) {
+        let y = sides(pair).1;
+        if !seen.insert(y) {
+            continue;
+        }
+        // Counting an immortal object does nothing: it can have any number.
+        let mut found = take(left, y) || states.1.objects[&y].immortal;
+        for &held in &pairs {
+            let (z, of) = sides(held);
+            if found || of != y || z == x || given[&held] == 0 {
+                continue;
+            }
+            if states.0.objects[&z].immortal || place(z, first, states, given, left, seen) {
+                *given.entry(held).or_default() -= 1;
+                found = true;
+            }
+        }
+        if found {
+            *given.entry(pair).or_default() += 1;
+            return true;
+        }
+    }
+    false
+}
+
 /// What a value gives its variable. There is one at a time.
 #[allow(clippy::large_enum_variant)]
 enum Gives {
@@ -2325,12 +2377,12 @@ impl<'a> Check<'a, '_> {
             owned.map(|(id, o)| (*id, o.own)).collect()
         };
         let (mut left_a, mut left_b) = (owns(a), owns(b));
-        let mut own: BTreeMap<Id, u32> = pairs.values().map(|id| (*id, 0)).collect();
+        let mut given: BTreeMap<(Id, Id), u32> = pairs.keys().map(|pair| (*pair, 0)).collect();
         // One reference to each that can have one, then the others: with
         // `x = y; y = x` in a loop, two names are of two objects each, and
         // the function may have two references to both.
         for most in [1, u32::MAX] {
-            for ((ia, ib), id) in &pairs {
+            for (ia, ib) in pairs.keys() {
                 let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
                 let has = |left: &BTreeMap<Id, u32>, id: &Id| left.get(id).copied().unwrap_or(0);
                 let (na, nb) = (has(&left_a, ia), has(&left_b, ib));
@@ -2350,8 +2402,43 @@ impl<'a> Check<'a, '_> {
                         left.remove(id);
                     }
                 }
-                *own.entry(*id).or_default() += n;
+                *given.entry((*ia, *ib)).or_default() += n;
             }
+        }
+        // One that came first may have what only another can have: `x = y`
+        // in a loop over `x` leaves `x` with the name of both objects.
+        for (first, x) in (left_a
+            .iter()
+            .flat_map(|(id, n)| vec![(true, *id); *n as usize]))
+        .chain(
+            left_b
+                .iter()
+                .flat_map(|(id, n)| vec![(false, *id); *n as usize]),
+        )
+        .collect::<Vec<_>>()
+        {
+            let (this, other) = if first { (a, b) } else { (b, a) };
+            let (mine, theirs) = if first {
+                (&mut left_a, &mut left_b)
+            } else {
+                (&mut left_b, &mut left_a)
+            };
+            if mine.contains_key(&x)
+                && place(
+                    x,
+                    first,
+                    (this, other),
+                    &mut given,
+                    theirs,
+                    &mut BTreeSet::new(),
+                )
+            {
+                take(mine, x);
+            }
+        }
+        let mut own: BTreeMap<Id, u32> = BTreeMap::new();
+        for (pair, id) in &pairs {
+            *own.entry(*id).or_default() += given[pair];
         }
         for (state, left) in [(a, &left_a), (b, &left_b)] {
             if let Some(id) = left.keys().next() {

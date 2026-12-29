@@ -12,12 +12,12 @@
 //! M1 starts from what `hello.hex` needs; every other form is reported as
 //! not supported yet, with the task that adds it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
-use hex_types::check::derives::AttrRecord;
-use hex_types::types::substitute;
+use hex_types::check::{derives::AttrRecord, ImplRecord};
+use hex_types::types::{collect_vars, substitute};
 use hex_types::{
     Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type, TypeDecl,
 };
@@ -1014,15 +1014,14 @@ impl<'a> Lowerer<'a> {
             .find(|(id, _)| self.res.def(*id).name == member)?;
         let mut ty = ty.clone();
         loop {
-            let found = checked.impls.iter().find(|record| {
-                record.members.iter().any(|(m, _)| *m == member_id) && covers(&record.for_type, &ty)
-            });
-            if let Some(record) = found {
-                // The operations of an `impl` are generic in the variables
-                // of its type (T99).
+            let found = checked.impls.iter().find_map(|record| {
                 let (_, operation) = *record.members.iter().find(|(m, _)| *m == member_id)?;
-                let mut subst = HashMap::new();
-                bind(&record.for_type, &ty, &mut subst);
+                let subst = self.head_seen(record, &ty, &[], None)?;
+                Some((record, operation, subst))
+            });
+            // The operations of an `impl` are generic in the variables of
+            // its type (T99).
+            if let Some((record, operation, mut subst)) = found {
                 // A derive's operations are generic in its `self` (F1).
                 if let Some(var) = record.self_var {
                     subst.insert(var, ty.clone());
@@ -1042,31 +1041,166 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The `from` of the `impl From<from> for to` (T101): of all the
-    /// `impl`s of `From` for `to`, the one whose argument is `from`.
-    pub(super) fn conversion_impl(&mut self, from: &Type, to: &Type, at: Span) -> Option<FuncId> {
-        let checked = self.checked;
-        let (trait_id, _) = checked.traits.iter().find(|(id, _)| {
-            let def = self.res.def(**id);
-            def.name == "From"
-                && self.res.stdlib_files.contains(&def.file)
-                && self.res.file_modules[def.file as usize].is_empty()
-        })?;
-        let (from, to) = (self.unfold(from), self.unfold(to));
-        let record = checked.impls.iter().find(|record| {
-            let mut subst = HashMap::new();
-            bind(&record.for_type, &to, &mut subst);
-            record.trait_def == *trait_id
-                && covers(&record.for_type, &to)
-                && record.args.first().is_some_and(|arg| {
-                    format!("{:?}", self.unfold(&substitute(arg, &subst))) == format!("{from:?}")
-                })
-        })?;
-        let (_, operation) = *record.members.first()?;
+    /// The types that the variables of `record` stand for when it is the
+    /// `impl` for `ty` with the trait's arguments `args`, those known; or
+    /// `None` when it is not. `file` is that of the code, which sees what
+    /// its `opaque` aliases stand for; another file may have chosen the
+    /// types of generic code, so the others are tried after it.
+    fn head_at(
+        &self,
+        record: &ImplRecord,
+        ty: &Type,
+        args: &[Option<&Type>],
+        file: Option<u32>,
+    ) -> Option<HashMap<TyVar, Type>> {
+        (self.views(file)).find_map(|view| self.head_seen(record, ty, args, view))
+    }
+
+    /// The files whose `opaque` aliases to see through, one after the other:
+    /// none, that of the code, and the others with one.
+    fn views(&self, file: Option<u32>) -> impl Iterator<Item = Option<u32>> + '_ {
+        let others = move || {
+            let opaque = (self.checked.types.iter())
+                .filter(|(_, decl)| decl.opaque && matches!(decl.body, DeclBody::Alias(_)));
+            let files: BTreeSet<u32> = opaque.map(|(id, _)| self.res.def(*id).file).collect();
+            files.into_iter().filter(move |other| Some(*other) != file)
+        };
+        [None]
+            .into_iter()
+            .chain(file.map(Some))
+            .chain(std::iter::once_with(others).flatten().map(Some))
+    }
+
+    /// [`Lowerer::head_at`], seeing through the `opaque` aliases of `view`.
+    fn head_seen(
+        &self,
+        record: &ImplRecord,
+        ty: &Type,
+        args: &[Option<&Type>],
+        view: Option<u32>,
+    ) -> Option<HashMap<TyVar, Type>> {
         let mut subst = HashMap::new();
-        bind(&record.for_type, &to, &mut subst);
-        let concrete = substitute(&checked.def_types[&operation].ty, &subst);
-        Some(self.operation_function(operation, subst, &concrete, at))
+        let fits = self.fits(&record.for_type, ty, view, &mut subst)
+            && (record.args.iter().zip(args))
+                .all(|(arg, given)| given.is_none_or(|ty| self.fits(arg, ty, view, &mut subst)));
+        fits.then_some(subst)
+    }
+
+    /// The `impl` of the trait `trait_id` for `ty`, with the types its
+    /// variables stand for. A type has one, except of `From`, where the
+    /// trait's arguments `args` say which.
+    fn impl_for(
+        &self,
+        trait_id: DefId,
+        ty: &Type,
+        args: &[Option<&Type>],
+        file: Option<u32>,
+    ) -> Option<(&'a ImplRecord, HashMap<TyVar, Type>)> {
+        let checked = self.checked;
+        let of_trait: Vec<&ImplRecord> = (checked.impls.iter())
+            .filter(|record| record.trait_def == trait_id)
+            .collect();
+        if of_trait.is_empty() {
+            return None;
+        }
+        self.views(file).find_map(|view| {
+            (of_trait.iter()).find_map(|record| {
+                (self.head_seen(record, ty, args, view)).map(|subst| (*record, subst))
+            })
+        })
+    }
+
+    /// Whether `concrete` is `general` with its variables replaced, the same
+    /// one everywhere, by what `subst` has or gets for them. An `opaque`
+    /// alias of the file `view` is also what it stands for.
+    fn fits(
+        &self,
+        general: &Type,
+        concrete: &Type,
+        view: Option<u32>,
+        subst: &mut HashMap<TyVar, Type>,
+    ) -> bool {
+        let mut all = |xs: &[Type], ys: &[Type]| {
+            xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.fits(x, y, view, subst))
+        };
+        match (general, concrete) {
+            (Type::Var(var), _) => {
+                if let Some(known) = subst.get(var).cloned() {
+                    return self.fits(&known, concrete, view, &mut HashMap::new());
+                }
+                subst.insert(*var, concrete.clone());
+                return true;
+            }
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => return all(xs, ys),
+            (Type::Tuple(xs), Type::Tuple(ys)) => return all(xs, ys),
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                return ps.len() == qs.len()
+                    && (calls::canonical(ps).into_iter().zip(calls::canonical(qs))).all(
+                        |(p, q)| {
+                            ps[p].label == qs[q].label
+                                && ps[p].optional == qs[q].optional
+                                && self.fits(&ps[p].ty, &qs[q].ty, view, subst)
+                        },
+                    )
+                    && self.fits(r, s, view, subst);
+            }
+            _ => {}
+        }
+        let seen = |ty: &Type| {
+            let Type::Con(TyCon::Named(id), args) = ty else {
+                return None;
+            };
+            let decl = self.checked.types.get(id)?;
+            let DeclBody::Alias(body) = &decl.body else {
+                return None;
+            };
+            (!decl.opaque || Some(self.res.def(*id).file) == view)
+                .then(|| substitute(body, &decl.args_map(args)))
+        };
+        match (seen(general), seen(concrete)) {
+            (Some(general), _) => self.fits(&general, concrete, view, subst),
+            (None, Some(concrete)) => self.fits(general, &concrete, view, subst),
+            (None, None) => false,
+        }
+    }
+
+    /// The types that the variables of `scheme` stand for where the value it
+    /// is of has the type `used`, added to `subst`. One that the type does
+    /// not name is an argument of a trait, as the `'b` of `'a: First<'b>`:
+    /// the `impl` for the type decides it.
+    fn bind_scheme(
+        &mut self,
+        scheme: &Scheme,
+        used: &Type,
+        subst: &mut HashMap<TyVar, Type>,
+        (at, file): (Span, Option<u32>),
+    ) {
+        self.bind_at(&scheme.ty, used, subst, at);
+        // One may decide the next.
+        for _ in &scheme.declared {
+            let open = |ty: &Type, subst: &HashMap<TyVar, Type>| {
+                let mut vars = Vec::new();
+                collect_vars(ty, &mut vars);
+                (vars.iter()).any(|v| scheme.vars.contains(v) && !subst.contains_key(v))
+            };
+            for (var, trait_id, args) in &scheme.declared {
+                let Some(ty) = subst.get(var).cloned() else {
+                    continue;
+                };
+                if !args.iter().any(|arg| open(arg, subst)) {
+                    continue;
+                }
+                let known: Vec<Option<Type>> = (args.iter())
+                    .map(|arg| (!open(arg, subst)).then(|| substitute(arg, subst)))
+                    .collect();
+                let known: Vec<Option<&Type>> = known.iter().map(Option::as_ref).collect();
+                if let Some((record, of)) = self.impl_for(*trait_id, &ty, &known, file) {
+                    for (arg, given) in args.iter().zip(&record.args) {
+                        bind(arg, &substitute(given, &of), subst);
+                    }
+                }
+            }
+        }
     }
 
     /// The function for the operation `operation` of an `impl`, of the
@@ -1108,17 +1242,23 @@ impl<'a> Lowerer<'a> {
         self.wrappers.insert(key, func);
         let global = self.globals.get(&operation).copied();
         let lazy = self.top_lazy.get(&operation).cloned();
+        let tag = self.tags.get(&operation).copied();
         let file = self.res.def(operation).file;
         let mut b = Builder::new(self, String::new(), subst);
         b.file = Some(file);
         b.vars = param_tys.clone();
-        let closure = match (global, lazy) {
-            (Some(global), _) => b.let_(Ty::Obj, Value::Global(global)),
-            (None, Some(lazy)) => b.expr(&lazy.value),
-            (None, None) => unreachable!("an operation is a function or a value"),
+        let args: Vec<VarId> = (0..param_tys.len() as u32).map(VarId).collect();
+        let result = if let Some(tag) = tag {
+            // The `from` that `@deriving(From)` gives is a constructor.
+            b.construct_fields(tag, args)
+        } else {
+            let closure = match (global, lazy) {
+                (Some(global), _) => b.let_(Ty::Obj, Value::Global(global)),
+                (None, Some(lazy)) => b.expr(&lazy.value),
+                (None, None) => unreachable!("an operation is a function or a value"),
+            };
+            b.let_(ret_ty, Value::CallClosure(closure, args))
         };
-        let args = (0..param_tys.len() as u32).map(VarId).collect();
-        let result = b.let_(ret_ty, Value::CallClosure(closure, args));
         b.leave(Stmt::Return(result));
         let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
@@ -1650,6 +1790,32 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expr(&mut self, expr: &Expr) -> VarId {
+        let value = self.any_expr(expr);
+        if self.cx.recheck && !self.dead {
+            self.stored_as_typed(value, expr);
+        }
+        value
+    }
+
+    /// When types are checked again ([`hex_types::recheck`]): `value`, the
+    /// code for `expr`, is stored as its type says.
+    fn stored_as_typed(&mut self, value: VarId, expr: &Expr) {
+        let ty = self.type_at(expr.span);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        // Unknown in code the compiler writes, and in code with an error.
+        if ty == Type::Error || !vars.is_empty() || !self.cx.diagnostics.is_empty() {
+            return;
+        }
+        let (stored, typed) = (self.vars[value.0 as usize], self.cx.ty(&ty, expr.span));
+        if stored != typed {
+            let shown = self.cx.show(&ty);
+            let message = format!("compiled to `{stored:?}`, with the type `{shown}`");
+            (self.cx.diagnostics).push(hex_types::recheck::internal_error(message, expr.span));
+        }
+    }
+
+    fn any_expr(&mut self, expr: &Expr) -> VarId {
         match &expr.kind {
             ExprKind::String(text) => {
                 let id = self.cx.string(text);
@@ -2994,6 +3160,11 @@ impl<'a, 'b> Builder<'a, 'b> {
         if self.locals.contains_key(&id) || self.lazy.contains_key(&id) {
             return self.call_value(expr, callee, &values);
         }
+        if let Some(&tag) = self.cx.tags.get(&id) {
+            // `From.from` of `@deriving(From)`: the constructor.
+            let parts = values.iter().map(|v| self.expr(v)).collect();
+            return self.construct_fields(tag, parts);
+        }
         let def = self.cx.res.def(id);
         if self.cx.in_stdlib_module(id, "Array") && def.name == "length" {
             // `Array.length(Fields.list(c, f => f.index))`: the number of
@@ -3122,11 +3293,9 @@ impl Builder<'_, '_> {
         let Some(self_ty) = subst.get(&sig.self_var) else {
             return id;
         };
-        checked
-            .impls
-            .iter()
-            .filter(|record| record.trait_def == *trait_id && covers(&record.for_type, self_ty))
-            .find_map(|record| record.members.iter().find(|(m, _)| *m == id))
+        let args: Vec<Option<&Type>> = sig.params.iter().map(|p| subst.get(p)).collect();
+        (self.cx.impl_for(*trait_id, self_ty, &args, self.file))
+            .and_then(|(record, _)| record.members.iter().find(|(m, _)| *m == id))
             .map_or(id, |(_, operation)| *operation)
     }
 
@@ -3147,13 +3316,21 @@ impl Builder<'_, '_> {
         value
     }
 
+    /// The types of the variables of `id`, of the program's top level, where
+    /// it is used at the type `used`.
+    pub(super) fn types_of(&mut self, id: DefId, used: &Type, at: Span) -> HashMap<TyVar, Type> {
+        let mut subst = HashMap::new();
+        let scheme = &self.cx.checked.def_types[&id];
+        self.cx
+            .bind_scheme(scheme, used, &mut subst, (at, self.file));
+        subst
+    }
+
     /// The instance of the function `id` that `callee` calls: the callee's
     /// type at the call gives its type arguments.
     fn instance_at(&mut self, callee: &Expr, id: DefId) -> FuncId {
-        let scheme = self.cx.checked.def_types[&id].clone();
         let used = self.type_at(callee.span);
-        let mut subst = HashMap::new();
-        self.cx.bind_at(&scheme.ty, &used, &mut subst, callee.span);
+        let subst = self.types_of(id, &used, callee.span);
         self.cx.instance(id, subst, callee.span)
     }
 
@@ -3356,25 +3533,6 @@ fn order_ty() -> Ty {
     Ty::Int {
         bits: 64,
         signed: true,
-    }
-}
-
-/// Whether `concrete` is `general` with its variables replaced.
-fn covers(general: &Type, concrete: &Type) -> bool {
-    match (general, concrete) {
-        (Type::Var(_), _) => true,
-        (Type::Con(x, xs), Type::Con(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
-        }
-        (Type::Tuple(xs), Type::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
-        }
-        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
-            ps.len() == qs.len()
-                && ps.iter().zip(qs).all(|(p, q)| covers(&p.ty, &q.ty))
-                && covers(r, s)
-        }
-        _ => false,
     }
 }
 
