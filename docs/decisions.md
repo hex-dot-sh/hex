@@ -211,6 +211,7 @@ Masih di sini (2026-11-14):
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 | D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
+| D425 | dibuat, menunggu tinjauan | kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread (`scripts/loom.py`, `loom.yml`) |
 
 ---
 
@@ -13323,3 +13324,32 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
   tidak membuktikan bahwa codegen melepas nilai yang sama.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D425. Kode antar-task di runtime diperiksa dalam setiap urutan thread
+- **Konteks:** bangun, tidur, pembatalan dan hitungan referensi antar-thread
+  hanya salah dalam urutan yang jarang terjadi. Tiga balapan yang diperbaiki
+  2026-12-29 ditemukan dengan membaca, bukan oleh test. `docs/plan-model.md`
+  memeriksa desainnya, bukan kode Rust-nya.
+- **Yang dibuat:** `scripts/loom.py` menjalankan kode runtime yang sebenarnya
+  dengan `loom`, dalam setiap urutan thread yang diizinkan model memori.
+  - `src/sync.rs` memberi kunci, atomik dan jam: milik Rust, atau milik
+    `loom` dengan fitur `loom`. Tidak ada build Hex yang menyalakan fitur
+    itu; daftar lisensi dan dependency-nya tetap sama.
+  - Model ada di `src/models/`, satu file per modul: scheduler, reactor,
+    task, scope, `Channel`, `Shared`, gate, hitungan objek, nilai yang
+    dihitung sekali, dan koneksi.
+  - Task dan objek yang sudah berakhir tetap di memori dengan tanda, jadi
+    bangun yang terlambat atau pemakaian sesudahnya menjadi kegagalan.
+  - `scripts/loom.py weaken` melemahkan setiap atomik satu per satu menjadi
+    `Relaxed` dan menyebut model yang melihatnya. Tidak dijalankan CI.
+- **Yang diperbaiki di runtime:** dua urutan memori yang terlalu lemah. Bangun
+  kedua bisa hilang saat task sedang menuju tidur, dan nilai lama `Shared`
+  bisa dibebaskan saat masih dibaca. Keduanya salah menurut model memori;
+  belum pernah terlihat di program.
+- **CI:** `.github/workflows/loom.yml`, di push ke `main` dan pull request yang
+  menyentuh runtime.
+- **Batas:** sebagian model membatasi berapa kali thread saling menyela, dan
+  menyebut batasnya. `Arc` milik Rust, deque `crossbeam` dan poll `mio`
+  dipercaya. Loop pemantau scheduler tidak dijalankan, hanya satu lihatannya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+  Workflow-nya belum pernah berjalan di GitHub.
