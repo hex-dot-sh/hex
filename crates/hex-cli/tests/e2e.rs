@@ -30683,3 +30683,70 @@ fn a_connection_that_changed_its_protocol_is_not_fetched_on() {
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "101 \n200 2\n200 2\n");
 }
+
+#[test]
+fn functions_with_parameters_on_the_stack() {
+    // Release builds for arm64: a function that takes more than the
+    // registers hold and ended in a call of the runtime left its arguments
+    // on the stack, which its caller took for removed. And with an odd
+    // number of them there, it wrote over a value of its caller.
+    let run = run(
+        "stackparams",
+        r#"let row = (
+  id: int, name: string, street: string, city: string, zip: string, phone: string,
+  mail: string, age: int, note: string,
+): string => `${id},${name},${street},${city},${zip},${phone},${mail},${age},${note}`
+
+let rec last = (k: int, a: int): int => if k <= 0 { a } else { last(k - 1, a * 3 % 1000) + 1 }
+
+let rec mix = (
+  n: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int,
+): int =>
+  if n <= 0 { last(a + h, b + c + d + e + f + g) } else { mix(n - 1, h, a, b, c, d, e, f, g) + a }
+
+type of8 = (int, int, int, int, int, int, int, int) => int
+
+let make = (z: int): of8 => (a, b, c, d, e, f, g, h) =>
+  if a <= 0 { last(b + z, c + d + e + f + g + h) } else { last(a % 3, h) + z * 1000 }
+
+// Small ones, which Apple's convention packs, and floats in an odd number.
+let small = (
+  a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float,
+  i: f32, j: u8, k: float,
+): float => (a + b + c + d + e + f + g + h + F32.toFloat(i) + Int.toFloat(U8.toInt(j))) % k
+
+let go = (n: int): string => {
+  let gs = [make(n), make(n + 1)]
+  let g = gs[n % 2] ?? make(3)
+  let x = Int.toFloat(n)
+  let (v0, v1, v2) = (last(0, n), last(1, n + 1), last(2, n + 2))
+  let (v3, v4, v5) = (last(3, n + 3), last(0, n + 4), last(1, n + 5))
+  let (v6, v7, v8) = (last(2, n + 6), last(3, n + 7), last(0, n + 8))
+  let p = mix(n % 3, 1, 2, 3, 4, 5, 6, 7, n)
+  let q = mix(n % 2, 1, 2, 3, 4, 5, 6, p % 10, n)
+  let r = g(n % 3, 1, 2, 3, 4, 5, 6, n)
+  let s = small(x, x, x, x, x, x, x, 0.5, 0.25f32, 200u8, 7.0)
+  `${p} ${q} ${r} ${s} ${v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8}`
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let x = args->Array.length
+  let mut total = 0
+  for i in 1 to 1000 {
+    total = total + row(i, "Ana", "Main 1", "Bern", "3000", "555", "a@x.ch", x, "")->String.length
+  }
+  Console.log(total)
+  Console.log(go(x + 9))
+  Console.log(go(x + 10))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+37893
+333 274 274 4.75 1113
+441 98 10031 4.75 1194
+"#);
+}

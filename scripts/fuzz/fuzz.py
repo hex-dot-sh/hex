@@ -17,6 +17,8 @@ a build that fails and one that never ends are all found:
   tasks     the same values changed by eight tasks at once (gen_values.py)
   loops     loops over arrays, with indexes in and out of range (gen_loops.py)
   numbers   numbers of every size, in records and variants (gen_numbers.py)
+  params    functions of up to thirty parameters, on the stack when they do
+            not fit in the registers (gen_params.py)
   generics  the same code at types of every shape (gen_generics.py)
 
 The other kinds know something else about their programs:
@@ -58,6 +60,7 @@ import gen_escapes
 import gen_generics
 import gen_loops
 import gen_numbers
+import gen_params
 import gen_switches
 import gen_values
 import rebuilds
@@ -224,6 +227,7 @@ KINDS = {
     "tasks": printing(gen_values.tasks_program, 12),
     "loops": printing(gen_loops.program, 12),
     "numbers": printing(gen_numbers.program, 12),
+    "params": printing(gen_params.program, 6),
     "generics": printing(gen_generics.program, 4),
     "switches": gen_switches.check,
     "escapes": gen_escapes.check,
