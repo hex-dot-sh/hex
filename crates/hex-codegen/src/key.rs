@@ -506,6 +506,10 @@ impl Writer<'_> {
                 self.var(*var);
                 self.number(*slot);
             }
+            Value::Unbox(var) => {
+                self.byte(27);
+                self.var(*var);
+            }
             Value::Length(var) => {
                 self.byte(21);
                 self.var(*var);

@@ -323,7 +323,9 @@ fn sets_at_start(params: &[VarId], vars: usize) -> Vec<u32> {
 /// `switch` binds them.
 /// Such an object stays valid while the parameter does, as the caller
 /// holds it and nothing changes it in place, so long as the variable is
-/// set only there and is not itself changed in place.
+/// set only there and is not itself changed in place. Not what a box holds
+/// ([`Value::Unbox`]), which a closure called meanwhile may change:
+/// [`lend_reads`] looks at those.
 ///
 /// A parameter is set as the function starts ([`sets_at_start`]).
 fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
@@ -391,6 +393,13 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// as long as `y` is used, and is released where it was before: nothing
 /// lives longer for it. `x` may itself be lent: the owner is then the
 /// one it was read from.
+///
+/// What a box holds ([`Value::Unbox`]) can change through another name of
+/// the box: the closure that has it, which any call may run, or a second
+/// variable for it here. So a variable read from a box, or from what one
+/// holds, qualifies only while nothing runs other code or stores in an
+/// object (D421). Its owner may then be borrowed itself: a borrowed box
+/// stays for the whole function.
 fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
     let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
     let mut sets = sets_at_start(params, vars.len());
@@ -399,19 +408,35 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
     // of them that are copies.
     let mut reads: BTreeMap<VarId, VarId> = BTreeMap::new();
     let mut copies = Live::new();
+    // Those read from a box, and the addresses of functions.
+    let mut unboxed = Live::new();
+    let mut code = Live::new();
     each_block(body, &mut |stmts| {
         for stmt in stmts {
             match stmt {
                 Stmt::Let(y, value) => {
                     sets[y.0 as usize] += 1;
-                    if let Value::Field(x, _) | Value::Element(x, _) = value {
-                        reads.insert(*y, *x);
+                    match value {
+                        Value::Field(x, _) | Value::Element(x, _) => {
+                            reads.insert(*y, *x);
+                        }
+                        Value::Unbox(x) => {
+                            reads.insert(*y, *x);
+                            unboxed.insert(*y);
+                        }
+                        Value::FuncAddr(_) => {
+                            code.insert(*y);
+                        }
+                        _ => {}
                     }
                 }
                 Stmt::Assign(y, x) => {
                     sets[y.0 as usize] += 1;
                     reads.insert(*y, *x);
                     copies.insert(*y);
+                    if code.contains(x) {
+                        code.insert(*y);
+                    }
                 }
                 _ => {}
             }
@@ -462,8 +487,21 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
             }
             x
         };
+        // Whether it is, or was read from, what a box holds.
+        let from_box = |y: &VarId| {
+            let mut y = *y;
+            loop {
+                if unboxed.contains(&y) {
+                    return true;
+                }
+                match lent.get(&y) {
+                    Some(x) => y = *x,
+                    None => return false,
+                }
+            }
+        };
         let mut refused: Live = (lent.keys())
-            .filter(|y| borrowed.contains(&owner(y)))
+            .filter(|y| borrowed.contains(&owner(y)) && !from_box(y))
             .copied()
             .collect();
         each_after(body, &flow, &mut |stmt, after| {
@@ -473,13 +511,15 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
                 _ => None,
             };
             let changed = changes(stmt);
+            let may_change_a_box = may_change_a_box(stmt, &code);
             for y in lent.keys() {
                 let uses_it = used.iter().any(|(v, _)| v == y);
                 if !after.contains(y) && !uses_it {
                     continue;
                 }
                 let x = owner(y);
-                if (uses_it && !after.contains(&x))
+                if (uses_it && !after.contains(&x) && !borrowed.contains(&x))
+                    || (may_change_a_box && from_box(y))
                     || set == Some(x)
                     || changed.contains(&x)
                     || used.iter().any(|(v, consumed)| *v == x && *consumed)
@@ -511,6 +551,20 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
         lent.retain(|y, _| !top.contains(y));
     }
     borrowed.extend(lent.keys().copied());
+}
+
+/// Whether `stmt` may put another value in a box, whose variable it need
+/// not name: it runs other code of the program, a closure that has the box
+/// among it, or stores in an object. The runtime runs a closure only when
+/// it is given the address of a function, one of those in `code`, to call
+/// it through.
+fn may_change_a_box(stmt: &Stmt, code: &Live) -> bool {
+    match stmt {
+        Stmt::Let(_, Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..)) => true,
+        Stmt::Let(_, Value::Runtime(_, args)) => args.iter().any(|v| code.contains(v)),
+        Stmt::Store(..) | Stmt::DecField(..) => true,
+        _ => false,
+    }
 }
 
 /// The variables whose object `stmt` changes in place, or may: it stores
@@ -1195,6 +1249,14 @@ fn taken_fields(out: &[Stmt], x: VarId, objects: &[u32], vars: &[Ty]) -> Vec<(us
             | Stmt::Dec(_)
             | Stmt::Free(_) => break,
             Stmt::Let(_, Value::Runtime("hex_is_unique" | "hex_array_is_unique", _)) => break,
+            Stmt::Let(y, Value::Unbox(object))
+                if *object == x
+                    && objects.contains(&0)
+                    && !taken.iter().any(|(_, _, s)| *s == 0)
+                    && !after.iter().any(|(v, more)| v == y && *more) =>
+            {
+                taken.push((at, *y, 0));
+            }
             _ => {}
         }
         if matches!(stmt, Stmt::Let(v, _) | Stmt::Assign(v, _) if *v == x) {
@@ -1582,6 +1644,9 @@ fn insert_block(stmts: &[Stmt], flow: &Flow, cx: &Cx) -> Vec<Stmt> {
             // Read without a new reference: it owns none.
             Stmt::Let(y, Value::Field(x, slot)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::Peek(*x, *slot))
+            }
+            Stmt::Let(y, Value::Unbox(x)) if cx.borrowed.contains(y) => {
+                Stmt::Let(*y, Value::Peek(*x, 0))
             }
             Stmt::Let(y, Value::Element(x, i)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::PeekElement(*x, *i))

@@ -590,6 +590,7 @@ fn quiet(value: &Value) -> bool {
         | Value::Tag(_)
         | Value::Bare(..)
         | Value::Field(..)
+        | Value::Unbox(_)
         | Value::Length(_)
         | Value::Compare(..)
         | Value::Table(_)

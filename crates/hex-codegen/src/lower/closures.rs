@@ -540,7 +540,10 @@ impl Builder<'_, '_> {
     /// The value in the box `var` of the variable `id`.
     pub(super) fn read_box(&mut self, var: VarId, id: DefId) -> VarId {
         let stored = self.box_type(id);
-        self.field(var, slots(&[stored])[0], stored)
+        match slots(&[stored])[0] {
+            Some(_) => self.let_(stored, Value::Unbox(var)),
+            None => self.unit(),
+        }
     }
 
     /// How the variable `id`, which lives in a box, is stored.

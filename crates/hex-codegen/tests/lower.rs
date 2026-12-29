@@ -147,6 +147,21 @@ fn closures_and_boxes() {
 }
 
 #[test]
+fn a_read_of_a_box_that_a_call_may_change_is_counted() {
+    // The closure sets `xs` while `each` still reads what it held, so
+    // `main` holds that too, for as long as the call lasts (D421). Not
+    // so for `length` before it, which runs no code of the program.
+    insta::assert_snapshot!(ir(
+        "let each = (f: string => unit, xs: array<string>): unit => {\n  \
+         for x in xs { f(x) }\n}\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut xs = args\n  let _ = xs->Array.length\n  \
+         each(x => xs = [x], xs)\n  \
+         let _ = xs->Array.length\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
 fn only_the_stdlib_used() {
     // `Array.map` once per list of types, `Console.log` as a value through
     // a closure; nothing else of `Array` is compiled.
