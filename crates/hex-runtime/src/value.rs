@@ -724,11 +724,13 @@ pub(crate) mod testing {
     use super::*;
     use std::sync::Mutex;
 
+    type Run = dyn Fn(Option<Own<Any>>) + Send + Sync;
+
     #[repr(C)]
     struct Closure {
         header: Header,
         /// Dropped with the closure, so a test sees when that is.
-        run: Option<Arc<dyn Fn() + Send + Sync>>,
+        run: Option<Arc<Run>>,
     }
 
     /// The closures alive, so that a call of one already freed is seen
@@ -754,21 +756,41 @@ pub(crate) mod testing {
             let object = closure as *mut Header;
             let run = (*object.cast::<Closure>()).run.clone();
             hex_dec(object);
-            if argument != 0 {
-                hex_dec(argument as *mut Header);
-            }
-            run.unwrap()();
+            let argument = argument as *mut Header;
+            run.unwrap()((!argument.is_null()).then(|| Own::from_raw(argument)));
         }
         0
     }
 
     /// A closure that runs `run`, and what calls it.
     pub fn closure(run: impl Fn() + Send + Sync + 'static) -> (Own<Func>, Call) {
+        make(Arc::new(move |_| run()))
+    }
+
+    /// A closure that runs `run` with its argument, which holds a `T`.
+    pub fn closure_with<T: Send + Sync + 'static>(
+        run: impl Fn(&Arc<T>) + Send + Sync + 'static,
+    ) -> (Own<Func>, Call) {
+        make(Arc::new(move |argument: Option<Own<Any>>| {
+            let argument = argument.expect("an argument").into_raw();
+            // SAFETY: the test calls it with an object that holds a `T`.
+            let argument = unsafe { Own::<Holding<T>>::from_raw(argument) };
+            run(argument.held());
+        }))
+    }
+
+    /// Whether other threads may count references to `object`.
+    pub fn is_shared<K>(object: &Own<K>) -> bool {
+        // SAFETY: a live object.
+        unsafe { crate::object::is_shared(object.object) }
+    }
+
+    fn make(run: Arc<Run>) -> (Own<Func>, Call) {
         // SAFETY: the size of a `Closure`, with its field written.
         unsafe {
             let size = std::mem::size_of::<Closure>() as u64;
             let object = alloc_heap(size, Some(drop_closure));
-            (&raw mut (*object.cast::<Closure>()).run).write(Some(Arc::new(run)));
+            (&raw mut (*object.cast::<Closure>()).run).write(Some(run));
             ALIVE.lock().unwrap().push(object as usize);
             (Own::from_raw(object), Call(call_closure))
         }

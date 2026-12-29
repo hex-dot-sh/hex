@@ -816,6 +816,27 @@ mod tests {
         assert_eq!(CALLS.load(Ordering::Acquire), 2);
     }
 
+    /// What runs after a request, as a WebSocket's session does, is a
+    /// closure of its own, which any task may count references to.
+    #[test]
+    fn what_runs_later_is_kept_until_the_request_is_done() {
+        use crate::value::testing::{closure, closure_with, is_shared};
+        let _lock = crate::object::test_lock();
+        static RAN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        crate::sched::run(1, || {
+            let (handler, call) = closure_with(|raw: &Raw| {
+                let (later, call) = closure(|| RAN.lock().unwrap().push("later"));
+                hex_http_later(raw, later.borrow(), call);
+                assert!(is_shared(&later));
+                drop(later);
+                RAN.lock().unwrap().push("handler");
+            });
+            run(&Shared::new(handler, call), request(false));
+        })
+        .unwrap();
+        assert_eq!(*RAN.lock().unwrap(), ["handler", "later"]);
+    }
+
     fn request(streamed: bool) -> Request {
         let form = "multipart/form-data; boundary=x";
         Request {
