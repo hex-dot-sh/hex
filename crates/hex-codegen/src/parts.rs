@@ -374,7 +374,7 @@ impl Families {
                 Stmt::Let(x, Value::Tag(v)) if is_obj(v) => {
                     kept[x.0 as usize] |= is_obj(x);
                 }
-                Stmt::Let(x, Value::Field(v, slot)) if is_obj(v) => {
+                Stmt::Let(x, Value::Field(v, slot) | Value::BoxField(v, slot)) if is_obj(v) => {
                     let key = Key {
                         slot: *slot,
                         ty: vars[x.0 as usize],
@@ -633,7 +633,9 @@ impl Rewrite<'_> {
                 Stmt::Let(x, Value::Tag(v)) if self.parts.contains_key(&v) => {
                     out.push(Stmt::Assign(x, self.parts[&v][0]));
                 }
-                Stmt::Let(x, Value::Field(v, slot)) if self.parts.contains_key(&v) => {
+                Stmt::Let(x, Value::Field(v, slot) | Value::BoxField(v, slot))
+                    if self.parts.contains_key(&v) =>
+                {
                     let key = Key {
                         slot,
                         ty: self.vars[x.0 as usize],

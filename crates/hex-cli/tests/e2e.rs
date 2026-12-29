@@ -877,6 +877,126 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn what_is_read_from_a_captured_variable_stays_while_a_closure_changes_it() {
+    // The value of a `let mut` that a closure changes was read without a
+    // reference of its own, as the field of a record is, so a change
+    // meanwhile freed it or was seen in it: the first loops read freed
+    // memory, `each` and `closureFirst` printed `changed` as the second
+    // element, and in a debug build text that was no longer there.
+    let source = r#"let show = (e: string, k: int) => Console.log(`${e} ${k}`)
+let twice = (n: int, f: () => unit): unit => {
+  if n > 100 {
+    show("many", n)
+    show("many", n + 1)
+    show("many", n + 2)
+  }
+  f()
+  show("then", n)
+  f()
+  show("end", n)
+}
+let closureFirst = (f: string => unit, xs: array<string>): unit => {
+  if xs->Array.length > 100 {
+    show("many", 1)
+    show("many", 2)
+  }
+  xs->Array.forEach(x => {
+    f(x)
+    show("did", xs->Array.length)
+  })
+}
+let each = (f: string => unit, xs: array<string>): unit => {
+  f(xs->Array.at(0)->Option.getOr("none"))
+  let more = [`other text ${xs->Array.length}`, "other", "other"]
+  Console.log(`${xs->Array.at(1)} ${more->Array.length}`)
+  f(xs->Array.at(2)->Option.getOr("none"))
+}
+type named = {mut name: string, mut tags: array<string>}
+let tell = (f: () => unit, b: named): unit => {
+  f()
+  Console.log(`${b.name} ${b.tags}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let n = 1
+  let mut xs = [`first string ${n}`, `second string ${n}`]
+  twice(n, () => {
+    show(`${xs}`, xs->Array.length)
+    xs->Array.forEach(e => {
+      twice(n, () => {
+        xs = [`changed ${e}`, `second string ${n}`]
+        let more = [`other text ${n}`, `other text ${n}`]
+        show(e, more->Array.length)
+        show(`${more}`, more->Array.length)
+      })
+    })
+  })
+  Console.log(`${xs}`)
+  let mut ys = [`first of ys ${n}`, `second of ys ${n}`]
+  closureFirst(y => {
+    ys[1] = `changed ${y}`
+    show(y, 0)
+  }, ys)
+  Console.log(`${ys}`)
+  let mut zs = [`first of zs ${n}`, `second of zs ${n}`, `third of zs ${n}`]
+  each(z => { zs[1] = `changed ${z}` }, zs)
+  Console.log(`${zs}`)
+  let mut b = {name: `name ${n}`, tags: [`a long tag ${n}`]}
+  tell(() => {
+    b.name = `other name ${n}`
+    b.tags[0] = "changed"
+  }, b)
+  tell(() => { b = {name: "new", tags: []} }, b)
+  Console.log(`${b}`)
+  Ok()
+}
+"#;
+    let ran = run("read_from_a_box", source, &[]);
+    assert_eq!((ran.status, ran.stderr.as_str()), (0, ""));
+    insta::assert_snapshot!(ran.stdout, @r#"
+    ["first string 1", "second string 1"] 2
+    first string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    first string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    then 1
+    ["changed second string 1", "second string 1"] 2
+    changed second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    changed second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    end 1
+    ["changed second string 1", "second string 1"]
+    first of ys 1 0
+    did 2
+    second of ys 1 0
+    did 2
+    ["first of ys 1", "changed second of ys 1"]
+    Some("second of zs 1") 3
+    ["first of zs 1", "changed third of zs 1", "third of zs 1"]
+    name 1 ["a long tag 1"]
+    other name 1 ["changed"]
+    {name: "new", tags: []}
+    "#);
+}
+
+#[test]
 fn a_let_with_effects_runs_once() {
     // The template string of `labeled` once ran at each use of `labeled`,
     // and that of `unused` never.

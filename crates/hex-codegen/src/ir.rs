@@ -366,6 +366,12 @@ pub enum Value {
     /// The field that starts at 8-byte slot `slot` of a variant object's
     /// fields, borrowing the object; an object field gets a new reference.
     Field(VarId, u32),
+    /// [`Value::Field`] of a box: the object that holds a `let mut` a
+    /// closure changes. Any closure that has the box may put another value
+    /// in it, so holding the box does not hold what was read from it, as
+    /// holding a record does. [`crate::rc::insert`] makes it a `Field`
+    /// once it knows what must be counted.
+    BoxField(VarId, u32),
     /// The same field without a new reference, for a function that counts
     /// none, as the derived ones do: valid while the object is.
     Peek(VarId, u32),
@@ -655,6 +661,7 @@ impl Value {
             | Value::IntToFloat(v)
             | Value::IntToInt(v)
             | Value::Field(v, _)
+            | Value::BoxField(v, _)
             | Value::Peek(v, _)
             | Value::Length(v) => {
                 vec![(*v, false)]
@@ -790,6 +797,7 @@ fn block(
                     Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
                     Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
+                    Value::BoxField(v, slot) => write!(line, "box field {}.{slot}", var(v)),
                     Value::Peek(v, slot) => write!(line, "peek {}.{slot}", var(v)),
                     Value::Length(v) => write!(line, "length {}", var(v)),
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),

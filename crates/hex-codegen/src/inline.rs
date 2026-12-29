@@ -999,6 +999,7 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
         | Value::IntToFloat(v)
         | Value::IntToInt(v)
         | Value::Field(v, _)
+        | Value::BoxField(v, _)
         | Value::Peek(v, _)
         | Value::Part(v, _)
         | Value::Length(v) => set(v),
@@ -1127,7 +1128,8 @@ fn unbox(body: &mut Vec<Stmt>, params: &[VarId], vars: &mut Vec<Ty>) {
         };
         match stmt {
             Stmt::Assign(y, _) if same.contains_key(y) => {}
-            Stmt::Let(x, Value::Field(object, slot)) if field(object, *slot, *x) => {}
+            Stmt::Let(x, Value::Field(object, slot) | Value::BoxField(object, slot))
+                if field(object, *slot, *x) => {}
             Stmt::Store(object, slot, value)
                 if field(object, *slot, *value) && object_of(value).is_none() => {}
             stmt => reads(stmt, &mut |v| kept.extend(object_of(&v))),
@@ -1174,7 +1176,9 @@ fn unbox(body: &mut Vec<Stmt>, params: &[VarId], vars: &mut Vec<Ty>) {
                     continue;
                 }
                 Stmt::Assign(y, _) if same.contains_key(y) => continue,
-                Stmt::Let(x, Value::Field(object, slot)) if cells.contains_key(object) => {
+                Stmt::Let(x, Value::Field(object, slot) | Value::BoxField(object, slot))
+                    if cells.contains_key(object) =>
+                {
                     stmt = Stmt::Assign(*x, cells[object][*slot as usize]);
                 }
                 Stmt::Store(object, slot, value) if cells.contains_key(object) => {

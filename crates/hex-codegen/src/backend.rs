@@ -2156,12 +2156,14 @@ impl Emit<'_> {
                 }
                 Some(element)
             }
-            Value::Field(object, slot) | Value::Peek(object, slot) => {
+            Value::Field(object, slot)
+            | Value::BoxField(object, slot)
+            | Value::Peek(object, slot) => {
                 let object = self.get(b, *object).expect("an object");
                 let t = clif_type(ty, pointer)?;
                 let offset = FIELDS_OFFSET + 8 * *slot as i32;
                 let field = b.ins().load(t, flags, object, offset);
-                if ty == Ty::Obj && matches!(value, Value::Field(..)) {
+                if ty == Ty::Obj && !matches!(value, Value::Peek(..)) {
                     // The variable owns a new reference (see `Value::Field`).
                     self.call_runtime(b, "hex_inc", &[field]);
                 }

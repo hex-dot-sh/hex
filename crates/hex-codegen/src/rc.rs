@@ -33,7 +33,10 @@
 //! nothing: each consuming use of it gets an `inc`, and it is never
 //! released, nor listed for a panic, which the caller's own list covers.
 //! So is a field or element read from a borrowed variable ([`borrowed`]),
-//! read with `peek`: it stays valid while the parameter does.
+//! read with `peek`: it stays valid while the parameter does. Not what is
+//! read from a box ([`Value::BoxField`]), where a closure called meanwhile
+//! may put another value: that is lent only while nothing can change it
+//! ([`lend_reads`]).
 //!
 //! [`Modes::infer`] starts with every parameter borrowed and makes one
 //! owned when its function, given what it knows so far, consumes it,
@@ -391,7 +394,20 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// as long as `y` is used, and is released where it was before: nothing
 /// lives longer for it. `x` may itself be lent: the owner is then the
 /// one it was read from.
-fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
+///
+/// What is read from a box, one of `boxed`, is held by it only until some
+/// closure puts another value there: it and what is read from it are lent
+/// only while nothing runs that may do so ([`may_change_box`]). The box
+/// itself may then be borrowed, such as one the closure being called
+/// captured.
+fn lend_reads(
+    body: &[Stmt],
+    params: &[VarId],
+    vars: &[Ty],
+    modes: &Modes,
+    boxed: &Live,
+    borrowed: &mut Live,
+) {
     let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
     let mut sets = sets_at_start(params, vars.len());
     let mut changed = Live::new();
@@ -462,8 +478,22 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
             }
             x
         };
+        // Those read from a box, or from what was.
+        let from_box: Live = (lent.keys())
+            .filter(|y| {
+                let mut x = *y;
+                while !boxed.contains(x) {
+                    match lent.get(x) {
+                        Some(next) => x = next,
+                        None => return false,
+                    }
+                }
+                lent.contains_key(x)
+            })
+            .copied()
+            .collect();
         let mut refused: Live = (lent.keys())
-            .filter(|y| borrowed.contains(&owner(y)))
+            .filter(|y| borrowed.contains(&owner(y)) && !from_box.contains(y))
             .copied()
             .collect();
         each_after(body, &flow, &mut |stmt, after| {
@@ -473,16 +503,20 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
                 _ => None,
             };
             let changed = changes(stmt);
+            let box_changes = may_change_box(stmt, vars, &from_box);
             for y in lent.keys() {
                 let uses_it = used.iter().any(|(v, _)| v == y);
                 if !after.contains(y) && !uses_it {
                     continue;
                 }
                 let x = owner(y);
-                if (uses_it && !after.contains(&x))
+                // A borrowed box is held by the caller.
+                let held = borrowed.contains(&x);
+                if (uses_it && !held && !after.contains(&x))
                     || set == Some(x)
                     || changed.contains(&x)
-                    || used.iter().any(|(v, consumed)| *v == x && *consumed)
+                    || (!held && used.iter().any(|(v, consumed)| *v == x && *consumed))
+                    || (box_changes && from_box.contains(y))
                 {
                     refused.insert(*y);
                 }
@@ -527,6 +561,39 @@ fn changes(stmt: &Stmt) -> Vec<VarId> {
         }
         Stmt::Let(_, Value::Reset(x) | Value::Emptied(x)) => vec![*x],
         _ => Vec::new(),
+    }
+}
+
+/// Whether `stmt` may put another value in a box, or change what one holds
+/// in place, when `from_box` was read from one: a change of any object, or
+/// a call given an object that may be the box or a closure that has it. A
+/// closure that changes a variable is never stored in another value, so
+/// what came from a box is neither. A derived function, and a runtime
+/// function that only reads and writes text, arrays and numbers, runs no
+/// closure of the program's.
+fn may_change_box(stmt: &Stmt, vars: &[Ty], from_box: &Live) -> bool {
+    /// How the runtime functions that run no closure start.
+    const PLAIN: &[&str] = &[
+        "hex_string_",
+        "hex_buf_",
+        "hex_array_",
+        "hex_bytes_",
+        "hex_int_",
+        "hex_hash_",
+        "hex_console_",
+    ];
+    if !changes(stmt).is_empty() {
+        return true;
+    }
+    match stmt {
+        Stmt::Let(_, Value::Call(_, args)) => {
+            (args.iter()).any(|v| vars[v.0 as usize] == Ty::Obj && !from_box.contains(v))
+        }
+        Stmt::Let(_, Value::CallClosure(..)) => true,
+        Stmt::Let(_, Value::Runtime(symbol, _)) => {
+            !PLAIN.iter().any(|start| symbol.starts_with(start))
+        }
+        _ => false,
     }
 }
 
@@ -684,6 +751,8 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     let mut borrowed = borrowed(function, function.borrowed.iter().copied());
     borrowed.extend(immortal.iter().copied());
     let mut body = std::mem::take(&mut function.body);
+    let mut boxed = Live::new();
+    name_boxed(&mut body, &mut boxed);
     let mut tokens = Live::new();
     unlink(&mut body, &borrowed, &mut tokens);
     if !tokens.is_empty() {
@@ -694,6 +763,7 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         &function.params,
         &function.vars,
         modes,
+        &boxed,
         &mut borrowed,
     );
     let cx = Cx {
@@ -720,6 +790,31 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     function.body = specialize(out, &Shapes::new(), &mut function.vars);
     take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
+}
+
+/// Makes each read of a box a read of a field, adding the variable it sets
+/// to `boxed`.
+fn name_boxed(stmts: &mut [Stmt], boxed: &mut Live) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let(y, value) => {
+                if let Value::BoxField(x, slot) = *value {
+                    boxed.insert(*y);
+                    *value = Value::Field(x, slot);
+                }
+            }
+            Stmt::If { then, else_, .. } => {
+                name_boxed(then, boxed);
+                name_boxed(else_, boxed);
+            }
+            Stmt::Loop { body, step, .. } => {
+                name_boxed(body, boxed);
+                name_boxed(step, boxed);
+            }
+            Stmt::Block { body, .. } => name_boxed(body, boxed),
+            _ => {}
+        }
+    }
 }
 
 /// Turns a read of an object field or element followed at once by the
@@ -786,7 +881,8 @@ pub fn reuse(function: &mut Function) {
             match stmt {
                 Stmt::Let(x, value) => {
                     sets[x.0 as usize] += 1;
-                    if let Value::Field(y, _) | Value::Element(y, _) = value {
+                    if let Value::Field(y, _) | Value::BoxField(y, _) | Value::Element(y, _) = value
+                    {
                         parents.insert(*x, *y);
                     }
                 }
@@ -2034,6 +2130,118 @@ mod tests {
         fn relay(v0: borrowed obj) -> unit {
           v1: unit = call look(v0)
           return v1
+        }
+        "#);
+    }
+
+    #[test]
+    fn what_a_box_holds_is_lent_while_nothing_changes_it() {
+        // `text` only reads what the box in its parameter holds, and
+        // lends it, and an element of it, to a function given nothing
+        // else. `call` calls a closure meanwhile, and `give` a function
+        // given another object: those may put another value in the box, so
+        // the value gets a reference, and its element is lent from it.
+        let (v, o, i, u) = (
+            VarId,
+            Ty::Obj,
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Ty::Unit,
+        );
+        let read = || {
+            vec![
+                Stmt::Let(v(2), Value::BoxField(v(0), 0)),
+                Stmt::Let(v(3), Value::Const(Const::Int(0))),
+                Stmt::Let(v(4), Value::Element(v(2), v(3))),
+            ]
+        };
+        let body = |middle: Value| {
+            let mut body = read();
+            body.push(Stmt::Let(v(5), middle));
+            body.push(Stmt::Let(
+                v(6),
+                Value::Runtime("hex_console_log_string", vec![v(4)]),
+            ));
+            body.push(Stmt::Return(v(6)));
+            body
+        };
+        let functions = vec![
+            named(
+                "len",
+                &[o],
+                &[i],
+                vec![Stmt::Let(v(1), Value::Length(v(0))), Stmt::Return(v(1))],
+            ),
+            named(
+                "both",
+                &[o, o],
+                &[i],
+                vec![Stmt::Let(v(2), Value::Length(v(0))), Stmt::Return(v(2))],
+            ),
+            named(
+                "text",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::Call(FuncId(0), vec![v(2)])),
+            ),
+            named(
+                "call",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::CallClosure(v(1), vec![])),
+            ),
+            named(
+                "give",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::Call(FuncId(1), vec![v(1), v(2)])),
+            ),
+        ];
+        insta::assert_snapshot!(counted(functions), @r#"
+        str0 = "s"
+
+        fn len(v0: borrowed obj) -> unit {
+          v1: i64 = length v0
+          return v1
+        }
+
+        fn both(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: i64 = length v0
+          return v2
+        }
+
+        fn text(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = peek v2[v3]
+          v5: i64 = call len(v2)
+          v6: unit = runtime hex_console_log_string(v4)
+          return v6
+        }
+
+        fn call(v0: borrowed obj, v1: obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          on panic dec v4
+          v5: i64 = call closure v1()
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
+        }
+
+        fn give(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: obj = field v0.0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          on panic dec v2, v4
+          v5: i64 = call both(v1, v2)
+          dec v2
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
         }
         "#);
     }
