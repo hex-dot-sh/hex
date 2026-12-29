@@ -16,9 +16,9 @@
 //! is what the tests and the random programs of CI use, and in any build
 //! with `HEX_RECHECK=1`.
 //!
-//! Not checked: which closures may change a variable ([`crate::escape`];
-//! `spot.rs` in `hex-codegen` looks at those), and the ties of `Query.insert`, `Http.contract`,
-//! `Sql.rows` and `Flag.parse` that no type says.
+//! Not checked here: which closures may change a variable, which
+//! [`crate::escape`] decides and `spot.rs` in `hex-codegen` looks at again;
+//! the SQL of a query; and what a derive of the compiler writes.
 
 mod arms;
 mod traits;
@@ -80,6 +80,7 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
         having: Vec::new(),
         names: HashMap::new(),
         wheres: Vec::new(),
+        read: Vec::new(),
         returns: Vec::new(),
         attribute: None,
         out: Vec::new(),
@@ -123,6 +124,8 @@ struct Recheck<'a> {
     /// The traits that each `where` says a variable has, by the variable:
     /// a built-in one, or the declared one.
     wheres: Vec<(DefId, Option<Trait>, Option<DefId>)>,
+    /// Each use so far of a variable that can change, as `let mut` makes.
+    read: Vec<DefId>,
     /// What each function around the code returns, innermost last.
     returns: Vec<Type>,
     /// The use of an attribute whose arguments are checked: the types there
@@ -425,12 +428,29 @@ impl<'a> Recheck<'a> {
         }
     }
 
+    /// Checks that the generic value at `value`, which is made again at each
+    /// use, reads no variable from outside it that may have changed since:
+    /// `read` is how many reads there were before it.
+    fn reads_nothing_that_changes(&mut self, read: usize, value: Span) {
+        let outside = (self.read[read..].iter()).find(|id| {
+            (self.res.def(**id).span)
+                .is_some_and(|at| at.end <= value.start || value.end <= at.start)
+        });
+        if let Some(id) = outside {
+            let name = &self.res.def(*id).name;
+            let message = format!("this is generic, and reads `{name}`, which may change");
+            self.report(message, value);
+        }
+    }
+
     fn let_(&mut self, binding: &Let) {
         let mut names = Vec::new();
         self.names_in(&binding.pattern, &mut names);
         let (mut vars, bounds, mut having) = self.generic_in(&names);
         let constant = !binding.mutable && is_constant(&binding.value);
         self.may_be_generic(&vars, constant, binding.pattern.span);
+        let generic = !vars.is_empty();
+        let read = self.read.len();
         // A value no name holds, as in `let _ = (a, b) => a + b`, is
         // generic too, though nothing can use it.
         if constant {
@@ -454,6 +474,9 @@ impl<'a> Recheck<'a> {
                 }
             }
         });
+        if generic {
+            self.reads_nothing_that_changes(read, binding.value.span);
+        }
         if let Some(block) = &binding.else_block {
             self.expr(block);
         }
@@ -477,14 +500,19 @@ impl<'a> Recheck<'a> {
             let free = self.free(*id);
             self.around.extend(free);
         }
+        let generic = !vars.is_empty();
         self.generic(&vars, bounds, having, |r| {
             for binding in bindings {
+                let read = r.read.len();
                 let found = r.expr(&binding.value);
                 if let Some(found) = found {
                     r.bound(&binding.name, &found);
                     if let Some(annotation) = &binding.annotation {
                         r.written(&format!("`{}`", binding.name.text), annotation, &found);
                     }
+                }
+                if generic {
+                    r.reads_nothing_that_changes(read, binding.value.span);
                 }
             }
         });
@@ -850,6 +878,12 @@ impl<'a> Recheck<'a> {
     /// The type of the name `name`, whose type is recorded at `at`.
     fn name_at(&mut self, name: &Name, at: Span) -> Option<Type> {
         let used = self.recorded(at)?;
+        if let Some(id) = self.res.uses.get(&name.span) {
+            let kind = &self.res.def(*id).kind;
+            if matches!(kind, crate::DefKind::Value { mutable: true, .. }) {
+                self.read.push(*id);
+            }
+        }
         match (self.res.uses.get(&name.span)).and_then(|id| self.scheme(*id)) {
             Some(scheme) => self.instance(scheme, &used, &name.text, at),
             None => self.report(format!("`{}` has no type", name.text), at),
@@ -1362,6 +1396,8 @@ impl<'a> Recheck<'a> {
         known: &Type,
         span: Span,
     ) {
+        let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
+        let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
         let callee_ty = self.expr(callee);
         let used = match &callee.kind {
             ExprKind::Var(path) => self.res.uses.get(&path.last().span).copied(),
@@ -1375,8 +1411,6 @@ impl<'a> Recheck<'a> {
             self.is_core(id, "Postgres", "schema") || self.is_core(id, "Sqlite", "schema")
         });
 
-        let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
-        let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
         // The positional arguments in order; `None` for `_`.
         let mut slots: Vec<Option<(Type, Span)>> = Vec::new();
         let mut complete = true;
@@ -1846,9 +1880,12 @@ fn is_constant(expr: &Expr) -> bool {
         | ExprKind::Var(_)
         | ExprKind::Constructor(_)
         | ExprKind::Function(_) => true,
-        // Its type is `string`, with nothing to be generic in.
-        ExprKind::Template(_) => true,
-        ExprKind::Unary { operand, .. } => is_constant(operand),
+        // `${}` runs code, and so may the `-` of a type of the program.
+        ExprKind::Template(parts) => !parts.iter().any(|p| matches!(p, TemplatePart::Expr(_))),
+        ExprKind::Unary { op, operand } => {
+            *op == UnaryOp::Neg
+                && matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. })
+        }
         ExprKind::Tuple(parts) | ExprKind::Array(parts) => parts.iter().all(is_constant),
         ExprKind::Record { spread, fields } => {
             spread.is_none() && (fields.iter()).all(|f| f.value.as_ref().is_none_or(is_constant))

@@ -513,3 +513,42 @@ fn a_type_that_is_not_the_one_written() {
     reports.push(program.reports());
     insta::assert_snapshot!(reports.join("\n---\n"));
 }
+
+#[test]
+fn a_generic_let_that_is_not_the_same_at_each_use() {
+    // `-` and `${}` may run code of the program, and `n` may have changed.
+    let text = "let keep = (x: 'a, n: int) => {
+  let mut count = 0
+  let less = (-n, x)
+  let told = (`${n}`, x)
+  let read = () => (count, x)
+  let rec again = (k: int) => if k == count { x } else { again(k - 1) }
+  let fine = () => {
+    let mut own = 1
+    own = 2
+    (-1, `one`, own, x)
+  }
+  count = 1
+  (less, told, read(), again(3), fine())
+}
+";
+    assert_eq!(Program::new(text).reports(), "");
+    for (name, says) in [
+        ("less", "computed once"),
+        ("told", "computed once"),
+        ("read", "reads `count`, which may change"),
+        ("again", "reads `count`, which may change"),
+    ] {
+        let mut program = Program::new(text);
+        program.generalize(name);
+        let reports = program.reports();
+        assert!(reports.contains(says), "{name}: {reports}");
+    }
+    let mut program = Program::new(text);
+    program.generalize("fine");
+    let reports = program.reports();
+    assert!(
+        !reports.contains("computed once") && !reports.contains("may change"),
+        "{reports}"
+    );
+}
