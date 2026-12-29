@@ -371,8 +371,9 @@ struct Object {
     tag: Option<u32>,
     /// How its fields are stored, units left out, where known.
     shape: Option<Vec<Ty>>,
-    /// The constructor that built it, if on the stack.
-    stack: Option<usize>,
+    /// The places of the frame it may be in, by the constructor that builds
+    /// there; none if it is not on the stack.
+    stack: BTreeSet<usize>,
     /// It is on the stack only while each of these variables is one of
     /// these numbers: paths met, and the tag of a variant says which.
     only_if: BTreeMap<VarId, Numbers>,
@@ -396,7 +397,7 @@ impl Object {
             token: false,
             tag: None,
             shape: None,
-            stack: None,
+            stack: BTreeSet::new(),
             only_if: BTreeMap::new(),
             holes: BTreeMap::new(),
             holds: BTreeSet::new(),
@@ -478,7 +479,7 @@ impl State {
     /// Whether the object `id` may be on the stack.
     fn on_stack(&self, id: Id) -> bool {
         let object = &self.objects[&id];
-        object.stack.is_some()
+        !object.stack.is_empty()
             && (object.only_if.iter())
                 .all(|(v, few)| self.numbers.get(v).is_none_or(|n| !n.is_disjoint(few)))
     }
@@ -633,6 +634,7 @@ impl<'a> Context<'a> {
             flags: BTreeSet::new(),
             why: HashMap::new(),
             targets: Vec::new(),
+            reads: Reads::default(),
             at: None,
             seen,
         };
@@ -794,11 +796,104 @@ struct Check<'a, 'b> {
     /// Where a name of each variable last ended, and what ended it.
     why: HashMap<VarId, (Option<&'a Stmt>, &'static str)>,
     targets: Vec<Target>,
+    reads: Reads,
     /// The statement at hand.
     at: Option<&'a Stmt>,
     /// The answer of [`Context::looked_at`], by the address of the
     /// statements, when that asks.
     seen: Option<&'b mut HashMap<(usize, VarId), Seen>>,
+}
+
+/// Where the statements of a function read its variables, by the place of
+/// each statement in the order they are written, nested ones too.
+#[derive(Default)]
+struct Reads {
+    /// The first and the last place in a statement, by its address.
+    places: HashMap<usize, (usize, usize)>,
+    /// Those of the loops.
+    loops: Vec<(usize, usize)>,
+    /// In order.
+    of: HashMap<VarId, Vec<usize>>,
+    count: usize,
+}
+
+impl Reads {
+    fn add(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            let place = self.count;
+            self.count += 1;
+            let mut read = |vars: &[VarId]| {
+                for v in vars {
+                    self.of.entry(*v).or_default().push(place);
+                }
+            };
+            match stmt {
+                Stmt::Let(_, value) => {
+                    read(&value.uses().iter().map(|(v, _)| *v).collect::<Vec<_>>());
+                }
+                Stmt::Inc(v)
+                | Stmt::Dec(v)
+                | Stmt::DecField(v, _)
+                | Stmt::Assign(_, v)
+                | Stmt::Return(v)
+                | Stmt::Panic(v, _)
+                | Stmt::Shape(v, _)
+                | Stmt::Free(v, _)
+                | Stmt::SetGlobal(_, v)
+                | Stmt::If { cond: v, .. } => read(&[*v]),
+                Stmt::DecElement(v, w) | Stmt::Store(v, _, w) => read(&[*v, *w]),
+                Stmt::StoreElement(v, i, w) => read(&[*v, *i, *w]),
+                Stmt::Results(vars) | Stmt::OnPanic(vars) | Stmt::Loop { held: vars, .. } => {
+                    read(vars);
+                }
+                Stmt::Block { .. }
+                | Stmt::Exit(_)
+                | Stmt::Unreachable
+                | Stmt::Break
+                | Stmt::Continue
+                | Stmt::Unwind
+                | Stmt::Cover(_) => {}
+            }
+            match stmt {
+                Stmt::If { then, else_, .. } => {
+                    self.add(then);
+                    self.add(else_);
+                }
+                Stmt::Loop { body, step, .. } => {
+                    self.add(body);
+                    self.add(step);
+                    self.loops.push((place, self.count - 1));
+                }
+                Stmt::Block { body, .. } => self.add(body),
+                _ => {}
+            }
+            let address = std::ptr::from_ref(stmt) as usize;
+            self.places.insert(address, (place, self.count - 1));
+        }
+    }
+
+    /// The variables that may still be read where paths meet at `stmt`: at
+    /// the start of a loop, after another statement. A variable is, if a
+    /// statement further on reads it, or one in a loop around.
+    fn after(&self, stmt: &Stmt) -> impl Fn(VarId) -> bool + '_ {
+        let (first, last) = self.places[&(std::ptr::from_ref(stmt) as usize)];
+        let here = if matches!(stmt, Stmt::Loop { .. }) {
+            first
+        } else {
+            last
+        };
+        let around: Vec<(usize, usize)> = (self.loops.iter().copied())
+            .filter(|(from, to)| (*from..=*to).contains(&here))
+            .collect();
+        move |v| {
+            let Some(reads) = self.of.get(&v) else {
+                return false;
+            };
+            let next = |from: usize| reads.get(reads.partition_point(|at| *at < from));
+            next(here + 1).is_some()
+                || (around.iter()).any(|(from, to)| next(*from).is_some_and(|at| at <= to))
+        }
+    }
 }
 
 /// What a value gives its variable. There is one at a time.
@@ -841,6 +936,7 @@ impl<'a> Check<'a, '_> {
             _ => {}
         });
         self.constants.retain(|v, _| sets[v] == 1);
+        self.reads.add(&function.body);
         let mut state = State {
             names: BTreeMap::new(),
             objects: BTreeMap::new(),
@@ -1796,7 +1892,7 @@ impl<'a> Check<'a, '_> {
             return Ok(());
         };
         let site = std::ptr::from_ref(stmt) as usize;
-        match (state.objects.iter()).find(|(_, o)| o.stack == Some(site)) {
+        match (state.objects.iter()).find(|(_, o)| o.stack.contains(&site)) {
             Some((id, _)) => Err(format!(
                 "{} is still in the place of the frame this is built in",
                 state.name(*id).map_or("a value".to_string(), name)
@@ -1912,7 +2008,10 @@ impl<'a> Check<'a, '_> {
                     tag: Some(*tag),
                     unique: Unique::Object,
                     shape: Some(tys),
-                    stack: (*alloc == Alloc::Stack).then_some(site),
+                    stack: (*alloc == Alloc::Stack)
+                        .then_some(site)
+                        .into_iter()
+                        .collect(),
                     holds,
                     ..Object::owned()
                 })
@@ -2203,12 +2302,22 @@ impl<'a> Check<'a, '_> {
         // Each object after is one of `a` and one of `b` at once, and has
         // the number of its first name: so what holds at the start of a
         // loop can be compared.
+        // A name that nothing reads any more says nothing of which of two
+        // objects has a reference. That of a box stays: what is read from
+        // the box is alive only until a closure sets it.
         let mut pairs: BTreeMap<(Id, Id), Id> = BTreeMap::new();
         let mut names = BTreeMap::new();
-        for (v, ia) in &a.names {
-            if let Some(ib) = b.names.get(v) {
-                let id = *pairs.entry((*ia, *ib)).or_insert(v.0);
-                names.insert(*v, id);
+        {
+            let read = self.at.map(|stmt| self.reads.after(stmt));
+            let read = |v: &VarId| read.as_ref().is_none_or(|read| read(*v));
+            for (v, ia) in &a.names {
+                let Some(ib) = b.names.get(v) else {
+                    continue;
+                };
+                if a.objects[ia].boxed || b.objects[ib].boxed || read(v) {
+                    let id = *pairs.entry((*ia, *ib)).or_insert(v.0);
+                    names.insert(*v, id);
+                }
             }
         }
         let owns = |state: &State| -> BTreeMap<Id, u32> {
@@ -2216,29 +2325,33 @@ impl<'a> Check<'a, '_> {
             owned.map(|(id, o)| (*id, o.own)).collect()
         };
         let (mut left_a, mut left_b) = (owns(a), owns(b));
-        let mut own: BTreeMap<Id, u32> = BTreeMap::new();
-        for ((ia, ib), id) in &pairs {
-            let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
-            let n = |left: &mut BTreeMap<Id, u32>, id: &Id| left.remove(id).unwrap_or(0);
-            let n = match (oa.immortal, ob.immortal) {
-                (true, true) => 0,
-                // Counting an immortal object does nothing, so it can
-                // have the references the other path has.
-                (true, false) => n(&mut left_b, ib),
-                (false, true) => n(&mut left_a, ia),
-                (false, false) => {
-                    let (na, nb) = (n(&mut left_a, ia), n(&mut left_b, ib));
-                    let both = na.min(nb);
-                    if na > both {
-                        left_a.insert(*ia, na - both);
-                    }
-                    if nb > both {
-                        left_b.insert(*ib, nb - both);
-                    }
-                    both
+        let mut own: BTreeMap<Id, u32> = pairs.values().map(|id| (*id, 0)).collect();
+        // One reference to each that can have one, then the others: with
+        // `x = y; y = x` in a loop, two names are of two objects each, and
+        // the function may have two references to both.
+        for most in [1, u32::MAX] {
+            for ((ia, ib), id) in &pairs {
+                let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
+                let has = |left: &BTreeMap<Id, u32>, id: &Id| left.get(id).copied().unwrap_or(0);
+                let (na, nb) = (has(&left_a, ia), has(&left_b, ib));
+                let n = match (oa.immortal, ob.immortal) {
+                    (true, true) => 0,
+                    // Counting an immortal object does nothing, so it can
+                    // have the references the other path has.
+                    (true, false) => nb,
+                    (false, true) => na,
+                    (false, false) => na.min(nb),
                 }
-            };
-            own.insert(*id, n);
+                .min(most);
+                for (left, id, has) in [(&mut left_a, ia, na), (&mut left_b, ib, nb)] {
+                    if has > n {
+                        left.insert(*id, has - n);
+                    } else {
+                        left.remove(id);
+                    }
+                }
+                *own.entry(*id).or_default() += n;
+            }
         }
         for (state, left) in [(a, &left_a), (b, &left_b)] {
             if let Some(id) = left.keys().next() {
@@ -2424,12 +2537,13 @@ impl<'a> Check<'a, '_> {
 /// on one of the paths that meet, and `ib` on the other: which numbers a
 /// variable is where it is on the stack, if it is none of them where it is
 /// not.
-fn on_stack(a: &State, ia: Id, b: &State, ib: Id) -> (Option<usize>, BTreeMap<VarId, Numbers>) {
+fn on_stack(a: &State, ia: Id, b: &State, ib: Id) -> (BTreeSet<usize>, BTreeMap<VarId, Numbers>) {
     let (oa, ob) = (&a.objects[&ia], &b.objects[&ib]);
     let (in_a, in_b) = (a.on_stack(ia), b.on_stack(ib));
-    let stack = (oa.stack.filter(|_| in_a)).or(ob.stack.filter(|_| in_b));
+    let places = |on: bool, o: &Object| if on { o.stack.clone() } else { BTreeSet::new() };
+    let stack = &places(in_a, oa) | &places(in_b, ob);
     let always = |on: bool, o: &Object| on && o.only_if.is_empty();
-    if stack.is_none() || (always(in_a, oa) && always(in_b, ob)) {
+    if stack.is_empty() || (always(in_a, oa) && always(in_b, ob)) {
         return (stack, BTreeMap::new());
     }
     let few = |state: &State, on: bool, o: &Object, v: &VarId| match on {
@@ -2901,6 +3015,116 @@ mod tests {
         insta::assert_snapshot!(matched(6, [4, 5]), @"fine");
         insta::assert_snapshot!(matched(4, [4, 5]), @"v8: unit = call keep(v5): v5 is taken over by the call, and is on the stack");
         insta::assert_snapshot!(matched(5, [5, 5]), @"v8: unit = call keep(v5): v5 is taken over by the call, and is on the stack");
+    }
+
+    #[test]
+    fn a_value_may_be_in_two_places_of_the_frame() {
+        // `v2` is built before the loop, and then in each round in the place
+        // of `v3`: in the second round it is still there.
+        let round = |first: Value| {
+            let in_frame = || Value::Construct {
+                tag: 0,
+                fields: vec![V(1)],
+                drop: None,
+                alloc: Alloc::Stack,
+            };
+            let first = match first {
+                Value::NoReuse => in_frame(),
+                other => other,
+            };
+            let body = vec![
+                set(1, Value::Const(Const::Int(1))),
+                set(2, first),
+                Stmt::Loop {
+                    body: vec![
+                        set(3, in_frame()),
+                        set(4, Value::Field(V(2), 0)),
+                        Stmt::Dec(V(2)),
+                        Stmt::Assign(V(2), V(3)),
+                        Stmt::If {
+                            cond: V(0),
+                            then: vec![Stmt::Break],
+                            else_: vec![],
+                        },
+                    ],
+                    step: vec![],
+                    held: vec![V(2)],
+                    charge: Charge::One,
+                },
+                Stmt::Dec(V(2)),
+            ];
+            said(&[Ty::Bool], &[], &[I, O, O, I], body)
+        };
+        insta::assert_snapshot!(round(Value::NoReuse), @"v3: obj = construct #0(v1) on stack: v2 is still in the place of the frame this is built in");
+        insta::assert_snapshot!(round(Value::Const(Const::Str(StrId(0)))), @"v3: obj = construct #0(v1) on stack: v2 is still in the place of the frame this is built in");
+    }
+
+    #[test]
+    fn names_that_change_places_in_a_loop_have_a_reference_each() {
+        // `x = a; y = b`, and in each round `z = x; x = y; y = z`: after
+        // some rounds `x` is `a` or `b`, and so is `y`. `a` and `b` are
+        // read no more, or have a reference of their own.
+        let swapped = |kept: bool, released: &[u32]| {
+            let mut body = Vec::new();
+            if kept {
+                body.extend([Stmt::Inc(V(0)), Stmt::Inc(V(1))]);
+            }
+            body.extend([
+                Stmt::Assign(V(3), V(0)),
+                Stmt::Assign(V(4), V(1)),
+                Stmt::Loop {
+                    body: vec![
+                        Stmt::Assign(V(5), V(3)),
+                        Stmt::Assign(V(3), V(4)),
+                        Stmt::Assign(V(4), V(5)),
+                        Stmt::If {
+                            cond: V(2),
+                            then: vec![Stmt::Break],
+                            else_: vec![],
+                        },
+                    ],
+                    step: vec![],
+                    held: released.iter().map(|v| V(*v)).collect(),
+                    charge: Charge::One,
+                },
+            ]);
+            body.extend(released.iter().map(|v| Stmt::Dec(V(*v))));
+            said(&[O, O, Ty::Bool], &[], &[O, O, O], body)
+        };
+        insta::assert_snapshot!(swapped(false, &[3, 4]), @"fine");
+        insta::assert_snapshot!(swapped(true, &[0, 1, 3, 4]), @"fine");
+        insta::assert_snapshot!(swapped(false, &[3]), @"loop, on cancel dec v3: a task cancelled here never releases v4");
+        insta::assert_snapshot!(swapped(false, &[3, 3]), @"loop, on cancel dec v3, v3: a task cancelled here releases v3, and the function owns no reference to it");
+        insta::assert_snapshot!(swapped(true, &[0, 0, 3, 4]), @"loop, on cancel dec v0, v0, v3, v4: a task cancelled here releases v3, and the function owns no reference to it");
+    }
+
+    #[test]
+    fn what_was_read_from_a_box_is_used_in_a_loop_after() {
+        // Nothing reads the box `v0` after `v4` is read from it, and `v4`
+        // is alive as long as before. Once a closure ran, it is not.
+        let read = |mut body: Vec<Stmt>| {
+            body.push(set(5, Value::Peek(V(4), 0)));
+            body.push(Stmt::If {
+                cond: V(1),
+                then: vec![Stmt::Break],
+                else_: vec![],
+            });
+            let body = vec![
+                set(3, Value::Unbox(V(0))),
+                Stmt::Dec(V(3)),
+                set(4, Value::Peek(V(0), 0)),
+                Stmt::Loop {
+                    body,
+                    step: vec![],
+                    held: vec![V(2)],
+                    charge: Charge::One,
+                },
+                Stmt::Dec(V(2)),
+            ];
+            said(&[O, Ty::Bool, O], &[0], &[O, O, O, U], body)
+        };
+        insta::assert_snapshot!(read(vec![]), @"fine");
+        insta::assert_snapshot!(read(vec![Stmt::Inc(V(2)), list(&[2]), set(6, run(2))]), @"v5: obj = peek v4.0: v4 is used after its object may be gone: a closure may have changed the variable it was read from, at `v6: unit = call closure v2()`");
     }
 
     #[test]

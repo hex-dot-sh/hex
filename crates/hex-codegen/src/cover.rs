@@ -513,18 +513,7 @@ fn children(expr: &Expr) -> Vec<&Expr> {
             out.extend(spread.as_deref());
             out.extend(fields.iter().filter_map(|f| f.value.as_ref()));
         }
-        ExprKind::Function(function) => {
-            for param in &function.params {
-                if let ParamKind::Labeled {
-                    default: Some(ParamDefault::Value(e)),
-                    ..
-                } = &param.kind
-                {
-                    out.push(e);
-                }
-            }
-            out.push(&function.body);
-        }
+        ExprKind::Function(function) => out.extend(function.runs()),
         ExprKind::Tuple(elements) | ExprKind::Array(elements) => out.extend(elements),
         ExprKind::Call { callee, args } => {
             out.push(callee);

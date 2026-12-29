@@ -347,6 +347,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         frames: vec![Frame {
             function: None,
             loops: 0,
+            part: None,
             test: false,
         }],
         test_function: false,
@@ -620,7 +621,9 @@ struct Checker<'a> {
     /// Every mention of a stdlib function that changes its argument in
     /// place, such as `Array.push`, with its name, and the callees of their
     /// calls: a function value gets no place to change.
-    in_place_refs: Vec<(Span, String)>,
+    /// With whether it changes an argument in place, or gives back what
+    /// its closure changes.
+    in_place_refs: Vec<(Span, String, bool)>,
     in_place_callees: HashSet<Span>,
     /// The uses of a value from `open` that the file defines itself below
     /// them, each with the code an error about it may be in: the name, or
@@ -776,9 +779,22 @@ struct Frame {
     function: Option<(Type, Option<(Span, &'static str)>)>,
     /// How many loops of this function enclose the code.
     loops: usize,
+    /// What the code is a part of, when that is not a body: there
+    /// `return`, `try`, `break` or `continue` has nothing to leave.
+    part: Option<Part>,
     /// Whether the function is a test without an annotation, whose error
     /// type is `Error.t` when nothing else fixes it (D42).
     test: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The default of a parameter. It runs in the function that has the
+    /// parameter, whose return type is not known to it, and not where the
+    /// function is written.
+    Default,
+    /// The condition of a `while`.
+    Condition,
 }
 
 /// A number literal as written: sign and digits, without the suffix.
@@ -2199,7 +2215,31 @@ impl Checker<'_> {
         names_in(&binding.pattern, &mut names);
         if is_value(&binding.value) {
             self.generalize(&names);
+            return;
         }
+        // Of a type with parameters, or in a derive: it would be computed
+        // again at each use.
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(expected), &mut vars);
+        let Some(var) = vars.into_iter().find(|v| self.subst.is_rigid(*v)) else {
+            return;
+        };
+        let [name] = self.show(&[&Type::Var(var)]).try_into().expect("one");
+        self.report(
+            Diagnostic::error(
+                format!("this binding cannot be generic over `{name}`"),
+                binding.pattern.span,
+            )
+            .with_label(format!("`{name}` would have to be one fixed type"))
+            .with_secondary(
+                binding.value.span,
+                "this is computed once, so it has one type",
+            )
+            .with_help(
+                "only functions, constructors and literals can be generic; make it a function in \
+                 the trait, as in `let make: () => self`",
+            ),
+        );
     }
 
     /// Coherence (§8): an `impl` is in the module of its trait or of its
@@ -2915,10 +2955,11 @@ impl Checker<'_> {
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
+        let changing = self.reads_changing(&binding.value, &value);
         if !binding.mutable
             && binding.else_block.is_none()
             && is_value(&binding.value)
-            && !self.reads_changing(&binding.value, &value)
+            && changing.is_none()
         {
             self.generalize(&names);
             // Also variables no name holds, as in `let _ = (a, b) => a + b`.
@@ -2938,10 +2979,12 @@ impl Checker<'_> {
                 self.out.taken_apart.insert(binding.value.span, defaults);
             }
         } else {
-            // First, while the annotation's own variables are told by level.
-            if let Some(annotation) = &binding.annotation {
-                self.not_generic(&value, annotation, &binding.value);
-            }
+            // First, while its own variables are told by level.
+            let once = changing.unwrap_or(match binding.mutable {
+                true => binding.pattern.span,
+                false => binding.value.span,
+            });
+            self.not_generic(&value, binding.annotation.as_ref(), &binding.value, once);
             self.subst.keep_mono(&value);
         }
     }
@@ -3086,47 +3129,45 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `value`, of a type with variables left, uses a `let mut`
+    /// Where `value`, of a type with variables left, uses a `let mut`
     /// variable from outside it. A generic value is made again at each use,
     /// where that variable may have changed, so this one has one type and is
     /// made once.
-    fn reads_changing(&mut self, value: &Expr, ty: &Type) -> bool {
+    fn reads_changing(&mut self, value: &Expr, ty: &Type) -> Option<Span> {
         let mut vars = Vec::new();
         collect_vars(&self.subst.resolve(ty), &mut vars);
         if vars.is_empty() {
-            return false;
+            return None;
         }
         let changing = |name: &Name| {
-            (self.res.uses.get(&name.span)).is_some_and(|id| {
-                let def = self.res.def(*id);
-                matches!(def.kind, DefKind::Value { mutable: true, .. })
-                    && def
-                        .span
-                        .is_some_and(|at| !(value.span.start..value.span.end).contains(&at.start))
-            })
+            let def = self.res.def(*self.res.uses.get(&name.span)?);
+            let outside = matches!(def.kind, DefKind::Value { mutable: true, .. })
+                && (def.span)
+                    .is_some_and(|at| !(value.span.start..value.span.end).contains(&at.start));
+            outside.then_some(name.span)
         };
         let mut open = vec![value];
         while let Some(expr) = open.pop() {
             let named = match &expr.kind {
                 ExprKind::Var(path) => changing(path.last()),
-                ExprKind::Record { fields, .. } => {
-                    (fields.iter()).any(|f| f.value.is_none() && changing(&f.name))
-                }
+                ExprKind::Record { fields, .. } => (fields.iter())
+                    .filter(|f| f.value.is_none())
+                    .find_map(|f| changing(&f.name)),
                 ExprKind::Call { args, .. }
                 | ExprKind::Pipe {
                     args: Some(args), ..
-                } => args.iter().any(|arg| match &arg.kind {
+                } => args.iter().find_map(|arg| match &arg.kind {
                     ArgKind::Labeled { label, value: None } => changing(label),
-                    _ => false,
+                    _ => None,
                 }),
-                _ => false,
+                _ => None,
             };
-            if named {
-                return true;
+            if named.is_some() {
+                return named;
             }
             open.extend(lambdas::children(expr));
         }
-        false
+        None
     }
 
     /// Replaces the types of the bindings at `names` by their schemes.
@@ -3173,10 +3214,12 @@ impl Checker<'_> {
     }
 
     /// A binding that is not generalized cannot keep a type variable that
-    /// its own annotation brings: `'a` would be one fixed type, which is
-    /// not what `'a` means (D5). One of the function around it is a type
-    /// that its caller chose.
-    fn not_generic(&mut self, ty: &Type, annotation: &TypeExpr, value: &Expr) {
+    /// its own `annotation` brings, or one in its `value`: `'a` would be one
+    /// fixed type, which is not what `'a` means (D5). One of the function
+    /// around it is a type that its caller chose. `once` says why it has
+    /// one type: `value`, the `let mut` variable it reads, or its own name,
+    /// which can change.
+    fn not_generic(&mut self, ty: &Type, annotation: Option<&TypeExpr>, value: &Expr, once: Span) {
         let ty = self.subst.resolve(ty);
         let mut vars = Vec::new();
         collect_vars(&ty, &mut vars);
@@ -3186,17 +3229,45 @@ impl Checker<'_> {
             return;
         };
         let [name] = self.show(&[&Type::Var(var)]).try_into().expect("one");
-        self.report(
-            Diagnostic::error(
-                format!("this binding cannot be generic over `{name}`"),
-                annotation.span,
+        // Without an annotation, where the value names the variable first.
+        let written = || {
+            (self.type_vars.iter())
+                .filter(|(_, ty)| **ty == Type::Var(var))
+                .filter_map(|(id, _)| self.res.def(*id).span)
+                .min_by_key(|span| span.start)
+        };
+        // None for one of the code that a derive writes, where the value has
+        // an error of its own.
+        let Some(at) = annotation.map(|a| a.span).or_else(written) else {
+            return;
+        };
+        let (why, help) = if once.start < value.span.start {
+            (
+                "this can change, so it has one type",
+                format!("write a concrete type instead of `{name}`"),
             )
-            .with_label(format!("`{name}` would have to be one fixed type"))
-            .with_secondary(value.span, "this is computed once, so it has one type")
-            .with_help(format!(
-                "only functions, constructors and literals can be generic; \
+        } else if once == value.span {
+            (
+                "this is computed once, so it has one type",
+                format!(
+                    "only functions, constructors and literals can be generic; \
                      write a concrete type instead of `{name}`"
-            )),
+                ),
+            )
+        } else {
+            (
+                "this can change, so the value that reads it is made once, with one type",
+                format!(
+                    "give it to the function as an argument, or write a concrete type instead \
+                     of `{name}`"
+                ),
+            )
+        };
+        self.report(
+            Diagnostic::error(format!("this binding cannot be generic over `{name}`"), at)
+                .with_label(format!("`{name}` would have to be one fixed type"))
+                .with_secondary(once, why)
+                .with_help(help),
         );
     }
 
@@ -3243,14 +3314,20 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, expected, origin);
         }
         self.subst.leave();
-        let generic = (bindings.iter().zip(&types))
-            .all(|(b, ty)| is_value(&b.value) && !self.reads_changing(&b.value, ty));
-        if generic {
+        let once = (bindings.iter().zip(&types)).find_map(|(b, ty)| {
+            let changing = self.reads_changing(&b.value, ty);
+            changing.or((!is_value(&b.value)).then_some(b.value.span))
+        });
+        let Some(once) = once else {
             let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
             self.generalize(&names);
-        } else {
-            types.iter().for_each(|ty| self.subst.keep_mono(ty));
+            return;
+        };
+        for (binding, ty) in bindings.iter().zip(&types) {
+            let annotation = binding.annotation.as_ref();
+            self.not_generic(ty, annotation, &binding.value, once);
         }
+        types.iter().for_each(|ty| self.subst.keep_mono(ty));
     }
 
     /// The type of `function` with every type unknown: a function with
@@ -4807,6 +4884,17 @@ impl Checker<'_> {
         let ty = self.expr(value);
         let test = self.frames.last().is_some_and(|f| f.test);
         let Some((ret, set_by)) = self.frames.last().and_then(|f| f.function.clone()) else {
+            if self.in_part(Part::Default) {
+                self.report(
+                    Diagnostic::error("`try` in the default of a parameter", span)
+                        .with_label("the function cannot return this error before it runs")
+                        .with_help(
+                            "take an `option` with `~name=?` and use `try` in the body, or handle \
+                             the error here with `try ... catch { ... }`",
+                        ),
+                );
+                return Type::Error;
+            }
             self.report(
                 Diagnostic::error("`try` outside a function", span)
                     .with_label("there is no function to return the error from")
@@ -5045,6 +5133,17 @@ impl Checker<'_> {
             if let Some(value) = value {
                 self.expr(value);
             }
+            if self.in_part(Part::Default) {
+                self.report(
+                    Diagnostic::error("`return` in the default of a parameter", span)
+                        .with_label("a default gives the parameter its value")
+                        .with_help(
+                            "take an `option` with `~name=?`, and handle `None` in the body, \
+                             where `return` can leave the function",
+                        ),
+                );
+                return self.subst.fresh();
+            }
             self.report(
                 Diagnostic::error("`return` outside a function", span)
                     .with_label("there is no function to return from")
@@ -5080,8 +5179,20 @@ impl Checker<'_> {
         } else {
             "continue"
         };
+        if self.in_part(Part::Condition) {
+            self.report(
+                Diagnostic::error(format!("`{word}` in the condition of a `while`"), expr.span)
+                    .with_label("the condition is not inside the loop")
+                    .with_help(format!(
+                        "write `while true {{ ... }}`, and use `{word}` in its body"
+                    )),
+            );
+            return;
+        }
         let in_closure = self.frames.iter().rev().skip(1).any(|f| f.loops > 0);
-        let help = if in_closure {
+        let help = if self.in_part(Part::Default) {
+            format!("`{word}` cannot leave a loop from inside the default of a parameter")
+        } else if in_closure {
             format!("`{word}` cannot leave a loop from inside a function, such as a closure")
         } else {
             format!("`{word}` works only inside `for` and `while`")
@@ -5091,6 +5202,25 @@ impl Checker<'_> {
                 .with_label("not inside a loop")
                 .with_help(help),
         );
+    }
+
+    fn in_part(&self, part: Part) -> bool {
+        self.frames.last().is_some_and(|f| f.part == Some(part))
+    }
+
+    /// The type of the condition of a `while`, which is in no loop: with
+    /// `break` in it, the loop it leaves would be the `while` itself, which
+    /// has not begun.
+    fn condition(&mut self, cond: &Expr) -> Type {
+        let Some(frame) = self.frames.last_mut() else {
+            return self.expr(cond);
+        };
+        let loops = std::mem::take(&mut frame.loops);
+        let part = frame.part.replace(Part::Condition);
+        let ty = self.expr(cond);
+        let frame = self.frames.last_mut().expect("still there");
+        (frame.loops, frame.part) = (loops, part);
+        ty
     }
 
     fn loop_body(&mut self, body: &Expr) {
@@ -5251,7 +5381,12 @@ impl Checker<'_> {
     fn diverges(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Return(_) | ExprKind::Break | ExprKind::Continue => true,
-            ExprKind::Call { callee, .. } => self.is_panic(callee),
+            // `panic(_)` only makes a function.
+            ExprKind::Call { callee, args } => {
+                self.is_panic(callee)
+                    && !(args.iter())
+                        .any(|a| matches!(a.kind, ArgKind::Placeholder | ArgKind::Partial))
+            }
             ExprKind::Block(stmts) => stmts.iter().any(|stmt| match &stmt.kind {
                 StmtKind::Expr(e) => self.diverges(e),
                 StmtKind::Let(binding) => self.diverges(&binding.value),
@@ -6232,14 +6367,15 @@ impl Checker<'_> {
                 if let Some(bytes) = self.embed_function(expr) {
                     self.embed_refs.push((expr.span, bytes));
                 }
-                if self.changes_in_place(expr) {
+                let changes = self.changes_in_place(expr);
+                if changes || self.gives_back(expr) {
                     let names: Vec<&str> = path
                         .segments
                         .iter()
                         .map(|name| name.text.as_str())
                         .collect();
                     let name = names.join(".");
-                    self.in_place_refs.push((expr.span, name));
+                    self.in_place_refs.push((expr.span, name, changes));
                 }
                 self.note_open_use(callee_name(expr), expr.span);
                 self.name(path)
@@ -6412,7 +6548,7 @@ impl Checker<'_> {
             } => self.if_expr(cond, then_block, else_branch.as_deref(), hint),
             ExprKind::Switch { value, arms } => self.switch(value, arms, hint),
             ExprKind::While { cond, body } => {
-                let ty = self.expr(cond);
+                let ty = self.condition(cond);
                 self.expect(&ty, cond.span, &Type::bool(), None);
                 self.loop_body(body);
                 Type::unit()
@@ -6911,6 +7047,7 @@ impl Checker<'_> {
         self.frames.push(Frame {
             function: Some((ret.clone(), set_by)),
             loops: 0,
+            part: None,
             test,
         });
         let body = self.expr_hinted(&function.body, &ret);
@@ -6974,7 +7111,14 @@ impl Checker<'_> {
                     (None, Some(hint)) => hint,
                     (None, None) => self.subst.fresh(),
                 };
+                self.frames.push(Frame {
+                    function: None,
+                    loops: 0,
+                    part: Some(Part::Default),
+                    test: false,
+                });
                 let found = self.expr_hinted(value, &ty);
+                self.frames.pop();
                 let origin = annotation
                     .and_then(|a| Origin::new(a.span, "the parameter's type is declared here"));
                 self.expect(&found, value.span, &ty, origin);
@@ -7224,7 +7368,10 @@ impl Checker<'_> {
             slot_exprs.push(value);
         }
         self.inout_args(callee, &slot_exprs);
-        if partial.is_none() && holes.is_empty() && self.changes_in_place(callee) {
+        if partial.is_none()
+            && holes.is_empty()
+            && (self.changes_in_place(callee) || self.gives_back(callee))
+        {
             self.in_place_callees.insert(callee.span);
         }
         self.gives_back_arg(callee, &slot_exprs);
@@ -7800,21 +7947,40 @@ impl Checker<'_> {
         (self.res.uses.get(&path.last().span)).is_some_and(|id| self.res.inout.contains_key(id))
     }
 
+    /// Whether `callee` is a function such as `Shared.modify`, whose
+    /// closure gives its changes back (D56).
+    fn gives_back(&self, callee: &Expr) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        (self.res.uses.get(&path.last().span))
+            .is_some_and(|id| self.res.gives_back.contains_key(id))
+    }
+
     /// `Array.push` and the like named other than as the callee of a call
     /// with all its arguments: `let f = Array.push`. What `f` is called
-    /// with is a value, not the variable to change.
+    /// with is a value, not the variable to change; and a closure given to
+    /// `let f = Shared.modify` could not give its changes back.
     fn check_in_place_refs(&mut self) {
-        for (span, name) in std::mem::take(&mut self.in_place_refs) {
+        for (span, name, changes) in std::mem::take(&mut self.in_place_refs) {
             if self.in_place_callees.contains(&span) {
                 continue;
             }
+            let help = if changes {
+                format!(
+                    "it changes the variable it is given, which a value does not have: write \
+                     the call where it is needed, as in `xs->{name}(...)`"
+                )
+            } else {
+                format!(
+                    "it takes back what its closure changes, so the closure is written at the \
+                     call, as in `s->{name}((mut v) => ...)`"
+                )
+            };
             self.report(
                 Diagnostic::error(format!("`{name}` must be called directly"), span)
                     .with_label("used here as a value")
-                    .with_help(format!(
-                        "it changes the variable it is given, which a value does not have: write \
-                         the call where it is needed, as in `xs->{name}(...)`"
-                    )),
+                    .with_help(help),
             );
         }
     }

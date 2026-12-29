@@ -203,6 +203,8 @@ impl Builder<'_, '_> {
     pub(super) fn built_query(&mut self, expr: &Expr, used: &QueryUse) -> VarId {
         let ret = self.type_at(expr.span);
         let mut values = Vec::new();
+        // Those that a column may not hold.
+        let mut dates = Vec::new();
         let mut computed: HashMap<Span, (VarId, Type)> = HashMap::new();
         for (span, path) in &used.params {
             let (mut value, mut ty) = match computed.get(span) {
@@ -233,7 +235,11 @@ impl Builder<'_, '_> {
                 ty = fields[i].ty.clone();
             }
             let writer = self.cx.sql_codec(Role::Write, &ty, *span);
-            values.push(self.let_(Ty::Obj, Value::Call(writer, vec![value])));
+            let written = self.let_(Ty::Obj, Value::Call(writer, vec![value]));
+            if self.cx.holds_date(&ty) {
+                dates.push(written);
+            }
+            values.push(written);
         }
         let (value_t, _) = self.cx.sql_types();
         let params = self.array_of(&value_t, values, expr.span);
@@ -243,7 +249,7 @@ impl Builder<'_, '_> {
             return self.unit();
         };
         let frame_t = fields[2].ty.clone();
-        let frames = match used.source {
+        let mut frames = match used.source {
             None => {
                 let frame = match self.cx.unfold(&frame_t) {
                     Type::Con(TyCon::Array, items) => items[0].clone(),
@@ -279,6 +285,10 @@ impl Builder<'_, '_> {
                 self.let_(Ty::Obj, Value::Call(on, parts))
             }
         };
+        if !dates.is_empty() {
+            let dates = self.array_of(&value_t, dates, expr.span);
+            frames = self.query_call("dated", &[frames, dates], expr.span);
+        }
         self.construct_fields(tag, vec![id, params, frames])
     }
 

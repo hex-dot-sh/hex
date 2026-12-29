@@ -433,8 +433,12 @@ impl Checker<'_> {
             places.spans.insert(At::Field(ctor, j), field.span);
             let attrs = self.attrs(&field.attributes, derive, Owner::Field(ctor, j), places, ok);
             let ty = self.subst.resolve(&field.ty);
+            // `n?: option<int>` holds an `option` in an `option`, which is
+            // not the same as `n: option<int>`.
             let (optional, ty) = match &ty {
-                Type::Con(TyCon::Option, args) if args.len() == 1 => (true, args[0].clone()),
+                Type::Con(TyCon::Option, args) if args.len() == 1 && !field.optional => {
+                    (true, args[0].clone())
+                }
                 _ => (field.optional, ty.clone()),
             };
             out.push(Field {

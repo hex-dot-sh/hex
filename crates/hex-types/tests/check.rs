@@ -4573,3 +4573,132 @@ let b = (n: u128) => switch n {
 "
     ));
 }
+
+#[test]
+fn nothing_leaves_from_the_default_of_a_parameter() {
+    // It was checked as part of the function around, and ran in the function
+    // itself: a string was read as an array, and the program crashed.
+    insta::assert_snapshot!(dump(
+        r#"let outer = (found: option<int>, e: result<int, string>): result<string, string> => {
+  let first = (~k: int=switch found { | Some(q) => q | None => return Ok("early") }, x: int) => [k, x]
+  let second = (~k: int=try e, x: int): result<int, string> => Ok(k + x)
+  for i in 1 to 3 {
+    let third = (~k: int=if i > 1 { break } else { 1 }, x: int) => k + x
+    let _ = (first(1), second(1), third(1))
+  }
+  Ok("end")
+}
+"#
+    ));
+    // Inside a function in the default, they leave that one.
+    let right = dump(
+        r#"let f = (~pick=(xs: array<int>) => {
+  for x in xs { if x > 1 { return x } }
+  0
+}, xs: array<int>) => pick(xs)
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn no_loop_is_left_from_the_condition_of_a_while() {
+    // The checker took it for the loop around, and the program left the
+    // `while`. The head of a `for` runs once, in the loop around.
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  for k in 1 to 2 {
+    while if k == 1 { break } else { false } { () }
+    while { continue } { () }
+    for _ in 1 to if k == 1 { break } else { 0 } { () }
+  }
+}
+"#
+    ));
+}
+
+#[test]
+fn shared_modify_is_only_called() {
+    // Its closure gives back a value beside the new one, which a function
+    // value has no place for: `m(s, f)` read a number as an address.
+    insta::assert_snapshot!(dump(
+        r#"let s = Shared.make([1])
+let m = Shared.modify
+let given = Shared.modify(s, ...)
+let later = Shared.modify(s, _)
+let set = (mut v: array<int>) => {
+  v = [2]
+  1
+}
+let apply = (f, x) => f(x, set)
+let passed = apply(Shared.modify, s)
+let right = s->Shared.modify((mut v) => {
+  v = [2]
+  1
+})
+"#
+    ));
+}
+
+#[test]
+fn a_panic_with_an_argument_left_out_does_not_diverge() {
+    // It only makes a function, so the name was read without a value.
+    insta::assert_snapshot!(dump(
+        r#"let show = (found: option<array<string>>): int => {
+  let Some(a) = found else { panic(_) }
+  let Some(b) = found else { panic(...) }
+  let Some(c) = found else { panic("none") }
+  a->Array.length + b->Array.length + c->Array.length
+}
+"#
+    ));
+}
+
+#[test]
+fn a_local_function_that_reads_what_changes_is_not_generic() {
+    // An internal error, where the variable of the type is written in the
+    // function and not in an annotation of the `let`.
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  let mut n = 1
+  let count = (xs: array<'b>): int => n + xs->Array.length
+  let rec down = (xs: array<'c>, k: int): int => if k == 0 { n } else { down(xs, k - 1) }
+  let mut same = (x: 'd): 'd => x
+  n = 2
+  same = x => x
+  (count([1]), down([1], 2), same(1))
+}
+"#
+    ));
+    let right = dump(
+        r#"let f = () => {
+  let n = 1
+  let count = (xs: array<'b>): int => n + xs->Array.length
+  count([1]) + count(["a"])
+}
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_computed_value_of_an_impl_is_not_generic() {
+    // An internal error: a value is computed once, and this one would have
+    // to be at each type the `impl` is used with.
+    insta::assert_snapshot!(dump(
+        r#"trait Zero = { let zero: self }
+type page<'a> = {items: array<'a>, n: int}
+let start = () => 3
+impl Zero for page<'a> = {
+  let zero: page<'a> = {
+    let n = start()
+    {items: [], n}
+  }
+}
+impl Zero for int = { let zero = start() }
+derive Zero for record where 'field: Zero = {
+  let zero = Fields.build(_ => Zero.zero)
+}
+"#
+    ));
+}

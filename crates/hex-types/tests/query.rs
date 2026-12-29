@@ -720,3 +720,52 @@ let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
     );
     insta::assert_snapshot!(errors(&program));
 }
+
+#[test]
+fn nothing_leaves_the_lambda_of_a_query() {
+    // The lambda never runs: what it would return was returned from the
+    // function around the query, whatever its type.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = (found: option<int>): string => {
+  let q = people->Query.map(p => (p.id, switch found { | Some(n) => n | None => return ("x", 2) }))
+  let r = people->Query.filter(p => p.age > (if found == None { return true } else { 1 }))
+  "end"
+}
+let b = (n: result<int, string>): result<Query.query<person>, string> =>
+  Ok(people->Query.filter(p => p.age > (try n)))
+let c = (xs: array<int>) =>
+  people->Query.filter(p => p.age > xs->Array.reduce(0, (a, x) => {
+    if x > 1 { return a }
+    a + x
+  }))
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn text_with_nul_is_no_part_of_the_sql() {
+    // SQLite ends a statement there, and its `length` and `substr` a text.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = people->Query.filter(p => p.name == "a\u{0}b")
+let b = (end: string) => people->Query.filter(p => String.endsWith(p.name, end))
+let c = people->Query.filter(p => String.startsWith(p.name, "a"))
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+    insta::assert_snapshot!(errors(
+        "@deriving(Query.Table)\n@name(\"ts\")\ntype t = {@primary id: int, @default(\"a\\u{0}\") s: string}\n"
+    ));
+}
+
+#[test]
+fn an_optional_field_of_an_option_is_no_column() {
+    // `Some(None)` was written as `null`, and read as `None`.
+    insta::assert_snapshot!(errors(
+        "@deriving(Query.Table)\n@name(\"ts\")\ntype t = {@primary id: int, n?: option<int>, m: option<int>}\n"
+    ));
+}

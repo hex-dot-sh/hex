@@ -492,3 +492,41 @@ fn damaged_counts_are_found() {
         missed.join("\n")
     );
 }
+
+#[test]
+fn values_that_change_places_in_a_loop_are_counted_right() {
+    // Each of `x` and `y` is `a`, `b` or `c` after some rounds, and holds a
+    // reference of its own; so do `a` and `b` where they are read later.
+    let text = r#"
+let turned = (a: array<int>, b: array<int>, c: array<int>): array<array<int>> => {
+  let mut x = a
+  let mut y = b
+  for i in 1 to 3 {
+    let z = x
+    x = y
+    y = if i == 2 { c } else { z }
+  }
+  [x, y]
+}
+
+let kept = (a: array<int>, b: array<int>, c: array<int>): array<array<int>> => {
+  let mut x = a
+  let mut y = b
+  for i in 1 to 3 {
+    let z = x
+    x = y
+    y = if i == 2 { c } else { z }
+  }
+  [x, y, a, b]
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(turned([1], [2], [3]))
+  Console.log(kept([1], [2], [3]))
+  Ok()
+}
+"#;
+    for result in counted(text).expect("the program is right") {
+        assert_eq!(result.err(), None);
+    }
+}

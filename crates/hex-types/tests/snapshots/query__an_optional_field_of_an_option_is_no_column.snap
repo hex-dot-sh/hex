@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "errors(\"@deriving(Query.Table)\\n@name(\\\"ts\\\")\\ntype t = {@primary id: int, n?: option<int>, m: option<int>}\\n\")"
+---
+error: the field `n` cannot be a column
+ --> test.hex:3:29
+  |
+3 | type t = {@primary id: int, n?: option<int>, m: option<int>}
+  |                             ^ `option<int>` has no column
+  |
+  = help: a column holds `int`, `float`, `string`, `bool`, `bytes`, a `Date.t`, a variant without payloads, or an `option` of one of them

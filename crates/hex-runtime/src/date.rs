@@ -63,18 +63,20 @@ fn offset_in(zone: &TimeZone, ms: i64) -> i64 {
 /// The UTC time of the local time `local` (both in milliseconds), as
 /// ECMAScript's `UTC(t)`: of two UTC times with that local time, the
 /// earlier; of none, because the clocks skipped it, the time with the
-/// offset from before the skip, which is later than the clocks show.
+/// offset from before the skip, which is later than the clocks show. A
+/// `local` that is no date, such as the smallest `int`, gives a time that is
+/// none either, which `Date` refuses.
 fn local_to_utc_in(zone: &TimeZone, local: i64) -> i64 {
-    let before = offset_in(zone, local - MS_PER_DAY);
-    let after = offset_in(zone, local + MS_PER_DAY);
+    let before = offset_in(zone, local.saturating_sub(MS_PER_DAY));
+    let after = offset_in(zone, local.saturating_add(MS_PER_DAY));
     let mut found: Option<i64> = None;
     for offset in [before, after] {
-        let utc = local - offset;
+        let utc = local.saturating_sub(offset);
         if offset_in(zone, utc) == offset {
             found = Some(found.map_or(utc, |f| f.min(utc)));
         }
     }
-    found.unwrap_or(local - before)
+    found.unwrap_or(local.saturating_sub(before))
 }
 
 /// `Date.utcOffset(ms)`.
@@ -349,6 +351,17 @@ mod tests {
         assert_eq!(local_to_utc_in(&zone, repeated), utc(20030, 5, 30));
         // An ordinary time.
         assert_eq!(local_to_utc_in(&zone, utc(19737, 9, 0)), utc(19737, 14, 0));
+    }
+
+    #[test]
+    fn a_number_that_is_no_date_stays_one() {
+        // `Date` refuses what comes back: it is outside its range.
+        for zone in [new_york(), TimeZone::utc()] {
+            for local in [i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX] {
+                let utc = local_to_utc_in(&zone, local);
+                assert!(utc.unsigned_abs() > 8_640_000_000_000_000, "{local}: {utc}");
+            }
+        }
     }
 
     #[test]

@@ -61,6 +61,14 @@ impl Lowerer<'_> {
         self.sql_codec(role, &ty, at)
     }
 
+    /// Whether a column of `ty` holds a date, or may.
+    pub(super) fn holds_date(&self, ty: &Type) -> bool {
+        match self.unfold(ty) {
+            Type::Con(TyCon::Option, args) => args.iter().any(|arg| self.holds_date(arg)),
+            ty => self.is_date(&ty),
+        }
+    }
+
     fn sql_form(&self, ty: &Type) -> Option<Form> {
         if self.is_date(ty) {
             return Some(Form::Date);
@@ -343,7 +351,7 @@ impl Builder<'_, '_> {
 
     /// A call of the function `name` of `hex/Query.hex` without type
     /// parameters.
-    fn query_call(&mut self, name: &str, args: &[VarId], at: Span) -> VarId {
+    pub(super) fn query_call(&mut self, name: &str, args: &[VarId], at: Span) -> VarId {
         let Some(func) = self.cx.stdlib_instance("Query", name, &Type::Error, at) else {
             self.cx.unsupported(&format!("`Query.{name}`"), "T182", at);
             return self.unit();

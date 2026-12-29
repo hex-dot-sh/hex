@@ -150,6 +150,7 @@ fn lower_as(
         init_bindings: Vec::new(),
         globals: HashMap::new(),
         top_lazy: HashMap::new(),
+        making: Vec::new(),
         uncounted: HashSet::new(),
         inline,
         cover,
@@ -422,6 +423,9 @@ struct Lowerer<'a> {
     globals: HashMap<DefId, GlobalId>,
     /// The top-level values with a generic type, lowered where used.
     top_lazy: HashMap<DefId, closures::Lazy>,
+    /// The generic values being lowered, each inside the one before, with
+    /// their types.
+    making: Vec<(DefId, String)>,
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
@@ -1154,6 +1158,20 @@ impl<'a> Lowerer<'a> {
         Some((self.tags.get(&id).copied().unwrap_or(0), fields))
     }
 
+    /// The modules the type `id` is in, as its own package names it: its
+    /// file's module, then those it is nested in.
+    fn module_of(&self, id: DefId) -> String {
+        let file = self.res.def(id).file;
+        let own = self.res.own_module(file);
+        let nested = self.res.type_path(id, file);
+        let nested = nested.rsplit_once('.').map(|(m, _)| m);
+        match (own, nested) {
+            ("", nested) => nested.unwrap_or_default().to_string(),
+            (own, Some(nested)) => format!("{own}.{nested}"),
+            (own, None) => own.to_string(),
+        }
+    }
+
     fn show(&self, ty: &Type) -> String {
         let res = self.res;
         let type_name = |id: DefId| res.def(id).name.clone();
@@ -1759,6 +1777,16 @@ impl<'a, 'b> Builder<'a, 'b> {
             ExprKind::Break => self.leave(Stmt::Break),
             ExprKind::Continue => self.leave(Stmt::Continue),
             ExprKind::Return(value) => {
+                // The checker may not have meant another function than the
+                // one this is the code of.
+                if self.cx.recheck {
+                    let (given, at) = match value {
+                        Some(v) => (self.type_at(v.span), v.span),
+                        None => (Type::unit(), expr.span),
+                    };
+                    let ret = self.ret.clone();
+                    self.cx.same_type(&ret, &given, at);
+                }
                 let value = match value {
                     Some(v) => self.expr(v),
                     None => self.unit(),
@@ -1786,22 +1814,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return found;
                 }
                 if let Some(&var) = self.cx.checked.derive_names.get(&expr.span) {
-                    // `self.name` in a derive (T408): the type's name; and
-                    // `self.moduleName`, the modules it is in (D347).
+                    // `self.name` in a derive (T408): the type's name;
+                    // `self.moduleName`, the modules it is in (D347); and
+                    // `self.arguments`, its arguments with theirs.
                     let name = match self.subst.get(&var).map(|t| self.cx.unfold(t)) {
                         Some(Type::Con(TyCon::Named(id), _)) if name.text == "moduleName" => {
-                            // As its own package names it: its file's
-                            // module, then those it is nested in.
-                            let res = &self.cx.res;
-                            let file = res.def(id).file;
-                            let own = res.own_module(file);
-                            let nested = res.type_path(id, file);
-                            let nested = nested.rsplit_once('.').map(|(m, _)| m);
-                            match (own, nested) {
-                                ("", Some(nested)) => nested.to_string(),
-                                ("", None) => String::new(),
-                                (own, Some(nested)) => format!("{own}.{nested}"),
-                                (own, None) => own.to_string(),
+                            self.cx.module_of(id)
+                        }
+                        Some(Type::Con(TyCon::Named(_), args)) if name.text == "arguments" => {
+                            let full = |id: DefId| {
+                                let name = &self.cx.res.def(id).name;
+                                match self.cx.module_of(id) {
+                                    module if module.is_empty() => name.clone(),
+                                    module => format!("{module}.{name}"),
+                                }
+                            };
+                            let shown: Vec<String> = (args.iter())
+                                .map(|arg| Printer::new(&full).print(arg))
+                                .collect();
+                            match shown.is_empty() {
+                                true => String::new(),
+                                false => format!("<{}>", shown.join(", ")),
                             }
                         }
                         Some(Type::Con(TyCon::Named(id), _)) => self.cx.res.def(id).name.clone(),

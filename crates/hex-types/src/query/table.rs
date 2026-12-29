@@ -914,6 +914,14 @@ fn default_value(
             ));
         }
     };
+    if matches!(&literal, Literal::String(s) if s.contains('\0')) {
+        return Err(wrong(
+            true,
+            format!("the default of `{fname}` has the character `\\u{{0}}`"),
+            "no SQL text can hold it",
+            format!("remove it, or give `{fname}` its value when inserting a row"),
+        ));
+    }
     if let (Some(max), Literal::String(s)) = (column.max_length, &literal) {
         if s.chars().count() > max as usize {
             return Err(wrong(

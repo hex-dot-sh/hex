@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use hex_syntax::ast::*;
-use hex_syntax::Span;
+use hex_syntax::{Diagnostic, Span};
 use hex_types::types::substitute;
 use hex_types::{DefId, DefKind, TyVar, Type};
 
@@ -157,16 +157,9 @@ pub(super) fn walk<'e>(expr: &'e Expr, f: &mut dyn FnMut(Node<'e>)) {
             }
         }
         ExprKind::Function(function) => {
-            for param in &function.params {
-                if let ParamKind::Labeled {
-                    default: Some(ParamDefault::Value(e)),
-                    ..
-                } = &param.kind
-                {
-                    walk(e, f);
-                }
+            for e in function.runs() {
+                walk(e, f);
             }
-            walk(&function.body, f);
         }
         ExprKind::Tuple(elements) | ExprKind::Array(elements) => {
             for e in elements {
@@ -260,8 +253,13 @@ impl Lowerer<'_> {
         // The functions given to intrinsics are inlined, so what they
         // change needs no box (F1).
         let unrolled = self.unrolled();
-        for (function, _) in self.bodies.values() {
-            walk(&function.body, &mut |node| {
+        // Top-level values run code too: `let n = { let mut n = 0 ... }`.
+        let functions = self.bodies.values().flat_map(|(f, _)| f.runs());
+        let values = (self.values.iter()).flat_map(|(binding, _)| {
+            std::iter::once(&binding.value).chain(binding.else_block.as_deref())
+        });
+        for expr in functions.chain(values) {
+            walk(expr, &mut |node| {
                 if let Node::Expr(
                     closure @ Expr {
                         kind: ExprKind::Function(f),
@@ -272,7 +270,7 @@ impl Lowerer<'_> {
                     if unrolled.contains(&closure.span) {
                         return;
                     }
-                    for id in self.changed(&f.body) {
+                    for id in self.changed(f) {
                         let outside = self
                             .res
                             .def(id)
@@ -288,11 +286,11 @@ impl Lowerer<'_> {
         self.boxed = boxed;
     }
 
-    /// The variables `body` changes: assigned to, or passed as an inout
-    /// argument (D9), as a whole or in part.
-    fn changed(&self, body: &Expr) -> HashSet<DefId> {
+    /// The variables `function` changes: assigned to, or passed as an
+    /// inout argument (D9), as a whole or in part.
+    fn changed(&self, function: &hex_syntax::ast::Function) -> HashSet<DefId> {
         let mut changed = HashSet::new();
-        walk(body, &mut |node| {
+        let mut visit = |node: Node| {
             let Node::Expr(e) = node else {
                 return;
             };
@@ -322,7 +320,8 @@ impl Lowerer<'_> {
                     changed.extend(self.root(arg));
                 }
             }
-        });
+        };
+        function.runs().for_each(|e| walk(e, &mut visit));
         changed
     }
 
@@ -473,8 +472,10 @@ impl Builder<'_, '_> {
         let mut seen: HashSet<DefId> = group.iter().filter_map(|m| m.itself).collect();
         let mut changed = HashSet::new();
         for member in group {
-            self.captures(&member.function.body, None, &mut ids, &mut seen);
-            changed.extend(self.cx.changed(&member.function.body));
+            for expr in member.function.runs() {
+                self.captures(expr, None, &mut ids, &mut seen);
+            }
+            changed.extend(self.cx.changed(member.function));
         }
         let mut values = Vec::new();
         let mut captured = Vec::new();
@@ -593,7 +594,7 @@ impl Builder<'_, '_> {
             inner.locals.insert(id, env);
         }
         if group.len() > 1 {
-            let used = inner.used(&function.body);
+            let used: Vec<DefId> = function.runs().flat_map(|e| inner.used(e)).collect();
             for (other, code) in group.iter().zip(codes) {
                 match other.itself {
                     Some(id) if other.itself != itself && used.contains(&id) => {
@@ -734,6 +735,36 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether the generic value `id` can be made at the type `used`, where
+    /// `expr` uses it, which then ends with `making.pop()`. Not inside the
+    /// value itself, as in `let zero = Zero.zero`, nor at types that grow.
+    fn begins(&mut self, id: DefId, used: &Type, expr: &Expr) -> bool {
+        let made = (id, format!("{used:?}"));
+        if self.cx.making.contains(&made) {
+            let name = &self.cx.res.def(id).name;
+            let error =
+                Diagnostic::error(format!("`{name}` is read before it is computed"), expr.span)
+                    .with_label("this is the value that is being computed")
+                    .with_help(format!(
+                        "write what `{name}` is, or make it a function, which may call itself"
+                    ));
+            // Once, at however many types it is used.
+            if !self.cx.diagnostics.contains(&error) {
+                self.cx.diagnostics.push(error);
+            }
+            return false;
+        }
+        if self
+            .cx
+            .endless(std::slice::from_ref(used), expr.span)
+            .is_some()
+        {
+            return false;
+        }
+        self.cx.making.push(made);
+        true
+    }
+
     /// The value of the variable or function `id`, used at `expr`.
     pub(super) fn value_of(&mut self, expr: &Expr, id: DefId) -> VarId {
         let id = self.through_trait(id, expr.span);
@@ -752,6 +783,9 @@ impl Builder<'_, '_> {
             let mut subst = self.subst.clone();
             let used = self.type_at(expr.span);
             if let Some(scheme) = self.cx.local_type(id) {
+                // Inside another one of itself, as in the `zero` of
+                // `page<page<int>>`, its variables are other types here.
+                scheme.vars.iter().for_each(|v| drop(subst.remove(v)));
                 self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
             }
             let mut uses = Vec::new();
@@ -763,6 +797,9 @@ impl Builder<'_, '_> {
                     "a later milestone",
                     expr.span,
                 );
+                return self.unit();
+            }
+            if !matches!(lazy.value.kind, ExprKind::Function(_)) && !self.begins(id, &used, expr) {
                 return self.unit();
             }
             if let Some(part_of) = &lazy.part_of {
@@ -777,6 +814,7 @@ impl Builder<'_, '_> {
                 let value = self.locals.get(&id).copied();
                 self.locals = locals;
                 self.subst = outer;
+                self.cx.making.pop();
                 return value.unwrap_or_else(|| self.unit());
             }
             if let Some(at) = lazy.group.iter().position(|(other, _)| *other == id) {
@@ -791,6 +829,7 @@ impl Builder<'_, '_> {
             let outer = std::mem::replace(&mut self.subst, subst);
             let value = self.expr(&lazy.value);
             self.subst = outer;
+            self.cx.making.pop();
             return value;
         }
         if let Some(&global) = self.cx.globals.get(&id) {

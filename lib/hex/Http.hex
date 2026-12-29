@@ -3033,7 +3033,7 @@ type user = {id: int, @Validate.minLength(1) name: string}
 */
 pub derive Schema for record where 'field: Schema, 'field: Json.Codec = {
   let schema = _ =>
-    schemaNamed(self.moduleName, self.name, () =>
+    schemaNamed(self.moduleName, `${self.name}${self.arguments}`, () =>
       schemaObject(
         Fields.list(
           f => {
@@ -3104,7 +3104,7 @@ type shape = Circle(float) | Box({width: float, height: float})
 */
 pub derive Schema for variant where 'field: Schema, 'field: Json.Codec = {
   let schema = _ =>
-    schemaNamed(self.moduleName, self.name, () =>
+    schemaNamed(self.moduleName, `${self.name}${self.arguments}`, () =>
       schemaVariant(
         Constructors.list(c =>
           switch c.payload {
@@ -3301,11 +3301,26 @@ let docOperationOf = (
   }
 }
 
+// `text` with only the characters a key in `components` may have: `page<int>`
+// is `page_int`.
+let docPlain = (text: string): string =>
+  text
+  ->String.split("")
+  ->Array.map(c => if String.includes("<>(),= ~?", c) { " " } else { c })
+  ->Array.join("")
+  ->String.split(" ")
+  ->Array.filter(part => part != "")
+  ->Array.join("_")
+
 // The key in `components` of a named schema: the module of a type `t`,
 // the name of another, and the name with its module when two types would
-// have the same key (D347).
+// have the same key (D347). The types it is used with come after it.
 let docKey = (name: string, moduleName: string): string =>
-  if name == "t" && moduleName != "" { moduleName } else { name }
+  if moduleName != "" && (name == "t" || String.startsWith(name, "t<")) {
+    docPlain(String.replace(name, "t", moduleName))
+  } else {
+    docPlain(name)
+  }
 
 // The named schemas `start` refers to, and those they refer to, each made
 // once: the members of `components.schemas`, by key, and the keys of
@@ -3326,10 +3341,19 @@ let docComponents = (start: array<schemaRef>): (array<(string, Json.t)>, array<(
       found->Array.push((full, docKey(r.name, r.moduleName), docJson(made)))
     }
   }
-  let keyed = Array.map(found, ((full, key, json)) => {
+  let mut keyed = []
+  for (full, key, json) in found {
     let clash = Array.some(found, ((other, otherKey, _)) => other != full && otherKey == key)
-    (full, if clash { full } else { key }, json)
-  })
+    let first = if clash { docPlain(full) } else { key }
+    // `page<int>` and a type `page_int` of one module.
+    let mut unique = first
+    let mut n = 2
+    while Array.some(keyed, ((_, taken, _)) => taken == unique) {
+      unique = `${first}_${n}`
+      n = n + 1
+    }
+    keyed->Array.push((full, unique, json))
+  }
   let sorted = Array.toSorted(keyed, ((_, a, _), (_, b, _)) =>
     if a < b { -1 } else if a > b { 1 } else { 0 })
   (
@@ -3442,8 +3466,12 @@ pub module Contract = {
       members->Array.push(("components", Json.object([("schemas", Json.object(schemas))])))
     }
     let mut text = Json.print(Json.object(members))
-    for (full, key) in renamed {
-      text = String.replaceAll(text, `"#/components/schemas/${full}"`, `"#/components/schemas/${key}"`)
+    // By a number first, as the key of one may be the full name of another.
+    for (i, (full, _)) in renamed->Array.entries {
+      text = String.replaceAll(text, `"#/components/schemas/${full}"`, `"\u{0}${i}"`)
+    }
+    for (i, (_, key)) in renamed->Array.entries {
+      text = String.replaceAll(text, `"\u{0}${i}"`, `"#/components/schemas/${key}"`)
     }
     text
   }

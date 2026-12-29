@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "errors(\"@deriving(Query.Table)\\n@name(\\\"ts\\\")\\ntype t = {@primary id: int, @default(\\\"a\\\\u{0}\\\") s: string}\\n\")"
+---
+error: the default of `s` has the character `\u{0}`
+ --> test.hex:3:38
+  |
+3 | type t = {@primary id: int, @default("a\u{0}") s: string}
+  |                                      ^^^^^^^^ no SQL text can hold it
+  |
+  = help: remove it, or give `s` its value when inserting a row

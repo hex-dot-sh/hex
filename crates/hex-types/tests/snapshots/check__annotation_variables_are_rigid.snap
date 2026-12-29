@@ -65,7 +65,7 @@ error: this binding cannot be generic over `'a`
   --> test.hex:16:14
    |
 16 |   let mut s: array<'a> = []
+   |           - this can change, so it has one type
    |              ^^^^^^^^^ `'a` would have to be one fixed type
-   |                          -- this is computed once, so it has one type
    |
-   = help: only functions, constructors and literals can be generic; write a concrete type instead of `'a`
+   = help: write a concrete type instead of `'a`

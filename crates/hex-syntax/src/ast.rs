@@ -482,6 +482,23 @@ pub struct Function {
     pub body: Expr,
 }
 
+impl Function {
+    /// Everything that runs when it is called: the defaults of its
+    /// parameters, then its body. What a function uses or changes is in
+    /// all of them.
+    pub fn runs(&self) -> impl Iterator<Item = &Expr> {
+        (self.params.iter())
+            .filter_map(|param| match &param.kind {
+                ParamKind::Labeled {
+                    default: Some(ParamDefault::Value(value)),
+                    ..
+                } => Some(value),
+                _ => None,
+            })
+            .chain(std::iter::once(&self.body))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub kind: ParamKind,

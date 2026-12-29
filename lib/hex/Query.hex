@@ -132,6 +132,30 @@ let framesOn = (
   inner: array<frame>,
 ): array<frame> => Array.concat([{frameNumber: number, frameArgs: args}], inner)
 
+// `inner` for a query whose parameters have the dates `dates`: with one more
+// frame, of no query, when a column cannot hold one of them. Only in the
+// years 0 to 9999 do dates sort as their text does, which is what SQLite
+// stores; the text of another has a sign.
+let dated = (inner: array<frame>, dates: array<Sql.value>): array<frame> => {
+  for date in dates {
+    switch date {
+    | Sql.Text(text) if String.startsWith(text, "+") || String.startsWith(text, "-") =>
+      return Array.concat(inner, [{frameNumber: -1, frameArgs: [date]}])
+    | _ => ()
+    }
+  }
+  inner
+}
+
+// The error for the date in a frame of `dated`.
+let farDate = (args: array<Sql.value>): Sql.sqlError => {
+  let date = switch args {
+  | [Sql.Text(text)] => text
+  | _ => "this one"
+  }
+  Sql.Decode(`a database column holds dates of the years 0 to 9999, not ${date}`)
+}
+
 // `text` with each parameter's number, between `\u{2}` and `\u{3}`,
 // counted after `offset` others.
 let numbered = (text: string, offset: int): string => {
@@ -163,6 +187,7 @@ let textOf = (
   let mut args = q.queryArgs
   let mut texts = []
   for f in q.queryInner {
+    if f.frameNumber < 0 { return Error(farDate(f.frameArgs)) }
     let inner = sqlOf(db, f.frameNumber, 3)
     if inner == "" {
       let hint = "run it first, and work on the rows it gives back"

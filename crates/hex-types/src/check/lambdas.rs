@@ -173,10 +173,13 @@ impl Checker<'_> {
             places: Vec::new(),
             scopes: Vec::new(),
         };
+        let before = self.out.diagnostics.len();
         let node = self.node(expr, &mut build, reader);
+        // What stands in the place of something refused is no query either.
+        let refused = self.out.diagnostics.len() > before;
         let mut reports = Vec::new();
-        let read = reader.read(&node, &mut reports);
-        for report in &reports {
+        let read = (reader.read(&node, &mut reports)).filter(|_| !refused);
+        for report in reports.iter().filter(|_| !refused) {
             let span = build.places[report.at.0 as usize];
             self.layer_lambda_report(report, span);
         }
@@ -529,6 +532,17 @@ impl Checker<'_> {
             };
             params.push((name, ty));
         }
+        if let Some((at, word)) = leaves(&function.body) {
+            self.report(
+                Diagnostic::error(format!("`{word}` in the lambda of a query"), at)
+                    .with_label("nothing runs this lambda, so there is nothing to leave")
+                    .with_help(format!(
+                        "it is translated to SQL; use `{word}` before the query, and name the \
+                         value it gives in the lambda"
+                    )),
+            );
+            return NodeKind::Other("a lambda that leaves early");
+        }
         build.scopes.push(ids);
         let body = self.node(&function.body, build, reader);
         build.scopes.pop();
@@ -695,6 +709,17 @@ impl Checker<'_> {
     }
 }
 
+/// The first `return` or `try` that would leave the lambda with this body,
+/// and not a function inside it.
+fn leaves(body: &Expr) -> Option<(Span, &'static str)> {
+    match &body.kind {
+        ExprKind::Return(_) => Some((body.span, "return")),
+        ExprKind::Try(_) => Some((body.span, "try")),
+        ExprKind::Function(_) => None,
+        _ => children(body).into_iter().find_map(leaves),
+    }
+}
+
 /// `Some(literal)`.
 fn is_some_of_literal(expr: &Expr, is_literal: impl Fn(&Expr) -> bool) -> bool {
     match &expr.kind {
@@ -770,18 +795,7 @@ pub fn children(expr: &Expr) -> Vec<&Expr> {
             out.extend(spread.as_deref());
             out.extend(fields.iter().filter_map(|f| f.value.as_ref()));
         }
-        ExprKind::Function(function) => {
-            for param in &function.params {
-                if let ParamKind::Labeled {
-                    default: Some(ParamDefault::Value(e)),
-                    ..
-                } = &param.kind
-                {
-                    out.push(e);
-                }
-            }
-            out.push(&function.body);
-        }
+        ExprKind::Function(function) => out.extend(function.runs()),
         ExprKind::Tuple(items) | ExprKind::Array(items) => out.extend(items),
         ExprKind::Call { callee, args: a } => {
             out.push(callee);

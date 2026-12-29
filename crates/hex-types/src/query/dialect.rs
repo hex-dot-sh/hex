@@ -347,18 +347,20 @@ impl Dialect for Sqlite {
     }
 
     fn func(&self, func: Func, args: &[String], _literals: &[Option<&str>]) -> Option<String> {
-        // SQLite's `like` ignores the case of ASCII letters, so strings are
-        // compared by their characters instead, which `length` and
-        // `substr` count alike.
+        // SQLite's `like` ignores the case of ASCII letters, and `length`
+        // and `substr` stop at a `\0` in a string: so strings are compared
+        // by their bytes, which are those of their characters. `substr` of
+        // no bytes is null.
         let (s, p) = (&args[0], args.get(1));
+        let bytes = |text: &str| format!("cast({text} as blob)");
         Some(match func {
             Func::StartsWith => {
-                let p = p?;
-                format!("substr({s}, 1, length({p})) = {p}")
+                let (s, p) = (bytes(s), bytes(p?));
+                format!("ifnull(substr({s}, 1, length({p})), {s}) = {p}")
             }
             Func::EndsWith => {
-                let p = p?;
-                format!("length({s}) >= length({p}) and substr({s}, length({s}) - length({p}) + 1) = {p}")
+                let (s, p) = (bytes(s), bytes(p?));
+                format!("length({s}) >= length({p}) and ifnull(substr({s}, length({s}) - length({p}) + 1), {s}) = {p}")
             }
             Func::Includes => format!("instr({s}, {}) > 0", p?),
             Func::Lower => format!("lower({s})"),

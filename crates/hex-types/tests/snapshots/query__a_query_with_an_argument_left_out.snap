@@ -33,11 +33,3 @@ error: `Query.filter` must be called with its arguments in order
    |                             ^ an argument left out
    |
    = help: write each argument in its place, or put the call in a function that takes the one left out
-
-error: this is not a query
-  --> test.hex:26:9
-   |
-26 | let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a table or a query
-   |
-   = help: start from the table of a record with `@deriving(Query.Table)`

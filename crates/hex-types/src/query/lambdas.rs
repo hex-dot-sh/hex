@@ -982,9 +982,11 @@ impl Cx<'_> {
             lambda::Literal::Int(n) => Expr::Literal(Literal::Int(*n)),
             lambda::Literal::Float(x) => Expr::Literal(Literal::Float(*x)),
             // A string with the characters that mark the holes of a query
-            // put together when it runs (T181) is a parameter instead.
+            // put together when it runs (T181) is a parameter instead, and
+            // so is one with the character that ends the text of a query.
             lambda::Literal::String(s)
                 if s.contains([
+                    '\0',
                     super::sql::INNER,
                     super::sql::PARAM_START,
                     super::sql::PARAM_END,

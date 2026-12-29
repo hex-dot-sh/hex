@@ -13619,3 +13619,52 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Opsi lain:** batas-batas itu menjadi argumen `fetch`; bisa ditambah nanti
   tanpa mengubah yang ada.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D433. Tempat yang tidak bisa ditinggalkan dengan `return`, `try`, `break`
+- **Konteks:** serangan putaran ketiga: tiga tempat dicek sebagai bagian dari
+  kode di sekelilingnya, tetapi dijalankan di tempat lain, sehingga nilai
+  bertipe lain dibaca sebagai alamat dan program rusak. Spec tidak menyebutnya.
+- **Yang dibuat:**
+  - default parameter (`~k=...`): `return`, `try`, `break` dan `continue`
+    adalah error compile. Default hanya memberi nilai parameter;
+  - kondisi `while`: `break` dan `continue` adalah error compile. Kepala `for`
+    dihitung sekali dan tetap bagian dari loop di luarnya;
+  - lambda `Query`: `return` dan `try` adalah error compile, karena lambda itu
+    menjadi SQL dan tidak pernah berjalan.
+  Di dalam fungsi atau loop yang ditulis di tempat-tempat itu, semuanya tetap
+  boleh.
+- **Juga ditutup, tanpa perubahan spec:** `Shared.modify` hanya bisa dipanggil
+  langsung (bukan sebagai nilai), `panic(_)` tidak dianggap berhenti, dan fungsi
+  lokal generik yang membaca `let mut` ditolak dengan pesan, bukan internal
+  error. Di `impl` untuk tipe berparameter dan di derive, nilai trait (`let
+  zero: self`) harus berupa fungsi, konstruktor atau literal, seperti binding
+  generik lain (D21.8), dan tidak boleh memakai dirinya sendiri; dulu compiler
+  memberi internal error atau kehabisan stack.
+- **Opsi lain:** `return` di default keluar dari fungsi luarnya; tetapi default
+  dihitung di dalam panggilan, sesudah fungsi luarnya mungkin selesai.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D434. Tanggal, teks ber-NUL, dan bilangan di `Query` untuk SQLite
+- **Konteks:** SQLite menyimpan `Date.t` sebagai teks ISO 8601. Tahun di luar 0
+  sampai 9999 ditulis dengan tanda, dan terurut sebelum angka, jadi filter dan
+  urutannya salah tanpa pesan. `length` dan `substr` berhenti di karakter NUL.
+- **Yang dibuat:** tanggal di luar tahun 0 sampai 9999 menjadi `Error` saat query
+  dijalankan, sebagai argumen maupun isi baris; `startsWith` dan `endsWith`
+  membandingkan byte; literal dengan NUL menjadi parameter, dan default kolom
+  dengan NUL ditolak saat compile.
+- **Dibiarkan, dan ditulis di spec:** `int` yang meluap di dalam SQL menjadi
+  `Error` di Postgres dan `float` di SQLite, sedangkan Hex panic.
+- **Opsi lain:** menyimpan tanggal sebagai bilangan; mengubah format kolom yang
+  sudah ada dan tidak terbaca oleh fungsi tanggal SQLite.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D435. `self.arguments` dan nama skema tipe generik
+- **Konteks:** `page<int>` dan `page<string>` berbagi satu skema `page` di dokumen
+  OpenAPI, dan `page<page<int>>` menunjuk dirinya sendiri. Derive tidak punya cara
+  mengetahui dengan tipe apa sebuah tipe dipakai.
+- **Yang dibuat:** `self.arguments` di dalam derive, seperti `<int>`, atau teks
+  kosong untuk tipe tanpa parameter. Skema bernama `page_int`, `page_string`,
+  dan untuk tipe buatan sendiri dengan modulnya: `page_Note.tag`.
+- **Opsi lain:** `self.name` memuat argumennya; itu mengubah derive yang sudah
+  ada, seperti nama tabel.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

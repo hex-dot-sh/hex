@@ -813,3 +813,55 @@ fn a_top_level_value_is_computed_before_it_is_read() {
     ));
     assert!(right.contains("fn init"), "{right}");
 }
+
+#[test]
+fn a_generic_value_is_not_made_of_itself() {
+    // It is made at each use, so the compiler went on without end: in an
+    // `impl` of a type with parameters, and in a derive.
+    let program = |body: &str, ty: &str| {
+        format!(
+            "trait Zero = {{ let zero: self }}\ntrait One = {{ let one: self }}\n\
+             trait Look = {{ let look: self => string }}\n{body}\n\
+             let use = (x: {ty}) => {{\n  let _ = x\n  ()\n}}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             let zero: {ty} = Zero.zero\n  use(zero)\n  Ok()\n}}\n"
+        )
+    };
+    let two = "type two<'a> = Two(array<'a>)\n";
+    let twice = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 let a: page<int> = {item: 1}\n  let b: page<string> = {item: \"b\"}\n  \
+                 Console.log(`${Look.look(a)} ${Look.look(b)}`)\n  Ok()\n}\n";
+    let wrong = [
+        program(
+            &format!("{two}impl Zero for two<'a> = {{ let zero = Zero.zero }}"),
+            "two<int>",
+        ),
+        // Through another value, and in a closure that is made at once.
+        program(
+            &format!(
+                "{two}impl Zero for two<'a> = {{ let zero = One.one }}\n\
+                 impl One for two<'a> = {{ let one = Zero.zero }}"
+            ),
+            "two<int>",
+        ),
+        program(
+            "type rec page<'a> = {xs: array<'a>, make: () => page<'a>}\n\
+             impl Zero for page<'a> = { let zero = {xs: [], make: () => Zero.zero} }",
+            "page<int>",
+        ),
+        // At types that grow.
+        program(
+            "type rec nest<'a> = {inner: option<nest<array<'a>>>, xs: array<'a>}\n\
+             impl Zero for nest<'a> = { let zero = {inner: Some(Zero.zero), xs: []} }",
+            "nest<int>",
+        ),
+        // At two types, told once.
+        format!(
+            "trait Look = {{ let look: self => string }}\n\
+             derive Look for record = {{\n  let look = Look.look\n}}\n\
+             @deriving(Look)\ntype page<'a> = {{item: 'a}}\n{twice}"
+        ),
+    ];
+    let errors: Vec<String> = wrong.iter().map(|program| ir(program)).collect();
+    insta::assert_snapshot!(errors.join("\n"));
+}

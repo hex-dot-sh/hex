@@ -28615,3 +28615,355 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn the_default_of_a_parameter_uses_what_is_around_it() {
+    // What a default reads was no part of the closure: the program did not
+    // build. A variable that a closure in it changes, and one of a
+    // top-level value, had no box, and gave a wrong value.
+    let run = run(
+        "defaultsaround",
+        r#"let total = (~from: int={
+  let mut n = 1
+  [1, 2]->Array.forEach(i => n = n + i)
+  n
+}, x: int): int => from + x
+
+let seven = {
+  let mut n = 1
+  [1, 2, 3]->Array.forEach(i => n = n + i)
+  n
+}
+
+let greetAll = (names: array<string>, usual: string): array<string> => {
+  let greet = (~greeting=usual, name: string) => `${greeting}, ${name}`
+  names->Array.map(name => if name == "Bo" { greet(~greeting="Hey", name) } else { greet(name) })
+}
+
+let nested = (s: string): array<string> => {
+  let twice = (t: string) => `${s}${t}`
+  let one = (~k=twice("z"), x: string) => `${k}-${x}`
+  let two = (~k=() => s, x: string) => `${k()}-${x}`
+  let three = (x: string, ~k: string) => {
+    let four = (~j=`${k}${x}`, y: string) => `${j}${y}`
+    four("e")
+  }
+  [one("a"), one(~k="b", "c"), two("d"), three("x", ~k="k")]
+}
+
+let generic = (s: string) => {
+  let pair = (~k=s, x: 'a): (string, 'a) => (k, x)
+  (pair(1), pair("a"))
+}
+
+let recursive = (s: string): (string, string) => {
+  let rec a = (~k=b(0), n: int): string => if n == 0 { k } else { a(n - 1) }
+  and b = (n: int): string => if n == 0 { s } else { a(~k="q", n) }
+  (a(2), b(2))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((total(3), total(~from=1, 3), seven))
+  Console.log(greetAll(["Al", "Bo"], "Hello"))
+  Console.log(nested("s"))
+  Console.log(generic("s"))
+  Console.log(recursive("s"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(7, 4, 7)
+["Hello, Al", "Hey, Bo"]
+["sz-a", "b-c", "s-d", "kxe"]
+(("s", 1), ("s", "a"))
+("s", "s")
+"#);
+}
+
+#[test]
+fn a_route_parameter_may_be_an_option() {
+    // `w: option<int>` is the same as `w?: int` to a derive (D335). It was
+    // read as a variant without payloads: `GET /i?w=Some` crashed the server.
+    let run = run(
+        "routeoption",
+        r#"@deriving(Http.Route)
+type route =
+  | @get("/i") Whole({w: option<int>})
+  | @get("/s") Text({w: option<string>, x?: string})
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let app = Http.router()->Http.routes((_: Http.request, r: route) => Ok(Http.text(`${r}`)))
+  let go = (url: string) => {
+    let answer = Http.test(app, Http.Request.get(url))
+    Console.log(`${url}: ${answer.status} ${answer->Http.Response.text}`)
+  }
+  go(Http.href(Whole({w: Some(3)})))
+  go(Http.href(Whole({w: None})))
+  go("/i?w=Some")
+  go("/i?w=None")
+  go(Http.href(Text({w: Some("x y"), x: "z"})))
+  go(Http.href(Text({w: Some("")})))
+  go("/s")
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+/i?w=3: 200 Whole({w: Some(3)})
+/i: 200 Whole({w: None})
+/i?w=Some: 404 not found
+/i?w=None: 404 not found
+/s?w=x+y&x=z: 200 Text({w: Some("x y"), x: Some("z")})
+/s?w=: 200 Text({w: Some(""), x: None})
+/s: 200 Text({w: None, x: None})
+"#);
+}
+
+#[test]
+fn queries_on_sqlite_read_text_and_dates_as_hex_does() {
+    // Text with a NUL was cut there by `length`, `substr` and in the SQL
+    // itself. Dates are stored as ISO 8601, where a year outside 0 to 9999
+    // has a sign and sorts before the digits: such a date is no column's.
+    let run = run(
+        "sqlitetext",
+        r#"@deriving(Query.Table)
+@name("ts")
+type t = {@primary id: int, s: string, d: Date.t}
+
+let nul = "a\u{0}B"
+let rows: array<t> = [
+  {id: 1, s: nul, d: Date.fromTime(1700000000000)},
+  {id: 2, s: "a", d: Date.fromTime(253402300799999)},
+  {id: 3, s: "\u{0}", d: Date.fromTime(-62167219200000)},
+  {id: 4, s: "", d: Date.fromTime(0)},
+  {id: 5, s: "éB", d: Date.fromTime(1)},
+]
+
+let same = (name: string, there: array<int>, here: array<t>) => {
+  let here = here->Array.map(r => r.id)
+  Console.log(if there == here { `${name}: ${here}` } else { `${name}: ${there}, not ${here}` })
+}
+
+let go = (db: Sqlite.t): result<unit, Sql.sqlError> => {
+  let _ = try db->Sql.execute(
+    "create table ts (id integer primary key, s text not null, d text not null)",
+    [],
+  )
+  for r in rows {
+    let _ = try db->Query.run(Query.insert(ts, {id: r.id, s: r.s, d: r.d}))
+  }
+  let ids = (q: Query.query<t>) => db->Query.all(q->Query.sortBy(r => r.id, Query.Asc)->Query.map(r => r.id))
+  for p in ["", "a", "B", "\u{0}", "a\u{0}", "\u{0}B", nul, "é", "xéB"] {
+    let shown = p->String.replaceAll("\u{0}", "0")
+    same(`starts "${shown}"`, try ids(ts->Query.filter(r => r.s->String.startsWith(p))), rows->Array.filter(r => r.s->String.startsWith(p)))
+    same(`ends "${shown}"`, try ids(ts->Query.filter(r => r.s->String.endsWith(p))), rows->Array.filter(r => r.s->String.endsWith(p)))
+    same(`no end "${shown}"`, try ids(ts->Query.filter(r => !(r.s->String.endsWith(p)))), rows->Array.filter(r => !(r.s->String.endsWith(p))))
+    same(`has "${shown}"`, try ids(ts->Query.filter(r => r.s->String.includes(p))), rows->Array.filter(r => r.s->String.includes(p)))
+    same(`is "${shown}"`, try ids(ts->Query.filter(r => r.s == p)), rows->Array.filter(r => r.s == p))
+  }
+  same("a literal", try ids(ts->Query.filter(r => r.s == "a\u{0}B")), rows->Array.filter(r => r.s == nul))
+  same("lower", try ids(ts->Query.filter(r => r.s->String.toLowerCase == "a\u{0}b")), rows->Array.filter(r => r.s->String.toLowerCase == "a\u{0}b"))
+  let epoch = Date.fromTime(0)
+  same("after 1970", try ids(ts->Query.filter(r => r.d > epoch)), rows->Array.filter(r => r.d > epoch))
+  let sorted = try db->Query.all(ts->Query.sortBy(r => r.d, Query.Asc)->Query.map(r => r.id))
+  same("sorted", sorted, rows->Array.toSorted((a, b) => compare(a.d, b.d)))
+
+  let late = Date.fromTime(253402300800000)
+  let early = Date.fromTime(-62167219200001)
+  let said = (what: result<'a, Sql.sqlError>) =>
+    Console.log(switch what {
+    | Ok(_) => "taken"
+    | Error(e) => Sql.message(e)
+    })
+  said(db->Query.run(Query.insert(ts, {id: 6, s: "", d: late})))
+  said(db->Query.run(ts->Query.filter(r => r.id == 1)->Query.update(r => {...r, d: early})))
+  said(db->Query.all(ts->Query.filter(r => r.d < late)))
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  switch go(db) {
+  | Ok(_) => ()
+  | Error(e) => Console.log(Sql.message(e))
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+starts "": [1, 2, 3, 4, 5]
+ends "": [1, 2, 3, 4, 5]
+no end "": []
+has "": [1, 2, 3, 4, 5]
+is "": [4]
+starts "a": [1, 2]
+ends "a": [2]
+no end "a": [1, 3, 4, 5]
+has "a": [1, 2]
+is "a": [2]
+starts "B": []
+ends "B": [1, 5]
+no end "B": [2, 3, 4]
+has "B": [1, 5]
+is "B": []
+starts "0": [3]
+ends "0": [3]
+no end "0": [1, 2, 4, 5]
+has "0": [1, 3]
+is "0": [3]
+starts "a0": [1]
+ends "a0": []
+no end "a0": [1, 2, 3, 4, 5]
+has "a0": [1]
+is "a0": []
+starts "0B": []
+ends "0B": [1]
+no end "0B": [2, 3, 4, 5]
+has "0B": [1]
+is "0B": []
+starts "a0B": [1]
+ends "a0B": [1]
+no end "a0B": [2, 3, 4, 5]
+has "a0B": [1]
+is "a0B": [1]
+starts "é": [5]
+ends "é": []
+no end "é": [1, 2, 3, 4, 5]
+has "é": [5]
+is "é": []
+starts "xéB": []
+ends "xéB": []
+no end "xéB": [1, 2, 3, 4, 5]
+has "xéB": []
+is "xéB": []
+a literal: [1]
+lower: [1]
+after 1970: [1, 2, 5]
+sorted: [3, 4, 5, 1, 2]
+a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z
+a database column holds dates of the years 0 to 9999, not -000001-12-31T23:59:59.999Z
+a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z
+"#);
+}
+
+#[test]
+fn an_openapi_document_has_a_schema_for_each_use_of_a_generic_type() {
+    // `page<int>` and `page<string>` shared the schema `page`, and the one of
+    // `page<page<int>>` was made of itself.
+    let run = run(
+        "openapigeneric",
+        r#"@deriving(Json, Http.Schema)
+type page<'a> = {items: array<'a>}
+
+@deriving(Json, Http.Schema)
+type user = {name: string}
+
+@deriving(Http.Route)
+type route =
+  | @post("/both") Both
+  | @post("/deep") Deep
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  both: page<int> => page<string>,
+  deep: page<page<int>> => page<user>,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let contract: Type.t<api> = Type.make()
+  Console.log(Http.Contract.openapi(contract, ~title="t", ~version="1"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_date_that_no_time_zone_has_panics() {
+    // The time zone's arithmetic overflowed in the runtime, which ends the
+    // whole program and not the task.
+    let run = run_with_env(
+        "datefar",
+        r#"let set = (ms: int): Date.t => {
+  let mut d = Date.fromTime(0)
+  d->Date.setMilliseconds(ms)
+  d
+}
+
+let far = [
+  () => set(-9223372036854775807 - 1),
+  () => set(9223372036854775807),
+  () => Date.local(2024, 0, ~ms=9223372036854775807),
+  () => Date.local(275760, 8, ~day=14),
+  () => Date.local(9223372036854775807, 0),
+]
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for make in far {
+    switch Task.isolate(() => make()) {
+    | Ok(d) => Console.log(d)
+    | Error({message}) => Console.log(message)
+    }
+  }
+  Ok()
+}
+"#,
+        &[],
+        &[("TZ", "America/New_York")],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+integer overflow
+the date is out of range: 9223372036851175807 ms from 1970, more than 8.64e15
+integer overflow
+the date is out of range: 8640000100800000 ms from 1970, more than 8.64e15
+integer overflow
+"#);
+}
+
+#[test]
+fn a_generic_value_is_made_inside_another_of_itself() {
+    // The `zero` of `page<int>` was made at the types of the one around it,
+    // `page<page<int>>`, and so on without end: the compiler crashed.
+    let run = run(
+        "nestedzero",
+        r#"trait Zero = { let zero: self }
+type page<'a> = {item: 'a, more: array<'a>}
+type both<'a, 'b> = {left: 'a, right: 'b}
+impl Zero for int = { let zero = 0 }
+impl Zero for string = { let zero = "none" }
+impl Zero for page<'a> where 'a: Zero = {
+  let zero: page<'a> = {item: Zero.zero, more: [Zero.zero, Zero.zero]}
+}
+impl Zero for both<'a, 'b> where 'a: Zero, 'b: Zero = {
+  let zero = {left: Zero.zero, right: Zero.zero}
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let deep: page<page<page<int>>> = Zero.zero
+  let crossed: both<both<int, string>, both<string, page<both<string, int>>>> = Zero.zero
+  Console.log(deep)
+  Console.log(crossed)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+{item: {item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}, more: [{item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}, {item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}]}
+{left: {left: 0, right: "none"}, right: {left: "none", right: {item: {left: "none", right: 0}, more: [{left: "none", right: 0}, {left: "none", right: 0}]}}}
+"#);
+}
