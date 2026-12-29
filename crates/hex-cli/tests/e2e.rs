@@ -212,6 +212,44 @@ fn main_returning_an_error_exits_with_1() {
 }
 
 #[test]
+fn main_needs_no_annotations() {
+    // `pub let main = _ => ...`, as the reference writes it, was refused, and
+    // one whose error type nothing decides was an internal error.
+    let print = "Console.log(\"ran\")\n  ";
+    for (i, (main, status, stderr)) in [
+        (format!("_ => {{\n  {print}Ok()\n}}"), 0, ""),
+        (
+            format!("(_: array<string>) => {{\n  {print}Ok()\n}}"),
+            0,
+            "",
+        ),
+        (
+            format!("args => {{\n  {print}Error(args)\n}}"),
+            1,
+            "error: [\"a\"]\n",
+        ),
+        (
+            format!("_ => {{\n  {print}let n = try Error(7)\n  Console.log(n + 1)\n  Ok()\n}}"),
+            1,
+            "error: 7\n",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ran = run(
+            &format!("main_{i}"),
+            &format!("pub let main = {main}\n"),
+            &["a"],
+        );
+        assert_eq!(
+            (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+            (status, "ran\n", stderr)
+        );
+    }
+}
+
+#[test]
 fn errors_stop_the_build() {
     let dir = workdir("broken");
     let file = dir.join("broken.hex");
@@ -856,16 +894,21 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut m = 1
   let old = (None, m)
   let with = x => (x, m)
+  let rec again = (x, n) => if n == 0 { (x, m) } else { again(x, n - 1) }
   m = 2
   let (_, before) = old
-  Console.log(`${before} ${with("a")} ${m}`)
+  Console.log(`${before} ${with("a")} ${again("b", 2)} ${m}`)
   Ok()
 }
 "#;
     let ran = run("let_once", source, &[]);
     assert_eq!(
         (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
-        (0, "count 1\ncount 2\n0 n = 1 n = 1\n1 (\"a\", 1) 2\n", "")
+        (
+            0,
+            "count 1\ncount 2\n0 n = 1 n = 1\n1 (\"a\", 1) (\"b\", 1) 2\n",
+            ""
+        )
     );
 }
 

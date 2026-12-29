@@ -2778,10 +2778,27 @@ fn programs_need_main() {
     insta::assert_snapshot!(main_errors(
         "pub let main = (args: array<string>, flags: int): result<unit, Error.t> => Ok()\n"
     ));
-    assert_eq!(
-        main_errors("pub let main = (args: array<string>) => Ok()\n"),
-        ""
-    );
+    // Without annotations `main` is generic, and used at the runtime's types.
+    for main in [
+        "(args: array<string>) => Ok()",
+        "_ => Ok()",
+        "args => Error(args)",
+        "_ => panic(\"no\")",
+        "(_args: array<string>): result<unit, 'e> => Ok()",
+    ] {
+        assert_eq!(main_errors(&format!("pub let main = {main}\n")), "");
+    }
+    for main in [
+        "args => args",
+        "n => { let _ = n + n\n  Ok() }",
+        "() => Ok()",
+    ] {
+        let errors = main_errors(&format!("pub let main = {main}\n"));
+        assert!(errors.contains("`main` has the wrong type"), "{errors}");
+    }
+    insta::assert_snapshot!(main_errors(
+        "let run = (_args: array<string>) => Ok()\npub let main = run\n"
+    ));
     assert_eq!(
         main_errors(
             "type e = Bad\npub let main = (_args: array<string>): result<unit, e> => Error(Bad)\n"

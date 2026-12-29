@@ -179,8 +179,9 @@ fn lower_as(
         )]);
     };
     let main_id = main;
-    let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
-    lowerer.entry(main, main_id);
+    let at = hex_types::main_at(&checked.def_types[&main]).unwrap_or_default();
+    let main = lowerer.instance(main, at.clone(), Span::empty(0));
+    lowerer.entry(main, main_id, &at);
     lowerer.drain();
     lowerer.finish()
 }

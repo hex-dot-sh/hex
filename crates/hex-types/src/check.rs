@@ -421,11 +421,12 @@ pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) ->
                     kind: PatternKind::Var(name),
                     ..
                 },
+            value,
             ..
-        }) if name.text == "main" => Some((item, name)),
+        }) if name.text == "main" => Some((item, name, value)),
         _ => None,
     });
-    let Some((item, name)) = main else {
+    let Some((item, name, value)) = main else {
         let start = module.items.first().map_or(0, |i| i.span.start);
         return vec![
             Diagnostic::error("this program has no `main`", Span::empty(start))
@@ -448,32 +449,7 @@ pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) ->
     else {
         return out;
     };
-    let unit_or_error = |ty: &Type| matches!(ty, Type::Error) || *ty == Type::unit();
-    let fits = match &scheme.ty {
-        Type::Error => true,
-        Type::Fun(params, ret) => {
-            let args_ok = match params.as_slice() {
-                [param] if param.label.is_none() => match &param.ty {
-                    Type::Con(TyCon::Array, args) => {
-                        matches!(args[0], Type::Con(TyCon::String, _) | Type::Error)
-                    }
-                    Type::Error => true,
-                    _ => false,
-                },
-                _ => false,
-            };
-            let ret_ok = match ret.as_ref() {
-                // Every type implements Show in M1, functions as
-                // `<function>`, so any error type will do.
-                Type::Con(TyCon::Result, args) => unit_or_error(&args[0]),
-                Type::Error => true,
-                _ => false,
-            };
-            args_ok && ret_ok
-        }
-        _ => false,
-    };
-    if !fits {
+    if main_at(scheme).is_none() {
         let type_name = |id: DefId| res.def(id).name.clone();
         let shown = Printer::new(&type_name)
             .with_names(checked.var_names.clone())
@@ -487,7 +463,66 @@ pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) ->
                 )),
         );
     }
+    if out.is_empty() && !matches!(value.kind, ExprKind::Function(_)) {
+        out.push(
+            Diagnostic::error("`main` is not written as a function", value.span)
+                .with_label("the program starts here")
+                .with_help(format!("write `{example}`")),
+        );
+    }
     out
+}
+
+/// The types the runtime calls `main` at, for each type variable of its
+/// scheme: `main` takes an `array<string>` and returns a `result<unit, 'e>`,
+/// where any error type will do, as every type implements Show. What
+/// nothing decides, as the error of a `main` that ends in `Ok()`, is
+/// `unit`. `None` when `main` has another type.
+pub fn main_at(scheme: &Scheme) -> Option<HashMap<TyVar, Type>> {
+    let array = |ty| Type::Con(TyCon::Array, vec![ty]);
+    let mut at: HashMap<TyVar, Type> =
+        (scheme.vars.iter().map(|var| (*var, Type::unit()))).collect();
+    let (params, ret) = match &scheme.ty {
+        Type::Fun(params, ret) => (params, ret),
+        Type::Error => return Some(at),
+        _ => return None,
+    };
+    let [Param {
+        label: None, ty, ..
+    }] = params.as_slice()
+    else {
+        return None;
+    };
+    match ty {
+        Type::Var(var) => {
+            at.insert(*var, array(Type::con(TyCon::String)));
+        }
+        Type::Con(TyCon::Array, of) => match &of[0] {
+            Type::Var(var) => {
+                at.insert(*var, Type::con(TyCon::String));
+            }
+            Type::Con(TyCon::String, _) | Type::Error => {}
+            _ => return None,
+        },
+        Type::Error => {}
+        _ => return None,
+    }
+    let unit = |ty: &Type| match ty {
+        Type::Var(var) => at.get(var) == Some(&Type::unit()),
+        ty => matches!(ty, Type::Error) || *ty == Type::unit(),
+    };
+    match ret.as_ref() {
+        Type::Con(TyCon::Result, of) if unit(&of[0]) => {}
+        ret @ Type::Var(var) if unit(ret) => {
+            at.insert(*var, Type::Con(TyCon::Result, vec![Type::unit(); 2]));
+        }
+        Type::Error => {}
+        _ => return None,
+    }
+    // `unit`, `string` and arrays have the built-in traits, and no other.
+    let built_in =
+        |(_, traits): &(TyVar, Traits)| traits.minimal().all(|t| UNIT_TRAITS.contains(&t));
+    (scheme.bounds.iter().all(built_in) && scheme.declared.is_empty()).then_some(at)
 }
 
 /// Where an expected type came from, for the second label of an error.
@@ -3200,7 +3235,9 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, expected, origin);
         }
         self.subst.leave();
-        if bindings.iter().all(|binding| is_value(&binding.value)) {
+        let generic = (bindings.iter().zip(&types))
+            .all(|(b, ty)| is_value(&b.value) && !self.reads_changing(&b.value, ty));
+        if generic {
             let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
             self.generalize(&names);
         } else {

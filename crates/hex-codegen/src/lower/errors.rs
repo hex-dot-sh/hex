@@ -15,8 +15,8 @@ use std::collections::HashMap;
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
-use hex_types::types::Param;
-use hex_types::{DefId, TyCon, Type};
+use hex_types::types::{substitute, Param};
+use hex_types::{DefId, TyCon, TyVar, Type};
 
 use super::arrays::{I64, U64};
 use super::{Builder, Lowerer};
@@ -53,9 +53,10 @@ impl Lowerer<'_> {
     /// its `result` as the exit status,
     /// 0 for `Ok` and 1 for `Error`, after writing an error to stderr as
     /// `error: <Show>` (D7).
-    pub(super) fn entry(&mut self, main: FuncId, main_id: DefId) {
-        let error_type = match &self.checked.def_types[&main_id].ty {
-            Type::Fun(_, ret) => match self.unfold(ret) {
+    /// `main` is used at the types `at` ([`hex_types::main_at`]).
+    pub(super) fn entry(&mut self, main: FuncId, main_id: DefId, at: &HashMap<TyVar, Type>) {
+        let error_type = match substitute(&self.checked.def_types[&main_id].ty, at) {
+            Type::Fun(_, ret) => match self.unfold(&ret) {
                 Type::Con(TyCon::Result, args) => args[1].clone(),
                 _ => Type::Error,
             },
