@@ -382,7 +382,6 @@ impl<'a> Pass<'a> {
             | Value::Tag(u)
             | Value::Bare(u, _)
             | Value::Field(u, _)
-            | Value::BoxField(u, _)
             | Value::Length(u) => self.constant(*u),
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) | Value::Element(a, b) => {
                 self.constant(*a) && self.constant(*b)
@@ -591,7 +590,7 @@ fn quiet(value: &Value) -> bool {
         | Value::Tag(_)
         | Value::Bare(..)
         | Value::Field(..)
-        | Value::BoxField(..)
+        | Value::Unbox(_)
         | Value::Length(_)
         | Value::Compare(..)
         | Value::Table(_)

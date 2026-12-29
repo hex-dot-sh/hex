@@ -501,15 +501,14 @@ impl Writer<'_> {
                 self.var(*var);
                 self.number(*slot);
             }
-            Value::BoxField(var, slot) => {
-                self.byte(33);
-                self.var(*var);
-                self.number(*slot);
-            }
             Value::Peek(var, slot) => {
                 self.byte(20);
                 self.var(*var);
                 self.number(*slot);
+            }
+            Value::Unbox(var) => {
+                self.byte(27);
+                self.var(*var);
             }
             Value::Length(var) => {
                 self.byte(21);

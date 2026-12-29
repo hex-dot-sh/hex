@@ -34,9 +34,9 @@
 //! released, nor listed for a panic, which the caller's own list covers.
 //! So is a field or element read from a borrowed variable ([`borrowed`]),
 //! read with `peek`: it stays valid while the parameter does. Not what is
-//! read from a box ([`Value::BoxField`]), where a closure called meanwhile
-//! may put another value: that is lent only while nothing can change it
-//! ([`lend_reads`]).
+//! read from a box ([`Value::Unbox`]), where a closure called meanwhile may
+//! put another value: [`lend_reads`] lends that only while nothing runs
+//! that could.
 //!
 //! [`Modes::infer`] starts with every parameter borrowed and makes one
 //! owned when its function, given what it knows so far, consumes it,
@@ -326,7 +326,9 @@ fn sets_at_start(params: &[VarId], vars: usize) -> Vec<u32> {
 /// `switch` binds them.
 /// Such an object stays valid while the parameter does, as the caller
 /// holds it and nothing changes it in place, so long as the variable is
-/// set only there and is not itself changed in place.
+/// set only there and is not itself changed in place. Not what a box holds
+/// ([`Value::Unbox`]), which a closure called meanwhile may change:
+/// [`lend_reads`] looks at those.
 ///
 /// A parameter is set as the function starts ([`sets_at_start`]).
 fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
@@ -395,19 +397,13 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// lives longer for it. `x` may itself be lent: the owner is then the
 /// one it was read from.
 ///
-/// What is read from a box, one of `boxed`, is held by it only until some
-/// closure puts another value there: it and what is read from it are lent
-/// only while nothing runs that may do so ([`may_change_box`]). The box
-/// itself may then be borrowed, such as one the closure being called
-/// captured.
-fn lend_reads(
-    body: &[Stmt],
-    params: &[VarId],
-    vars: &[Ty],
-    modes: &Modes,
-    boxed: &Live,
-    borrowed: &mut Live,
-) {
+/// What a box holds ([`Value::Unbox`]) can change through another name of
+/// the box: the closure that has it, which any call may run, or a second
+/// variable for it here. So a variable read from a box, or from what one
+/// holds, qualifies only while nothing runs other code or stores in an
+/// object (D421). Its owner may then be borrowed itself: a borrowed box
+/// stays for the whole function.
+fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
     let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
     let mut sets = sets_at_start(params, vars.len());
     let mut changed = Live::new();
@@ -415,19 +411,35 @@ fn lend_reads(
     // of them that are copies.
     let mut reads: BTreeMap<VarId, VarId> = BTreeMap::new();
     let mut copies = Live::new();
+    // Those read from a box, and the addresses of functions.
+    let mut unboxed = Live::new();
+    let mut code = Live::new();
     each_block(body, &mut |stmts| {
         for stmt in stmts {
             match stmt {
                 Stmt::Let(y, value) => {
                     sets[y.0 as usize] += 1;
-                    if let Value::Field(x, _) | Value::Element(x, _) = value {
-                        reads.insert(*y, *x);
+                    match value {
+                        Value::Field(x, _) | Value::Element(x, _) => {
+                            reads.insert(*y, *x);
+                        }
+                        Value::Unbox(x) => {
+                            reads.insert(*y, *x);
+                            unboxed.insert(*y);
+                        }
+                        Value::FuncAddr(_) => {
+                            code.insert(*y);
+                        }
+                        _ => {}
                     }
                 }
                 Stmt::Assign(y, x) => {
                     sets[y.0 as usize] += 1;
                     reads.insert(*y, *x);
                     copies.insert(*y);
+                    if code.contains(x) {
+                        code.insert(*y);
+                    }
                 }
                 _ => {}
             }
@@ -478,22 +490,21 @@ fn lend_reads(
             }
             x
         };
-        // Those read from a box, or from what was.
-        let from_box: Live = (lent.keys())
-            .filter(|y| {
-                let mut x = *y;
-                while !boxed.contains(x) {
-                    match lent.get(x) {
-                        Some(next) => x = next,
-                        None => return false,
-                    }
+        // Whether it is, or was read from, what a box holds.
+        let from_box = |y: &VarId| {
+            let mut y = *y;
+            loop {
+                if unboxed.contains(&y) {
+                    return true;
                 }
-                lent.contains_key(x)
-            })
-            .copied()
-            .collect();
+                match lent.get(&y) {
+                    Some(x) => y = *x,
+                    None => return false,
+                }
+            }
+        };
         let mut refused: Live = (lent.keys())
-            .filter(|y| borrowed.contains(&owner(y)) && !from_box.contains(y))
+            .filter(|y| borrowed.contains(&owner(y)) && !from_box(y))
             .copied()
             .collect();
         each_after(body, &flow, &mut |stmt, after| {
@@ -503,20 +514,18 @@ fn lend_reads(
                 _ => None,
             };
             let changed = changes(stmt);
-            let box_changes = may_change_box(stmt, vars, &from_box);
+            let may_change_a_box = may_change_a_box(stmt, &code);
             for y in lent.keys() {
                 let uses_it = used.iter().any(|(v, _)| v == y);
                 if !after.contains(y) && !uses_it {
                     continue;
                 }
                 let x = owner(y);
-                // A borrowed box is held by the caller.
-                let held = borrowed.contains(&x);
-                if (uses_it && !held && !after.contains(&x))
+                if (uses_it && !after.contains(&x) && !borrowed.contains(&x))
+                    || (may_change_a_box && from_box(y))
                     || set == Some(x)
                     || changed.contains(&x)
-                    || (!held && used.iter().any(|(v, consumed)| *v == x && *consumed))
-                    || (box_changes && from_box.contains(y))
+                    || used.iter().any(|(v, consumed)| *v == x && *consumed)
                 {
                     refused.insert(*y);
                 }
@@ -547,6 +556,37 @@ fn lend_reads(
     borrowed.extend(lent.keys().copied());
 }
 
+/// How the names of the runtime functions start that run no code of the
+/// program: they read and write text, arrays and numbers. The others may
+/// be given a closure in any argument; a test compares this list with what
+/// the runtime's functions take.
+const RUNS_NO_CODE: &[&str] = &[
+    "hex_array_",
+    "hex_buf_",
+    "hex_bytes_",
+    "hex_console_",
+    "hex_hash_",
+    "hex_int_",
+    "hex_string_",
+];
+
+/// Whether `stmt` may put another value in a box, whose variable it need
+/// not name, or change what one holds in place: it runs other code of the
+/// program, a closure that has the box among it, or changes an object. A
+/// runtime function counts unless it is one of [`RUNS_NO_CODE`] and is not
+/// given the address of a function either, one of those in `code`.
+fn may_change_a_box(stmt: &Stmt, code: &Live) -> bool {
+    match stmt {
+        Stmt::Let(_, Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..)) => true,
+        Stmt::Let(_, Value::Runtime(symbol, args)) => {
+            !RUNS_NO_CODE.iter().any(|start| symbol.starts_with(start))
+                || args.iter().any(|v| code.contains(v))
+                || !changes(stmt).is_empty()
+        }
+        _ => !changes(stmt).is_empty(),
+    }
+}
+
 /// The variables whose object `stmt` changes in place, or may: it stores
 /// in it, releases one of its fields, or asks whether it is unique, as
 /// copy-on-write does before it changes it.
@@ -561,39 +601,6 @@ fn changes(stmt: &Stmt) -> Vec<VarId> {
         }
         Stmt::Let(_, Value::Reset(x) | Value::Emptied(x)) => vec![*x],
         _ => Vec::new(),
-    }
-}
-
-/// Whether `stmt` may put another value in a box, or change what one holds
-/// in place, when `from_box` was read from one: a change of any object, or
-/// a call given an object that may be the box or a closure that has it. A
-/// closure that changes a variable is never stored in another value, so
-/// what came from a box is neither. A derived function, and a runtime
-/// function that only reads and writes text, arrays and numbers, runs no
-/// closure of the program's.
-fn may_change_box(stmt: &Stmt, vars: &[Ty], from_box: &Live) -> bool {
-    /// How the runtime functions that run no closure start.
-    const PLAIN: &[&str] = &[
-        "hex_string_",
-        "hex_buf_",
-        "hex_array_",
-        "hex_bytes_",
-        "hex_int_",
-        "hex_hash_",
-        "hex_console_",
-    ];
-    if !changes(stmt).is_empty() {
-        return true;
-    }
-    match stmt {
-        Stmt::Let(_, Value::Call(_, args)) => {
-            (args.iter()).any(|v| vars[v.0 as usize] == Ty::Obj && !from_box.contains(v))
-        }
-        Stmt::Let(_, Value::CallClosure(..)) => true,
-        Stmt::Let(_, Value::Runtime(symbol, _)) => {
-            !PLAIN.iter().any(|start| symbol.starts_with(start))
-        }
-        _ => false,
     }
 }
 
@@ -751,8 +758,6 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     let mut borrowed = borrowed(function, function.borrowed.iter().copied());
     borrowed.extend(immortal.iter().copied());
     let mut body = std::mem::take(&mut function.body);
-    let mut boxed = Live::new();
-    name_boxed(&mut body, &mut boxed);
     let mut tokens = Live::new();
     unlink(&mut body, &borrowed, &mut tokens);
     if !tokens.is_empty() {
@@ -763,7 +768,6 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         &function.params,
         &function.vars,
         modes,
-        &boxed,
         &mut borrowed,
     );
     let cx = Cx {
@@ -790,31 +794,6 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     function.body = specialize(out, &Shapes::new(), &mut function.vars);
     take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
-}
-
-/// Makes each read of a box a read of a field, adding the variable it sets
-/// to `boxed`.
-fn name_boxed(stmts: &mut [Stmt], boxed: &mut Live) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Let(y, value) => {
-                if let Value::BoxField(x, slot) = *value {
-                    boxed.insert(*y);
-                    *value = Value::Field(x, slot);
-                }
-            }
-            Stmt::If { then, else_, .. } => {
-                name_boxed(then, boxed);
-                name_boxed(else_, boxed);
-            }
-            Stmt::Loop { body, step, .. } => {
-                name_boxed(body, boxed);
-                name_boxed(step, boxed);
-            }
-            Stmt::Block { body, .. } => name_boxed(body, boxed),
-            _ => {}
-        }
-    }
 }
 
 /// Turns a read of an object field or element followed at once by the
@@ -881,8 +860,7 @@ pub fn reuse(function: &mut Function) {
             match stmt {
                 Stmt::Let(x, value) => {
                     sets[x.0 as usize] += 1;
-                    if let Value::Field(y, _) | Value::BoxField(y, _) | Value::Element(y, _) = value
-                    {
+                    if let Value::Field(y, _) | Value::Unbox(y) | Value::Element(y, _) = value {
                         parents.insert(*x, *y);
                     }
                 }
@@ -1291,6 +1269,14 @@ fn taken_fields(out: &[Stmt], x: VarId, objects: &[u32], vars: &[Ty]) -> Vec<(us
             | Stmt::Dec(_)
             | Stmt::Free(_) => break,
             Stmt::Let(_, Value::Runtime("hex_is_unique" | "hex_array_is_unique", _)) => break,
+            Stmt::Let(y, Value::Unbox(object))
+                if *object == x
+                    && objects.contains(&0)
+                    && !taken.iter().any(|(_, _, s)| *s == 0)
+                    && !after.iter().any(|(v, more)| v == y && *more) =>
+            {
+                taken.push((at, *y, 0));
+            }
             _ => {}
         }
         if matches!(stmt, Stmt::Let(v, _) | Stmt::Assign(v, _) if *v == x) {
@@ -1678,6 +1664,9 @@ fn insert_block(stmts: &[Stmt], flow: &Flow, cx: &Cx) -> Vec<Stmt> {
             // Read without a new reference: it owns none.
             Stmt::Let(y, Value::Field(x, slot)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::Peek(*x, *slot))
+            }
+            Stmt::Let(y, Value::Unbox(x)) if cx.borrowed.contains(y) => {
+                Stmt::Let(*y, Value::Peek(*x, 0))
             }
             Stmt::Let(y, Value::Element(x, i)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::PeekElement(*x, *i))
@@ -2136,11 +2125,11 @@ mod tests {
 
     #[test]
     fn what_a_box_holds_is_lent_while_nothing_changes_it() {
-        // `text` only reads what the box in its parameter holds, and
-        // lends it, and an element of it, to a function given nothing
-        // else. `call` calls a closure meanwhile, and `give` a function
-        // given another object: those may put another value in the box, so
-        // the value gets a reference, and its element is lent from it.
+        // `text` prints an element of what the box in its parameter holds,
+        // which the runtime does without other code of the program.
+        // `call` calls a closure meanwhile, `give` a function, and `run`
+        // has the runtime call one: those may put another value in the
+        // box, so what was read gets a reference.
         let (v, o, i, u) = (
             VarId,
             Ty::Obj,
@@ -2152,7 +2141,7 @@ mod tests {
         );
         let read = || {
             vec![
-                Stmt::Let(v(2), Value::BoxField(v(0), 0)),
+                Stmt::Let(v(2), Value::Unbox(v(0))),
                 Stmt::Let(v(3), Value::Const(Const::Int(0))),
                 Stmt::Let(v(4), Value::Element(v(2), v(3))),
             ]
@@ -2169,23 +2158,12 @@ mod tests {
         };
         let functions = vec![
             named(
-                "len",
-                &[o],
-                &[i],
-                vec![Stmt::Let(v(1), Value::Length(v(0))), Stmt::Return(v(1))],
-            ),
-            named(
                 "both",
                 &[o, o],
                 &[i],
                 vec![Stmt::Let(v(2), Value::Length(v(0))), Stmt::Return(v(2))],
             ),
-            named(
-                "text",
-                &[o, o],
-                &[o, i, o, i, u],
-                body(Value::Call(FuncId(0), vec![v(2)])),
-            ),
+            named("text", &[o, o], &[o, i, o, i, u], body(Value::Length(v(2)))),
             named(
                 "call",
                 &[o, o],
@@ -2196,16 +2174,17 @@ mod tests {
                 "give",
                 &[o, o],
                 &[o, i, o, i, u],
-                body(Value::Call(FuncId(1), vec![v(1), v(2)])),
+                body(Value::Call(FuncId(0), vec![v(1), v(2)])),
+            ),
+            named(
+                "run",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::Runtime("hex_task_isolate", vec![v(1), v(3)])),
             ),
         ];
         insta::assert_snapshot!(counted(functions), @r#"
         str0 = "s"
-
-        fn len(v0: borrowed obj) -> unit {
-          v1: i64 = length v0
-          return v1
-        }
 
         fn both(v0: borrowed obj, v1: borrowed obj) -> unit {
           v2: i64 = length v0
@@ -2216,7 +2195,7 @@ mod tests {
           v2: obj = peek v0.0
           v3: i64 = 0
           v4: obj = peek v2[v3]
-          v5: i64 = call len(v2)
+          v5: i64 = length v2
           v6: unit = runtime hex_console_log_string(v4)
           return v6
         }
@@ -2233,7 +2212,7 @@ mod tests {
         }
 
         fn give(v0: borrowed obj, v1: borrowed obj) -> unit {
-          v2: obj = field v0.0
+          v2: obj = unbox v0
           v3: i64 = 0
           v4: obj = element v2[v3]
           on panic dec v2, v4
@@ -2243,7 +2222,63 @@ mod tests {
           dec v4
           return v6
         }
+
+        fn run(v0: borrowed obj, v1: obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          v5: i64 = runtime hex_task_isolate(v1, v3)
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
+        }
         "#);
+    }
+
+    #[test]
+    fn what_the_runtime_runs_is_not_in_the_list_of_what_runs_no_code() {
+        // Every function of the runtime whose name starts as one in the
+        // list: none takes a closure or the address of a function.
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../hex-runtime/src");
+        let mut texts = Vec::new();
+        walk(std::path::Path::new(root), &mut texts);
+        let (mut quiet, mut run) = (0, Vec::new());
+        for text in &texts {
+            for (at, _) in text.match_indices("fn hex_") {
+                let rest = &text[at + 3..];
+                let name = rest.split(['(', '<']).next().unwrap();
+                let Some(end) = rest.find('{') else { continue };
+                let takes = &rest[name.len()..end];
+                let runs = ["Func", "Call", "DropFn", "Opaque", "Main", "Release", "fn("]
+                    .iter()
+                    .any(|ty| takes.contains(ty))
+                    || ["code:", "call:", "run:"]
+                        .iter()
+                        .any(|arg| takes.contains(arg));
+                if runs {
+                    run.push(name);
+                }
+                if RUNS_NO_CODE.iter().any(|start| name.starts_with(start)) {
+                    quiet += 1;
+                    assert!(!runs, "{name} takes code to run, and is in RUNS_NO_CODE");
+                }
+            }
+        }
+        // The patterns find what they are for.
+        assert!(quiet > 50, "{quiet}");
+        for name in ["hex_task_isolate", "hex_fs_memory_run", "hex_test_add"] {
+            assert!(run.contains(&name), "{name} is not among {run:?}");
+        }
     }
 
     #[test]

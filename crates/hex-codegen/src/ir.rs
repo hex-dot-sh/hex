@@ -366,15 +366,15 @@ pub enum Value {
     /// The field that starts at 8-byte slot `slot` of a variant object's
     /// fields, borrowing the object; an object field gets a new reference.
     Field(VarId, u32),
-    /// [`Value::Field`] of a box: the object that holds a `let mut` a
-    /// closure changes. Any closure that has the box may put another value
-    /// in it, so holding the box does not hold what was read from it, as
-    /// holding a record does. [`crate::rc::insert`] makes it a `Field`
-    /// once it knows what must be counted.
-    BoxField(VarId, u32),
     /// The same field without a new reference, for a function that counts
     /// none, as the derived ones do: valid while the object is.
     Peek(VarId, u32),
+    /// What the box of a `let mut` that a closure changes holds now, its
+    /// only field, with a new reference if it is an object. Not a
+    /// [`Value::Field`]: any other object stays as it is while someone else
+    /// holds it, but a closure called meanwhile may put another value in
+    /// the box and release this one (D421).
+    Unbox(VarId),
     /// The length of an array, borrowing it.
     Length(VarId),
     /// Element `index` (an `i64` in bounds) of an array, borrowing it; an
@@ -661,8 +661,8 @@ impl Value {
             | Value::IntToFloat(v)
             | Value::IntToInt(v)
             | Value::Field(v, _)
-            | Value::BoxField(v, _)
             | Value::Peek(v, _)
+            | Value::Unbox(v)
             | Value::Length(v) => {
                 vec![(*v, false)]
             }
@@ -797,8 +797,8 @@ fn block(
                     Value::IntToFloat(v) => write!(line, "int_to_float {}", var(v)),
                     Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
-                    Value::BoxField(v, slot) => write!(line, "box field {}.{slot}", var(v)),
                     Value::Peek(v, slot) => write!(line, "peek {}.{slot}", var(v)),
+                    Value::Unbox(v) => write!(line, "unbox {}", var(v)),
                     Value::Length(v) => write!(line, "length {}", var(v)),
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
                     Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),

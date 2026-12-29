@@ -2502,14 +2502,16 @@ impl<'ctx> Emit<'_, 'ctx> {
                 }
                 Some(element)
             }
-            Value::Field(object, slot)
-            | Value::BoxField(object, slot)
-            | Value::Peek(object, slot) => {
+            Value::Field(object, _) | Value::Peek(object, _) | Value::Unbox(object) => {
+                let slot = match value {
+                    Value::Field(_, slot) | Value::Peek(_, slot) => *slot,
+                    _ => 0,
+                };
                 let Some(t) = self.gen.ty(ty) else {
                     return Ok(None);
                 };
                 let object = self.get_ptr(*object)?;
-                let field = self.load(t, object, FIELDS_OFFSET + 8 * u64::from(*slot))?;
+                let field = self.load(t, object, FIELDS_OFFSET + 8 * u64::from(slot))?;
                 if ty == Ty::Obj && !matches!(value, Value::Peek(..)) {
                     // The variable owns a new reference.
                     self.inc(field.into_pointer_value())?;

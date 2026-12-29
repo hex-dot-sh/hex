@@ -4553,6 +4553,75 @@ see labeled abc
 }
 
 #[test]
+fn a_closure_changes_what_the_call_that_runs_it_reads() {
+    // The variable holds an array, or a record with one, that the call
+    // goes through: the array stays until the call returns, and the closure
+    // changes a copy.
+    let run = run(
+        "changedinside",
+        r#"type held = {xs: array<string>, n: int}
+
+let words = (n: int): array<string> =>
+  [`first long string ${n}`, `second long string ${n}`, `third long string ${n}`]
+
+let each = (f: string => unit, xs: array<string>): unit => {
+  for x in xs { f(x) }
+}
+
+let eachOf = (f: string => unit, r: held): unit => {
+  for x in r.xs { f(x) }
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = args->Array.length
+  let mut xs = words(n)
+  each(x => {
+    xs[2] = "changed in place"
+    Console.log(x)
+  }, xs)
+  each(x => {
+    xs = words(7)
+    Console.log(x)
+  }, xs)
+  let mut r = {xs: words(n + 1), n: 1}
+  eachOf(x => {
+    r = {xs: words(8), n: 2}
+    Console.log(x)
+  }, r)
+  xs->Array.forEach(x => {
+    xs[2] = "changed in place"
+    Console.log(x)
+  })
+  Console.log(xs)
+  Console.log(r)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"first long string 0
+second long string 0
+third long string 0
+first long string 0
+second long string 0
+changed in place
+first long string 1
+second long string 1
+third long string 1
+first long string 7
+second long string 7
+third long string 7
+["first long string 7", "second long string 7", "changed in place"]
+{xs: ["first long string 8", "second long string 8", "third long string 8"], n: 2}
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn closures_sharing_let_mut() {
     // A closure that only reads a variable another one changes copies it
     // (D34); nested closures, `mut` parameters, closures in records, and a

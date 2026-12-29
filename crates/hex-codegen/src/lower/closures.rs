@@ -550,7 +550,7 @@ impl Builder<'_, '_> {
     pub(super) fn read_box(&mut self, var: VarId, id: DefId) -> VarId {
         let stored = self.box_type(id);
         match slots(&[stored])[0] {
-            Some(slot) => self.let_(stored, Value::BoxField(var, slot)),
+            Some(_) => self.let_(stored, Value::Unbox(var)),
             None => self.unit(),
         }
     }

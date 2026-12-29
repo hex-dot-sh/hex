@@ -2156,12 +2156,14 @@ impl Emit<'_> {
                 }
                 Some(element)
             }
-            Value::Field(object, slot)
-            | Value::BoxField(object, slot)
-            | Value::Peek(object, slot) => {
+            Value::Field(object, _) | Value::Peek(object, _) | Value::Unbox(object) => {
+                let slot = match value {
+                    Value::Field(_, slot) | Value::Peek(_, slot) => *slot,
+                    _ => 0,
+                };
                 let object = self.get(b, *object).expect("an object");
                 let t = clif_type(ty, pointer)?;
-                let offset = FIELDS_OFFSET + 8 * *slot as i32;
+                let offset = FIELDS_OFFSET + 8 * slot as i32;
                 let field = b.ins().load(t, flags, object, offset);
                 if ty == Ty::Obj && !matches!(value, Value::Peek(..)) {
                     // The variable owns a new reference (see `Value::Field`).
