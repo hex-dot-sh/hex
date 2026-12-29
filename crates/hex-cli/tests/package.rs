@@ -2574,10 +2574,10 @@ fn an_export_cannot_keep_what_it_borrows() {
                 .unwrap();
             let stderr = String::from_utf8_lossy(&built.stderr);
             assert!(!built.status.success(), "{source}");
-            assert!(
-                stderr.contains("does not live long enough"),
-                "{source}\n{stderr}"
-            );
+            // The entry borrows from a value of its own.
+            let refused = stderr.contains("temporary value dropped while borrowed")
+                || stderr.contains("does not live long enough");
+            assert!(refused, "{source}\n{stderr}");
         }
     }
 }

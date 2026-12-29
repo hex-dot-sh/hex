@@ -67,6 +67,7 @@ use crate::ir::{
 };
 use crate::target::{Arch, Os, Target as HexTarget};
 use crate::units::{plain_name, Limits, Units};
+use crate::wide::Param;
 
 /// Where the tag and the fields of a variant object are.
 const TAG_OFFSET: u64 = HEADER_SIZE as u64;
@@ -212,7 +213,7 @@ const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
-const COMPILED_AS: &str = "release 2 default<O2>";
+const COMPILED_AS: &str = "release 3 default<O2>";
 
 /// Whether compiled code asks AddressSanitizer about each address it reads
 /// and writes (D421): with `HEX_ASAN_CODE` set, for `scripts/asan.sh`. Such
@@ -1458,6 +1459,20 @@ impl<'ctx> Emit<'_, 'ctx> {
         args: &[(BasicValueEnum<'ctx>, Ty)],
         ret: Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>> {
+        // On arm64 LLVM does what the platform says ([`crate::wide`]).
+        let ordered: Vec<_>;
+        let mut args = args;
+        if self.gen.arch == Arch::X86_64 {
+            let kinds = args.iter().map(|(v, _)| match v.get_type() {
+                t if is_128_bits(t) => Param::Wide,
+                t if t.is_float_type() => Param::Float,
+                _ => Param::Int,
+            });
+            if let Some(order) = crate::wide::order(&kinds.collect::<Vec<_>>(), false, false) {
+                ordered = order.into_iter().flatten().map(|at| args[at]).collect();
+                args = &ordered;
+            }
+        }
         let tys: Vec<Ty> = args.iter().map(|(_, t)| *t).collect();
         let f = self.gen.runtime(symbol, &tys, ret);
         let values: Vec<BasicMetadataValueEnum> = args.iter().map(|(v, _)| (*v).into()).collect();

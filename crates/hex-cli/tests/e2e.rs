@@ -30468,7 +30468,7 @@ fn native_functions_get_their_arguments_in_every_place() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let manifest = format!(
         "[package]\nname = \"arguments\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-         [dependencies]\nhex-ffi = {{ path = {:?} }}\n",
+         [workspace]\n\n[dependencies]\nhex-ffi = {{ path = {:?} }}\n",
         ffi.canonicalize().unwrap()
     );
     for (file, text) in [

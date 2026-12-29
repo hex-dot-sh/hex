@@ -32,7 +32,7 @@
 
 use crate::target::{Os, Target};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{mpsc, Mutex};
 
 use cranelift_codegen::control::ControlPlane;
@@ -61,6 +61,7 @@ use crate::ir::{
     Table, TableId, Ty, Value, VarId,
 };
 use crate::key::{self, Keyed, Ref};
+use crate::wide::Param;
 use stored::{Name, Stored};
 
 /// Where the tag of a variant object is.
@@ -488,10 +489,6 @@ enum Callee {
 }
 
 /// The Cranelift type of a value, or `None` for `unit`.
-fn is_wide(param: &AbiParam) -> bool {
-    param.value_type == types::I128
-}
-
 fn clif_type(ty: Ty, pointer: ClifType) -> Option<ClifType> {
     Some(match ty {
         Ty::Int { bits: 8, .. } | Ty::Bool => types::I8,
@@ -774,49 +771,17 @@ impl Backend {
     }
 
     /// The order to give Cranelift the parameters of the C function
-    /// `signature` in, `None` for one that is only there to fill a register;
-    /// or `None` when it is their own.
-    ///
-    /// A 128-bit integer that finds one integer register left goes on the
-    /// stack whole, and what the next parameter gets is then not what the
-    /// platform says: on arm64 the last register stays empty, and Cranelift
-    /// uses it; on x86-64 it is used, and Cranelift leaves it empty.
+    /// `signature` in, if not their own ([`crate::wide`]).
     fn wide_order(&self, signature: &Signature) -> Option<Vec<Option<usize>>> {
         let arm64 = self.module.isa().name() == "aarch64";
-        let registers = if arm64 { 8 } else { 6 };
         // On Apple's a pair may start at an odd register.
         let even = arm64 && signature.call_conv != CallConv::AppleAarch64;
-        let params = &signature.params;
-        if !params.iter().any(is_wide) {
-            return None;
-        }
-        let mut order = Vec::new();
-        let mut taken = HashSet::new();
-        let mut used = 0;
-        for (at, param) in params.iter().enumerate() {
-            if !taken.insert(at) {
-                continue;
-            }
-            if is_wide(param) {
-                if used + 1 == registers {
-                    if arm64 {
-                        order.push(None);
-                    } else {
-                        let next = (at + 1..params.len())
-                            .find(|i| params[*i].value_type.is_int() && !is_wide(&params[*i]));
-                        order.extend(next.filter(|i| taken.insert(*i)).map(Some));
-                    }
-                    used = registers;
-                } else if used < registers {
-                    used += if even { used % 2 } else { 0 } + 2;
-                }
-            } else if param.value_type.is_int() {
-                used = registers.min(used + 1);
-            }
-            order.push(Some(at));
-        }
-        let own = order.iter().copied().eq((0..params.len()).map(Some));
-        (!own).then_some(order)
+        let params = signature.params.iter().map(|p| match p.value_type {
+            types::I128 => Param::Wide,
+            ty if ty.is_int() => Param::Int,
+            _ => Param::Float,
+        });
+        crate::wide::order(&params.collect::<Vec<_>>(), arm64, even)
     }
 
     /// `x op y` on numbers of type `ty`; integer operations panic at `at`

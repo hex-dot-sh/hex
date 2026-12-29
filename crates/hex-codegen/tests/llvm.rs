@@ -305,11 +305,11 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
 }
 
 #[test]
-fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
+fn a_128_bit_integer_goes_to_hex_code_in_two_halves() {
     // On the stack LLVM 19 aligns an `i128` to 16 bytes, and a `tailcc`
     // caller then counted 16 bytes more of arguments than the callee
-    // removed, so the program crashed after a few calls. arm64 has no such
-    // error, and keeps the integer whole.
+    // removed, so the program crashed after a few calls. On arm64 the
+    // registers are counted, and a whole one may leave one of them out.
     let text = "let mix = (a: i128, b: i16, c: i128, d: i128, xs: array<i128>): i128 => {\n  \
                 let mut sum = a + c\n  for x in xs { sum = sum + x * d }\n  sum\n}\n\
                 let apply = (f: (i128, i128) => i128, x: i128): i128 => f(x, x)\n\
@@ -329,13 +329,13 @@ fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
             .partition(|params| !params.contains("i128"));
         (halved.len(), whole.len())
     };
-    let (halved, whole) = passed("x86_64-linux");
-    assert!(
-        halved >= 4 && whole == 0,
-        "{halved} in halves, {whole} whole"
-    );
-    let (_, whole) = passed("aarch64-linux");
-    assert!(whole >= 4, "{whole} whole");
+    for target in ["x86_64-linux", "aarch64-linux", "aarch64-macos"] {
+        let (halved, whole) = passed(target);
+        assert!(
+            halved >= 4 && whole == 0,
+            "{target}: {halved} in halves, {whole} whole"
+        );
+    }
 }
 
 #[test]
