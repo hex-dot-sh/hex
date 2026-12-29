@@ -3,8 +3,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use hex_ffi::Bytes;
 use mio::unix::pipe::{Receiver, Sender};
@@ -14,6 +13,10 @@ use super::{cancelled, failure, lock, Failure, Finished};
 use super::{NOT_FOUND, OTHER, PERMISSION_DENIED};
 use crate::net::wait_for;
 use crate::reactor::{register, Registration, Wait};
+use crate::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use crate::sync::statics;
+use crate::sync::Mutex;
 use crate::task::Waker;
 
 /// How much one read takes from a pipe, as a socket's (`Net`).
@@ -81,54 +84,74 @@ struct Pipe<T> {
     end: T,
 }
 
-/// One end of a pipe, held by the task using it: it is taken out of its
-/// place while a task waits on it, since a lock cannot be held across a
-/// park, and `busy` keeps a second task out meanwhile.
-struct Slot<T> {
-    pipe: Mutex<Option<Pipe<T>>>,
+/// One end of a pipe (`P`, a [`Pipe`]), held by the task using it: it is
+/// taken out of its place while a task waits on it, since a lock cannot be
+/// held across a park, and `busy` keeps a second task out meanwhile.
+struct Slot<P> {
+    place: Mutex<Place<P>>,
     busy: AtomicBool,
-    /// Set by `end` while a write has the pipe: the writer closes it.
-    closed: AtomicBool,
     /// What a `wait` read that was cancelled before the end: the next bytes
     /// of the child's output, before those in the pipe.
     kept: Mutex<Vec<u8>>,
 }
 
-impl<T> Slot<T> {
-    fn new(pipe: Option<Pipe<T>>) -> Slot<T> {
+struct Place<P> {
+    pipe: Option<P>,
+    /// Whether the pipe is to close: a call that has it then drops it when
+    /// it is over, rather than put it back. Under one lock with `pipe`, so
+    /// that whichever comes second, [`Slot::close`] or the end of the call,
+    /// finds what the first one did.
+    closed: bool,
+}
+
+impl<P> Slot<P> {
+    fn new(pipe: Option<P>) -> Slot<P> {
         Slot {
-            pipe: Mutex::new(pipe),
+            place: Mutex::new(Place {
+                pipe,
+                closed: false,
+            }),
             busy: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
             kept: Mutex::default(),
         }
     }
 
     /// Takes the pipe for one call, or says another task has it.
-    fn take(&self, what: &str, program: &str) -> Result<Taken<'_, T>, Failure> {
+    fn take(&self, what: &str, program: &str) -> Result<Taken<'_, P>, Failure> {
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err(failure(
                 OTHER,
                 format!("{program}: another task is already using its {what} (EBUSY)"),
             ));
         }
-        let pipe = lock(&self.pipe).take();
+        let pipe = lock(&self.place).pipe.take();
         Ok(Taken { slot: self, pipe })
+    }
+
+    /// Closes the pipe: now, or once the call that has it is over.
+    fn close(&self) {
+        let mut place = lock(&self.place);
+        place.closed = true;
+        let pipe = place.pipe.take();
+        drop(place);
+        drop(pipe);
     }
 }
 
 /// A pipe taken from its [`Slot`], put back when the call ends; `None`
 /// once it is closed.
-struct Taken<'a, T> {
-    slot: &'a Slot<T>,
-    pipe: Option<Pipe<T>>,
+struct Taken<'a, P> {
+    slot: &'a Slot<P>,
+    pipe: Option<P>,
 }
 
-impl<T> Drop for Taken<'_, T> {
+impl<P> Drop for Taken<'_, P> {
     fn drop(&mut self) {
-        let pipe = self.pipe.take();
-        if !self.slot.closed.load(Ordering::Acquire) {
-            *lock(&self.slot.pipe) = pipe;
+        {
+            let mut place = lock(&self.slot.place);
+            if !place.closed {
+                place.pipe = self.pipe.take();
+            }
         }
         self.slot.busy.store(false, Ordering::Release);
     }
@@ -160,9 +183,9 @@ impl Drop for Output<'_> {
 pub struct Real {
     pid: libc::pid_t,
     pub(super) exit: Arc<Exit>,
-    stdin: Slot<Sender>,
-    stdout: Slot<Receiver>,
-    stderr: Slot<Receiver>,
+    stdin: Slot<Pipe<Sender>>,
+    stdout: Slot<Pipe<Receiver>>,
+    stderr: Slot<Pipe<Receiver>>,
 }
 
 /// How a child ended.
@@ -331,7 +354,9 @@ impl Real {
         // that reads its stdin to the end, which would then never come.
         #[cfg(target_os = "macos")]
         let one_at_a_time = {
-            static STARTING: Mutex<()> = Mutex::new(());
+            statics! {
+                static STARTING: Mutex<()> = Mutex::new(());
+            }
             lock(&STARTING)
         };
         let started = command.spawn();
@@ -448,8 +473,7 @@ impl Real {
 
     /// Closes its stdin.
     pub fn end(&self) {
-        self.stdin.closed.store(true, Ordering::Release);
-        drop(lock(&self.stdin.pipe).take());
+        self.stdin.close();
     }
 
     /// The next bytes of its stdout, or its stderr (`which` 2).
@@ -587,15 +611,14 @@ impl Real {
             }
         }
         // The pipes are closed now: put back as closed. Those of the output
-        // only once the child has ended: were this cut before, a `read` in
+        // only once nothing can fail: were this to end before, a `read` in
         // between would say that nothing is left, and then give what `output`
         // puts back, which it does before they are.
-        self.stdin.closed.store(true, Ordering::Release);
+        self.stdin.close();
         drop(stdin);
         let Some(status) = self.exit.wait() else {
             return Err(cancelled());
         };
-        drop((stdout, stderr));
         let (status, signal) = match status {
             Status::Code(code) => (Some(code as i64), None),
             Status::Signal(n) => (None, Some(signal_name(n))),
@@ -606,6 +629,7 @@ impl Real {
                 ))
             }
         };
+        drop((stdout, stderr));
         let text = |read: &mut Vec<u8>| String::from_utf8_lossy(&std::mem::take(read)).into_owned();
         Ok(Finished {
             stdout: text(&mut output.out),
@@ -681,3 +705,7 @@ fn kill(exit: &Exit, pid: libc::pid_t, signal: libc::c_int) -> bool {
     drop(state);
     sent
 }
+
+#[cfg(all(test, feature = "loom"))]
+#[path = "../models/process.rs"]
+mod models;

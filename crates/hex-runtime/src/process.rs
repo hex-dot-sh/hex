@@ -40,10 +40,11 @@
 //! `process_spawn` is the symbol `hex_export_hex_runtime_processSpawn`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use hex_ffi::{export, opaque, record, Bytes};
 
+use crate::sync::{Mutex, MutexGuard};
 use crate::value::{self, abi, or_failed, Any, Borrowed, Func, Opaque, Own};
 
 #[cfg(unix)]
