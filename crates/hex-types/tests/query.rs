@@ -746,6 +746,78 @@ let c = (xs: array<int>) =>
 }
 
 #[test]
+fn no_name_or_number_stands_for_another_column() {
+    // Each of these gave other rows, or an error of the database: a name in
+    // `order by` is a column the select gives before one of the table (in
+    // Postgres also one the database names, as `floor`), a number there is
+    // the place of a column, and SQLite does not tell `aB` from `ab`.
+    let long = "a".repeat(70);
+    let program = format!(
+        r#"
+type status = Draft | Live
+@deriving(Query.Table)
+@name("rooms")
+type room = {{@primary id: int, floor: int, title: string, made: Date.t, owner: int}}
+@deriving(Query.Table)
+@name("j1")
+type job = {{@primary id: int, @references(room) owner: int}}
+type line = {{id: int, floor: int}}
+type tupled = {{id: int, order: (int, int)}}
+type cased = {{aB: int, ab: int}}
+type long = {{{long}b: int, {long}c: int}}
+type marked = {{kind: int, id: int, status: status}}
+
+let renamed = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.take(2)
+  ->Query.map((r): line => {{id: r.id, floor: r.owner}})->Query.filter(l => l.id > 0)
+let named = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map(r => r.made)
+let tuples = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map((r): tupled => {{id: r.id, order: (r.id, r.owner)}})
+  ->Query.take(3)->Query.filter(l => l.id > 0)
+let literals = rooms->Query.map((r): marked => {{kind: 2, id: r.id, status: Live}})
+  ->Query.sortBy(m => (m.kind, m.status, -1, "a", 1.5, m.id), Query.Desc)
+let none = rooms->Query.sortBy(_ => 1, Query.Asc)
+let cases = rooms->Query.map((r): cased => {{aB: r.id, ab: r.owner}})->Query.take(2)->Query.filter(c => c.ab > c.aB)
+let longs = rooms->Query.map((r): long => {{{long}b: r.id, {long}c: r.owner}})->Query.take(2)
+  ->Query.filter(c => c.{long}c > 1)
+let joined = j1->Query.map(j => (j.id, rooms->Query.find(r => r.id == j.owner)))
+"#
+    );
+    insta::assert_snapshot!(queries_with(&program, true));
+}
+
+#[test]
+fn a_statement_has_the_values_it_uses() {
+    // A value of a part that is left out was sent all the same, and the
+    // database refused it: every such query failed.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type line = {id: string, mine: bool, older: int}
+let a = (me: string, n: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})->Query.count
+let b = (me: string, n: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.filter(l => l.older > 3)->Query.exists
+let c = (me: string, n: int, m: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.map(l => l.older)->Query.filter(o => o < m && o != n)
+let d = (me: string) => people->Query.sortBy(p => p.name == me, Query.Desc)->Query.count
+let e = (me: string, n: int) => people->Query.sortBy(p => p.name == me, Query.Desc)->Query.take(n)->Query.count
+"#
+    );
+    insta::assert_snapshot!(queries_with(&program, true));
+}
+
+#[test]
+fn a_lambda_that_takes_its_row_apart() {
+    // It said that the function is not written in the call.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = people->Query.map(p => (p.id, p.age))->Query.filter(((_, age)) => age > 1)
+let b = people->Query.filter(({age}) => age > 1)
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
 fn text_with_nul_is_no_part_of_the_sql() {
     // SQLite ends a statement there, and its `length` and `substr` a text.
     let program = format!(

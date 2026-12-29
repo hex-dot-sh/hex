@@ -63,6 +63,10 @@ struct Reactor {
     epoch: Instant,
 }
 
+/// The longest one poll lasts, after which the reactor looks again: kqueue
+/// refuses a time of hundreds of years, which `Task.timeout` may ask for.
+const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// How many shards the timers are in.
 const SHARDS: usize = if cfg!(feature = "loom") { 2 } else { 16 };
 
@@ -154,7 +158,8 @@ fn round(poll: &mut Poll, events: &mut Events) {
             .timers
             .iter()
             .filter_map(|timers| lock(timers).due.peek().map(|Reverse((at, _))| *at))
-            .min();
+            .min()
+            .map(|at| at.min(now() + LONGEST));
         reactor.next.store(
             first.map_or(u64::MAX, |at| reactor.nanos(at).max(1)),
             Ordering::SeqCst,

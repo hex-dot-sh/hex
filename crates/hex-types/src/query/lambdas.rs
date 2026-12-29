@@ -36,6 +36,9 @@ use crate::reflect::lambda::{
 };
 use crate::reflect::TypeShape;
 
+/// What the layer calls a lambda whose parameter is a pattern.
+pub const TAKEN_APART: &str = "a lambda whose parameter is a pattern";
+
 /// The functions of `Query` whose calls are read as trees.
 pub const FUNCTIONS: &[&str] = &[
     "filter", "sortBy", "take", "skip", "map", "count", "exists", "find", "insert", "update",
@@ -93,7 +96,8 @@ impl Reader for QueryReader {
             joining: None,
             joins: 0,
         };
-        let rows = cx.query(call)?;
+        let mut rows = cx.query(call)?;
+        let params = used(&mut rows, std::mem::take(&mut cx.params));
         let first = match &rows {
             Query::Rows(select) => {
                 Query::Rows(cx.take(select.clone(), Expr::Literal(Literal::Int(1))))
@@ -102,10 +106,26 @@ impl Reader for QueryReader {
         };
         Some(Read {
             value: Compiled::of(rows, first),
-            params: cx.params,
+            params,
             source: cx.source,
         })
     }
+}
+
+/// Those of `params` that `query` has, numbered again in it. A value in a
+/// part that is left out, as a field a later `map` drops, or the row of a
+/// `count`, is no parameter of the statement, and a database refuses more
+/// values than a statement has.
+fn used(query: &mut Query, params: Vec<Taken>) -> Vec<Taken> {
+    let mut number = vec![None; params.len()];
+    query.each_param(&mut |i| number[*i] = Some(0));
+    for (n, used) in number.iter_mut().flatten().enumerate() {
+        *used = n;
+    }
+    query.each_param(&mut |i| *i = number[*i].expect("a parameter seen before"));
+    (params.into_iter().zip(number))
+        .filter_map(|(taken, number)| number.map(|_| taken))
+        .collect()
 }
 
 struct Cx<'r> {
@@ -150,8 +170,16 @@ impl Cx<'_> {
             return None;
         };
         let made = match *function {
-            "count" => self.select(&args[0]).map(Query::Count),
-            "exists" => self.select(&args[0]).map(Query::Exists),
+            "count" => self.select(&args[0]).map(|select| {
+                let mut select = rowless(select);
+                // Which rows there are depends on the order only when some
+                // are left out.
+                if select.limit.is_none() && select.offset.is_none() {
+                    select.order.clear();
+                }
+                Query::Count(select)
+            }),
+            "exists" => self.select(&args[0]).map(|s| Query::Exists(rowless(s))),
             "insert" => self.insert(args),
             "update" | "delete" => self.change(node, function, args),
             _ => self.select(node).map(Query::Rows),
@@ -259,8 +287,16 @@ impl Cx<'_> {
         };
         let table = (**table).clone();
         let lambda = self.lambda(&args[1])?;
-        self.joins += 1;
-        let alias = format!("j{}", self.joins);
+        // A name of its own beside the table the select reads.
+        let from = self.joining.as_ref().and_then(|j| j.table.as_ref());
+        let from = from.map(|t| t.name.clone()).unwrap_or_default();
+        let alias = loop {
+            self.joins += 1;
+            let alias = format!("j{}", self.joins);
+            if !alias.eq_ignore_ascii_case(&from) {
+                break alias;
+            }
+        };
         let found = table_select(&table).row.map_leaves(&mut |_, e| match e {
             Expr::Column(column) => Expr::Joined {
                 alias: alias.clone(),
@@ -418,7 +454,12 @@ impl Cx<'_> {
                 }
                 let mut keys = Vec::new();
                 for (_, expr, kind) in key.leaves() {
-                    keys.push(order_by(expr.clone(), kind, desc));
+                    let key = order_by(expr.clone(), kind, desc);
+                    // A value written in the query sorts nothing, and a
+                    // number in `order by` is the place of a column.
+                    if !key.expr.is_literal() {
+                        keys.push(key);
+                    }
                 }
                 keys.extend(select.order);
                 select.order = keys;
@@ -501,7 +542,7 @@ impl Cx<'_> {
             .iter()
             .enumerate()
             .map(|(i, o)| {
-                let alias = format!("order.{i}");
+                let alias = sort_key(i);
                 hidden.push((o.expr.clone(), alias.clone()));
                 Order {
                     expr: Expr::Column(alias),
@@ -525,6 +566,17 @@ impl Cx<'_> {
     fn lambda<'n>(&mut self, node: &'n Node) -> Out<&'n Lambda> {
         match &node.kind {
             NodeKind::Lambda(lambda) => Ok(lambda),
+            NodeKind::Other(TAKEN_APART) => Err(self.report(
+                Report::new(
+                    node.id,
+                    "this lambda takes its row apart, which has no SQL",
+                    "a pattern for the row",
+                )
+                .help(
+                    "name the row and read its fields, as in `Query.filter(u => u.age > 18)`; \
+                     the parts of a tuple have no names, so give a record in `Query.map`",
+                ),
+            )),
             _ => Err(self.report(
                 Report::new(
                     node.id,
@@ -698,10 +750,10 @@ impl Cx<'_> {
             let leaves = source.row.leaves();
             let row: Vec<Row> = (key.iter())
                 .map(|column| {
-                    leaves
-                        .iter()
-                        .find(|(path, _, _)| *path == column.field)
-                        .map(|(_, expr, kind)| Row::Leaf((*expr).clone(), (*kind).clone()))
+                    // A leaf for each column, in their order.
+                    (table.columns.iter().zip(&leaves))
+                        .find(|(c, _)| c.name == column.name)
+                        .map(|(_, (_, expr, kind))| Row::Leaf((*expr).clone(), (*kind).clone()))
                         .expect("the row of a table has its key")
                 })
                 .collect();
@@ -1368,6 +1420,14 @@ pub fn table_select(table: &Table) -> Select {
         order: Vec::new(),
         limit: None,
         offset: None,
+    }
+}
+
+/// `select` for a query that reads no column of its rows.
+fn rowless(select: Select) -> Select {
+    Select {
+        row: Row::Tuple(Vec::new()),
+        ..select
     }
 }
 

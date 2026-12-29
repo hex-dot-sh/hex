@@ -1,0 +1,38 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "queries_with(&program, true)"
+---
+people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})->Query.count
+  Postgres: select count(*) from "people"
+  inside:   select (select count(*) from "people") as "value", 0 as "#order"
+  SQLite:   select count(*) from "people"
+  inside:   select (select count(*) from "people") as "value", 0 as "#order"
+
+people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.filter(l => l.older > 3)->Query.exists
+  params:   n
+  Postgres: select exists (select 1 from "people" where ("age" + $1::bigint) > 3)
+  inside:   select (select exists (select 1 from "people" where ("age" + $<1>::bigint) > 3)) as "value", 0 as "#order"
+  SQLite:   select exists (select 1 from "people" where ("age" + ?1) > 3)
+  inside:   select (select exists (select 1 from "people" where ("age" + ?<1>) > 3)) as "value", 0 as "#order"
+
+people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.map(l => l.older)->Query.filter(o => o < m && o != n)
+  params:   n, m, n
+  Postgres: select "age" + $1::bigint from "people" where (("age" + $1::bigint) < $2::bigint) and (("age" + $1::bigint) <> $3::bigint)
+  inside:   select "age" + $<1>::bigint as "value", 0 as "#order" from "people" where (("age" + $<1>::bigint) < $<2>::bigint) and (("age" + $<1>::bigint) <> $<3>::bigint)
+  SQLite:   select "age" + ?1 from "people" where (("age" + ?1) < ?2) and (("age" + ?1) <> ?3)
+  inside:   select "age" + ?<1> as "value", 0 as "#order" from "people" where (("age" + ?<1>) < ?<2>) and (("age" + ?<1>) <> ?<3>)
+
+people->Query.sortBy(p => p.name == me, Query.Desc)->Query.count
+  Postgres: select count(*) from "people"
+  inside:   select (select count(*) from "people") as "value", 0 as "#order"
+  SQLite:   select count(*) from "people"
+  inside:   select (select count(*) from "people") as "value", 0 as "#order"
+
+people->Query.sortBy(p => p.name == me, Query.Desc)->Query.take(n)->Query.count
+  params:   me, n
+  Postgres: select count(*) from (select 1 from "people" order by "name" = $1::text desc limit greatest($2::bigint, 0)) as "q"
+  inside:   select (select count(*) from (select 1 from "people" order by "name" = $<1>::text desc limit greatest($<2>::bigint, 0)) as "q") as "value", 0 as "#order"
+  SQLite:   select count(*) from (select 1 from "people" order by "name" = ?1 desc limit max(?2, 0)) as "q"
+  inside:   select (select count(*) from (select 1 from "people" order by "name" = ?<1> desc limit max(?<2>, 0)) as "q") as "value", 0 as "#order"

@@ -2003,6 +2003,56 @@ fn hex_verify_html_writes_the_page_and_the_explored_graph() {
 }
 
 #[test]
+fn hex_verify_html_writes_tables_of_any_characters() {
+    // The cells of a table were read a byte at a time, and one character
+    // beyond ASCII in a comment or a rule stopped the page.
+    let main = r#"@deriving(Doc)
+pub type status =
+  /** The order waits: “café” | bar. */
+  | Waiting
+  /** Paid. */
+  | Paid
+@deriving(Doc)
+pub type action =
+  /** Pays → done. */
+  | Pay
+pub let step = (s: status, a: action): result<status, string> =>
+  switch (s, a) {
+  | (Waiting, Pay) => Ok(Paid)
+  | (Paid, Pay) => Error("already paid – é")
+  }
+pub let main = (_args: array<string>): result<unit, Error.t> => Ok()
+"#;
+    let tests = r#"let verifyRules = () =>
+  Formal.verify(
+    ~init=Main.Waiting,
+    ~actions=[Main.Pay],
+    ~step=Main.step,
+    ~always=[("paid – é", _ => true)],
+    ~status=s => `${s}`,
+    ~statusDoc=Doc.of,
+    ~actionDoc=Doc.of,
+  )
+"#;
+    let dir = package(
+        "formal-html-text",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    let page = std::fs::read_to_string(dir.join("site/verifyRules.html")).unwrap();
+    for want in [
+        "The order waits: “café” | bar.",
+        "Pays → done.",
+        "paid – é",
+        "already paid – é",
+    ] {
+        assert!(page.contains(want), "no `{want}` in {page}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn hex_verify_html_writes_a_broken_model_and_an_unavailable_check() {
     let dir = package(
         "formal-html-lock",

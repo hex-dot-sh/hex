@@ -6,7 +6,7 @@
 // and `parse("/..")`, which gives it an extension. `resolve` is
 // given `/w/x/y` in front, standing for the working directory.
 const p=require("path").posix;
-const paths=["","/",".","..","//","///","a","a/","a//","/a","/a/","//a","a/b","a/b/","/a/b","/a//b//","a/./b","a/../b","a/../../b","../a","../../a/b/..","./a","/..","/../a","/a/../..","a/b/../..","a/b/../../..",".a","a.","a.b","a.b.c",".a.b","..a","...","a/.b","a/b.c/","/a/b.c.d","/a/..","//..","/...","/home/user/dir/file.txt","foo/bar/","x//y///z","/./a/.","é/ü.txt","a b/c d.e"];
+const paths=["","/",".","..","//","///","a","a/","a//","/a","/a/","//a","a/b","a/b/","/a/b","/a//b//","a/./b","a/../b","a/../../b","../a","../../a/b/..","./a","/..","/../a","/a/../..","a/b/../..","a/b/../../..",".a","a.","a.b","a.b.c",".a.b","..a","...","a/.b","a/b.c/","/a/b.c.d","/a/..","//..","/...","/home/user/dir/file.txt","foo/bar/","x//y///z","/./a/.","é/ü.txt","a b/c d.e","/tmp/café","é","a/é/","a.é"];
 const suffixes=[".txt",".js","a","b.c","c","aaa",""];
 const cwd=process.cwd();
 const q=s=>JSON.stringify(s);

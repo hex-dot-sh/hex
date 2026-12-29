@@ -716,6 +716,28 @@ fn to_precision(x: f64, precision: usize) -> String {
     format!("{sign}{body}")
 }
 
+/// The shortest `digits` that read back as `x`, as JS chooses them when `x`
+/// is halfway between two: the even ones, where Rust gives the upper ones.
+/// That takes 16 digits or more; with fewer, the next `f64` is nearer.
+fn to_even(x: f64, digits: &mut [u8]) {
+    let Some(last) = digits.last().filter(|d| **d % 2 == 1) else {
+        return;
+    };
+    if digits.len() < 16 {
+        return;
+    }
+    let (int, frac) = exact(x);
+    let all = format!("{int}{frac}");
+    let all = all.trim_matches('0').as_bytes();
+    let lower = *last - 1;
+    let (n, half) = (digits.len(), all.split_last());
+    if let Some((b'5', below)) = half {
+        if below.len() == n && below[..n - 1] == digits[..n - 1] && below[n - 1] == lower {
+            digits[n - 1] = lower;
+        }
+    }
+}
+
 fn to_exponential(x: f64, places: Option<usize>) -> String {
     if let Some(text) = special(x) {
         return text;
@@ -727,7 +749,8 @@ fn to_exponential(x: f64, places: Option<usize>) -> String {
         (false, None) => {
             let shortest = format!("{:e}", x.abs());
             let (mantissa, exponent) = shortest.split_once('e').expect("an exponent");
-            let digits = mantissa.bytes().filter(|c| *c != b'.').collect();
+            let mut digits: Vec<u8> = mantissa.bytes().filter(|c| *c != b'.').collect();
+            to_even(x.abs(), &mut digits);
             (digits, exponent.parse().expect("a number"))
         }
     };
@@ -1526,6 +1549,16 @@ mod float_tests {
             assert_eq!(to_exponential(*x, Some(0)), *e0, "{x:?} toExponential(0)");
             assert_eq!(to_exponential(*x, Some(2)), *e2, "{x:?} toExponential(2)");
             assert_eq!(js_string(*x), *js, "{x:?} toString()");
+        }
+        // Halfway between two of the shortest, JS takes the even one.
+        for (x, e) in [
+            (2042833389714360.2, "2.0428333897143602e+15"),
+            (-2042833389714360.2, "-2.0428333897143602e+15"),
+            (562949953421313.2, "5.629499534213132e+14"),
+            (562949953421312.8, "5.629499534213128e+14"),
+            (0.30000000000000004, "3.0000000000000004e-1"),
+        ] {
+            assert_eq!(to_exponential(x, None), e);
         }
         // The most digits there are.
         assert_eq!(to_fixed(5e-324, 100), format!("0.{}", "0".repeat(100)));

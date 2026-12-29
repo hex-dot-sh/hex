@@ -523,7 +523,7 @@ impl Checker<'_> {
                 },
                 // `_ => row`: a parameter nothing names.
                 PatternKind::Wildcard => ("_".to_string(), DefId(u32::MAX)),
-                _ => return NodeKind::Other("a lambda whose parameter is a pattern"),
+                _ => return NodeKind::Other(crate::query::lambdas::TAKEN_APART),
             };
             ids.push(id);
             let ty = match types.get(i) {

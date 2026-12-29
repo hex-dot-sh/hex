@@ -316,7 +316,10 @@ let isShort = (arg: string): bool => {
 let takesAsValue = (specs: array<spec>, arg: string): bool => {
   if arg == "--" || arg->String.startsWith("--") { return false }
   if arg == "-h" { return false }
-  !(isShort(arg) && short(specs, arg->String.unsafeSlice(1, 2)) != None)
+  switch arg->String.chars->Array.get(1) {
+  | Some(letter) if isShort(arg) => short(specs, `${letter}`) == None
+  | _ => true
+  }
 }
 
 // The value `text` of the flag `flag`, in the record's JSON form.

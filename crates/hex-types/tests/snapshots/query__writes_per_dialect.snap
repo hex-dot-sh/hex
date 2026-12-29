@@ -72,8 +72,8 @@ posts->Query.delete
 
 users->Query.filter(u => u.joined >= since)->Query.sortBy(u => u.joined, Query.Desc)
   params:   since
-  Postgres: select "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint from "users" where "joined" >= $1::timestamptz order by "joined" desc
-  SQLite:   select "id", "email", "name", "status", "joined" from "users" where "joined" >= ?1 order by "joined" desc
+  Postgres: select "id", "email", "name", "status", floor(extract(epoch from "joined") * 1000)::bigint from "users" where "joined" >= $1::timestamptz order by "users"."joined" desc
+  SQLite:   select "id", "email", "name", "status", "joined" from "users" where "joined" >= ?1 order by "users"."joined" desc
 
 posts->Query.map(p => (p.seenAt, p.title))
   Postgres: select floor(extract(epoch from "seen_at") * 1000)::bigint, "title" from "posts"

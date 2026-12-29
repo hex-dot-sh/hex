@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hex_ffi::{export, opaque, record, variant, Bytes};
+use rusqlite::config::DbConfig;
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{ffi, Connection, OpenFlags};
 
@@ -286,6 +287,11 @@ fn failure(e: rusqlite::Error) -> Failure {
             code: code_name(error.extended_code),
             message: message.unwrap_or_else(|| error.to_string()),
         },
+        // A statement SQLite does not take, when it says where.
+        rusqlite::Error::SqlInputError { error, msg, .. } => Failure {
+            code: code_name(error.extended_code),
+            message: msg,
+        },
         other => Failure {
             code: "SQLITE_MISUSE".to_string(),
             message: other.to_string(),
@@ -395,6 +401,16 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     connection
         .pragma_update(None, "foreign_keys", true)
         .map_err(failure)?;
+    // SQLite takes `"name"` for the text `name` when no column is called so,
+    // and a query of a table without that column (a migration that has not
+    // run) gave the name in each row for its value. It is an error, as in
+    // Postgres.
+    for quoted in [
+        DbConfig::SQLITE_DBCONFIG_DQS_DML,
+        DbConfig::SQLITE_DBCONFIG_DQS_DDL,
+    ] {
+        connection.set_db_config(quoted, false).map_err(failure)?;
+    }
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
     connection.set_prepared_statement_cache_capacity(256);
@@ -447,15 +463,22 @@ fn close_idle(shared: &Shared) {
 }
 
 /// An argument as SQLite binds it, borrowed: a statement that ran into a
-/// lock may run again with the same arguments.
-fn stored(value: &Value) -> ToSqlOutput<'_> {
-    ToSqlOutput::Borrowed(match value {
+/// lock may run again with the same arguments. SQLite has no NaN, and would
+/// store NULL for it without a word.
+fn stored(value: &Value) -> Result<ToSqlOutput<'_>, Failure> {
+    Ok(ToSqlOutput::Borrowed(match value {
         Value::Null => ValueRef::Null,
         Value::Int(n) => ValueRef::Integer(*n),
+        Value::Float(f) if f.is_nan() => {
+            return Err(Failure {
+                code: "SQLITE_MISMATCH".to_string(),
+                message: "an argument is NaN, which SQLite cannot store".to_string(),
+            })
+        }
         Value::Float(f) => ValueRef::Real(*f),
         Value::Text(s) => ValueRef::Text(s.as_bytes()),
         Value::Blob(b) => ValueRef::Blob(b.as_slice()),
-    })
+    }))
 }
 
 fn read(value: ValueRef<'_>) -> Value {
@@ -633,7 +656,7 @@ fn run_prepared(
             break;
         }
         statement
-            .raw_bind_parameter(i + 1, stored(value))
+            .raw_bind_parameter(i + 1, stored(value)?)
             .map_err(failure)?;
     }
     if given != wanted && names.is_empty() {
@@ -657,7 +680,7 @@ fn run_prepared(
         // record's `toSql` serves every statement about it.
         if let Some(at) = at {
             statement
-                .raw_bind_parameter(at, stored(value))
+                .raw_bind_parameter(at, stored(value)?)
                 .map_err(failure)?;
         }
     }

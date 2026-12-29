@@ -869,14 +869,16 @@ let outside = (address: string): bool =>
 
 // ---- Messages -------------------------------------------------------------
 
-let quoted = (text: string): string => {
-  let short = if String.length(text) > 60 {
-    `${String.unsafeSlice(text, 0, 57)}...`
-  } else {
-    text
-  }
-  `"${short}"`
+// `text` with `...` for what is past `most` bytes.
+let cut = (text: string, most: int): string => {
+  if String.length(text) <= most { return text }
+  let mut end = most - 3
+  // Not inside a character.
+  while text->String.slice(0, end) == None { end = end - 1 }
+  `${text->String.unsafeSlice(0, end)}...`
 }
+
+let quoted = (text: string): string => `"${cut(text, 60)}"`
 
 // An element as a message shows it: `button#save.primary "Save"`, and the
 // nearest element around it that has an id.
@@ -1023,14 +1025,7 @@ let notFound = (s: t, v: view, l: locator, at: string): unit => {
   let here = switch l {
   | Text(_) => {
     let text = textHere(s)
-    if text == "" { "no text here" } else {
-      let short = if String.length(text) > 200 {
-        `${String.unsafeSlice(text, 0, 197)}...`
-      } else {
-        text
-      }
-      `text here: "${short}"`
-    }
+    if text == "" { "no text here" } else { `text here: "${cut(text, 200)}"` }
   }
   | other => present(v, other)
   }
@@ -1135,12 +1130,7 @@ let folderOf = (path: string): string => {
 let onPath = (path: string, target: string): bool => {
   let bare = target->String.split("?")->Array.get(0)->Option.getOr(target)
   bare == path
-    || bare->String.startsWith(path)
-    && (
-      path->String.endsWith("/")
-        || bare->String.unsafeSlice(String.length(path), String.length(path) + 1)
-        == "/"
-    )
+    || bare->String.startsWith(if path->String.endsWith("/") { path } else { `${path}/` })
 }
 
 // `jar` with what the `set-cookie` header `header` says, for an answer to

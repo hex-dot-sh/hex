@@ -1,0 +1,55 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "queries_with(&program, true)"
+---
+rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.take(2)
+  ->Query.map((r): line => {id: r.id, floor: r.owner})->Query.filter(l => l.id > 0)
+  Postgres: select "id", "floor" from (select "id", "owner" as "floor", "floor" as "#order.0" from "rooms" order by "rooms"."floor" limit 2) as "q1" where "id" > 0 order by "#order.0"
+  inside:   select "id", "floor", row_number() over (order by "#order.0") as "#order" from (select "id", "owner" as "floor", "floor" as "#order.0" from "rooms" order by "rooms"."floor" limit 2) as "q1" where "id" > 0 order by "#order.0"
+  SQLite:   select "id", "floor" from (select "id", "owner" as "floor", "floor" as "#order.0" from "rooms" order by "rooms"."floor" limit 2) as "q1" where "id" > 0 order by "#order.0"
+  inside:   select "id", "floor", row_number() over (order by "#order.0") as "#order" from (select "id", "owner" as "floor", "floor" as "#order.0" from "rooms" order by "rooms"."floor" limit 2) as "q1" where "id" > 0 order by "#order.0"
+
+rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map(r => r.made)
+  Postgres: select floor(extract(epoch from "made") * 1000)::bigint from "rooms" order by "rooms"."floor"
+  inside:   select "made" as "value", row_number() over (order by "floor") as "#order" from "rooms" order by "floor"
+  SQLite:   select "made" from "rooms" order by "rooms"."floor"
+  inside:   select "made" as "value", row_number() over (order by "floor") as "#order" from "rooms" order by "floor"
+
+rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map((r): tupled => {id: r.id, order: (r.id, r.owner)})
+  ->Query.take(3)->Query.filter(l => l.id > 0)
+  Postgres: select "id", "order.0", "order.1" from (select "id", "id" as "order.0", "owner" as "order.1", "floor" as "#order.0" from "rooms" order by "floor" limit 3) as "q1" where "id" > 0 order by "#order.0"
+  inside:   select "id", "order.0", "order.1", row_number() over (order by "#order.0") as "#order" from (select "id", "id" as "order.0", "owner" as "order.1", "floor" as "#order.0" from "rooms" order by "floor" limit 3) as "q1" where "id" > 0 order by "#order.0"
+  SQLite:   select "id", "order.0", "order.1" from (select "id", "id" as "order.0", "owner" as "order.1", "floor" as "#order.0" from "rooms" order by "floor" limit 3) as "q1" where "id" > 0 order by "#order.0"
+  inside:   select "id", "order.0", "order.1", row_number() over (order by "#order.0") as "#order" from (select "id", "id" as "order.0", "owner" as "order.1", "floor" as "#order.0" from "rooms" order by "floor" limit 3) as "q1" where "id" > 0 order by "#order.0"
+
+rooms->Query.map((r): marked => {kind: 2, id: r.id, status: Live})
+  ->Query.sortBy(m => (m.kind, m.status, -1, "a", 1.5, m.id), Query.Desc)
+  Postgres: select 2, "id", 'Live' from "rooms" order by "rooms"."id" desc
+  inside:   select 2 as "kind", "id", 'Live' as "status", row_number() over (order by "id" desc) as "#order" from "rooms" order by "id" desc
+  SQLite:   select 2, "id", 'Live' from "rooms" order by "rooms"."id" desc
+  inside:   select 2 as "kind", "id", 'Live' as "status", row_number() over (order by "id" desc) as "#order" from "rooms" order by "id" desc
+
+rooms->Query.sortBy(_ => 1, Query.Asc)
+  Postgres: select "id", "floor", "title", floor(extract(epoch from "made") * 1000)::bigint, "owner" from "rooms"
+  inside:   select "id", "floor", "title", "made", "owner", 0 as "#order" from "rooms"
+  SQLite:   select "id", "floor", "title", "made", "owner" from "rooms"
+  inside:   select "id", "floor", "title", "made", "owner", 0 as "#order" from "rooms"
+
+rooms->Query.map((r): cased => {aB: r.id, ab: r.owner})->Query.take(2)->Query.filter(c => c.ab > c.aB)
+  Postgres: select "aB", "#1" from (select "id" as "aB", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > "aB"
+  inside:   select "aB", "#1", 0 as "#order" from (select "id" as "aB", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > "aB"
+  SQLite:   select "aB", "#1" from (select "id" as "aB", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > "aB"
+  inside:   select "aB", "#1", 0 as "#order" from (select "id" as "aB", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > "aB"
+
+rooms->Query.map((r): long => {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab: r.id, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac: r.owner})->Query.take(2)
+  ->Query.filter(c => c.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac > 1)
+  Postgres: select "#0", "#1" from (select "id" as "#0", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > 1
+  inside:   select "#0", "#1", 0 as "#order" from (select "id" as "#0", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > 1
+  SQLite:   select "#0", "#1" from (select "id" as "#0", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > 1
+  inside:   select "#0", "#1", 0 as "#order" from (select "id" as "#0", "owner" as "#1" from "rooms" limit 2) as "q1" where "#1" > 1
+
+j1->Query.map(j => (j.id, rooms->Query.find(r => r.id == j.owner)))
+  Postgres: select "j1"."id", "j2"."id", "j2"."id", "j2"."floor", "j2"."title", floor(extract(epoch from "j2"."made") * 1000)::bigint, "j2"."owner" from "j1" inner join "rooms" as "j2" on "j2"."id" = "j1"."owner"
+  inside:   select "j1"."id" as "0", "j2"."id" as "1?", "j2"."id" as "1.id", "j2"."floor" as "1.floor", "j2"."title" as "1.title", "j2"."made" as "1.made", "j2"."owner" as "1.owner", 0 as "#order" from "j1" inner join "rooms" as "j2" on "j2"."id" = "j1"."owner"
+  SQLite:   select "j1"."id", "j2"."id", "j2"."id", "j2"."floor", "j2"."title", "j2"."made", "j2"."owner" from "j1" inner join "rooms" as "j2" on "j2"."id" = "j1"."owner"
+  inside:   select "j1"."id" as "0", "j2"."id" as "1?", "j2"."id" as "1.id", "j2"."floor" as "1.floor", "j2"."title" as "1.title", "j2"."made" as "1.made", "j2"."owner" as "1.owner", 0 as "#order" from "j1" inner join "rooms" as "j2" on "j2"."id" = "j1"."owner"

@@ -47,8 +47,8 @@ people->Query.skip(-3)
 
 people->Query.sortBy(p => p.name, Query.Asc)->Query.take(n)->Query.filter(p => p.age > 1)->Query.sortBy(p => p.bonus, Query.Desc)->Query.take(2)
   params:   n
-  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "order.0" from "people" order by "name" collate "C" limit greatest($1::bigint, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "order.0" collate "C" limit 2
-  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "order.0" from "people" order by "name" limit max(?1, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "order.0" limit 2
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "#order.0" from "people" order by "name" collate "C" limit greatest($1::bigint, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "#order.0" collate "C" limit 2
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from (select "id", "name", "age", "score", "active", "nick", "level", "bonus", "name" as "#order.0" from "people" order by "name" limit max(?1, 0)) as "q1" where "age" > 1 order by "bonus" desc nulls last, "#order.0" limit 2
 
 people->Query.map(p => {id: p.id, older: p.age + 1})->Query.filter(s => s.older > 30)
   Postgres: select "id", "age" + 1, null from "people" where ("age" + 1) > 30

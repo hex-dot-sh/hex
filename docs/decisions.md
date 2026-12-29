@@ -13690,3 +13690,24 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Masih terbuka:** batas handler untuk seluruh server (sekarang tempat koneksi
   kali 256).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D437. SQLite: nama kolom yang tidak ada, NaN, dan pembagian dengan nol
+- **Konteks:** SQLite menganggap `"nama"` sebagai teks kalau tidak ada kolom
+  bernama itu, jadi kueri ke tabel yang migrasinya belum dijalankan memberi nama
+  kolomnya sebagai isi di setiap baris, tanpa pesan. NaN disimpannya sebagai
+  NULL, dan pembagian dengan nol juga NULL.
+- **Yang dibuat:** pilihan SQLite yang membaca `"nama"` sebagai teks dimatikan
+  untuk kueri dan untuk DDL (skema lama yang memakainya tetap terbaca), juga di
+  `Sql.execute`; dan argumen NaN adalah `Error`, juga di `Sql.execute`. Migrasi
+  yang sudah ditulis tidak berubah.
+- **Dibiarkan, dan ditulis di spec:** pembagian dengan nol adalah `Error` di
+  Postgres dan NULL di SQLite, yang tidak punya cara mudah untuk menolaknya;
+  dan cek `@maxLength` di SQLite menghitung sampai `\0`, karena `length`
+  berhenti di sana. Cek yang juga menolak `\0` bisa ditulis, tetapi setiap
+  skema SQLite yang sudah ada lalu perlu migrasi yang menulis ulang tabelnya.
+- **Opsi lain:** menyimpan NaN sebagai NULL seperti pustaka SQLite di JS; tetapi
+  `None` dan NaN lalu tidak terbedakan, dan kolom wajib gagal dengan pesan lain.
+- **Akibat:** SQL tulisan tangan yang memakai `"teks"` untuk teks sekarang error
+  di SQLite; teks ditulis `'teks'`. Paket Turso punya sambungan sendiri dan
+  belum berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

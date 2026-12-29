@@ -11,25 +11,25 @@ orders->Query.filter(o => o.total >= min)
 
 q->Query.sortBy(o => o.createdAt, Query.Desc)
   on:       q
-  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "createdAt" desc, "#order"
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "q1"."createdAt" desc, "q1"."#order"
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "createdAt" desc, "#order") as "#order" from (<inner>) as "q1" order by "createdAt" desc, "#order"
-  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "createdAt" desc, "#order"
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "q1"."createdAt" desc, "q1"."#order"
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "createdAt" desc, "#order") as "#order" from (<inner>) as "q1" order by "createdAt" desc, "#order"
 
 q->Query.filter(o => o.userId == n)
   on:       q
   params:   n
-  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" where "userId" = $1::text order by "#order"
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" where "userId" = $1::text order by "q1"."#order"
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" where "userId" = $<1>::text order by "#order"
-  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" where "userId" = ?1 order by "#order"
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" where "userId" = ?1 order by "q1"."#order"
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" where "userId" = ?<1> order by "#order"
 
 q->Query.skip(page * 10)->Query.take(10)
   on:       q
   params:   page * 10
-  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "#order" limit 10 offset greatest($1::bigint, 0)
+  Postgres: select "id", "userId", "couponId", "total", floor(extract(epoch from "createdAt") * 1000)::bigint from (<inner>) as "q1" order by "q1"."#order" limit 10 offset greatest($1::bigint, 0)
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 10 offset greatest($<1>::bigint, 0)
-  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "#order" limit 10 offset max(?1, 0)
+  SQLite:   select "id", "userId", "couponId", "total", "createdAt" from (<inner>) as "q1" order by "q1"."#order" limit 10 offset max(?1, 0)
   inside:   select "id", "userId", "couponId", "total", "createdAt", row_number() over (order by "#order") as "#order" from (<inner>) as "q1" order by "#order" limit 10 offset max(?<1>, 0)
 
 q->Query.map(o => {id: o.id, total: o.total, user: users->Query.find(u => u.id == o.userId)})

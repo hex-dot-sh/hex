@@ -52,7 +52,7 @@ pub fn write(dialect: &dyn Dialect, query: &Query) -> Out {
         Query::Rows(select) => w.select(select, false),
         Query::Count(select) => w.count(select),
         Query::Exists(select) => {
-            let inner = w.select_with(select, vec!["1".to_string()])?;
+            let inner = w.body("1", select, true, false)?;
             Ok(dialect.exists(&inner))
         }
         Query::Write(write) => w.write(write),
@@ -77,7 +77,7 @@ pub fn write_inner(dialect: &dyn Dialect, query: &Query) -> Out {
         Query::Rows(select) => w.inner(select),
         Query::Count(select) => Ok(rank(w.count(select)?)),
         Query::Exists(select) => {
-            let inner = w.select_with(select, vec!["1".to_string()])?;
+            let inner = w.body("1", select, true, false)?;
             Ok(rank(dialect.exists(&inner)))
         }
         Query::Write(_) => Ok(String::new()),
@@ -132,7 +132,7 @@ impl<'d> Writer<'d> {
     /// select inside another.
     fn select(&self, select: &Select, aliased: bool) -> Out {
         let columns = self.columns(select, aliased)?;
-        self.select_with(select, columns)
+        self.select_with(select, columns, aliased)
     }
 
     fn columns(&self, select: &Select, aliased: bool) -> Result<Vec<String>, Unsupported> {
@@ -173,11 +173,11 @@ impl<'d> Writer<'d> {
         let rank = if select.order.is_empty() {
             "0".to_string()
         } else {
-            let keys = self.scoped(select, || self.order_keys(&select.order))?;
+            let keys = self.scoped(select, || self.order_keys(select, false))?;
             format!("row_number() over (order by {keys})")
         };
         columns.push(format!("{rank} as {}", self.d.quote(RANK)));
-        self.select_with(select, columns)
+        self.select_with(select, columns, true)
     }
 
     /// `select`, whose row is one leaf, giving that leaf alone, unnamed:
@@ -190,19 +190,19 @@ impl<'d> Writer<'d> {
             }
             Ok(())
         })?;
-        self.select_with(select, columns)
+        self.select_with(select, columns, false)
     }
 
     /// `count(*)` of the rows of `select`.
     fn count(&self, select: &Select) -> Out {
         if select.limit.is_some() || select.offset.is_some() {
-            let inner = self.select_with(select, vec!["1".to_string()])?;
+            let inner = self.body("1", select, true, false)?;
             Ok(format!(
                 "select count(*) from ({inner}) as {}",
                 self.d.quote("q")
             ))
         } else {
-            self.body("count(*)", select, false)
+            self.body("count(*)", select, false, false)
         }
     }
 
@@ -216,13 +216,18 @@ impl<'d> Writer<'d> {
         })
     }
 
-    fn select_with(&self, select: &Select, columns: Vec<String>) -> Out {
-        self.body(&columns.join(", "), select, true)
+    /// `select` giving `columns`, those of its row, with their names when
+    /// `aliased`.
+    fn select_with(&self, select: &Select, columns: Vec<String>, aliased: bool) -> Out {
+        let hides = names_other_columns(select, aliased);
+        self.body(&columns.join(", "), select, true, hides)
     }
 
     /// `select <columns> from ...`, sorted, limited and offset when
-    /// `rows`.
-    fn body(&self, columns: &str, select: &Select, rows: bool) -> Out {
+    /// `rows`. A name alone in `order by` is a name `columns` gives when
+    /// there is one, before a column of `from`: when it may be the name of
+    /// something else (`hides`), the sort keys say that they are `from`'s.
+    fn body(&self, columns: &str, select: &Select, rows: bool, hides: bool) -> Out {
         let from = match &select.from {
             From::Table(name) => self.d.quote(name),
             From::Select(inner, name) => {
@@ -248,7 +253,7 @@ impl<'d> Writer<'d> {
             }
             if !select.order.is_empty() {
                 sql.push_str(" order by ");
-                sql.push_str(&self.order_keys(&select.order)?);
+                sql.push_str(&self.order_keys(select, hides)?);
             }
             let limit = select.limit.as_ref().map(|e| self.expr(e)).transpose()?;
             let offset = select.offset.as_ref().map(|e| self.expr(e)).transpose()?;
@@ -263,11 +268,18 @@ impl<'d> Writer<'d> {
         Ok(sql)
     }
 
-    /// The keys of `order by`, in Hex's order.
-    fn order_keys(&self, order: &[Order]) -> Out {
+    /// The keys of `order by`, in Hex's order; `whole` writes a column with
+    /// the name of the `from` it is of.
+    fn order_keys(&self, select: &Select, whole: bool) -> Out {
         let mut keys = Vec::new();
-        for o in order {
-            let mut key = self.expr(&o.expr)?;
+        for o in &select.order {
+            let mut key = match &o.expr {
+                Expr::Column(name) if whole => {
+                    let from = self.d.quote(select.from.name());
+                    format!("{from}.{}", self.d.quote(name))
+                }
+                expr => self.expr(expr)?,
+            };
             if o.bytes {
                 key = self.d.bytes_order(&key);
             }
@@ -483,6 +495,27 @@ impl<'d> Writer<'d> {
             }
         })
     }
+}
+
+/// Whether a column `select` gives may have the name of one of its sort keys
+/// without being it. With names of their own (`aliased`), that is seen.
+/// Without, a column has its own name, but what is worked out has one the
+/// database chooses: in Postgres `lower("title")` is called `lower`.
+fn names_other_columns(select: &Select, aliased: bool) -> bool {
+    let leaves = select.row.leaves();
+    if !aliased {
+        return leaves.iter().any(|(_, expr, kind)| {
+            !matches!(expr, Expr::Column(_) | Expr::Joined { .. }) || kind.base == Base::Date
+        });
+    }
+    let mut given = (leaves.iter().map(|(name, expr, _)| (name.as_str(), *expr)))
+        .chain((select.hidden.iter()).map(|(expr, name)| (name.as_str(), expr)));
+    given.any(|(name, expr)| {
+        select.order.iter().any(|o| match &o.expr {
+            Expr::Column(key) => name.eq_ignore_ascii_case(key) && *expr != o.expr,
+            _ => false,
+        })
+    })
 }
 
 fn literal_of(literal: &Literal) -> super::Literal {

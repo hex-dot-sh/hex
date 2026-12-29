@@ -28855,6 +28855,180 @@ a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00
 }
 
 #[test]
+fn sqlite_says_what_it_would_change_without_a_word() {
+    // SQLite takes `"name"` for a text when no column has that name, so a
+    // table that lacks a column, as before its migration has run, gave the
+    // name of the column for its value in each row. It stores NULL for NaN.
+    let run = run(
+        "sqlitesays",
+        r#"@deriving(Query.Table)
+@name("notes")
+type note = {@primary id: int, title: string, tag: string}
+
+@deriving(Query.Table)
+@name("points")
+type point = {@primary id: int, x: float, y?: float}
+
+let said = (what: result<'a, Sql.sqlError>) where 'a: Show =>
+  Console.log(switch what {
+  | Ok(v) => `${v}`
+  | Error(e) => Sql.message(e)
+  })
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try db->Sql.execute("create table notes (id integer primary key, title text not null)", [])
+  let _ = try db->Sql.execute("insert into notes values (1, 'a')", [])
+  let _ = try db->Sql.execute("create table points (id integer primary key, x real not null, y real)", [])
+  said(db->Query.all(notes))
+  said(db->Query.all(notes->Query.filter(n => n.tag == "tag")))
+  said(db->Sql.execute("insert into points values (1, 2, ?)", [Sql.Float(Float.nan)])->Result.map(r => r.rowsAffected))
+  let nan = Float.nan
+  said(db->Query.run(points->Query.insert({id: 1, x: 1.0, y: nan})))
+  said(db->Query.all(points->Query.filter(p => p.y == Some(nan))))
+  said(db->Query.run(points->Query.insert({id: 1, x: Float.infinity, y: -0.0})))
+  said(db->Query.all(points))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+no such column: "tag" - should this be a string literal in single-quotes? (SQLITE_ERROR)
+no such column: "tag" - should this be a string literal in single-quotes? (SQLITE_ERROR)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+1
+[{id: 1, x: Infinity, y: Some(0.0)}]
+"#);
+}
+
+#[test]
+fn a_timeout_of_hundreds_of_years_ends_with_its_task() {
+    // kqueue refuses to wait that long, which ended the whole program.
+    let run = run(
+        "longwait",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for ms in [Int.maxValue, 9000000000000, 100000000000, 200000000] {
+    Console.log(Task.timeout(~ms, () => {
+      Task.sleep(~ms=5)
+      ms
+    }))
+  }
+  // A sleep that is cancelled, and a timer of now beside it.
+  Console.log(Task.timeout(~ms=20, () => Task.sleep(~ms=Int.maxValue)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(9223372036854775807)
+Ok(9000000000000)
+Ok(100000000000)
+Ok(200000000)
+Error(Timeout)
+"#);
+}
+
+#[test]
+fn text_is_cut_between_characters() {
+    // `Flag.parse` and the messages of `PageTest` cut text at a byte, and
+    // panicked inside a character, as did the check of a cookie's path.
+    let run = run(
+        "flagcut",
+        r#"@deriving(Flag)
+type options = {label: string, @Flag.short("v") verbose: bool, count?: int}
+
+let ask = (args: array<string>) => {
+  let read: result<options, Flag.flagError> = Flag.parse(args)
+  Console.log(switch read {
+  | Ok(o) => `${args}: ${o.label}`
+  | Error(e) => `${args}: ${e}`
+  })
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  ask(["--label", "-é"])
+  ask(["--label", "-v"])
+  ask(["-é"])
+  ask(["--label=–", "-v"])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+["--label", "-é"]: -é
+["--label", "-v"]: --label needs a value; run with --help to see the flags
+["-é"]: unknown flag -é; run with --help to see the flags
+["--label=–", "-v"]: –
+"#);
+
+    let dir = workdir("pagecut");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for (name, text) in [
+        (
+            "hex.toml",
+            "[package]\nname = \"cut\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        ),
+        (
+            "src/main.hex",
+            r#"pub let app = () =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Html.div([], [
+    Html.button([], [Html.text("Batal")]),
+    Html.p([], [Html.text(String.repeat("é", 150))]),
+  ]))))
+  ->Http.get("/a/login", _ => Ok({
+    ...Http.text("in"),
+    headers: Http.Headers.fromArray([("set-cookie", "k=1; Path=/a")]),
+  }))
+  ->Http.get("/aé", req => Ok(Http.html(Html.h1([], [Html.text(`${Http.Cookie.get(req, "k")}`)]))))
+  ->Http.get("/a/é", req => Ok(Http.html(Html.h1([], [Html.text(`${Http.Cookie.get(req, "k")}`)]))))
+pub let main = (_args: array<string>): result<unit, Error.t> => Ok()
+"#,
+        ),
+        (
+            "src/cut.test.hex",
+            r#"let testName = () =>
+  PageTest.visit(Main.app(), "/")
+  ->PageTest.expect(PageTest.Role(PageTest.Button, `${String.repeat("a", 56)}éaaaaaaaa`))
+
+let testPage = () => PageTest.visit(Main.app(), "/")->PageTest.expect(PageTest.Text("nope"))
+
+let testCookie = () => {
+  let s = PageTest.visit(Main.app(), "/a/login")
+  s->PageTest.goto("/aé")->PageTest.expect(PageTest.Text("None"))
+  s->PageTest.goto("/a/é")->PageTest.expect(PageTest.Text("Some(\"1\")"))
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let tested = hex_test_in(&dir, &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(tested.stdout, @r#"
+--- FAIL: testName
+    src/cut.test.hex:2:3: no button named "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+      buttons here: "Batal"
+      steps: visit /
+      GET / answered 200
+--- FAIL: testPage
+    src/cut.test.hex:5:22: no element with the text "nope"
+      text here: "Batal ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
+      steps: visit /
+      GET / answered 200
+FAIL  cut  2 of 3 tests failed  <t>
+"#);
+}
+
+#[test]
 fn an_openapi_document_has_a_schema_for_each_use_of_a_generic_type() {
     // `page<int>` and `page<string>` shared the schema `page`, and the one of
     // `page<page<int>>` was made of itself.
