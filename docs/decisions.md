@@ -13230,11 +13230,31 @@ dijawab D377 (`0.1.0-pre.1`).
      identitasnya sendiri.
   5. Kesalahan bagian 1 yang diperbaiki: gaya yang hanya mengubah warna
      atau tebal huruf tidak digambar ulang.
-- **Belum ada:** cookie, `Fetch.upload`, `WebSocket`, `Listen.events`,
-  `Share`, header daftar yang menempel, `~onRefresh`, `~onLayout`.
+- **Bagian 3 dibuat** (2026-12-30), tanpa mengubah Hex: `checkbox`,
+  `toggle`, `radioGroup`, `select`, `fileInput`, `activityIndicator`,
+  `image`, keempat gestur (`pan`, `pinch`, `fling`, `swipeable`) dan
+  `Fetch.upload`.
+  1. Kotak centang, saklar, radio dan menu pilihan memakai kontrol Mac.
+     Kotaknya sama dengan Chrome sampai 1 poin untuk 234 dari 234 elemen,
+     pada lebar 760 dan 520.
+  2. Gestur memakai aturan yang sama dengan `gestures.js`. Tekanan tombol
+     di dalamnya baru dihitung kalau jelas bukan geseran.
+  3. `Ui.NativeTest` mendapat `drag`, `pinch`, `choose`, `pick` dan
+     `placeOf`; `click` juga mengenai kotak centang, saklar dan radio.
+  4. Kesalahan bagian 2 yang diperbaiki: daftar yang sedang menuju sebuah
+     baris salah berhenti kalau baris lain datang di atasnya; daftar
+     terbalik melompat dan memuat dua kali di ujung atas; huruf hilang
+     kalau orang mengetik lebih cepat daripada jawaban program yang
+     mengubah teksnya.
+  5. `app.wasm` contoh `mail` tetap 268.928 byte.
+- **Belum ada:** cookie, `WebSocket`, `Listen.events`, `Share`, header
+  daftar yang menempel, `~onRefresh`, `~onLayout`, gambar bergerak, geser
+  dua jari untuk `swipeable`, tombol panah untuk radio.
 - **Masih belum teruji:** jendela yang terlihat, mouse di atas tombol,
-  papan ketik sungguhan (juga huruf Jepang), VoiceOver, Mac Intel, macOS 14.
-- **Status:** bentuk disetujui; bagian 1 dan 2 dibuat, bagian 3–5 belum.
+  papan ketik sungguhan (juga huruf Jepang), VoiceOver, Mac Intel, macOS 14,
+  menu `select` dan jendela pilih file yang sungguhan, `pinch` dengan
+  trackpad, warna kontrol di jendela yang aktif.
+- **Status:** bentuk disetujui; bagian 1–3 dibuat, bagian 4 dan 5 belum.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
