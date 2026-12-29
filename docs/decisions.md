@@ -13827,3 +13827,24 @@ dijawab D377 (`0.1.0-pre.1`).
   2. Apa isi migrasinya, karena tabelnya sendiri tidak berubah? Usulan: file
      berisi komentar, tempat orang menulis pengubahan nilainya.
 - **Status:** terbuka, menunggu jawaban Damaera.
+
+## [2026-12-30] D444. Halaman, `PageTest`, target fuzz, dan file di memori mengikuti yang ditirunya
+- **Konteks:** beberapa bagian stdlib berbeda dari browser, dari disk, atau dari
+  tipenya sendiri: teks di dalam `<script>` bisa menutup elemennya, teks CSS
+  dengan kurung terbuka menelan aturan sesudahnya, `PageTest` mengirim formulir
+  yang tidak dikirim browser, dan `Fs.withMemory` menerima yang ditolak disk.
+- **Yang dibuat, dan perlu disetujui:**
+  1. Masukan fuzz disimpan dengan nama field di Hex, bukan kunci JSON-nya.
+     Masukan yang sudah tersimpan untuk tipe dengan `@Json.key` perlu diganti
+     namanya. `Flag.parse` juga tidak lagi lewat `Json` milik record-nya.
+  2. Satu file di memori paling besar 1 GiB; menulis lebih jauh adalah `Error`.
+  3. `Fs.withMemory` panic kalau satu path di map-nya ada di dalam file lain.
+  4. Kurung atau tanda kutip yang dibiarkan terbuka di teks CSS ditutup di
+     akhir teks itu, bukan ditolak.
+  5. Di `PageTest`, tindakan pada field yang `disabled`, `fill` pada yang
+     `readonly`, dan memilih opsi yang `disabled` adalah kegagalan.
+  6. `PageTest.submit` bekerja seperti `requestSubmit()` di JavaScript, tanpa
+     tombol. Menekan Enter di browser mengirim tombol bawaannya.
+  7. `Http.test` menjawab 500 untuk jawaban yang tidak bisa dikirim server, dan
+     tanpa isi untuk `HEAD`, 204 dan 304.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -2,8 +2,8 @@
 //! T140).
 //!
 //! The parsing itself is Hex, `Flag.run` in `hex/Flag.hex`. This writes
-//! its arguments for the record: a `Flag.spec` for each field (its JSON
-//! key, flags, help, and what it holds), the record's JSON writer for
+//! its arguments for the record: a `Flag.spec` for each field (its name,
+//! flags, help, and what it holds), the record's JSON writer for
 //! `~defaults`, `Json.objectAt` to take the defaults apart, and the
 //! record's JSON reader, which builds the record from what `run` read.
 
@@ -124,13 +124,9 @@ impl Builder<'_, '_> {
         let Some(DeclBody::Record(fields)) = self.cx.checked.types.get(id).map(|d| &d.body) else {
             return None;
         };
-        let json = self.cx.checked.json.get(id);
         let mut out = Vec::new();
         for field in fields {
             let flag = flags.iter().find(|f| f.name == field.name)?;
-            let key = json
-                .and_then(|c| c.iter().find(|j| j.name == field.name))
-                .map_or(field.name.clone(), |j| j.key.clone());
             let ty = self.cx.unfold(&field.ty);
             let (inner, many, optional) = if field.optional {
                 (ty, false, true)
@@ -163,7 +159,7 @@ impl Builder<'_, '_> {
                 _ => return None,
             };
             out.push(Spec {
-                key,
+                key: field.name.clone(),
                 name: flag.flag.clone(),
                 short: flag.short.clone().unwrap_or_default(),
                 help: flag.help.clone(),

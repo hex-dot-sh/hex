@@ -31726,3 +31726,77 @@ let testALinkToNoAddress = () => { let _ = go("http://a b/", "/a") }
 FAIL  pageaddresses  3 of 5 tests failed  <t>
 "#);
 }
+
+#[test]
+fn flags_do_not_go_through_the_json_of_the_record() {
+    // `Flag.parse` read the record through its `Json.Codec`: a number with
+    // `@Json.string` made it panic on every command line, and a flag with
+    // `@Json.skip` was lost.
+    let run = run(
+        "flagjson",
+        r#"@deriving(Json)
+type level = Low | High
+
+type plain = Red | Green
+impl Json.Codec for plain = {
+  let toJson = _ => Json.int(1)
+  let fromJson = _ => Ok(Red)
+}
+
+@deriving(Flag, Json)
+@Json.case("snake_case")
+type options = {
+  @Json.string maxPort: int,
+  @Json.skip token: option<string>,
+  @Json.key("L") level: level,
+  color: option<plain>,
+  @Json.default(0.5) rate: float,
+  names: array<string>,
+}
+
+let show = (args: array<string>, defaults: option<options>): unit =>
+  switch defaults {
+  | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  | None => {
+      let read: result<options, Flag.flagError> = Flag.parse(args)
+      Console.log(read)
+    }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(["--max-port", "80", "--token", "t", "--level", "high", "--color", "green", "--rate", "1"], None)
+  show(["--max-port", "80", "--level", "low"], None)
+  let some = {
+    maxPort: 1,
+    token: Some("secret"),
+    level: High,
+    color: Some(Green),
+    rate: 2.0,
+    names: ["a"],
+  }
+  show([], Some(some))
+  show(["--names", "b", "--names", "c", "--level", "low"], Some(some))
+  show(["-h"], Some(some))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok({maxPort: 80, token: Some("t"), level: High, color: Some(Green), rate: 1.0, names: []})
+Error(--rate is required; run with --help to see the flags)
+Ok({maxPort: 1, token: Some("secret"), level: High, color: Some(Green), rate: 2.0, names: ["a"]})
+Ok({maxPort: 1, token: Some("secret"), level: Low, color: Some(Green), rate: 2.0, names: ["b", "c"]})
+Error(Usage: flagjson [flags]
+
+Flags:
+      --max-port <int>     (default 1)
+      --token <string>     (default "secret")
+      --level <low|high>   (default high)
+      --color <red|green>  (default green)
+      --rate <float>       (default 2.0)
+      --names <string>...  (default ["a"])
+  -h, --help               Show this help)
+"#);
+}

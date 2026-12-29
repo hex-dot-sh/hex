@@ -1,9 +1,9 @@
 //! The JSON form of the values of a fuzz target (T138, D124) and of the
-//! record of `Flag.parse` (T140). `@deriving(Json)` is written in Hex
-//! (T413); in the record of `Flag.parse` a type with it is read and
-//! written through its `Json.Codec`, and the others by their fields' own
-//! names. The values of a fuzz target are all read by their fields' own
-//! names (`Lowerer::plain_json`), as the runtime writes them.
+//! record of `Flag.parse` (T140): each type by its fields' and
+//! constructors' own names, whatever its `Json` attributes or its
+//! `Json.Codec` say. An input or a command line is a value of the type,
+//! also in a field that its JSON leaves out or writes in another form.
+//! (`@deriving(Json)` is written in Hex, T413.)
 //!
 //! The compiler writes a writer and a reader for each type the JSON form
 //! needs, and for `option`, `array` and the scalars inside them, so a
@@ -14,10 +14,9 @@
 //!
 //! A writer takes the value and returns a `Json.t`. A reader takes a
 //! `Json.t` and returns `result<ty, Json.decodeError>`, with an error path
-//! relative to that JSON (`.id`, `[2].id`), or from `$` for a `Codec`:
-//! whoever reads a field, an element or a payload puts its step in front,
-//! after a `$` (`Json.inside`), when an error comes back, so a read that
-//! succeeds builds no path (T255). Where a path is known (the readers
+//! relative to that JSON (`.id`, `[2].id`): whoever reads a field, an
+//! element or a payload puts its step in front (`Json.inside`) when an
+//! error comes back, so a read that succeeds builds no path (T255). Where a path is known (the readers
 //! `Flag` and `Fuzz` are handed) a wrapper puts it in front.
 
 use std::collections::HashMap;
@@ -51,8 +50,6 @@ enum Form {
     Json,
     Option(Type),
     Array(Type),
-    /// A type with `@deriving(Json)`: its `Json.Codec` (T413).
-    Codec,
     /// Any other record, by its fields' own names.
     Record,
     Variant(Vec<DefId>),
@@ -108,11 +105,7 @@ impl Lowerer<'_> {
             return Some(Form::Json);
         }
         // An `opaque` alias is a type of its own only for its codec.
-        let unfolded = self.unfold(ty);
-        let ty = match self.plain_json {
-            true => &unfolded,
-            false => ty,
-        };
+        let ty = &self.unfold(ty);
         Some(match ty {
             Type::Con(TyCon::Int, _) => Form::Int,
             Type::Con(TyCon::Float, _) => Form::Float,
@@ -128,15 +121,6 @@ impl Lowerer<'_> {
                 Form::Result(args.first()?.clone(), args.get(1)?.clone())
             }
             Type::Tuple(items) => Form::Tuple(items.clone()),
-            // A type with `@deriving(Json)` has the keys of its `Codec`; one
-            // without has its fields' own names.
-            Type::Con(TyCon::Named(id), _)
-                if !self.plain_json
-                    && self.checked.json.contains_key(id)
-                    && !self.tags.contains_key(id) =>
-            {
-                Form::Codec
-            }
             Type::Con(TyCon::Named(id), _) => match &self.checked.types.get(id)?.body {
                 DeclBody::Record(_) => Form::Record,
                 DeclBody::Variant(_) => Form::Variant(self.constructors(ty)),
@@ -146,34 +130,9 @@ impl Lowerer<'_> {
         })
     }
 
-    /// The instance of `toJson` (`writes`) or `fromJson` of the
-    /// `Json.Codec` of `ty`, a type with `@deriving(Json)` (T413).
-    fn codec_instance(&mut self, ty: &Type, writes: bool, at: Span) -> Option<FuncId> {
-        let checked = self.checked;
-        let (trait_id, sig) = (checked.traits.iter()).find(|(t, _)| self.res.is_json_codec(**t))?;
-        let name = if writes { "toJson" } else { "fromJson" };
-        let (member, _) = (sig.members.iter()).find(|(m, _)| self.res.def(*m).name == name)?;
-        let operation = (checked.impls.iter())
-            .filter(|r| r.trait_def == *trait_id && self.head_seen(r, ty, &[], None).is_some())
-            .find_map(|r| r.members.iter().find(|(m, _)| m == member))
-            .map(|(_, operation)| *operation)?;
-        let (json, error) = self.json_types();
-        let used = if writes {
-            fun(vec![ty.clone()], json)
-        } else {
-            fun(
-                vec![json],
-                Type::Con(TyCon::Result, vec![ty.clone(), error]),
-            )
-        };
-        let mut subst = HashMap::new();
-        self.bind_at(&checked.def_types[&operation].ty, &used, &mut subst, at);
-        Some(self.instance(operation, subst, at))
-    }
-
     /// The writer or reader of `ty`, written the first time.
     fn json_codec(&mut self, role: Role, ty: &Type, at: Span) -> FuncId {
-        let key = (role as u8, self.plain_json, format!("{ty:?}"));
+        let key = (role as u8, format!("{ty:?}"));
         if let Some(func) = self.json_codecs.get(&key) {
             return *func;
         }
@@ -183,7 +142,6 @@ impl Lowerer<'_> {
         let stored = self.ty(ty, at);
         let (verb, params, vars) = match role {
             Role::Write => ("toJson", vec![VarId(0)], vec![stored]),
-            Role::Body if self.plain_json => ("readPlain", vec![VarId(0)], vec![Ty::Obj]),
             Role::Body => ("readJson", vec![VarId(0)], vec![Ty::Obj]),
             Role::Read => (
                 "readJsonAt",
@@ -255,13 +213,6 @@ impl Builder<'_, '_> {
                 );
                 self.json_generic("array", concrete, &[value, f], at)
             }
-            Form::Codec => match self.cx.codec_instance(ty, true, at) {
-                Some(writer) => self.let_(Ty::Obj, Value::Call(writer, vec![value])),
-                None => {
-                    self.json_unsupported(ty, at);
-                    return;
-                }
-            },
             Form::Record => self.write_record(value, ty, at),
             Form::Variant(ctors) => {
                 self.write_variant(value, ty, &ctors, at);
@@ -380,13 +331,6 @@ impl Builder<'_, '_> {
                 let concrete = fun(vec![Type::Error, self.body_type(&inner)], Type::Error);
                 self.json_generic("arrayAt", concrete, &[json, f], at)
             }
-            Form::Codec => match self.cx.codec_instance(ty, false, at) {
-                Some(reader) => self.let_(Ty::Obj, Value::Call(reader, vec![json])),
-                None => {
-                    self.json_unsupported(ty, at);
-                    return;
-                }
-            },
             Form::Record => {
                 self.read_record(json, ty, at);
                 return;

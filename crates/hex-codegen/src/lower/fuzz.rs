@@ -204,9 +204,7 @@ impl Builder<'_, '_> {
             let address = self.let_(super::arrays::U64, Value::FuncAddr(code));
             self.construct_fields(0, vec![address])
         };
-        self.cx.plain_json = true;
         let read = self.reader_closure(&values, span);
-        self.cx.plain_json = false;
         let text = |s: &mut Self, t: &str| {
             let id = s.cx.string(t);
             s.let_(Ty::Obj, Value::Const(Const::Str(id)))

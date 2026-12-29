@@ -434,7 +434,7 @@ pub let main = args => {
 
 ### Command-line flags
 
-`Flag.parse(args, ~defaults=...)` reads a record with `@deriving(Flag)` (D126). Each field is a flag named in kebab case (`maxConn` is `--max-conn`), given as `--name value` or `--name=value`; arguments after `--` are never flags.
+`Flag.parse(args, ~defaults=...)` reads a record with `@deriving(Flag)` (D126). Each field is a flag named in kebab case (`maxConn` is `--max-conn`), given as `--name value` or `--name=value`; arguments after `--` are never flags. `@deriving(Json)` on the same record says nothing about its flags.
 
 - **Types:** `int`, `float`, `bool`, `string` or a choice (a variant whose constructors carry nothing, written in kebab case: `--level very-loud`), an `option` of one, or an `array` of one but `bool`, which each use adds to. A `bool` is set by `--verbose` and cleared by `--no-verbose`, so no other field may be the flag `--no-verbose`.
 - **Defaults:** a field missing from the command line takes its value from `~defaults`; without one, an `option` is `None`, an `array` is `[]`, a `bool` is `false`, and any other is an error.
