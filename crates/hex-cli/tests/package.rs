@@ -4204,7 +4204,7 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
   let _ = try pg->Query.run(Query.insert(bodies, {id: 1, raw, at: Date.fromTime(0)}))
   let read: result<array<body>, Sql.sqlError> = try Sql.transaction(pg, tx => {
     let _ = try tx->Sql.execute("set local bytea_output = 'escape'", [])
-    Ok(tx->Query.all(bodies))
+    tx->Query.all(bodies)
   })
   Console.log(`${read->Result.map(l => l->Array.map(row => row.raw == raw))}`)
   try pg->Sql.executeMultiple("update bodies set at = '290000-01-01 00:00:00+00'")
