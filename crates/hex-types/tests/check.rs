@@ -4444,3 +4444,23 @@ let names = {b: {v: "x", f: () => 1}} == {b: {v: "x", f: () => 2}}
 "#
     ));
 }
+
+#[test]
+fn a_derive_needs_what_the_impl_of_a_field_needs() {
+    // Both were accepted, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a}
+trait Look = { let look: self => string }
+impl Look for box<'a> where 'a: Num, 'a: Show = { let look = a => `${a.v + a.v}` }
+derive Look for record where 'field: Look = {
+  let look = value => Fields.map(value, f => Look.look(f.value))->Array.join(",")
+}
+@deriving(Look)
+type holder<'a> = {b: box<'a>}
+@deriving(Look)
+type names = {b: box<string>}
+@deriving(Look)
+type numbers = {b: box<int>}
+"#
+    ));
+}
