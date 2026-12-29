@@ -21,6 +21,7 @@
 //! the SQL of a query; and what a derive of the compiler writes.
 
 mod arms;
+mod ties;
 mod traits;
 mod written;
 
@@ -80,6 +81,7 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
         having: Vec::new(),
         names: HashMap::new(),
         wheres: Vec::new(),
+        called: HashSet::new(),
         read: Vec::new(),
         returns: Vec::new(),
         attribute: None,
@@ -93,6 +95,7 @@ pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Ve
     r.items(&module.items);
     r.impls();
     r.derived();
+    r.contracts();
     r.attributes();
     r.out
 }
@@ -124,6 +127,8 @@ struct Recheck<'a> {
     /// The traits that each `where` says a variable has, by the variable:
     /// a built-in one, or the declared one.
     wheres: Vec<(DefId, Option<Trait>, Option<DefId>)>,
+    /// The callees of the calls that [`Recheck::tie`] checks.
+    called: HashSet<Span>,
     /// Each use so far of a variable that can change, as `let mut` makes.
     read: Vec<DefId>,
     /// What each function around the code returns, innermost last.
@@ -958,6 +963,9 @@ impl<'a> Recheck<'a> {
             ExprKind::Unit => whole(self, &Type::unit()),
             ExprKind::Var(path) | ExprKind::Constructor(path) => {
                 self.name_at(path.last(), span);
+                if let Some(name) = self.tied(expr).filter(|_| !self.called.contains(&span)) {
+                    self.report(format!("nothing ties the types of `{name}` here"), span);
+                }
             }
             ExprKind::Block(stmts) => {
                 if stmts.is_empty() && self.checked.empty_records.contains(&span) {
@@ -1398,6 +1406,13 @@ impl<'a> Recheck<'a> {
     ) {
         let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
         let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
+        // `x->f(_)` is `f(x)`.
+        let holes = (args.iter()).filter(|a| matches!(a.kind, ArgKind::Placeholder));
+        let whole = !partial && holes.count() <= usize::from(first.is_some());
+        let tied = self.tied(callee).filter(|_| whole);
+        if tied.is_some() {
+            self.called.insert(callee.span);
+        }
         let callee_ty = self.expr(callee);
         let used = match &callee.kind {
             ExprKind::Var(path) => self.res.uses.get(&path.last().span).copied(),
@@ -1515,6 +1530,10 @@ impl<'a> Recheck<'a> {
             }
         };
         self.agree("the result of this call", known, &result, span);
+        if let Some(name) = tied {
+            let given: Vec<&Type> = slots.iter().flatten().map(|(ty, _)| ty).collect();
+            self.tie(name, &given, known, span);
+        }
     }
 
     /// `[users, orders]` given to `Postgres.schema`: an array of the first

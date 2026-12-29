@@ -552,3 +552,112 @@ fn a_generic_let_that_is_not_the_same_at_each_use() {
         "{reports}"
     );
 }
+
+const TIES: &str = "@deriving(Query.Table)
+@name(\"users\")
+type user = {@primary @autoIncrement id: int, name: string, @default(0) age: int, bio?: string}
+@deriving(Sql)
+type row = {a: int}
+@deriving(Flag)
+type options = {port?: int}
+@deriving(Json, Http.Schema)
+type note = {id: int}
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get(\"/notes/:id\") Note({id: int})
+  | @Http.Route.post(\"/notes\") Add
+@deriving(Http.Contract)
+@routes(route)
+type api = {note: note, add: note => result<note, string>}
+let handlers: apiHandlers<string> = {
+  note: (_, {id}) => Ok({id: id}),
+  add: (_, n) => Ok(Ok(n)),
+}
+let app: Http.router<string> = Http.router()->Http.contract(handlers)
+let answer = (req: Http.request, r: route): result<Http.response, string> =>
+  Http.Contract.handle(handlers, req, r)
+let client: apiClient = Http.client(\"http://localhost\")
+let insert = users->Query.insert({name: \"ana\"})
+let rows = (rs: Sql.resultSet): result<array<row>, Sql.sqlError> => rs->Sql.rows
+let any = rs => Sql.rows(rs)
+let parsed: result<options, Flag.flagError> = Flag.parse([])
+";
+
+#[test]
+fn what_no_type_ties_together() {
+    assert_eq!(Program::new(TIES).reports(), "");
+    let int = || Type::con(TyCon::Int);
+    // A field of the record a derive made, of another type.
+    for (made, field, says) in [
+        ("userInsert", "name", "`insert` is given"),
+        (
+            "apiHandlers",
+            "add",
+            "has not the functions its contract says",
+        ),
+        (
+            "apiClient",
+            "note",
+            "has not the functions its contract says",
+        ),
+    ] {
+        let mut program = Program::new(TIES);
+        let id = program.def_type(made);
+        let DeclBody::Record(fields) = &mut program.checked.types.get_mut(&id).unwrap().body else {
+            panic!("a record");
+        };
+        fields.iter_mut().find(|f| f.name == field).unwrap().ty = int();
+        let reports = program.reports();
+        assert!(reports.contains(says), "{made}: {reports}");
+    }
+    // A column the database does not fill in, left out.
+    let mut program = Program::new(TIES);
+    let id = program.def_type("userInsert");
+    let DeclBody::Record(fields) = &mut program.checked.types.get_mut(&id).unwrap().body else {
+        panic!("a record");
+    };
+    fields
+        .iter_mut()
+        .find(|f| f.name == "name")
+        .unwrap()
+        .optional = true;
+    assert!(program.reports().contains("`insert` is given"));
+    // The errors of the handlers and of the router, one of them `int`.
+    let mut program = Program::new(TIES);
+    let handlers = program.def_type("apiHandlers");
+    let id = program.def("handlers");
+    let other = Type::Con(TyCon::Named(handlers), vec![int()]);
+    program.checked.def_types.get_mut(&id).unwrap().ty = other.clone();
+    for nth in [1, 2] {
+        program
+            .checked
+            .expr_types
+            .insert(program.span("handlers", nth), other.clone());
+    }
+    let reports = program.reports();
+    assert!(reports.contains("`contract` is given") && reports.contains("`handle` is given"));
+    // Types that no derive was written for.
+    let mut program = Program::new(TIES);
+    program.checked.sql.clear();
+    program.checked.flags.clear();
+    program.checked.clients.clear();
+    insta::assert_snapshot!(program.reports());
+}
+
+#[test]
+fn a_tie_that_nothing_checks() {
+    // Refused by the first check now; it once took them, and an `int` ran
+    // as a `string`.
+    let text = TIES.to_string()
+        + "let mount = Http.contract(_, handlers)
+let serve = Http.contract
+let put = Query.insert(users, _)
+";
+    let file = SourceFile::new("test.hex", text);
+    let module = parse(&file).module;
+    let mut res = resolve(&module);
+    let checked = check(&module, &mut res);
+    let reports = recheck(&module, &res, &checked);
+    let untied = (reports.iter()).filter(|d| d.primary.message.contains("nothing ties"));
+    assert_eq!(untied.count(), 3, "{reports:?}");
+}
