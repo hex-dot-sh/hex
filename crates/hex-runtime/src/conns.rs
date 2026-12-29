@@ -8,7 +8,7 @@
 //! trying again at once.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::scope::Cancel;
@@ -122,9 +122,17 @@ pub fn wait_for_close(timeout: Option<Duration>) -> bool {
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     lock(&WAITING).push((key, waker));
     let until = timeout.map(|t| Instant::now() + t);
-    let alarm = timeout.and_then(|t| {
-        let waker = Waker::current()?;
-        Some(crate::reactor::after(t, move || waker.wake()))
+    // The alarm wakes this task under the lock, which the task takes before
+    // it goes on: it cannot end and be freed while it is being woken (D421).
+    let sleeper = Arc::new(Mutex::new(Some(waker)));
+    let alarm = timeout.map(|t| {
+        let sleeper = sleeper.clone();
+        crate::reactor::after(t, move || {
+            let sleeper = lock(&sleeper);
+            if let Some(waker) = *sleeper {
+                waker.wake();
+            }
+        })
     });
     let woken = crate::scope::park_until(|| {
         CLOSED.load(Ordering::Acquire) != seen
@@ -134,6 +142,7 @@ pub fn wait_for_close(timeout: Option<Duration>) -> bool {
     lock(&WAITING).retain(|(k, _)| *k != key);
     if let Some(alarm) = alarm {
         alarm.stop();
+        *lock(&sleeper) = None;
     }
     woken
 }
@@ -214,6 +223,28 @@ impl Drop for Idle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_does_not_go_on_while_its_alarm_wakes_it() {
+        // D421: as in `reactor.rs`. The alarm may be running when the wait
+        // ends for another reason, and stopping it does not wait for it.
+        use crate::task::slow_wake;
+        let _test = slow_wake::test();
+        // As many connections as may be, so the task waits.
+        OPEN.fetch_add(limit(), Ordering::SeqCst);
+        crate::sched::run(2, || {
+            slow_wake::next();
+            std::thread::spawn(|| {
+                slow_wake::until_waking();
+                drop(open());
+            });
+            wait_for_close(Some(Duration::from_millis(20)));
+            slow_wake::over();
+        })
+        .unwrap();
+        OPEN.fetch_sub(limit(), Ordering::SeqCst);
+        assert!(!slow_wake::went_on());
+    }
 
     #[test]
     fn the_limit_leaves_a_reserve() {

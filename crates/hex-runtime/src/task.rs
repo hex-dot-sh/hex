@@ -827,6 +827,8 @@ impl Waker {
     /// Queues the task again if it is parked, or makes its next `park`
     /// return at once.
     pub fn wake(self) {
+        #[cfg(test)]
+        slow_wake::pause(self.id());
         // SAFETY: the task is alive, as `current` requires.
         let task = unsafe { &*self.task };
         loop {
@@ -851,6 +853,64 @@ impl Waker {
                 return;
             }
         }
+    }
+}
+
+/// For the tests that no task goes on, and may end and be freed, while
+/// something still wakes it: the first wake of a task takes long, so that a
+/// task that can go on meanwhile does.
+#[cfg(test)]
+pub(crate) mod slow_wake {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Duration;
+
+    static TASK: AtomicU64 = AtomicU64::new(0);
+    static WAKING: AtomicBool = AtomicBool::new(false);
+    static WENT_ON: AtomicBool = AtomicBool::new(false);
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Taken by each test that uses this.
+    pub fn test() -> MutexGuard<'static, ()> {
+        let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        WENT_ON.store(false, Ordering::SeqCst);
+        guard
+    }
+
+    /// Makes the next wake of the running task the slow one.
+    pub fn next() {
+        let task = super::Waker::current().expect("on a task");
+        TASK.store(task.id(), Ordering::SeqCst);
+    }
+
+    pub(super) fn pause(id: u64) {
+        if TASK
+            .compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            WAKING.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            WAKING.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Waits, on a plain thread, until the slow wake is under way.
+    pub fn until_waking() {
+        while !WAKING.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Called by the task once its wait is over; it stays alive a while, so
+    /// that a wake that comes too late finds it.
+    pub fn over() {
+        WENT_ON.store(WAKING.load(Ordering::SeqCst), Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Whether the task went on during the wake.
+    pub fn went_on() -> bool {
+        WENT_ON.load(Ordering::SeqCst)
     }
 }
 

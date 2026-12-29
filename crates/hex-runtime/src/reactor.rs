@@ -151,18 +151,20 @@ fn run(mut poll: Poll) {
                 .collect()
         };
         for (event, ready) in found {
+            // The tasks are woken under the lock, which each takes before it
+            // goes on: it cannot see that the source is ready, end and be
+            // freed while this still wakes it (D421), as with a timer.
             let mut ready = lock(&ready);
-            let mut woken = Vec::new();
+            let (mut reader, mut writer) = (None, None);
             if event.is_readable() || event.is_read_closed() || event.is_error() {
                 ready.readable = true;
-                woken.extend(ready.reader.take());
+                reader = ready.reader.take();
             }
             if event.is_writable() || event.is_write_closed() || event.is_error() {
                 ready.writable = true;
-                woken.extend(ready.writer.take());
+                writer = ready.writer.take();
             }
-            drop(ready);
-            for waker in woken {
+            for waker in [reader, writer].into_iter().flatten() {
                 waker.wake();
             }
         }
@@ -539,6 +541,34 @@ impl Drop for Registration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_task_does_not_go_on_while_its_source_wakes_it() {
+        // D421: the reactor took the waker, let the lock go and then woke
+        // the task, which a cancellation could make go on in between: it
+        // ended, and the wake wrote to the freed task.
+        use crate::task::slow_wake;
+        use std::io::Write;
+        let _test = slow_wake::test();
+        let cancel = crate::scope::Cancel::default();
+        let (mut sender, mut receiver) = mio::unix::pipe::new().unwrap();
+        let scope = cancel.clone();
+        crate::sched::run(2, move || {
+            let registration = register(&mut receiver, Interest::READABLE).unwrap();
+            slow_wake::next();
+            std::thread::spawn(move || {
+                sender.write_all(b"x").unwrap();
+                slow_wake::until_waking();
+                cancel.cancel();
+            });
+            let deadline = Instant::now() + Duration::from_secs(60);
+            scope.run(|| registration.wait_readable_until(deadline));
+            slow_wake::over();
+        })
+        .unwrap();
+        assert!(!slow_wake::went_on());
+    }
 
     #[test]
     fn timers_fire_in_time_whether_or_not_they_wake_the_reactor() {
