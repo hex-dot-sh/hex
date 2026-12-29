@@ -95,7 +95,7 @@ fn expand_in(
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> syn::Result<proc_macro2::TokenStream> {
-    let blocking = check_attr(attr)?;
+    let runs = check_attr(attr)?;
     let func: syn::ItemFn = syn::parse2(item)?;
     check_fn(&func)?;
     let camel = camel(&func.sig.ident.to_string());
@@ -236,12 +236,18 @@ fn expand_in(
         Abi::Unit => quote!(()),
         Abi::Callback | Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
     };
-    let body = if blocking {
+    // Both hand the call to a worker, and wait for it.
+    let guard = match runs {
+        Runs::Here => None,
+        Runs::Blocking => Some(quote!(guard_blocking)),
+        Runs::Main => Some(quote!(guard_main)),
+    };
+    let body = if let Some(guard) = guard {
         quote! {
             #(#raw_lets)*
             let mut __hex_slot = std::mem::MaybeUninit::<#c_ret>::uninit();
             let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
-            let __hex_panicked = ::hex_ffi::guard_blocking(move || {
+            let __hex_panicked = ::hex_ffi::#guard(move || {
                 #(#blocking_binds)*
                 let __hex_abi = #run;
                 unsafe { (__hex_slot_ptr as *mut #c_ret).write(__hex_abi) };
@@ -297,18 +303,31 @@ fn is_wide(ty: &syn::Type) -> bool {
         .is_some_and(|seg| seg.ident == "i128" || seg.ident == "u128"))
 }
 
-fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<bool> {
+/// Where the call of an exported function runs.
+enum Runs {
+    /// On the task's own stack.
+    Here,
+    /// On the worker's, while other tasks go on.
+    Blocking,
+    /// On the program's main thread.
+    Main,
+}
+
+fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<Runs> {
     if attr.is_empty() {
-        return Ok(false);
+        return Ok(Runs::Here);
     }
     if let Ok(ident) = syn::parse2::<syn::Ident>(attr.clone()) {
         if ident == "blocking" {
-            return Ok(true);
+            return Ok(Runs::Blocking);
+        }
+        if ident == "main" {
+            return Ok(Runs::Main);
         }
     }
     Err(syn::Error::new(
         Span::call_site(),
-        "write `#[export]` or `#[export(blocking)]`",
+        "write `#[export]`, `#[export(blocking)]` or `#[export(main)]`",
     ))
 }
 
@@ -708,6 +727,7 @@ mod tests {
             ("blocking", hold),
             ("", listen),
             ("blocking", listen),
+            ("main", hold),
             ("", wide),
         ] {
             out.push_str(&expand(attr, item).unwrap());

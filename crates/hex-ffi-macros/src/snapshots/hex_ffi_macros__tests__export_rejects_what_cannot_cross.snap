@@ -33,4 +33,4 @@ char:
 this type cannot cross the bridge. Use `String`, `&str` (only as a parameter), `Vec<T>`, `Option<T>`, `Result<T, E>`, `Callback<T>` (only as a parameter), `bool`, or a number (`i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`)
 
 arguments:
-write `#[export]` or `#[export(blocking)]`
+write `#[export]`, `#[export(blocking)]` or `#[export(main)]`

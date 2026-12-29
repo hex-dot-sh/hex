@@ -2778,6 +2778,120 @@ fn a_native_crate_of_another_rust_links() {
 }
 
 #[test]
+fn an_export_for_the_main_thread_runs_there() {
+    // D418: `#[export(main)]` runs on the main thread from every task, and
+    // the other tasks go on while it keeps that thread, as the loop of a
+    // window does: here until one of them has counted to 100.
+    runtime();
+    let root = TempDir::new("native-main");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+use hex_ffi::export;
+
+static COUNT: AtomicI64 = AtomicI64::new(0);
+
+#[cfg(target_os = "macos")]
+fn is_main() -> bool {
+    extern "C" {
+        fn pthread_main_np() -> i32;
+    }
+    unsafe { pthread_main_np() == 1 }
+}
+
+// The main thread has the number of its process.
+#[cfg(target_os = "linux")]
+fn is_main() -> bool {
+    std::fs::read_link("/proc/thread-self").is_ok_and(|path| {
+        path.file_name().and_then(|name| name.to_str()) == Some(&std::process::id().to_string())
+    })
+}
+
+#[export(main)]
+pub fn here(name: &str) -> String {
+    format!("{name} {}", is_main())
+}
+
+#[export]
+pub fn count() -> i64 {
+    COUNT.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+#[export(main)]
+pub fn show(until: i64) -> Result<i64, String> {
+    for _ in 0..20_000 {
+        if COUNT.load(Ordering::SeqCst) >= until {
+            return Ok(until);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Err("no other task ran".to_string())
+}
+
+#[export(main)]
+pub fn boom() {
+    panic!("no window");
+}
+"#,
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                r#"  let names = Array.fromInitializer(40, i => `${i}`)
+  let all = names->Task.map(name => Native.here(name))
+  Console.log(all == names->Array.map(name => `${name} true`))
+  Task.scope(s => {
+    s->Task.spawn(() =>
+      for _ in 1 to 100 {
+        let _ = Native.count()
+        Task.sleep(~ms=1)
+      })
+    Console.log(Native.show(100i64) == Ok(100i64))
+  })
+  switch Task.isolate(() => Native.boom()) {
+  | Ok(_) => Console.log("missed")
+  | Error(caught) => Console.log(caught.message)
+  }"#,
+            ),
+        )],
+    );
+    for args in [&["build"][..], &["build", "--release"][..]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        for workers in ["1", "2", "8"] {
+            let ran = Command::new(app.join("app"))
+                .env("HEX_LEAK_CHECK", "1")
+                .env("HEX_WORKERS", workers)
+                .output()
+                .unwrap();
+            assert!(
+                ran.status.success(),
+                "{args:?} with {workers} workers: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                "true\ntrue\nno window\n",
+                "{args:?} with {workers} workers"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_panic_is_isolated_and_blocking_calls_park() {
     // T110: a Rust panic becomes a Hex panic that `Task.isolate` catches.
     // `#[export(blocking)]` runs on the pool, so one worker can still run

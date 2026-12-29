@@ -203,6 +203,32 @@ pub unsafe extern "C" fn hex_export_native_listen(
     }
 }
 
+pub fn hold() -> i64 {
+    1
+}
+#[doc = r" # Safety"]
+#[doc = r""]
+#[doc = r" Object arguments are live Hex values and stay owned by the caller."]
+#[doc = r" The caller owns the returned object."]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_export_native_hold() -> i64 {
+    let mut __hex_slot = std::mem::MaybeUninit::<i64>::uninit();
+    let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
+    let __hex_panicked = ::hex_ffi::guard_main(move || {
+        let __hex_abi = {
+            let __hex_result = hold();
+            <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
+        };
+        unsafe { (__hex_slot_ptr as *mut i64).write(__hex_abi) };
+    });
+    if __hex_panicked {
+        unsafe { std::mem::zeroed() }
+    } else {
+        unsafe { __hex_slot.assume_init() }
+    }
+}
+
 pub fn double(n: i128) -> i128 {
     n * 2
 }

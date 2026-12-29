@@ -24,8 +24,8 @@ pub use callback::Callback;
 pub use hex_ffi_macros::{export, opaque, record, variant};
 pub use value::{
     alloc_heap_tagged, alloc_tagged, bytes_of, drop_guarded, field_mode, guard, guard_blocking,
-    placeholder, read_field, read_ptr, release, str_of, tag_of, write_field, write_ptr, Bytes,
-    DropFn, Header, HexOpaque, HexValue, OBJECT_ELEM,
+    guard_main, placeholder, read_field, read_ptr, release, str_of, tag_of, write_field, write_ptr,
+    Bytes, DropFn, Header, HexOpaque, HexValue, OBJECT_ELEM,
 };
 
 /// A function that Hex calls with 128-bit numbers, passed as LLVM and

@@ -864,11 +864,7 @@ fn scan_exports(
     let mut exports = Vec::new();
     let mut offset = 0usize;
     while let Some(abs) = find_plain_export(clean, offset) {
-        let after = if clean[abs..].starts_with("#[export(blocking)]") {
-            abs + "#[export(blocking)]".len()
-        } else {
-            abs + "#[export]".len()
-        };
+        let after = abs + export_at(&clean[abs..]).expect("found above").len();
         if cfg_test_on_item(clean, abs) {
             offset = after;
             continue;
@@ -911,28 +907,29 @@ fn scan_exports(
     let mut at = 0;
     while let Some(found) = clean[at..].find("#[export(") {
         let abs = at + found;
-        if !clean[abs..].starts_with("#[export(blocking)]") {
+        let Some(attr) = export_at(&clean[abs..]) else {
             return Err(format!(
-                "`{}`: write `#[export]` or `#[export(blocking)]`",
+                "`{}`: write `#[export]`, `#[export(blocking)]` or `#[export(main)]`",
                 display_at(path, clean, abs)
             ));
-        }
-        at = abs + "#[export(blocking)]".len();
+        };
+        at = abs + attr.len();
     }
     Ok(exports)
 }
 
+/// The ways to export a function (reference §13).
+const EXPORTS: [&str; 3] = ["#[export]", "#[export(blocking)]", "#[export(main)]"];
+
+/// The attribute `text` starts with, if it exports.
+fn export_at(text: &str) -> Option<&'static str> {
+    EXPORTS.into_iter().find(|attr| text.starts_with(attr))
+}
+
 fn find_plain_export(text: &str, from: usize) -> Option<usize> {
     let rest = &text[from..];
-    let blocking = rest.find("#[export(blocking)]").map(|at| from + at);
-    // `#[export]` includes the bracket, so it is not a prefix of
-    // `#[export(blocking)]`.
-    let plain = rest.find("#[export]").map(|at| from + at);
-    match (blocking, plain) {
-        (Some(blocking), Some(plain)) => Some(blocking.min(plain)),
-        (Some(at), None) | (None, Some(at)) => Some(at),
-        (None, None) => None,
-    }
+    let first = EXPORTS.iter().filter_map(|attr| rest.find(attr)).min();
+    first.map(|at| from + at)
 }
 
 fn display_at(path: &Path, text: &str, index: usize) -> String {

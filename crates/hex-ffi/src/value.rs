@@ -76,6 +76,7 @@ extern "C" {
     fn hex_native_panic(message: *const u8, len: u64);
     fn hex_native_placeholder() -> *mut Header;
     fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+    fn hex_on_main(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
 }
 
 /// An immortal object returned when an exported function panics, so the
@@ -111,9 +112,16 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// Runs `work` as a blocking call of this Hex task. `true` means
 /// the call panicked and the message is already recorded on this thread.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
-    #[cfg(target_family = "wasm")]
-    record_panics();
-    match run_blocking(work) {
+    waited(run_job(work, hex_blocking))
+}
+
+/// As [`guard_blocking`], on the program's main thread.
+pub fn guard_main(work: impl FnOnce() + Send + 'static) -> bool {
+    waited(run_job(work, hex_on_main))
+}
+
+fn waited(result: Result<(), String>) -> bool {
+    match result {
         Ok(()) => false,
         Err(message) => {
             fail(message);
@@ -149,9 +157,17 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     "rust panic".to_string()
 }
 
-fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
-    // The runtime makes the call before `hex_blocking` returns, so its
-    // result is kept in the job itself.
+/// `hex_blocking` or `hex_on_main`.
+type Runner = unsafe extern "C" fn(unsafe extern "C" fn(*mut u8), *mut u8);
+
+fn run_job<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+    run: Runner,
+) -> Result<R, String> {
+    #[cfg(target_family = "wasm")]
+    record_panics();
+    // The runtime makes the call before `run` returns, so its result is
+    // kept in the job itself.
     let mut job = Box::new(Job {
         work: Some(Box::new(work)),
         result: None,
@@ -165,7 +181,7 @@ fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
             Err(payload) => Err(panic_message(&payload)),
         });
     }
-    unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    unsafe { run(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
     job.result.take().expect("the runtime made the call")
 }
 

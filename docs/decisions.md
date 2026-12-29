@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
-| D418 | usulan; menunggu Damaera | `Ui` di macOS dengan SwiftUI: paket `apple`, `Apple.run`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D418 | bentuk disetujui; bagian 1 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: paket `apple`, `Apple.run`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13184,7 +13184,23 @@ dijawab D377 (`0.1.0-pre.1`).
   form, gambar, gestur; (4) animasi; (5) paket `.app` yang ditandatangani.
   Tiap bagian diuji dengan membandingkan kotaknya dengan Chrome.
 - **Nomor:** D418 belum dipakai di branch mana pun (diperiksa 2026-12-29).
-- **Status:** menunggu Damaera.
+- **Keputusan** (Damaera, 2026-12-29): semuanya disetujui seperti diusulkan.
+- **Bagian 1 dibuat** (2026-12-29): `#[export(main)]` di Hex (reference §13)
+  dan paket `apple` di repo `Ui`.
+  1. Panggilan `#[export(main)]` diantre, dan worker 0 (thread utama)
+     mengambilnya di antara dua task. Batasnya: kalau thread utama sedang
+     di dalam panggilan `blocking`, jendela menunggu panggilan itu selesai.
+  2. Kotak di SwiftUI dan Chrome sama sampai 0,8 poin untuk 165 dari 165
+     elemen, di lebar 760 dan 520 (`test/boxes.mjs` di repo `Ui`). Gaya
+     `Height(Screen)` tidak ikut dibandingkan.
+  3. Kejadian dibaca dari layar yang sedang terlihat, bukan dari layar
+     terbaru: tanpa `key`, baris lain bisa sudah menempati tempat itu.
+     Elemen yang sudah hilang atau mati tidak mengirim apa-apa.
+  4. `~baseUrl` belum ada; baru berguna bersama jaringan di bagian 2.
+- **Belum teruji:** jendela yang terlihat, mouse di atas tombol, keyboard,
+  VoiceOver, mode gelap, Mac Intel, dan macOS 14 sungguhan.
+- **Status:** bentuk disetujui; bagian 1 dibuat di branch `wasm`, bagian 2–5
+  belum.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 

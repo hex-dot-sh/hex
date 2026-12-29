@@ -40,9 +40,16 @@
 //! once its call returns. So as many workers as the scheduler was given
 //! run tasks, whatever calls are in progress. With [`CALLS`] spares at
 //! work, a new call waits until one of the long calls returns.
+//!
+//! The first worker is the thread that called [`run`], the program's main
+//! thread. Calls that only that thread may make, such as those that open a
+//! window on macOS ([`crate::blocking::on_main`], D418), wait in `main`
+//! until it is between two tasks; it makes them as it makes a blocking
+//! call, so a spare takes its tasks when one lasts.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::io;
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -137,7 +144,13 @@ pub(crate) struct Shared {
     /// of those calls returns.
     full: AtomicBool,
     waiting: Mutex<Vec<Waker>>,
+    /// Calls for the first worker's thread, and how many there are.
+    main: Mutex<VecDeque<MainCall>>,
+    main_waits: AtomicUsize,
 }
+
+/// A call that goes from a task to the main thread.
+pub(crate) type MainCall = Box<dyn FnOnce() + Send>;
 
 thread_local! {
     /// The worker this thread is: its scheduler, its own deque, and its
@@ -244,11 +257,47 @@ impl Shared {
         Some(found.0)
     }
 
-    /// Sleeps until a task is queued or the scheduler stops, or a while.
-    fn sleep(&self) {
+    /// Has the first worker make `call`, after those that wait already.
+    fn call_main(&self, call: MainCall) {
+        {
+            let mut main = self.main.lock().unwrap_or_else(|e| e.into_inner());
+            main.push_back(call);
+            self.main_waits.fetch_add(1, Ordering::SeqCst);
+        }
+        // It may sleep, or wait as a spare; under each mutex, as in
+        // `queued_one`. All are woken, for a notice to one could reach
+        // another worker.
+        {
+            let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
+            self.wakeup.notify_all();
+        }
+        let _guard = self.spares.lock().unwrap_or_else(|e| e.into_inner());
+        self.spare_wanted.notify_all();
+    }
+
+    /// The next call for the worker with the slot `index`, if it is the
+    /// first.
+    #[inline]
+    fn main_call(&self, index: usize) -> Option<MainCall> {
+        if index != 0 || self.main_waits.load(Ordering::SeqCst) == 0 {
+            return None;
+        }
+        let call = self
+            .main
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()?;
+        self.main_waits.fetch_sub(1, Ordering::SeqCst);
+        Some(call)
+    }
+
+    /// Sleeps until a task is queued, a call waits for the worker with the
+    /// slot `index`, or the scheduler stops, or a while.
+    fn sleep(&self, index: usize) {
         let guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
         self.sleepers.fetch_add(1, Ordering::SeqCst);
-        if self.queued.load(Ordering::SeqCst) == 0 && !self.stop.load(Ordering::SeqCst) {
+        let called = index == 0 && self.main_waits.load(Ordering::SeqCst) > 0;
+        if self.queued.load(Ordering::SeqCst) == 0 && !called && !self.stop.load(Ordering::SeqCst) {
             // The timeout is a safety net; a push notifies a sleeper.
             let _ = self.wakeup.wait_timeout(guard, Duration::from_millis(100));
         }
@@ -403,8 +452,9 @@ impl Shared {
 
     /// For a worker a spare runs in place of: gives its tasks to the
     /// others, then waits until it is wanted again, as a spare itself, or
-    /// the scheduler stops.
-    fn step_aside(&self, local: &Worker<Queued>) {
+    /// the scheduler stops. The first worker makes the calls that only it
+    /// can meanwhile.
+    fn step_aside(&self, local: &Worker<Queued>, index: usize) {
         self.empty_next();
         // Counted in `queued` already.
         while let Some(task) = local.pop() {
@@ -427,6 +477,16 @@ impl Shared {
             self.empty_next();
         }
         while spares.wanted == 0 && !self.stop.load(Ordering::SeqCst) {
+            if let Some(call) = self.main_call(index) {
+                spares.parked -= 1;
+                drop(spares);
+                call();
+                // The task that waited for it is in its slot.
+                self.empty_next();
+                spares = self.spares.lock().unwrap_or_else(|e| e.into_inner());
+                spares.parked += 1;
+                continue;
+            }
             spares = self
                 .spare_wanted
                 .wait(spares)
@@ -469,6 +529,23 @@ pub(crate) fn wait_for_a_call() {
         }
         park();
     }
+}
+
+/// Has the main thread make `call`, for the running task, which waits. Gives
+/// `call` back when this is that thread: the task's own worker makes it.
+#[inline(never)]
+pub(crate) fn send_to_main(call: MainCall) -> Option<MainCall> {
+    LOCAL.with(|local| {
+        let local = local.borrow();
+        match local.as_ref() {
+            Some((shared, _, index)) if *index != 0 => {
+                // SAFETY: a worker's scheduler lives while the worker runs.
+                unsafe { (**shared).call_main(call) };
+                None
+            }
+            _ => Some(call),
+        }
+    })
 }
 
 /// Puts `task` in the running worker's own deque. Not inlined: a task can
@@ -532,6 +609,18 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
+        if let Some(call) = shared.main_call(index) {
+            calls += 1;
+            // The task in the slot would wait for the call.
+            let next = take_next();
+            if !next.is_null() {
+                push_local(next);
+            }
+            if !shared.call(index, calls, call) {
+                step_aside(shared);
+            }
+            continue;
+        }
         tick = tick.wrapping_add(1);
         let fair = tick.is_multiple_of(INJECTOR_EVERY);
         let next = LOCAL.with(|local| {
@@ -540,7 +629,7 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
             shared.next(worker, fair)
         });
         let Some(task) = next else {
-            shared.sleep();
+            shared.sleep(index);
             continue;
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
@@ -618,8 +707,8 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
 fn step_aside(shared: &Shared) {
     LOCAL.with(|local| {
         let local = local.borrow();
-        let (_, worker, _) = local.as_ref().expect("on a worker");
-        shared.step_aside(worker);
+        let (_, worker, index) = local.as_ref().expect("on a worker");
+        shared.step_aside(worker, *index);
     });
 }
 
@@ -669,6 +758,8 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         look_now: Condvar::new(),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
+        main: Mutex::new(VecDeque::new()),
+        main_waits: AtomicUsize::new(0),
     });
     let first = new_task(Box::new(main), Arc::as_ptr(&shared))?;
     shared.inject(Box::into_raw(first));

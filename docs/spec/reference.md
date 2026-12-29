@@ -904,6 +904,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
+- **`#[export(main)]`** is for a call that only the program's main thread may make, as macOS demands of windows (D418). The Hex task waits, and other tasks run however long it takes, so it may be the loop of a window. It begins when that thread is free: after an earlier such call, and after a `blocking` one that a task happens to make there. So open a window before other tasks wait in a `blocking` call for what comes from it. In the browser there is one thread, and it is as `#[export]`.
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
@@ -920,7 +921,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 
   - It has one parameter, of any type that crosses the boundary; a `#[record]` or `#[variant]` carries more. It gives nothing back.
   - Rust may store the function, so it cannot change a `let mut` variable (section 5).
-  - In the browser it is called at any time, on the page's main thread. In other programs only while a task is inside an export of the crate, on that task's thread; anywhere else, and in an `#[export(blocking)]`, `call` panics. The task stays on its thread until `call` returns: when the function waits, the thread waits, and another worker takes over its tasks.
+  - In the browser it is called at any time, on the page's main thread. In other programs only while a task is inside an export of the crate, on that task's thread; anywhere else, and in an `#[export(blocking)]` or `#[export(main)]`, `call` panics. The task stays on its thread until `call` returns: when the function waits, the thread waits, and another worker takes over its tasks.
   - A panic of the function passes through `call`, and leaves the export as a Hex panic. In the browser it ends the program.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 
