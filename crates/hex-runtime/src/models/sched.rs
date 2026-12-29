@@ -99,10 +99,10 @@ fn unwatched() -> Arc<Shared> {
     shared
 }
 
-/// What the monitor does when it finds the first worker still in the call
-/// it saw last.
-fn look_once(shared: &Arc<Shared>) {
-    let slot = &shared.slots[0].call;
+/// What the monitor does when it finds the worker with the slot `index`
+/// still in the call it saw last.
+fn look_once(shared: &Arc<Shared>, index: usize) {
+    let slot = &shared.slots[index].call;
     let seen = slot.load(Ordering::Acquire);
     if seen != 0 && seen != REPLACED {
         shared.replace(slot, seen);
@@ -127,7 +127,7 @@ fn a_spare_runs_the_tasks_behind_a_long_call() {
             })
             .unwrap();
             crate::task::call_on_worker(Box::new(move || {
-                elsewhere(move || look_once(&shared));
+                elsewhere(move || look_once(&shared, 0));
                 let mut done = ran.0.lock().unwrap();
                 while !*done {
                     done = ran.1.wait(done).unwrap();
@@ -138,6 +138,53 @@ fn a_spare_runs_the_tasks_behind_a_long_call() {
     });
 }
 
+/// Every worker finds a call that ends only once the last task ran, and so
+/// does the last spare, sent as they begin: it leaves its call for later, and
+/// runs that task.
+fn the_last_spare_stays_out_of_calls(workers: usize) {
+    model(2, move || {
+        run(workers, move || {
+            let shared = unwatched();
+            let ran = Arc::new((Mutex::new(false), Condvar::new()));
+            let until_it_ran = |ran: Arc<(Mutex<bool>, Condvar)>| {
+                let mut done = ran.0.lock().unwrap();
+                while !*done {
+                    done = ran.1.wait(done).unwrap();
+                }
+            };
+            for _ in 0..workers {
+                let ran = ran.clone();
+                spawn(move || {
+                    crate::blocking::blocking(move || until_it_ran(ran)).unwrap();
+                })
+                .unwrap();
+            }
+            let runs = ran.clone();
+            spawn(move || {
+                *runs.0.lock().unwrap() = true;
+                runs.1.notify_all();
+            })
+            .unwrap();
+            crate::task::call_on_worker(Box::new(move || {
+                let index = LOCAL.with(|local| local.borrow().as_ref().unwrap().2);
+                elsewhere(move || look_once(&shared, index));
+                until_it_ran(ran);
+            }));
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn the_last_spare_of_one_worker_stays_out_of_calls() {
+    the_last_spare_stays_out_of_calls(1);
+}
+
+#[test]
+fn the_last_spare_of_two_workers_stays_out_of_calls() {
+    the_last_spare_stays_out_of_calls(2);
+}
+
 /// The call returns as a spare is sent in the worker's place: one of the
 /// two goes on with the task, and no more than one.
 #[test]
@@ -146,7 +193,7 @@ fn a_call_returns_as_a_spare_is_sent() {
         run(1, || {
             let shared = unwatched();
             crate::task::call_on_worker(Box::new(move || {
-                elsewhere(move || look_once(&shared));
+                elsewhere(move || look_once(&shared, 0));
             }));
         })
         .unwrap();

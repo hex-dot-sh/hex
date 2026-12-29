@@ -135,7 +135,7 @@ pub(crate) struct Shared {
     look_now: Condvar,
     /// Whether every spare is at work, in place of a worker in a long
     /// call: a task then waits before its call, in `waiting`, until one
-    /// of those calls returns.
+    /// of those calls returns. Changed under the lock of `spares`.
     full: AtomicBool,
     waiting: Mutex<Vec<Waker>>,
 }
@@ -375,7 +375,6 @@ impl Shared {
         let mut spares = self.spares.lock().unwrap_or_else(|e| e.into_inner());
         let parked = spares.parked > spares.wanted;
         if !parked && spares.unused.is_empty() {
-            self.full.store(true, Ordering::SeqCst);
             return false;
         }
         let replaced = slot.compare_exchange(seen, REPLACED, Ordering::AcqRel, Ordering::Acquire);
@@ -383,11 +382,24 @@ impl Shared {
             // The call returned meanwhile.
             return false;
         }
-        if parked {
+        let unused = if parked {
             spares.wanted += 1;
-            self.spare_wanted.notify_one();
+            None
         } else {
-            let (index, deque) = spares.unused.pop().expect("looked above");
+            spares.unused.pop()
+        };
+        // Set before the last spare goes to work, so that it finds this at
+        // its first task: a task looks here right before its call, on the
+        // worker that will make it. The last spare then makes no call until
+        // some worker is a spare again. So at every moment either there is a
+        // spare, for any worker whose call lasts, or the one sent last runs
+        // tasks, whatever calls the others have begun. This leaves out a
+        // system without a thread to give, and a cancelled task, whose call
+        // does not wait its turn (`blocking_always`).
+        if spares.parked <= spares.wanted && spares.unused.is_empty() {
+            self.full.store(true, Ordering::SeqCst);
+        }
+        if let Some((index, deque)) = unused {
             // Before it runs: what it queues can be stolen at once.
             self.threads.store(index + 1, Ordering::SeqCst);
             let shared = self.clone();
@@ -399,11 +411,8 @@ impl Shared {
                 // steps aside.
                 spares.wanted += 1;
             }
-        }
-        // With the last spare at work, new calls wait: the workers that
-        // run now stay out of calls, and go on running tasks.
-        if spares.parked <= spares.wanted && spares.unused.is_empty() {
-            self.full.store(true, Ordering::SeqCst);
+        } else {
+            self.spare_wanted.notify_one();
         }
         true
     }
