@@ -1,0 +1,43 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(&program)
+---
+error: `Query.insert` must be called with its arguments in order
+  --> test.hex:23:29
+   |
+23 | let a = Query.insert(posts, _)
+   |                             ^ an argument left out
+   |
+   = help: write each argument in its place, or put the call in a function that takes the one left out
+
+error: `Query.insert` must be called with its arguments in order
+  --> test.hex:24:32
+   |
+24 | let b = 5->Query.insert(posts, _)
+   |                                ^ an argument left out
+   |
+   = help: write each argument in its place, or put the call in a function that takes the one left out
+
+error: `Query.insert` must be called with its arguments in order
+  --> test.hex:25:29
+   |
+25 | let c = Query.insert(posts, ...)
+   |                             ^^^ an argument left out
+   |
+   = help: write each argument in its place, or put the call in a function that takes the one left out
+
+error: `Query.filter` must be called with its arguments in order
+  --> test.hex:26:29
+   |
+26 | let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
+   |                             ^ an argument left out
+   |
+   = help: write each argument in its place, or put the call in a function that takes the one left out
+
+error: this is not a query
+  --> test.hex:26:9
+   |
+26 | let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a table or a query
+   |
+   = help: start from the table of a record with `@deriving(Query.Table)`
