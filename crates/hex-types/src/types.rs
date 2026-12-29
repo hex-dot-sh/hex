@@ -936,7 +936,9 @@ impl Subst {
             // back in (T102).
             Type::Con(..) if self.unfold(&ty).is_some() && !self.no_eq_type(&ty) => {
                 let body = self.unfold(&ty).expect("checked");
-                return self.satisfy(&body, traits, origin);
+                // Its own `impl`s are still what runs.
+                let rest = self.through_impls(&ty, traits, origin)?;
+                return self.satisfy(&body, rest, origin);
             }
             Type::Con(TyCon::Named(_), _) if !self.builtin_impls.is_empty() => {
                 let rest = self.through_impls(&ty, traits, origin)?;

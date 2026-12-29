@@ -1,0 +1,35 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(&format!(r#\"{types}let same = make(\"x\") == make(\"y\")\nlet shown = `${{[make(\"x\")]}}`\nlet sorted = make(1) < make(2)\n\"#))"
+---
+list: t<'a> => array<'a>
+make: 'a => t<'a>
+same: bool
+shown: string
+sorted: bool
+
+error: cannot use `==` on `t<string>`
+  --> test.hex:18:12
+   |
+18 | let same = make("x") == make("y")
+   |            ^^^^^^^^^ it contains `string`, which does not implement `Num`
+   |                      -- `==` needs `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `${}` on `array<t<string>>`
+  --> test.hex:19:16
+   |
+19 | let shown = `${[make("x")]}`
+   |                ^^^^^^^^^^^ it contains `string`, which does not implement `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `<` on `t<int>`
+  --> test.hex:20:14
+   |
+20 | let sorted = make(1) < make(2)
+   |              ^^^^^^^ `t<int>` does not implement `Ord`
+   |                      - `<` needs `Ord`
+   |
+   = help: `t<int>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for t<int> = { ... }` next to the type
