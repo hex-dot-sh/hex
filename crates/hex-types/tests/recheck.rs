@@ -6,7 +6,7 @@
 use hex_syntax::ast::SourceModule;
 use hex_syntax::{parse, SourceFile, Span};
 use hex_types::recheck::recheck;
-use hex_types::types::collect_vars;
+use hex_types::types::{collect_vars, DeclBody, TyCon, Type};
 use hex_types::{check, resolve, Checked, DefId, DefKind, Resolution};
 
 struct Program {
@@ -156,4 +156,61 @@ fn a_copied_attribute_with_the_types_of_another_copy() {
     assert_ne!(first.types, last.types);
     (first.types, first.names) = (last.types, last.names);
     insta::assert_snapshot!(program.reports());
+}
+
+const TRAITS: &str = "type point = {x: int, y: int}
+type box<'a> = {v: 'a}
+impl Eq for box<'a> where 'a: Num, 'a: Eq = { let equal = (a, b) => a.v + a.v == b.v + b.v }
+type held = {at: array<box<int>>, p: point}
+let same = (a: 'a, b: 'a): bool where 'a: Eq => a == b
+let points = (a: point, b: point) => a < b
+let helds = (a: held, b: held) => same(a, b)
+let shown = (p: point) => `${p}`
+let sum = (a: 'a, b: 'a): 'a where 'a: Num => a + b
+let three = sum(1, 2)
+";
+
+#[test]
+fn a_type_without_the_trait_that_code_needs_of_it() {
+    assert_eq!(Program::new(TRAITS).reports(), "");
+    let mut reports = Vec::new();
+    // A field that is a function, deep in the type that is compared.
+    let mut program = Program::new(TRAITS);
+    let point = program.def_type("point");
+    let function = Type::Fun(Vec::new(), Box::new(Type::unit()));
+    let DeclBody::Record(fields) = &mut program.checked.types.get_mut(&point).unwrap().body else {
+        panic!("a record");
+    };
+    fields[1].ty = function;
+    reports.push(program.reports());
+    // `@noEq`, as if it had not been seen.
+    let mut program = Program::new(TRAITS);
+    let held = program.def_type("held");
+    program.checked.types.get_mut(&held).unwrap().no_eq = true;
+    reports.push(program.reports());
+    // A generic function that needs more than it says.
+    for name in ["same", "sum"] {
+        let mut program = Program::new(TRAITS);
+        let id = program.def(name);
+        let scheme = program.checked.def_types.get_mut(&id).unwrap();
+        assert!(!scheme.bounds.is_empty());
+        scheme.bounds.clear();
+        reports.push(program.reports());
+    }
+    // An `impl` for a type that has not what it asks.
+    let mut program = Program::new(TRAITS);
+    let held = program.def_type("held");
+    let DeclBody::Record(fields) = &mut program.checked.types.get_mut(&held).unwrap().body else {
+        panic!("a record");
+    };
+    let Type::Con(_, args) = &mut fields[0].ty else {
+        panic!("an array");
+    };
+    let Type::Con(_, args) = &mut args[0] else {
+        panic!("a box");
+    };
+    args[0] = Type::con(TyCon::String);
+    reports.push(program.reports());
+    assert!(reports.iter().all(|r| !r.is_empty()), "{reports:?}");
+    insta::assert_snapshot!(reports.join("\n---\n"));
 }
