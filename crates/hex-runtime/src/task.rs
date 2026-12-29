@@ -48,6 +48,16 @@ pub const HEADER_AT: usize = STACK_ALIGN - HEADER_SIZE;
 /// The lowest usable byte of a stack, from the start of its region.
 pub const STACK_FLOOR: usize = STACK_ALIGN - STACK_SIZE;
 
+/// The bytes at the start of a region that may not be touched: all below
+/// the stack.
+#[cfg(not(feature = "asan"))]
+const GUARD: usize = STACK_FLOOR;
+/// Less of them under AddressSanitizer (D421): the runtime's functions then
+/// have frames several times larger, for which [`RED_ZONE`], a constant in
+/// compiled code, is not enough.
+#[cfg(feature = "asan")]
+const GUARD: usize = 64 << 10;
+
 /// The room a function may still need when it starts (D46): its frame,
 /// the frame of a small function it calls that has no check of its own
 /// because it calls nothing (T197), and the runtime functions they reach.
@@ -146,6 +156,11 @@ struct Kept(usize);
 
 impl Drop for Kept {
     fn drop(&mut self) {
+        // SAFETY: as below; what is mapped there next is not a stack.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::unpoison((self.0 + GUARD) as *const u8, STACK_ALIGN - GUARD)
+        };
         // SAFETY: a region `Stack::new` mapped; no task runs on it.
         unsafe {
             #[cfg(unix)]
@@ -270,6 +285,11 @@ impl Stack {
             }
             None => Stack::map()?,
         };
+        // SAFETY: a region of this stack's own, which no task uses yet.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::unpoison(stack.base.add(GUARD), STACK_ALIGN - GUARD)
+        };
         // SAFETY: the header of a kept or a fresh stack.
         #[cfg(windows)]
         let limit = unsafe { (*stack.header()).limit };
@@ -341,8 +361,7 @@ impl Stack {
         };
         // SAFETY: the guard, everything below the floor, lies inside the
         // region kept above; the floor is a multiple of every page size.
-        let guarded =
-            unsafe { libc::mprotect(base as *mut libc::c_void, STACK_FLOOR, libc::PROT_NONE) };
+        let guarded = unsafe { libc::mprotect(base as *mut libc::c_void, GUARD, libc::PROT_NONE) };
         if guarded != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -367,6 +386,14 @@ impl Stack {
         unsafe { self.base.add(STACK_FLOOR) }
     }
 
+    /// What AddressSanitizer is told of it before a switch to it.
+    #[cfg(feature = "asan")]
+    fn bounds(&self) -> crate::asan::Bounds {
+        // SAFETY: inside the region.
+        let bottom = unsafe { self.base.add(GUARD) };
+        crate::asan::Bounds::new(bottom, STACK_ALIGN - GUARD)
+    }
+
     /// The usable bytes.
     pub fn size(&self) -> usize {
         STACK_SIZE - HEADER_SIZE
@@ -375,6 +402,11 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
+        // SAFETY: as below; the next task to have it unpoisons it.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::poison(self.base.add(GUARD), STACK_ALIGN - GUARD)
+        };
         // The region `new` kept; no task runs on it any more.
         keep(Kept(self.base as usize));
     }
@@ -573,6 +605,9 @@ pub(crate) struct Task {
     /// A call the task switched back to have its worker make, on the
     /// worker's own stack ([`call_on_worker`]).
     pub(crate) call: Option<Call>,
+    /// The stack it was last switched to from, to which it switches back.
+    #[cfg(feature = "asan")]
+    scheduler: crate::asan::Bounds,
 }
 
 /// A call a task has its worker make ([`call_on_worker`]).
@@ -644,7 +679,13 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
     // task switches back to it.
-    unsafe { switch(&mut scheduler, task.sp) };
+    unsafe {
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving(task.stack.bounds(), false);
+        switch(&mut scheduler, task.sp);
+        #[cfg(feature = "asan")]
+        crate::asan::arrived(fake);
+    };
     crate::prof::leave_task(profiled);
     set_running(outer);
     task.state.load(Ordering::Acquire)
@@ -701,6 +742,8 @@ pub(crate) fn new_task(
         panic: None,
         runtime,
         call: None,
+        #[cfg(feature = "asan")]
+        scheduler: crate::asan::Bounds::NONE,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -732,7 +775,13 @@ fn leave(state: u8) {
             // its `wake` (see `park`).
             (*task).state.swap(state, Ordering::AcqRel);
         }
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving((*task).scheduler, state == state::DONE);
         switch(&mut (*task).sp, *running.scheduler);
+        #[cfg(feature = "asan")]
+        {
+            (*task).scheduler = crate::asan::arrived(fake);
+        }
     }
 }
 
@@ -754,7 +803,13 @@ pub(crate) fn call_on_worker(call: Call) {
     unsafe {
         let task = running.task;
         (*task).call = Some(call);
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving((*task).scheduler, false);
         switch(&mut (*task).sp, *running.scheduler);
+        #[cfg(feature = "asan")]
+        {
+            (*task).scheduler = crate::asan::arrived(fake);
+        }
     }
 }
 
@@ -916,6 +971,11 @@ pub(crate) mod slow_wake {
 
 extern "C" fn task_entry(arg: *mut u8) -> ! {
     let task = arg.cast::<Task>();
+    // SAFETY: the first switch to this stack just came here.
+    #[cfg(feature = "asan")]
+    unsafe {
+        (*task).scheduler = crate::asan::arrived(ptr::null_mut());
+    }
     // SAFETY: `arg` is the task `new_task` prepared, alive while it runs.
     let work = unsafe { (*task).work.take() };
     if let Some(work) = work {

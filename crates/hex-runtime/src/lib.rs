@@ -14,6 +14,8 @@
 pub mod alloc;
 pub mod arena;
 pub mod array;
+#[cfg(feature = "asan")]
+pub mod asan;
 pub mod bench;
 pub mod blocking;
 pub mod bytes;

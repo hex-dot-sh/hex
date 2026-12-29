@@ -295,6 +295,10 @@ pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
     let (count, cap, size) = (len(object), field::<u64>(object, CAP).read(), size(object));
     if count == cap {
         let bigger = cap.saturating_mul(2).max(4);
+        // No room to spare in a small array, so that AddressSanitizer sees
+        // a read past its elements, not only past its buffer (D421).
+        #[cfg(feature = "asan")]
+        let bigger = if cap < 1024 { cap + 1 } else { bigger };
         let old = data(object);
         let new = buffer(bigger, size);
         if count > 0 && size > 0 {
