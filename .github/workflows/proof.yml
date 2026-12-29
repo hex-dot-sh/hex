@@ -1,0 +1,42 @@
+# The proof of the rules of Hex's core, in Lean (proof/README.md): it builds,
+# and it stands on nothing but Lean's own axioms. It has nothing to do with
+# the compiler, so it runs only when the proof changes, or by hand.
+name: Proof
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'proof/**'
+      - '.github/workflows/proof.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The release named in lean-toolchain, from its own repository; no
+      # third-party action.
+      - name: Install Lean
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed 's/.*://' proof/lean-toolchain)
+          mkdir -p "$RUNNER_TEMP/dl" "$RUNNER_TEMP/lean"
+          gh release download "$version" --repo leanprover/lean4 \
+            --pattern "lean-${version#v}-linux.tar.zst" --dir "$RUNNER_TEMP/dl"
+          tar --zstd -xf "$RUNNER_TEMP/dl"/*.tar.zst -C "$RUNNER_TEMP/lean" --strip-components 1
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      - name: Check the proof
+        run: proof/check.sh
