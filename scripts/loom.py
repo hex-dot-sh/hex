@@ -126,7 +126,7 @@ def weaken(program, models, places, pool):
         seconds[model] = took(output)
         for place, order in re.findall(r"^weaken (\S+) (\w+)$", output, re.M):
             # What a model does itself proves nothing.
-            if "/models/" in place:
+            if "/models/" in place or "/sync/model.rs" in place:
                 continue
             uses.setdefault((place, order), []).append(model)
 
