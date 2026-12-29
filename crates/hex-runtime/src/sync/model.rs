@@ -24,7 +24,8 @@ pub type HashMap<K, V> = BTreeMap<K, V>;
 ///   It remembers only the last use of each atomic: with two loads by two
 ///   threads, then a store, it would not try the store before the first.
 /// - `HEX_LOOM_WEAKEN=src/file.rs:12:30` makes the use of an atomic at that
-///   place `Relaxed`, to see which model notices ([`ordering`]).
+///   place `Relaxed`, to see which model notices ([`ordering`]); several
+///   places are joined by commas, for two that do the same.
 pub mod atomic {
     pub use loom::sync::atomic::Ordering;
     use std::panic::Location;
@@ -55,8 +56,9 @@ pub mod atomic {
                 }
                 order
             }
-            Some(place) => {
-                if format!("{}:{}:{}", at.file(), at.line(), at.column()).ends_with(place) {
+            Some(places) => {
+                let here = format!("{}:{}:{}", at.file(), at.line(), at.column());
+                if places.split(',').any(|place| here.ends_with(place)) {
                     Ordering::Relaxed
                 } else {
                     order

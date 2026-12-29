@@ -16,7 +16,9 @@ many times, which each says after its name.
 
 `weaken` makes one use of an atomic at a time `Relaxed`, and tells which
 model notices. One that none notices is stronger than it must be, or no model
-asks for it: a thing to look into, not an error, so it fails nothing. It
+asks for it: a thing to look into, not an error, so it fails nothing. Often
+two do the same, and HEX_LOOM_WEAKEN=shared.rs:593:16,shared.rs:603:10, with
+places as this writes them, weakens several for the models that are run. It
 takes about a quarter of an hour, and is not run by CI.
 
 What the runtime takes from `crate::sync` is loom's; what it takes on trust
@@ -70,7 +72,6 @@ def run(program, model, weaken=None):
     """Runs one model in a process of its own; gives whether it passed (or
     `None` when it was still running at the limit), and what it wrote."""
     env = dict(os.environ)
-    env.pop("HEX_LOOM_WEAKEN", None)
     env.setdefault("RUST_BACKTRACE", "0")
     if weaken:
         env["HEX_LOOM_WEAKEN"] = weaken
