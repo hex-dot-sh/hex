@@ -4063,6 +4063,54 @@ let nested: array<array<align>> = [[Center]]
 }
 
 #[test]
+fn a_recursive_function_knows_its_annotations_in_its_body() {
+    // As any other annotated function: a record, a constructor and `{}`
+    // given to it take the types it says, and so does a field of what it
+    // gives; also of the others of an `and`, and of a local function.
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type align = Start | Center | End
+type textAlign = Left | Center | Right
+type opts = {a?: int, b?: string}
+let rec walk = (n: int, at: step): step => {
+  if n <= 0 { return at }
+  walk(n - 1, {x: at.x + 1, y: at.y})
+}
+let rec turn = (n: int, a: align): align => if n == 0 { a } else { turn(n - 1, Center) }
+let rec far = (n: int): cell => if n == 0 { {x: 0, y: 1} } else { {x: far(n - 1).x + 1, y: 2} }
+let rec size = (n: int, o: opts): int => if n == 0 { o.a ?? 7 } else { size(n - 1, {}) }
+let rec ping = (n: int, at: cell): cell => pong(n - 1, ~from={x: at.y, y: at.x}, {x: 1, y: 2})
+and pong = (n: int, ~from: option<cell>=?, at: cell): cell => if n == 0 { from ?? at } else { ping(n, at) }
+let rec given = (n: int, ~at: step={x: 1, y: 2}): int => if n == 0 { at.x } else { given(n - 1, ~at={x: n, y: 2}) }
+let outer = (n: int): step => {
+  let rec inner = (n: int, at: step): step => if n == 0 { at } else { inner(n - 1, {x: at.x * 2, y: 0}) }
+  inner(n, {x: 1, y: 1})
+}
+let rec some = (n: int, f): int => if n == 0 { f(0) } else { some(n - 1, k => f(k) + 1) }
+let rec repeat = (x: 'a, n: int): array<'a> => if n == 0 { [] } else { [x]->Array.concat(repeat(x, n - 1)) }
+let twice = (repeat("a", 2), repeat(1, 2))
+"#
+    ));
+    // A type variable stays the one type its caller chose, and an error in
+    // an annotation is reported once.
+    insta::assert_snapshot!(dump(
+        r#"let rec poly = (x: 'a, n: int): int => if n == 0 { 0 } else { poly("s", n - 1) }
+let rec deeper = (x: 'a, n: int): int => if n == 0 { 0 } else { deeper([x], n - 1) }
+let rec one = (x: 'a): int => other(x)
+and other = (y: 'b): int => one("s")
+let outer = (n: int): int => {
+  let rec inner = (x: 'c, n: int): int => if n == 0 { 0 } else { inner("s", n - 1) }
+  inner(1, n)
+}
+let rec equal = (x: 'a, y: 'a): bool => x == y || equal(y, x)
+let rec text = (n: int): string => text("a")
+let rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)
+"#
+    ));
+}
+
+#[test]
 fn a_shared_constructor_without_an_expected_type_names_its_types() {
     // D331 (2) rule 3: with no expected type, a name that two visible
     // types have is an error that names them and suggests an annotation;

@@ -32242,3 +32242,52 @@ gave up: true true
 Ok([Ok(Some(5)), Ok(Some(5)), Ok(Some(5))])
 "#);
 }
+
+#[test]
+fn a_recursive_function_calls_itself_with_what_its_annotations_say() {
+    // The body of a `let rec` did not know the annotations of the function: a
+    // record that two types fit, a constructor of two types and `{}` were
+    // refused in the call of itself.
+    let run = run(
+        "ownannotations",
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type side = Left | Right(int)
+type turn = Left | Right(int)
+type opts = {name?: string, size?: int}
+
+let rec walk = (n: int, at: step): step => {
+  if n <= 0 { return at }
+  walk(n - 1, {x: at.x + 1, y: at.y})
+}
+let rec flip = (n: int, s: side): side => if n == 0 { s } else { flip(n - 1, Left) }
+let rec far = (n: int): step => if n == 0 { {x: 0, y: 1} } else { {x: far(n - 1).x + 1, y: 2} }
+let rec size = (n: int, o: opts): int => if n == 0 { o.size ?? 7 } else { size(n - 1, {}) }
+let rec ping = (n: int, at: cell): cell =>
+  if n == 0 { at } else { pong(n - 1, {x: at.y, y: at.x}) }
+and pong = (n: int, ~from: option<cell>=?, at: cell): cell =>
+  if n == 0 { from ?? at } else { ping(n - 1, {x: at.x + 1, y: at.y}) }
+let rec largest = (xs: array<'a>, best: 'a): 'a where 'a: Ord =>
+  switch xs {
+  | [] => best
+  | [x, ...rest] => largest(rest, if x > best { x } else { best })
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let rec double = (n: int, at: cell): cell =>
+    if n == 0 { at } else { double(n - 1, {x: at.x * 2, y: 0}) }
+  Console.log((walk(3, {x: 0, y: 0}), flip(2, Right(3)), far(3)))
+  Console.log((size(2, {size: 3}), size(0, {size: 3}), ping(3, {x: 5, y: 6})))
+  Console.log((largest([1, 5, 2], 0), largest(["b", "a"], ""), double(3, {x: 1, y: 1})))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+({x: 3, y: 0}, Left, {x: 3, y: 2})
+(7, 3, {x: 5, y: 7})
+(5, "b", {x: 8, y: 0})
+"#);
+}

@@ -3359,8 +3359,8 @@ impl Checker<'_> {
             .map(|binding| {
                 let ty = match (&binding.annotation, &binding.value.kind) {
                     (Some(annotation), _) => self.type_expr(annotation),
-                    // Its labels, and which are optional, are known before
-                    // its body calls it.
+                    // What it says of its own type is known before its body
+                    // calls it.
                     (None, ExprKind::Function(function)) => self.shape(function),
                     (None, _) => self.subst.fresh(),
                 };
@@ -3393,22 +3393,45 @@ impl Checker<'_> {
         types.iter().for_each(|ty| self.subst.keep_mono(ty));
     }
 
-    /// The type of `function` with every type unknown: a function with
-    /// its labeled parameters, the optional ones marked.
+    /// The type of `function` as its annotations give it, for the calls in
+    /// its own body: with its labeled parameters, the optional ones marked,
+    /// and an unknown type where nothing is written.
     fn shape(&mut self, function: &Function) -> Type {
-        let params = function
-            .params
-            .iter()
-            .map(|param| match &param.kind {
-                ParamKind::Positional { .. } => Param::positional(self.subst.fresh()),
-                ParamKind::Labeled { label, default, .. } => Param {
-                    label: Some(label.text.clone()),
-                    optional: default.is_some(),
-                    ty: self.subst.fresh(),
-                },
-            })
-            .collect();
-        Type::Fun(params, Box::new(self.subst.fresh()))
+        // The errors in the annotations come with the function itself.
+        let reported = self.out.diagnostics.len();
+        let mut written = |annotation: Option<&TypeExpr>| match annotation {
+            Some(annotation) => self.type_expr(annotation),
+            None => self.subst.fresh(),
+        };
+        let mut params = Vec::new();
+        for param in &function.params {
+            params.push(match &param.kind {
+                ParamKind::Positional { annotation, .. } => {
+                    Param::positional(written(annotation.as_ref()))
+                }
+                ParamKind::Labeled {
+                    label,
+                    annotation,
+                    default,
+                } => {
+                    let ty = written(annotation.as_ref());
+                    let optional = matches!(default, Some(ParamDefault::Optional));
+                    Param {
+                        label: Some(label.text.clone()),
+                        optional: default.is_some(),
+                        ty: match ty {
+                            // What a caller gives for `~port: option<int>=?`.
+                            Type::Con(TyCon::Option, mut args) if optional => args.remove(0),
+                            _ if optional && annotation.is_some() => Type::Error,
+                            ty => ty,
+                        },
+                    }
+                }
+            });
+        }
+        let ret = written(function.return_type.as_ref());
+        self.out.diagnostics.truncate(reported);
+        Type::Fun(params, Box::new(ret))
     }
 
     /// Checks `pattern` against the type `ty` of the value it matches, and
