@@ -366,8 +366,21 @@ impl Checker<'_> {
             // derive turns on no other, so the type says it.
             // A type without `Json.Codec` has its error already.
             if let Some(schema) = schema {
-                for (what, ty) in sent {
-                    if !without_codec.contains(&what) && self.lacks_codec(schema, &ty) {
+                let sent = (sent.into_iter())
+                    .filter(|(what, _)| !without_codec.contains(what))
+                    .map(|(what, ty)| (what.to_string(), ty));
+                // An optional parameter has the schema of what it holds.
+                let params = match self.out.types.get(&ctor.id).map(|d| &d.body) {
+                    Some(DeclBody::Record(fields)) => fields.clone(),
+                    _ => Vec::new(),
+                };
+                let params = params.into_iter().map(|p| match p.ty {
+                    Type::Con(TyCon::Option, args) => (p.name, args[0].clone()),
+                    ty => (p.name, ty),
+                });
+                let params = params.map(|(name, ty)| (format!("parameter `{name}`"), ty));
+                for (what, ty) in sent.chain(params) {
+                    if self.lacks_codec(schema, &ty) {
                         let [shown] = self.show(&[&ty]).try_into().expect("one");
                         self.report(
                             Diagnostic::error(

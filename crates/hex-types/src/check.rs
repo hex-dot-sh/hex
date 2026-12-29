@@ -7699,9 +7699,21 @@ impl Checker<'_> {
         let shown = shown.join(".");
         let diagnostic = match &arg.kind {
             ExprKind::Function(function) => match function.params.first().map(|p| &p.kind) {
-                Some(ParamKind::Positional { mutable: true, .. }) => {
-                    self.out.gives_back.insert(arg.span);
-                    return;
+                Some(ParamKind::Positional {
+                    mutable: true,
+                    pattern,
+                    ..
+                }) => {
+                    if matches!(pattern.kind, PatternKind::Var(_)) {
+                        self.out.gives_back.insert(arg.span);
+                        return;
+                    }
+                    Diagnostic::error(
+                        format!("the closure given to `{shown}` must name the value it changes"),
+                        pattern.span,
+                    )
+                    .with_label("a pattern takes copies of its parts, so changes are lost")
+                    .with_help("write `(mut v) => ...`, and set `v` to the new value")
                 }
                 Some(ParamKind::Positional { pattern, .. }) => {
                     let name = match &pattern.kind {

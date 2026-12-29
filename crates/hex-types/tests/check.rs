@@ -2827,6 +2827,7 @@ fn shared_types_and_errors() {
          let inc = (v: state): state => {...v, count: v.count + 1}\n\
          let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\n\
          let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\n\
+         let parts = (s: Shared.t<(int, int)>) => s->Shared.modify((mut (a, b)) => a = b)\n\
          let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\n\
          let inRecord = (a: holder) => a < a\n"
     ));
@@ -4051,12 +4052,14 @@ fn contracts_check_their_routes_and_handlers() {
         r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
 type secret = {key: string}
+type kind = Red | Blue
 
 @deriving(Http.Route)
 type route =
   | @Http.Route.get("/users/:id") User({id: int})
   | @Http.Route.post("/todos") AddTodo
   | @Http.Route.get("/") Home
+  | @Http.Route.get("/kind/:kind") Kind({kind: kind, color?: kind, page?: int})
 
 @deriving(Http.Route)
 type other = | @Http.Route.get("/x") X
@@ -4083,7 +4086,7 @@ type unschemed = {id: int}
 
 @deriving(Http.Contract)
 @routes(route)
-type noSchema = {user: unschemed}
+type noSchema = {user: unschemed, kind: string}
 
 @deriving(Http.Contract)
 @routes(route)
