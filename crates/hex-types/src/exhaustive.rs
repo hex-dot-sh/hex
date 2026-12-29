@@ -112,7 +112,8 @@ impl Domain {
 
     /// Whether its bounds are short enough to show: 8 and 16-bit integers.
     fn narrow(self) -> bool {
-        self.kind == DomainKind::Int && self.max - self.min <= 0xFFFF
+        self.kind == DomainKind::Int
+            && (self.max.checked_sub(self.min)).is_some_and(|size| size <= 0xFFFF)
     }
 
     fn show(self, key: i128) -> String {

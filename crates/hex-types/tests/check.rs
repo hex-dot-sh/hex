@@ -4524,3 +4524,18 @@ let lists = list(make("x")) == ["x"]
     ));
     assert!(!right.contains("error"), "{right}");
 }
+
+#[test]
+fn a_switch_on_128_bits_says_what_it_misses() {
+    // Its size does not fit in an `i128`: a compiler with overflow checks
+    // stopped, and another took the type for a small one.
+    insta::assert_snapshot!(dump(
+        "let a = (n: i128) => switch n {
+| 0i128 => 0
+}
+let b = (n: u128) => switch n {
+| 0u128..5u128 => 0
+}
+"
+    ));
+}
