@@ -4,6 +4,7 @@
 use super::*;
 use crate::scope::Cancel;
 use crate::sync::model;
+use crate::task::park;
 
 /// Runs `f` on a thread that is no worker, as the reactor's.
 fn elsewhere(f: impl FnOnce() + 'static) -> loom::thread::JoinHandle<()> {
@@ -122,7 +123,7 @@ fn a_spare_runs_the_tasks_behind_a_long_call() {
                 runs.1.notify_one();
                 // Waits, with the only spare at work, until the worker in
                 // the call above is a spare itself.
-                wait_for_a_call();
+                assert_eq!(wait_for_a_call(None), Wait::Ready);
             })
             .unwrap();
             crate::task::call_on_worker(Box::new(move || {
@@ -168,9 +169,35 @@ fn a_task_is_woken_as_a_spare_is_free() {
             });
             // Another wake, that is over before the task ends.
             let waking = elsewhere(move || me.wake());
-            scope.run(wait_for_a_call);
+            assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Ready);
             waking.join().unwrap();
             let _ = freeing;
+        })
+        .unwrap();
+    });
+}
+
+/// A task is cancelled as the spare it waits for is free: it goes on with
+/// one of the two, and nothing wakes it after it has ended.
+#[test]
+fn a_task_is_cancelled_as_a_spare_is_free() {
+    model(2, || {
+        run(1, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared: &'static Shared = unsafe { &*scheduler().unwrap() };
+            shared.full.store(true, Ordering::SeqCst);
+            let scope = Cancel::default();
+            let cancelled = scope.clone();
+            let cancelling = elsewhere(move || cancelled.cancel());
+            let freeing = elsewhere(move || {
+                shared.full.store(false, Ordering::SeqCst);
+                shared.wake_waiting();
+            });
+            assert_ne!(scope.run(|| wait_for_a_call(None)), Wait::TimedOut);
+            assert!(shared.waiting.lock().unwrap().is_empty());
+            // The scheduler may not end before they are done with it.
+            cancelling.join().unwrap();
+            freeing.join().unwrap();
         })
         .unwrap();
     });

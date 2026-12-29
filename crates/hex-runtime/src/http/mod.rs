@@ -50,8 +50,9 @@ use std::time::{Duration, Instant};
 use mio::net::{TcpListener, TcpStream};
 use mio::Interest;
 
-use crate::reactor::{register, Registration, Wait};
+use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::task::charge_io;
 use parse::{Chunked, Framing, Reject};
 pub use slot::stream_slot;
 use slot::with_stream;
@@ -556,12 +557,18 @@ impl Server {
         let registration = register(&mut self.listener, Interest::READABLE)?;
         let limits = Arc::new(limits);
         state.accept.run(|| loop {
+            // Connections may come without a pause.
+            if may_go_on(None) == Wait::Cancelled {
+                break;
+            }
             // At the limit of connections (D120, R10): the longest idle one
             // closes, and new ones wait in the kernel's backlog.
             if !crate::conns::wait_for_room(true) {
                 break;
             }
-            match self.listener.accept() {
+            let accepted = self.listener.accept();
+            charge_io(0);
+            match accepted {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
                     let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
@@ -641,6 +648,17 @@ fn wait_tls(registration: &Registration, readable: bool, deadline: Instant) -> R
     }
 }
 
+/// Lets other tasks run once this one has done much without a wait, as a
+/// client that sends without a pause makes it do ([`may_go_on`]); fails
+/// where a wait until `deadline` would.
+fn go_on(deadline: Instant) -> Result<(), Stop> {
+    match may_go_on(Some(deadline)) {
+        Wait::Ready => Ok(()),
+        Wait::TimedOut => Err(Stop::TimedOut),
+        Wait::Cancelled => Err(Stop::Cancelled),
+    }
+}
+
 /// The size of a read from a socket.
 const READ_SIZE: usize = 16 * 1024;
 
@@ -682,6 +700,7 @@ impl Conn {
         };
         if let Some(tls) = self.tls.as_mut() {
             loop {
+                go_on(deadline)?;
                 let step = with_read_buffer(|chunk| {
                     let step = crate::tls::read(tls, stream, chunk);
                     if let crate::tls::Step::Ready(n) = step {
@@ -689,7 +708,9 @@ impl Conn {
                     }
                     step
                 });
+                crate::tls::charge_step(&step);
                 match step {
+                    crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(n) => return Ok(n),
                     crate::tls::Step::Wait(readable) => {
                         wait_tls(&self.registration, readable, deadline)?
@@ -700,6 +721,7 @@ impl Conn {
             }
         }
         loop {
+            go_on(deadline)?;
             let read = with_read_buffer(|chunk| {
                 let mut stream = stream;
                 let read = stream.read(chunk);
@@ -708,6 +730,7 @@ impl Conn {
                 }
                 read
             });
+            charge_io(*read.as_ref().unwrap_or(&0));
             match read {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => return Ok(n),
@@ -730,7 +753,11 @@ impl Conn {
         };
         if let Some(tls) = self.tls.as_mut() {
             loop {
-                match crate::tls::write(tls, stream, &mut bytes) {
+                go_on(deadline)?;
+                let step = crate::tls::write(tls, stream, &mut bytes);
+                crate::tls::charge_step(&step);
+                match step {
+                    crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(_) => return Ok(()),
                     crate::tls::Step::Wait(readable) => {
                         wait_tls(&self.registration, readable, deadline)?
@@ -741,7 +768,10 @@ impl Conn {
             }
         }
         while !bytes.is_empty() {
-            match stream.write(bytes) {
+            go_on(deadline)?;
+            let wrote = stream.write(bytes);
+            charge_io(*wrote.as_ref().unwrap_or(&0));
+            match wrote {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => bytes = &bytes[n..],
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -775,8 +805,11 @@ impl Conn {
         };
         let mut sent = 0;
         while sent < head.len() {
+            go_on(deadline)?;
             let parts = [io::IoSlice::new(&head[sent..]), io::IoSlice::new(body)];
-            match stream.write_vectored(&parts) {
+            let wrote = stream.write_vectored(&parts);
+            charge_io(*wrote.as_ref().unwrap_or(&0));
+            match wrote {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => sent += n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

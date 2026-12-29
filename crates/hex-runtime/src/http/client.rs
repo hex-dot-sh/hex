@@ -41,9 +41,10 @@ use super::parse::Chunked;
 use super::Limits;
 use crate::blocking::with_room;
 use crate::net::{
-    connect_one, record, resolve, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
+    connect_one, record, resolve_until, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
 };
-use crate::reactor::Wait;
+use crate::reactor::{may_go_on, Wait};
+use crate::task::charge_io;
 use crate::tls::Step;
 use crate::value::{
     abi, blob, holding, or_failed, text, texts, Any, Array, Blob, Borrowed, Call, Func, Holding,
@@ -175,6 +176,19 @@ pub(super) fn timed_out() {
     set_last(TIMEOUT, TIMEOUT_MESSAGE.to_string());
 }
 
+/// Lets other tasks run once this one has done much without a wait, as a
+/// server that sends without a pause makes it do ([`may_go_on`]); fails
+/// where a wait until `deadline` would.
+fn go_on(deadline: Option<Instant>) -> Result<(), ()> {
+    match may_go_on(deadline) {
+        Wait::Ready => Ok(()),
+        wait => {
+            waited(wait);
+            Err(())
+        }
+    }
+}
+
 /// Waits for `socket` as a step asks, until `deadline`.
 fn wait_on(socket: &Socket, readable: bool, deadline: Option<Instant>) -> Result<(), ()> {
     let registration = socket.registration.as_ref().ok_or(())?;
@@ -208,6 +222,7 @@ impl Transport {
             return Err(());
         };
         loop {
+            go_on(deadline)?;
             if let Some(tls) = self.tls.as_mut() {
                 let buf = &mut self.buf;
                 let step = super::with_read_buffer(|chunk| {
@@ -217,7 +232,9 @@ impl Transport {
                     }
                     step
                 });
+                crate::tls::charge_step(&step);
                 match step {
+                    Step::Again => {}
                     Step::Ready(n) => return Ok(n),
                     Step::End => return Ok(0),
                     Step::Wait(readable) => self.wait(readable, deadline)?,
@@ -236,6 +253,7 @@ impl Transport {
                 }
                 read
             });
+            charge_io(*read.as_ref().unwrap_or(&0));
             match read {
                 Ok(n) => return Ok(n),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(true, deadline)?,
@@ -258,7 +276,11 @@ impl Transport {
         };
         if let Some(tls) = &mut self.tls {
             loop {
-                match crate::tls::write(tls, stream, &mut data) {
+                go_on(deadline)?;
+                let step = crate::tls::write(tls, stream, &mut data);
+                crate::tls::charge_step(&step);
+                match step {
+                    Step::Again => {}
                     Step::Ready(_) => return Ok(()),
                     Step::Wait(readable) => wait_on(&self.socket, readable, next())?,
                     Step::End => {
@@ -273,7 +295,10 @@ impl Transport {
             }
         }
         while !data.is_empty() {
-            match stream.write(data) {
+            go_on(deadline)?;
+            let wrote = stream.write(data);
+            charge_io(*wrote.as_ref().unwrap_or(&0));
+            match wrote {
                 Ok(0) => {
                     set_last(RESET, "other side closed".to_string());
                     return Err(());
@@ -331,7 +356,11 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
 /// A new connection for `ask`, after its TLS handshake, by `deadline`.
 fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
     crate::system::ignore_sigpipe();
-    let addrs = resolve(ask.host, ask.port).ok_or(())?;
+    let addrs = resolve_until(ask.host, ask.port, deadline).map_err(|wait| {
+        if let Some(wait) = wait {
+            waited(wait);
+        }
+    })?;
     let mut socket = None;
     for (i, addr) in addrs.iter().enumerate() {
         match connect_one(*addr, deadline) {
@@ -380,7 +409,11 @@ fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
     let mut conn = rustls::Connection::Client(conn);
     let stream = transport.socket.stream.as_ref().ok_or(())?;
     loop {
-        match with_room(|| crate::tls::handshake(&mut conn, stream)) {
+        go_on(deadline)?;
+        let step = with_room(|| crate::tls::handshake(&mut conn, stream));
+        crate::tls::charge_step(&step);
+        match step {
+            Step::Again => {}
             Step::Ready(_) => break,
             Step::Wait(readable) => transport.wait(readable, deadline)?,
             Step::End => {

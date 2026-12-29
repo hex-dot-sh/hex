@@ -28967,3 +28967,264 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 {left: {left: 0, right: "none"}, right: {left: "none", right: {item: {left: "none", right: 0}, more: [{left: "none", right: 0}, {left: "none", right: 0}]}}}
 "#);
 }
+
+#[test]
+fn a_client_that_sends_without_a_pause_does_not_hold_a_server() {
+    // The reader of a WebSocket, and that of an HTTP/2 connection, went on
+    // for as long as there was something to read: a client that sent pongs,
+    // or frames HTTP/2 ignores, without a pause held a worker for good, and
+    // a few of them the server, which SIGTERM did not end either. One worker
+    // here, and two such clients.
+    use std::io::{Read, Write};
+    let dir = tls_dir();
+    let secure = free_port().to_string();
+    let served = Served::start_with(
+        "flooded",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let secure = Env.get("SECURE_PORT")->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app =
+    Http.router()
+    ->Http.get("/", _ => Ok(Http.text("ok")))
+    ->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+        while conn->Http.WebSocket.receive->Option.isSome { () }
+      })))
+  let (plain, overTls) = Task.both(
+    () => Http.serve(app, ~port),
+    () => Http.serve(app, ~port=secure, ~tls),
+  )
+  try plain
+  try overTls
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[
+            ("HEX_TLS_DIR", dir.as_str()),
+            ("SECURE_PORT", secure.as_str()),
+            ("HEX_WORKERS", "1"),
+        ],
+    );
+    // An empty pong, masked, again and again until the server closes the
+    // connection, or for 20 s.
+    let port = served.port;
+    let pongs = std::thread::spawn(move || {
+        let mut client = WsClient::open(port, "/ws", "");
+        let pongs = [0x8a, 0x80, 0, 0, 0, 0].repeat(10_000);
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until && client.stream.write_all(&pongs).is_ok() {}
+    });
+    // The same with frames that say a stream's priority.
+    let flood = workdir("h2flood");
+    let file = flood.join("h2flood.hex");
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let socket = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+  // The client's preface and settings.
+  try socket->Tls.Socket.write(try Bytes.fromHex("505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"))
+  try socket->Tls.Socket.write(try Bytes.fromHex("000000040000000000"))
+  let priority = try Bytes.fromHex("0000050200000000010000000001")
+  let many = Bytes.concat(Array.make(5000, priority))
+  Console.log("sending")
+  let until = Date.now() + 20000
+  while Date.now() < until && socket->Tls.Socket.write(many)->Result.isOk { () }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&flood, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut priorities = Command::new(flood.join("h2flood"))
+        .args([&secure, &format!("{dir}/ca.pem")])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = [0; 8];
+    let mut stdout = priorities.stdout.take().unwrap();
+    stdout.read_exact(&mut said).unwrap();
+    assert_eq!(&said, b"sending\n");
+    for _ in 0..8 {
+        let asked = Instant::now();
+        assert!(served.get("GET", "/").ends_with("\n\nok"));
+        let took = asked.elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!pongs.is_finished() && priorities.try_wait().unwrap().is_none());
+    // It ends after the 5 s a WebSocket has to close.
+    let asked = Instant::now();
+    let run = served.stop();
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    assert_eq!(run.stdout, "stopped\n", "{}", run.stderr);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    pongs.join().unwrap();
+    let _ = priorities.wait();
+    let _ = std::fs::remove_dir_all(&flood);
+}
+
+#[test]
+fn a_server_that_sends_without_a_pause_does_not_hold_a_fetch() {
+    // The client's reader waited only when there was nothing to read: with a
+    // body that came faster than it was read, neither `~timeout` nor
+    // `Task.timeout` ended the fetch, and no other task ran on its worker.
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+                // One byte in each chunk.
+                let chunks = b"1\r\nx\r\n".repeat(20_000);
+                let until = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < until && stream.write_all(&chunks).is_ok() {}
+            });
+        }
+    });
+    let run = run_with_env(
+        "fetchflooded",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.unsafeGet(0)
+  let start = Date.now()
+  let timed = Http.fetch(url, ~timeout=Duration.milliseconds(300))->Result.map(_ => ())
+  // Another task ends this one.
+  let stopped = Task.timeout(~ms=300, () => Http.fetch(url)->Result.map(_ => ()))
+  Console.log((timed, stopped, Date.now() - start < 5000))
+  Ok()
+}
+"#,
+        &[&format!("http://127.0.0.1:{port}")],
+        &[("HEX_WORKERS", "1"), ("HEX_FETCH_MAX_BODY", "100000000")],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "(Error(TimedOut), Error(Timeout), true)\n");
+    assert_eq!(run.status, 0);
+}
+
+/// Opens the named pipe at `path` for writing, and closes it, for as long as
+/// `child` runs: each read of it that waits ends.
+#[cfg(unix)]
+fn end_reads_of(path: &Path, child: &mut std::process::Child) {
+    use std::os::unix::fs::OpenOptionsExt;
+    while child.try_wait().unwrap().is_none() {
+        // Fails while nobody reads it.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wait_for_the_turn_of_a_file_call_can_be_cancelled() {
+    // Reads of a named pipe that nobody writes to take every place there is
+    // for calls that block, and the next call waited for one for good: past a
+    // `Task.timeout`, with the program's shutdown behind it. SQLite and name
+    // lookups wait for the same places.
+    use std::io::Read;
+    let dir = workdir("callturns");
+    let pipe = dir.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let file = dir.join("callturns.hex");
+    let source = r#"let late = (what: string, f: () => 'a): unit => {
+  let start = Date.now()
+  let ended = Task.timeout(~ms=100, f)->Result.isError
+  Console.log(`${what}: ${ended} ${Date.now() - start < 3000}`)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  try Fs.writeText(`${dir}/file`, "text")
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table t (k int)")
+  Task.scope(scope => {
+    for _ in 1 to 60 {
+      scope->Task.spawn(() => {
+        let _ = Fs.readText(`${dir}/pipe`)
+      })
+    }
+    Task.sleep(~ms=300)
+    late("read", () => Fs.readText(`${dir}/file`))
+    late("write", () => Fs.writeText(`${dir}/late`, "never"))
+    late("folder", () => Fs.readDir(dir))
+    late("sqlite", () => db->Sql.execute("insert into t values (1)", []))
+    late("lookup", () => Dns.lookup("localhost"))
+    let asked = Http.fetch("http://localhost:1/", ~timeout=Duration.milliseconds(100))
+    Console.log(asked->Result.map(_ => ()))
+    Console.log("waited")
+  })
+  // What was cancelled was not done, and the connection still works.
+  Console.log(Fs.readText(`${dir}/late`)->Result.isError)
+  Console.log((try db->Sql.execute("select count(*) from t", [])).rows)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("callturns"))
+        .arg(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut said = Vec::new();
+    while !said.ends_with(b"waited\n") {
+        let mut byte = [0];
+        // The end of a program that failed.
+        if stdout.read(&mut byte).unwrap() == 0 {
+            break;
+        }
+        said.push(byte[0]);
+    }
+    end_reads_of(&pipe, &mut child);
+    stdout.read_to_end(&mut said).unwrap();
+    let status = child.wait().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(String::from_utf8_lossy(&said), @r"
+    read: true true
+    write: true true
+    folder: true true
+    sqlite: true true
+    lookup: true true
+    Error(TimedOut)
+    waited
+    true
+    [[Int(0)]]
+    ");
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn many_footnotes_take_time_in_proportion() {
+    // Each footnote was looked for among all of them: 16,000 of them took
+    // 40 s, and a text of 300 KB is all it takes.
+    let run = run(
+        "footnotes",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let count = 16000
+  let uses = Array.fromInitializer(count, i => `a[^n${i}]`)->Array.join(" ")
+  let notes = Array.fromInitializer(count, i => `[^n${i}]: note ${i}`)->Array.join("\n\n")
+  let html = Task.timeout(~ms=15000, () => {
+    Markdown.parse(`${uses}\n\n${notes}\n`)->Markdown.toHtml->Html.toString
+  })
+  Console.log(html->Result.map(text => text->String.includes(`note ${count - 1}`)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "Ok(true)\n");
+    assert_eq!(run.status, 0);
+}

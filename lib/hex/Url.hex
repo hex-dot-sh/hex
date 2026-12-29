@@ -631,7 +631,8 @@ let withAuthority = (b: bytes, from: int, scheme: string): option<t> => {
     }
   let bracket = if hostFrom < end && byteAt(b, hostFrom) == 91 { findFrom(b, hostFrom, end, c => c == 93) } else { hostFrom }
   let colon = findFrom(b, bracket, end, c => c == 58)
-  if at >= from && colon == hostFrom {
+  // No host before a port, or after a user name.
+  if colon == hostFrom && (colon < end || at >= from) {
     return None
   }
   let port =
@@ -793,6 +794,8 @@ Url.parse("https://example.com:443/")->Result.map(Url.href) == Ok("https://examp
 Url.parse("ftp://example.com:21/")->Result.map(Url.href) == Ok("ftp://example.com/")
 Url.parse("http://1.2.3.4.5/")->Result.isError == true
 Url.parse("http://[:::1]/")->Result.isError == true
+Url.parse("foo:///a")->Result.map(Url.href) == Ok("foo:///a")
+Url.parse("foo://:443/a")->Result.isError == true
 switch Url.parse("https://example.com/") {
 | Ok(u) => `${u}` == "https://example.com/"
 | Error(_) => false
@@ -1057,21 +1060,36 @@ let withUsername = (u: t, value: string): t =>
 let withPassword = (u: t, value: string): t =>
   if hasCredentials(u) { {...u, password: encode(value, inUserinfoSet)} } else { u }
 
-let withHostname = (u: t, value: string): t => {
+// Where the host written at the start of `b` ends: at a `:` after its
+// brackets, or where the path would start.
+let hostEnd = (b: bytes, special: bool): int => {
+  let n = Bytes.length(b)
+  let bracket = if n > 0 && byteAt(b, 0) == 91 { findFrom(b, 0, n, c => c == 93) } else { 0 }
+  findFrom(b, bracket, n, c => c == 47 || c == 63 || c == 35 || c == 58 || (special && c == 92))
+}
+
+// `u` with the host `b[0, end)`, or `None` when it cannot have it: an empty
+// one fits neither a special scheme nor a port or a user.
+let withHostOf = (u: t, b: bytes, end: int): option<t> => {
   switch u.path {
-  | Opaque(_) => return u
+  | Opaque(_) => return None
   | Segments(_) => ()
   }
-  let b = Bytes.fromString(value)
   let special = isSpecial(u.scheme)
-  let end = findFrom(b, 0, Bytes.length(b), c => c == 47 || c == 63 || c == 35 || c == 58 || (special && c == 92))
   if end == 0 {
-    return if special { u } else { {...u, host: Some("")} }
+    let bare = u.port == None && u.username == "" && u.password == ""
+    return if u.scheme == "file" || !special && bare { Some({...u, host: Some("")}) } else { None }
   }
-  switch parseHost(b, 0, end, special) {
-  | Some(h) => {...u, host: Some(if u.scheme == "file" && h == "localhost" { "" } else { h })}
-  | None => u
-  }
+  parseHost(b, 0, end, special)->Option.map(h => {
+    ...u,
+    host: Some(if u.scheme == "file" && h == "localhost" { "" } else { h }),
+  })
+}
+
+let withHostname = (u: t, value: string): t => {
+  let b = Bytes.fromString(value)
+  let end = hostEnd(b, isSpecial(u.scheme))
+  if byteAt(b, end) == 58 { u } else { withHostOf(u, b, end)->Option.getOr(u) }
 }
 
 let withPort = (u: t, value: option<int>): t =>
@@ -1088,16 +1106,20 @@ let withPort = (u: t, value: option<int>): t =>
 let withHost = (u: t, value: string): t => {
   let b = Bytes.fromString(value)
   let n = Bytes.length(b)
-  let bracket = if n > 0 && byteAt(b, 0) == 91 { findFrom(b, 0, n, c => c == 93) } else { 0 }
-  let colon = findFrom(b, bracket, n, c => c == 58)
-  let named = withHostname(u, textOf(b, 0, colon))
-  if colon >= n {
-    return named
+  let end = hostEnd(b, isSpecial(u.scheme))
+  if byteAt(b, end) != 58 {
+    return withHostOf(u, b, end)->Option.getOr(u)
   }
-  let digits = textOf(b, colon + 1, findFrom(b, colon + 1, n, c => !isDigit(c)))
-  switch Int.parse(digits) {
-  | Some(p) => withPort(named, Some(p))
-  | None => named
+  if end == 0 || u.scheme == "file" {
+    return u
+  }
+  switch withHostOf(u, b, end) {
+  | None => u
+  | Some(named) =>
+    switch Int.parse(textOf(b, end + 1, findFrom(b, end + 1, n, c => !isDigit(c)))) {
+    | Some(p) => withPort(named, Some(p))
+    | None => named
+    }
   }
 }
 
@@ -1197,7 +1219,7 @@ switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
 @inout(0)
 pub let setHost: (t, string) => unit
 /**
-`setHostname(u, value)` changes the host, keeping the port.
+`setHostname(u, value)` changes the host, keeping the port. As JS's setters, it and `setHost` leave `u` as it is when it cannot have that host: an empty one beside a port, or a name with a port here.
 
 ## Examples
 
@@ -1207,6 +1229,10 @@ switch Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top") {
   let mut v = u
   v->Url.setHostname("other.org")
   Url.host(v) == "other.org:8080"
+  v->Url.setHostname("[::1]")
+  Url.host(v) == "[::1]:8080"
+  v->Url.setHostname("")
+  Url.host(v) == "[::1]:8080"
 }
 | Error(_) => false
 }
@@ -1391,19 +1417,56 @@ let formEncode = (text: string): string => {
   out->Bytes.toString->Result.getOr("")
 }
 
+// `b` as text, with U+FFFD where it is not UTF-8, as WHATWG's UTF-8
+// decoder: one for each longest start of a character that breaks off, and
+// one for each byte that starts none.
+let lossy = (b: bytes): string =>
+  switch b->Bytes.toString {
+  | Ok(text) => text
+  | Error(_) => {
+      let n = Bytes.length(b)
+      let mut out = Bytes.withCapacity(n)
+      let mut at = 0
+      while at < n {
+        let first = byteAt(b, at)
+        // How many bytes follow the first one, and the range of the second:
+        // narrower after some, against long forms, surrogates and what is
+        // past U+10FFFF.
+        let (more, low, high) =
+          if first < 128 {
+            (0, 128, 191)
+          } else if first < 194 || first > 244 {
+            (-1, 128, 191)
+          } else if first < 224 {
+            (1, 128, 191)
+          } else if first < 240 {
+            (2, if first == 224 { 160 } else { 128 }, if first == 237 { 159 } else { 191 })
+          } else {
+            (3, if first == 240 { 144 } else { 128 }, if first == 244 { 143 } else { 191 })
+          }
+        let mut end = at + 1
+        while end <= at + more
+          && end < n
+          && byteAt(b, end) >= (if end == at + 1 { low } else { 128 })
+          && byteAt(b, end) <= (if end == at + 1 { high } else { 191 }) {
+          end = end + 1
+        }
+        out->Bytes.append(
+          if end == at + 1 + more { b->Bytes.slice(at, end) } else { Bytes.fromString("\u{fffd}") },
+        )
+        at = end
+      }
+      out->Bytes.toString->Result.getOr("")
+    }
+  }
+
 let formDecode = (b: bytes, from: int, until: int): string => {
   let mut plus = Bytes.withCapacity(until - from)
   for i in from to until - 1 {
     let c = byteAt(b, i)
     plus->Bytes.push(if c == 43 { 32 } else { c })
   }
-  let decoded = percentDecode(plus, 0, Bytes.length(plus))
-  // Bytes that are not UTF-8 are read as Latin-1, where WHATWG puts
-  // U+FFFD.
-  switch decoded->Bytes.toString {
-  | Ok(t) => t
-  | Error(_) => decoded->Bytes.toString(~encoding=Bytes.Latin1)->Result.getOr("")
-  }
+  lossy(percentDecode(plus, 0, Bytes.length(plus)))
 }
 
 /** Name and value pairs in order, as JS's `URLSearchParams`. */
@@ -1520,13 +1583,15 @@ pub module SearchParams = {
   pub let make = (): searchParams => {pairs: []}
 
   /**
-  `fromString(text)` returns the pairs of a query text, with or without its `?`, decoded as `application/x-www-form-urlencoded`.
+  `fromString(text)` returns the pairs of a query text, with or without its `?`, decoded as `application/x-www-form-urlencoded`: `+` is a space, and escaped bytes that are not UTF-8 read as U+FFFD.
 
   ## Examples
 
   ```hex
   let p = Url.SearchParams.fromString("?a=1&b=x+y%21")
   Url.SearchParams.entries(p) == [("a", "1"), ("b", "x y!")]
+  let bad = Url.SearchParams.fromString("k=x%ffy%C3%A9")
+  Url.SearchParams.get(bad, "k") == Some("x\u{fffd}yé")
   ```
   */
   pub let fromString = (text: string): searchParams => paramsOf(text)

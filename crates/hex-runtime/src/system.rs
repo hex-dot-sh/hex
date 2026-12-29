@@ -140,7 +140,7 @@ pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
 /// An open folder, whose entries are reached through it and not by path:
 /// someone else may put a symlink where a folder was a moment ago.
 #[cfg(unix)]
-pub(crate) struct Folder(std::os::fd::OwnedFd);
+pub(crate) struct Folder(std::fs::File);
 
 #[cfg(unix)]
 impl Folder {
@@ -156,12 +156,32 @@ impl Folder {
             let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
             if fd >= 0 {
                 // SAFETY: just opened, and nothing else has it.
-                return Ok(Folder(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }));
+                return Ok(Folder(unsafe { std::fs::File::from_raw_fd(fd) }));
             }
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }
+        }
+    }
+
+    /// Its device and its number there: the same for the same folder, however
+    /// it is reached, for as long as the folder is there.
+    pub(crate) fn id(&self) -> io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.0.metadata()?;
+        Ok((meta.dev(), meta.ino()))
+    }
+
+    /// Makes the folder `name` in it.
+    #[cfg(test)]
+    pub(crate) fn make(&self, name: &str) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let name = c_name(name.as_ref())?;
+        // SAFETY: a string that ends with NUL, and an open folder.
+        match unsafe { libc::mkdirat(self.0.as_raw_fd(), name.as_ptr(), 0o755) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
         }
     }
 

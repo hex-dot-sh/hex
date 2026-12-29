@@ -47,6 +47,17 @@ fn done<T>(result: Result<T, Failed>) -> Result<T, Failure> {
     result.map_err(|(path, e)| failure(&path, &e))
 }
 
+/// Runs `work` on `path` as a blocking call; interrupted when the task is
+/// cancelled before it was its turn, for the stdlib to unwind it.
+fn on_disk<T: Send + 'static>(
+    path: &str,
+    work: impl FnOnce(&Path) -> Result<T, Failed> + Send + 'static,
+) -> Result<T, Failure> {
+    let owned = PathBuf::from(path);
+    let interrupted = || Err((path.to_string(), ErrorKind::Interrupted.into()));
+    done(blocking(move || work(&owned)).unwrap_or_else(interrupted))
+}
+
 /// Makes the folder `path`; with `recursive`, its parents too, and a folder
 /// already there is no error.
 #[export]
@@ -55,15 +66,14 @@ pub fn fs_mkdir(path: &str, recursive: i64) -> Result<i64, Failure> {
     if let Some(memory) = crate::scope::context::<Memory>() {
         return done(mkdir_in(&mut memory.lock(), path, recursive)).map(|()| 0);
     }
-    let path = path.to_string();
-    done(blocking(move || {
+    on_disk(path, move |path| {
         let made = if recursive {
-            std::fs::create_dir_all(&path)
+            std::fs::create_dir_all(path)
         } else {
-            std::fs::create_dir(&path)
+            std::fs::create_dir(path)
         };
-        made.map_err(at(Path::new(&path)))
-    }))
+        made.map_err(at(path))
+    })
     .map(|()| 0)
 }
 
@@ -73,9 +83,7 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
     if let Some(memory) = crate::scope::context::<Memory>() {
         return done(read_dir_in(&memory.lock(), path));
     }
-    let path = path.to_string();
-    done(blocking(move || {
-        let dir = Path::new(&path);
+    on_disk(path, move |dir| {
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(dir).map_err(at(dir))? {
             let entry = entry.map_err(at(dir))?;
@@ -87,7 +95,7 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
-    }))
+    })
 }
 
 /// What `Fs.stat` gives (T216, D223): the size in bytes, the time of the
@@ -122,9 +130,8 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
             None => Err(missing(&k)),
         });
     }
-    let path = path.to_string();
-    done(blocking(move || {
-        let meta = std::fs::metadata(&path).map_err(at(Path::new(&path)))?;
+    on_disk(path, move |path| {
+        let meta = std::fs::metadata(path).map_err(at(path))?;
         let modified = meta
             .modified()
             .ok()
@@ -135,7 +142,7 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
             modified,
             dir: i64::from(meta.is_dir()),
         })
-    }))
+    })
 }
 
 /// `path` with every symlink and `.` and `..` resolved, which must be
@@ -152,12 +159,11 @@ pub fn fs_real_path(path: &str) -> Result<String, Failure> {
             Err(missing(&k))
         });
     }
-    let path = path.to_string();
-    done(blocking(move || {
-        std::fs::canonicalize(&path)
+    on_disk(path, move |path| {
+        std::fs::canonicalize(path)
             .map(|p| p.to_string_lossy().into_owned())
-            .map_err(at(Path::new(&path)))
-    }))
+            .map_err(at(path))
+    })
 }
 
 /// Removes the file or symlink at `path`, or the folder with what is in
@@ -168,17 +174,16 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
     if let Some(memory) = crate::scope::context::<Memory>() {
         return done(remove_in(&mut memory.lock(), path, recursive)).map(|()| 0);
     }
-    let path = PathBuf::from(path);
-    done(blocking(move || {
-        let meta = std::fs::symlink_metadata(&path).map_err(at(&path))?;
+    on_disk(path, move |path| {
+        let meta = std::fs::symlink_metadata(path).map_err(at(path))?;
         if !meta.is_dir() {
-            return std::fs::remove_file(&path).map_err(at(&path));
+            return std::fs::remove_file(path).map_err(at(path));
         }
         if !recursive {
-            return Err(at(&path)(os(libc::EISDIR)));
+            return Err(at(path)(os(libc::EISDIR)));
         }
-        remove_tree(&path)
-    }))
+        remove_tree(path)
+    })
     .map(|()| 0)
 }
 
@@ -187,36 +192,130 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
 /// out of the tree (CVE-2022-21658 in Rust's own).
 #[cfg(unix)]
 fn remove_tree(dir: &Path) -> Result<(), Failed> {
-    let folder = Folder::open(None, dir.as_os_str()).map_err(at(dir))?;
-    empty(folder, dir)?;
+    let mut path = dir.to_path_buf();
+    let mut tree = Descent::new(dir).map_err(at(dir))?;
+    // No call for each level either, so that a tree may be as deep as it
+    // likes.
+    while let Some(name) = tree.next_name() {
+        path.push(&name);
+        let folder = tree.folder();
+        match Folder::open(Some(folder), &name) {
+            Ok(inner) => tree.enter(inner, name).map_err(at(&path))?,
+            // A file or a symlink; and what may not be opened may be an
+            // empty folder that can still be removed.
+            Err(error) => {
+                match folder.remove(&name, false) {
+                    Ok(()) => {}
+                    Err(_) if error.kind() == ErrorKind::PermissionDenied => {
+                        folder.remove(&name, true).map_err(|_| at(&path)(error))?;
+                    }
+                    Err(_) if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
+                        return Err(at(&path)(error))
+                    }
+                    Err(error) => return Err(at(&path)(error)),
+                }
+                path.pop();
+            }
+        }
+        // Up from each folder that has nothing left.
+        while let Some(name) = tree.leave().map_err(at(&path))? {
+            tree.folder().remove(&name, true).map_err(at(&path))?;
+            path.pop();
+        }
+    }
     std::fs::remove_dir(dir).map_err(at(dir))
 }
 
-/// Removes what is in `folder`, whose path is `dir`.
+/// How many of the folders down to where a [`Descent`] is stay open.
 #[cfg(unix)]
-fn empty(folder: Folder, dir: &Path) -> Result<(), Failed> {
-    for name in folder.names().map_err(at(dir))? {
-        let path = dir.join(&name);
-        match Folder::open(Some(&folder), &name) {
-            Ok(inner) => {
-                empty(inner, &path)?;
-                folder.remove(&name, true).map_err(at(&path))?;
-            }
-            // A file or a symlink; and what may not be opened may be an
-            // empty folder that can still be removed.
-            Err(error) => match folder.remove(&name, false) {
-                Ok(()) => {}
-                Err(_) if error.kind() == ErrorKind::PermissionDenied => {
-                    folder.remove(&name, true).map_err(|_| at(&path)(error))?;
-                }
-                Err(_) if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
-                    return Err(at(&path)(error))
-                }
-                Err(error) => return Err(at(&path)(error)),
-            },
+const OPEN_FOLDERS: usize = 16;
+
+/// A way down through open folders, from a tree's top to one inside it.
+///
+/// Only the last [`OPEN_FOLDERS`] of them are open, so that a deep tree
+/// does not take a descriptor for each level. The way back to one above
+/// them is through the `..` of the folder below it, which leads elsewhere
+/// if someone has moved that folder: what it leads to must be the folder
+/// that was open before, by its device and number.
+#[cfg(unix)]
+struct Descent(Vec<Level>);
+
+#[cfg(unix)]
+struct Level {
+    folder: Opened,
+    /// What is still to be looked at in it.
+    names: std::vec::IntoIter<std::ffi::OsString>,
+    /// Its name in the folder above.
+    name: std::ffi::OsString,
+}
+
+#[cfg(unix)]
+enum Opened {
+    Now(Folder),
+    /// It was, and this is the folder it must be again.
+    Before((u64, u64)),
+}
+
+#[cfg(unix)]
+impl Descent {
+    fn new(dir: &Path) -> std::io::Result<Descent> {
+        let mut tree = Descent(Vec::new());
+        tree.enter(Folder::open(None, dir.as_os_str())?, Default::default())?;
+        Ok(tree)
+    }
+
+    /// The folder it is in.
+    fn folder(&self) -> &Folder {
+        match self.0.last() {
+            Some(Level {
+                folder: Opened::Now(folder),
+                ..
+            }) => folder,
+            _ => unreachable!("the last folder of a descent is open"),
         }
     }
-    Ok(())
+
+    /// The next name in the folder it is in.
+    fn next_name(&mut self) -> Option<std::ffi::OsString> {
+        self.0.last_mut()?.names.next()
+    }
+
+    /// Goes down into `folder`, which has `name` in the one it is in.
+    fn enter(&mut self, folder: Folder, name: std::ffi::OsString) -> std::io::Result<()> {
+        let names = folder.names()?.into_iter();
+        self.0.push(Level {
+            folder: Opened::Now(folder),
+            names,
+            name,
+        });
+        if let Some(far) = self.0.len().checked_sub(OPEN_FOLDERS + 1) {
+            let far = &mut self.0[far].folder;
+            if let Opened::Now(folder) = far {
+                *far = Opened::Before(folder.id()?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Goes up from the folder it is in when nothing is left in it, and
+    /// gives its name in the one above, which can then remove it. `None`
+    /// when something is left, or at the top.
+    fn leave(&mut self) -> std::io::Result<Option<std::ffi::OsString>> {
+        let [.., above, last] = &mut self.0[..] else {
+            return Ok(None);
+        };
+        if last.names.len() > 0 {
+            return Ok(None);
+        }
+        if let (Opened::Before(id), Opened::Now(folder)) = (&above.folder, &last.folder) {
+            let up = Folder::open(Some(folder), "..".as_ref())?;
+            if up.id()? != *id {
+                return Err(std::io::Error::other("Moved while it was being removed"));
+            }
+            above.folder = Opened::Now(up);
+        }
+        Ok(self.0.pop().map(|level| level.name))
+    }
 }
 
 #[cfg(windows)]
@@ -241,20 +340,20 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
     if let Some(memory) = crate::scope::context::<Memory>() {
         return done(copy_in(&mut memory.lock(), source, destination)).map(|()| 0);
     }
-    let (source, destination) = (PathBuf::from(source), PathBuf::from(destination));
-    done(blocking(move || {
-        let meta = std::fs::symlink_metadata(&source).map_err(at(&source))?;
+    let destination = PathBuf::from(destination);
+    on_disk(source, move |source| {
+        let meta = std::fs::symlink_metadata(source).map_err(at(source))?;
         if meta.is_dir() {
-            if inside(&source, &destination) {
+            if inside(source, &destination) {
                 return Err(at(&destination)(os(libc::EINVAL)));
             }
-            return copy_tree(&source, &destination);
+            return copy_tree(source, &destination);
         }
         if let Some(dir) = destination.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(at(dir))?;
         }
-        copy_one(&source, &destination, meta.file_type())
-    }))
+        copy_one(source, &destination, meta.file_type())
+    })
     .map(|()| 0)
 }
 
@@ -287,23 +386,29 @@ fn inside(source: &Path, destination: &Path) -> bool {
     full.starts_with(&source)
 }
 
+/// Copies the folder `source` with what is in it to `destination`. Each
+/// folder is read to its end before one inside it is opened, so a deep tree
+/// takes no more descriptors, and no more stack, than a flat one.
 fn copy_tree(source: &Path, destination: &Path) -> Result<(), Failed> {
-    match std::fs::symlink_metadata(destination) {
-        Ok(meta) if !meta.is_dir() => return Err(at(destination)(os(libc::ENOTDIR))),
-        Ok(_) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            std::fs::create_dir_all(destination).map_err(at(destination))?
+    let mut left = vec![(source.to_path_buf(), destination.to_path_buf())];
+    while let Some((source, destination)) = left.pop() {
+        match std::fs::symlink_metadata(&destination) {
+            Ok(meta) if !meta.is_dir() => return Err(at(&destination)(os(libc::ENOTDIR))),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                std::fs::create_dir_all(&destination).map_err(at(&destination))?
+            }
+            Err(e) => return Err(at(&destination)(e)),
         }
-        Err(e) => return Err(at(destination)(e)),
-    }
-    for entry in std::fs::read_dir(source).map_err(at(source))? {
-        let entry = entry.map_err(at(source))?;
-        let (from, to) = (entry.path(), destination.join(entry.file_name()));
-        let kind = entry.file_type().map_err(at(&from))?;
-        if kind.is_dir() {
-            copy_tree(&from, &to)?;
-        } else {
-            copy_one(&from, &to, kind)?;
+        for entry in std::fs::read_dir(&source).map_err(at(&source))? {
+            let entry = entry.map_err(at(&source))?;
+            let (from, to) = (entry.path(), destination.join(entry.file_name()));
+            let kind = entry.file_type().map_err(at(&from))?;
+            if kind.is_dir() {
+                left.push((from, to));
+            } else {
+                copy_one(&from, &to, kind)?;
+            }
         }
     }
     Ok(())
@@ -568,6 +673,72 @@ mod tests {
         assert_eq!(std::fs::read(p("kept/a.txt")).unwrap(), b"a");
         assert!(p("kept/deep").is_dir());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Makes `levels` folders one in the other below `top`, further down
+    /// than a path can name, with an empty one beside each.
+    #[cfg(unix)]
+    fn deep(top: &Path, levels: usize) {
+        std::fs::create_dir_all(top).unwrap();
+        let mut folder = Folder::open(None, top.as_os_str()).unwrap();
+        for _ in 0..levels {
+            folder.make("d").unwrap();
+            folder = Folder::open(Some(&folder), "d".as_ref()).unwrap();
+            folder.make("e").unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deep_tree_is_removed_with_few_folders_open() {
+        let root = std::env::temp_dir().join(format!("hex-dir-deep-{}", std::process::id()));
+        let _ = remove_tree(&root);
+        deep(&root, 400);
+        let mut tree = Descent::new(&root).unwrap();
+        for _ in 0..400 {
+            let inner = Folder::open(Some(tree.folder()), "d".as_ref()).unwrap();
+            tree.enter(inner, "d".into()).unwrap();
+        }
+        let open = |tree: &Descent| {
+            let now = |level: &&Level| matches!(level.folder, Opened::Now(_));
+            tree.0.iter().filter(now).count()
+        };
+        assert_eq!(open(&tree), OPEN_FOLDERS);
+        drop(tree);
+        assert_eq!(fs_remove(&root.to_string_lossy(), 1), Ok(0));
+        assert!(!root.exists());
+    }
+
+    /// The way back up is through `..`, so a folder that someone moves
+    /// meanwhile must not lead the removal to where it is now.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_moved_out_of_a_tree_does_not_lead_out_of_it() {
+        let root = std::env::temp_dir().join(format!("hex-dir-moved-{}", std::process::id()));
+        let _ = remove_tree(&root);
+        deep(&root.join("tree"), OPEN_FOLDERS + 4);
+        std::fs::create_dir_all(root.join("kept/d")).unwrap();
+        let mut tree = Descent::new(&root.join("tree")).unwrap();
+        for _ in 0..OPEN_FOLDERS + 4 {
+            let inner = Folder::open(Some(tree.folder()), "d".as_ref()).unwrap();
+            tree.enter(inner, "d".into()).unwrap();
+        }
+        // The highest folder that is still open, and the one it was in.
+        let moved = root.join("tree").join("d/".repeat(5));
+        std::fs::rename(moved, root.join("kept/d")).unwrap();
+        let left = loop {
+            tree.0.last_mut().unwrap().names = Vec::new().into_iter();
+            match tree.leave() {
+                Ok(Some(_)) => {}
+                end => break end,
+            }
+        };
+        assert_eq!(tree.0.len(), 6);
+        assert_eq!(
+            left.unwrap_err().to_string(),
+            "Moved while it was being removed"
+        );
+        assert_eq!(fs_remove(&root.to_string_lossy(), 1), Ok(0));
     }
 
     #[test]

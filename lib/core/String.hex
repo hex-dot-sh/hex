@@ -27,12 +27,13 @@ String.length("é") == 2
 */
 pub let length: string => int
 /**
-`trim(text)` returns `text` without the white space at either end.
+`trim(text)` returns `text` without the white space at either end: what JS takes as white space, so also a no-break space and a byte order mark (U+FEFF).
 
 ## Examples
 
 ```hex
 "  hi \n"->String.trim == "hi"
+"\u{feff}hi\u{a0}"->String.trim == "hi"
 ```
 */
 pub let trim: string => string
@@ -197,6 +198,7 @@ let repeated: (string, int) => string
 ```hex
 "ab"->String.repeat(3) == "ababab"
 "ab"->String.repeat(0) == ""
+""->String.repeat(2305843009213693953) == ""
 Task.isolate(() => "ab"->String.repeat(0 - 1)) == Error({
   message: "repeat count -1 is negative",
 })

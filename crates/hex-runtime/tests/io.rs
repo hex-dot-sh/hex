@@ -3,12 +3,13 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use hex_runtime::blocking::blocking;
+use hex_runtime::blocking::{blocking, blocking_always, blocking_until, with_room};
 use hex_runtime::reactor::{after, register, sleep};
 use hex_runtime::sched::{run, spawn};
+use hex_runtime::scope::Cancel;
 use mio::net::{TcpListener, TcpStream};
 use mio::Interest;
 
@@ -202,7 +203,7 @@ fn a_blocking_call_does_not_hold_up_its_worker() {
             std::thread::sleep(Duration::from_millis(100));
             42
         });
-        l.lock().unwrap().push(if value == 42 {
+        l.lock().unwrap().push(if value == Some(42) {
             "blocking done"
         } else {
             "wrong"
@@ -230,11 +231,11 @@ fn a_task_woken_while_every_worker_is_in_a_call_still_runs() {
         sleep(Duration::from_millis(5));
         let other = l.clone();
         spawn(move || {
-            blocking(|| std::thread::sleep(Duration::from_millis(300)));
+            blocking(|| std::thread::sleep(Duration::from_millis(300))).unwrap();
             other.lock().unwrap().push("call done");
         })
         .unwrap();
-        blocking(|| std::thread::sleep(Duration::from_millis(300)));
+        blocking(|| std::thread::sleep(Duration::from_millis(300))).unwrap();
         l.lock().unwrap().push("call done");
     })
     .unwrap();
@@ -253,7 +254,8 @@ fn a_blocking_call_runs_on_its_workers_stack() {
             let here = 0u8;
             let region = hex_runtime::task::header_of(std::ptr::addr_of!(here) as usize);
             (hex_runtime::task::stack_room(), region as usize)
-        });
+        })
+        .unwrap();
         assert_eq!(room, usize::MAX);
         assert_ne!(there, task);
     })
@@ -268,7 +270,7 @@ fn a_panic_in_a_blocking_call_reaches_the_task() {
         let result = std::panic::catch_unwind(|| blocking(|| -> u8 { panic!("boom") }));
         *c.lock().unwrap() = result.is_err();
         // The worker still makes calls.
-        assert_eq!(blocking(|| 7), 7);
+        assert_eq!(blocking(|| 7), Some(7));
     })
     .unwrap();
     assert!(*caught.lock().unwrap());
@@ -290,7 +292,7 @@ fn many_tasks_make_short_calls_and_each_gets_its_own_answer() {
             spawn(move || {
                 for call in 0..CALLS {
                     let want = task * CALLS + call;
-                    assert_eq!(blocking(move || want), want);
+                    assert_eq!(blocking(move || want), Some(want));
                     s.fetch_add(want, Ordering::Relaxed);
                 }
                 d.fetch_add(1, Ordering::Relaxed);
@@ -310,7 +312,7 @@ fn calls_arrive_one_at_a_time() {
     run(2, move || {
         for n in 0..50 {
             sleep(Duration::from_millis(1));
-            assert_eq!(blocking(move || n + 1), n + 1);
+            assert_eq!(blocking(move || n + 1), Some(n + 1));
         }
     })
     .unwrap();
@@ -337,7 +339,8 @@ fn more_calls_than_spares_wait_their_turn() {
                     m.fetch_max(now, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(30));
                     r.fetch_sub(1, Ordering::SeqCst);
-                });
+                })
+                .unwrap();
                 d.fetch_add(1, Ordering::Relaxed);
             })
             .unwrap();
@@ -352,9 +355,57 @@ fn more_calls_than_spares_wait_their_turn() {
 }
 
 #[test]
+fn a_cancelled_task_does_not_wait_for_its_turn() {
+    // Calls that do not end take every spare; one more that waits its turn
+    // is not made when its task is cancelled. What only computes needs no
+    // turn, and what must be done waits for none once it is cancelled.
+    const CALLS: usize = 20;
+    let end = Arc::new((Mutex::new(false), Condvar::new()));
+    run(2, move || {
+        for _ in 0..CALLS {
+            let end = end.clone();
+            spawn(move || {
+                let _ = blocking(move || {
+                    let mut ended = end.0.lock().unwrap();
+                    while !*ended {
+                        ended = end.1.wait(ended).unwrap();
+                    }
+                });
+            })
+            .unwrap();
+        }
+        // Until a call has to wait.
+        let soon = || Some(Instant::now() + Duration::from_millis(50));
+        while blocking_until(soon(), || ()).is_ok() {
+            sleep(Duration::from_millis(1));
+        }
+        let scope = Cancel::default();
+        let alarm = {
+            let scope = scope.clone();
+            after(Duration::from_millis(50), move || scope.cancel())
+        };
+        let ran = Arc::new(AtomicUsize::new(0));
+        let r = ran.clone();
+        let started = Instant::now();
+        let made = scope.run(move || blocking(move || r.fetch_add(1, Ordering::SeqCst)));
+        assert_eq!(made, None);
+        assert_eq!(ran.load(Ordering::SeqCst), 0);
+        assert_eq!(scope.run(|| blocking_always(|| 7)), 7);
+        assert_eq!(with_room(|| 8), 8);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        alarm.stop();
+        *end.0.lock().unwrap() = true;
+        end.1.notify_all();
+        // The turn comes again.
+        assert_eq!(blocking(|| 9), Some(9));
+    })
+    .unwrap();
+}
+
+#[test]
 fn outside_a_task_these_just_block() {
     let before = Instant::now();
     sleep(Duration::from_millis(10));
     assert!(before.elapsed() >= Duration::from_millis(10));
-    assert_eq!(blocking(|| 5), 5);
+    assert_eq!(blocking(|| 5), Some(5));
 }

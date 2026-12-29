@@ -13668,3 +13668,25 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Opsi lain:** `self.name` memuat argumennya; itu mengubah derive yang sudah
   ada, seperti nama tabel.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D436. Pembaca yang memberi giliran, dan tempat koneksi HTTP/2
+- **Konteks:** klien yang mengirim tanpa jeda menahan worker selamanya: pembaca
+  WebSocket dan HTTP/2 baru menunggu kalau tidak ada yang bisa dibaca, dan hanya
+  saat menunggu task lain berjalan serta pembatalan dan tenggat terlihat. Handler
+  HTTP/2 tetap berjalan sesudah kliennya pergi, sementara tempat koneksinya sudah
+  bebas. Panggilan berkas yang menunggu giliran tidak bisa dibatalkan.
+- **Yang dibuat:**
+  1. Baca dan tulis soket di runtime mengurangi jatah task yang sama dengan kode
+     Hex (D30): 250 per panggilan sistem ditambah satu per 8 byte. Saat habis,
+     task lain berjalan, lalu pembatalan dan tenggat dicek.
+  2. Koneksi HTTP/2 memegang tempatnya sampai semua handler-nya selesai. Handler
+     tidak dibatalkan saat klien pergi, sama seperti HTTP/1.1.
+  3. Panggilan yang masih menunggu giliran batal bersama task-nya. Export
+     `blocking` dari task yang sudah dibatalkan langsung dijalankan, untuk kode
+     yang membatalkan sesuatu, seperti rollback sebuah driver.
+  4. Data deflate yang menyalin dari sebelum awalnya adalah `InvalidData`.
+     `miniz_oxide` tidak memeriksa jaraknya, jadi awal data dibuka dua kali kalau
+     32 KB pertama hasilnya berisi byte nol.
+- **Masih terbuka:** batas handler untuk seluruh server (sekarang tempat koneksi
+  kali 256).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

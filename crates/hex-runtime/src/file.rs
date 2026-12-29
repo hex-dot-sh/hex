@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use hex_ffi::{export, opaque, record, Bytes};
 
-use crate::blocking::blocking;
+use crate::blocking::blocking_io;
 use crate::fs::{describe, key, Memory};
 
 /// The modes, as `lib/hex/Fs.hex` numbers `Fs.mode`: Node's `'r'`, `'w'`,
@@ -127,7 +127,7 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
     };
     let opened = {
         let path = path.clone();
-        blocking(move || options.open(path))
+        blocking_io(move || options.open(path))
     };
     match opened {
         Ok(file) => Ok(OpenFile {
@@ -184,7 +184,7 @@ fn with<R: Send + 'static>(
     let done = match &file.place {
         Place::Disk(shared) => {
             let shared = shared.clone();
-            blocking(move || disk(&mut lock(&shared)))
+            blocking_io(move || disk(&mut lock(&shared)))
         }
         Place::Memory(m) => {
             let mut m = lock(m);

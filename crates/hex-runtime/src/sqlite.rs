@@ -747,8 +747,9 @@ pub fn sqlite_execute(
     loop {
         let lent = Lent::wait(&db.shared)?;
         asked = match blocking(move || run(lent, turn, asked)) {
-            Ran::Done(answer) => return answer,
-            Ran::NeedsTurn(asked) => asked,
+            Some(Ran::Done(answer)) => return answer,
+            Some(Ran::NeedsTurn(asked)) => asked,
+            None => return Err(cancelled()),
         };
         turn = Some(Writing::wait(&db.shared)?);
     }
@@ -766,6 +767,7 @@ pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failur
         drop(turn);
         done.map(|()| 0)
     })
+    .unwrap_or_else(|| Err(cancelled()))
 }
 
 /// A connection inside `BEGIN IMMEDIATE`, as Turso's write transaction.
@@ -808,6 +810,7 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
             migration,
         })
     })
+    .unwrap_or_else(|| Err(cancelled()))
 }
 
 /// The references of a migration that name no row, as `PRAGMA

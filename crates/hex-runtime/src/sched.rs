@@ -46,12 +46,13 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::reactor::Wait;
 use crate::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use crate::sync::deque::{Injector, Steal, Stealer, Worker};
 use crate::sync::{locals, wait_a_while, Builder, Condvar, Mutex};
-use crate::task::{new_task, park, resume, state, Call, Task, Waker};
+use crate::task::{new_task, resume, state, Call, Task, Waker};
 
 /// How often a worker takes from the injector before its own deque.
 const INJECTOR_EVERY: u32 = 61;
@@ -452,37 +453,36 @@ impl Shared {
 }
 
 /// Before a blocking call of the running task: waits while [`CALLS`]
-/// long calls are in progress, each with a spare in its worker's place.
-pub(crate) fn wait_for_a_call() {
+/// long calls are in progress, each with a spare in its worker's place,
+/// until `deadline` if there is one. `Ready` when the call may be made.
+pub(crate) fn wait_for_a_call(deadline: Option<Instant>) -> Wait {
     let Some(shared) = scheduler() else {
-        return;
+        return Wait::Ready;
     };
     // SAFETY: a worker's scheduler lives while the worker runs.
     let shared = unsafe { &*shared };
     if !shared.full.load(Ordering::Relaxed) {
-        return;
+        return Wait::Ready;
     }
     let Some(waker) = Waker::current() else {
-        return;
+        return Wait::Ready;
     };
-    let mut listed = false;
-    loop {
-        {
-            let mut waiting = shared.waiting.lock().unwrap_or_else(|e| e.into_inner());
-            if !shared.full.load(Ordering::SeqCst) {
-                // Not left in the list, where it would be woken after
-                // the task has ended.
-                waiting.retain(|w| *w != waker);
-                return;
-            }
-            // The monitor takes the whole list when it wakes it.
-            if !listed || !waiting.contains(&waker) {
-                waiting.push(waker);
-                listed = true;
-            }
+    let waiting = || shared.waiting.lock().unwrap_or_else(|e| e.into_inner());
+    let wait = crate::reactor::park_until(deadline, || {
+        let mut waiting = waiting();
+        if !shared.full.load(Ordering::SeqCst) {
+            return true;
         }
-        park();
-    }
+        // The one that frees a spare takes the whole list when it wakes it.
+        if !waiting.contains(&waker) {
+            waiting.push(waker);
+        }
+        false
+    });
+    // Not left in the list, where it would be woken after the task has
+    // ended.
+    waiting().retain(|w| *w != waker);
+    wait
 }
 
 /// Puts `task` in the running worker's own deque. Not inlined: a task can
@@ -805,12 +805,38 @@ mod tests {
                 slow_wake::until_waking();
                 me.wake();
             });
-            wait_for_a_call();
+            assert_eq!(wait_for_a_call(None), Wait::Ready);
             slow_wake::over();
             freeing.join().unwrap();
             waking.join().unwrap();
         })
         .unwrap();
         assert!(!slow_wake::went_on());
+    }
+
+    #[test]
+    fn a_wait_for_a_call_ends_with_its_task_or_at_its_deadline() {
+        run(2, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared = unsafe { &*scheduler().unwrap() };
+            // As if every spare ran, and none came back.
+            shared.full.store(true, Ordering::SeqCst);
+            let scope = crate::scope::Cancel::default();
+            let alarm = {
+                let scope = scope.clone();
+                crate::reactor::after(Duration::from_millis(20), move || scope.cancel())
+            };
+            assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Cancelled);
+            // It is cancelled already: at once.
+            assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Cancelled);
+            alarm.stop();
+            let deadline = Instant::now() + Duration::from_millis(20);
+            assert_eq!(wait_for_a_call(Some(deadline)), Wait::TimedOut);
+            assert!(Instant::now() >= deadline);
+            assert!(shared.waiting.lock().unwrap().is_empty());
+            shared.full.store(false, Ordering::SeqCst);
+            assert_eq!(wait_for_a_call(Some(deadline)), Wait::Ready);
+        })
+        .unwrap();
     }
 }

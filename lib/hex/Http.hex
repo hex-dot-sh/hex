@@ -4033,6 +4033,22 @@ pub module Cookie = {
     | Error(_) => text
     }
 
+  // `text[from, until)` without the spaces and tabs at either end. Not
+  // `String.trim`, which takes more: a site could then set a cookie named
+  // U+2000 and `__Host-id`, which the browser does not guard as it does
+  // `__Host-id`, and have it read as that one.
+  let trimmed = (text: string, from: int, until: int): string => {
+    let blank = (i: int): bool => {
+      let c = text->String.slice(i, i + 1)
+      c == Some(" ") || c == Some("\t")
+    }
+    let mut start = from
+    let mut end = until
+    while start < end && blank(start) { start = start + 1 }
+    while start < end && blank(end - 1) { end = end - 1 }
+    text->String.unsafeSlice(start, end)
+  }
+
   // The cookies of a request as they came: the first of a name wins, a
   // value in quotes loses them.
   let rawAll = (req: request): Map.t<string, string> => {
@@ -4042,9 +4058,8 @@ pub module Cookie = {
       switch pair->String.indexOf("=") {
       | None => ()
       | Some(i) => {
-        let name = pair->String.unsafeSlice(0, i)->String.trim
-        let value =
-          pair->String.unsafeSlice(i + 1, String.length(pair))->String.trim
+        let name = trimmed(pair, 0, i)
+        let value = trimmed(pair, i + 1, String.length(pair))
         let unquoted =
           if String.length(value) >= 2 &&
           value->String.startsWith("\"") &&
@@ -4076,6 +4091,8 @@ pub module Cookie = {
   Map.get(all, "theme") == Some("dark")
   Map.get(all, "q") == Some("a b")
   Map.size(Http.Cookie.all(Http.Request.get("/"))) == 0
+  let forged = Http.Request.get("/", ~headers=[("cookie", "a=1;\t\u{2000}__Host-id=x \t; b=é")])
+  Http.Cookie.all(forged)->Map.entries == [("a", "1"), ("\u{2000}__Host-id", "x"), ("b", "é")]
   ```
   */
   pub let all = (req: request): Map.t<string, string> => {

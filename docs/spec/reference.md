@@ -715,7 +715,7 @@ Task.scope(s => {
 | --- | --- |
 | `Task.both(f, g)` | Runs two functions at once and returns both results |
 | `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
-| `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms` |
+| `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms`. A file call, name lookup, SQLite call or blocking export that has begun runs to its end; one that still waits for its turn is not made (D436) |
 | `Task.sleep(~ms)` | Pauses the current task |
 | `Task.isolate(f)` | Runs f and returns Error(panic) if it panics, so one buggy job cannot stop the others; f runs on the calling task, with the rest of its stack |
 | `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
@@ -900,7 +900,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `#[opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
 
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
-- **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
+- **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130). At most 16 long calls run at once, and further ones wait for their turn. A task cancelled while it waits does not make the call; one that was cancelled before runs it at once, so that code which undoes something can (D436).
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.

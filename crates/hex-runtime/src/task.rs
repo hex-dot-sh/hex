@@ -1002,6 +1002,55 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
     std::process::abort()
 }
 
+/// What a system call that reads or writes a socket counts for in the
+/// budget, beside a function entry; each 8 bytes it moves count for one
+/// more, as they are then looked at.
+const SYSTEM_CALL: i64 = 250;
+
+/// Counts `cost` function entries against the running task's budget, for a
+/// loop of the runtime that goes round for as long as someone else gives it
+/// something to do. Such a loop asks [`crate::reactor::may_go_on`]; and when
+/// it returns to compiled code, that finds the budget spent. Waits do not
+/// refill it. Does nothing outside a task.
+pub(crate) fn charge(cost: i64) {
+    if let Some(header) = crate::unwind::current_header() {
+        // SAFETY: the running task's header, which only the task uses.
+        unsafe { (*header).budget -= cost };
+    }
+}
+
+/// [`charge`] for a read or a write of `bytes` bytes.
+pub(crate) fn charge_io(bytes: usize) {
+    charge(SYSTEM_CALL + (bytes / 8) as i64);
+}
+
+/// Whether the running task's budget is spent.
+pub(crate) fn is_spent() -> bool {
+    // SAFETY: as in `charge`.
+    crate::unwind::current_header().is_some_and(|header| unsafe { (*header).budget < 0 })
+}
+
+/// Lets the other tasks run if the running task's budget is spent, and
+/// refills it; gives whether it did.
+pub(crate) fn give_way() -> bool {
+    match crate::unwind::current_header() {
+        // SAFETY: as in `charge`.
+        Some(header) if unsafe { (*header).budget < 0 } => {
+            // SAFETY: as above.
+            unsafe { (*header).budget = BUDGET };
+            yield_now();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the running code is steady ([`TaskHeader::steady`]).
+pub(crate) fn is_steady() -> bool {
+    // SAFETY: as in `charge`.
+    crate::unwind::current_header().is_some_and(|header| unsafe { (*header).steady })
+}
+
 /// Called by compiled code when the running task's budget is spent (D30):
 /// refills it and lets the other tasks run. Gives whether the task was
 /// cancelled, as it then unwinds (T69), unless its code is steady.

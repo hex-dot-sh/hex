@@ -13,7 +13,8 @@
 //! the header carries no name or time and zlib's OS byte, and reading goes
 //! on to the next member after one ends, unless the next byte is a zero,
 //! which ends the data. Deflate and brotli ignore what follows their end,
-//! as Node does.
+//! as Node does. `miniz_oxide` does not notice a copy from before the start
+//! of the data, so an [`Inflater`] looks for one itself.
 //!
 //! The functions are written with `hex-ffi`: `compress_new` is the symbol
 //! `hex_export_hex_runtime_compressNew`. A program that does not name
@@ -218,13 +219,13 @@ enum Format {
         any: bool,
     },
     Deflate {
-        z: Decompress,
+        z: Inflater,
         /// The zlib header's first bytes, checked as they come.
         header: Vec<u8>,
         done: bool,
     },
     Raw {
-        z: Decompress,
+        z: Inflater,
         done: bool,
     },
     Brotli {
@@ -240,7 +241,7 @@ unsafe impl Send for Decoder {}
 enum Member {
     /// The header's bytes so far (empty between members).
     Header(Vec<u8>),
-    Body(Box<Decompress>, Crc),
+    Body(Box<Inflater>, Crc),
     /// The trailer's bytes so far, and the member's checksum and length.
     Trailer(Vec<u8>, u32, u32),
     /// A zero followed a member: the rest is ignored.
@@ -261,12 +262,12 @@ fn decompressor(format: i64, limit: i64) -> Decompressor {
             any: false,
         },
         DEFLATE => Format::Deflate {
-            z: Decompress::new(true),
+            z: Inflater::new(true),
             header: Vec::new(),
             done: false,
         },
         DEFLATE_RAW => Format::Raw {
-            z: Decompress::new(false),
+            z: Inflater::new(false),
             done: false,
         },
         _ => Format::Brotli {
@@ -367,12 +368,12 @@ impl Format {
                         }
                     }
                 }
-                *done = inflate(z, chunk, sink)?.1;
+                *done = z.write(chunk, sink)?.1;
                 Ok(())
             }
             Format::Raw { z, done } => {
                 if !*done {
-                    *done = inflate(z, chunk, sink)?.1;
+                    *done = z.write(chunk, sink)?.1;
                 }
                 Ok(())
             }
@@ -399,9 +400,140 @@ impl Format {
     }
 }
 
-/// Inflates `input` into `sink`: gives how much of it was read, and
-/// whether the deflate stream ended.
-fn inflate(z: &mut Decompress, input: &[u8], sink: &mut Sink) -> Result<(usize, bool), Problem> {
+/// How far back a copy in deflate reaches at most, and so how much of what
+/// came out `miniz_oxide` keeps: its window, zeros at first.
+const WINDOW: usize = 32 * 1024;
+
+/// How much input an [`Inflater`] keeps before it opens it a second time.
+/// What a compressor writes for a whole window fits; a stream that gives
+/// nothing for long, as one of empty blocks, does not.
+const KEPT: usize = 2 * WINDOW;
+
+/// A deflate stream being opened, which refuses a copy from before its
+/// start, as zlib does.
+///
+/// `miniz_oxide` gives the zeros of its window for such a copy, and says
+/// nothing. So data with no zero in the first [`WINDOW`] bytes that come out
+/// has none, and later bytes are too far from the start. When there is a
+/// zero, the start of the stream is opened a second time, behind a window of
+/// ones: such a copy then gives a one, and data that is right gives the same
+/// as before. Measured on an M3 Pro, that takes 8 microseconds more for a few
+/// bytes and 25 more at most, once for each stream; text, which has no zeros,
+/// takes as long as without it.
+struct Inflater {
+    z: Decompress,
+    /// `None` once a whole window has come out, or the stream has ended.
+    start: Option<Start>,
+}
+
+/// The start of a stream, until no copy can reach before it.
+struct Start {
+    /// The bytes of the zlib header still to come, no part of the deflate
+    /// data.
+    header: usize,
+    /// How many bytes have come out.
+    given: usize,
+    /// The deflate data so far, until `second` has it.
+    input: Vec<u8>,
+    /// The stream opened a second time.
+    second: Option<Box<Decompress>>,
+}
+
+impl Inflater {
+    fn new(zlib: bool) -> Inflater {
+        Inflater {
+            z: Decompress::new(zlib),
+            start: Some(Start {
+                header: if zlib { 2 } else { 0 },
+                given: 0,
+                input: Vec::new(),
+                second: None,
+            }),
+        }
+    }
+
+    /// Opens `input` into `sink`: gives how much of it was read, which is
+    /// all of it unless the stream ended, and whether it did.
+    fn write(&mut self, input: &[u8], sink: &mut Sink) -> Result<(usize, bool), Problem> {
+        let before = sink.data.len();
+        let (used, ended) = inflate(&mut self.z, input, |part| {
+            sink.push(part)?;
+            Ok(true)
+        })?;
+        if let Some(start) = &mut self.start {
+            start.check(&input[..used], &sink.data[before..])?;
+            if ended || start.given == WINDOW {
+                self.start = None;
+            }
+        }
+        Ok((used, ended))
+    }
+}
+
+impl Start {
+    /// Looks for a copy from before the start in `input`, which gave `out`.
+    fn check(&mut self, input: &[u8], out: &[u8]) -> Result<(), Problem> {
+        let header = self.header.min(input.len());
+        self.header -= header;
+        let input = &input[header..];
+        let mut out = &out[..out.len().min(WINDOW - self.given)];
+        let mut skip = 0;
+        self.given += out.len();
+        let last = self.given == WINDOW;
+        let second = match &mut self.second {
+            Some(second) => second,
+            None => {
+                let clean = memchr::memchr(0, out).is_none();
+                if clean && last {
+                    return Ok(());
+                }
+                if clean && self.input.len() + input.len() <= KEPT {
+                    self.input.extend_from_slice(input);
+                    return Ok(());
+                }
+                // What came out before had no zero.
+                skip = self.given - out.len();
+                self.second.insert(behind_ones()?)
+            }
+        };
+        for input in [&std::mem::take(&mut self.input)[..], input] {
+            inflate(second, input, |part| {
+                let known = skip.min(part.len());
+                skip -= known;
+                let part = &part[known..];
+                let (now, later) = out.split_at(part.len().min(out.len()));
+                out = later;
+                if !part.starts_with(now) {
+                    return Err(invalid("invalid distance too far back"));
+                }
+                Ok(!last || !out.is_empty())
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// A raw stream that has given a window of ones already.
+fn behind_ones() -> Result<Box<Decompress>, Problem> {
+    // One stored block that is not the last: its length, and that inverted.
+    let mut block = vec![1; 5 + WINDOW];
+    let size = WINDOW as u16;
+    block[0] = 0;
+    block[1..3].copy_from_slice(&size.to_le_bytes());
+    block[3..5].copy_from_slice(&(!size).to_le_bytes());
+    let mut z = Box::new(Decompress::new(false));
+    inflate(&mut z, &block, |_| Ok(true))?;
+    Ok(z)
+}
+
+/// Inflates `input` and hands on what comes out, until all is read, the
+/// deflate stream ends, or `give` gives `false`. Gives how much was read,
+/// and whether the stream ended.
+fn inflate(
+    z: &mut Decompress,
+    input: &[u8],
+    mut give: impl FnMut(&[u8]) -> Result<bool, Problem>,
+) -> Result<(usize, bool), Problem> {
     let mut buffer = vec![0u8; 32 * 1024];
     let mut used = 0;
     loop {
@@ -418,12 +550,13 @@ fn inflate(z: &mut Decompress, input: &[u8], sink: &mut Sink) -> Result<(usize, 
         let read = (z.total_in() - read) as usize;
         let wrote = (z.total_out() - wrote) as usize;
         used += read;
-        sink.push(&buffer[..wrote])?;
+        let more = give(&buffer[..wrote])?;
         if status == Status::StreamEnd {
             return Ok((used, true));
         }
-        let full = wrote == buffer.len();
-        if !full && (used == input.len() || read == 0) {
+        // Only a call that neither reads nor writes has nothing left to do: one
+        // may write what the call before had no room for, and read nothing.
+        if !more || read == 0 && wrote == 0 {
             return Ok((used, false));
         }
     }
@@ -448,12 +581,12 @@ fn gunzip(
                 bytes.push(input[0]);
                 input = &input[1..];
                 if let Some(()) = gzip_header_end(bytes)? {
-                    *member = Member::Body(Box::new(Decompress::new(false)), Crc::new());
+                    *member = Member::Body(Box::new(Inflater::new(false)), Crc::new());
                 }
             }
             Member::Body(z, crc) => {
                 let start = sink.data.len();
-                let (read, ended) = inflate(z, input, sink)?;
+                let (read, ended) = z.write(input, sink)?;
                 crc.update(&sink.data[start..]);
                 input = &input[read..];
                 if ended {
@@ -550,8 +683,9 @@ fn unbrotli(
         sink.push(&buffer[..out_at])?;
         match result {
             BrotliResult::ResultSuccess => return Ok(true),
-            BrotliResult::NeedsMoreInput => return Ok(false),
-            BrotliResult::NeedsMoreOutput => {}
+            // Also said with a full buffer and more to give.
+            BrotliResult::NeedsMoreInput if out_at == 0 => return Ok(false),
+            BrotliResult::NeedsMoreInput | BrotliResult::NeedsMoreOutput => {}
             BrotliResult::ResultFailure => return Err(invalid("invalid brotli data")),
         }
     }
@@ -619,6 +753,161 @@ mod tests {
             seen.extend(got);
             assert_eq!(seen, b"<html><body>hello</body></html>", "{format}");
         }
+    }
+
+    /// `data` opened in pieces of `size` bytes.
+    fn in_pieces(format: i64, data: &[u8], size: usize) -> Result<Vec<u8>, Problem> {
+        let d = decompress_new(format, -1);
+        let mut out = Vec::new();
+        for piece in data.chunks(size) {
+            out.extend(Vec::from(decompress_write(&d, piece, 0)?));
+        }
+        out.extend(Vec::from(decompress_write(&d, b"", 1)?));
+        Ok(out)
+    }
+
+    /// Bytes that do not compress, the same each time.
+    fn noise(n: usize) -> Vec<u8> {
+        let mut state = 1u32;
+        (0..n)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pieces_of_any_size_give_the_same_bytes() {
+        // A piece that opens to more than the 32 KB of a call lost what
+        // followed, for raw deflate without an error.
+        let text = b"hello world, this is text. ".repeat(4000);
+        let long = [noise(50_000), text.clone(), noise(90_000)].concat();
+        for format in [GZIP, DEFLATE, DEFLATE_RAW, BROTLI] {
+            let packed = all(format, 6, &text);
+            for size in 1..=packed.len() {
+                let back = in_pieces(format, &packed, size);
+                assert!(back.as_ref() == Ok(&text), "{format} in pieces of {size}");
+            }
+            let cut = &packed[..packed.len() - 1];
+            for size in [1, 93, 94, cut.len()] {
+                assert_eq!(in_pieces(format, cut, size), Err(Problem::UnexpectedEnd));
+            }
+            let packed = all(format, 1, &long);
+            for size in (1..200).map(|i| i * 997) {
+                let back = in_pieces(format, &packed, size);
+                assert!(back.as_ref() == Ok(&long), "{format} in pieces of {size}");
+            }
+            // What follows the end goes with it, in the same piece or not.
+            if format != GZIP {
+                let more = [packed.clone(), text.clone()].concat();
+                for size in [1000, packed.len(), more.len()] {
+                    let back = in_pieces(format, &more, size);
+                    assert!(back.as_ref() == Ok(&long), "{format} and more");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_flushed_part_opens_whole() {
+        // Each part opens to all that was written, though it holds more than
+        // one call gives.
+        let text = b"hello world, this is text. ".repeat(4000);
+        for format in [GZIP, DEFLATE, DEFLATE_RAW, BROTLI] {
+            let c = compress_new(format, 6);
+            let d = decompress_new(format, -1);
+            for part in [&text[..10_000], &text[10_000..80_000], &text[80_000..]] {
+                let packed = compress_write(&c, part, MODE_FLUSH).unwrap();
+                let back = decompress_write(&d, &Vec::from(packed), 0).unwrap();
+                assert!(Vec::from(back) == part, "{format}");
+            }
+        }
+    }
+
+    /// `raw`, which opens to `out`, in the frame of `format`.
+    fn framed(format: i64, raw: &[u8], out: &[u8]) -> Vec<u8> {
+        match format {
+            GZIP => {
+                let mut crc = Crc::new();
+                crc.update(out);
+                let (sum, size) = (crc.sum().to_le_bytes(), crc.amount().to_le_bytes());
+                [&gzip_header(6), raw, &sum, &size].concat()
+            }
+            DEFLATE => {
+                let (mut a, mut b) = (1u32, 0u32);
+                for &byte in out {
+                    a = (a + u32::from(byte)) % 65_521;
+                    b = (b + a) % 65_521;
+                }
+                [&[0x78, 0x9c], raw, &(b << 16 | a).to_be_bytes()].concat()
+            }
+            _ => raw.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_copy_from_before_the_start_is_invalid() {
+        // Fixed blocks: a copy of 31 bytes from 1 back at once, and one after
+        // some text from too far back. zlib gives this error for them.
+        let far = Err(invalid("invalid distance too far back"));
+        let first = [0x23, 0x00, 0x00];
+        let later = [
+            0x5b, 0x4c, 0x4a, 0x4e, 0x49, 0x4d, 0x4b, 0x4f, 0xa4, 0x25, 0x05, 0x00,
+        ];
+        for raw in [&first[..], &later[..]] {
+            // As `miniz_oxide` opens it: the checksums hold for that.
+            let mut out = Vec::new();
+            inflate(&mut Decompress::new(false), raw, |part| {
+                out.extend_from_slice(part);
+                Ok(true)
+            })
+            .unwrap();
+            assert!(out.contains(&0));
+            for format in [GZIP, DEFLATE, DEFLATE_RAW] {
+                let data = framed(format, raw, &out);
+                assert_eq!(back(format, &data, -1), far, "{format}");
+                assert_eq!(in_pieces(format, &data, 1), far, "{format}");
+                // Every member of a gzip starts afresh.
+                if format == GZIP {
+                    let second = [all(GZIP, 6, b"some text"), data].concat();
+                    assert_eq!(back(GZIP, &second, -1), far);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn data_with_zeros_opens_in_any_pieces() {
+        // Zeros at the start, later, and late in the first window, where the
+        // stream is opened a second time from that place on.
+        let late = [b"text ".repeat(6000), vec![0; 50_000], noise(1000)].concat();
+        let mixed: Vec<u8> = (0..100_000u32).map(|i| (i % 251 * (i / 7)) as u8).collect();
+        for data in [
+            vec![0; 100_000],
+            late,
+            mixed,
+            vec![0],
+            b"a\0a\0a\0a\0".to_vec(),
+        ] {
+            for format in [GZIP, DEFLATE, DEFLATE_RAW] {
+                for level in [0, 1, 9] {
+                    let packed = all(format, level, &data);
+                    for size in [1, 2, 3, 100, 1000, 40_000, packed.len()] {
+                        if size == 1 && packed.len() > 20_000 {
+                            continue;
+                        }
+                        let back = in_pieces(format, &packed, size);
+                        assert!(back.as_ref() == Ok(&data), "{format} {level} {size}");
+                    }
+                }
+            }
+        }
+        // Empty stored blocks, more than is kept, then a zero.
+        let mut raw = [0, 0, 0, 0xff, 0xff].repeat(KEPT);
+        raw.extend_from_slice(&all(DEFLATE_RAW, 6, b"a\0a"));
+        assert_eq!(back(DEFLATE_RAW, &raw, -1).unwrap(), b"a\0a");
+        assert_eq!(in_pieces(DEFLATE_RAW, &raw, 7001).unwrap(), b"a\0a");
     }
 
     #[test]

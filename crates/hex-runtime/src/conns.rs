@@ -64,6 +64,12 @@ fn limit_of(soft: usize) -> usize {
     soft.saturating_sub(reserve).max(1)
 }
 
+/// How many connections are open.
+#[cfg(test)]
+pub(crate) fn open_now() -> usize {
+    OPEN.load(Ordering::Acquire)
+}
+
 /// A connection counted as open until this is dropped.
 pub struct Slot(());
 

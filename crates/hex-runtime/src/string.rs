@@ -580,14 +580,20 @@ fn string(text: &str) -> *mut Header {
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
-/// `object` without the whitespace at either end (`String.trim`).
+/// White space as JS's `trim` takes it: Unicode's, but with U+FEFF (a byte
+/// order mark) and without U+0085 (next line).
+fn is_space(c: char) -> bool {
+    c.is_whitespace() && c != '\u{85}' || c == '\u{FEFF}'
+}
+
+/// `object` without the white space at either end (`String.trim`).
 ///
 /// # Safety
 ///
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim(object: *const Header) -> *mut Header {
-    string(text(&object).trim())
+    string(text(&object).trim_matches(is_space))
 }
 
 /// The parts of `object` between the places `sep` occurs, empty ones
@@ -739,7 +745,7 @@ pub unsafe extern "C" fn hex_string_slice(
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut Header {
-    string(text(&object).trim_start())
+    string(text(&object).trim_start_matches(is_space))
 }
 
 /// `String.trimEnd`.
@@ -749,7 +755,7 @@ pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut He
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Header {
-    string(text(&object).trim_end())
+    string(text(&object).trim_end_matches(is_space))
 }
 
 /// The byte offset of the first `part` in `object`, or -1.
@@ -879,7 +885,11 @@ pub unsafe extern "C" fn hex_string_repeat(object: *const Header, count: i64) ->
     // when the size overflows, and aborts (R7): `String.repeat` checks
     // that first, and a size too big to allocate is out of memory.
     let part = bytes(&object);
-    let count = usize::try_from(count).unwrap_or(0);
+    // Nothing, however often: no round for each time.
+    let count = match part {
+        [] => 0,
+        _ => usize::try_from(count).unwrap_or(0),
+    };
     let Some(total) = part.len().checked_mul(count) else {
         crate::panic::panic_message("out of memory", None)
     };
@@ -1171,6 +1181,30 @@ mod tests {
     }
 
     #[test]
+    fn trimming_takes_the_white_space_of_js() {
+        let _lock = test_lock();
+        // What JS's `trim` removes: the control characters 9 to 13, U+FEFF
+        // and Unicode's space separators, and nothing else.
+        let spaces: String = (0..=char::MAX as u32)
+            .filter_map(char::from_u32)
+            .filter(|c| is_space(*c))
+            .collect();
+        assert_eq!(
+            spaces,
+            "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\
+             \u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\
+             \u{205f}\u{3000}\u{feff}"
+        );
+        unsafe {
+            let s = string("\u{feff}\u{85} a \u{85}\u{feff}");
+            assert_eq!(owned(hex_string_trim(s)), "\u{85} a \u{85}");
+            assert_eq!(owned(hex_string_trim_start(s)), "\u{85} a \u{85}\u{feff}");
+            assert_eq!(owned(hex_string_trim_end(s)), "\u{feff}\u{85} a \u{85}");
+            hex_dec(s);
+        }
+    }
+
+    #[test]
     fn the_string_module() {
         let _lock = test_lock();
         let live = live_objects();
@@ -1229,6 +1263,8 @@ mod tests {
                 (hex_string_upper(ab), "AÑB"),
                 (hex_string_replace(s, comma, x), "  héllox wörld \n"),
                 (hex_string_repeat(x, 3), "xxx"),
+                (hex_string_repeat(x, 0), ""),
+                (hex_string_repeat(empty, i64::MAX), ""),
                 (hex_string_pad(x, 3, he, true), "héx"),
                 (hex_string_pad(x, 4, he, false), "xhéh"),
                 (hex_string_pad(ab, 2, x, true), "añb"),

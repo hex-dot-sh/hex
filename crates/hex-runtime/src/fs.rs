@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use crate::blocking::blocking;
+use crate::blocking::blocking_io;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
@@ -84,7 +84,7 @@ pub fn hex_fs_read(path: &str) -> Own<Text> {
     }
     let read = {
         let path = path.to_string();
-        blocking(move || std::fs::read(path))
+        blocking_io(move || std::fs::read(path))
     };
     // After the wait the task may be on another thread; the outcome is
     // recorded on the one it returns on, where `hex_fs_status` runs.
@@ -120,7 +120,7 @@ pub fn hex_fs_write(path: &str, content: &str) {
     }
     let written = {
         let (path, content) = (path.to_string(), content.as_bytes().to_vec());
-        blocking(move || std::fs::write(path, content))
+        blocking_io(move || std::fs::write(path, content))
     };
     record(path, written);
 }
@@ -137,7 +137,7 @@ pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
     }
     let read = {
         let path = path.to_string();
-        blocking(move || std::fs::read(path))
+        blocking_io(move || std::fs::read(path))
     };
     read.map(Into::into).map_err(|e| failure(path, &e))
 }
@@ -153,7 +153,7 @@ pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
     }
     let written = {
         let (path, content) = (path.to_string(), content.to_vec());
-        blocking(move || std::fs::write(path, content))
+        blocking_io(move || std::fs::write(path, content))
     };
     written.map(|()| len).map_err(|e| failure(path, &e))
 }

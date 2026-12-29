@@ -6,11 +6,14 @@
 //!   a cancellation wakes it.
 //! - [`Io`] is a socket, plain or TLS, as `h2` reads and writes it
 //!   (tokio's `AsyncRead` and `AsyncWrite`): a read or write that would
-//!   block leaves the running task with the reactor, which wakes it.
+//!   block leaves the running task with the reactor, which wakes it. One
+//!   after many others without a wait waits too, for a turn: `h2` reads for
+//!   as long as there is something, and a client may see to that for good.
 //! - The server ([`serve`]) drives each connection on the connection's
 //!   task, and runs each stream on a task of its own, as a request of
 //!   HTTP/1.1, with the same limits. A shutdown sends GOAWAY and lets the
-//!   streams in progress finish.
+//!   streams in progress finish. The connection counts as open until its
+//!   handlers have ended, also when the client has gone.
 //! - The client ([`Client`]) sends the streams of one host over one
 //!   connection. A task drives the connection while a request is in
 //!   flight, then stops, so a connection kept for later keeps no task (and
@@ -29,7 +32,8 @@ use mio::net::TcpStream;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Handler, Limits, Request, Response, State};
-use crate::reactor::Registration;
+use crate::reactor::{may_go_on, Registration, Wait};
+use crate::task::{charge_io, is_spent};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -83,6 +87,12 @@ pub(crate) fn block_on<F: Future>(future: F, deadline: Option<Instant>) -> Run<F
         })
     });
     let result = loop {
+        // A future may have something to do each time, and never wait.
+        match may_go_on(deadline) {
+            Wait::Ready => {}
+            Wait::TimedOut => break Run::TimedOut,
+            Wait::Cancelled => break Run::Cancelled,
+        }
         signal.woken.store(false, Ordering::Release);
         if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
             break Run::Done(out);
@@ -139,7 +149,9 @@ impl Io {
             return Ok(n);
         }
         let Some(tls) = &mut self.tls else {
-            return (&self.stream).read(out);
+            let read = (&self.stream).read(out);
+            charge_io(*read.as_ref().unwrap_or(&0));
+            return read;
         };
         loop {
             match tls.reader().read(out) {
@@ -155,7 +167,13 @@ impl Io {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                 Err(e) => return Err(e),
             }
-            match tls.read_tls(&mut &self.stream) {
+            // Records without plain bytes may come without end.
+            if is_spent() {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            let read = tls.read_tls(&mut &self.stream);
+            charge_io(*read.as_ref().unwrap_or(&0));
+            match read {
                 Ok(0) => return Ok(0),
                 Ok(_) => {
                     if let Err(e) = tls.process_new_packets() {
@@ -167,6 +185,16 @@ impl Io {
             }
         }
     }
+}
+
+/// `Pending` once the running task has done much without a wait: its future
+/// is polled again at once, after [`block_on`] has let other tasks run.
+fn poll_turn(cx: &mut Context<'_>) -> Poll<()> {
+    if !is_spent() {
+        return Poll::Ready(());
+    }
+    cx.waker().wake_by_ref();
+    Poll::Pending
 }
 
 /// Writes what `tls` has to send.
@@ -181,11 +209,12 @@ fn flush_tls(tls: &mut rustls::Connection, stream: &TcpStream) -> io::Result<()>
 impl AsyncRead for Io {
     fn poll_read(
         self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         loop {
+            std::task::ready!(poll_turn(cx));
             match this.read_some(buf.initialize_unfilled()) {
                 Ok(n) => {
                     buf.advance(n);
@@ -206,11 +235,12 @@ impl AsyncRead for Io {
 impl AsyncWrite for Io {
     fn poll_write(
         self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
         loop {
+            std::task::ready!(poll_turn(cx));
             let tried = match &mut this.tls {
                 None => (&this.stream).write(buf),
                 Some(tls) => {
@@ -229,6 +259,7 @@ impl AsyncWrite for Io {
                     }
                 }
             };
+            charge_io(*tried.as_ref().unwrap_or(&0));
             match tried {
                 Ok(n) => return Poll::Ready(Ok(n)),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -349,6 +380,8 @@ pub(super) fn serve(
         match next {
             Run::Done(Some(Ok((request, respond)))) => {
                 first = None;
+                // A stream costs as much as a small read, and starts a task.
+                charge_io(0);
                 let parts = Arc::new(Mutex::new(Parts {
                     respond: Some(respond),
                     send: None,
@@ -396,6 +429,23 @@ pub(super) fn serve(
             Run::TimedOut | Run::Cancelled => break,
         }
     }
+    // The socket closes, but the connection keeps its place among the open
+    // ones until its handlers have ended, as in HTTP/1.1: a client that
+    // comes, asks and goes would otherwise start handlers without end. They
+    // go on as those of HTTP/1.1 do when the client has gone, and end with
+    // the server.
+    drop(connection);
+    block_on(
+        std::future::poll_fn(|cx| {
+            *lock(&wake) = Some(cx.waker().clone());
+            open.retain(|stream| !lock(&stream.parts).done);
+            match open.is_empty() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            }
+        }),
+        None,
+    );
 }
 
 /// A stream whose handler runs: what it answers with, and its scope.
@@ -619,6 +669,7 @@ fn send_body(parts: &Mutex<Parts>, mut data: Bytes, end: bool, deadline: Instant
             Run::Done(Some(Ok(n))) => n.min(data.len()),
             _ => return false,
         };
+        charge_io(n);
         if n == 0 {
             continue;
         }
@@ -671,6 +722,7 @@ impl super::Stream for Chunks {
         let read = block_on(stream.data(), Some(deadline));
         match read {
             Run::Done(Some(Ok(piece))) => {
+                charge_io(piece.len());
                 let _ = stream.flow_control().release_capacity(piece.len());
                 Ok(Some(piece.to_vec()))
             }
@@ -1101,6 +1153,7 @@ impl Client {
             match next {
                 Run::Done(None) => break,
                 Run::Done(Some(Ok(chunk))) => {
+                    charge_io(chunk.len());
                     let _ = received.flow_control().release_capacity(chunk.len());
                     if data.len() + chunk.len() > limits.body {
                         super::client::too_large();
@@ -1211,6 +1264,7 @@ mod tests {
         loop {
             match crate::tls::handshake(&mut tls, &stream) {
                 crate::tls::Step::Ready(_) => break,
+                crate::tls::Step::Again => {}
                 crate::tls::Step::Wait(readable) => {
                     crate::net::wait_for(&registration, readable, None);
                 }
@@ -1264,6 +1318,7 @@ mod tests {
         loop {
             match crate::tls::handshake(&mut tls, &stream) {
                 crate::tls::Step::Ready(_) => break,
+                crate::tls::Step::Again => {}
                 crate::tls::Step::Wait(readable) => {
                     crate::net::wait_for(&registration, readable, None);
                 }
@@ -1616,6 +1671,125 @@ mod tests {
             }
             let total = count.load(Ordering::Acquire);
             println!("h2 over TLS: {} requests/s", total / 5);
+        });
+    }
+
+    /// `h2` reads for as long as there is something: with a client that sends
+    /// without a pause no other task ran on the worker, and neither the
+    /// deadline nor a cancellation was seen.
+    #[test]
+    fn a_peer_that_sends_without_a_pause_does_not_hold_the_reader() {
+        let _lock = crate::object::test_lock();
+        /// A socket whose other side sends for 3 s without a pause.
+        fn flooded() -> Io {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            std::thread::spawn(move || {
+                let until = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < until && peer.write_all(&[0; 64 * 1024]).is_ok() {}
+            });
+            let mut stream = TcpStream::from_std(stream);
+            let interest = mio::Interest::READABLE | mio::Interest::WRITABLE;
+            let registration = crate::reactor::register(&mut stream, interest).unwrap();
+            Io::new(stream, Arc::new(registration), None, Vec::new())
+        }
+        /// Reads all of it in small pieces, so that there is always more.
+        async fn drained(mut io: Io) -> io::Result<()> {
+            use tokio::io::AsyncReadExt;
+            let mut out = [0; 16];
+            while io.read(&mut out).await? > 0 {}
+            Ok(())
+        }
+        crate::sched::run(1, || {
+            let started = Instant::now();
+            let deadline = started + Duration::from_millis(100);
+            assert!(matches!(
+                block_on(drained(flooded()), Some(deadline)),
+                Run::TimedOut
+            ));
+            let cancel = crate::scope::Cancel::inside();
+            let beside = cancel.clone();
+            crate::sched::spawn(move || {
+                crate::reactor::sleep(Duration::from_millis(100));
+                beside.cancel();
+            })
+            .unwrap();
+            let read = cancel.run(|| block_on(drained(flooded()), None));
+            assert!(matches!(read, Run::Cancelled));
+            assert!(started.elapsed() < Duration::from_secs(2));
+        })
+        .unwrap();
+    }
+
+    /// Handlers of `/stay` started, and whether they may end.
+    static STAYED: AtomicUsize = AtomicUsize::new(0);
+    static LEAVE: AtomicBool = AtomicBool::new(false);
+
+    /// A handler that does not see that it is cancelled, as in a system call,
+    /// until [`LEAVE`] is set.
+    fn stays() -> Handler {
+        Arc::new(|request: Request| {
+            if request.target == "/stay" {
+                STAYED.fetch_add(1, Ordering::AcqRel);
+                while !LEAVE.load(Ordering::Acquire) {
+                    crate::reactor::sleep(Duration::from_millis(5));
+                }
+            }
+            Response::text(200, "ok")
+        })
+    }
+
+    /// Waits until `done`; gives whether it was within `time`.
+    fn within(time: Duration, done: impl Fn() -> bool) -> bool {
+        let started = Instant::now();
+        while !done() {
+            if started.elapsed() > time {
+                return false;
+            }
+            crate::reactor::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
+    #[test]
+    fn handlers_count_until_they_have_ended() {
+        /// Lets the handlers end, also when the test fails.
+        struct Leave;
+        impl Drop for Leave {
+            fn drop(&mut self) {
+                LEAVE.store(true, Ordering::Release);
+            }
+        }
+        serve(stays(), |port, _| {
+            let leave = Leave;
+            // Streams reset at once count until their handlers have ended: no
+            // more than the limit run, however many the client opens.
+            let mut send = raw_client(port, 65535);
+            let most = MAX_STREAMS as usize;
+            for round in 1..=most + 1 {
+                let ready = block_on(std::future::poll_fn(|cx| send.poll_ready(cx)), None);
+                assert!(matches!(ready, Run::Done(Ok(()))), "round {round}");
+                let (_answer, mut stream) = send.send_request(get("/stay"), true).unwrap();
+                if round <= most {
+                    let started = || STAYED.load(Ordering::Acquire) >= round;
+                    assert!(within(Duration::from_secs(5), started), "round {round}");
+                    stream.send_reset(h2::Reason::CANCEL);
+                } else {
+                    let started = || STAYED.load(Ordering::Acquire) > most;
+                    assert!(!within(Duration::from_millis(200), started));
+                }
+            }
+            // The client goes, and its connection counts until its handlers
+            // have ended: it took a place no longer, and a client that comes
+            // and goes started handlers without end.
+            drop(send);
+            crate::reactor::sleep(Duration::from_millis(300));
+            assert!(crate::conns::open_now() > 0, "the place is free again");
+            drop(leave);
+            let free = || crate::conns::open_now() == 0;
+            assert!(within(Duration::from_secs(5), free), "the place is taken");
         });
     }
 

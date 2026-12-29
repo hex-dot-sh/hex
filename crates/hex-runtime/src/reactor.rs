@@ -396,6 +396,56 @@ fn forget(token: usize) {
     lock(&reactor.free).push(token);
 }
 
+/// Asked by a loop that waits only when there is nothing to do, at each
+/// round: someone who sends without a pause would otherwise keep the worker
+/// for good, and the loop from seeing that it should end. Once the task's
+/// budget is spent ([`task::charge`]) it lets the other tasks run, and gives
+/// what a wait would give then: not `Ready` when the task is cancelled or
+/// `deadline` has passed. Steady code goes on when it is cancelled, as at a
+/// preemption point.
+pub(crate) fn may_go_on(deadline: Option<Instant>) -> Wait {
+    if !task::give_way() {
+        Wait::Ready
+    } else if crate::scope::cancelled() && !task::is_steady() {
+        Wait::Cancelled
+    } else if deadline.is_some_and(|d| now() >= d) {
+        Wait::TimedOut
+    } else {
+        Wait::Ready
+    }
+}
+
+/// Parks the running task until `ready` holds, until `deadline` if there is
+/// one, or until the task is cancelled (T69), whichever comes first. What
+/// makes `ready` hold wakes the task, as for [`crate::scope::park_until`].
+pub(crate) fn park_until(deadline: Option<Instant>, mut ready: impl FnMut() -> bool) -> Wait {
+    let Some(deadline) = deadline else {
+        return match crate::scope::park_until(ready) {
+            true => Wait::Ready,
+            false => Wait::Cancelled,
+        };
+    };
+    let timer = Arc::new(Timer {
+        fired: AtomicBool::new(false),
+        waker: Mutex::new(Waker::current()),
+        action: Mutex::new(None),
+    });
+    let id = add_timer(deadline.saturating_duration_since(now()), timer.clone());
+    let mut is_ready = false;
+    let woken = crate::scope::park_until(|| {
+        is_ready = ready();
+        is_ready || timer.fired.load(Ordering::Acquire)
+    });
+    remove_timer(id);
+    // As in `sleep_unless_cancelled`: no wake once the task goes on.
+    lock(&timer.waker).take();
+    match (woken, is_ready) {
+        (_, true) => Wait::Ready,
+        (true, false) => Wait::TimedOut,
+        (false, false) => Wait::Cancelled,
+    }
+}
+
 impl Registration {
     /// Waits until the source may be readable. Call it after a read said
     /// `WouldBlock`, then read again.

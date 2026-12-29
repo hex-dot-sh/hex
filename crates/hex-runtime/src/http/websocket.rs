@@ -34,8 +34,9 @@ use mio::net::TcpStream;
 use mio::Interest;
 
 use crate::gate::{Gate, Gated};
-use crate::reactor::{register, Registration, Wait};
+use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::task::{charge, charge_io};
 use crate::value::{abi, blob, holding, text, Blob, Holding, Items, Own, Text};
 
 /// The GUID of RFC 6455 §1.3, appended to the client's key.
@@ -49,6 +50,9 @@ const GONE_AFTER: Duration = Duration::from_secs(60);
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// How long one message may take to write.
 const WRITE_TIME: Duration = Duration::from_secs(30);
+/// What a frame counts for in the reading task's budget: the smallest take
+/// half a microsecond each, and one read has thousands of them.
+const FRAME_COST: i64 = 20;
 /// How much a failed connection reads and drops before it closes.
 const LINGER_BYTES: usize = 16 * 1024 * 1024;
 
@@ -362,6 +366,16 @@ enum Stop {
     Closed,
 }
 
+/// Lets other tasks run once this one has done much without a wait
+/// ([`may_go_on`]); fails where a wait until `deadline` would.
+fn go_on(deadline: Instant) -> Result<(), Stop> {
+    match may_go_on(Some(deadline)) {
+        Wait::Ready => Ok(()),
+        Wait::TimedOut => Err(Stop::TimedOut),
+        Wait::Cancelled => Err(Stop::Cancelled),
+    }
+}
+
 impl Ws {
     /// A connection that has ended, for an upgrade that failed.
     fn ended() -> Ws {
@@ -463,6 +477,7 @@ impl Ws {
         };
         if let Some(tls) = &self.tls {
             loop {
+                go_on(deadline)?;
                 let step = super::with_read_buffer(|chunk| {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
                     let step = crate::tls::read(&mut tls, stream, chunk);
@@ -471,7 +486,9 @@ impl Ws {
                     }
                     step
                 });
+                crate::tls::charge_step(&step);
                 match step {
+                    crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(_) => return Ok(()),
                     crate::tls::Step::Wait(true) => self.wait(true, deadline)?,
                     crate::tls::Step::Wait(false) => {
@@ -488,6 +505,7 @@ impl Ws {
             }
         }
         loop {
+            go_on(deadline)?;
             let read = super::with_read_buffer(|chunk| {
                 let read = (&*stream).read(chunk);
                 if let Ok(n) = read {
@@ -495,6 +513,7 @@ impl Ws {
                 }
                 read
             });
+            charge_io(*read.as_ref().unwrap_or(&0));
             match read {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(_) => return Ok(()),
@@ -512,11 +531,14 @@ impl Ws {
         };
         if let Some(tls) = &self.tls {
             loop {
+                go_on(deadline)?;
                 let step = {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
                     crate::tls::write(&mut tls, stream, &mut bytes)
                 };
+                crate::tls::charge_step(&step);
                 match step {
+                    crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(_) => return Ok(()),
                     crate::tls::Step::Wait(_) => self.wait(false, deadline)?,
                     crate::tls::Step::End | crate::tls::Step::Failed(_) => {
@@ -526,7 +548,10 @@ impl Ws {
             }
         }
         while !bytes.is_empty() {
-            match (&*stream).write(bytes) {
+            go_on(deadline)?;
+            let wrote = (&*stream).write(bytes);
+            charge_io(*wrote.as_ref().unwrap_or(&0));
+            match wrote {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => bytes = &bytes[n..],
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait(false, deadline)?,
@@ -609,10 +634,28 @@ impl Ws {
 
     fn read_with(&self, (reader, last, pinged): &mut (Reader, Instant, bool)) -> (i64, Vec<u8>) {
         loop {
-            if self.flags().ended {
+            let (ended, close_sent, going_away) = {
+                let flags = self.flags();
+                (flags.ended, flags.close_sent, flags.going_away)
+            };
+            if ended {
                 return (ENDED, Vec::new());
             }
-            while let Some(next) = reader.next(self.max) {
+            // Frames may come without a pause, and none of them end the
+            // read: pings, or messages after a close.
+            match may_go_on(close_sent) {
+                Wait::Ready => {}
+                Wait::TimedOut => {
+                    self.end();
+                    return (ENDED, Vec::new());
+                }
+                Wait::Cancelled => {
+                    self.end();
+                    return (CANCELLED, Vec::new());
+                }
+            }
+            if let Some(next) = reader.next(self.max) {
+                charge(FRAME_COST);
                 *last = Instant::now();
                 *pinged = false;
                 let closing = self.flags().close_sent.is_some();
@@ -641,11 +684,8 @@ impl Ws {
                         return (ENDED, Vec::new());
                     }
                 }
+                continue;
             }
-            let (close_sent, going_away) = {
-                let flags = self.flags();
-                (flags.close_sent, flags.going_away)
-            };
             if going_away && close_sent.is_none() {
                 self.close(GOING_AWAY, b"");
                 continue;
@@ -882,6 +922,56 @@ mod tests {
             })
             .unwrap();
             assert_eq!(ws.read(), (GOT_TEXT, b"hi".to_vec()));
+        })
+        .unwrap();
+    }
+
+    /// A connection whose client sends empty pongs for 3 s without a pause.
+    fn flooded() -> Arc<Ws> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            let pongs = masked(0x8a, b"", [0; 4]).repeat(10_000);
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until && client.write_all(&pongs).is_ok() {}
+        });
+        Arc::new(Ws::new(
+            Taken {
+                stream: TcpStream::from_std(stream),
+                tls: None,
+                buf: Vec::new(),
+            },
+            100,
+        ))
+    }
+
+    /// The read of a client that sends without a pause never waited, so no
+    /// other task ran on its worker, and neither the end of its task nor the
+    /// time for the client's close was seen.
+    #[test]
+    fn a_client_that_sends_without_a_pause_does_not_hold_the_reader() {
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            // Cancelled by another task, on the only worker.
+            let ws = flooded();
+            let cancel = Cancel::inside();
+            let from_beside = cancel.clone();
+            crate::sched::spawn(move || {
+                crate::reactor::sleep(Duration::from_millis(100));
+                from_beside.cancel();
+            })
+            .unwrap();
+            let started = Instant::now();
+            assert_eq!(cancel.run(|| ws.read()), (CANCELLED, Vec::new()));
+            assert!(started.elapsed() < Duration::from_secs(2));
+            // A close the client does not answer.
+            let ws = flooded();
+            ws.flags().close_sent = Some(Instant::now() + Duration::from_millis(100));
+            let started = Instant::now();
+            assert_eq!(ws.read(), (ENDED, Vec::new()));
+            assert!(started.elapsed() < Duration::from_secs(2));
         })
         .unwrap();
     }

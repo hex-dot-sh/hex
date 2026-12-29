@@ -26,7 +26,7 @@ use crate::blocking::with_room;
 use crate::net::{
     classify, connect_to, record_wait, set_last, wait_for, Busy, Server, Socket, END, OTHER, RESET,
 };
-use crate::reactor::Wait;
+use crate::reactor::{may_go_on, Wait};
 use crate::value::{abi, blob, holding, text, Blob, Call, Func, Holding, Items, Own, Text};
 
 /// The certificate's validity ended.
@@ -47,6 +47,10 @@ pub(crate) enum Step {
     /// Wait for the socket to be readable (`true`) or writable, then try
     /// again.
     Wait(bool),
+    /// Try again at once: the step moved on, and is not done. The caller lets
+    /// other tasks run in between ([`may_go_on`]), which a step cannot do, as
+    /// it runs with a lock or with the thread's read buffer.
+    Again,
     /// The other side closed the connection.
     End,
     Failed(Problem),
@@ -92,43 +96,41 @@ fn receive(conn: &mut Connection, mut stream: impl Read + Write) -> Result<bool,
 
 /// Moves the handshake on; `Ready(0)` once it is done.
 pub(crate) fn handshake(conn: &mut Connection, stream: impl Read + Write + Copy) -> Step {
-    loop {
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if !conn.is_handshaking() {
-            return Step::Ready(0);
-        }
-        match receive(conn, stream) {
-            Ok(true) => return Step::Failed(Problem::Closed),
-            Ok(false) => {}
-            Err(step) => return step,
-        }
+    if let Some(step) = flush(conn, stream) {
+        return step;
+    }
+    if !conn.is_handshaking() {
+        return Step::Ready(0);
+    }
+    match receive(conn, stream) {
+        Ok(true) => Step::Failed(Problem::Closed),
+        Ok(false) => Step::Again,
+        Err(step) => step,
     }
 }
 
-/// Reads plain bytes into `out`.
+/// Reads plain bytes into `out`. `Again` after what the socket had, whose
+/// records need not hold any.
 pub(crate) fn read(
     conn: &mut Connection,
     stream: impl Read + Write + Copy,
     out: &mut [u8],
 ) -> Step {
-    loop {
-        match conn.reader().read(out) {
-            Ok(0) => return Step::End,
-            Ok(n) => return Step::Ready(n),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            // Closed without TLS's own end (`close_notify`): an end too, as
-            // most servers close that way.
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Step::End,
-            Err(e) => return Step::Failed(Problem::Io(e)),
-        }
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if let Err(step) = receive(conn, stream) {
-            return step;
-        }
+    match conn.reader().read(out) {
+        Ok(0) => return Step::End,
+        Ok(n) => return Step::Ready(n),
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+        // Closed without TLS's own end (`close_notify`): an end too, as
+        // most servers close that way.
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Step::End,
+        Err(e) => return Step::Failed(Problem::Io(e)),
+    }
+    if let Some(step) = flush(conn, stream) {
+        return step;
+    }
+    match receive(conn, stream) {
+        Ok(_) => Step::Again,
+        Err(step) => step,
     }
 }
 
@@ -138,20 +140,29 @@ pub(crate) fn write(
     stream: impl Read + Write + Copy,
     rest: &mut &[u8],
 ) -> Step {
-    loop {
-        if !rest.is_empty() {
-            match conn.writer().write(rest) {
-                Ok(n) => *rest = &rest[n..],
-                Err(e) => return Step::Failed(Problem::Io(e)),
-            }
-        }
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if rest.is_empty() {
-            return Step::Ready(0);
+    if !rest.is_empty() {
+        match conn.writer().write(rest) {
+            Ok(n) => *rest = &rest[n..],
+            Err(e) => return Step::Failed(Problem::Io(e)),
         }
     }
+    if let Some(step) = flush(conn, stream) {
+        return step;
+    }
+    match rest.is_empty() {
+        true => Step::Ready(0),
+        false => Step::Again,
+    }
+}
+
+/// Counts a step against the running task's budget. One that is not done
+/// read or wrote as much as `rustls` takes at a time.
+pub(crate) fn charge_step(step: &Step) {
+    crate::task::charge_io(match step {
+        Step::Ready(n) => *n,
+        Step::Again => 4096,
+        _ => 0,
+    });
 }
 
 /// Starts closing: TLS's `close_notify`, written by the next flush.
@@ -269,13 +280,14 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
         .clone()
 }
 
-/// The system's root certificates, read once, as a blocking call.
+/// The system's root certificates, read once, as a blocking call; also for
+/// a task that is cancelled, which then stops at its next wait.
 fn system_roots() -> Arc<RootCertStore> {
     static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     if let Some(roots) = ROOTS.get() {
         return roots.clone();
     }
-    let roots = crate::blocking::blocking(|| {
+    let roots = crate::blocking::blocking_always(|| {
         let mut store = RootCertStore::empty();
         let found = rustls_native_certs::load_native_certs();
         store.add_parsable_certificates(found.certs);
@@ -453,7 +465,15 @@ fn drive_with(
             Some(mut conn) => step(&mut conn, stream),
             None => Step::End,
         });
+        charge_step(&done);
         match done {
+            Step::Again => match may_go_on(deadline) {
+                Wait::Ready => {}
+                wait => {
+                    record_wait(call, wait, &tls.net.peer_text());
+                    return Step::Wait(true);
+                }
+            },
             Step::Wait(readable) => match wait_for(registration, readable, deadline) {
                 Wait::Ready => {}
                 wait => {

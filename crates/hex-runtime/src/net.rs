@@ -24,8 +24,9 @@ use std::time::{Duration, Instant};
 use mio::net::{TcpListener, TcpStream, UdpSocket};
 use mio::Interest;
 
-use crate::reactor::{register, Registration, Wait};
+use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::task::charge_io;
 use crate::unwind::take_failure;
 use crate::value::{
     abi, blob, holding, text, texts, Array, Blob, Call, Func, Holding, Own, Shared, Text,
@@ -153,22 +154,44 @@ pub(crate) fn wait_for(registration: &Registration, read: bool, deadline: Option
     }
 }
 
-/// The addresses of `host` and `port`, from the system's resolver, as a
-/// blocking call; a failure is recorded as Node's `ENOTFOUND`.
-pub(crate) fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+/// The addresses of `host` and `port`: an address is its own, and a name is
+/// asked of the system's resolver, as a blocking call. On failure, records it
+/// as Node's `ENOTFOUND` and gives `None`, or the wait that stopped it:
+/// `deadline` ends the wait until it is this call's turn; the resolver takes
+/// as long as it takes.
+pub(crate) fn resolve_until(
+    host: &str,
+    port: u16,
+    deadline: Option<Instant>,
+) -> Result<Vec<SocketAddr>, Option<Wait>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
     let name = host.to_string();
-    let found = crate::blocking::blocking(move || {
+    let found = crate::blocking::blocking_until(deadline, move || {
         (name.as_str(), port)
             .to_socket_addrs()
             .map(|addrs| addrs.collect::<Vec<_>>())
     });
     match found {
-        Ok(addrs) if !addrs.is_empty() => Some(addrs),
+        Err(wait) => Err(Some(wait)),
+        Ok(Ok(addrs)) if !addrs.is_empty() => Ok(addrs),
         _ => {
             set_last(NOT_FOUND, format!("getaddrinfo ENOTFOUND {host}"));
-            None
+            Err(None)
         }
     }
+}
+
+/// [`resolve_until`], with a wait that stopped it recorded too.
+fn resolve(host: &str, port: u16, deadline: Option<Instant>) -> Option<Vec<SocketAddr>> {
+    resolve_until(host, port, deadline)
+        .map_err(|wait| {
+            if let Some(wait) = wait {
+                record_wait("getaddrinfo", wait, host);
+            }
+        })
+        .ok()
 }
 
 /// A listening TCP server, or the empty one a failed `listen` gives.
@@ -265,7 +288,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
     let bound = if host.is_empty() {
         crate::http::listen_any(port)
     } else {
-        let Some(addrs) = resolve(host, port) else {
+        let Some(addrs) = resolve(host, port, None) else {
             return empty();
         };
         TcpListener::bind(addrs[0])
@@ -338,7 +361,9 @@ pub(crate) fn accept_one(
     registration: &Registration,
     deadline: Option<Instant>,
 ) -> Result<Option<Socket>, Wait> {
-    match listener.accept() {
+    let accepted = listener.accept();
+    charge_io(0);
+    match accepted {
         Ok((stream, _)) => Ok(Socket::open(stream).ok()),
         Err(e) if e.kind() == ErrorKind::WouldBlock => {
             match wait_for(registration, true, deadline) {
@@ -459,6 +484,10 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         all.push(Arc::downgrade(&serving));
     }
     serving.accept.run(|| loop {
+        // Connections may come without a pause.
+        if may_go_on(None) == Wait::Cancelled {
+            break;
+        }
         // At the limit of connections, new ones wait in the kernel's
         // backlog (D120, R10).
         if !crate::conns::wait_for_room(false) {
@@ -531,7 +560,7 @@ pub(crate) fn connect_to(host: &str, port: i64, timeout: i64) -> Option<Socket> 
         set_last(OTHER, format!("connect ERR_SOCKET_BAD_PORT {port}"));
         return None;
     };
-    let addrs = resolve(host, port)?;
+    let addrs = resolve(host, port, deadline_in(timeout))?;
     let deadline = deadline_in(timeout);
     for (i, addr) in addrs.iter().enumerate() {
         let last = i + 1 == addrs.len();
@@ -626,7 +655,10 @@ pub fn hex_net_read(socket: &Arc<Socket>) -> Own<Blob> {
     let deadline = socket.deadline();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
-        match stream.read(&mut chunk) {
+        let read = stream.read(&mut chunk);
+        // Compiled code lets other tasks run once the budget is spent.
+        charge_io(*read.as_ref().unwrap_or(&0));
+        match read {
             Ok(0) => {
                 set_last(END, String::new());
                 return none();
@@ -667,7 +699,9 @@ pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
     let deadline = socket.deadline();
     let mut rest = data;
     while !rest.is_empty() {
-        match stream.write(rest) {
+        let wrote = stream.write(rest);
+        charge_io(*wrote.as_ref().unwrap_or(&0));
+        match wrote {
             Ok(0) => {
                 record(
                     "write",
@@ -676,7 +710,17 @@ pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
                 );
                 return;
             }
-            Ok(n) => rest = &rest[n..],
+            Ok(n) if n < rest.len() => {
+                rest = &rest[n..];
+                match may_go_on(deadline) {
+                    Wait::Ready => {}
+                    wait => {
+                        record_wait("write", wait, &socket.peer_text());
+                        return;
+                    }
+                }
+            }
+            Ok(_) => break,
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 match wait_for(registration, false, deadline) {
                     Wait::Ready => {}
@@ -762,7 +806,7 @@ pub fn hex_net_problem() -> Own<Text> {
 #[abi]
 pub fn hex_dns_lookup(host: &str) -> Own<Array<Text>> {
     let mut found: Vec<String> = Vec::new();
-    if let Some(addrs) = resolve(host, 0) {
+    if let Some(addrs) = resolve(host, 0, None) {
         for addr in addrs {
             let ip = addr.ip().to_string();
             if !found.contains(&ip) {
@@ -825,7 +869,7 @@ impl Datagram {
         } else {
             host
         };
-        let addrs = resolve(host, port)?;
+        let addrs = resolve(host, port, None)?;
         let found = addrs.into_iter().find(|a| a.is_ipv6() == self.v6);
         if found.is_none() {
             set_last(NOT_FOUND, format!("getaddrinfo ENOTFOUND {host}"));
@@ -857,7 +901,7 @@ pub fn hex_dgram_bind(socket: &Arc<Datagram>, host: &str, port: i64) {
     let addr = if host.is_empty() {
         socket.any(port)
     } else {
-        let Some(addrs) = resolve(host, port) else {
+        let Some(addrs) = resolve(host, port, None) else {
             return;
         };
         addrs[0]
@@ -890,7 +934,9 @@ pub fn hex_dgram_send(socket: &Arc<Datagram>, data: &[u8], host: &str, port: i64
     };
     let message = data;
     loop {
-        match pair.0.send_to(message, target) {
+        let sent = pair.0.send_to(message, target);
+        charge_io(*sent.as_ref().unwrap_or(&0));
+        match sent {
             Ok(_) => {
                 ok();
                 return;
@@ -939,7 +985,9 @@ pub fn hex_dgram_receive(socket: &Arc<Datagram>) -> Own<Blob> {
     };
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        match pair.0.recv_from(&mut buf) {
+        let received = pair.0.recv_from(&mut buf);
+        charge_io(received.as_ref().map_or(0, |(n, _)| *n));
+        match received {
             Ok((n, from)) => {
                 set_sender(Some(from));
                 ok();

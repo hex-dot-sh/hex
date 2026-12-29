@@ -65,7 +65,7 @@ extern "C" {
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
     fn hex_native_placeholder() -> *mut Header;
-    fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+    fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) -> bool;
 }
 
 /// An immortal object returned when an exported function panics, so the
@@ -90,15 +90,18 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
-/// Runs `work` as a blocking call of this Hex task. `true` means
-/// the call panicked and the message is already recorded on this thread.
+/// Runs `work` as a blocking call of this Hex task. `true` means that it
+/// gave nothing: it panicked, and the message is already recorded on this
+/// thread, or the task was cancelled before the call began. Either way the
+/// compiled code unwinds the task.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
     match run_blocking(work) {
-        Ok(()) => false,
-        Err(message) => {
+        Some(Ok(())) => false,
+        Some(Err(message)) => {
             fail(message);
             true
         }
+        None => true,
     }
 }
 
@@ -116,7 +119,10 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     "rust panic".to_string()
 }
 
-fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+/// `None` when the runtime did not make the call.
+fn run_blocking<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+) -> Option<Result<R, String>> {
     // The runtime makes the call before `hex_blocking` returns, so its
     // result is kept in the job itself.
     let mut job = Box::new(Job {
@@ -132,8 +138,8 @@ fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
             Err(payload) => Err(panic_message(&payload)),
         });
     }
-    unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
-    job.result.take().expect("the runtime made the call")
+    let made = unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    made.then(|| job.result.take().expect("the runtime made the call"))
 }
 
 struct Job<R> {

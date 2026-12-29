@@ -14,7 +14,8 @@ use crate::string;
 
 thread_local! {
     /// Set when a Rust panic was caught at the native boundary and recorded
-    /// on this task. The compiled code asks [`hex_native_failed`] and unwinds.
+    /// on this task, or when the task was cancelled before a blocking call
+    /// of a native function began. The compiled code asks [`hex_native_failed`] and unwinds.
     static NATIVE_FAILED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -131,8 +132,15 @@ pub unsafe extern "C" fn hex_native_panic(message: *const u8, len: u64) {
     record(message, None);
 }
 
-/// Whether [`hex_native_panic`] just recorded a panic on this thread.
-/// Clears the flag; the task's failure stays for the unwind.
+/// Has the compiled code unwind the running task once the native function it
+/// called returns, with no panic: the task was cancelled.
+pub(crate) fn unwind_native() {
+    NATIVE_FAILED.with(|failed| failed.set(true));
+}
+
+/// Whether [`hex_native_panic`] just recorded a panic on this thread, or
+/// the task was cancelled ([`unwind_native`]). Clears the flag; the task's
+/// failure stays for the unwind.
 #[no_mangle]
 pub extern "C" fn hex_native_failed() -> bool {
     NATIVE_FAILED.with(|failed| failed.replace(false))
