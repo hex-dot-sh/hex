@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: ran
+---
+late
+a statement of this transaction was stopped before its answer came, so the transaction is rolled back
+Error("a statement of this transaction was stopped before its answer came, so the transaction is rolled back")
+its own, its own
+late, its own
+Ok(Ok(100))
+Error(Timeout)
+true
+true
+Error("the transaction was rolled back, not committed: a statement in it failed (25P02)")
+its own

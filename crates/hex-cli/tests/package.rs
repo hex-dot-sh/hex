@@ -3526,6 +3526,75 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     assert_eq!(ran, "40001 true\n40001\n40001\n40001\n[[Int(406)]]\n");
 }
 
+#[test]
+fn postgres_answers_go_to_who_asked() {
+    // A statement that a `Task.timeout` stopped inside a transaction left
+    // its answer on the connection, where the next statement read it as its
+    // own, and each one after that the answer of the one before: once the
+    // connection was back in the pool, in other tasks too. Two tasks of one
+    // transaction read each other's answers, a `tx` kept after its
+    // transaction ran in someone else's, a cancelled one took its place in
+    // the pool with it, and `COMMIT` after a failed statement, which
+    // Postgres answers with `ROLLBACK`, was told as committed. It runs when
+    // `HEX_TEST_POSTGRES` is the URL of a server, as `scripts/postgres.sh`
+    // sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-answers");
+    let main = r#"let ask = (db: Postgres.t, i: int): string =>
+  switch db->Sql.execute("select $1::int as n", [Sql.Int(i)]) {
+  | Ok({rows: [[Sql.Int(n)]]}) => if n == i { "its own" } else { `the answer of ${n}` }
+  | Ok(rs) => `${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+let slow = (db: Postgres.t): string =>
+  switch Task.timeout(~ms=30, () => db->Sql.execute("select 'late', pg_sleep(0.2)", [])) {
+  | Ok(_) => "in time"
+  | Error(Timeout) => "late"
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
+  let cut = db->Sql.transaction(tx => {
+    Console.log(slow(tx))
+    Console.log(ask(tx, 1))
+    Ok()
+  })
+  Console.log(cut->Result.mapError(Sql.message))
+  Console.log(`${ask(db, 2)}, ${ask(db, 3)}`)
+  Console.log(`${slow(db)}, ${ask(db, 4)}`)
+  let kept: Shared.t<array<Postgres.t>> = Shared.make([])
+  let own = db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    let answers = Array.fromInitializer(100, i => i)->Task.map(i => ask(tx, i))
+    Ok(answers->Array.filter(a => a == "its own")->Array.length)
+  })
+  Console.log(own)
+  let gone = Task.timeout(~ms=30, () => db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    Task.sleep(~ms=60000)
+    Ok()
+  }))
+  Console.log(gone)
+  for tx in kept->Shared.get { Console.log(ask(tx, 5) != "its own") }
+  let failed = db->Sql.transaction(tx => {
+    let _ = tx->Sql.execute("select nothing", [])
+    Ok("done")
+  })
+  Console.log(failed->Result.mapError(Sql.message))
+  Console.log(ask(db, 6))
+  Sql.close(db)
+  Ok()
+}
+"#;
+    let ran = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(ran);
+}
+
 const POSTGRES_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
 

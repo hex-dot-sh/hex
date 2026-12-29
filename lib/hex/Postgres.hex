@@ -940,12 +940,10 @@ module Connection = {
     }
   }
 
-  /**
-  Runs statements in one text with no arguments, by the simple query
-  protocol, such as a schema or `BEGIN`.
-  */
-  pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> => {
+  // `simple`, with what the last statement did, such as `COMMIT`.
+  let command = (conn: t, sql: string): result<string, Sql.sqlError> => {
     try send(conn.stream, Wire.query(sql))
+    let mut tag = ""
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
@@ -954,6 +952,9 @@ module Connection = {
       box = after
       if kind == 69 && failed->Option.isNone {
         failed = Some(Wire.failure(body))
+      } else if kind == 67 {
+        let (text, _) = Wire.textAt(body, 0)
+        tag = text
       } else if kind == 90 {
         ready = true
       }
@@ -961,9 +962,16 @@ module Connection = {
     let _ = conn.pending->Shared.update(_ => Wire.rest(box))
     switch failed {
     | Some(e) => Error(e)
-    | None => Ok()
+    | None => Ok(tag)
     }
   }
+
+  /**
+  Runs statements in one text with no arguments, by the simple query
+  protocol, such as a schema or `BEGIN`.
+  */
+  pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> =>
+    command(conn, sql)->Result.map(_ => ())
 }
 
 let resultSet = (o: Connection.outcome): Sql.resultSet => {
@@ -998,35 +1006,55 @@ let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
   | _ => false
   }
 
-// A statement of a transaction, unless a conflict (`40001`, `40P01`)
-// ended it: Postgres refuses the statements after one, and `finish` gives
-// it, so that `Sql.transaction(~retries)` sees it whatever the
-// transaction's function made of it (D201).
+// Where a transaction stands. `Cut` while a statement of it runs, and from
+// then on when the statement stopped before its whole answer was read, as
+// its task was cancelled or the connection failed: the next statement
+// would read the rest of that answer as its own. `Lost` when a conflict
+// (`40001`, `40P01`) ended it: Postgres refuses the statements after one,
+// and `finish` gives it, so that `Sql.transaction(~retries)` sees it
+// whatever the transaction's function made of it (D201).
+type state = Open | Cut | Lost(Sql.sqlError) | Ended
+
+// A transaction on a connection of the pool. Whoever holds `turn` uses the
+// connection: tasks of one transaction wait for each other's answers.
+type tx = {conn: Connection.t, turn: Shared.t<int>, state: Shared.t<state>}
+
+let become = (t: tx, state: state): unit => {
+  let _ = t.state->Shared.update(_ => state)
+}
+
+let cutShort = (): Sql.sqlError =>
+  Sql.Connection(
+    "a statement of this transaction was stopped before its answer came, so the transaction is rolled back",
+  )
+
+// A statement of a transaction that is open still.
 let inside = (
-  lost: Shared.t<option<Sql.sqlError>>,
-  ran: () => result<'a, Sql.sqlError>,
-): result<'a, Sql.sqlError> =>
-  switch lost->Shared.get {
-  | Some(e) => Error(e)
-  | None =>
-    switch ran() {
-    | Error(e) if Sql.isConflict(e) => {
-      let _ = lost->Shared.update(_ => Some(e))
-      Error(e)
+  t: tx,
+  ran: Connection.t => result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> => t.turn->Shared.modify((mut _turn) =>
+  switch t.state->Shared.get {
+  | Lost(e) => Error(e)
+  | Cut => Error(cutShort())
+  // Its connection is another's now.
+  | Ended => Error(Sql.Connection("the transaction has ended"))
+  | Open => {
+    t->become(Cut)
+    let answer = ran(t.conn)
+    switch answer {
+    | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
+    | Error(Sql.Connection(_)) => ()
+    | _ => t->become(Open)
     }
-    | other => other
-    }
+    answer
   }
+  })
 
 // The database of one transaction's connection.
-let inTransaction = (
-  conn: Connection.t,
-  lost: Shared.t<option<Sql.sqlError>>,
-): t => {
+let inTransaction = (t: tx): t => {
   dialect: "postgres",
-  execute: (sql, args, named) =>
-    inside(lost, () => run(conn, sql, args, named)),
-  executeMultiple: sql => inside(lost, () => Connection.simple(conn, sql)),
+  execute: (sql, args, named) => t->inside(conn => run(conn, sql, args, named)),
+  executeMultiple: sql => t->inside(conn => Connection.simple(conn, sql)),
   begin: () =>
     Error(
       Sql.Database(
@@ -1038,6 +1066,39 @@ let inTransaction = (
     ),
   close: () => (),
 }
+
+// Ends the transaction; also whether its connection is of no more use.
+let ending = (t: tx, commit: bool): (result<unit, Sql.sqlError>, bool) =>
+  t.turn->Shared.modify((mut _turn) => {
+    let before = t.state->Shared.get
+    t->become(Ended)
+    switch before {
+    | Cut | Ended => (if commit { Error(cutShort()) } else { Ok() }, true)
+    | Lost(e) => {
+      let ended = Connection.simple(t.conn, "ROLLBACK")
+      (Error(e), brokenBy(ended))
+    }
+    | Open => {
+      let last = if commit { "COMMIT" } else { "ROLLBACK" }
+      let ended = Connection.command(t.conn, last)
+      let outcome = switch ended {
+      // Postgres's answer to `COMMIT` after a statement failed.
+      | Ok("ROLLBACK") if commit =>
+        Error(
+          Sql.Database(
+            {
+              code: "25P02",
+              message: "the transaction was rolled back, not committed: a statement in it failed",
+            },
+          ),
+        )
+      | Ok(_) => Ok()
+      | Error(e) => Error(e)
+      }
+      (outcome, brokenBy(ended))
+    }
+    }
+  })
 
 let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
   dialect: "postgres",
@@ -1056,27 +1117,23 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
   begin: () => {
     if shut->Shared.get { return Error(closed()) }
     let conn = try pool->Sql.Pool.connect
-    let started = Connection.simple(conn, "BEGIN")
-    switch started {
+    // Closed, not only dropped: a `tx` kept somewhere holds it still.
+    let drop = () => {
+      Wire.end(conn.stream)
+      pool->Sql.Pool.release(conn, ~broken=true)
+    }
+    switch Task.undoing(() => Connection.simple(conn, "BEGIN"), drop) {
     | Ok() => {
-      let lost = Shared.make(None)
+      let t = {conn, turn: Shared.make(0), state: Shared.make(Open)}
       let finish = (commit: bool): result<unit, Sql.sqlError> => {
-        let conflict = lost->Shared.get
-        let commit = commit && conflict == None
-        let ended = Connection.simple(
-          conn,
-          if commit { "COMMIT" } else { "ROLLBACK" },
-        )
-        pool->Sql.Pool.release(conn, ~broken=brokenBy(ended))
-        switch conflict {
-        | Some(e) => Error(e)
-        | None => ended
-        }
+        let (outcome, broken) = Task.undoing(() => t->ending(commit), drop)
+        if broken { drop() } else { pool->Sql.Pool.release(conn) }
+        outcome
       }
-      Ok((inTransaction(conn, lost), finish))
+      Ok((inTransaction(t), finish))
     }
     | Error(e) => {
-      pool->Sql.Pool.release(conn, ~broken=brokenBy(started))
+      if brokenBy(Error(e)) { drop() } else { pool->Sql.Pool.release(conn) }
       Error(e)
     }
     }
