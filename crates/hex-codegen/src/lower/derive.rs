@@ -89,6 +89,9 @@ impl Lowerer<'_> {
         if let Some(func) = self.derived.get(&key) {
             return *func;
         }
+        if let Some(func) = self.endless(std::slice::from_ref(&ty), at) {
+            return func;
+        }
         let name = match kind {
             Derive::Eq => "eq",
             Derive::Compare => "compare",

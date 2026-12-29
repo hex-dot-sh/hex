@@ -4301,6 +4301,37 @@ let answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)
 }
 
 #[test]
+fn a_function_that_changes_its_argument_is_called() {
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  let mut xs = [1]
+  xs->Array.push(2)
+  Array.push(xs, 3)
+  let push = Array.push
+  let nine = Array.push(_, 9)
+  let more = Array.push(xs, ...)
+  let read = Array.length
+  [[1]]->Array.forEach(Array.reverse)
+  read(xs)
+}
+"#
+    ));
+}
+
+#[test]
+fn let_rec_defines_functions() {
+    insta::assert_snapshot!(dump(
+        r#"let rec xs = Some(f)
+and f = (n: int) => n
+let g = () => {
+  let rec k = 5
+  k
+}
+"#
+    ));
+}
+
+#[test]
 fn what_is_generic_in_a_let_that_takes_a_tuple_apart() {
     // A value that reads a `let mut` or runs code in a `${ }` is made once,
     // at one type; a generic one is made again at each use.

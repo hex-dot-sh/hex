@@ -338,6 +338,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         rows_refs: Vec::new(),
         rows_callees: HashSet::new(),
         embed_refs: Vec::new(),
+        in_place_refs: Vec::new(),
+        in_place_callees: HashSet::new(),
         embed_callees: HashSet::new(),
         open_uses: Vec::new(),
         pending: HashMap::new(),
@@ -578,6 +580,11 @@ struct Checker<'a> {
     /// it is `embedBytes`), and the callees of their calls (T447).
     embed_refs: Vec<(Span, bool)>,
     embed_callees: HashSet<Span>,
+    /// Every mention of a stdlib function that changes its argument in
+    /// place, such as `Array.push`, with its name, and the callees of their
+    /// calls: a function value gets no place to change.
+    in_place_refs: Vec<(Span, String)>,
+    in_place_callees: HashSet<Span>,
     /// The uses of a value from `open` that the file defines itself below
     /// them, each with the code an error about it may be in: the name, or
     /// the call it is the callee of (T449).
@@ -795,6 +802,7 @@ impl Checker<'_> {
         self.check_serving_refs();
         self.check_rows_calls();
         self.check_embed_refs();
+        self.check_in_place_refs();
         self.explain_opens();
         self.default_leftovers();
         if let Some(ty) = self.out.expected_at.take() {
@@ -3152,6 +3160,22 @@ impl Checker<'_> {
     /// Every name gets a type before any body is checked, so the bodies can
     /// call each other.
     fn let_rec(&mut self, bindings: &[RecBinding]) {
+        for binding in bindings {
+            if !matches!(binding.value.kind, ExprKind::Function(_)) {
+                self.report(
+                    Diagnostic::error(
+                        format!("`{}` is not written as a function", binding.name.text),
+                        binding.value.span,
+                    )
+                    .with_label("`let rec` and its `and` define functions")
+                    .with_help(format!(
+                        "write a function, as in `let rec {} = n => ...`, or use `let` for a \
+                         value that does not need itself",
+                        binding.name.text
+                    )),
+                );
+            }
+        }
         self.subst.enter();
         let types: Vec<Type> = bindings
             .iter()
@@ -6078,6 +6102,15 @@ impl Checker<'_> {
                 if let Some(bytes) = self.embed_function(expr) {
                     self.embed_refs.push((expr.span, bytes));
                 }
+                if self.changes_in_place(expr) {
+                    let names: Vec<&str> = path
+                        .segments
+                        .iter()
+                        .map(|name| name.text.as_str())
+                        .collect();
+                    let name = names.join(".");
+                    self.in_place_refs.push((expr.span, name));
+                }
                 self.note_open_use(callee_name(expr), expr.span);
                 self.name(path)
             }
@@ -7061,6 +7094,9 @@ impl Checker<'_> {
             slot_exprs.push(value);
         }
         self.inout_args(callee, &slot_exprs);
+        if partial.is_none() && holes.is_empty() && self.changes_in_place(callee) {
+            self.in_place_callees.insert(callee.span);
+        }
         self.gives_back_arg(callee, &slot_exprs);
         let mut labeled: Vec<(&Name, Span, Type)> = Vec::new();
         for arg in args {
@@ -7611,6 +7647,34 @@ impl Checker<'_> {
                 .get(def.file as usize)
                 .map(String::as_str)
                 == Some(module)
+    }
+
+    /// Whether `callee` names a stdlib function that changes one of its
+    /// arguments in place (D9).
+    fn changes_in_place(&self, callee: &Expr) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        (self.res.uses.get(&path.last().span)).is_some_and(|id| self.res.inout.contains_key(id))
+    }
+
+    /// `Array.push` and the like named other than as the callee of a call
+    /// with all its arguments: `let f = Array.push`. What `f` is called
+    /// with is a value, not the variable to change.
+    fn check_in_place_refs(&mut self) {
+        for (span, name) in std::mem::take(&mut self.in_place_refs) {
+            if self.in_place_callees.contains(&span) {
+                continue;
+            }
+            self.report(
+                Diagnostic::error(format!("`{name}` must be called directly"), span)
+                    .with_label("used here as a value")
+                    .with_help(format!(
+                        "it changes the variable it is given, which a value does not have: write \
+                         the call where it is needed, as in `xs->{name}(...)`"
+                    )),
+            );
+        }
     }
 
     /// Whether argument `index` of `callee` is changed in place (D9).

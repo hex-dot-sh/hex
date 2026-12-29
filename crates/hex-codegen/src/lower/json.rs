@@ -165,6 +165,9 @@ impl Lowerer<'_> {
         if let Some(func) = self.json_codecs.get(&key) {
             return *func;
         }
+        if let Some(func) = self.endless(std::slice::from_ref(ty), at) {
+            return func;
+        }
         let stored = self.ty(ty, at);
         let (verb, params, vars) = match role {
             Role::Write => ("toJson", vec![VarId(0)], vec![stored]),

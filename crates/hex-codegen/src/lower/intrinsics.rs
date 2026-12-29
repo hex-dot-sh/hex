@@ -396,6 +396,9 @@ enum SharedKind {
     Float,
     /// Integers, `bool`, `char` and `unit`, as an `i64`.
     Word,
+    /// `f32` and the 128-bit integers, which fill no word alone: an object
+    /// with the value as its only field.
+    Packed,
 }
 
 const I64: Ty = Ty::Int {
@@ -770,18 +773,26 @@ impl Builder<'_, '_> {
             // anything else as one word.
             (("Shared", "make"), [value]) => {
                 let ty = self.cx.ty(&types[0], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_shared_make_object", *value),
+                    SharedKind::Packed => ("hex_shared_make_object", self.packed(*value)),
                     SharedKind::Float => ("hex_shared_make_float", *value),
                     SharedKind::Word => ("hex_shared_make_word", self.as_word(*value, ty)),
                 };
                 self.let_(Ty::Obj, Value::Runtime(symbol, vec![word]))
             }
-            (("Shared", "get"), [cell]) => match self.shared_kind(stored, span)? {
+            (("Shared", "get"), [cell]) => match self.shared_kind(stored) {
                 SharedKind::Object => self.let_(
                     Ty::Obj,
                     Value::Runtime("hex_shared_get_object", vec![*cell]),
                 ),
+                SharedKind::Packed => {
+                    let object = self.let_(
+                        Ty::Obj,
+                        Value::Runtime("hex_shared_get_object", vec![*cell]),
+                    );
+                    self.let_(stored, Value::Field(object, 0))
+                }
                 SharedKind::Float => {
                     self.let_(Ty::F64, Value::Runtime("hex_shared_get_float", vec![*cell]))
                 }
@@ -802,8 +813,9 @@ impl Builder<'_, '_> {
             }
             (("Shared", "put"), [guard, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_shared_put_object", *value),
+                    SharedKind::Packed => ("hex_shared_put_object", self.packed(*value)),
                     SharedKind::Float => ("hex_shared_put_float", *value),
                     SharedKind::Word => ("hex_shared_put_word", self.as_word(*value, ty)),
                 };
@@ -1051,7 +1063,10 @@ impl Builder<'_, '_> {
                     return None;
                 };
                 let ty = self.cx.ty(args.first()?, span);
-                let objects = self.shared_kind(ty, span)? == SharedKind::Object;
+                let objects = matches!(
+                    self.shared_kind(ty),
+                    SharedKind::Object | SharedKind::Packed
+                );
                 let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(objects)));
                 self.let_(
                     Ty::Obj,
@@ -1064,8 +1079,9 @@ impl Builder<'_, '_> {
             ),
             (("Channel", "put"), [sender, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_channel_send_object", *value),
+                    SharedKind::Packed => ("hex_channel_send_object", self.packed(*value)),
                     SharedKind::Float => ("hex_channel_send_float", *value),
                     SharedKind::Word => ("hex_channel_send_word", self.as_word(*value, ty)),
                 };
@@ -1074,18 +1090,20 @@ impl Builder<'_, '_> {
             // `trySend` (T193, D99): the same, never waiting.
             (("Channel", "offer"), [sender, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_channel_try_send_object", *value),
+                    SharedKind::Packed => ("hex_channel_try_send_object", self.packed(*value)),
                     SharedKind::Float => ("hex_channel_try_send_float", *value),
                     SharedKind::Word => ("hex_channel_try_send_word", self.as_word(*value, ty)),
                 };
                 self.let_(I64, Value::Runtime(symbol, vec![*sender, word]))
             }
-            (("Channel", "take"), [receiver]) => match self.shared_kind(stored, span)? {
+            (("Channel", "take"), [receiver]) => match self.shared_kind(stored) {
                 SharedKind::Object => self.let_(
                     Ty::Obj,
                     Value::Runtime("hex_channel_take_object", vec![*receiver]),
                 ),
+                SharedKind::Packed => self.take_packed(*receiver, stored),
                 SharedKind::Float => self.let_(
                     Ty::F64,
                     Value::Runtime("hex_channel_take_float", vec![*receiver]),
@@ -1187,6 +1205,40 @@ impl Builder<'_, '_> {
                 value
             }
         })
+    }
+
+    /// `panic` used as a value, as in `r->Result.mapError(panic)`: a
+    /// closure that panics with the message it gets. The panic is where
+    /// `panic` is named, so each use has its own code.
+    pub(super) fn panic_value(&mut self, expr: &Expr) -> VarId {
+        let Type::Fun(_, ret) = self.cx.unfold(&self.type_at(expr.span)) else {
+            return self.unit();
+        };
+        // It never returns, so nothing else may have decided its result.
+        let ret = match *ret {
+            Type::Var(_) => Ty::Unit,
+            ret => self.cx.ty(&ret, expr.span),
+        };
+        let at = self.cx.loc(expr.span);
+        let mut inner = Builder::new(self.cx, "panic.value".to_string(), self.subst.clone());
+        inner.file = self.file;
+        let params = vec![inner.var(Ty::Obj), inner.var(Ty::Obj)];
+        inner.leave(Stmt::Panic(params[1], at));
+        let (vars, body) = inner.into_parts();
+        let code = self.cx.add(Function {
+            name: "panic.value".to_string(),
+            export: None,
+            conv: Conv::Hex,
+            params,
+            ret,
+            vars,
+            body,
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        let address = self.let_(U64, Value::FuncAddr(code));
+        self.construct_fields(0, vec![address])
     }
 
     /// The bodiless stdlib declaration `id` used as a value at `expr`: a
@@ -1434,19 +1486,43 @@ impl Builder<'_, '_> {
         self.let_(Ty::Obj, Value::Const(Const::Str(id)))
     }
 
-    /// How a `Shared` cell keeps values stored as `ty`; `None`, after an
-    /// error, for the types it cannot keep yet.
-    fn shared_kind(&mut self, ty: Ty, span: Span) -> Option<SharedKind> {
+    /// How a `Shared` cell keeps values stored as `ty`.
+    fn shared_kind(&self, ty: Ty) -> SharedKind {
         match ty {
-            Ty::Obj => Some(SharedKind::Object),
-            Ty::F64 => Some(SharedKind::Float),
-            Ty::F32 | Ty::Int { bits: 128, .. } => {
-                self.cx
-                    .unsupported("`Shared` of `f32`, `i128` or `u128`", "M3", span);
-                None
-            }
-            _ => Some(SharedKind::Word),
+            Ty::Obj => SharedKind::Object,
+            Ty::F64 => SharedKind::Float,
+            Ty::F32 | Ty::Int { bits: 128, .. } => SharedKind::Packed,
+            _ => SharedKind::Word,
         }
+    }
+
+    /// `value` in an object of its own ([`SharedKind::Packed`]).
+    fn packed(&mut self, value: VarId) -> VarId {
+        self.construct_fields(0, vec![value])
+    }
+
+    /// The next value of a channel of packed ones, stored as `stored`. When
+    /// there is none the runtime gives an object with no field to read, and
+    /// this gives zero, which `Channel.receive` does not look at.
+    fn take_packed(&mut self, receiver: VarId, stored: Ty) -> VarId {
+        let object = self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_channel_take_object", vec![receiver]),
+        );
+        let status = self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()));
+        let got = self.let_(I64, Value::Const(Const::Int(0)));
+        let cond = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, got));
+        let value = self.let_(stored, Value::Const(empty_of(stored)));
+        let (then, _) = self.nested(|b| {
+            let field = b.let_(stored, Value::Field(object, 0));
+            b.push(Stmt::Assign(value, field));
+        });
+        self.push(Stmt::If {
+            cond,
+            then,
+            else_: Vec::new(),
+        });
+        value
     }
 
     /// `value`, stored as `ty`, as the `i64` a cell of words keeps.

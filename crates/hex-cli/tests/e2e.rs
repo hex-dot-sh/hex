@@ -870,6 +870,104 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn shared_values_and_channels_of_every_number() {
+    // `f32` and the 128-bit integers stopped the build.
+    let source = r#"let through = (x: 'a, y: 'a): (option<'a>, 'a, option<'a>) => {
+  let (tx, rx) = Channel.bounded(2)
+  tx->Channel.send(x)
+  tx->Channel.send(y)
+  let first = rx->Channel.receive
+  let s = Shared.make(x)
+  s->Shared.update(_ => y)
+  (first, s->Shared.get, rx->Channel.receive)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(through(170141183460469231731687303715884105727i128, -1i128))
+  Console.log(through(340282366920938463463374607431768211455u128, 0u128))
+  Console.log(through(1.5f32, -0.25f32))
+  Console.log(through("text", "other"))
+  Ok()
+}
+"#;
+    let ran = run("shared_numbers", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "(Some(170141183460469231731687303715884105727), -1, Some(-1))\n\
+             (Some(340282366920938463463374607431768211455), 0, Some(0))\n\
+             (Some(1.5), -0.25, Some(-0.25))\n(Some(\"text\"), \"other\", Some(\"other\"))\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn panic_is_a_function_value() {
+    let source = r#"let stop = panic
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let bad: result<int, string> = Error("bad")
+  let ran = Task.isolate(() => bad->Result.mapError(panic)->Result.isOk)
+  Console.log(ran)
+  let n: int = if Result.isError(ran) { stop("end") } else { 1 }
+  Console.log(n)
+  Ok()
+}
+"#;
+    let ran = run("panic_value", source, &[]);
+    assert_eq!(ran.status, 101);
+    assert_eq!(ran.stdout, "Error({message: \"bad\"})\n");
+    assert!(ran.stderr.contains("panic: end"), "{}", ran.stderr);
+}
+
+#[test]
+fn types_that_grow_without_end_stop_the_build() {
+    // The compiler wrote code for one larger type after another, and never
+    // ended.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n";
+    let programs = [
+        format!(
+            "type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)\n{main}  \
+             let x: nest<int> = Nest(Flat((1, 2)))\n  Console.log(x)\n  Ok()\n}}\n"
+        ),
+        format!(
+            "@deriving(Json)\ntype rec nest<'a> = Flat('a) | Nest(nest<array<'a>>)\n{main}  \
+             let x: nest<int> = Nest(Flat([1]))\n  \
+             Console.log(Json.toJson(x)->Json.print)\n  Ok()\n}}\n"
+        ),
+        format!(
+            "trait Deep = {{ let deep: (self, int) => int }}\n\
+             impl Deep for int = {{ let deep = (_, n) => n }}\n\
+             impl Deep for array<'a> where 'a: Deep = {{\n  \
+             let deep = (xs, n) => if n == 0 {{ 7 }} else {{ Deep.deep([xs], n - 1) }}\n}}\n\
+             {main}  Console.log(Deep.deep([1], 3))\n  Ok()\n}}\n"
+        ),
+    ];
+    for (i, program) in programs.iter().enumerate() {
+        let dir = workdir(&format!("endless_{i}"));
+        let file = dir.join("p.hex");
+        std::fs::write(&file, program).unwrap();
+        let output = hex_build(&dir, &file);
+        let (_, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("error: this needs code for types that grow without end"),
+            "{stderr}"
+        );
+        assert_eq!(stderr.matches("error: ").count(), 1, "{stderr}");
+    }
+    // One that is only taken apart, one level at a time, is fine.
+    let taken = format!(
+        "type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)\n{main}  \
+         let x: nest<int> = Nest(Flat((1, 2)))\n  \
+         Console.log(switch x {{ | Flat(_) => 1 | Nest(_) => 2 }})\n  Ok()\n}}\n"
+    );
+    assert_eq!(run("endless_not", &taken, &[]).stdout, "2\n");
+}
+
+#[test]
 fn an_attribute_that_a_spread_copies_runs_at_the_type_of_each_copy() {
     // `x => [x, x]` is written once and runs for an `int`, a `string` and a
     // `float`. Its types were once those of the last type that copies it:

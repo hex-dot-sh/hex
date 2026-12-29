@@ -132,6 +132,7 @@ fn lower_as(
         instances: HashMap::new(),
         queue: VecDeque::new(),
         strings: HashMap::new(),
+        endless: None,
         drops: HashMap::new(),
         derived: HashMap::new(),
         json_codecs: HashMap::new(),
@@ -258,6 +259,9 @@ struct Lowerer<'a> {
     /// defaulted parameters they take as their defaults (see `instance`).
     queue: VecDeque<Queued>,
     strings: HashMap<Vec<u8>, StrId>,
+    /// What stands for the functions at types that grow without end, once
+    /// that is reported.
+    endless: Option<FuncId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
@@ -406,6 +410,9 @@ impl<'a> Lowerer<'a> {
         if let Some(func) = self.instances.get(&key) {
             return *func;
         }
+        if let Some(func) = self.endless(&args, at) {
+            return func;
+        }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
         if !args.is_empty() {
@@ -439,6 +446,67 @@ impl<'a> Lowerer<'a> {
     fn add(&mut self, function: Function) -> FuncId {
         self.program.functions.push(function);
         FuncId(self.program.functions.len() as u32 - 1)
+    }
+
+    /// A function that stands for one at the types `args`, if those are
+    /// nested deeper than any program writes: the code for a type needs the
+    /// code for a larger one, and so on without end, as in
+    /// `type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)`. The build
+    /// stops with an error at the first.
+    fn endless(&mut self, args: &[Type], at: Span) -> Option<FuncId> {
+        const DEPTH: usize = 64;
+        const PARTS: usize = 10_000;
+        fn fits(ty: &Type, depth: usize, parts: &mut usize) -> bool {
+            if depth == 0 || *parts == 0 {
+                return false;
+            }
+            *parts -= 1;
+            let mut fit = |ty: &Type| fits(ty, depth - 1, parts);
+            match ty {
+                Type::Con(_, args) | Type::Tuple(args) => args.iter().all(fit),
+                Type::Fun(params, ret) => params.iter().all(|p| fit(&p.ty)) && fit(ret),
+                Type::Var(_) | Type::Error => true,
+            }
+        }
+        let mut parts = PARTS;
+        if args.iter().all(|ty| fits(ty, DEPTH, &mut parts)) {
+            return None;
+        }
+        if let Some(func) = self.endless {
+            return Some(func);
+        }
+        // The error may be in the stdlib, as for `Json.toJson(x)`: the name
+        // says which type of the program it is about.
+        let mut message = "this needs code for types that grow without end".to_string();
+        let named = args.iter().find_map(|ty| match ty {
+            Type::Con(TyCon::Named(id), _) => Some(self.res.def(*id).name.as_str()),
+            _ => None,
+        });
+        if let Some(name) = named {
+            message += &format!(", from the type `{name}`");
+        }
+        self.diagnostics.push(
+            Diagnostic::error(message, at)
+                .with_label("each type here needs the code for a larger one")
+                .with_help(
+                    "a type or a function that uses itself must do so with the same type \
+                     arguments: `nest<'a>`, not `nest<('a, 'a)>` or `nest<array<'a>>`",
+                ),
+        );
+        let func = self.add(Function {
+            name: "endless".to_string(),
+            export: None,
+            conv: Conv::Hex,
+            params: Vec::new(),
+            ret: Ty::Unit,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.endless = Some(func);
+        Some(func)
     }
 
     fn drain(&mut self) {

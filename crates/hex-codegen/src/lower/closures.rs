@@ -573,10 +573,25 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// When types are checked again ([`hex_types::recheck`]): the variable
+    /// `id` holds one value, so the type of its use at `expr` must be the
+    /// one it was made at. A name with a type for each use has no variable.
+    fn made_at(&mut self, id: DefId, expr: &Expr) {
+        if !self.cx.recheck {
+            return;
+        }
+        if let Some(scheme) = self.cx.local_type(id) {
+            let made = substitute(&scheme.ty, &self.subst);
+            let used = self.type_at(expr.span);
+            self.cx.same_type(&made, &used, expr.span);
+        }
+    }
+
     /// The value of the variable or function `id`, used at `expr`.
     pub(super) fn value_of(&mut self, expr: &Expr, id: DefId) -> VarId {
         let id = self.through_trait(id, expr.span);
         if let Some(&var) = self.locals.get(&id) {
+            self.made_at(id, expr);
             return if self.boxes.contains(&id) {
                 self.read_box(var, id)
             } else if self.mutable(id) {
@@ -626,6 +641,7 @@ impl Builder<'_, '_> {
             return value;
         }
         if let Some(&global) = self.cx.globals.get(&id) {
+            self.made_at(id, expr);
             let stored = self.ty_at(expr.span);
             return self.let_(stored, Value::Global(global));
         }
@@ -668,6 +684,10 @@ impl Builder<'_, '_> {
         }
         if self.cx.res.stdlib_files.contains(&self.cx.res.def(id).file) {
             return self.intrinsic_value(expr, id);
+        }
+        let def = self.cx.res.def(id);
+        if def.span.is_none() && def.name == "panic" {
+            return self.panic_value(expr);
         }
         match self.cx.res.def(id).kind {
             DefKind::Value {
