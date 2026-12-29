@@ -2193,9 +2193,32 @@ impl<'a> Check<'a, '_> {
         let mut objects = BTreeMap::new();
         for ((ia, ib), id) in &pairs {
             let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
+            // Lent from one place of one object on both paths: that object
+            // is where it is lent from after, too, if it is alive there by
+            // itself. Another name of it may have a reference, and giving
+            // that up ends nothing here.
+            let mut same: Vec<((Id, Id), Id)> = Vec::new();
+            for x in oa.lent.iter().flatten() {
+                for y in ob.lent.iter().flatten().filter(|y| y.at == x.at) {
+                    let Some(id) = pairs.get(&(x.from, y.from)) else {
+                        continue;
+                    };
+                    let is_lent = |state: &State, id: &Id| {
+                        (state.objects.get(id)).is_some_and(|o| o.lent.is_some())
+                    };
+                    if own[id] > 0 || (is_lent(a, &x.from) && is_lent(b, &y.from)) {
+                        same.push(((x.from, y.from), *id));
+                    }
+                }
+            }
+            let after_here = |first: bool, id: Id| {
+                let of =
+                    |((ia, ib), _): &&((Id, Id), Id)| if first { *ia == id } else { *ib == id };
+                (same.iter().find(of).map(|(_, id)| *id)).or_else(|| after(first, id))
+            };
             let lent = |first: bool, state: &State, of: Id, object: &Object| {
                 if let Some(lent) = &object.lent {
-                    return origins(state, lent, &|id| after(first, id), 0);
+                    return origins(state, lent, &|id| after_here(first, id), 0);
                 }
                 // Another object after has the reference: this one is alive
                 // while that is.
@@ -2742,6 +2765,62 @@ mod tests {
         insta::assert_snapshot!(round(vec![], &[0], dec()), @"fine");
         insta::assert_snapshot!(round(dec(), &[0], vec![]), @"loop, on cancel dec v0: v0 is owned on one of the paths that meet here, and not on the other");
         insta::assert_snapshot!(round(vec![], &[], dec()), @"loop: a task cancelled here never releases v0");
+    }
+
+    #[test]
+    fn what_two_names_were_read_from_is_the_lender_and_not_its_second_name() {
+        // `v3` is read from `v2`, which `v0` holds. One path gives `v4` a
+        // reference of its own to `v2`, the other to something else.
+        let own = |v: u32| vec![Stmt::Inc(V(v)), Stmt::Assign(V(4), V(v))];
+        let after = |body: Vec<Stmt>| {
+            let start = vec![
+                set(2, Value::Peek(V(0), 0)),
+                set(3, Value::Peek(V(2), 0)),
+                set(5, Value::Peek(V(0), 1)),
+                Stmt::If {
+                    cond: V(1),
+                    then: own(2),
+                    else_: own(5),
+                },
+            ];
+            let vars = [O, O, O, O, U];
+            said(&[O, Ty::Bool], &[0], &vars, [start, body].concat())
+        };
+        insta::assert_snapshot!(after(vec![Stmt::Dec(V(4)), set(6, log(3))]), @"fine");
+        insta::assert_snapshot!(after(vec![Stmt::Dec(V(4)), Stmt::Dec(V(4))]), @"dec v4: v4 is released here, and the function owns no reference to it");
+        // `v2` and `v3` each have a reference to one array, until a path
+        // gives `v2` a copy: `v4`, read from `v3`, stays when `v2` goes.
+        let copied = |last: u32| {
+            let start = vec![
+                Stmt::Inc(V(0)),
+                Stmt::Assign(V(2), V(0)),
+                Stmt::Inc(V(0)),
+                Stmt::Assign(V(3), V(0)),
+                set(4, Value::Peek(V(3), 0)),
+                Stmt::If {
+                    cond: V(1),
+                    then: vec![
+                        set(5, Value::Runtime("hex_array_copy", vec![V(2)])),
+                        Stmt::Dec(V(2)),
+                        Stmt::Assign(V(2), V(5)),
+                    ],
+                    else_: Vec::new(),
+                },
+                Stmt::Dec(V(0)),
+                Stmt::Dec(V(last)),
+                set(6, log(4)),
+                Stmt::Dec(V(5 - last)),
+            ];
+            said(&[O, Ty::Bool], &[], &[O, O, O, O, U], start)
+        };
+        insta::assert_snapshot!(copied(2), @"fine");
+        insta::assert_snapshot!(copied(3), @"v6: unit = runtime hex_console_log_string(v4): v4 is used after its object may be gone: what it was read from is gone, at `dec v3`");
+        // Where nothing but `v0` holds it, it does end.
+        let only = |body: Vec<Stmt>| {
+            let start = vec![set(2, Value::Peek(V(0), 0))];
+            said(&[O, Ty::Bool], &[], &[O, U], [start, body].concat())
+        };
+        insta::assert_snapshot!(only(vec![Stmt::Dec(V(0)), set(3, log(2))]), @"v3: unit = runtime hex_console_log_string(v2): v2 is used after its object may be gone: what it was read from is gone, at `dec v0`");
     }
 
     #[test]
