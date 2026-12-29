@@ -34,31 +34,29 @@ enum Step<'a> {
 /// escaped (D48).
 pub fn quote(out: &mut String, text: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    let special = |b: u8| b < 32 || b == b'"' || b == b'\\';
     out.push('"');
-    let mut plain = 0;
-    for (i, b) in text.bytes().enumerate() {
-        let escaped = match b {
-            b'"' => "\\\"",
-            b'\\' => "\\\\",
-            b'\n' => "\\n",
-            b'\r' => "\\r",
-            b'\t' => "\\t",
-            8 => "\\b",
-            12 => "\\f",
-            0..=31 => "",
-            _ => continue,
-        };
-        out.push_str(&text[plain..i]);
-        plain = i + 1;
-        if escaped.is_empty() {
-            out.push_str("\\u00");
-            out.push(char::from(HEX[(b >> 4) as usize]));
-            out.push(char::from(HEX[(b & 15) as usize]));
-        } else {
-            out.push_str(escaped);
+    // Most strings have nothing to escape, and are written whole.
+    let mut rest = text;
+    while let Some(at) = rest.bytes().position(special) {
+        out.push_str(&rest[..at]);
+        match rest.as_bytes()[at] {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            b => {
+                out.push_str("\\u00");
+                out.push(char::from(HEX[(b >> 4) as usize]));
+                out.push(char::from(HEX[(b & 15) as usize]));
+            }
         }
+        rest = &rest[at + 1..];
     }
-    out.push_str(&text[plain..]);
+    out.push_str(rest);
     out.push('"');
 }
 
@@ -254,16 +252,17 @@ impl<'de> Visitor<'de> for Value {
         let mut places: Option<std::collections::HashMap<String, usize>> = None;
         while let Some(key) = map.next_key_seed(Key)? {
             let value = map.next_value_seed(item)?;
+            let text: &str = &key;
             let seen = match &places {
-                Some(places) => places.get(&*key).copied(),
-                None => members.iter().position(|(k, _)| **k == *key),
+                Some(places) => places.get(text).copied(),
+                None => members.iter().position(|(k, _)| **k == *text),
             };
             match seen {
                 // The first place, the last value (D48).
                 Some(place) => members[place] = (key, value),
                 None => {
                     if let Some(places) = &mut places {
-                        places.insert(key.to_string(), members.len());
+                        places.insert(text.to_string(), members.len());
                     }
                     members.push((key, value));
                     if places.is_none() && members.len() > 8 {
