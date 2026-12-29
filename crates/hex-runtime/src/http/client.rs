@@ -37,12 +37,14 @@ use rustls::pki_types::ServerName;
 use super::parse::Chunked;
 use super::Limits;
 use crate::net::{
-    connect_one, handle, ignore_sigpipe, inner_of, record, release, resolve, set_last, shown,
-    str_of, text, wait_for, Socket, CANCELLED, OTHER, RESET,
+    connect_one, record, resolve, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
 };
-use crate::object::Header;
 use crate::reactor::Wait;
 use crate::tls::Step;
+use crate::value::{
+    abi, blob, holding, or_failed, text, texts, Any, Array, Blob, Borrowed, Call, Func, Holding,
+    Items, Own, Text,
+};
 
 /// The deadline of `~timeout` passed.
 pub(crate) const TIMEOUT: i64 = 16;
@@ -112,7 +114,7 @@ pub(crate) const IDLE_TIME: Duration = Duration::from_secs(4);
 const MAX_HEAD: usize = 64 * 1024;
 
 /// The answer to one request.
-pub(crate) struct Answer {
+pub struct Answer {
     pub(crate) status: u16,
     pub(crate) reason: String,
     /// Names lowercased, in order.
@@ -298,7 +300,7 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
 
 /// A new connection for `ask`, after its TLS handshake.
 fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
-    ignore_sigpipe();
+    crate::system::ignore_sigpipe();
     let addrs = resolve(ask.host, ask.port).ok_or(())?;
     let mut socket = None;
     for (i, addr) in addrs.iter().enumerate() {
@@ -887,14 +889,6 @@ struct Logged {
     body: Vec<u8>,
 }
 
-unsafe extern "C" fn drop_mock(object: *mut Header, mode: u64) {
-    release::<Mock>(object, mode);
-}
-
-unsafe extern "C" fn drop_answer(object: *mut Header, mode: u64) {
-    release::<Answer>(object, mode);
-}
-
 /// The answer of the running scope's mock to `url`; `None` with the
 /// failure recorded when it has none.
 fn mocked(mock: &Mock, method: &str, url: &str, ask: &Ask<'_>) -> Option<Arc<Answer>> {
@@ -936,8 +930,8 @@ fn epoch() -> Instant {
 
 /// The deadline `ns` nanoseconds from now, as a number for
 /// [`hex_http_fetch`]; 0 for none when `ns` is 0 or less.
-#[no_mangle]
-pub extern "C" fn hex_http_deadline(ns: i64) -> i64 {
+#[abi]
+pub fn hex_http_deadline(ns: i64) -> i64 {
     if ns <= 0 {
         return 0;
     }
@@ -945,29 +939,13 @@ pub extern "C" fn hex_http_deadline(ns: i64) -> i64 {
     (at.duration_since(epoch()).as_nanos() as i64).max(1)
 }
 
-/// The pairs of two arrays of strings.
-unsafe fn pairs(names: *const Header, values: *const Header) -> Vec<(String, String)> {
-    use crate::array::{len, object_at};
-    (0..len(names).min(len(values)))
-        .map(|i| {
-            (
-                str_of(&object_at(names, i)).to_string(),
-                str_of(&object_at(values, i)).to_string(),
-            )
-        })
-        .collect()
-}
-
-fn empty_answer() -> *mut Header {
-    handle(
-        Arc::new(Answer {
-            status: 0,
-            reason: String::new(),
-            headers: Vec::new(),
-            body: Vec::new(),
-        }),
-        drop_answer,
-    )
+fn empty_answer() -> Own<Holding<Answer>> {
+    holding(Arc::new(Answer {
+        status: 0,
+        reason: String::new(),
+        headers: Vec::new(),
+        body: Vec::new(),
+    }))
 }
 
 /// Whether `name` is a token (RFC 9110 §5.6.2): a method or header name.
@@ -1029,31 +1007,27 @@ fn split_url(url: &str) -> Option<(bool, &str, u16, &str)> {
 /// (see [`split_url`]), with the headers `names[i]: values[i]` and `body`,
 /// until `deadline` ([`hex_http_deadline`]). Gives the answer, or an empty
 /// one with the failure recorded.
-///
-/// # Safety
-///
-/// The strings, arrays of strings and bytes must be live.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_fetch(
-    method: *const Header,
-    url: *const Header,
-    names: *const Header,
-    values: *const Header,
-    body: *const Header,
+#[abi]
+pub fn hex_http_fetch(
+    method: &str,
+    url: &str,
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+    body: &[u8],
     deadline: i64,
-) -> *mut Header {
-    let Some((secure, host, port, target)) = split_url(str_of(&url)) else {
-        set_last(OTHER, format!("fetch cannot load {}", str_of(&url)));
+) -> Own<Holding<Answer>> {
+    let Some((secure, host, port, target)) = split_url(url) else {
+        set_last(OTHER, format!("fetch cannot load {}", url));
         return empty_answer();
     };
     let ask = Ask {
         secure,
         host,
         port,
-        method: str_of(&method),
+        method,
         target,
-        headers: pairs(names, values),
-        body: crate::bytes::bytes(body),
+        headers: super::hex::pairs(names, values),
+        body,
         deadline: (deadline > 0).then(|| epoch() + Duration::from_nanos(deadline as u64)),
     };
     if let Some(problem) = invalid(&ask) {
@@ -1061,8 +1035,8 @@ pub unsafe extern "C" fn hex_http_fetch(
         return empty_answer();
     }
     if let Some(mock) = crate::scope::context::<Mock>() {
-        return match mocked(&mock, ask.method, str_of(&url), &ask) {
-            Some(answer) => handle(answer, drop_answer),
+        return match mocked(&mock, ask.method, url, &ask) {
+            Some(answer) => holding(answer),
             None => empty_answer(),
         };
     }
@@ -1073,202 +1047,119 @@ pub unsafe extern "C" fn hex_http_fetch(
     match exchange(&ask) {
         Some(answer) => {
             crate::net::ok();
-            handle(Arc::new(answer), drop_answer)
+            holding(Arc::new(answer))
         }
         None => empty_answer(),
     }
 }
 
 /// The status of an answer.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_status(answer: *const Header) -> i64 {
-    i64::from(inner_of::<Answer>(answer).status)
+#[abi]
+pub fn hex_http_answer_status(answer: &Arc<Answer>) -> i64 {
+    i64::from(answer.status)
 }
 
 /// The reason phrase of an answer, its `statusText`.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_reason(answer: *const Header) -> *mut Header {
-    text(&inner_of::<Answer>(answer).reason)
+#[abi]
+pub fn hex_http_answer_reason(answer: &Arc<Answer>) -> Own<Text> {
+    text(&answer.reason)
 }
 
 /// The header names (`names`) or values of an answer, in order.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_headers(
-    answer: *const Header,
-    names: bool,
-) -> *mut Header {
-    let answer = inner_of::<Answer>(answer);
-    let items: Vec<*mut Header> = answer
-        .headers
-        .iter()
-        .map(|(n, v)| text(if names { n } else { v }))
-        .collect();
-    crate::array::of_objects(&items)
+#[abi]
+pub fn hex_http_answer_headers(answer: &Arc<Answer>, names: bool) -> Own<Array<Text>> {
+    let headers = answer.headers.iter();
+    texts(headers.map(|(n, v)| if names { n.as_str() } else { v }))
 }
 
 /// The body of an answer.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_body(answer: *const Header) -> *mut Header {
-    let answer = inner_of::<Answer>(answer);
-    crate::bytes::hex_bytes_new(answer.body.as_ptr(), answer.body.len() as u64)
+#[abi]
+pub fn hex_http_answer_body(answer: &Arc<Answer>) -> Own<Blob> {
+    blob(&answer.body)
 }
 
 /// `bytes` as text, with U+FFFD for what is not UTF-8, as JS's `text()`.
-///
-/// # Safety
-///
-/// `data` must be live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_lossy(data: *const Header) -> *mut Header {
-    text(&String::from_utf8_lossy(crate::bytes::bytes(data)))
+#[abi]
+pub fn hex_http_lossy(data: &[u8]) -> Own<Text> {
+    text(&String::from_utf8_lossy(data))
 }
 
 /// A mock with no answers.
-#[no_mangle]
-pub extern "C" fn hex_http_mock_new() -> *mut Header {
-    handle(
-        Arc::new(Mock {
-            routes: Mutex::new(Vec::new()),
-            sent: Mutex::new(Vec::new()),
-        }),
-        drop_mock,
-    )
+#[abi]
+pub fn hex_http_mock_new() -> Own<Holding<Mock>> {
+    holding(Arc::new(Mock {
+        routes: Mutex::new(Vec::new()),
+        sent: Mutex::new(Vec::new()),
+    }))
 }
 
 /// Adds the answer to `url` to `mock`; the first for a URL wins.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, the others live strings, arrays of strings
-/// and bytes.
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn hex_http_mock_add(
-    mock: *const Header,
-    url: *const Header,
+#[abi]
+pub fn hex_http_mock_add(
+    mock: &Arc<Mock>,
+    url: &str,
     status: i64,
-    reason: *const Header,
-    names: *const Header,
-    values: *const Header,
-    body: *const Header,
+    reason: &str,
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+    body: &[u8],
 ) {
-    let mock = inner_of::<Mock>(mock);
     let answer = Answer {
         status: u16::try_from(status).unwrap_or(0),
-        reason: str_of(&reason).to_string(),
-        headers: pairs(names, values)
+        reason: reason.to_string(),
+        headers: super::hex::pairs(names, values)
             .into_iter()
             .map(|(n, v)| (n.to_ascii_lowercase(), v))
             .collect(),
-        body: crate::bytes::bytes(body).to_vec(),
+        body: body.to_vec(),
     };
     mock.routes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((str_of(&url).to_string(), Arc::new(answer)));
+        .push((url.to_string(), Arc::new(answer)));
 }
 
 /// Runs `closure`, through `call`, with `mock` answering its fetches, as
 /// `hex_fs_memory_run` does with files.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, and `closure` a live closure that `call`
-/// runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_run(
-    mock: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: crate::unwind::Entry =
-        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
-    let scope = crate::scope::Cancel::with_context(inner_of::<Mock>(mock));
-    // SAFETY: the call takes over a reference to the closure.
-    let result = scope.run(|| unsafe {
-        crate::object::hex_inc(closure);
-        crate::unwind::enter(call, closure as usize, 0)
-    });
-    match result {
-        Some(object) => object as *mut Header,
-        None => crate::scope::failed(),
-    }
+#[abi]
+pub fn hex_http_mock_run(mock: &Arc<Mock>, closure: Borrowed<'_, Func>, call: Call) -> Own<Any> {
+    let scope = crate::scope::Cancel::with_context(mock.clone());
+    or_failed(call.run_in(&scope, closure))
 }
 
 /// How many requests were made under `mock`.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_count(mock: *const Header) -> i64 {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_count(mock: &Arc<Mock>) -> i64 {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     sent.len() as i64
 }
 
 /// A text of the `i`th request made under `mock`: 0 its method, 1 its URL,
 /// 2 the names of its headers and 3 their values, joined by newlines.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_sent(
-    mock: *const Header,
-    i: i64,
-    field: i64,
-) -> *mut Header {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_sent(mock: &Arc<Mock>, i: i64, field: i64) -> Own<Any> {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     let Some(logged) = usize::try_from(i).ok().and_then(|i| sent.get(i)) else {
-        return text("");
+        return text("").any();
     };
     match field {
-        0 => text(&logged.method),
-        1 => text(&logged.url),
+        0 => text(&logged.method).any(),
+        1 => text(&logged.url).any(),
         2 | 3 => {
-            let items: Vec<*mut Header> = logged
-                .headers
-                .iter()
-                .map(|(n, v)| text(if field == 2 { n } else { v }))
-                .collect();
-            crate::array::of_objects(&items)
+            let headers = logged.headers.iter();
+            texts(headers.map(|(n, v)| if field == 2 { n.as_str() } else { v })).any()
         }
-        _ => text(""),
+        _ => text("").any(),
     }
 }
 
 /// The body of the `i`th request made under `mock`.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_body(mock: *const Header, i: i64) -> *mut Header {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_body(mock: &Arc<Mock>, i: i64) -> Own<Blob> {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     match usize::try_from(i).ok().and_then(|i| sent.get(i)) {
-        Some(logged) => crate::bytes::hex_bytes_new(logged.body.as_ptr(), logged.body.len() as u64),
-        None => crate::bytes::hex_bytes_new(std::ptr::null(), 0),
+        Some(logged) => blob(&logged.body),
+        None => blob(&[]),
     }
 }
 

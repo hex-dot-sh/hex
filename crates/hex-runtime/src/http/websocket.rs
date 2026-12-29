@@ -36,11 +36,10 @@ use std::time::{Duration, Instant};
 use mio::net::TcpStream;
 use mio::Interest;
 
-use crate::net::{handle, inner_of, release};
-use crate::object::Header;
 use crate::reactor::{register, Registration, Wait};
 use crate::scope::Cancel;
 use crate::task::Waker;
+use crate::value::{abi, blob, holding, text, Blob, Holding, Items, Own, Text};
 
 /// The GUID of RFC 6455 §1.3, appended to the client's key.
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -425,7 +424,7 @@ pub struct Taken {
 }
 
 /// A WebSocket connection.
-pub(crate) struct Ws {
+pub struct Ws {
     // Dropped first: the reactor stops reporting before the socket closes.
     registration: Option<Registration>,
     stream: Option<TcpStream>,
@@ -785,10 +784,6 @@ impl Ws {
     }
 }
 
-unsafe extern "C" fn drop_ws(object: *mut Header, mode: u64) {
-    release::<Ws>(object, mode);
-}
-
 thread_local! {
     /// What the last [`hex_ws_read`] on this thread gave.
     static STATUS: Cell<i64> = const { Cell::new(ENDED) };
@@ -803,22 +798,15 @@ fn set_status(status: i64) {
 
 /// What the last [`hex_ws_read`] gave: [`GOT_TEXT`], [`GOT_BYTES`],
 /// [`ENDED`] or [`CANCELLED`].
-#[no_mangle]
-pub extern "C" fn hex_ws_status() -> i64 {
+#[abi]
+pub fn hex_ws_status() -> i64 {
     STATUS.with(Cell::get)
 }
 
 /// The `sec-websocket-accept` for the key `key`.
-///
-/// # Safety
-///
-/// `key` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_accept_key(key: *const Header) -> *mut Header {
-    let key = unsafe { std::str::from_utf8_unchecked(crate::string::bytes(&key)) };
-    let accept = accept_key(key);
-    // SAFETY: base64 is ASCII.
-    unsafe { crate::string::hex_string_new(accept.as_ptr(), accept.len() as u64) }
+#[abi]
+pub fn hex_ws_accept_key(key: &str) -> Own<Text> {
+    text(&accept_key(key))
 }
 
 /// The connections of a server that became WebSockets, which its shutdown
@@ -856,31 +844,22 @@ impl Open {
 /// WebSocket whose messages are at most `max` bytes. Gives a connection
 /// that has ended already when the request's connection cannot be
 /// upgraded or the answer did not go out.
-///
-/// # Safety
-///
-/// The arrays must be live arrays of strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_accept(
-    names: *const Header,
-    values: *const Header,
+#[abi]
+pub fn hex_ws_accept(
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
     max: i64,
-) -> *mut Header {
-    use crate::array::{len, object_at};
-    let ended = || handle(Arc::new(Ws::ended()), drop_ws);
+) -> Own<Holding<Ws>> {
+    let ended = || holding(Arc::new(Ws::ended()));
     let Some(slot) = super::stream_slot() else {
         return ended();
     };
     let mut head = String::from("HTTP/1.1 101 Switching Protocols\r\n");
-    unsafe {
-        for i in 0..len(names).min(len(values)) {
-            let (name, value) = (object_at(names, i), object_at(values, i));
-            let (name, value) = (super::hex::str_of(&name), super::hex::str_of(&value));
-            if !super::token(name) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
-                return ended();
-            }
-            head.push_str(&format!("{name}: {value}\r\n"));
+    for (name, value) in names.iter().zip(values.iter()) {
+        if !super::token(name) || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return ended();
         }
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     let max = usize::try_from(max).unwrap_or(0);
@@ -889,7 +868,7 @@ pub unsafe extern "C" fn hex_ws_accept(
         Some((taken, open, stopping)) => {
             let ws = Arc::new(Ws::new(taken, max));
             open.add(&ws, stopping);
-            handle(ws, drop_ws)
+            holding(ws)
         }
         None => ended(),
     }
@@ -898,61 +877,36 @@ pub unsafe extern "C" fn hex_ws_accept(
 /// Reads the next message of `ws`: its bytes, with [`hex_ws_status`]
 /// telling text from bytes; empty, with [`ENDED`], once the connection
 /// has ended, or [`CANCELLED`] when the task was.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_read(ws: *const Header) -> *mut Header {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_read(ws: &Arc<Ws>) -> Own<Blob> {
     let (status, data) = ws.read();
     set_status(status);
-    unsafe { crate::bytes::hex_bytes_new(data.as_ptr(), data.len() as u64) }
+    blob(&data)
 }
 
 /// Sends `text` as a text message, unless the connection has ended.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `text` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_send_text(ws: *const Header, text: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
-    ws.send(TEXT, unsafe { crate::string::bytes(&text) });
+#[abi]
+pub fn hex_ws_send_text(ws: &Arc<Ws>, text: &str) {
+    ws.send(TEXT, text.as_bytes());
 }
 
 /// Sends `data` as a binary message, unless the connection has ended.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `data` live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_send_bytes(ws: *const Header, data: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
-    ws.send(BINARY, unsafe { crate::bytes::bytes(data) });
+#[abi]
+pub fn hex_ws_send_bytes(ws: &Arc<Ws>, data: &[u8]) {
+    ws.send(BINARY, data);
 }
 
 /// Sends a close with `code` and `reason`, unless one went out already;
 /// the reader then waits a little for the client's.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket, `reason` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_close(ws: *const Header, code: i64, reason: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_close(ws: &Arc<Ws>, code: i64, reason: &str) {
     let code = u16::try_from(code).unwrap_or(1000);
-    ws.close(code, unsafe { crate::string::bytes(&reason) });
+    ws.close(code, reason.as_bytes());
 }
 
 /// Ends the connection once its handler and reader are done.
-///
-/// # Safety
-///
-/// `ws` must be a live WebSocket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_ws_finish(ws: *const Header) {
-    let ws = unsafe { inner_of::<Ws>(ws) };
+#[abi]
+pub fn hex_ws_finish(ws: &Arc<Ws>) {
     ws.end();
 }
 

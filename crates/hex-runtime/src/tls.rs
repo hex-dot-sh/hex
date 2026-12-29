@@ -23,11 +23,10 @@ use rustls::{CertificateError, ClientConfig, Connection, DigitallySignedStruct, 
 use rustls::{ServerConfig, SignatureScheme};
 
 use crate::net::{
-    classify, connect_to, handle, inner_of, record_wait, release, set_last, str_of, text, wait_for,
-    Busy, Socket, END, OTHER, RESET,
+    classify, connect_to, record_wait, set_last, wait_for, Busy, Server, Socket, END, OTHER, RESET,
 };
-use crate::object::Header;
 use crate::reactor::Wait;
+use crate::value::{abi, blob, holding, text, Blob, Call, Func, Holding, Items, Own, Text};
 
 /// The certificate's validity ended.
 pub(crate) const EXPIRED: i64 = 11;
@@ -392,33 +391,18 @@ pub(crate) fn client_config(
     Ok(config)
 }
 
-/// The texts of an array of strings, as bytes.
-unsafe fn byte_strings(array: *const Header) -> Vec<Vec<u8>> {
-    use crate::array::{len, object_at};
-    (0..len(array))
-        .map(|i| crate::string::bytes(&object_at(array, i)).to_vec())
-        .collect()
-}
-
 /// A TLS connection over a `Net` socket, or the empty one a failed call
 /// gives.
-pub(crate) struct TlsSocket {
+pub struct TlsSocket {
     net: Arc<Socket>,
     conn: Option<Mutex<Connection>>,
 }
 
-unsafe extern "C" fn drop_tls(object: *mut Header, mode: u64) {
-    release::<TlsSocket>(object, mode);
-}
-
-fn empty_tls() -> *mut Header {
-    handle(
-        Arc::new(TlsSocket {
-            net: Arc::new(Socket::empty()),
-            conn: None,
-        }),
-        drop_tls,
-    )
+fn empty_tls() -> Own<Holding<TlsSocket>> {
+    holding(Arc::new(TlsSocket {
+        net: Arc::new(Socket::empty()),
+        conn: None,
+    }))
 }
 
 impl TlsSocket {
@@ -468,7 +452,7 @@ fn drive(
 
 /// A TLS client over `net`, after its handshake; empty with the failure
 /// recorded otherwise.
-fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
+fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<TlsSocket>> {
     let server_name = match ServerName::try_from(name.to_string()) {
         Ok(n) => n,
         Err(_) => {
@@ -493,15 +477,16 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
     }) {
         Step::Ready(_) => {
             crate::net::ok();
-            handle(Arc::new(tls), drop_tls)
+            holding(Arc::new(tls))
         }
         _ => empty_tls(),
     }
 }
 
 /// The settings of a client call, or `None` with the problem recorded.
-unsafe fn settings(ca: *const Header, alpn: *const Header, reject: bool) -> Option<ClientConfig> {
-    match client_config(str_of(&ca), byte_strings(alpn), reject) {
+fn settings(ca: &str, alpn: Items<'_, Text>, reject: bool) -> Option<ClientConfig> {
+    let alpn = alpn.iter().map(|name| name.as_bytes().to_vec()).collect();
+    match client_config(ca, alpn, reject) {
         Ok(config) => Some(config),
         Err(message) => {
             set_last(INVALID, message);
@@ -513,83 +498,68 @@ unsafe fn settings(ca: *const Header, alpn: *const Header, reject: bool) -> Opti
 /// `Tls.connect`: a connection to `host` and `port`, checked against
 /// `servername` (`host` when empty), the authorities in `ca` (the system's
 /// when empty), offering `alpn`; `reject` false checks no certificate.
-///
-/// # Safety
-///
-/// `host`, `servername` and `ca` must be live strings, `alpn` a live array
-/// of strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_connect(
-    host: *const Header,
+#[abi]
+pub fn hex_tls_connect(
+    host: &str,
     port: i64,
-    servername: *const Header,
-    ca: *const Header,
-    alpn: *const Header,
+    servername: &str,
+    ca: &str,
+    alpn: Items<'_, Text>,
     reject: bool,
-) -> *mut Header {
+) -> Own<Holding<TlsSocket>> {
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let host = str_of(&host);
     let Some(net) = connect_to(host, port, 0) else {
         return empty_tls();
     };
-    let name = if str_of(&servername).is_empty() {
+    let name = if servername.is_empty() {
         host
     } else {
-        str_of(&servername)
+        servername
     };
     secure(Arc::new(net), name, config)
 }
 
 /// `Tls.connect(~socket)`: TLS over the open `Net` socket `socket`, as
 /// `hex_tls_connect` otherwise.
-///
-/// # Safety
-///
-/// `socket` must be a live `Net` socket, the others as for
-/// [`hex_tls_connect`].
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_upgrade(
-    socket: *const Header,
-    host: *const Header,
-    servername: *const Header,
-    ca: *const Header,
-    alpn: *const Header,
+#[abi]
+pub fn hex_tls_upgrade(
+    socket: &Arc<Socket>,
+    host: &str,
+    servername: &str,
+    ca: &str,
+    alpn: Items<'_, Text>,
     reject: bool,
-) -> *mut Header {
+) -> Own<Holding<TlsSocket>> {
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let net = inner_of::<Socket>(socket);
-    let name = if str_of(&servername).is_empty() {
-        str_of(&host)
+    let net = socket.clone();
+    let name = if servername.is_empty() {
+        host
     } else {
-        str_of(&servername)
+        servername
     };
     secure(net, name, config)
 }
 
 /// Up to 64 KiB of plain bytes from `socket`, waiting for some; empty with
 /// the status `END` once the other side ended.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_read(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
-    let none = || crate::bytes::hex_bytes_new(std::ptr::null(), 0);
+#[abi]
+pub fn hex_tls_read(socket: &Arc<TlsSocket>) -> Own<Blob> {
+    let tls = socket;
+    let none = || blob(&[]);
     let Some(_busy) = Busy::take(&tls.net.reading, "read") else {
         return none();
     };
     let mut chunk = vec![0u8; 64 * 1024];
-    match drive(&tls, "read", tls.net.deadline(), |conn, stream| {
+    match drive(tls, "read", tls.net.deadline(), |conn, stream| {
         read(conn, stream, &mut chunk)
     }) {
         Step::Ready(n) => {
             crate::net::ok();
-            crate::bytes::hex_bytes_new(chunk.as_ptr(), n as u64)
+            blob(&chunk[..n])
         }
         Step::End => {
             set_last(END, String::new());
@@ -600,18 +570,14 @@ pub unsafe extern "C" fn hex_tls_read(socket: *const Header) -> *mut Header {
 }
 
 /// Sends all of `data` over `socket`.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket and `data` live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_write(socket: *const Header, data: *const Header) {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_write(socket: &Arc<TlsSocket>, data: &[u8]) {
+    let tls = socket;
     let Some(_busy) = Busy::take(&tls.net.writing, "write") else {
         return;
     };
-    let mut rest = crate::bytes::bytes(data);
-    if let Step::Ready(_) = drive(&tls, "write", tls.net.deadline(), |conn, stream| {
+    let mut rest = data;
+    if let Step::Ready(_) = drive(tls, "write", tls.net.deadline(), |conn, stream| {
         write(conn, stream, &mut rest)
     }) {
         crate::net::ok();
@@ -619,17 +585,13 @@ pub unsafe extern "C" fn hex_tls_write(socket: *const Header, data: *const Heade
 }
 
 /// Ends `socket`: TLS's `close_notify`, then the end of the stream.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_end(socket: *const Header) {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
+    let tls = socket;
     if tls.conn.is_some() {
         let deadline = Some(Instant::now() + std::time::Duration::from_secs(1));
         let mut started = false;
-        drive(&tls, "end", deadline, |conn, stream| {
+        drive(tls, "end", deadline, |conn, stream| {
             let step = if started {
                 flush(conn, stream)
             } else {
@@ -645,39 +607,27 @@ pub unsafe extern "C" fn hex_tls_end(socket: *const Header) {
 }
 
 /// The `Net` socket under `socket`, for its addresses and timeout.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_net_socket(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
-    handle(tls.net.clone(), crate::net::drop_socket)
+#[abi]
+pub fn hex_tls_net_socket(socket: &Arc<TlsSocket>) -> Own<Holding<Socket>> {
+    let tls = socket;
+    holding(tls.net.clone())
 }
 
 /// The protocol ALPN chose, or "".
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_alpn(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_alpn(socket: &Arc<TlsSocket>) -> Own<Text> {
+    let tls = socket;
     let chosen = tls
         .lock()
         .and_then(|c| c.alpn_protocol().map(|p| p.to_vec()))
         .unwrap_or_default();
-    crate::string::string_of(&chosen)
+    text(&String::from_utf8_lossy(&chosen))
 }
 
 /// The other side's certificate, DER, or empty bytes.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_peer_certificate(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_peer_certificate(socket: &Arc<TlsSocket>) -> Own<Blob> {
+    let tls = socket;
     let der = tls
         .lock()
         .and_then(|c| {
@@ -685,20 +635,15 @@ pub unsafe extern "C" fn hex_tls_peer_certificate(socket: *const Header) -> *mut
                 .and_then(|certs| certs.first().map(|c| c.to_vec()))
         })
         .unwrap_or_default();
-    crate::value::blob(&der).into_raw()
+    blob(&der)
 }
 
 /// A field of the DER certificate `der`, as Node's `getPeerCertificate`
 /// gives it: 0 the subject and 1 the issuer, as `key=value` lines; 2 the
 /// `subjectaltname`; 3 `valid_from`; 4 `valid_to`; 5 the `serialNumber`;
 /// 6 `fingerprint256`. Empty when the certificate cannot be read.
-///
-/// # Safety
-///
-/// `der` must be live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_certificate_field(der: *const Header, field: i64) -> *mut Header {
-    let der = crate::bytes::bytes(der);
+#[abi]
+pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
     let value = if field == 6 {
         fingerprint(der)
     } else {
@@ -729,10 +674,6 @@ fn fingerprint(der: &[u8]) -> String {
 /// What a server answers with: its certificate chain and key.
 pub struct Context(pub(crate) Arc<ServerConfig>);
 
-unsafe extern "C" fn drop_context(object: *mut Header, mode: u64) {
-    release::<Context>(object, mode);
-}
-
 pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerConfig, String> {
     let mut chain = certificates(cert, "~cert")?;
     if !ca.is_empty() {
@@ -759,17 +700,9 @@ pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerCon
 /// `Tls.createSecureContext`: the server settings for the PEM texts `key`,
 /// `cert` and `ca` (none when empty); empty with the status `INVALID`
 /// when they cannot be used.
-///
-/// # Safety
-///
-/// All three must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_context(
-    key: *const Header,
-    cert: *const Header,
-    ca: *const Header,
-) -> *mut Header {
-    let config = match server_config(str_of(&key), str_of(&cert), str_of(&ca)) {
+#[abi]
+pub fn hex_tls_context(key: &str, cert: &str, ca: &str) -> Own<Holding<Context>> {
+    let config = match server_config(key, cert, ca) {
         Ok(config) => {
             crate::net::ok();
             config
@@ -778,10 +711,10 @@ pub unsafe extern "C" fn hex_tls_context(
             set_last(INVALID, message);
             // A context that refuses every handshake: it is never used,
             // since the stdlib gives an `Error`.
-            return handle(Arc::new(Context(Arc::new(fallback()))), drop_context);
+            return holding(Arc::new(Context(Arc::new(fallback()))));
         }
     };
-    handle(Arc::new(Context(Arc::new(config))), drop_context)
+    holding(Arc::new(Context(Arc::new(config))))
 }
 
 /// Server settings with no certificate, for a context that failed.
@@ -803,32 +736,19 @@ fn fallback() -> ServerConfig {
         .with_cert_resolver(Arc::new(NoCertificate))
 }
 
-/// The server settings of a context object.
-///
-/// # Safety
-///
-/// `context` must be a live context.
-pub(crate) unsafe fn config_of(context: *const Header) -> Arc<ServerConfig> {
-    inner_of::<Context>(context).0.clone()
-}
-
 /// `Tls.serve`: `Net.serve` where each connection first does the TLS
 /// handshake, on its own task, with `context`; a connection whose
 /// handshake fails is dropped. Takes over `server`, `context` and
 /// `closure`.
-///
-/// # Safety
-///
-/// As for [`crate::net::hex_net_serve`]; `context` must be a live context.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_serve(
-    server: *mut Header,
-    context: *mut Header,
-    closure: *mut Header,
-    call: u64,
+#[abi]
+pub fn hex_tls_serve(
+    server: Own<Holding<Server>>,
+    context: Own<Holding<Context>>,
+    closure: Own<Func>,
+    call: Call,
 ) -> i64 {
-    let config = config_of(context);
-    crate::object::hex_dec(context);
+    let config = context.held().0.clone();
+    drop(context);
     crate::net::serve_with(server, closure, call, move |socket: Socket| {
         let conn = rustls::ServerConnection::new(config.clone()).ok()?;
         let tls = TlsSocket {
@@ -840,7 +760,7 @@ pub unsafe extern "C" fn hex_tls_serve(
         match drive(&tls, "accept", deadline, |conn, stream| {
             handshake(conn, stream)
         }) {
-            Step::Ready(_) => Some(handle(Arc::new(tls), drop_tls)),
+            Step::Ready(_) => Some(holding(Arc::new(tls))),
             _ => None,
         }
     })

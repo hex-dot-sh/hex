@@ -693,21 +693,15 @@ pub(crate) mod testing {
         0
     }
 
-    /// The function that calls what [`closure`] makes, as compiled code
-    /// passes it.
-    pub fn call_number() -> u64 {
-        call_closure as *const () as u64
-    }
-
-    /// A closure that runs `run`.
-    pub fn closure(run: impl Fn() + Send + Sync + 'static) -> Own<Func> {
+    /// A closure that runs `run`, and what calls it.
+    pub fn closure(run: impl Fn() + Send + Sync + 'static) -> (Own<Func>, Call) {
         // SAFETY: the size of a `Closure`, with its field written.
         unsafe {
             let size = std::mem::size_of::<Closure>() as u64;
             let object = alloc_heap(size, Some(drop_closure));
             (&raw mut (*object.cast::<Closure>()).run).write(Some(Arc::new(run)));
             ALIVE.lock().unwrap().push(object as usize);
-            Own::from_raw(object)
+            (Own::from_raw(object), Call(call_closure))
         }
     }
 }

@@ -12,19 +12,16 @@
 use std::sync::{Arc, Mutex};
 
 use super::{Limits, Request, Response};
-use crate::object::{alloc_heap, hex_dec, hex_inc, Header, RELEASE};
-use crate::string::{bytes, hex_string_new};
 use crate::unwind::take_failure;
-use crate::value::{Any, Arg, Call, Own, Shared};
+use crate::value::{
+    abi, blob, holding, in_arena, text, texts, Array, Blob, Borrowed, Call, Func, Holding, Items,
+    Own, Shared, Text,
+};
 
 /// A request as Hex code sees it, and the answer it writes.
-#[repr(C)]
-struct Raw {
-    header: Header,
-    inner: *mut Mutex<Inner>,
-}
+type Raw = Arc<Mutex<Inner>>;
 
-struct Inner {
+pub struct Inner {
     request: Request,
     status: u16,
     headers: Vec<(String, String)>,
@@ -42,15 +39,8 @@ struct Inner {
     refusal: u16,
 }
 
-unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
-    if mode == RELEASE {
-        // SAFETY: the box `new_raw` made, freed with the object.
-        unsafe { drop(Box::from_raw((*object.cast::<Raw>()).inner)) };
-    }
-}
-
-fn new_raw(request: Request) -> *mut Header {
-    let inner = Box::into_raw(Box::new(Mutex::new(Inner {
+fn new_raw(request: Request) -> Own<Holding<Mutex<Inner>>> {
+    holding(Arc::new(Mutex::new(Inner {
         request,
         status: 500,
         headers: Vec::new(),
@@ -59,104 +49,55 @@ fn new_raw(request: Request) -> *mut Header {
         taken: false,
         temps: Vec::new(),
         refusal: 0,
-    })));
-    // SAFETY: the size of a `Raw`, whose drop function is `drop_raw`.
-    unsafe {
-        let object = alloc_heap(std::mem::size_of::<Raw>() as u64, Some(drop_raw));
-        (&raw mut (*object.cast::<Raw>()).inner).write(inner);
-        object
-    }
+    })))
 }
 
-/// # Safety
-///
-/// `raw` must be a live raw request.
-unsafe fn with<T>(raw: *mut Header, f: impl FnOnce(&mut Inner) -> T) -> T {
-    let inner = unsafe { &*(*raw.cast::<Raw>()).inner };
-    f(&mut inner.lock().unwrap_or_else(|e| e.into_inner()))
+fn with<T>(raw: &Raw, f: impl FnOnce(&mut Inner) -> T) -> T {
+    f(&mut raw.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn text(s: &str) -> *mut Header {
-    // SAFETY: valid UTF-8 of that length.
-    unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
-}
-
-/// # Safety
-///
-/// `s` must be a live string.
-pub(crate) unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
-    // SAFETY: a string's bytes are UTF-8.
-    unsafe { std::str::from_utf8_unchecked(bytes(s)) }
+/// The pairs `names[i]`, `values[i]`.
+pub(crate) fn pairs(names: Items<'_, Text>, values: Items<'_, Text>) -> Vec<(String, String)> {
+    (names.iter().zip(values.iter()))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
 }
 
 /// A raw request with no connection, for `Http.test` (T77), with the
 /// headers `names[i]: values[i]` (T129) and a body of bytes (T215).
-///
-/// # Safety
-///
-/// The arguments must be live strings, bytes and arrays of strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_raw_new(
-    method: *const Header,
-    target: *const Header,
-    body: *const Header,
-    names: *const Header,
-    values: *const Header,
-) -> *mut Header {
-    use crate::array::{len, object_at};
-    let request = unsafe {
-        Request {
-            method: str_of(&method).to_string(),
-            target: str_of(&target).to_string(),
-            headers: (0..len(names).min(len(values)))
-                .map(|i| {
-                    (
-                        str_of(&object_at(names, i)).to_ascii_lowercase(),
-                        str_of(&object_at(values, i)).to_string(),
-                    )
-                })
-                .collect(),
-            body: crate::bytes::bytes(body).to_vec(),
-            streamed: false,
-        }
-    };
-    new_raw(request)
+#[abi]
+pub fn hex_http_raw_new(
+    method: &str,
+    target: &str,
+    body: &[u8],
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+) -> Own<Holding<Mutex<Inner>>> {
+    new_raw(Request {
+        method: method.to_string(),
+        target: target.to_string(),
+        headers: (names.iter().zip(values.iter()))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.to_string()))
+            .collect(),
+        body: body.to_vec(),
+        streamed: false,
+    })
 }
 
 /// The body of the request, as bytes (T129).
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_body_bytes(raw: *mut Header) -> *mut Header {
-    unsafe {
-        with(raw, |inner| {
-            let body = &inner.request.body;
-            crate::bytes::hex_bytes_new(body.as_ptr(), body.len() as u64)
-        })
-    }
+#[abi]
+pub fn hex_http_body_bytes(raw: &Raw) -> Own<Blob> {
+    with(raw, |inner| blob(&inner.request.body))
 }
 
 /// The header names (`names`), lowercased, or values of the request, in
 /// order.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_request_headers(raw: *mut Header, names: bool) -> *mut Header {
-    unsafe {
-        with(raw, |inner| {
-            let items: Vec<*mut Header> = inner
-                .request
-                .headers
-                .iter()
-                .map(|(n, v)| text(if names { n } else { v }))
-                .collect();
-            crate::array::of_objects(&items)
-        })
-    }
+#[abi]
+pub fn hex_http_request_headers(raw: &Raw, names: bool) -> Own<Array<Text>> {
+    with(raw, |inner| {
+        let headers = inner.request.headers.iter();
+        texts(headers.map(|(n, v)| if names { n.as_str() } else { v }))
+    })
 }
 
 /// Why a form or a body cannot be read (T215): the numbers
@@ -190,7 +131,7 @@ enum Kind {
 /// `Http.Request.formData` reading a form (T215, D205, D206): the events
 /// of [`super::form`] one at a time, with the part, piece or failure of
 /// the latest.
-struct FormReader {
+pub struct FormReader {
     source: Source,
     kind: Option<Kind>,
     /// Bytes of the body read so far, and the most it may have.
@@ -294,10 +235,6 @@ impl FormReader {
     }
 }
 
-unsafe extern "C" fn drop_form(object: *mut Header, mode: u64) {
-    unsafe { crate::net::release::<Mutex<FormReader>>(object, mode) };
-}
-
 /// The `content-type` of a request, or "".
 fn content_type(request: &Request) -> &str {
     request
@@ -309,14 +246,10 @@ fn content_type(request: &Request) -> &str {
 
 /// Starts reading the request's form (`Http.Request.formData`), with a
 /// body of at most `max` bytes.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_open(raw: *mut Header, max: i64) -> *mut Header {
+#[abi]
+pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Mutex<FormReader>>> {
     let max = usize::try_from(max).unwrap_or(0);
-    let reader = unsafe {
+    let reader = {
         with(raw, |inner| {
             let ct = content_type(&inner.request).to_string();
             let media = super::form::media_type(&ct);
@@ -381,199 +314,138 @@ pub unsafe extern "C" fn hex_http_form_open(raw: *mut Header, max: i64) -> *mut 
             }
         })
     };
-    crate::net::handle(Arc::new(Mutex::new(reader)), drop_form)
+    holding(Arc::new(Mutex::new(reader)))
 }
 
-/// # Safety
-///
-/// `reader` must be a live form reader.
-unsafe fn form<T>(reader: *const Header, f: impl FnOnce(&mut FormReader) -> T) -> T {
-    let reader = unsafe { crate::net::inner_of::<Mutex<FormReader>>(reader) };
-    let mut guard = reader.lock().unwrap_or_else(|e| e.into_inner());
-    f(&mut guard)
+fn form<T>(reader: &Mutex<FormReader>, f: impl FnOnce(&mut FormReader) -> T) -> T {
+    f(&mut reader.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// The next event of a form reader (see [`FormReader::next`]).
-///
-/// # Safety
-///
-/// `reader` must be a live form reader.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_next(reader: *const Header) -> i64 {
-    unsafe { form(reader, FormReader::next) }
+#[abi]
+pub fn hex_http_form_next(reader: &Arc<Mutex<FormReader>>) -> i64 {
+    form(reader, FormReader::next)
 }
 
 /// The latest part's field name (0), file name (1) or content type (2),
 /// or the failure's message (3).
-///
-/// # Safety
-///
-/// `reader` must be a live form reader.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_text(reader: *const Header, which: i64) -> *mut Header {
-    unsafe {
-        form(reader, |r| match which {
-            0 => text(&r.name),
-            1 => text(r.file.as_ref().map_or("", |(f, _)| f)),
-            2 => text(r.file.as_ref().map_or("", |(_, t)| t)),
-            _ => text(r.failure.as_ref().map_or("", |(_, m)| m)),
-        })
-    }
+#[abi]
+pub fn hex_http_form_text(reader: &Arc<Mutex<FormReader>>, which: i64) -> Own<Text> {
+    form(reader, |r| match which {
+        0 => text(&r.name),
+        1 => text(r.file.as_ref().map_or("", |(f, _)| f)),
+        2 => text(r.file.as_ref().map_or("", |(_, t)| t)),
+        _ => text(r.failure.as_ref().map_or("", |(_, m)| m)),
+    })
 }
 
 /// Whether the latest part is a file.
-///
-/// # Safety
-///
-/// `reader` must be a live form reader.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_is_file(reader: *const Header) -> bool {
-    unsafe { form(reader, |r| r.file.is_some()) }
+#[abi]
+pub fn hex_http_form_is_file(reader: &Arc<Mutex<FormReader>>) -> bool {
+    form(reader, |r| r.file.is_some())
 }
 
 /// The latest piece of a part's contents.
-///
-/// # Safety
-///
-/// `reader` must be a live form reader.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_piece(reader: *const Header) -> *mut Header {
-    unsafe {
-        form(reader, |r| {
-            let piece = std::mem::take(&mut r.piece);
-            crate::bytes::hex_bytes_new(piece.as_ptr(), piece.len() as u64)
-        })
-    }
+#[abi]
+pub fn hex_http_form_piece(reader: &Arc<Mutex<FormReader>>) -> Own<Blob> {
+    form(reader, |r| {
+        let piece = std::mem::take(&mut r.piece);
+        blob(&piece)
+    })
 }
 
 /// What the failure of a form reader was (see [`Failure`]), 0 for none.
-///
-/// # Safety
-///
-/// `reader` must be a live form reader.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_form_failure(reader: *const Header) -> i64 {
-    unsafe { form(reader, |r| r.failure.as_ref().map_or(0, |(f, _)| *f as i64)) }
+#[abi]
+pub fn hex_http_form_failure(reader: &Arc<Mutex<FormReader>>) -> i64 {
+    form(reader, |r| r.failure.as_ref().map_or(0, |(f, _)| *f as i64))
 }
 
 /// Reads a body the server left for the handler (T215) whole, so
 /// `Http.Request.bytes` and `text` can give it: 0 once it is in the
 /// request, 1 when it is larger than `max` bytes, 2 when it cannot be
 /// read, 3 when a form read it already.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_body_load(raw: *mut Header, max: i64) -> i64 {
+#[abi]
+pub fn hex_http_body_load(raw: &Raw, max: i64) -> i64 {
     let max = usize::try_from(max).unwrap_or(0);
-    unsafe {
-        with(raw, |inner| {
-            if !inner.request.streamed {
-                return 0;
-            }
-            if inner.taken {
-                return 3;
-            }
-            inner.taken = true;
-            inner.request.streamed = false;
-            let Some(slot) = super::stream_slot() else {
-                return 2;
-            };
-            let mut body = Vec::new();
-            loop {
-                match slot.with(|stream| stream.read_body()) {
-                    Some(Ok(Some(piece))) => {
-                        body.extend_from_slice(&piece);
-                        if body.len() > max {
-                            return 1;
-                        }
+    with(raw, |inner| {
+        if !inner.request.streamed {
+            return 0;
+        }
+        if inner.taken {
+            return 3;
+        }
+        inner.taken = true;
+        inner.request.streamed = false;
+        let Some(slot) = super::stream_slot() else {
+            return 2;
+        };
+        let mut body = Vec::new();
+        loop {
+            match slot.with(|stream| stream.read_body()) {
+                Some(Ok(Some(piece))) => {
+                    body.extend_from_slice(&piece);
+                    if body.len() > max {
+                        return 1;
                     }
-                    Some(Ok(None)) => break,
-                    _ => return 2,
                 }
+                Some(Ok(None)) => break,
+                _ => return 2,
             }
-            inner.request.body = body;
-            0
-        })
-    }
+        }
+        inner.request.body = body;
+        0
+    })
 }
 
 /// Keeps `path`, a temporary file of the request's form, to be removed
 /// once its answer is written; or with `path` "", gives the paths kept so
 /// far and forgets them (D205).
-///
-/// # Safety
-///
-/// `raw` must be a live raw request, `path` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_temps(raw: *mut Header, path: *const Header) -> *mut Header {
-    unsafe {
-        let path = str_of(&path).to_string();
-        with(raw, |inner| {
-            if path.is_empty() {
-                let items: Vec<*mut Header> = std::mem::take(&mut inner.temps)
-                    .iter()
-                    .map(|p| text(p))
-                    .collect();
-                crate::array::of_objects(&items)
-            } else {
-                inner.temps.push(path);
-                crate::array::of_objects(&[])
-            }
-        })
-    }
+#[abi]
+pub fn hex_http_temps(raw: &Raw, path: &str) -> Own<Array<Text>> {
+    with(raw, |inner| {
+        if path.is_empty() {
+            let temps = std::mem::take(&mut inner.temps);
+            texts(temps.iter().map(String::as_str))
+        } else {
+            inner.temps.push(path.to_string());
+            texts([])
+        }
+    })
 }
 
 /// Records the status a refused body asks for (413 or 415), or with 0,
 /// gives the one recorded (D206).
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_refusal(raw: *mut Header, status: i64) -> i64 {
-    unsafe {
-        with(raw, |inner| {
-            if status != 0 {
-                inner.refusal = u16::try_from(status).unwrap_or(0);
-            }
-            i64::from(inner.refusal)
-        })
-    }
+#[abi]
+pub fn hex_http_refusal(raw: &Raw, status: i64) -> i64 {
+    with(raw, |inner| {
+        if status != 0 {
+            inner.refusal = u16::try_from(status).unwrap_or(0);
+        }
+        i64::from(inner.refusal)
+    })
 }
 
 /// Whether the request's answer can be written as it is made
 /// (`Http.html`, T129): not under `Http.test`, nor to HTTP/1.0.
-#[no_mangle]
-pub extern "C" fn hex_http_streamable() -> bool {
+#[abi]
+pub fn hex_http_streamable() -> bool {
     super::stream_slot().is_some()
 }
 
 /// `Http` after a WebSocket's `101` (T214): keeps `closure` to run, through
 /// `call`, on this connection's task once the request is done and its arena
 /// freed, so a session that lasts hours does not hold the request's memory.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request, `closure` a live closure `() => unit`
-/// and `call` the compiler's function that calls one.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_later(raw: *mut Header, closure: *mut Header, call: u64) {
-    // SAFETY: a live closure, borrowed, and the function that calls it.
-    let later = unsafe {
-        hex_inc(closure);
-        Shared::new(Own::from_raw(closure), Call::from_abi(&call))
-    };
-    // SAFETY: a live raw request.
-    unsafe { with(raw, |inner| inner.later = Some(later)) };
+#[abi]
+pub fn hex_http_later(raw: &Raw, closure: Borrowed<'_, Func>, call: Call) {
+    let later = Shared::new(closure.to_own(), call);
+    with(raw, |inner| inner.later = Some(later));
 }
 
 /// Whether the request's connection can become a WebSocket
 /// (`Http.WebSocket.upgrade`, T214): HTTP/1.1, not under `Http.test` or
 /// HTTP/2, and nothing of the answer sent yet.
-#[no_mangle]
-pub extern "C" fn hex_http_upgradable() -> bool {
+#[abi]
+pub fn hex_http_upgradable() -> bool {
     super::stream_slot()
         .and_then(|slot| slot.with(|stream| stream.upgradable()))
         .unwrap_or(false)
@@ -581,129 +453,80 @@ pub extern "C" fn hex_http_upgradable() -> bool {
 
 /// Writes the answer's head of `status` and the headers `names[i]:
 /// values[i]` first, then `part`; gives whether it went out.
-///
-/// # Safety
-///
-/// The arrays must be live arrays of strings, `part` live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_stream_write(
+#[abi]
+pub fn hex_http_stream_write(
     status: i64,
-    names: *const Header,
-    values: *const Header,
-    part: *const Header,
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+    part: &[u8],
 ) -> bool {
-    use crate::array::{len, object_at};
     let Some(slot) = super::stream_slot() else {
         return false;
     };
-    let headers: Vec<(String, String)> = unsafe {
-        (0..len(names).min(len(values)))
-            .map(|i| {
-                (
-                    str_of(&object_at(names, i)).to_string(),
-                    str_of(&object_at(values, i)).to_string(),
-                )
-            })
-            .collect()
-    };
+    let headers = pairs(names, values);
     let status = u16::try_from(status).unwrap_or(0);
-    let part = unsafe { crate::bytes::bytes(part) };
     slot.with(|stream| stream.write(status, &headers, part))
         .unwrap_or(false)
 }
 
 /// Ends the answer written with [`hex_http_stream_write`].
-#[no_mangle]
-pub extern "C" fn hex_http_stream_end() -> bool {
+#[abi]
+pub fn hex_http_stream_end() -> bool {
     super::stream_slot()
         .and_then(|slot| slot.with(|stream| stream.finish()))
         .unwrap_or(false)
 }
 
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_method(raw: *mut Header) -> *mut Header {
-    unsafe { with(raw, |inner| text(&inner.request.method)) }
+#[abi]
+pub fn hex_http_method(raw: &Raw) -> Own<Text> {
+    with(raw, |inner| text(&inner.request.method))
 }
 
 /// The path of the request, without its query: also of an absolute
 /// target, `http://host/path`.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_path(raw: *mut Header) -> *mut Header {
-    unsafe { with(raw, |inner| text(path(&inner.request.target))) }
+#[abi]
+pub fn hex_http_path(raw: &Raw) -> Own<Text> {
+    with(raw, |inner| text(path(&inner.request.target)))
 }
 
 /// The query of the request, after `?` and before any `#`, or `""`
 /// (T172: the query fields of a typed route).
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_query(raw: *mut Header) -> *mut Header {
-    unsafe { with(raw, |inner| text(query(&inner.request.target))) }
+#[abi]
+pub fn hex_http_query(raw: &Raw) -> Own<Text> {
+    with(raw, |inner| text(query(&inner.request.target)))
 }
 
 /// The body, as text; bytes that are not UTF-8 read as U+FFFD.
-///
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_body(raw: *mut Header) -> *mut Header {
-    unsafe {
-        with(raw, |inner| {
-            text(&String::from_utf8_lossy(&inner.request.body))
-        })
-    }
+#[abi]
+pub fn hex_http_body(raw: &Raw) -> Own<Text> {
+    with(raw, |inner| {
+        text(&String::from_utf8_lossy(&inner.request.body))
+    })
 }
 
-/// # Safety
-///
-/// `raw` must be a live raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_set_status(raw: *mut Header, status: i64) {
+#[abi]
+pub fn hex_http_set_status(raw: &Raw, status: i64) {
     let status = u16::try_from(status).unwrap_or(0);
-    unsafe { with(raw, |inner| inner.status = status) }
+    with(raw, |inner| inner.status = status)
 }
 
-/// # Safety
-///
-/// `raw` must be a live raw request, `name` and `value` live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_add_header(
-    raw: *mut Header,
-    name: *const Header,
-    value: *const Header,
-) {
-    let (name, value) = unsafe { (str_of(&name).to_string(), str_of(&value).to_string()) };
-    unsafe { with(raw, |inner| inner.headers.push((name, value))) }
+#[abi]
+pub fn hex_http_add_header(raw: &Raw, name: &str, value: &str) {
+    let header = (name.to_string(), value.to_string());
+    with(raw, |inner| inner.headers.push(header));
 }
 
-/// # Safety
-///
-/// `raw` must be a live raw request, `body` live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_set_body(raw: *mut Header, body: *const Header) {
-    let body = unsafe { crate::bytes::bytes(body) }.to_vec();
-    unsafe { with(raw, |inner| inner.body = body) }
+#[abi]
+pub fn hex_http_set_body(raw: &Raw, body: &[u8]) {
+    let body = body.to_vec();
+    with(raw, |inner| inner.body = body);
 }
 
 /// `text` with its `%XX` escapes decoded. An escape that is not two hex
 /// digits stays as it is; bytes that are not UTF-8 read as U+FFFD.
-///
-/// # Safety
-///
-/// `s` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_decode(s: *const Header) -> *mut Header {
-    text(&decode(unsafe { str_of(&s) }))
+#[abi]
+pub fn hex_http_decode(s: &str) -> Own<Text> {
+    text(&decode(s))
 }
 
 pub fn path(target: &str) -> &str {
@@ -750,8 +573,8 @@ thread_local! {
 }
 
 /// The text of the last error `hex_http_serve` gave.
-#[no_mangle]
-pub extern "C" fn hex_http_problem() -> *mut Header {
+#[abi]
+pub fn hex_http_problem() -> Own<Text> {
     PROBLEM.with(|p| text(&p.borrow()))
 }
 
@@ -759,13 +582,9 @@ pub extern "C" fn hex_http_problem() -> *mut Header {
 /// a raw request for each request, through `call`. Takes over the closure.
 /// Gives 0 once shut down, 1 when the port cannot be bound and 2 for
 /// another error, whose text [`hex_http_problem`] gives.
-///
-/// # Safety
-///
-/// `closure` must be a live closure that `call` runs with a raw request.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u64) -> i64 {
-    serve(port, None, closure, call)
+#[abi]
+pub fn hex_http_serve(port: i64, closure: Own<Func>, call: Call) -> i64 {
+    serve(port, None, None, closure, call)
 }
 
 /// `Http.serveLocal`, for `hex verify --play` (stdlib §7): [`hex_http_serve`]
@@ -775,23 +594,9 @@ pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u
 /// with status 0 when the server is shut down, as the player runs until
 /// it is interrupted, and with 1 and the reason on standard error when it
 /// cannot listen. Takes over `announce` and the closure.
-///
-/// # Safety
-///
-/// As for [`hex_http_serve`]; `announce` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_serve_local(
-    port: i64,
-    announce: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> i64 {
-    let announce = unsafe {
-        let text = str_of(&announce).to_string();
-        hex_dec(announce);
-        text
-    };
-    let status = unsafe { serve_on(port, None, Some(announce), closure, call) };
+#[abi]
+pub fn hex_http_serve_local(port: i64, announce: Own<Text>, closure: Own<Func>, call: Call) -> i64 {
+    let status = serve(port, None, Some(announce), closure, call);
     crate::io::flush_stdout();
     if status != 0 {
         let problem = PROBLEM.with(|p| p.borrow().clone());
@@ -804,47 +609,33 @@ pub unsafe extern "C" fn hex_http_serve_local(
 
 /// `Http.serve(~tls)`: [`hex_http_serve`] over TLS, with the certificate
 /// of the `Tls` context `context`. Takes over the context and the closure.
-///
-/// # Safety
-///
-/// As for [`hex_http_serve`]; `context` must be a live `Tls` context.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_serve_tls(
+#[abi]
+pub fn hex_http_serve_tls(
     port: i64,
-    context: *mut Header,
-    closure: *mut Header,
-    call: u64,
+    context: Own<Holding<crate::tls::Context>>,
+    closure: Own<Func>,
+    call: Call,
 ) -> i64 {
-    let config = crate::tls::config_of(context);
-    hex_dec(context);
-    serve(port, Some(config), closure, call)
+    let config = context.held().0.clone();
+    drop(context);
+    serve(port, Some(config), None, closure, call)
 }
 
-/// Serves on `port`, over TLS with `tls`, as [`hex_http_serve`] says.
-unsafe fn serve(
+/// Serves on `port`, over TLS with `tls`, as [`hex_http_serve`] says: on
+/// every address, or with `announce` on 127.0.0.1 alone, writing it once
+/// the port is bound (see [`hex_http_serve_local`]).
+fn serve(
     port: i64,
     tls: Option<Arc<rustls::ServerConfig>>,
-    closure: *mut Header,
-    call: u64,
-) -> i64 {
-    unsafe { serve_on(port, tls, None, closure, call) }
-}
-
-/// [`serve`] on every address, or with `announce` on 127.0.0.1 alone,
-/// writing it once the port is bound (see [`hex_http_serve_local`]).
-unsafe fn serve_on(
-    port: i64,
-    tls: Option<Arc<rustls::ServerConfig>>,
-    announce: Option<String>,
-    closure: *mut Header,
-    call: u64,
+    announce: Option<Own<Text>>,
+    closure: Own<Func>,
+    call: Call,
 ) -> i64 {
     // A server runs until it is stopped: what the program printed before,
     // such as `listening on :8080`, must not wait in the buffer until then
     // when standard output is a pipe (T79).
     crate::io::flush_stdout();
-    // SAFETY: the closure and the function that calls it, handed over.
-    let closure = unsafe { Shared::new(Own::from_raw(closure), Call::from_abi(&call)) };
+    let closure = Shared::new(closure, call);
     let fail = |status: i64, error: std::io::Error| {
         PROBLEM.with(|p| *p.borrow_mut() = error.to_string());
         status
@@ -883,16 +674,9 @@ fn run(closure: &Shared, request: Request) -> Response {
     let raw = new_raw(request);
     // Everything the request allocates goes in an arena, freed in one step
     // once the answer is taken (T87, D65); the raw request is on the heap.
-    // SAFETY: left below, on this task, with no arena inside it left over.
-    let arena = unsafe { crate::arena::enter() };
-    // SAFETY: the call takes over a reference to the raw request; this
-    // keeps one.
-    let finished = closure.run_with(unsafe {
-        hex_inc(raw);
-        Own::<Any>::from_raw(raw)
-    });
-    let (answer, method, target, later) = unsafe {
-        with(raw, |inner| {
+    let (finished, answer, method, target, later) = in_arena(|| {
+        let finished = closure.run_with(raw.borrow().to_own());
+        let taken = with(raw.held(), |inner| {
             let later = inner.later.take();
             let answer = Response {
                 status: inner.status,
@@ -900,24 +684,21 @@ fn run(closure: &Shared, request: Request) -> Response {
                 body: std::mem::take(&mut inner.body),
             };
             if finished {
-                return (answer, String::new(), String::new(), later);
+                return (finished, answer, String::new(), String::new(), later);
             }
             // What the log says of a request that failed.
             let request = &inner.request;
             (
+                finished,
                 answer,
                 request.method.clone(),
                 request.target.clone(),
                 later,
             )
-        })
-    };
-    unsafe { hex_dec(raw) };
-    if let Some(arena) = arena {
-        // SAFETY: the arena entered above, the innermost: the request's
-        // code has returned or unwound.
-        unsafe { crate::arena::leave(arena) };
-    }
+        });
+        drop(raw);
+        taken
+    });
     if let Some(later) = later {
         // A WebSocket's session logs its own panics; one cancelled by a
         // shutdown has nothing to say.

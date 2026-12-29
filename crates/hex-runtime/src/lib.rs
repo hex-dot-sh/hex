@@ -58,6 +58,7 @@ pub mod sqlite;
 mod sqlite_lock;
 pub mod stats;
 pub mod string;
+mod system;
 pub mod task;
 pub mod test;
 pub mod tls;

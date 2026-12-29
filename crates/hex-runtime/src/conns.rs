@@ -49,17 +49,7 @@ pub fn limit() -> usize {
         #[cfg(windows)]
         let soft = 1u64 << 16;
         #[cfg(unix)]
-        let mut rlimit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: a plain call that fills `rlimit`.
-        #[cfg(unix)]
-        let soft = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlimit) } == 0 {
-            rlimit.rlim_cur
-        } else {
-            1024
-        };
+        let soft = crate::system::descriptor_limit();
         let soft = usize::try_from(soft).unwrap_or(usize::MAX).min(1 << 24);
         limit_of(soft)
     })
