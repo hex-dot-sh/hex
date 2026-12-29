@@ -520,7 +520,9 @@ mod tests {
     /// moves gives everyone a turn, and one that does not lets go of all.
     #[test]
     fn a_line_that_does_not_move_ends_the_wait() {
-        const LONG: Duration = Duration::from_millis(200);
+        const LONG: Duration = Duration::from_millis(400);
+        // Those tests hold the thread of the timers for 200 ms.
+        let _test = crate::task::slow_wake::test();
         crate::sched::run(2, || {
             let only = Arc::new(Only::default());
             only.take().unwrap();
