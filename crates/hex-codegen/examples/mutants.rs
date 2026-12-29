@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! mutants <repository> <folder> <seed>
+//! mutants kept <file>
+//! mutants all <repository>
 //! ```
 //!
 //! Takes programs out of the repository (its tests, examples, benchmarks
@@ -15,6 +17,11 @@
 //! gives the same programs at the same commit. The last lines name the
 //! files `run-<n>.hex`: changed programs that were accepted and that use
 //! nothing outside themselves, which `fuzz.py` builds and runs.
+//!
+//! The second form lowers a program whose errors are all of closures that
+//! change a `let mut` and are kept, as if the type checker had missed them,
+//! and prints the line of each variable that `hex_codegen::spot` reports.
+//! The third tries every program of the repository as it is.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -45,6 +52,13 @@ const OUTSIDE: &[&str] = &[
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [mode, file] = args.as_slice() {
+        match mode.as_str() {
+            "kept" => return kept(Path::new(file)),
+            "all" => return all(Path::new(file)),
+            _ => {}
+        }
+    }
     let [root, folder, seed] = args.as_slice() else {
         eprintln!("usage: mutants <repository> <folder> <seed>");
         return ExitCode::from(2);
@@ -58,6 +72,67 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     }
+}
+
+/// Tries every program of the repository, a few at a time.
+fn all(root: &Path) -> ExitCode {
+    let programs = programs(root);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let accepted = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            let work = || loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(text) = programs.get(n) else { break };
+                let verdict = catch_unwind(|| verdict(text))
+                    .unwrap_or_else(|_| Verdict::Wrong("the compiler panicked".to_string()));
+                match verdict {
+                    Verdict::Refused => {}
+                    Verdict::Accepted => {
+                        accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Verdict::Wrong(message) => wrong.lock().unwrap().push((message, text)),
+                }
+            };
+            let thread = std::thread::Builder::new().stack_size(256 << 20);
+            thread.spawn_scoped(scope, work).expect("a thread starts");
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    for (message, text) in &wrong {
+        eprintln!("{message}\n{text}\n");
+    }
+    let accepted = accepted.into_inner();
+    let (all, wrong) = (programs.len(), wrong.len());
+    println!("{all} programs, {accepted} accepted, {wrong} wrong");
+    ExitCode::from(u8::from(wrong > 0))
+}
+
+/// Prints the line of each `let mut` that the second look finds changed by a
+/// closure that is kept, though the type checker refused the program.
+fn kept(path: &Path) -> ExitCode {
+    let text = fs::read_to_string(path).expect("the file can be read");
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
+    let mut errors = parsed.diagnostics.iter().chain(&res.diagnostics);
+    if let Some(error) = errors.next() {
+        eprintln!("not a program: {}", error.render(&file));
+        return ExitCode::FAILURE;
+    }
+    for error in lower(&file, &parsed.module, &res, &checked)
+        .err()
+        .unwrap_or_default()
+    {
+        if !error.message.starts_with("internal error: a closure") {
+            eprintln!("{}", error.render(&file));
+            return ExitCode::FAILURE;
+        }
+        println!("{}", file.line_col(error.primary.span.start).line);
+    }
+    ExitCode::SUCCESS
 }
 
 /// Tries the programs of `seed`; whether none failed.

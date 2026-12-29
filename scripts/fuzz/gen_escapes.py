@@ -6,6 +6,10 @@ data. Each attempt below sends such a closure along a random way through
 functions, patterns, records, containers and traits to eight tasks, and `hex`
 has to refuse every one of them.
 
+Then the refused attempts are lowered all the same, and the second look at
+such closures, which reads the code that lowering makes
+(crates/hex-codegen/src/spot.rs), has to find every one of them too.
+
 An attempt that has another error too, such as a type that the way does not
 fit, says nothing: it is left out, and the others are built again.
 """
@@ -141,14 +145,8 @@ def check(seed, trial, count=60):
     random.seed(seed)
     attempts = [Attempt(i) for i in range(count)]
     while attempts:
-        lines, places = DECLARATIONS.split("\n"), {}
-        for attempt in attempts:
-            text = attempt.text.split("\n")
-            places.update({len(lines) + k + 1: attempt.i for k in range(len(text))})
-            lines += text
-        code, said = trial.build("\n".join([
-            *lines, "pub let main = (_args: array<string>): result<unit, Error.t> => {",
-            *(f"Console.log(run{attempt.i}())" for attempt in attempts), "Ok()", "}", ""]))
+        text, places = program(attempts)
+        code, said = trial.build(text)
         if code not in (0, 1) or "internal error" in said or "panicked" in said:
             return [f"hex build: exit {code}:\n{said[-900:]}"]
         refused, others = set(), set()
@@ -161,5 +159,30 @@ def check(seed, trial, count=60):
             return [f"hex accepts a closure that is kept and changes `xs`:\n{a.text}"
                     for a in accepted]
         # An error of another kind may hide what would be found.
-        attempts = [a for a in attempts if a.i not in others] if others else []
+        if not others:
+            return second_look(attempts, trial)
+        attempts = [a for a in attempts if a.i not in others]
     return []
+
+
+def program(attempts):
+    """The program of `attempts`, and the attempt of each line of theirs."""
+    lines, places = DECLARATIONS.split("\n"), {}
+    for attempt in attempts:
+        text = attempt.text.split("\n")
+        places.update({len(lines) + k + 1: attempt.i for k in range(len(text))})
+        lines += text
+    return "\n".join([
+        *lines, "pub let main = (_args: array<string>): result<unit, Error.t> => {",
+        *(f"Console.log(run{attempt.i}())" for attempt in attempts), "Ok()", "}", ""]), places
+
+
+def second_look(attempts, trial):
+    text, places = program(attempts)
+    (trial.folder / "kept.hex").write_text(text)
+    code, out, err = trial.run(trial.tools.mutants, "kept", "kept.hex")
+    if code != 0:
+        return [f"the second look at closures: exit {code}:\n{err[-900:]}"]
+    found = {places.get(int(line)) for line in out.split()}
+    return [f"the second look misses a closure that is kept and changes `xs`:\n{a.text}"
+            for a in attempts if a.i not in found]

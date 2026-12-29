@@ -51,14 +51,16 @@ pub fn enabled() -> bool {
 
 /// The error for a program the compiler itself got wrong.
 pub fn internal_error(message: impl Into<String>, span: Span) -> Diagnostic {
-    Diagnostic::error(
-        "internal error: the types of this program do not agree",
-        span,
-    )
-    .with_label(message)
-    .with_help(
-        "this is a bug in Hex, not in your program: please report it with the code that shows it",
-    )
+    compiler_bug("the types of this program do not agree", message, span)
+}
+
+/// The error for `what` went wrong in the compiler, found by a second look.
+pub fn compiler_bug(what: &str, message: impl Into<String>, span: Span) -> Diagnostic {
+    Diagnostic::error(format!("internal error: {what}"), span)
+        .with_label(message)
+        .with_help(
+            "this is a bug in Hex, not in your program: please report it with the code that shows it",
+        )
 }
 
 /// Checks the types `checked` has for `module` and the files it uses,

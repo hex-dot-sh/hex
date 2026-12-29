@@ -27722,3 +27722,68 @@ fn m7_acceptance() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn runtime_functions_run_a_closure_on_the_spot() {
+    // The list `ON_THE_SPOT` of `hex_codegen::spot`, taken on trust there:
+    // what each closure changed is there when the call returns, in order,
+    // also when the closure panics after it.
+    let run = run(
+        "onthespot",
+        r##"let start = Time.now()
+let boom = (xs: array<string>) => if Array.length(xs) > 1000 { () } else { panic("boom") }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut xs = []
+  Task.scope(_ => { xs->Array.push("scope") })
+  xs->Array.push("1")
+  let _ = Fs.withMemory(Map.make(), () => { xs->Array.push("memory") })
+  xs->Array.push("2")
+  let _ = Process.withMock([], () => { xs->Array.push("process") })
+  xs->Array.push("3")
+  Time.withFixed(start, () => { xs->Array.push("time") })
+  xs->Array.push("4")
+  Env.withVars([], () => { xs->Array.push("env") })
+  xs->Array.push("5")
+  let _ = Log.collect(() => { xs->Array.push("log") })
+  xs->Array.push("6")
+  let _ = Http.withMock([], () => { xs->Array.push("http") })
+  xs->Array.push("7")
+  Crypto.withSeed(1, () => { xs->Array.push("crypto") })
+  xs->Array.push("8")
+  let pool = Sql.Pool.make(~max=1, () => Ok(1))
+  let _ = Sql.Pool.use(pool, n => {
+    xs->Array.push("pool")
+    Ok(n)
+  })
+  xs->Array.push("9")
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = Sql.transaction(db, _tx => {
+    xs->Array.push("transaction")
+    let r: result<int, string> = Ok(1)
+    r
+  })
+  Console.log(xs->Array.join(" "))
+  // Nothing of a call that failed holds the closure, or changes `ys` later.
+  let caught = Task.isolate(() => {
+    let mut ys = []
+    let _ = Fs.withMemory(Map.make(), () => {
+      ys->Array.push("in")
+      boom(ys)
+    })
+    ys->Array.length
+  })
+  Console.log(caught)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "scope 1 memory 2 process 3 time 4 env 5 log 6 http 7 crypto 8 pool 9 transaction\n\
+         Error({message: \"boom\"})\n"
+    );
+    assert_eq!(run.status, 0);
+}

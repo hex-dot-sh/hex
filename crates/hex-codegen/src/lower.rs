@@ -140,6 +140,11 @@ fn lower_as(
         query_sql: Vec::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
+        box_names: Vec::new(),
+        iter_file: (res.files.iter())
+            .map(|f| f.id)
+            .find(|id| res.stdlib_files.contains(id) && res.file_modules[*id as usize] == "Iter"),
+        iterators: Default::default(),
         values: Vec::new(),
         globals: HashMap::new(),
         top_lazy: HashMap::new(),
@@ -212,7 +217,14 @@ impl Lowerer<'_> {
         if !self.diagnostics.is_empty() {
             return Err(self.diagnostics);
         }
+        if self.recheck {
+            let problems = crate::spot::check(&self.program, &self.iterators);
+            if !problems.is_empty() {
+                return Err(self.not_on_the_spot(problems));
+            }
+        }
         let mut program = self.program;
+        crate::spot::unmark(&mut program);
         program.cover = self.cover.as_ref().map(|plan| crate::ir::Cover {
             counters: plan.counters(),
             counting: plan.counting(),
@@ -228,6 +240,35 @@ impl Lowerer<'_> {
         crate::parts::split(&mut program, &self.uncounted);
         rc::insert_all(&mut program, &self.uncounted);
         Ok(program)
+    }
+}
+
+impl Lowerer<'_> {
+    /// The errors for closures that change a `let mut` and are kept, which
+    /// `hex_types::escape` did not refuse.
+    fn not_on_the_spot(&self, problems: Vec<crate::spot::Problem>) -> Vec<Diagnostic> {
+        // One for each variable, however many instances its function has.
+        let mut told = HashSet::new();
+        (problems.into_iter())
+            .filter(|problem| {
+                let variable = problem.variable.map(|n| self.box_names.get(n as usize));
+                variable.is_none() || told.insert(variable)
+            })
+            .map(|problem| {
+                let def = (problem.variable)
+                    .and_then(|n| self.box_names.get(n as usize))
+                    .map(|id| self.res.def(*id));
+                let message = match def {
+                    Some(def) => format!("a closure changes `{}`, but {}", def.name, problem.how),
+                    None => problem.how,
+                };
+                hex_types::recheck::compiler_bug(
+                    "a closure that changes a variable is kept",
+                    message,
+                    def.and_then(|def| def.span).unwrap_or(Span::empty(0)),
+                )
+            })
+            .collect()
     }
 }
 
@@ -280,6 +321,13 @@ struct Lowerer<'a> {
     wrappers: HashMap<String, FuncId>,
     /// The variables that live in a box, because a closure changes them.
     boxed: HashSet<DefId>,
+    /// The variable of each box made, by the number in its tag
+    /// ([`crate::spot::BOX`]).
+    box_names: Vec<DefId>,
+    /// The file of the stdlib's `Iter`, and the functions made of it, for
+    /// [`crate::spot`].
+    iter_file: Option<u32>,
+    iterators: crate::spot::Iterators,
     /// The top-level values that are not functions, in the order they are
     /// computed (D15), with their module.
     values: Vec<(&'a Let, String)>,
@@ -520,6 +568,9 @@ impl<'a> Lowerer<'a> {
             param_types.retain(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)));
             let name = self.program.functions[func.0 as usize].name.clone();
             let file = self.res.def(id).file;
+            if self.iter_file == Some(file) {
+                self.iterators.inside.insert(func);
+            }
             let mut builder = Builder::new(self, name, subst);
             builder.file = Some(file);
             builder.ret = ret;

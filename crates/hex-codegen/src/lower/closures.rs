@@ -557,6 +557,17 @@ impl Builder<'_, '_> {
         self.cx.program.functions[code.0 as usize].ret = ret;
 
         let name = self.cx.program.functions[code.0 as usize].name.clone();
+        if self.file.is_some() && self.file == self.cx.iter_file {
+            self.cx.iterators.inside.insert(code);
+            // `('a => bool) => bool`: what an `Iter.t<'a>` is.
+            let written = self.cx.unfold(&self.cx.expr_type(span));
+            if let Type::Fun(params, ret) = &written {
+                let takes_one = matches!(params.as_slice(), [p] if matches!(p.ty, Type::Fun(..)));
+                if takes_one && **ret == Type::bool() {
+                    self.cx.iterators.made.push(code);
+                }
+            }
+        }
         let mut inner = Builder::new(self.cx, name, subst);
         inner.file = self.file;
         inner.lazy = self.lazy.clone();
@@ -693,7 +704,10 @@ impl Builder<'_, '_> {
     /// `name` bound to `var`, in a box when a closure changes it.
     pub(super) fn bind_local(&mut self, id: DefId, var: VarId) {
         if self.cx.boxed.contains(&id) {
-            let boxed = self.construct_fields(0, vec![var]);
+            // The tag says whose box it is, for [`crate::spot`].
+            let tag = crate::spot::BOX + self.cx.box_names.len() as u32;
+            self.cx.box_names.push(id);
+            let boxed = self.construct_fields(tag, vec![var]);
             self.boxes.insert(id);
             self.locals.insert(id, boxed);
         } else {

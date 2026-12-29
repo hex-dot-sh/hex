@@ -25,6 +25,7 @@ pub mod lower;
 pub mod once;
 pub mod parts;
 pub mod rc;
+pub mod spot;
 pub mod target;
 pub mod threads;
 pub mod unique;
