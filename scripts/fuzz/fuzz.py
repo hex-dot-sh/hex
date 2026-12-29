@@ -180,9 +180,12 @@ def printing(generate, size):
 def mutants(seed, trial):
     """The program that changes others does all of it, in one process; some
     of what it accepted runs here."""
-    code, out, err = trial.run(trial.tools.mutants, ROOT, trial.folder, seed)
+    # About 80 programs, some 20 seconds of work: a busy machine needs longer.
+    limit = 5 * trial.tools.limit
+    command = [str(part) for part in (trial.tools.mutants, ROOT, trial.folder, seed)]
+    code, out, err = run(command, trial.folder, limit)
     if code is None:
-        return [f"the changed programs of a seed took over {trial.tools.limit:g} seconds"]
+        return [f"the changed programs of a seed took over {limit:g} seconds"]
     found = [f"exit {code}:\n{err.strip()}"] if code else []
     for name in out.split():
         found += [f"{name}: {wrong}" for wrong in both_ways(trial, name.removesuffix(".hex"))]
