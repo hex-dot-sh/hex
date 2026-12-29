@@ -26,6 +26,24 @@ pub(super) type Has = (TyVar, Option<Traits>);
 /// ever larger types has no end.
 const MOST: usize = 2000;
 
+/// The most parts of a type that is asked about. `nest<('a, 'a)>` inside
+/// `nest<'a>` is twice as large at each step, so long before [`MOST`]
+/// questions there is no room for the type.
+const LARGEST: usize = 1000;
+
+/// Whether `ty` has more than `left` parts, which is counted down.
+fn larger(ty: &Type, left: &mut usize) -> bool {
+    if *left == 0 {
+        return true;
+    }
+    *left -= 1;
+    match ty {
+        Type::Con(_, args) | Type::Tuple(args) => args.iter().any(|arg| larger(arg, left)),
+        Type::Fun(params, ret) => params.iter().any(|p| larger(&p.ty, left)) || larger(ret, left),
+        _ => false,
+    }
+}
+
 /// A trait a type needs and lacks.
 pub(super) struct Lacking {
     ty: Type,
@@ -97,7 +115,8 @@ impl Recheck<'_> {
             Type::Tuple(_) if matches!(t, Trait::Num | Trait::Integer) => lacks(),
             Type::Tuple(parts) => parts.iter().try_for_each(|part| self.has(part, t, asked)),
             Type::Con(TyCon::Named(id), _) => {
-                if asked.len() >= MOST || !asked.insert((ty.clone(), t)) {
+                let done = asked.len() >= MOST || larger(ty, &mut { LARGEST });
+                if done || !asked.insert((ty.clone(), t)) {
                     return Ok(());
                 }
                 self.declared_has(*id, ty, t, asked)

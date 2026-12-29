@@ -90,6 +90,19 @@ const NAMES: &str = "let keep = (x: 'a) => {
 ";
 
 #[test]
+fn a_type_that_grows_without_end_is_looked_at_for_a_while() {
+    // Each step has a type twice as large, and this never ended.
+    let program = Program::new(
+        "type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)
+let x: nest<int> = Nest(Flat((1, 2)))
+let text = `${x}`
+let same = x == x
+",
+    );
+    assert_eq!(program.reports(), "");
+}
+
+#[test]
 fn a_let_generic_in_a_variable_of_the_code_around_it() {
     // `again` would give `x`, of one type, at any type.
     let mut program = Program::new(NAMES);
