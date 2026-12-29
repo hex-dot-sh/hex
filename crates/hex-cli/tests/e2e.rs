@@ -32291,3 +32291,115 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 (5, "b", {x: 8, y: 0})
 "#);
 }
+
+#[test]
+fn code_after_a_panic_is_compiled_away_with_what_is_in_it() {
+    // What a `panic`, `return`, `break` or `continue` stands for was stored as
+    // `()` whatever its type, and the blocks after it were compiled, and a
+    // closure in them kept: the compiler panicked, or refused its own code.
+    let run = run(
+        "afterpanic",
+        r#"type user = {name: string, mut tags: array<string>, age: float}
+type tree = Leaf | Node(user, int)
+type err = Bad(string)
+
+let captured = (n: int): int => {
+  let x: int = panic("not written yet")
+  if n > 7 {
+    let add = (k: int) => x + k
+    add(n)
+  } else {
+    n
+  }
+}
+let object = (n: int): string => {
+  let u: user = panic("no user yet")
+  let names = u.tags->Array.map(t => `${u.name}${t}`)
+  switch names {
+  | [first, ...rest] if rest->Array.length > n => first
+  | [] => u.name
+  | _ => {
+      let show = (sep: string) => names->Array.join(sep)
+      show(",")
+    }
+  }
+}
+let returned = (n: int): int => {
+  if n > 5 {
+    let x: string = return 2
+    if n > 7 {
+      return String.length(x)
+    }
+  }
+  n
+}
+let looped = (n: int): int => {
+  let mut sum = 0
+  for i in 1 to n {
+    if i == 2 {
+      let xs: array<float> = continue
+      for x in xs {
+        sum = sum + (Float.toInt(x) ?? 0)
+      }
+      while sum < 100 { sum = sum + xs->Array.length }
+    }
+    if i == 4 {
+      let (a, u): (bool, user) = break
+      let mut v = u
+      v.tags->Array.push("x")
+      if a && v.age > 1.0 { sum = sum + v.tags->Array.length }
+    }
+    sum = sum + i
+  }
+  sum
+}
+let mapped = (n: int): array<option<user>> => {
+  let mut u: user = if n > 0 { return [] } else { panic("still no user") }
+  u.tags = u.tags->Array.concat(["a"])
+  ["b", "c"]->Array.forEach(t => u.tags->Array.push(t))
+  [1, 2]->Array.map(_ => Some(u))
+}
+let matched = (n: int): result<int, err> => {
+  let t: tree = switch n {
+  | 0 => return Ok(0)
+  | 1 => return Error(Bad("one"))
+  | _ => panic("no tree")
+  }
+  let Node(u, k) = t else { return Error(Bad("a leaf")) }
+  let f = try (if k > 1 { Ok(() => u.age + Int.toFloat(k)) } else { Error(Bad(u.name)) })
+  let g: float => bool = panic("never")
+  Ok(if g(f()) || k == 3 { k } else { switch (t, u) { | (Leaf, {name}) => String.length(name) | (Node(_, k), _) => k } })
+}
+let never = (n: i8): i128 => {
+  let small: i8 = panic("no number")
+  let big: i128 = return 7i128
+  let rec count = (left: i128): i128 => if left == big { 0i128 } else { count(left - 1i128) }
+  if small > n { count(big) } else { big }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.isolate(() => captured(1)))
+  Console.log(Task.isolate(() => object(1)))
+  Console.log((returned(1), returned(6), looped(9)))
+  Console.log(mapped(1))
+  Console.log(Task.isolate(() => mapped(0)))
+  Console.log((matched(0), matched(1)))
+  Console.log(Task.isolate(() => matched(2)))
+  Console.log(Task.isolate(() => never(2i8)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error({message: "not written yet"})
+Error({message: "no user yet"})
+(1, 2, 4)
+[]
+Error({message: "still no user"})
+(Ok(0), Error(Bad("one")))
+Error({message: "no tree"})
+Error({message: "no number"})
+"#);
+}

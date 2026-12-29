@@ -1169,7 +1169,11 @@ impl Builder<'_, '_> {
                     "stop",
                 ),
                 [],
-            ) => self.leave(Stmt::Unwind),
+            ) => {
+                let left = self.leave(Stmt::Unwind);
+                self.vars[left.0 as usize] = stored;
+                left
+            }
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;

@@ -1609,11 +1609,21 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.var(Ty::Unit)
     }
 
+    /// `value`, from [`Self::leave`], as the value of the expression at
+    /// `span`: stored as its type says, for the code around it, which is
+    /// lowered too and never runs.
+    fn never(&mut self, value: VarId, span: Span) -> VarId {
+        if let Some(ty) = self.stored_at(span) {
+            self.vars[value.0 as usize] = ty;
+        }
+        value
+    }
+
     /// The statements `f` emits, in a block of their own, and whether they
-    /// leave it.
+    /// leave it. A block in code that never runs has none.
     fn nested(&mut self, f: impl FnOnce(&mut Self)) -> (Vec<Stmt>, bool) {
         let outer = std::mem::take(&mut self.body);
-        let outer_dead = std::mem::replace(&mut self.dead, false);
+        let outer_dead = self.dead;
         let shapes = self.shapes.len();
         f(self);
         self.shapes.truncate(shapes);
@@ -1810,19 +1820,27 @@ impl<'a, 'b> Builder<'a, 'b> {
         value
     }
 
+    /// How the type of the expression at `span` is stored, if it is known:
+    /// it may not be in code the compiler writes, and in code with an error.
+    fn stored_at(&mut self, span: Span) -> Option<Ty> {
+        let ty = self.type_at(span);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        (ty != Type::Error && vars.is_empty()).then(|| self.cx.ty(&ty, span))
+    }
+
     /// When types are checked again ([`hex_types::recheck`]): `value`, the
     /// code for `expr`, is stored as its type says.
     fn stored_as_typed(&mut self, value: VarId, expr: &Expr) {
-        let ty = self.type_at(expr.span);
-        let mut vars = Vec::new();
-        collect_vars(&ty, &mut vars);
-        // Unknown in code the compiler writes, and in code with an error.
-        if ty == Type::Error || !vars.is_empty() || !self.cx.diagnostics.is_empty() {
+        if !self.cx.diagnostics.is_empty() {
             return;
         }
-        let (stored, typed) = (self.vars[value.0 as usize], self.cx.ty(&ty, expr.span));
+        let Some(typed) = self.stored_at(expr.span) else {
+            return;
+        };
+        let stored = self.vars[value.0 as usize];
         if stored != typed {
-            let shown = self.cx.show(&ty);
+            let shown = self.cx.show(&self.type_at(expr.span));
             let message = format!("compiled to `{stored:?}`, with the type `{shown}`");
             (self.cx.diagnostics).push(hex_types::recheck::internal_error(message, expr.span));
         }
@@ -1953,8 +1971,14 @@ impl<'a, 'b> Builder<'a, 'b> {
             } => self.each_loop(pattern, items, body),
             ExprKind::Array(elements) => self.array(expr, elements),
             ExprKind::Index { value, index } => self.index(expr, value, index),
-            ExprKind::Break => self.leave(Stmt::Break),
-            ExprKind::Continue => self.leave(Stmt::Continue),
+            ExprKind::Break => {
+                let left = self.leave(Stmt::Break);
+                self.never(left, expr.span)
+            }
+            ExprKind::Continue => {
+                let left = self.leave(Stmt::Continue);
+                self.never(left, expr.span)
+            }
             ExprKind::Return(value) => {
                 // The checker may not have meant another function than the
                 // one this is the code of.
@@ -1970,7 +1994,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     Some(v) => self.expr(v),
                     None => self.unit(),
                 };
-                self.return_(value)
+                let left = self.return_(value);
+                self.never(left, expr.span)
             }
             ExprKind::Assign { target, value } => {
                 // The indexes of the place, then the value (D203).
@@ -3193,7 +3218,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             // `panic(message)` never returns (D21.6).
             let message = self.expr(values[0]);
             let at = self.cx.loc(expr.span);
-            return self.leave(Stmt::Panic(message, at));
+            let left = self.leave(Stmt::Panic(message, at));
+            return self.never(left, expr.span);
         }
         if self.cx.in_stdlib_module(id, "Query")
             && self.query_without_dialect(&def.name.clone(), &values, expr.span)

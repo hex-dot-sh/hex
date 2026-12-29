@@ -865,3 +865,33 @@ fn a_generic_value_is_not_made_of_itself() {
     let errors: Vec<String> = wrong.iter().map(|program| ir(program)).collect();
     insta::assert_snapshot!(errors.join("\n"));
 }
+
+#[test]
+fn code_that_never_runs_has_no_blocks_and_no_closures() {
+    // The code after a `panic` or a `return`, as deep as it goes, is left
+    // out, and what stands for the value has the type that is expected.
+    insta::assert_snapshot!(ir(r#"let half = (n: int): int => {
+  let x: int = panic("not written yet")
+  if n > 7 {
+    let add = (k: int) => x + k
+    add(n)
+  } else {
+    n
+  }
+}
+let early = (n: int): int => {
+  if n > 5 {
+    let xs: array<string> = return 2
+    for x in xs {
+      let show = () => Console.log(x)
+      show()
+    }
+  }
+  n
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let _ = half(early(1))
+  Ok()
+}
+"#));
+}
