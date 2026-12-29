@@ -571,6 +571,17 @@ impl Registration {
         result
     }
 
+    /// Waits until the source may be readable or writable, whichever is
+    /// first, for a task that does both: it tries both before it waits again.
+    pub fn wait_any_until(&self, deadline: Option<Instant>) -> Wait {
+        let wait = park_until(deadline, || {
+            let readable = self.poll_ready(true);
+            self.poll_ready(false) || readable
+        });
+        self.forget_waiters();
+        wait
+    }
+
     /// For a future (D84): takes the readiness that came since the last
     /// wait, or else leaves the running task to be woken when it comes.
     /// Gives whether the source may be ready now.

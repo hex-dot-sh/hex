@@ -64,6 +64,8 @@ const PERMISSION_DENIED: i64 = 2;
 const OTHER: i64 = 3;
 #[cfg(unix)]
 const CANCELLED: i64 = 4;
+/// `SIGKILL` for [`process_kill`]: its place in `Process.signal`.
+const SIGKILL: i64 = 1;
 
 /// Why a call failed: the `code` of `Process.processError` and its text
 /// (the program for `NotFound` and `PermissionDenied`).
@@ -279,18 +281,37 @@ pub fn process_read(child: &ChildProcess, which: i64) -> Result<Option<Bytes>, F
     }
 }
 
+/// Starts `program` as [`process_spawn`] does and waits for it as
+/// [`process_wait`] does, for `Process.run`. One call, as nobody else knows
+/// the child: when the wait does not come to its end, because the task is
+/// cancelled, the child is killed, and between two calls a cancelled task
+/// could stop and leave it running.
+#[export]
+pub fn process_run(
+    program: &str,
+    args: Vec<String>,
+    cwd: &str,
+    env: i64,
+    env_names: Vec<String>,
+    env_values: Vec<String>,
+    input: &[u8],
+) -> Result<Finished, Failure> {
+    let child = process_spawn(program, args, cwd, env, env_names, env_values)?;
+    let done = process_wait(&child, input);
+    if done.is_err() {
+        process_kill(&child, SIGKILL);
+    }
+    done
+}
+
 /// Writes `input` to the child's stdin and closes it, reads the rest of
 /// its stdout and stderr, all at once, and waits for it to end. When the
-/// task is cancelled meanwhile, the child is killed if `kill_on_cancel` is
-/// 1, as `Process.run` does.
+/// task is cancelled meanwhile, the child keeps what was read, for the next
+/// call that asks for it.
 #[export]
-pub fn process_wait(
-    child: &ChildProcess,
-    input: &[u8],
-    kill_on_cancel: i64,
-) -> Result<Finished, Failure> {
+pub fn process_wait(child: &ChildProcess, input: &[u8]) -> Result<Finished, Failure> {
     match &child.kind {
-        Kind::Real(real) => real.wait(&child.program, input, kill_on_cancel == 1),
+        Kind::Real(real) => real.wait(&child.program, input),
         Kind::Mock(mock) => {
             mock.log_stdin(input);
             let take = |m: &Mutex<Vec<u8>>| {
@@ -374,14 +395,14 @@ mod tests {
         assert_eq!(got.as_slice(), b"hello\n");
         // Much more than a pipe holds, both ways at once.
         let big = vec![b'x'; 1 << 20];
-        let done = process_wait(&cat, &big, 0).unwrap();
+        let done = process_wait(&cat, &big).unwrap();
         assert_eq!(done.stdout.len(), big.len());
         assert_eq!((done.status, done.signal), (Some(0), None));
         assert_eq!(process_read(&cat, 1).unwrap(), None);
         assert_eq!(process_kill(&cat, 0), 0);
 
         let sh = spawn("sh", &["-c", "echo out; echo err >&2; exit 3"]).unwrap();
-        let done = process_wait(&sh, b"", 0).unwrap();
+        let done = process_wait(&sh, b"").unwrap();
         assert_eq!(done.stdout, "out\n");
         assert_eq!(done.stderr, "err\n");
         assert_eq!(done.status, Some(3));
@@ -390,8 +411,8 @@ mod tests {
     #[test]
     fn signals_and_missing_programs() {
         let sleep = spawn("sleep", &["30"]).unwrap();
-        assert_eq!(process_kill(&sleep, 1), 1);
-        let done = process_wait(&sleep, b"", 0).unwrap();
+        assert_eq!(process_kill(&sleep, SIGKILL), 1);
+        let done = process_wait(&sleep, b"").unwrap();
         assert_eq!(
             (done.status, done.signal.as_deref()),
             (None, Some("SIGKILL"))
@@ -428,7 +449,7 @@ mod tests {
         let values = vec!["1".to_string(), std::env::var("PATH").unwrap()];
         let args = vec!["-c".to_string(), "pwd; env | sort".to_string()];
         let sh = process_spawn("sh", args, "/", 1, names, values).unwrap();
-        let done = process_wait(&sh, b"", 0).unwrap();
+        let done = process_wait(&sh, b"").unwrap();
         let lines: Vec<&str> = done.stdout.lines().collect();
         assert_eq!(lines[0], "/");
         assert!(lines.contains(&"HEX_A=1"), "{lines:?}");
@@ -468,7 +489,7 @@ mod tests {
             let values = set.iter().map(|p| p.to_string()).collect();
             let child = process_spawn(program, args, cwd, path.is_some() as i64, names, values);
             child.map_err(|e| e.code).map(|child| {
-                let done = process_wait(&child, b"", 0).unwrap();
+                let done = process_wait(&child, b"").unwrap();
                 assert_eq!(done.status, Some(0), "{program}: {}", done.stderr);
                 done.stdout
             })
@@ -532,7 +553,7 @@ mod tests {
         );
         let git = spawn_mock("git", vec!["log".into()], mocks.clone()).unwrap();
         process_write(&git, b"in").unwrap();
-        let done = process_wait(&git, b"put", 0).unwrap();
+        let done = process_wait(&git, b"put").unwrap();
         assert_eq!(done.stdout, "abc\n");
         assert_eq!(process_pid(&git), 0);
         assert_eq!(process_kill(&git, 0), 0);

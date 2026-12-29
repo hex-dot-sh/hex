@@ -110,7 +110,10 @@ pub(crate) fn handshake(conn: &mut Connection, stream: impl Read + Write + Copy)
 }
 
 /// Reads plain bytes into `out`. `Again` after what the socket had, whose
-/// records need not hold any.
+/// records need not hold any, and never a wait until the socket is writable:
+/// one task may read while another writes, and only the writer waits to
+/// write. Were the reader to wait for it too, both sides could wait for the
+/// other to read, and only one of the two tasks would be woken.
 pub(crate) fn read(
     conn: &mut Connection,
     stream: impl Read + Write + Copy,
@@ -125,9 +128,10 @@ pub(crate) fn read(
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Step::End,
         Err(e) => return Step::Failed(Problem::Io(e)),
     }
-    if let Some(step) = flush(conn, stream) {
-        return step;
-    }
+    // What the socket takes now of what TLS itself has to say, such as an
+    // answer to new keys. Whether that fails is the writer's to say: what
+    // the other side sent before it went away can still be read.
+    let _ = flush(conn, stream);
     match receive(conn, stream) {
         Ok(_) => Step::Again,
         Err(step) => step,
@@ -628,6 +632,10 @@ pub fn hex_tls_write(socket: &Arc<TlsSocket>, data: &[u8]) {
 pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
     let tls = socket;
     if tls.conn.is_some() {
+        // While another task writes, that one alone waits to write: this one
+        // sends what the socket takes, and the end below ends that write, as
+        // the end of a `Net` socket does.
+        let alone = Busy::try_take(&tls.net.writing);
         let deadline = Some(Instant::now() + std::time::Duration::from_secs(1));
         let mut started = false;
         drive(tls, "end", deadline, |conn, stream| {
@@ -637,7 +645,7 @@ pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
                 close(conn, stream)
             };
             started = true;
-            step.unwrap_or(Step::Ready(0))
+            step.filter(|_| alone.is_some()).unwrap_or(Step::Ready(0))
         });
     }
     if let Some(stream) = &tls.net.stream {

@@ -29402,3 +29402,476 @@ fn many_footnotes_take_time_in_proportion() {
     assert_eq!(run.stdout, "Ok(true)\n");
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn a_scope_whose_tasks_were_cut_short_does_not_go_on() {
+    // `Task.scope` waited for its cancelled tasks and gave the closure's
+    // result, so the code after it ran as if they had done their work, and
+    // `Task.timeout` around it gave `Ok`.
+    let run = run(
+        "scopecut",
+        r#"let saved = Shared.make(0)
+
+let save = (): string => {
+  Task.scope(s => {
+    for i in 1 to 3 {
+      s->Task.spawn(() => {
+        Task.sleep(~ms=2000 * i)
+        let _ = Shared.update(saved, n => n + 1)
+      })
+    }
+  })
+  Console.log("after the scope")
+  `saved ${Shared.get(saved)}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.timeout(~ms=20, save))
+  // A scope around it that a panic cancels, and one with a scope inside.
+  let r = Task.isolate(() => Task.both(save, () => {
+    Task.sleep(~ms=20)
+    panic("the other one")
+  }))
+  Console.log(r->Result.isError)
+  Console.log(Task.timeout(~ms=20, () => Task.scope(s => {
+    s->Task.spawn(() => { let _ = save() })
+    "inside"
+  })))
+  // Cancelled, but its tasks had ended: nothing was cut short.
+  let done = Shared.make("")
+  let _ = Task.timeout(~ms=60, () => {
+    Task.scope(s => s->Task.spawn(() => { let _ = Shared.update(done, _ => "done") }))
+    Task.sleep(~ms=2000)
+  })
+  Console.log(Shared.get(done))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Timeout)
+true
+Error(Timeout)
+done
+"#);
+}
+
+#[test]
+fn tls_reads_and_writes_at_the_same_time() {
+    // Both sides send more than the sockets hold, each from one task, and
+    // read in another: a reader that waited to write as well took the
+    // writer's place, and neither went on.
+    let dir = tls_dir();
+    let run = run(
+        "tlsduplex",
+        r#"let need = (r: result<'a, 'e>): 'a where 'e: Show => switch r {
+| Ok(v) => v
+| Error(e) => panic(`${e}`)
+}
+
+let total = 12 * 1024 * 1024
+let piece = Bytes.fromString(String.repeat("0123456789abcdef", 4096))
+
+// Sends `total` bytes in one task and reads as many in another.
+let duplex = (s: Tls.socket): int => {
+  let (got, _) = Task.both(
+    () => {
+      let mut got = 0
+      while got < total {
+        let Some(b) = s->Tls.Socket.read->need else { panic(`the end after ${got}`) }
+        got = got + Bytes.length(b)
+      }
+      got
+    },
+    () => {
+      for _ in 1 to total / Bytes.length(piece) { s->Tls.Socket.write(piece)->need }
+    },
+  )
+  got
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(1)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let context = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)->need
+  let ca = Fs.readText(`${dir}/ca.pem`)->need
+  let (tx, rx) = Channel.bounded(1)
+  let r = Task.timeout(~ms=30000, () => Task.isolate(() => Task.both(
+    () => Tls.serve(s => {
+      tx->Channel.send(duplex(s))
+      s->Tls.Socket.end
+      let ok: result<unit, string> = Ok()
+      ok
+    }, ~port, ~context),
+    () => {
+      let mut c = Tls.connect(~host="localhost", ~port, ~ca)
+      while Result.isError(c) {
+        Task.sleep(~ms=10)
+        c = Tls.connect(~host="localhost", ~port, ~ca)
+      }
+      let c = c->need
+      let got = duplex(c)
+      Console.log(`${got == total} ${rx->Channel.receive == Some(total)}`)
+      // The end of one task's stream while another one writes: the write
+      // ends with an error, as that of a `Net` socket.
+      let c = Tls.connect(~host="localhost", ~port, ~ca)->need
+      Task.both(
+        () => {
+          let mut ended = false
+          while !ended { ended = c->Tls.Socket.write(piece)->Result.isError }
+        },
+        () => {
+          Task.sleep(~ms=200)
+          c->Tls.Socket.end
+        },
+      )
+      Console.log("ended")
+      panic("stop the server")
+    },
+  )))
+  Console.log(r->Result.isOk)
+  Ok()
+}
+"#,
+        &[&free_port().to_string(), &dir],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "true true\nended\ntrue\n", "{}", run.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn programs_do_not_outlive_a_run_that_was_cancelled() {
+    // `Process.run` started the program and waited for it in two calls: a
+    // task cancelled between them left it running. And a `Process.wait`
+    // that was cancelled lost what it had read.
+    let run = run(
+        "runcut",
+        r#"let alive = (tag: string): int =>
+  switch Process.run("/bin/ps", ["ax", "-o", "command"]) {
+  | Ok(o) =>
+    o.stdout->String.split("\n")->Array.filter(l => l == `sleep ${tag}`)->Array.length
+  | Error(e) => panic(`${e}`)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for ms in 0 to 3 {
+    let tag = `20.${ms}${Date.now() % 100000}`
+    for _ in 1 to 5 {
+      let _ = Task.timeout(~ms, () => Task.scope(s => {
+        for _ in 1 to 6 {
+          s->Task.spawn(() => { let _ = Process.run("sleep", [tag]) })
+        }
+      }))
+    }
+    let mut left = alive(tag)
+    let mut tries = 0
+    while left > 0 && tries < 50 {
+      Task.sleep(~ms=20)
+      left = alive(tag)
+      tries = tries + 1
+    }
+    Console.log(left)
+  }
+  let script = "echo one; echo two >&2; sleep 0.4; echo three"
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  Console.log(Task.timeout(~ms=150, () => Process.wait(p)))
+  Console.log(Process.wait(p))
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  Console.log(Task.timeout(~ms=150, () => Process.wait(p)))
+  Console.log(Process.read(p)->Result.map(b => b->Option.map(Bytes.toString(_))))
+  Console.log(Process.wait(p))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+0
+0
+0
+0
+Error(Timeout)
+Ok({stdout: "one\nthree\n", stderr: "two\n", status: Some(0), signal: None})
+Error(Timeout)
+Ok(Some(Ok("one\n")))
+Ok({stdout: "three\n", stderr: "two\n", status: Some(0), signal: None})
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_does_not_keep_the_port_of_the_server_that_started_it() {
+    // The server's socket stayed open in the programs it started, so after
+    // it had ended its port took connections that nobody answered.
+    let served = Served::start(
+        "portkept",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  Console.log("listening")
+  try Http.router()
+  ->Http.get("/start", _ => switch Process.spawn("sleep", ["20"]) {
+  | Ok(p) => Ok(Http.text(`${Process.pid(p)}`))
+  | Error(e) => Error(`${e}`)
+  })
+  ->Http.serve(~port)
+  Ok()
+}
+"#,
+    );
+    let port = served.port;
+    let answer = served.get("GET", "/start");
+    let pid = answer.lines().last().unwrap().to_string();
+    let ended = served.stop();
+    let left = std::net::TcpStream::connect(("127.0.0.1", port));
+    let killed = Command::new("kill").arg(&pid).status().unwrap();
+    assert!(killed.success(), "no program {pid}");
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert!(left.is_err());
+}
+
+#[test]
+fn a_fetch_reads_the_answer_while_it_sends() {
+    // `Http.fetch` read nothing before all of the request was on its way: a
+    // server that answers as it reads waited for it to read, and it for the
+    // server.
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Reads the head of a request, and gives its path and what came after.
+    fn head(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+        let mut got = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                let line = String::from_utf8_lossy(&got[..at]).into_owned();
+                let path = line.split(' ').nth(1).unwrap_or("").to_string();
+                return Some((path, got.split_off(at + 4)));
+            }
+            match stream.read(&mut chunk) {
+                Ok(n) if n > 0 => got.extend_from_slice(&chunk[..n]),
+                _ => return None,
+            }
+        }
+    }
+    const SIZE: usize = 20_000_000;
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            std::thread::spawn(move || {
+                let Some((path, first)) = head(&mut stream) else {
+                    return;
+                };
+                let full = format!("HTTP/1.1 200 OK\r\ncontent-length: {SIZE}\r\n\r\n");
+                match path.as_str() {
+                    // Gives back what it gets, as it gets it.
+                    "/echo" => {
+                        stream.write_all(full.as_bytes()).unwrap();
+                        stream.write_all(&first).unwrap();
+                        let mut left = SIZE - first.len();
+                        let mut chunk = [0; 65536];
+                        while left > 0 {
+                            let n = stream.read(&mut chunk).unwrap();
+                            assert!(n > 0, "the end with {left} bytes left");
+                            stream.write_all(&chunk[..n]).unwrap();
+                            left -= n;
+                        }
+                    }
+                    // Answers, and reads nothing, without an end.
+                    "/deaf" => {
+                        let answer = "HTTP/1.1 413 Too Large\r\ncontent-length: 3\r\n\r\nno!";
+                        stream.write_all(answer.as_bytes()).unwrap();
+                        std::thread::sleep(Duration::from_secs(30));
+                    }
+                    // Answers until the end of the stream, and reads no more.
+                    _ => {
+                        let answer = "HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\nnot you";
+                        stream.write_all(answer.as_bytes()).unwrap();
+                        stream.shutdown(std::net::Shutdown::Write).unwrap();
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+            });
+        }
+    });
+    let run = run(
+        "fetchboth",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)
+  let body = String.repeat("0123456789", 2000000)
+  for name in ["echo", "deaf", "closed", "echo"] {
+    let url = `http://127.0.0.1:${port}/${name}`
+    let r = Task.timeout(~ms=20000, () =>
+      Http.fetch(url, ~method="POST", ~body=Http.Text(body))->Result.map(res => {
+        let text = Http.Response.text(res)
+        (res.status, String.length(text), text == body)
+      })
+    )
+    Console.log(`${name}: ${r}`)
+  }
+  Ok()
+}
+"#,
+        &[&port.to_string()],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+echo: Ok(Ok((200, 20000000, true)))
+deaf: Ok(Ok((413, 3, false)))
+closed: Ok(Ok((403, 7, false)))
+echo: Ok(Ok((200, 20000000, true)))
+"#);
+}
+
+#[test]
+fn a_read_that_ends_as_its_time_is_up_loses_nothing() {
+    // The bytes had been taken from the socket or the pipe, and were dropped
+    // with the task that was cancelled just then (D438).
+    let run = run(
+        "lossless",
+        r#"let count = 1500
+
+let pump = (label: string, write: string => unit, read: () => 'a, size: 'a => option<int>): unit => {
+  let (_, got) = Task.both(
+    () => for i in 1 to count {
+      write("12345678")
+      if i % 3 == 0 { Task.sleep(~ms=1) }
+    },
+    () => {
+      let mut got = 0
+      let mut quiet = 0
+      while got < count * 8 && quiet < 300 {
+        switch Task.timeout(~ms=1, read) {
+        | Ok(part) => {
+          got = got + size(part)->Option.getOr(0)
+          quiet = if size(part) == None { 300 } else { 0 }
+        }
+        | Error(_) => quiet = quiet + 1
+        }
+      }
+      got
+    },
+  )
+  Console.log(`${label}: ${got} of ${count * 8}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = Net.Server.address(server).port
+  let a = try Net.connect(~host="127.0.0.1", ~port)
+  let b = try Net.Server.accept(server)
+  pump(
+    "Net",
+    s => { let _ = a->Net.Socket.write(Bytes.fromString(s)) },
+    () => b->Net.Socket.read,
+    r => r->Result.getOr(None)->Option.map(Bytes.length),
+  )
+  let cat = try Process.spawn("cat", [])
+  pump(
+    "Process",
+    s => { let _ = cat->Process.write(s) },
+    () => cat->Process.read,
+    r => r->Result.getOr(None)->Option.map(Bytes.length),
+  )
+  cat->Process.end
+  let s = Dgram.createSocket(Dgram.Udp4)
+  let t = Dgram.createSocket(Dgram.Udp4)
+  try s->Dgram.bind(~port=0, ~address="127.0.0.1")
+  let at = Dgram.address(s).port
+  pump(
+    "Dgram",
+    m => { let _ = t->Dgram.send(Bytes.fromString(m), ~port=at, ~address="127.0.0.1") },
+    () => s->Dgram.receive,
+    r => switch r {
+    | Ok((m, _)) => Some(Bytes.length(m))
+    | Error(_) => None
+    },
+  )
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Net: 12000 of 12000
+Process: 12000 of 12000
+Dgram: 12000 of 12000
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn output_waits_for_a_pipe_that_does_not_block() {
+    // A pipe or socket that someone made non-blocking, and that is full: what
+    // it did not take was dropped without a word.
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    let dir = workdir("slowpipe");
+    let file = dir.join("slowpipe.hex");
+    let source = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let line = String.repeat("x", 90)
+  for i in 1 to 20000 { Console.log(`${i} ${line}`) }
+  for i in 1 to 5000 { Console.error(`${i} ${line}`) }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let pipe = || {
+        let (ours, its) = std::os::unix::net::UnixStream::pair().unwrap();
+        its.set_nonblocking(true).unwrap();
+        (ours, std::process::Stdio::from(OwnedFd::from(its)))
+    };
+    let ((mut out, stdout), (mut err, stderr)) = (pipe(), pipe());
+    let mut child = Command::new(dir.join("slowpipe"))
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    fn numbers(from: &mut std::os::unix::net::UnixStream) -> Vec<usize> {
+        let mut all = String::new();
+        from.read_to_string(&mut all).unwrap();
+        let number = |l: &str| l.split(' ').next().unwrap().parse().unwrap();
+        all.lines().map(number).collect()
+    }
+    let errors = std::thread::spawn(move || numbers(&mut err));
+    assert_eq!(numbers(&mut out), (1..=20000).collect::<Vec<_>>());
+    assert_eq!(errors.join().unwrap(), (1..=5000).collect::<Vec<_>>());
+    assert!(child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_that_sends_too_much_gets_the_answer() {
+    // The server closed soon after its 413, with bytes of the client not
+    // read: the connection was reset, and the answer lost.
+    use std::io::{Read, Write};
+    let served = Served::start(
+        "toomuch",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  Console.log("listening")
+  try Http.router()->Http.post("/", req => Ok(Http.text(req->Http.Request.text)))->Http.serve(~port)
+  Ok()
+}
+"#,
+    );
+    for _ in 0..5 {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        let size = 8_000_000;
+        let head = format!("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: {size}\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&vec![b'a'; size]).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    }
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+}

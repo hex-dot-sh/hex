@@ -827,8 +827,9 @@ impl Conn {
     }
 
     /// Closes after an answer the client may still be sending to: stops
-    /// writing, then reads what is left for a moment, so the close does not
-    /// reset the connection and lose the answer.
+    /// writing, then reads and drops what still comes, so the close does not
+    /// reset the connection and lose the answer: until the client is quiet
+    /// for a moment, or for five seconds.
     fn close(mut self) {
         let Some(stream) = &self.stream else {
             return;
@@ -843,12 +844,12 @@ impl Conn {
             }
         }
         let _ = stream.shutdown(std::net::Shutdown::Write);
-        let mut drained = 0;
-        while drained < 256 * 1024 {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
             self.buf.clear();
-            match self.fill(deadline) {
-                Ok(n) => drained += n,
-                Err(_) => break,
+            let quiet = Instant::now() + Duration::from_millis(500);
+            if self.fill(quiet.min(end)).is_err() {
+                break;
             }
         }
     }

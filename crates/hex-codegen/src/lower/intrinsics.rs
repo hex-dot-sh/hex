@@ -123,6 +123,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Process", "writeRaw", "hex_export_hex_runtime_processWrite"),
     ("Process", "endRaw", "hex_export_hex_runtime_processEnd"),
     ("Process", "readRaw", "hex_export_hex_runtime_processRead"),
+    ("Process", "runRaw", "hex_export_hex_runtime_processRun"),
     ("Process", "waitRaw", "hex_export_hex_runtime_processWait"),
     (
         "Process",
@@ -261,6 +262,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Dgram", "sendRaw", "hex_dgram_send"),
     ("Dgram", "receiveRaw", "hex_dgram_receive"),
     ("Dgram", "senderHost", "hex_dgram_sender_host"),
+    ("Dgram", "senderFamily", "hex_dgram_sender_family"),
     ("Dgram", "senderPort", "hex_dgram_sender_port"),
     ("Dgram", "boundHost", "hex_dgram_host"),
     ("Dgram", "boundPort", "hex_dgram_port"),

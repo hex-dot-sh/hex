@@ -247,7 +247,8 @@ pub module Socket = {
   pub let read = (s: socket): result<option<bytes>, tlsError> => {
     let b = readRaw(s)
     let code = status()
-    if cancelled() { stop() }
+    // Not with bytes, which nothing would give again.
+    if code != 0 && cancelled() { stop() }
     switch code {
     | 0 => Ok(Some(b))
     | 10 => Ok(None)

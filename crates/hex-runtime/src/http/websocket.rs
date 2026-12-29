@@ -490,14 +490,8 @@ impl Ws {
                 match step {
                     crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(_) => return Ok(()),
-                    crate::tls::Step::Wait(true) => self.wait(true, deadline)?,
-                    crate::tls::Step::Wait(false) => {
-                        // Only the gate's holder waits to write.
-                        let Some(_held) = self.gate.enter() else {
-                            return Err(Stop::Cancelled);
-                        };
-                        self.wait(false, deadline)?;
-                    }
+                    // To read: only the gate's holder waits to write.
+                    crate::tls::Step::Wait(_) => self.wait(true, deadline)?,
                     crate::tls::Step::End | crate::tls::Step::Failed(_) => {
                         return Err(Stop::Closed)
                     }

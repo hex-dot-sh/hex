@@ -89,6 +89,9 @@ struct Slot<T> {
     busy: AtomicBool,
     /// Set by `end` while a write has the pipe: the writer closes it.
     closed: AtomicBool,
+    /// What a `wait` read that was cancelled before the end: the next bytes
+    /// of the child's output, before those in the pipe.
+    kept: Mutex<Vec<u8>>,
 }
 
 impl<T> Slot<T> {
@@ -97,6 +100,7 @@ impl<T> Slot<T> {
             pipe: Mutex::new(pipe),
             busy: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            kept: Mutex::default(),
         }
     }
 
@@ -127,6 +131,28 @@ impl<T> Drop for Taken<'_, T> {
             *lock(&self.slot.pipe) = pipe;
         }
         self.slot.busy.store(false, Ordering::Release);
+    }
+}
+
+/// What a `wait` has read of a child's output; the child keeps it unless
+/// the wait comes to its end.
+struct Output<'a> {
+    child: &'a Real,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+impl Drop for Output<'_> {
+    fn drop(&mut self) {
+        let parts = [
+            (&self.child.stdout, &mut self.out),
+            (&self.child.stderr, &mut self.err),
+        ];
+        for (slot, read) in parts {
+            let mut kept = lock(&slot.kept);
+            read.append(&mut kept);
+            *kept = std::mem::take(read);
+        }
     }
 }
 
@@ -300,7 +326,18 @@ impl Real {
             command.env_clear();
             command.envs(env);
         }
-        let mut child = match command.spawn() {
+        // On macOS a pipe is made first and closed on `exec` next, so another
+        // child started between the two would keep it open: that of a program
+        // that reads its stdin to the end, which would then never come.
+        #[cfg(target_os = "macos")]
+        let one_at_a_time = {
+            static STARTING: Mutex<()> = Mutex::new(());
+            lock(&STARTING)
+        };
+        let started = command.spawn();
+        #[cfg(target_os = "macos")]
+        drop(one_at_a_time);
+        let mut child = match started {
             Ok(child) => child,
             Err(e) => {
                 return Err(match e.kind() {
@@ -423,6 +460,14 @@ impl Real {
             (&self.stdout, "stdout")
         };
         let mut taken = slot.take(name, program)?;
+        {
+            let mut kept = lock(&slot.kept);
+            if !kept.is_empty() {
+                let next = kept.len().min(CHUNK);
+                let rest = kept.split_off(next);
+                return Ok(Some(Bytes::from(std::mem::replace(&mut *kept, rest))));
+            }
+        }
         let Some(pipe) = &taken.pipe else {
             return Ok(None);
         };
@@ -454,23 +499,15 @@ impl Real {
     }
 
     /// Writes `input`, reads the rest of its output, and waits for its end.
-    pub fn wait(
-        &self,
-        program: &str,
-        input: &[u8],
-        kill_on_cancel: bool,
-    ) -> Result<Finished, Failure> {
-        let stop = || {
-            if kill_on_cancel {
-                kill(&self.exit, self.pid, libc::SIGKILL);
-            }
-            cancelled()
-        };
+    pub fn wait(&self, program: &str, input: &[u8]) -> Result<Finished, Failure> {
         let mut stdin = self.stdin.take("stdin", program)?;
         let mut stdout = self.stdout.take("stdout", program)?;
         let mut stderr = self.stderr.take("stderr", program)?;
-        let mut out = Vec::new();
-        let mut err = Vec::new();
+        let mut output = Output {
+            child: self,
+            out: std::mem::take(&mut *lock(&self.stdout.kept)),
+            err: std::mem::take(&mut *lock(&self.stderr.kept)),
+        };
         let mut written = 0;
         loop {
             let mut moved = false;
@@ -497,8 +534,8 @@ impl Real {
                 }
             }
             for (taken, into, name) in [
-                (&mut stdout, &mut out, "stdout"),
-                (&mut stderr, &mut err, "stderr"),
+                (&mut stdout, &mut output.out, "stdout"),
+                (&mut stderr, &mut output.err, "stderr"),
             ] {
                 let Some(pipe) = &taken.pipe else { continue };
                 let mut chunk = [0; 16 * 1024];
@@ -546,14 +583,14 @@ impl Real {
                 pipe.forget_waiters();
             }
             if !going {
-                return Err(stop());
+                return Err(cancelled());
             }
         }
         // The pipes are closed now: put back as closed.
         self.stdin.closed.store(true, Ordering::Release);
         drop((stdin, stdout, stderr));
         let Some(status) = self.exit.wait() else {
-            return Err(stop());
+            return Err(cancelled());
         };
         let (status, signal) = match status {
             Status::Code(code) => (Some(code as i64), None),
@@ -565,9 +602,10 @@ impl Real {
                 ))
             }
         };
+        let text = |read: &mut Vec<u8>| String::from_utf8_lossy(&std::mem::take(read)).into_owned();
         Ok(Finished {
-            stdout: String::from_utf8_lossy(&out).into_owned(),
-            stderr: String::from_utf8_lossy(&err).into_owned(),
+            stdout: text(&mut output.out),
+            stderr: text(&mut output.err),
             status,
             signal,
         })

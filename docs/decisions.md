@@ -13711,3 +13711,28 @@ dijawab D377 (`0.1.0-pre.1`).
   di SQLite; teks ditulis `'teks'`. Paket Turso punya sambungan sendiri dan
   belum berubah.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D438. Yang terjadi pada hasil dan program anak saat tugas dibatalkan
+- **Konteks:** `Task.scope` yang tugas-tugasnya dibatalkan kembali seolah
+  semuanya selesai, jadi `Task.timeout` di sekelilingnya memberi `Ok`.
+  `Process.run` yang dibatalkan saat programnya baru dijalankan membiarkan
+  program itu hidup. Dan pembacaan yang sudah mendapat datanya tepat saat
+  waktunya habis membuang data itu tanpa pesan.
+- **Yang dibuat:** lingkup yang tugasnya terpotong ikut berhenti; `Process.run`
+  menjalankan dan menunggu programnya dalam satu panggilan, dan mematikannya
+  kalau tidak selesai; `Process.wait` yang dibatalkan menyimpan keluaran yang
+  sudah dibaca untuk `wait` atau `read` berikutnya; dan pembacaan (`Net`, `Tls`,
+  `Dgram`, `File`, `Process`, `Http.WebSocket`) serta `Net.Server.accept` dan
+  `Process.spawn` yang berhasil memberi hasilnya walaupun tugasnya dibatalkan:
+  tugas itu berhenti di titik berikutnya.
+- **Opsi lain:** `Process.spawn` juga mematikan programnya saat pegangannya
+  dilepas. Tidak dibuat, karena spec dan Node membiarkannya hidup.
+- **Akibat lain di perbaikan yang sama:** `Http.fetch` membaca jawaban sambil
+  mengirim, dan jawaban yang selesai sebelum permintaannya terkirim semua
+  menutup sambungannya, seperti `fetch` di Node; server menunggu klien yang
+  masih mengirim paling lama lima detik sesudah menjawab 413; program anak
+  tidak lagi mewarisi port server.
+- **Pertanyaan terpisah:** tabel stdlib menyebut file sementara dan pengawasan
+  folder untuk `Fs`, tetapi `Fs` tidak punya keduanya. Usulan: hapus dari tabel
+  untuk v0.1, sesuai D389 (isi stdlib cukup yang sekarang).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

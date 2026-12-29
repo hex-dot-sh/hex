@@ -33,6 +33,26 @@ pub(crate) fn write_all(fd: libc::c_int, mut bytes: &[u8]) {
     }
 }
 
+/// Waits until the descriptor `fd` may be written to.
+#[cfg(unix)]
+pub(crate) fn wait_writable(fd: i32) {
+    let mut wanted = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one `pollfd`, which lives through the call.
+    if unsafe { libc::poll(&mut wanted, 1, -1) } < 0 {
+        // Interrupted, or it cannot be asked: the caller tries again.
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn wait_writable(_fd: i32) {
+    std::thread::sleep(std::time::Duration::from_millis(1));
+}
+
 /// Turns TCP keep-alive probes of `stream` on or off, the first after
 /// `seconds` idle.
 #[cfg(windows)]
@@ -99,11 +119,21 @@ pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
     // SAFETY: plain socket calls on a socket this function owns until it
     // hands it to `TcpListener`.
     unsafe {
-        let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
+        // Closed in the programs that this one starts: a child that outlives
+        // the server would keep the port, and answer no one on it.
+        #[cfg(target_os = "macos")]
+        let kind = libc::SOCK_STREAM;
+        #[cfg(not(target_os = "macos"))]
+        let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        let fd = libc::socket(libc::AF_INET6, kind, 0);
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
         let listener = std::net::TcpListener::from_raw_fd(fd);
+        #[cfg(target_os = "macos")]
+        if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+            return Err(io::Error::last_os_error());
+        }
         let set = |option, value: libc::c_int| {
             let ok = libc::setsockopt(
                 fd,

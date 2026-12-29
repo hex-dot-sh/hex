@@ -432,7 +432,12 @@ pub(package) let openPrivate = (path: string): result<file, fsError> =>
 
 // What `File` calls; see there.
 pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>
-  finish(fileRead(f.native, n))
+  switch fileRead(f.native, n) {
+  // Also when the task was cancelled meanwhile: the next read goes on after
+  // these bytes.
+  | Ok(b) => Ok(b)
+  | r => finish(r)
+  }
 
 pub(package) let writeTo = (f: file, text: string): result<unit, fsError> =>
   finish(fileWriteText(f.native, text))->Result.map(_ => ())

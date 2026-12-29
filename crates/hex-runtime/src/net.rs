@@ -64,6 +64,12 @@ pub(crate) fn ok() {
     set_last(OK, String::new());
 }
 
+/// The outcome of the last call, as [`set_last`] took it.
+#[inline(never)]
+pub(crate) fn last() -> (i64, String) {
+    LAST.with(|l| l.borrow().clone())
+}
+
 /// Records `error` from `call` on `address`, as Node writes it.
 pub(crate) fn record(call: &str, error: &io::Error, address: &str) {
     let (status, code) = classify(error);
@@ -252,14 +258,19 @@ pub(crate) struct Busy<'a>(&'a AtomicBool);
 
 impl<'a> Busy<'a> {
     pub(crate) fn take(flag: &'a AtomicBool, call: &str) -> Option<Busy<'a>> {
-        if flag.swap(true, Ordering::AcqRel) {
+        let taken = Busy::try_take(flag);
+        if taken.is_none() {
             set_last(
                 OTHER,
                 format!("{call} EBUSY: another task is already doing this on the socket"),
             );
-            return None;
         }
-        Some(Busy(flag))
+        taken
+    }
+
+    /// [`Busy::take`] for a caller that does something else instead.
+    pub(crate) fn try_take(flag: &'a AtomicBool) -> Option<Busy<'a>> {
+        (!flag.swap(true, Ordering::AcqRel)).then(|| Busy(flag))
     }
 }
 
@@ -970,7 +981,8 @@ fn set_sender(addr: Option<SocketAddr>) {
 }
 
 /// The next datagram `socket` receives, waiting for one; who sent it is
-/// read right after with [`hex_dgram_sender_host`] and
+/// read right after with [`hex_dgram_sender_host`],
+/// [`hex_dgram_sender_family`] and
 /// [`hex_dgram_sender_port`].
 #[abi]
 pub fn hex_dgram_receive(socket: &Arc<Datagram>) -> Own<Blob> {
@@ -1015,6 +1027,18 @@ pub fn hex_dgram_receive(socket: &Arc<Datagram>) -> Own<Blob> {
 #[abi]
 pub fn hex_dgram_sender_host() -> Own<Text> {
     SENDER.with(|s| text(&s.borrow().map(|a| a.ip().to_string()).unwrap_or_default()))
+}
+
+/// The family of the address the last datagram came from: 4 or 6.
+#[abi]
+pub fn hex_dgram_sender_family() -> i64 {
+    SENDER.with(|s| {
+        if s.borrow().is_some_and(|a| a.is_ipv6()) {
+            6
+        } else {
+            4
+        }
+    })
 }
 
 /// The port the last datagram came from.

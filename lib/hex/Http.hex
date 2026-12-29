@@ -5010,12 +5010,6 @@ pub module WebSocket = {
     | Bytes(b) => WsBytes(b)
     }
 
-  let messageOf = (f: wsFrame): message =>
-    switch f {
-    | WsText(s) => Text(s)
-    | WsBytes(b) => Bytes(b)
-    }
-
   // Ends both directions of a connection in memory: each channel ends once
   // the sender in its cell is let go.
   let shut = (ahead: wsCell, back: wsCell): unit => {
@@ -5113,7 +5107,13 @@ pub module WebSocket = {
   ```
   */
   pub let receive = (c: conn): option<message> =>
-    Channel.receive(c.link.incoming)->Option.map(messageOf)
+    // No function is called with the message: a cancelled task could stop
+    // there, and lose it.
+    switch Channel.receive(c.link.incoming) {
+    | Some(WsText(s)) => Some(Text(s))
+    | Some(WsBytes(b)) => Some(Bytes(b))
+    | None => None
+    }
 
   /**
   `send(conn, message)` sends a message, whole. Several tasks may send on one connection, as a task that passes on what a `Channel` brings while the handler reads; each message goes out whole. Once the connection has ended the message is dropped, as `Channel.send` drops one nobody receives: `receive` tells that it ended.

@@ -10,7 +10,7 @@
 //! Like every runtime function, these borrow their object arguments: the
 //! caller keeps its reference.
 
-use std::io::{IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::sync::{Condvar, Mutex, MutexGuard, Once};
 use std::time::Duration;
 
@@ -56,11 +56,22 @@ struct Stdout;
 
 impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        std::io::stdout().lock().write(bytes)
+        patiently(1, || std::io::stdout().lock().write(bytes))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        std::io::stdout().lock().flush()
+        patiently(1, || std::io::stdout().lock().flush())
+    }
+}
+
+/// Writes to the descriptor `fd` with `write`, and waits while it is full:
+/// whoever made the pipe, or shares it, may have made it non-blocking.
+fn patiently<T>(fd: i32, mut write: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match write() {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => crate::system::wait_writable(fd),
+            done => return done,
+        }
     }
 }
 
@@ -147,9 +158,18 @@ pub(crate) fn last_words(bytes: &[u8]) {
 /// Writes `bytes` to standard error, after standard output.
 pub fn write_stderr(bytes: &[u8]) {
     flush_stdout();
-    let mut err = std::io::stderr();
-    let _ = err.write_all(bytes);
-    let _ = err.flush();
+    // What `Stdout` is, without a buffer of its own.
+    struct Stderr;
+    impl Write for Stderr {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            patiently(2, || std::io::stderr().write(bytes))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let _ = Stderr.write_all(bytes);
 }
 
 /// `Console.log` for a string: the text and a line break (D12).

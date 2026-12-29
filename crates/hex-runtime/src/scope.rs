@@ -428,7 +428,7 @@ fn fail_with(failure: Failure) -> *mut Header {
 
 /// `Task.scope`: runs `closure` with a new scope through `call`, then
 /// waits for the scope's tasks. Gives the closure's `outcome`, or `Failed`
-/// when the closure or a task panicked, or the scope was cancelled. Takes
+/// when the closure or a task panicked, or one of them was cancelled. Takes
 /// over the closure, so what it holds is released before the wait (D31).
 ///
 /// # Safety
@@ -457,18 +457,23 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
     // scope's number cannot add one now.
     state.closed = true;
     scopes().remove(&id);
-    // Results no one asked for.
+    // A task that was cut short did not do what the code after the scope
+    // counts on. Without a panic it was cancelled from outside, and then so
+    // is the scope's own task, or a check of its test failed.
+    let mut cut = false;
     for child in std::mem::take(&mut state.children) {
-        if let Child::Done(object) = child {
+        match child {
+            // A result no one asked for.
             // SAFETY: the scope owned the result.
-            unsafe { hex_dec(object.0) };
+            Child::Done(object) => unsafe { hex_dec(object.0) },
+            Child::Failed => cut = true,
+            Child::Running | Child::Taken => {}
         }
     }
     let failure = own.or_else(|| state.failure.take());
-    let stopped = state.stopped;
     drop(state);
     match (outcome, failure) {
-        (Some(object), None) if !stopped => object as *mut Header,
+        (Some(object), None) if !cut => object as *mut Header,
         (object, failure) => {
             if let Some(object) = object {
                 // SAFETY: the closure's result, which nothing else holds.

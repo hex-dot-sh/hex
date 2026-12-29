@@ -215,16 +215,17 @@ impl Transport {
         tls_failed(&self.peer, call, problem);
     }
 
-    /// Reads more into `buf`; 0 at the end of the stream.
-    fn fill(&mut self, deadline: Option<Instant>) -> Result<usize, ()> {
+    /// Reads what the socket has into `buf`: how many bytes, 0 at the end of
+    /// the stream, or `None` when there is nothing now.
+    fn read_some(&mut self, deadline: Option<Instant>) -> Result<Option<usize>, ()> {
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "read EBADF".to_string());
             return Err(());
         };
         loop {
             go_on(deadline)?;
+            let buf = &mut self.buf;
             if let Some(tls) = self.tls.as_mut() {
-                let buf = &mut self.buf;
                 let step = super::with_read_buffer(|chunk| {
                     let step = crate::tls::read(tls, stream, chunk);
                     if let Step::Ready(n) = step {
@@ -234,18 +235,16 @@ impl Transport {
                 });
                 crate::tls::charge_step(&step);
                 match step {
-                    Step::Again => {}
-                    Step::Ready(n) => return Ok(n),
-                    Step::End => return Ok(0),
-                    Step::Wait(readable) => self.wait(readable, deadline)?,
+                    Step::Again => continue,
+                    Step::Ready(n) => return Ok(Some(n)),
+                    Step::End => return Ok(Some(0)),
+                    Step::Wait(_) => return Ok(None),
                     Step::Failed(problem) => {
                         self.tls_failed("read", &problem);
                         return Err(());
                     }
                 }
-                continue;
             }
-            let buf = &mut self.buf;
             let read = super::with_read_buffer(|chunk| {
                 let read = stream.read(chunk);
                 if let Ok(n) = read {
@@ -255,8 +254,8 @@ impl Transport {
             });
             charge_io(*read.as_ref().unwrap_or(&0));
             match read {
-                Ok(n) => return Ok(n),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(true, deadline)?,
+                Ok(n) => return Ok(Some(n)),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => {
                     record("read", &e, &self.peer);
@@ -266,53 +265,53 @@ impl Transport {
         }
     }
 
-    /// Writes `data` by `deadline`, with no pause longer than
-    /// [`Patience::gap`]: the server may never read it.
-    fn write_all(&mut self, mut data: &[u8], deadline: Option<Instant>) -> Result<(), ()> {
-        let next = || sooner(deadline, patience().gap);
+    /// Writes what the socket takes now of `rest`, off its front.
+    fn write_some(&mut self, rest: &mut &[u8]) -> Wrote {
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "write EBADF".to_string());
-            return Err(());
+            return Wrote::Failed;
         };
         if let Some(tls) = &mut self.tls {
-            loop {
-                go_on(deadline)?;
-                let step = crate::tls::write(tls, stream, &mut data);
-                crate::tls::charge_step(&step);
-                match step {
-                    Step::Again => {}
-                    Step::Ready(_) => return Ok(()),
-                    Step::Wait(readable) => wait_on(&self.socket, readable, next())?,
-                    Step::End => {
-                        set_last(RESET, "other side closed".to_string());
-                        return Err(());
-                    }
-                    Step::Failed(problem) => {
-                        tls_failed(&self.peer, "write", &problem);
-                        return Err(());
-                    }
-                }
-            }
-        }
-        while !data.is_empty() {
-            go_on(deadline)?;
-            let wrote = stream.write(data);
-            charge_io(*wrote.as_ref().unwrap_or(&0));
-            match wrote {
-                Ok(0) => {
+            let step = crate::tls::write(tls, stream, rest);
+            crate::tls::charge_step(&step);
+            return match step {
+                Step::Again => Wrote::Some,
+                Step::Ready(_) => Wrote::All,
+                Step::Wait(_) => Wrote::Blocked,
+                Step::End => {
                     set_last(RESET, "other side closed".to_string());
-                    return Err(());
+                    Wrote::Failed
                 }
-                Ok(n) => data = &data[n..],
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(false, next())?,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => {
-                    record("write", &e, &self.peer);
-                    return Err(());
+                Step::Failed(problem) => {
+                    self.tls_failed("write", &problem);
+                    Wrote::Failed
+                }
+            };
+        }
+        if rest.is_empty() {
+            return Wrote::All;
+        }
+        let wrote = stream.write(rest);
+        charge_io(*wrote.as_ref().unwrap_or(&0));
+        match wrote {
+            Ok(0) => {
+                set_last(RESET, "other side closed".to_string());
+                Wrote::Failed
+            }
+            Ok(n) => {
+                *rest = &rest[n..];
+                match rest.is_empty() {
+                    true => Wrote::All,
+                    false => Wrote::Some,
                 }
             }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Wrote::Blocked,
+            Err(e) if e.kind() == ErrorKind::Interrupted => Wrote::Some,
+            Err(e) => {
+                record("write", &e, &self.peer);
+                Wrote::Failed
+            }
         }
-        Ok(())
     }
 
     /// Whether a kept connection is still open and quiet: the server sent
@@ -835,6 +834,95 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     }
 }
 
+/// What [`Transport::write_some`] came to.
+enum Wrote {
+    /// Some of it: try again.
+    Some,
+    All,
+    /// The socket takes no more now.
+    Blocked,
+    /// As recorded.
+    Failed,
+}
+
+/// A request on its way and what came of its answer. The two overlap: a
+/// server may answer while it reads, as one that gives back what it gets
+/// does, and reads no more once nobody reads its answer.
+struct Exchange<'a> {
+    t: &'a mut Transport,
+    /// What is left of the request.
+    rest: &'a [u8],
+    /// All of the request is on its way.
+    sent: bool,
+    /// Why the rest of the request could not be sent: the status and the
+    /// message. What the server said before that still counts.
+    broken: Option<(i64, String)>,
+    /// The deadline of `~timeout`.
+    deadline: Option<Instant>,
+    /// By when the head of the answer must have come, from when the request
+    /// was sent.
+    head_by: Option<Instant>,
+}
+
+impl Exchange<'_> {
+    /// Reads more into the transport's `buf`, and sends the request
+    /// meanwhile; 0 at the end of the stream. No pause is longer than
+    /// [`Patience::gap`], or for the head of the answer, once the request is
+    /// sent, than [`Patience::head`] in all.
+    fn fill(&mut self, head: bool) -> Result<usize, ()> {
+        let mut until = self.until(head);
+        loop {
+            go_on(until)?;
+            let mut blocked = false;
+            if !self.sent {
+                match self.t.write_some(&mut self.rest) {
+                    Wrote::Blocked => blocked = true,
+                    Wrote::Some => {
+                        until = self.until(head);
+                        continue;
+                    }
+                    wrote => {
+                        self.sent = true;
+                        if let Wrote::Failed = wrote {
+                            self.broken = Some(crate::net::last());
+                        }
+                        until = self.until(head);
+                    }
+                }
+            }
+            match self.t.read_some(until) {
+                Ok(None) => {}
+                Ok(Some(n)) if n > 0 => return Ok(n),
+                end => {
+                    if let (true, Some((status, message))) = (head, self.broken.take()) {
+                        set_last(status, message);
+                        return Err(());
+                    }
+                    return end.map(|_| 0);
+                }
+            }
+            let registration = self.t.socket.registration.as_ref().ok_or(())?;
+            let wait = match blocked {
+                true => registration.wait_any_until(until),
+                false => wait_for(registration, true, until),
+            };
+            if !matches!(wait, Wait::Ready) {
+                waited(wait);
+                return Err(());
+            }
+        }
+    }
+
+    fn until(&mut self, head: bool) -> Option<Instant> {
+        if !(head && self.sent) {
+            return sooner(self.deadline, patience().gap);
+        }
+        let by = || sooner(self.deadline, patience().head);
+        self.head_by = self.head_by.or_else(by);
+        self.head_by
+    }
+}
+
 /// How a request on a connection failed, once recorded.
 enum Sent {
     /// Before any byte of the answer.
@@ -852,22 +940,21 @@ fn send(
 ) -> Result<(Answer, bool), Sent> {
     t.buf.clear();
     let quiet_failure = |code: i64| code == RESET || code == crate::net::BROKEN_PIPE;
-    if t.write_all(request, deadline).is_err() {
-        return Err(if quiet_failure(last_status()) {
-            Sent::Unanswered
-        } else {
-            Sent::Failed
-        });
-    }
     let limits = patience();
-    let head_deadline = sooner(deadline, limits.head);
-    let gap = |deadline: Option<Instant>| sooner(deadline, limits.gap);
+    let mut on = Exchange {
+        t,
+        rest: request,
+        sent: false,
+        broken: None,
+        deadline,
+        head_by: None,
+    };
     let mut informational = 0;
     loop {
         let parsed = {
             let mut headers = [httparse::EMPTY_HEADER; 100];
             let mut response = httparse::Response::new(&mut headers);
-            match response.parse(&t.buf) {
+            match response.parse(&on.t.buf) {
                 Ok(httparse::Status::Complete(used)) => Some((
                     response.code.unwrap_or(0),
                     response.reason.unwrap_or("").to_string(),
@@ -884,7 +971,7 @@ fn send(
                         .collect::<Vec<_>>(),
                     used,
                 )),
-                Ok(httparse::Status::Partial) if t.buf.len() <= MAX_HEAD => None,
+                Ok(httparse::Status::Partial) if on.t.buf.len() <= MAX_HEAD => None,
                 Ok(httparse::Status::Partial) => {
                     set_last(
                         INVALID_RESPONSE,
@@ -899,8 +986,8 @@ fn send(
             }
         };
         let Some((status, reason, minor, headers, used)) = parsed else {
-            let empty = t.buf.is_empty();
-            match t.fill(head_deadline) {
+            let empty = on.t.buf.is_empty();
+            match on.fill(true) {
                 Ok(0) => {
                     set_last(RESET, "other side closed".to_string());
                     return Err(if empty {
@@ -914,7 +1001,7 @@ fn send(
                 Err(()) => return Err(Sent::Failed),
             }
         };
-        t.buf.drain(..used);
+        on.t.buf.drain(..used);
         // An informational answer, such as 103 Early Hints: the real one
         // follows.
         if (100..200).contains(&status) && status != 101 {
@@ -952,7 +1039,7 @@ fn send(
         let body = if bodiless {
             Vec::new()
         } else if chunked {
-            read_chunked(t, deadline)?
+            read_chunked(&mut on)?
         } else if let Some(first) = length.first() {
             // Digits alone (RFC 9110 §8.6): `parse` takes `+5` too.
             let size = |l: &str| match l.trim() {
@@ -973,8 +1060,8 @@ fn send(
                 too_large();
                 return Err(Sent::Failed);
             }
-            while t.buf.len() < n {
-                match t.fill(gap(deadline)) {
+            while on.t.buf.len() < n {
+                match on.fill(false) {
                     Ok(0) => {
                         set_last(RESET, "other side closed".to_string());
                         return Err(Sent::Failed);
@@ -983,14 +1070,14 @@ fn send(
                     Err(()) => return Err(Sent::Failed),
                 }
             }
-            t.buf.drain(..n).collect()
+            on.t.buf.drain(..n).collect()
         } else {
             // Until the server closes the connection.
             reusable = false;
             loop {
-                match t.fill(gap(deadline)) {
-                    Ok(0) => break std::mem::take(&mut t.buf),
-                    Ok(_) if t.buf.len() > limits.body => {
+                match on.fill(false) {
+                    Ok(0) => break std::mem::take(&mut on.t.buf),
+                    Ok(_) if on.t.buf.len() > limits.body => {
                         too_large();
                         return Err(Sent::Failed);
                     }
@@ -999,8 +1086,9 @@ fn send(
                 }
             }
         };
-        // Bytes past the answer: the server is not speaking in turn.
-        if !t.buf.is_empty() {
+        // Bytes past the answer: the server is not speaking in turn. Or it
+        // answered before it had the whole request, whose rest is not sent.
+        if !on.t.buf.is_empty() || !on.sent || on.broken.is_some() {
             reusable = false;
         }
         let answer = Answer {
@@ -1013,8 +1101,7 @@ fn send(
     }
 }
 
-fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>, Sent> {
-    let gap = patience().gap;
+fn read_chunked(on: &mut Exchange<'_>) -> Result<Vec<u8>, Sent> {
     let limits = Limits {
         body_bytes: patience().body,
         ..Limits::default()
@@ -1022,9 +1109,9 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
     let mut chunked = Chunked::default();
     let mut body = Vec::new();
     loop {
-        match chunked.feed(&t.buf, &mut body, &limits) {
+        match chunked.feed(&on.t.buf, &mut body, &limits) {
             Ok((used, done)) => {
-                t.buf.drain(..used);
+                on.t.buf.drain(..used);
                 if done {
                     return Ok(body);
                 }
@@ -1041,7 +1128,7 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
                 return Err(Sent::Failed);
             }
         }
-        match t.fill(sooner(deadline, gap)) {
+        match on.fill(false) {
             Ok(0) => {
                 set_last(RESET, "other side closed".to_string());
                 return Err(Sent::Failed);
