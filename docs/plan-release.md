@@ -348,6 +348,10 @@ dirinya; tidak ada jalur pencarian baru.
     menyalakannya). Laporannya "internal error: the types of this program
     do not agree": itu bug checker, atau aturan yang belum ditulis di
     pemeriksa kedua untuk sintaks baru.
+    Sejak D424 juga: closure yang mengubah `let mut` (di IR,
+    `hex-codegen/src/spot.rs`), trait bawaan, `switch` yang lengkap, tipe
+    yang ditulis, dan ikatan yang tidak disebut tipe (`Query`,
+    `Http.contract`, derive).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
