@@ -8632,16 +8632,23 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   // lock still works.
   let slow = Shared.make(0)
   let timedOut = Shared.make(0)
+  let held = Shared.make(false)
   Task.scope(s => {
     s->Task.spawn(() => {
       let _ = slow->Shared.update(t => {
-        Task.sleep(~ms=50)
+        let _ = held->Shared.update(_ => true)
+        // Until all have given up, also on a machine with no time to spare.
+        for _ in 0 to 2000 {
+          if timedOut->Shared.get < 8 { Task.sleep(~ms=5) }
+        }
         t + 1000
       })
     })
     for _ in 0 to 7 {
       s->Task.spawn(() => {
-        Task.sleep(~ms=5)
+        for _ in 0 to 2000 {
+          if !(held->Shared.get) { Task.sleep(~ms=5) }
+        }
         switch Task.timeout(~ms=10, () => slow->Shared.update(t => t * 1000 + 1)) {
         | Ok(_) => ()
         | Error(_) => { let _ = timedOut->Shared.update(n => n + 1) }
@@ -8670,6 +8677,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 "#;
     for (label, run, took) in run_each("wakeshared", source, &[&[]]) {
+        assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{label}");
         assert_eq!(
             run.stdout,
             "5000050000 100000 true\n\
@@ -8679,8 +8687,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
              67984 panic: index 7 out of bounds for array of length 3 67984\n",
             "{label}"
         );
-        assert_eq!(run.stderr, "", "{label}");
-        assert_eq!(run.status, 0, "{label}");
         assert!(took < Duration::from_secs(20), "{label} took {took:?}");
     }
 }
