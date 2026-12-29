@@ -5,9 +5,8 @@
 //!   `101` answer's headers, with the `sec-websocket-accept` that
 //!   [`hex_ws_accept_key`] makes with SHA-1 and base64 (D200 (f)). The
 //!   server then hands the connection over ([`super::Stream::upgrade`]):
-//!   its descriptor, registered again (the server forgets its own handle
-//!   to it without closing it), its TLS state, and any bytes the client
-//!   sent after its request.
+//!   the socket itself, which the server's connection gives up, its TLS
+//!   state, and any bytes the client sent after its request.
 //! - **Reading:** one task (`Http.hex` starts it beside the handler) reads
 //!   frames with [`hex_ws_read`], whether or not the handler reads: pings
 //!   are answered, a close is answered, and messages are given whole,
