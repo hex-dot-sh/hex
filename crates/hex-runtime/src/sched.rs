@@ -45,12 +45,12 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::panic::resume_unwind;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_deque::{Injector, Steal, Stealer, Worker};
-
+use crate::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use crate::sync::deque::{Injector, Steal, Stealer, Worker};
+use crate::sync::{locals, wait_a_while, Builder, Condvar, Mutex};
 use crate::task::{new_task, park, resume, state, Call, Task, Waker};
 
 /// How often a worker takes from the injector before its own deque.
@@ -62,7 +62,7 @@ const NEXT_MAX: u32 = INJECTOR_EVERY;
 
 /// The most spare workers, and so the most long blocking calls in
 /// progress before a new call waits its turn.
-const CALLS: usize = 16;
+const CALLS: usize = if cfg!(feature = "loom") { 1 } else { 16 };
 
 /// How long the monitor sleeps between two looks at first and after it
 /// put a spare to work, and at most, once it has had nothing to do for a
@@ -139,7 +139,7 @@ pub(crate) struct Shared {
     waiting: Mutex<Vec<Waker>>,
 }
 
-thread_local! {
+locals! {
     /// The worker this thread is: its scheduler, its own deque, and its
     /// slot.
     static LOCAL: RefCell<Option<(*const Shared, Worker<Queued>, usize)>> = const { RefCell::new(None) };
@@ -261,7 +261,13 @@ impl Shared {
             let mut first = self.panic.lock().unwrap_or_else(|e| e.into_inner());
             first.get_or_insert(panic);
         }
+        #[cfg(not(feature = "loom"))]
         drop(task);
+        #[cfg(feature = "loom")]
+        {
+            task.alive.end();
+            crate::sync::bury(task);
+        }
         if self.live.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.stop.store(true, Ordering::SeqCst);
             {
@@ -296,7 +302,7 @@ impl Shared {
             return;
         }
         let shared = self.clone();
-        let started = std::thread::Builder::new()
+        let started = Builder::new()
             .name("hex-monitor".to_string())
             .spawn(move || shared.monitor());
         if started.is_err() {
@@ -315,7 +321,7 @@ impl Shared {
         while !self.stop.load(Ordering::Acquire) {
             {
                 let guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = self.look_now.wait_timeout(guard, delay);
+                wait_a_while(&self.look_now, guard, delay);
             }
             // Workers in a call that lasts, with no task waiting for a
             // worker yet; and whether a spare went to work.
@@ -384,7 +390,7 @@ impl Shared {
             // Before it runs: what it queues can be stolen at once.
             self.threads.store(index + 1, Ordering::SeqCst);
             let shared = self.clone();
-            let started = std::thread::Builder::new()
+            let started = Builder::new()
                 .name(format!("hex-spare-{index}"))
                 .spawn(move || work(&shared, deque, index));
             if started.is_err() {
@@ -531,6 +537,34 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
     shared.inject(task);
 }
 
+/// For a task that switched back to park: gives whether it is parked now.
+/// Otherwise it was woken while it switched, and runs again.
+#[inline(always)]
+pub(crate) fn settle_parking(task: &Task) -> bool {
+    let parked = task.state.compare_exchange(
+        state::PARKING,
+        state::PARKED,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+    if parked.is_err() {
+        task.state.store(state::RUNNABLE, Ordering::Release);
+    }
+    parked.is_ok()
+}
+
+/// For a task that switched back to let others run, perhaps woken
+/// meanwhile: `NOTIFIED` stays, so the next `park` returns at once.
+#[inline(always)]
+pub(crate) fn settle_yielded(task: &Task) {
+    let _ = task.state.compare_exchange(
+        state::YIELDED,
+        state::RUNNABLE,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+}
+
 fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), worker, index))));
     let mut tick = 0u32;
@@ -549,6 +583,9 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         });
         let Some(task) = next else {
             shared.sleep();
+            // It may go round while a task is between a queue and its count.
+            #[cfg(feature = "loom")]
+            crate::sync::yield_now();
             continue;
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
@@ -587,27 +624,12 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 shared.finished(unsafe { Box::from_raw(task) });
             }
             state::PARKING => {
-                let parked = task_ref.state.compare_exchange(
-                    state::PARKING,
-                    state::PARKED,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
-                if parked.is_err() {
-                    // Woken while it switched: run it again.
-                    task_ref.state.store(state::RUNNABLE, Ordering::Release);
+                if !settle_parking(task_ref) {
                     push_local(task);
                 }
             }
             _ => {
-                // Yielded, perhaps woken meanwhile (NOTIFIED stays, so the
-                // next `park` returns at once).
-                let _ = task_ref.state.compare_exchange(
-                    state::YIELDED,
-                    state::RUNNABLE,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
+                settle_yielded(task_ref);
                 push_local(task);
             }
         }
@@ -670,7 +692,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         .map(|(i, deque)| {
             let shared = shared.clone();
             // A `Worker` is `Send`: each thread takes its own.
-            std::thread::Builder::new()
+            Builder::new()
                 .name(format!("hex-worker-{i}"))
                 .spawn(move || work(&shared, deque, i))
         })
@@ -700,6 +722,11 @@ thread_local! {
 /// Starts a task of the running scheduler from inside one of its tasks; it
 /// may run on any worker.
 pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(feature = "loom")]
+    if crate::task::on_threads::here() {
+        crate::task::on_threads::spawn(work);
+        return Ok(());
+    }
     let Some(shared) = scheduler() else {
         return Err(io::Error::other("spawn outside a scheduler's task"));
     };
@@ -741,7 +768,11 @@ pub fn run_main(main: impl FnOnce() -> i32 + Send + 'static) -> i32 {
     status.load(Ordering::Acquire)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/sched.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 

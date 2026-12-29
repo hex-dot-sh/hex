@@ -20,10 +20,11 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use crate::object::{alloc_heap, hex_dec, hex_share, Header, HEADER_SIZE, RELEASE, STATIC_RC};
+use crate::sync::atomic::{AtomicBool, Ordering};
+use crate::sync::{locals, Mutex, MutexGuard};
 use crate::task::Waker;
 
 struct Channel {
@@ -89,7 +90,7 @@ const GOT: i64 = 0;
 const CLOSED: i64 = 1;
 const CANCELLED: i64 = 2;
 
-thread_local! {
+locals! {
     static STATUS: Cell<i64> = const { Cell::new(GOT) };
 }
 
@@ -446,7 +447,7 @@ fn wait(
     } else {
         // Not a task of a scheduler: nothing can wake it.
         while !waiting.woken.load(Ordering::Acquire) {
-            std::thread::yield_now();
+            crate::sync::yield_now();
         }
         true
     };
@@ -482,7 +483,11 @@ fn wake_all(queue: &mut VecDeque<Arc<Waiting>>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/channel.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use crate::object::{hex_alloc, hex_inc, hex_is_unique};

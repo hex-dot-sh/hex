@@ -7,24 +7,27 @@
 //! `accept` out of descriptors waits for a connection to close rather than
 //! trying again at once.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::scope::Cancel;
+use crate::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use crate::sync::{now as clock, statics, Mutex, MutexGuard};
 use crate::task::Waker;
 
-/// Connections open now.
-static OPEN: AtomicUsize = AtomicUsize::new(0);
-/// Connections closed so far, so a waiter sees that one closed.
-static CLOSED: AtomicU64 = AtomicU64::new(0);
-static NEXT: AtomicU64 = AtomicU64::new(0);
-/// Tasks waiting for a connection to close, by key. Woken under this lock,
-/// which a waiter takes before it goes on (R8).
-static WAITING: Mutex<Vec<(u64, Waker)>> = Mutex::new(Vec::new());
-/// The open HTTP/1.1 connections, each with when it began to wait for a
-/// request (0 while it is busy).
-static IDLE: Mutex<Vec<(u64, std::sync::Arc<IdleState>)>> = Mutex::new(Vec::new());
+statics! {
+    /// Connections open now.
+    static OPEN: AtomicUsize = AtomicUsize::new(0);
+    /// Connections closed so far, so a waiter sees that one closed.
+    static CLOSED: AtomicU64 = AtomicU64::new(0);
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    /// Tasks waiting for a connection to close, by key. Woken under this lock,
+    /// which a waiter takes before it goes on (R8).
+    static WAITING: Mutex<Vec<(u64, Waker)>> = Mutex::new(Vec::new());
+    /// The open HTTP/1.1 connections, each with when it began to wait for a
+    /// request (0 while it is busy).
+    static IDLE: Mutex<Vec<(u64, std::sync::Arc<IdleState>)>> = Mutex::new(Vec::new());
+}
 
 struct IdleState {
     /// Nanoseconds since [`epoch`] plus one, or 0 while busy.
@@ -34,10 +37,10 @@ struct IdleState {
 
 fn epoch() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
+    *EPOCH.get_or_init(clock)
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -119,7 +122,7 @@ fn wait_until(timeout: Option<Duration>, room: impl Fn() -> bool) -> bool {
     };
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     lock(&WAITING).push((key, waker));
-    let until = timeout.map(|t| Instant::now() + t);
+    let until = timeout.map(|t| clock() + t);
     // The alarm wakes this task under the lock, which the task takes before
     // it goes on: it cannot end and be freed while it is being woken (D421).
     let sleeper = Arc::new(Mutex::new(Some(waker)));
@@ -132,7 +135,7 @@ fn wait_until(timeout: Option<Duration>, room: impl Fn() -> bool) -> bool {
             }
         })
     });
-    let woken = crate::scope::park_until(|| room() || until.is_some_and(|u| Instant::now() >= u));
+    let woken = crate::scope::park_until(|| room() || until.is_some_and(|u| clock() >= u));
     lock(&WAITING).retain(|(k, _)| *k != key);
     if let Some(alarm) = alarm {
         alarm.stop();
@@ -175,7 +178,7 @@ pub struct Idle {
 }
 
 fn now() -> u64 {
-    epoch().elapsed().as_nanos() as u64 + 1
+    (clock() - epoch()).as_nanos() as u64 + 1
 }
 
 /// Registers a connection just accepted; its waits run in `cancel`.
@@ -214,7 +217,11 @@ impl Drop for Idle {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/conns.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 

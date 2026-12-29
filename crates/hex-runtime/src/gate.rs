@@ -8,9 +8,10 @@
 //! want it park meanwhile.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
+use crate::sync::atomic::{AtomicBool, Ordering};
+use crate::sync::{Mutex, MutexGuard};
 use crate::task::Waker;
 
 /// One task at a time may hold it; others park until it is free.
@@ -76,7 +77,7 @@ impl Gate {
                 park(&mut || turn.woken.load(Ordering::Acquire))
             } else {
                 while !turn.woken.load(Ordering::Acquire) {
-                    std::thread::yield_now();
+                    crate::sync::yield_now();
                 }
                 true
             };
@@ -165,7 +166,11 @@ impl<T> Gated<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/gate.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use crate::scope::Cancel;

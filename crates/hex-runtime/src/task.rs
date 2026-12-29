@@ -26,7 +26,11 @@ use std::collections::VecDeque;
 use std::io;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
+
+use crate::sync::atomic::{AtomicU8, Ordering};
+use crate::sync::locals;
+#[cfg(feature = "loom")]
+use crate::sync::Alive;
 
 /// The stack each task reserves (reference §12).
 pub const STACK_SIZE: usize = 1 << 20;
@@ -613,7 +617,19 @@ pub(crate) struct Task {
     /// The stack it was last switched to from, to which it switches back.
     #[cfg(feature = "asan")]
     scheduler: crate::asan::Bounds,
+    /// Used by each wake, which must come before the task's end (D425).
+    #[cfg(feature = "loom")]
+    pub(crate) alive: Alive,
+    /// Changed by each worker that switches to it: they must be in order.
+    #[cfg(feature = "loom")]
+    runs: Alive,
+    /// The thread that is this task, in a model without workers.
+    #[cfg(feature = "loom")]
+    thread: Option<on_threads::Thread>,
 }
+
+#[cfg(feature = "loom")]
+pub(crate) mod on_threads;
 
 /// A call a task has its worker make ([`call_on_worker`]).
 pub(crate) type Call = Box<dyn FnOnce()>;
@@ -631,8 +647,11 @@ pub(crate) struct Running {
     pub(crate) task: *mut Task,
 }
 
-thread_local! {
+locals! {
     static RUNNING: Cell<Option<Running>> = const { Cell::new(None) };
+}
+
+thread_local! {
     // Boxed: a task's stack holds a pointer to it, so it must not move.
     #[allow(clippy::vec_box)]
     static SPAWNED: RefCell<Vec<Box<Task>>> = const { RefCell::new(Vec::new()) };
@@ -680,6 +699,8 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         scheduler: &mut scheduler,
         task,
     }));
+    #[cfg(feature = "loom")]
+    task.runs.changed();
     let profiled = crate::prof::enter_task(region_of(task.stack.header() as usize));
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
@@ -691,6 +712,8 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         #[cfg(feature = "asan")]
         crate::asan::arrived(fake);
     };
+    #[cfg(feature = "loom")]
+    task.runs.changed();
     crate::prof::leave_task(profiled);
     set_running(outer);
     task.state.load(Ordering::Acquire)
@@ -749,6 +772,12 @@ pub(crate) fn new_task(
         call: None,
         #[cfg(feature = "asan")]
         scheduler: crate::asan::Bounds::NONE,
+        #[cfg(feature = "loom")]
+        alive: Alive::new(),
+        #[cfg(feature = "loom")]
+        runs: Alive::new(),
+        #[cfg(feature = "loom")]
+        thread: None,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -779,6 +808,10 @@ fn leave(state: u8) {
             // read-modify-write, so this task sees what a waker did before
             // its `wake` (see `park`).
             (*task).state.swap(state, Ordering::AcqRel);
+        }
+        #[cfg(feature = "loom")]
+        if let Some(thread) = &(*task).thread {
+            return thread.leave(&*task, state);
         }
         #[cfg(feature = "asan")]
         let fake = crate::asan::leaving((*task).scheduler, state == state::DONE);
@@ -888,10 +921,12 @@ impl Waker {
     /// Queues the task again if it is parked, or makes its next `park`
     /// return at once.
     pub fn wake(self) {
-        #[cfg(test)]
+        #[cfg(all(test, not(feature = "loom")))]
         slow_wake::pause(self.id());
         // SAFETY: the task is alive, as `current` requires.
         let task = unsafe { &*self.task };
+        #[cfg(feature = "loom")]
+        task.alive.used();
         loop {
             let now = task.state.load(Ordering::Acquire);
             let next = match now {
@@ -908,6 +943,10 @@ impl Waker {
                 .is_ok()
             {
                 if now == state::PARKED {
+                    #[cfg(feature = "loom")]
+                    if let Some(thread) = &task.thread {
+                        return thread.queue();
+                    }
                     // SAFETY: a parked task of a running scheduler.
                     unsafe { crate::sched::requeue(task.runtime, self.task) };
                 }
@@ -974,7 +1013,7 @@ pub extern "C" fn hex_stack_overflow() {
 /// For the tests that no task goes on, and may end and be freed, while
 /// something still wakes it: the first wake of a task takes long, so that a
 /// task that can go on meanwhile does.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 pub(crate) mod slow_wake {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Mutex, MutexGuard};
@@ -1028,3 +1067,7 @@ pub(crate) mod slow_wake {
         WENT_ON.load(Ordering::SeqCst)
     }
 }
+
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/task.rs"]
+mod models;

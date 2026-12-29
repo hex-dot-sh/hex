@@ -133,6 +133,7 @@ pub mod stats;
     reason = "the layout of `string`, short ones in the value itself"
 )]
 pub mod string;
+mod sync;
 #[allow(unsafe_code, reason = "calls to the operating system")]
 mod system;
 #[allow(unsafe_code, reason = "the stacks of tasks, and switching to them")]
