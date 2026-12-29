@@ -302,6 +302,21 @@ impl Checker<'_> {
             return;
         };
         let trait_name = derive.trait_ref.path.last().text.clone();
+        if !sig.params.is_empty() {
+            // `@deriving(Convert)` has no place to say which type it is.
+            self.report(
+                Diagnostic::error(
+                    format!("a derive cannot implement `{trait_name}`, which has a type parameter"),
+                    derive.trait_ref.span,
+                )
+                .with_label("nothing says which type it takes")
+                .with_help(format!(
+                    "write an `impl` for each type, as in `impl {trait_name}<string> for user`, \
+                     or a trait with no type parameter"
+                )),
+            );
+            return;
+        }
         let self_var = self.derive_self(decl.self_type);
         self.type_vars.insert(decl.self_type, Type::Var(self_var));
         let args = self.bound_args(trait_def);
@@ -353,6 +368,28 @@ impl Checker<'_> {
                     self.type_vars.remove(&decl.field_type);
                     self.let_binding(binding);
                     let id = self.res.bindings.get(&name.span).copied();
+                    let ty = id
+                        .and_then(|id| self.out.def_types.get(&id))
+                        .map(|s| s.ty.clone());
+                    let mut vars = Vec::new();
+                    if let Some(ty) = ty {
+                        collect_vars(&self.subst.resolve(&ty), &mut vars);
+                    }
+                    if vars.contains(&self_var) {
+                        self.report(
+                            Diagnostic::error(
+                                format!("the attribute `{}` cannot use `self`", name.text),
+                                name.span,
+                            )
+                            .with_label("its type names the type that asks for the derive")
+                            .with_help(
+                                "write `'field`: in an attribute on a type it is the type itself, \
+                                 as in `(f: 'field => bool)`",
+                            ),
+                        );
+                        self.type_vars.remove(&decl.field_type);
+                        continue;
+                    }
                     if let (Some(id), Some(Type::Var(var))) =
                         (id, self.type_vars.get(&decl.field_type))
                     {

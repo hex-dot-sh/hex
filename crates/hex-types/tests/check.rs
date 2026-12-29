@@ -4379,3 +4379,25 @@ let two = () => {
 "#
     ));
 }
+
+#[test]
+fn what_a_derive_cannot_be() {
+    // A trait with a type parameter gave "expected `'t`, found `'t`" or an
+    // internal error, and `self` in an attribute blamed the type that used it.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = {let conv: self => 't}
+derive Conv for record where 'field: Conv = {
+  let conv = v => Fields.fold(v, None, (_, f) => Some(Conv.conv(f.value)))
+}
+trait Chk = {let chk: self => bool}
+derive Chk for record = {
+  @attribute(Type)
+  let rule = (f: self => bool) => f
+  let chk = v => switch self.attrs.rule {
+  | Some(r) => r(v)
+  | None => true
+  }
+}
+"#
+    ));
+}

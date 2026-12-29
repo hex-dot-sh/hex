@@ -1,0 +1,20 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Conv<'t> = {let conv: self => 't}\nderive Conv for record where 'field: Conv = {\n  let conv = v => Fields.fold(v, None, (_, f) => Some(Conv.conv(f.value)))\n}\ntrait Chk = {let chk: self => bool}\nderive Chk for record = {\n  @attribute(Type)\n  let rule = (f: self => bool) => f\n  let chk = v => switch self.attrs.rule {\n  | Some(r) => r(v)\n  | None => true\n  }\n}\n\"#)"
+---
+
+error: a derive cannot implement `Conv`, which has a type parameter
+ --> test.hex:2:8
+  |
+2 | derive Conv for record where 'field: Conv = {
+  |        ^^^^ nothing says which type it takes
+  |
+  = help: write an `impl` for each type, as in `impl Conv<string> for user`, or a trait with no type parameter
+
+error: the attribute `rule` cannot use `self`
+ --> test.hex:8:7
+  |
+8 |   let rule = (f: self => bool) => f
+  |       ^^^^ its type names the type that asks for the derive
+  |
+  = help: write `'field`: in an attribute on a type it is the type itself, as in `(f: 'field => bool)`
