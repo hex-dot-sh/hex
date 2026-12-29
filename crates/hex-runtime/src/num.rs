@@ -2,69 +2,56 @@
 //! parts of `Int`, `Float`, `F32`, `Math` and `Char` the stdlib cannot
 //! write in Hex (D12, T47, T149, T150).
 
-use crate::object::Header;
-use crate::string::bytes;
+use crate::value::{abi, text, Own, Text};
 
 /// `%` on `float`: the remainder of division truncated toward zero, so it
 /// has the sign of `a`, as for integers (D17).
-#[no_mangle]
-pub extern "C" fn hex_float_rem(a: f64, b: f64) -> f64 {
+#[abi]
+pub fn hex_float_rem(a: f64, b: f64) -> f64 {
     a % b
 }
 
 /// `%` on `f32`.
-#[no_mangle]
-pub extern "C" fn hex_f32_rem(a: f32, b: f32) -> f32 {
+#[abi]
+pub fn hex_f32_rem(a: f32, b: f32) -> f32 {
     a % b
 }
 
-hex_ffi::wide_abi! {
-    /// `/` on `i128`, which Cranelift has no instruction for. The compiled
-    /// code has already checked for zero and `MIN / -1` (D17).
-    #[no_mangle]
-    pub extern "C" fn hex_i128_div(a: i128, b: i128) -> i128 {
-        a.wrapping_div(b)
-    }
+/// `/` on `i128`, which Cranelift has no instruction for. The compiled
+/// code has already checked for zero and `MIN / -1` (D17).
+#[abi]
+pub fn hex_i128_div(a: i128, b: i128) -> i128 {
+    a.wrapping_div(b)
 }
 
-hex_ffi::wide_abi! {
-    /// `%` on `i128`, with the sign of `a`.
-    #[no_mangle]
-    pub extern "C" fn hex_i128_rem(a: i128, b: i128) -> i128 {
-        a.wrapping_rem(b)
-    }
+/// `%` on `i128`, with the sign of `a`.
+#[abi]
+pub fn hex_i128_rem(a: i128, b: i128) -> i128 {
+    a.wrapping_rem(b)
 }
 
-hex_ffi::wide_abi! {
-    /// `/` on `u128`.
-    #[no_mangle]
-    pub extern "C" fn hex_u128_div(a: u128, b: u128) -> u128 {
-        a / b
-    }
+/// `/` on `u128`.
+#[abi]
+pub fn hex_u128_div(a: u128, b: u128) -> u128 {
+    a / b
 }
 
-hex_ffi::wide_abi! {
-    /// `%` on `u128`.
-    #[no_mangle]
-    pub extern "C" fn hex_u128_rem(a: u128, b: u128) -> u128 {
-        a % b
-    }
+/// `%` on `u128`.
+#[abi]
+pub fn hex_u128_rem(a: u128, b: u128) -> u128 {
+    a % b
 }
 
-hex_ffi::wide_abi! {
-    /// Whether `a * b` overflows `i128`; Cranelift checks only up to 64 bits.
-    #[no_mangle]
-    pub extern "C" fn hex_i128_mul_overflows(a: i128, b: i128) -> bool {
-        a.checked_mul(b).is_none()
-    }
+/// Whether `a * b` overflows `i128`; Cranelift checks only up to 64 bits.
+#[abi]
+pub fn hex_i128_mul_overflows(a: i128, b: i128) -> bool {
+    a.checked_mul(b).is_none()
 }
 
-hex_ffi::wide_abi! {
-    /// Whether `a * b` overflows `u128`.
-    #[no_mangle]
-    pub extern "C" fn hex_u128_mul_overflows(a: u128, b: u128) -> bool {
-        a.checked_mul(b).is_none()
-    }
+/// Whether `a * b` overflows `u128`.
+#[abi]
+pub fn hex_u128_mul_overflows(a: u128, b: u128) -> bool {
+    a.checked_mul(b).is_none()
 }
 
 /// The `float` that `text` writes: a decimal number with an optional sign
@@ -167,106 +154,62 @@ fn magnitude64(digits: &[u8], radix: u32) -> Option<u64> {
 /// type: below every value of a type of up to 64 bits.
 const NOT_A_NUMBER: i128 = i128::MIN;
 
-hex_ffi::wide_abi! {
-    /// `Int.parse` and the other integer types of up to 64 bits in one call
-    /// (T254): the value as the bits of an `i128`, as [`hex_int_parsed`] gives
-    /// it, or [`NOT_A_NUMBER`] when [`hex_int_parses`] would be false.
-    ///
-    /// # Safety
-    ///
-    /// `text` must be a live string.
-    #[no_mangle]
-    pub unsafe extern "C" fn hex_int_parse(
-        text: *const Header,
-        radix: i64,
-        bits: i64,
-        signed: bool,
-    ) -> i128 {
-        integer(bytes(&text), radix, bits, signed).unwrap_or(NOT_A_NUMBER)
-    }
+/// `Int.parse` and the other integer types of up to 64 bits in one call
+/// (T254): the value as the bits of an `i128`, as [`hex_int_parsed`] gives
+/// it, or [`NOT_A_NUMBER`] when [`hex_int_parses`] would be false.
+#[abi]
+pub fn hex_int_parse(text: &str, radix: i64, bits: i64, signed: bool) -> i128 {
+    integer(text.as_bytes(), radix, bits, signed).unwrap_or(NOT_A_NUMBER)
 }
 
 /// Whether `text` is a number for `parse` of the integer type of `bits`
 /// bits and sign `signed`, in base `radix`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_int_parses(
-    text: *const Header,
-    radix: i64,
-    bits: i64,
-    signed: bool,
-) -> bool {
-    integer(bytes(&text), radix, bits, signed).is_some()
+#[abi]
+pub fn hex_int_parses(text: &str, radix: i64, bits: i64, signed: bool) -> bool {
+    integer(text.as_bytes(), radix, bits, signed).is_some()
 }
 
-hex_ffi::wide_abi! {
-    /// The value of `text`, for which [`hex_int_parses`] holds, as the bits of
-    /// an `i128`.
-    ///
-    /// # Safety
-    ///
-    /// `text` must be a live string.
-    #[no_mangle]
-    pub unsafe extern "C" fn hex_int_parsed(
-        text: *const Header,
-        radix: i64,
-        bits: i64,
-        signed: bool,
-    ) -> i128 {
-        integer(bytes(&text), radix, bits, signed).unwrap_or(0)
-    }
+/// The value of `text`, for which [`hex_int_parses`] holds, as the bits of
+/// an `i128`.
+#[abi]
+pub fn hex_int_parsed(text: &str, radix: i64, bits: i64, signed: bool) -> i128 {
+    integer(text.as_bytes(), radix, bits, signed).unwrap_or(0)
 }
 
-hex_ffi::wide_abi! {
-    /// The text of an integer in base `radix` (2 to 36), with lowercase
-    /// digits as JavaScript writes them: `value` is sign-extended for a signed
-    /// type, and its bits are a `u128` otherwise.
-    #[no_mangle]
-    pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut Header {
-        let negative = signed && value < 0;
-        let magnitude = if negative {
-            value.unsigned_abs()
-        } else {
-            value as u128
-        };
-        let radix = radix.clamp(2, 36) as u32;
-        // 128 digits of base 2, and a sign.
-        let mut buffer = [0u8; 129];
-        let mut at = buffer.len();
-        if let Ok(mut rest) = u64::try_from(magnitude) {
-            // Up to 64 bits, with no `u128` division and no vector (T254).
-            if radix == 10 {
-                while rest >= 100 {
-                    let pair = (rest % 100) as usize * 2;
-                    rest /= 100;
-                    at -= 2;
-                    buffer[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
-                }
-                if rest >= 10 {
-                    at -= 2;
-                    buffer[at..at + 2]
-                        .copy_from_slice(&PAIRS[rest as usize * 2..rest as usize * 2 + 2]);
-                } else {
-                    at -= 1;
-                    buffer[at] = b'0' + rest as u8;
-                }
+/// The text of an integer in base `radix` (2 to 36), with lowercase
+/// digits as JavaScript writes them: `value` is sign-extended for a signed
+/// type, and its bits are a `u128` otherwise.
+#[abi]
+pub fn hex_int_format(value: i128, radix: i64, signed: bool) -> Own<Text> {
+    let negative = signed && value < 0;
+    let magnitude = if negative {
+        value.unsigned_abs()
+    } else {
+        value as u128
+    };
+    let radix = radix.clamp(2, 36) as u32;
+    // 128 digits of base 2, and a sign.
+    let mut buffer = [0u8; 129];
+    let mut at = buffer.len();
+    if let Ok(mut rest) = u64::try_from(magnitude) {
+        // Up to 64 bits, with no `u128` division and no vector (T254).
+        if radix == 10 {
+            while rest >= 100 {
+                let pair = (rest % 100) as usize * 2;
+                rest /= 100;
+                at -= 2;
+                buffer[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            }
+            if rest >= 10 {
+                at -= 2;
+                buffer[at..at + 2]
+                    .copy_from_slice(&PAIRS[rest as usize * 2..rest as usize * 2 + 2]);
             } else {
-                let radix = u64::from(radix);
-                loop {
-                    at -= 1;
-                    buffer[at] = DIGITS[(rest % radix) as usize];
-                    rest /= radix;
-                    if rest == 0 {
-                        break;
-                    }
-                }
+                at -= 1;
+                buffer[at] = b'0' + rest as u8;
             }
         } else {
-            let radix = u128::from(radix);
-            let mut rest = magnitude;
+            let radix = u64::from(radix);
             loop {
                 at -= 1;
                 buffer[at] = DIGITS[(rest % radix) as usize];
@@ -276,12 +219,23 @@ hex_ffi::wide_abi! {
                 }
             }
         }
-        if negative {
+    } else {
+        let radix = u128::from(radix);
+        let mut rest = magnitude;
+        loop {
             at -= 1;
-            buffer[at] = b'-';
+            buffer[at] = DIGITS[(rest % radix) as usize];
+            rest /= radix;
+            if rest == 0 {
+                break;
+            }
         }
-        unsafe { crate::string::hex_string_new(buffer[at..].as_ptr(), (buffer.len() - at) as u64) }
     }
+    if negative {
+        at -= 1;
+        buffer[at] = b'-';
+    }
+    text(std::str::from_utf8(&buffer[at..]).expect("digits"))
 }
 
 /// The digits of every radix up to 36, lowercase as JavaScript writes them.
@@ -295,28 +249,20 @@ const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
 8081828384858687888990919293949596979899";
 
 /// Whether `text` is a `float` for `Float.parse`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_float_is_decimal(text: *const Header) -> bool {
-    float(bytes(&text)).is_some()
+#[abi]
+pub fn hex_float_is_decimal(text: &str) -> bool {
+    float(text.as_bytes()).is_some()
 }
 
 /// The value of `text`, for which [`hex_float_is_decimal`] holds.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_float_from_decimal(text: *const Header) -> f64 {
-    float(bytes(&text)).unwrap_or(f64::NAN)
+#[abi]
+pub fn hex_float_from_decimal(text: &str) -> f64 {
+    float(text.as_bytes()).unwrap_or(f64::NAN)
 }
 
 /// `==` as IEEE 754 has it: NaN equals nothing, itself included.
-#[no_mangle]
-pub extern "C" fn hex_float_ieee_equal(a: f64, b: f64) -> bool {
+#[abi]
+pub fn hex_float_ieee_equal(a: f64, b: f64) -> bool {
     a == b
 }
 
@@ -553,12 +499,9 @@ mod tests {
 
     #[test]
     fn small_integer_types_parse_in_one_call() {
-        let _lock = crate::object::test_lock();
-        let call = |text: &str, radix: i64, bits: i64, signed: bool| unsafe {
-            let object = crate::string::hex_string_new(text.as_ptr(), text.len() as u64);
-            let code = hex_int_parse(object, radix, bits, signed);
+        let call = |text: &str, radix: i64, bits: i64, signed: bool| {
+            let code = hex_int_parse(text, radix, bits, signed);
             let parsed = integer(text.as_bytes(), radix, bits, signed);
-            crate::object::hex_dec(object);
             (code, parsed)
         };
         for (text, radix, bits, signed) in [
@@ -609,10 +552,7 @@ mod tests {
     }
 
     fn text(value: i128, radix: i64, signed: bool) -> String {
-        let s = hex_int_format(value, radix, signed);
-        let text = unsafe { String::from_utf8(bytes(&s).to_vec()).unwrap() };
-        unsafe { crate::object::hex_dec(s) };
-        text
+        hex_int_format(value, radix, signed).to_string()
     }
 
     #[test]
@@ -801,75 +741,59 @@ fn to_exponential(x: f64, places: Option<usize>) -> String {
     format!("{sign}{}{rest}e{e_sign}{}", &digits[..1], exponent.abs())
 }
 
-fn string(text: &str) -> *mut Header {
-    unsafe { crate::string::hex_string_new(text.as_ptr(), text.len() as u64) }
-}
-
 /// `Float.toFixed(x, places)`, as JS writes it (`places` in 0..=100).
-#[no_mangle]
-pub extern "C" fn hex_float_to_fixed(x: f64, places: i64) -> *mut Header {
-    string(&to_fixed(x, places as usize))
+#[abi]
+pub fn hex_float_to_fixed(x: f64, places: i64) -> Own<Text> {
+    text(&to_fixed(x, places as usize))
 }
 
 /// `Float.toPrecision(x, precision)` (`precision` in 1..=100).
-#[no_mangle]
-pub extern "C" fn hex_float_to_precision(x: f64, precision: i64) -> *mut Header {
-    string(&to_precision(x, precision as usize))
+#[abi]
+pub fn hex_float_to_precision(x: f64, precision: i64) -> Own<Text> {
+    text(&to_precision(x, precision as usize))
 }
 
 /// `Float.toExponential(x, ~places)`; a negative `places` stands for none,
 /// the shortest digits that read back as `x`.
-#[no_mangle]
-pub extern "C" fn hex_float_to_exponential(x: f64, places: i64) -> *mut Header {
-    string(&to_exponential(x, usize::try_from(places).ok()))
+#[abi]
+pub fn hex_float_to_exponential(x: f64, places: i64) -> Own<Text> {
+    text(&to_exponential(x, usize::try_from(places).ok()))
 }
 
 /// `x` rounded toward zero as an `int`; the caller checked that it fits.
-#[no_mangle]
-pub extern "C" fn hex_float_trunc_int(x: f64) -> i64 {
+#[abi]
+pub fn hex_float_trunc_int(x: f64) -> i64 {
     x as i64
 }
 
-#[no_mangle]
-pub extern "C" fn hex_f32_to_f64(x: f32) -> f64 {
+#[abi]
+pub fn hex_f32_to_f64(x: f32) -> f64 {
     f64::from(x)
 }
 
-#[no_mangle]
-pub extern "C" fn hex_f64_to_f32(x: f64) -> f32 {
+#[abi]
+pub fn hex_f64_to_f32(x: f64) -> f32 {
     x as f32
 }
 
 /// IEEE equality for `f32`, as [`hex_float_ieee_equal`] for `f64`.
-#[no_mangle]
-pub extern "C" fn hex_f32_ieee_equal(a: f32, b: f32) -> bool {
+#[abi]
+pub fn hex_f32_ieee_equal(a: f32, b: f32) -> bool {
     a == b
 }
 
 /// Whether `text` is an `f32` for `F32.parse`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_f32_is_decimal(text: *const Header) -> bool {
-    float(bytes(&text)).is_some()
+#[abi]
+pub fn hex_f32_is_decimal(text: &str) -> bool {
+    float(text.as_bytes()).is_some()
 }
 
 /// The value of `text`, for which [`hex_f32_is_decimal`] holds, read as
 /// an `f32` directly rather than through an `f64`.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_f32_from_decimal(text: *const Header) -> f32 {
-    let bytes = bytes(&text);
-    match float(bytes) {
-        Some(x) if x.is_finite() => std::str::from_utf8(bytes)
-            .ok()
-            .and_then(|t| t.parse::<f32>().ok())
-            .unwrap_or(x as f32),
+#[abi]
+pub fn hex_f32_from_decimal(text: &str) -> f32 {
+    match float(text.as_bytes()) {
+        Some(x) if x.is_finite() => text.parse::<f32>().unwrap_or(x as f32),
         Some(x) => x as f32,
         None => f32::NAN,
     }
@@ -877,20 +801,9 @@ pub unsafe extern "C" fn hex_f32_from_decimal(text: *const Header) -> f32 {
 
 /// The exact sum of the floats of an array, rounded once, as JS's
 /// `Math.sumPrecise` (Shewchuk's algorithm, as Python's `math.fsum`).
-///
-/// # Safety
-///
-/// `array` must be a live array of `float`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_float_sum(array: *const Header) -> f64 {
-    let len = crate::array::len(array) as usize;
-    let data = crate::array::data(array) as *const f64;
-    let values = if len == 0 {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(data, len)
-    };
-    precise_sum(values)
+#[abi]
+pub fn hex_float_sum(array: &[f64]) -> f64 {
+    precise_sum(array)
 }
 
 fn precise_sum(values: &[f64]) -> f64 {
@@ -957,8 +870,8 @@ fn precise_sum(values: &[f64]) -> f64 {
 /// `Math.round`: to the nearest integer, a tie toward +∞, keeping the sign
 /// of zero, as JS does (`Math.round(-2.5)` is `-2`, `Math.round(-0.4)` is
 /// `-0`).
-#[no_mangle]
-pub extern "C" fn hex_math_round(x: f64) -> f64 {
+#[abi]
+pub fn hex_math_round(x: f64) -> f64 {
     if !x.is_finite() {
         return x;
     }
@@ -972,8 +885,8 @@ pub extern "C" fn hex_math_round(x: f64) -> f64 {
 }
 
 /// `Math.sign`: -1, 1, or `x` itself for zero and NaN, as JS.
-#[no_mangle]
-pub extern "C" fn hex_math_sign(x: f64) -> f64 {
+#[abi]
+pub fn hex_math_sign(x: f64) -> f64 {
     if x > 0.0 {
         1.0
     } else if x < 0.0 {
@@ -986,8 +899,8 @@ pub extern "C" fn hex_math_sign(x: f64) -> f64 {
 macro_rules! math1 {
     ($($name:ident => $f:expr),* $(,)?) => {
         $(
-            #[no_mangle]
-            pub extern "C" fn $name(x: f64) -> f64 {
+            #[abi]
+            pub fn $name(x: f64) -> f64 {
                 let f: fn(f64) -> f64 = $f;
                 f(x)
             }
@@ -1016,21 +929,21 @@ math1! {
 
 /// `Math.pow(x, y)`, as JS's `x ** y`: unlike C's `pow`, `1 ** NaN` and
 /// `(-1) ** ±Infinity` are NaN.
-#[no_mangle]
-pub extern "C" fn hex_math_pow(x: f64, y: f64) -> f64 {
+#[abi]
+pub fn hex_math_pow(x: f64, y: f64) -> f64 {
     if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
         return f64::NAN;
     }
     x.powf(y)
 }
 
-#[no_mangle]
-pub extern "C" fn hex_math_atan2(y: f64, x: f64) -> f64 {
+#[abi]
+pub fn hex_math_atan2(y: f64, x: f64) -> f64 {
     y.atan2(x)
 }
 
-#[no_mangle]
-pub extern "C" fn hex_math_hypot(x: f64, y: f64) -> f64 {
+#[abi]
+pub fn hex_math_hypot(x: f64, y: f64) -> f64 {
     x.hypot(y)
 }
 
@@ -1048,14 +961,14 @@ fn single(c: char, mut mapped: impl Iterator<Item = char>) -> u32 {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn hex_char_upper(c: u32) -> u32 {
+#[abi]
+pub fn hex_char_upper(c: u32) -> u32 {
     let c = char_of(c);
     single(c, c.to_uppercase())
 }
 
-#[no_mangle]
-pub extern "C" fn hex_char_lower(c: u32) -> u32 {
+#[abi]
+pub fn hex_char_lower(c: u32) -> u32 {
     let c = char_of(c);
     single(c, c.to_lowercase())
 }
@@ -1063,8 +976,8 @@ pub extern "C" fn hex_char_lower(c: u32) -> u32 {
 macro_rules! char_test {
     ($($name:ident => $f:expr),* $(,)?) => {
         $(
-            #[no_mangle]
-            pub extern "C" fn $name(c: u32) -> bool {
+            #[abi]
+            pub fn $name(c: u32) -> bool {
                 let f: fn(char) -> bool = $f;
                 f(char_of(c))
             }

@@ -1026,8 +1026,8 @@ mod tests {
                 assert!(hex_string_eq(s, object) && hex_string_eq(object, s));
                 assert_eq!(hex_string_compare(s, object), 0);
                 assert_eq!(
-                    crate::hash::hex_hash_string(s),
-                    crate::hash::hex_hash_string(object)
+                    crate::hash::hex_hash_string(super::text(&s)),
+                    crate::hash::hex_hash_string(super::text(&object))
                 );
                 hex_dec(object);
             }

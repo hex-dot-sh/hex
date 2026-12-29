@@ -40,6 +40,7 @@ use crate::panic::Failure;
 use crate::string::hex_string_new;
 use crate::task::{park, TaskHeader, Waker};
 use crate::unwind::{current_header, enter, take_failure, Entry};
+use crate::value::{self, Borrowed, Call, Own};
 
 /// A constructor without fields of the stdlib's `outcome` type, never
 /// counted or freed.
@@ -332,38 +333,22 @@ impl Overrides {
     /// (`Time.withFixed`, `Env.withVars`, `Log.collect`). Gives the
     /// closure's object, or `Failed` when it panicked or was cancelled;
     /// the context is let go either way.
-    ///
-    /// # Safety
-    ///
-    /// `closure` must be a live closure that `call` runs with no arguments
-    /// and that gives an object.
-    pub unsafe fn run(
+    pub fn run(
         &self,
         context: Arc<dyn Any + Send + Sync>,
-        closure: *mut Header,
-        call: u64,
-    ) -> *mut Header {
+        closure: Borrowed<'_, value::Func>,
+        call: Call,
+    ) -> Own<value::Any> {
         struct Running<'a>(&'a AtomicUsize);
         impl Drop for Running<'_> {
             fn drop(&mut self) {
                 self.0.fetch_sub(1, Ordering::AcqRel);
             }
         }
-        // SAFETY: the compiler gives the address of a function of
-        // `Entry`'s convention.
-        let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
         self.0.fetch_add(1, Ordering::AcqRel);
         let _running = Running(&self.0);
         let scope = Cancel::with_context(context);
-        // SAFETY: the call takes over a reference to the closure.
-        let result = scope.run(|| unsafe {
-            crate::object::hex_inc(closure);
-            enter(call, closure as usize, 0)
-        });
-        match result {
-            Some(object) => object as *mut Header,
-            None => failed(),
-        }
+        value::or_failed(call.run_in(&scope, closure))
     }
 }
 

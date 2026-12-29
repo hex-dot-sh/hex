@@ -14,8 +14,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::{Condvar, Mutex, MutexGuard, Once};
 use std::time::Duration;
 
-use crate::object::Header;
-use crate::string;
+use crate::value::abi;
 
 /// Standard output is written once this much is buffered.
 const BUFFER: usize = 8 * 1024;
@@ -131,13 +130,9 @@ pub fn write_stderr(bytes: &[u8]) {
 }
 
 /// `Console.log` for a string: the text and a line break (D12).
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
-    let bytes = string::bytes(&text);
+#[abi]
+pub fn hex_console_log_string(text: &str) {
+    let bytes = text.as_bytes();
     if crate::test::capture_stdout(bytes) {
         return;
     }
@@ -149,13 +144,9 @@ pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
 }
 
 /// `Console.error` for a string, to standard error.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_console_error_string(text: *const Header) {
-    let bytes = string::bytes(&text);
+#[abi]
+pub fn hex_console_error_string(text: &str) {
+    let bytes = text.as_bytes();
     let mut line = Vec::with_capacity(bytes.len() + 1);
     line.extend_from_slice(bytes);
     line.push(b'\n');

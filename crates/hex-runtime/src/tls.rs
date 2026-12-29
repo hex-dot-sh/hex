@@ -685,7 +685,7 @@ pub unsafe extern "C" fn hex_tls_peer_certificate(socket: *const Header) -> *mut
                 .and_then(|certs| certs.first().map(|c| c.to_vec()))
         })
         .unwrap_or_default();
-    crate::codec::filled(&der)
+    crate::value::blob(&der).into_raw()
 }
 
 /// A field of the DER certificate `der`, as Node's `getPeerCertificate`

@@ -5,8 +5,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use crate::object::Header;
-use crate::string::string_of;
+use crate::value::{abi, text, Own, Text};
 
 static PROGRAM: OnceLock<String> = OnceLock::new();
 static HELP: Mutex<Option<String>> = Mutex::new(None);
@@ -24,28 +23,23 @@ pub fn set_program(argv0: &str) {
 }
 
 /// `Flag.program()`.
-#[no_mangle]
-pub extern "C" fn hex_flag_program() -> *mut Header {
+#[abi]
+pub fn hex_flag_program() -> Own<Text> {
     let name = PROGRAM.get().map_or("program", String::as_str);
-    string_of(name.as_bytes())
+    text(name)
 }
 
 /// `Flag.asked(text)`: remembers the help a `Help` error carries.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_flag_asked(text: *const Header) {
-    let text = String::from_utf8_lossy(unsafe { crate::string::bytes(&text) }).into_owned();
-    *HELP.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+#[abi]
+pub fn hex_flag_asked(text: &str) {
+    *HELP.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_string());
 }
 
 /// `Flag.pending()`: the help remembered, or "".
-#[no_mangle]
-pub extern "C" fn hex_flag_pending() -> *mut Header {
+#[abi]
+pub fn hex_flag_pending() -> Own<Text> {
     let help = HELP.lock().unwrap_or_else(|e| e.into_inner());
-    string_of(help.as_deref().unwrap_or("").as_bytes())
+    text(help.as_deref().unwrap_or(""))
 }
 
 #[cfg(test)]

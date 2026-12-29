@@ -758,7 +758,7 @@ pub unsafe extern "C" fn hex_test_log_always(text: *const Header) {
             return;
         }
     }
-    unsafe { crate::io::hex_console_log_string(text) }
+    crate::io::hex_console_log_string(std::str::from_utf8_unchecked(bytes))
 }
 
 /// `Test.subtestFailure(name)`: what the last subtest `name` of the running

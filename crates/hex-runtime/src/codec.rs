@@ -7,47 +7,22 @@
 //! middle of a byte, and otherwise the byte offset of the first character
 //! that does not belong.
 
-use crate::bytes::{bytes, data, len, owning};
-use crate::object::Header;
+use crate::value::{abi, blob, blob_with, text, Blob, Own, Text};
 
 const SIGNED: i64 = 1;
 const LITTLE: i64 = 2;
 
-pub(crate) unsafe fn filled(content: &[u8]) -> *mut Header {
-    let count = content.len() as u64;
-    let object = owning(count, count);
-    if count > 0 {
-        std::ptr::copy_nonoverlapping(content.as_ptr(), data(object), content.len());
-    }
-    object
-}
-
-fn text_of(content: &str) -> *mut Header {
-    crate::string::string_of(content.as_bytes())
-}
-
 /// `n` zero bytes (`Bytes.alloc`); `n` is not negative.
-#[no_mangle]
-pub extern "C" fn hex_bytes_alloc(n: i64) -> *mut Header {
-    let count = n.max(0) as u64;
-    unsafe {
-        let object = owning(count, count);
-        if count > 0 {
-            std::ptr::write_bytes(data(object), 0, count as usize);
-        }
-        object
-    }
+#[abi]
+pub fn hex_bytes_alloc(n: i64) -> Own<Blob> {
+    blob_with(usize::try_from(n.max(0)).unwrap_or(usize::MAX), |_| {})
 }
 
 /// Where `needle` first starts in `object`, or -1. An empty needle is at
 /// 0, as in JS.
-///
-/// # Safety
-///
-/// Both must be live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_index_of(object: *const Header, needle: *const Header) -> i64 {
-    position(bytes(object), bytes(needle)).map_or(-1, |i| i as i64)
+#[abi]
+pub fn hex_bytes_index_of(object: &[u8], needle: &[u8]) -> i64 {
+    position(object, needle).map_or(-1, |i| i as i64)
 }
 
 fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -73,19 +48,10 @@ fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The number of `width` bytes at `offset`, which the caller has checked
 /// are there; signed and little-endian as `flags` say.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes` with `width` bytes at `offset`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_read(
-    object: *const Header,
-    offset: i64,
-    width: i64,
-    flags: i64,
-) -> i64 {
+#[abi]
+pub fn hex_bytes_read(object: &[u8], offset: i64, width: i64, flags: i64) -> i64 {
     let at = offset as usize;
-    let raw = &bytes(object)[at..at + width as usize];
+    let raw = &object[at..at + width as usize];
     let mut bits: u64 = 0;
     for i in 0..raw.len() {
         let byte = if flags & LITTLE != 0 {
@@ -104,12 +70,8 @@ pub unsafe extern "C" fn hex_bytes_read(
 }
 
 /// Eight bytes at `offset` as a `u64` (`readUInt64BE` and `LE`).
-///
-/// # Safety
-///
-/// As [`hex_bytes_read`], with 8 bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_read_u64(object: *const Header, offset: i64, flags: i64) -> u64 {
+#[abi]
+pub fn hex_bytes_read_u64(object: &[u8], offset: i64, flags: i64) -> u64 {
     hex_bytes_read(object, offset, 8, flags & LITTLE) as u64
 }
 
@@ -132,47 +94,37 @@ fn fits(value: i64, width: i64, flags: i64) -> bool {
 /// caller made unique. Gives -1 when it did, -2 when `value` does not fit
 /// in the width, or else the buffer's length, when the bytes would not
 /// all be in it; nothing is written then.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes` that owns its buffer, with no other
-/// reference to it.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_write(
-    object: *mut Header,
-    offset: i64,
-    width: i64,
-    flags: i64,
-    value: i64,
-) -> i64 {
-    let count = len(object) as i64;
+#[abi]
+pub fn hex_bytes_write(object: &mut [u8], offset: i64, width: i64, flags: i64, value: i64) -> i64 {
+    let count = object.len() as i64;
     if offset < 0 || offset > count - width {
         return count;
     }
     if !fits(value, width, flags) {
         return -2;
     }
-    let at = data(object).add(offset as usize);
-    for i in 0..width as usize {
+    let offset = offset as usize;
+    let place = &mut object[offset..offset + width as usize];
+    for (i, byte) in place.iter_mut().enumerate() {
         let shift = if flags & LITTLE != 0 {
             8 * i
         } else {
             8 * (width as usize - 1 - i)
         };
-        at.add(i).write((value as u64 >> shift) as u8);
+        *byte = (value as u64 >> shift) as u8;
     }
     -1
 }
 
 /// The panic message for a write [`hex_bytes_write`] refused with `status`.
-#[no_mangle]
-pub extern "C" fn hex_bytes_write_message(
+#[abi]
+pub fn hex_bytes_write_message(
     status: i64,
     offset: i64,
     width: i64,
     flags: i64,
     value: i64,
-) -> *mut Header {
+) -> Own<Text> {
     let text = if status == -2 {
         let bits = 8 * width as u32;
         let (low, high) = if flags & SIGNED != 0 {
@@ -185,39 +137,30 @@ pub extern "C" fn hex_bytes_write_message(
         let s = if width == 1 { "" } else { "s" };
         format!("cannot write {width} byte{s} at offset {offset} of bytes of length {status}")
     };
-    text_of(&text)
+    crate::value::text(&text)
 }
 
 /// `text` as UTF-16LE (`kind` 1) or Latin-1 (`kind` 2), as Node's
 /// `Buffer.from`: Latin-1 keeps the low byte of each UTF-16 unit.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_encode(text: *const Header, kind: i64) -> *mut Header {
-    let text = std::str::from_utf8_unchecked(crate::string::bytes(&text));
+#[abi]
+pub fn hex_bytes_encode(text: &str, kind: i64) -> Own<Blob> {
     let units = text.encode_utf16();
     let out: Vec<u8> = if kind == 1 {
         units.flat_map(|u| u.to_le_bytes()).collect()
     } else {
         units.map(|u| u as u8).collect()
     };
-    filled(&out)
+    blob(&out)
 }
 
 /// The first byte of `object` that does not decode as UTF-16LE (`kind`
 /// 1), or -1. Latin-1 always decodes.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_decode_problem(object: *const Header, kind: i64) -> i64 {
+#[abi]
+pub fn hex_bytes_decode_problem(object: &[u8], kind: i64) -> i64 {
     if kind != 1 {
         return -1;
     }
-    let raw = bytes(object);
+    let raw = object;
     let mut i = 0;
     while i + 1 < raw.len() {
         let unit = u16::from_le_bytes([raw[i], raw[i + 1]]);
@@ -243,13 +186,9 @@ pub unsafe extern "C" fn hex_bytes_decode_problem(object: *const Header, kind: i
 
 /// `object` as text, from UTF-16LE (`kind` 1, which
 /// [`hex_bytes_decode_problem`] accepted) or Latin-1.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_decode(object: *const Header, kind: i64) -> *mut Header {
-    let raw = bytes(object);
+#[abi]
+pub fn hex_bytes_decode(object: &[u8], kind: i64) -> Own<Text> {
+    let raw = object;
     let text: String = if kind == 1 {
         let units: Vec<u16> = raw
             .as_chunks::<2>()
@@ -261,7 +200,7 @@ pub unsafe extern "C" fn hex_bytes_decode(object: *const Header, kind: i64) -> *
     } else {
         raw.iter().map(|&b| b as char).collect()
     };
-    text_of(&text)
+    crate::value::text(&text)
 }
 
 const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -385,75 +324,45 @@ fn from_hex(text: &[u8]) -> Result<Vec<u8>, i64> {
 
 /// `object` in base64: URL-safe when `url`, without `=` when
 /// `omit_padding`.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_to_base64(
-    object: *const Header,
-    url: bool,
-    omit_padding: bool,
-) -> *mut Header {
-    text_of(&to_base64(bytes(object), url, omit_padding))
+#[abi]
+pub fn hex_bytes_to_base64(object: &[u8], url: bool, omit_padding: bool) -> Own<Text> {
+    text(&to_base64(object, url, omit_padding))
 }
 
 /// The problem with `text` as base64, or -1.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_base64_problem(text: *const Header, url: bool) -> i64 {
-    from_base64(crate::string::bytes(&text), url)
-        .err()
-        .unwrap_or(-1)
+#[abi]
+pub fn hex_bytes_base64_problem(text: &str, url: bool) -> i64 {
+    from_base64(text.as_bytes(), url).err().unwrap_or(-1)
 }
 
 /// The bytes of the base64 `text`, which [`hex_bytes_base64_problem`]
 /// accepted.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_from_base64(text: *const Header, url: bool) -> *mut Header {
-    filled(&from_base64(crate::string::bytes(&text), url).unwrap_or_default())
+#[abi]
+pub fn hex_bytes_from_base64(text: &str, url: bool) -> Own<Blob> {
+    blob(&from_base64(text.as_bytes(), url).unwrap_or_default())
 }
 
 /// `object` as lowercase hex.
-///
-/// # Safety
-///
-/// `object` must be a live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_to_hex(object: *const Header) -> *mut Header {
-    let raw = bytes(object);
+#[abi]
+pub fn hex_bytes_to_hex(object: &[u8]) -> Own<Text> {
+    let raw = object;
     let mut out = String::with_capacity(raw.len() * 2);
     for b in raw {
         out.push_str(&format!("{b:02x}"));
     }
-    text_of(&out)
+    text(&out)
 }
 
 /// The problem with `text` as hex, or -1.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_hex_problem(text: *const Header) -> i64 {
-    from_hex(crate::string::bytes(&text)).err().unwrap_or(-1)
+#[abi]
+pub fn hex_bytes_hex_problem(text: &str) -> i64 {
+    from_hex(text.as_bytes()).err().unwrap_or(-1)
 }
 
 /// The bytes of the hex `text`, which [`hex_bytes_hex_problem`] accepted.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_bytes_from_hex(text: *const Header) -> *mut Header {
-    filled(&from_hex(crate::string::bytes(&text)).unwrap_or_default())
+#[abi]
+pub fn hex_bytes_from_hex(text: &str) -> Own<Blob> {
+    blob(&from_hex(text.as_bytes()).unwrap_or_default())
 }
 
 #[cfg(test)]
