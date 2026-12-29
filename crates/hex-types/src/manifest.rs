@@ -1495,7 +1495,8 @@ fn walk_deps(
                 // A path that goes out of the repository is told so even
                 // when nothing is there.
                 let outside = origin.root().is_some_and(|root| {
-                    !crate::git::clean(&joined).starts_with(root)
+                    let from = from.canonicalize().unwrap_or(from.to_path_buf());
+                    !crate::git::clean(&from.join(path)).starts_with(root)
                         || joined
                             .canonicalize()
                             .is_ok_and(|real| !real.starts_with(root))
@@ -1594,9 +1595,14 @@ fn walk_deps(
         };
         let child_origin = match &dep.source {
             DepSource::Version { .. } => Origin::Registry,
-            DepSource::Git(_) => Origin::Repo {
-                root: git_root.clone().expect("a git package has a root"),
-            },
+            // Without symbolic links, as the folders compared with it: the
+            // cache may be behind one.
+            DepSource::Git(_) => {
+                let root = git_root.clone().expect("a git package has a root");
+                Origin::Repo {
+                    root: root.canonicalize().unwrap_or(root),
+                }
+            }
             _ => origin.clone(),
         };
         if let (DepSource::Git(decl), false) = (&dep.source, parsed.name == dep.key) {

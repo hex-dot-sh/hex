@@ -360,6 +360,54 @@ fn two_packages_of_one_repository_are_one_download() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_cache_behind_a_symbolic_link() {
+    // The folder of a dependency was compared, without its links, with the
+    // folder of the repository as the cache was written: every `path` and
+    // `workspace` was outside the repository.
+    runtime();
+    let root = TempDir::new("cache-link");
+    std::fs::create_dir_all(root.path().join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.path().join("cache")).unwrap();
+    let repo = root.path().join("mono");
+    init(&repo);
+    write(
+        &repo.join("hex.toml"),
+        "[workspace]\nmembers = [\"core\", \"util\"]\n",
+    );
+    write(&repo.join("util/hex.toml"), &package("util", ""));
+    write(
+        &repo.join("util/src/fmt.hex"),
+        "pub let tag = (s: string): string => `<${s}>`\n",
+    );
+    write(
+        &repo.join("core/src/hi.hex"),
+        "pub let hi = (): string => Util.Fmt.tag(\"core\")\n",
+    );
+    for (tag, source) in [
+        ("v1.0.0", "path = \"../util\""),
+        ("v2.0.0", "workspace = true"),
+    ] {
+        write(
+            &repo.join("core/hex.toml"),
+            &package(
+                "core",
+                &format!("\n[dependencies]\nutil = {{ {source} }}\n"),
+            ),
+        );
+        commit(&repo, tag);
+        git(&repo, &["tag", tag]);
+        let dir = root.path().join(tag).join("app");
+        app(
+            &dir,
+            &format!("core = {{ git = \"../../mono\", tag = \"{tag}\", dir = \"core\" }}\n"),
+            "Core.Hi.hi()",
+        );
+        assert_eq!(built(&dir, root.path()), "<core>\n");
+    }
+}
+
 #[test]
 fn a_member_of_a_repository_that_is_a_workspace() {
     runtime();
