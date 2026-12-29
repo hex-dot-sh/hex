@@ -542,6 +542,29 @@ pub struct ImplHead {
     pub args: Vec<Type>,
 }
 
+/// Whether code is made at the type arguments `args`: not when they are
+/// nested deeper, or have more parts, than any program writes, as in
+/// `type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)`, where the code
+/// for a type needs the code for a larger one, and so on without end.
+pub fn code_fits(args: &[Type]) -> bool {
+    const DEPTH: usize = 64;
+    const PARTS: usize = 10_000;
+    fn fits(ty: &Type, depth: usize, parts: &mut usize) -> bool {
+        if depth == 0 || *parts == 0 {
+            return false;
+        }
+        *parts -= 1;
+        let mut fit = |ty: &Type| fits(ty, depth - 1, parts);
+        match ty {
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().all(fit),
+            Type::Fun(params, ret) => params.iter().all(|p| fit(&p.ty)) && fit(ret),
+            Type::Var(_) | Type::Error => true,
+        }
+    }
+    let mut parts = PARTS;
+    args.iter().all(|ty| fits(ty, DEPTH, &mut parts))
+}
+
 /// Whether some type is both `a` and `b`, the variables of either being
 /// any type: two `impl`s of one trait for them would overlap (§8).
 pub fn overlaps(a: &Type, b: &Type) -> bool {
@@ -617,10 +640,12 @@ pub struct Subst {
     /// body holds one: the structural trait of such a type needs that
     /// `impl` for what it holds, so its body is looked through.
     pub conditional: HashMap<DefId, Held>,
-    /// The types [`Subst::through_body`] has looked through, or is in.
+    /// The types [`Subst::through_body`] has looked through.
     looked: HashSet<(DefId, Vec<Type>, u8)>,
-    /// How many types it is in.
-    looking: u32,
+    /// Whether it is looking, and what it has still to look at, the next
+    /// one last.
+    looking: bool,
+    to_look: Vec<(Type, Traits)>,
     /// While a [`Snapshot`] is open, each variable as it was before a
     /// change, to put back on [`Subst::rollback`].
     journal: Vec<(u32, VarInfo)>,
@@ -1071,29 +1096,54 @@ impl Subst {
         mut traits: Traits,
         origin: Option<Span>,
     ) -> Result<(), Mismatch> {
-        // A type that holds itself at ever larger types has no end; making
-        // code for it is an error of its own.
-        const MOST: usize = 1000;
+        // More types than any program has, in one: refused, as a trait that
+        // was not looked for to the end may be missing.
+        const MOST: usize = 10_000;
         let Some(held) = self.conditional.get(&id) else {
             return Ok(());
         };
         if held.no_show {
             traits.remove(Trait::Show);
         }
+        if traits.is_empty() {
+            return Ok(());
+        }
         let map = (held.params.iter().copied())
             .zip(args.iter().cloned())
             .collect();
         let types: Vec<Type> = held.types.iter().map(|t| substitute(t, &map)).collect();
-        let args = args.iter().map(|arg| self.resolve(arg)).collect();
-        if self.looked.len() >= MOST || !self.looked.insert((id, args, traits.0)) {
+        let args: Vec<Type> = args.iter().map(|arg| self.resolve(arg)).collect();
+        // A type that holds itself at ever larger types has no end. No code
+        // is made for one this large, which is an error of its own.
+        if !code_fits(&args) {
             return Ok(());
         }
-        self.looking += 1;
-        let result = (types.iter()).try_for_each(|ty| self.satisfy(ty, traits, origin));
-        self.looking -= 1;
-        if self.looking == 0 {
-            self.looked.clear();
+        if self.looked.len() >= MOST {
+            let ty = Type::Con(TyCon::Named(id), args);
+            let missing = traits.iter().next().expect("asked for one");
+            return Err(Mismatch::Trait { ty, missing });
         }
+        if !self.looked.insert((id, args, traits.0)) {
+            return Ok(());
+        }
+        // One after the other and not inside each other: a type can hold
+        // thousands, one in the next.
+        self.to_look
+            .extend(types.into_iter().rev().map(|ty| (ty, traits)));
+        if self.looking {
+            return Ok(());
+        }
+        self.looking = true;
+        let mut result = Ok(());
+        while let Some((ty, traits)) = self.to_look.pop() {
+            result = self.satisfy(&ty, traits, origin);
+            if result.is_err() {
+                break;
+            }
+        }
+        self.looking = false;
+        self.to_look.clear();
+        self.looked.clear();
         result
     }
 

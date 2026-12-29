@@ -22,24 +22,28 @@ use crate::types::{
 /// in code that nothing can use.
 pub(super) type Has = (TyVar, Option<Traits>);
 
-/// How many types one question goes through. A type that holds itself at
-/// ever larger types has no end.
-const MOST: usize = 2000;
+/// How many types one question goes through: more than the first checker
+/// does, which refuses a type that holds more.
+const MOST: usize = 100_000;
 
-/// The most parts of a type that is asked about. `nest<('a, 'a)>` inside
-/// `nest<'a>` is twice as large at each step, so long before [`MOST`]
-/// questions there is no room for the type.
-const LARGEST: usize = 1000;
+/// The most parts of a type that is asked about, and how deep they may be
+/// nested. A type that holds itself at ever larger types has no end, but no
+/// code is made for one larger than this, which is an error of its own:
+/// `nest<('a, 'a)>` inside `nest<'a>` is twice as large at each step.
+const LARGEST: usize = 10_000;
+const DEEPEST: usize = 64;
 
-/// Whether `ty` has more than `left` parts, which is counted down.
-fn larger(ty: &Type, left: &mut usize) -> bool {
-    if *left == 0 {
+/// Whether `ty` has more than `left` parts, which is counted down, or is
+/// nested deeper than `deep`.
+fn larger(ty: &Type, deep: usize, left: &mut usize) -> bool {
+    if deep == 0 || *left == 0 {
         return true;
     }
     *left -= 1;
+    let mut larger = |ty: &Type| larger(ty, deep - 1, left);
     match ty {
-        Type::Con(_, args) | Type::Tuple(args) => args.iter().any(|arg| larger(arg, left)),
-        Type::Fun(params, ret) => params.iter().any(|p| larger(&p.ty, left)) || larger(ret, left),
+        Type::Con(_, args) | Type::Tuple(args) => args.iter().any(larger),
+        Type::Fun(params, ret) => params.iter().any(|p| larger(&p.ty)) || larger(ret),
         _ => false,
     }
 }
@@ -115,8 +119,14 @@ impl Recheck<'_> {
             Type::Tuple(_) if matches!(t, Trait::Num | Trait::Integer) => lacks(),
             Type::Tuple(parts) => parts.iter().try_for_each(|part| self.has(part, t, asked)),
             Type::Con(TyCon::Named(id), _) => {
-                let done = asked.len() >= MOST || larger(ty, &mut { LARGEST });
-                if done || !asked.insert((ty.clone(), t)) {
+                // The type itself, and what it is given.
+                if larger(ty, DEEPEST + 1, &mut (LARGEST + 1)) {
+                    return Ok(());
+                }
+                if asked.len() >= MOST {
+                    return lacks();
+                }
+                if !asked.insert((ty.clone(), t)) {
                     return Ok(());
                 }
                 self.declared_has(*id, ty, t, asked)

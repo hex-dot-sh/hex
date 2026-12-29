@@ -354,6 +354,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         impl_states: HashMap::new(),
         lacks_seen: HashSet::new(),
         lacks_impls: 0,
+        conditional_seen: HashSet::new(),
+        conditional_impls: 0,
         type_items: HashMap::new(),
         later_types: HashMap::new(),
         declared: HashMap::new(),
@@ -647,6 +649,10 @@ struct Checker<'a> {
     /// again, unless an `impl` was added.
     lacks_seen: HashSet<DefId>,
     lacks_impls: usize,
+    /// The types [`Checker::mark_conditional`] has decided, and with how
+    /// many `impl`s of built-in traits.
+    conditional_seen: HashSet<DefId>,
+    conditional_impls: usize,
     /// The type items checked so far, with their decorators, by each of
     /// their types: what `@Query.Table.references(user)` reads of `user`.
     type_items: HashMap<DefId, (TypeDef, Vec<Decorator>)>,
@@ -3981,16 +3987,24 @@ impl Checker<'_> {
             }
             _ => true,
         };
-        let mut found: HashSet<DefId> = (self.subst.builtin_impls.iter())
+        let impls: HashSet<DefId> = (self.subst.builtin_impls.iter())
             .filter(|(t, scheme)| t.structural() && for_some(scheme))
             .filter_map(|(_, scheme)| match &scheme.ty {
                 Type::Con(TyCon::Named(id), _) => Some(*id),
                 _ => None,
             })
             .collect();
-        self.subst.conditional.clear();
+        // As in [`Checker::mark_lacks`], the types decided before stay as
+        // they are, unless an `impl` came since: a type holds only types
+        // declared before it or with it.
+        let count = self.subst.builtin_impls.len();
+        if count != self.conditional_impls || impls.is_empty() {
+            self.conditional_seen.clear();
+            self.subst.conditional.clear();
+            self.conditional_impls = count;
+        }
         // The common case: every `impl` is for a whole type.
-        if found.is_empty() {
+        if impls.is_empty() {
             return;
         }
         let held = |decl: &TypeDecl| -> Vec<Type> {
@@ -4009,33 +4023,37 @@ impl Checker<'_> {
                     .collect(),
             }
         };
-        let types: Vec<(DefId, Held, Vec<DefId>)> = (self.out.types.iter())
-            .map(|(id, decl)| {
+        let mut fresh: HashMap<DefId, Held> = HashMap::new();
+        for (id, decl) in &self.out.types {
+            if self.conditional_seen.insert(*id) {
                 let held = Held {
                     params: decl.params.clone(),
                     types: held(decl),
                     no_show: decl.no_show,
                 };
-                let mut names = Vec::new();
-                held.types.iter().for_each(|ty| declared_in(ty, &mut names));
-                (*id, held, names)
-            })
-            .collect();
-        loop {
-            let before = found.len();
-            for (id, _, names) in &types {
-                if names.iter().any(|name| found.contains(name)) {
-                    found.insert(*id);
-                }
-            }
-            if found.len() == before {
-                break;
+                fresh.insert(*id, held);
             }
         }
-        self.subst.conditional = (types.into_iter())
-            .filter(|(id, ..)| found.contains(id))
-            .map(|(id, held, _)| (id, held))
-            .collect();
+        // From each type found to those that hold it.
+        let mut holders: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        let mut next: Vec<DefId> = Vec::new();
+        for (id, held) in &fresh {
+            let mut names = Vec::new();
+            held.types.iter().for_each(|ty| declared_in(ty, &mut names));
+            let known = |id: &DefId| impls.contains(id) || self.subst.conditional.contains_key(id);
+            if impls.contains(id) || names.iter().any(known) {
+                next.push(*id);
+            }
+            for name in names {
+                holders.entry(name).or_default().push(*id);
+            }
+        }
+        while let Some(id) = next.pop() {
+            if let Some(held) = fresh.remove(&id) {
+                self.subst.conditional.insert(id, held);
+                next.extend(holders.remove(&id).unwrap_or_default());
+            }
+        }
     }
 
     /// Which structural `Eq`, `Ord` and `Hash` each declared type lacks

@@ -4433,6 +4433,34 @@ let open_ = (a, b) => {{b: {{v: a}}}} == {{b: {{v: b}}}}
 }
 
 #[test]
+fn a_trait_is_looked_for_as_deep_as_types_go() {
+    // The look stopped after 1000 types and took the rest for right, so
+    // `==` ran the `impl` of `box` on a string, and crashed.
+    let program = |held: &str| {
+        let mut text = format!(
+            "type box<'a> = {{v: 'a}}\n\
+             impl Eq for box<'a> where 'a: Num, 'a: Eq = {{\n  \
+             let equal = (a, b) => a.v + a.v == b.v + b.v\n}}\n\
+             type t0 = {{f0: box<{held}>}}\n"
+        );
+        for i in 1..1100 {
+            text += &format!("type t{i} = {{f{i}: t{}}}\n", i - 1);
+        }
+        text + "let same = (a: t1099, b: t1099) => a == b\n"
+    };
+    // The second look at the types goes as deep on the stack.
+    let checks = move || {
+        let wrong = dump(&program("string"));
+        let said = "error: cannot use `==` on `t1099`";
+        assert!(wrong.contains(said), "{wrong}");
+        let right = dump(&program("int"));
+        assert!(!right.contains("error"), "{right}");
+    };
+    let thread = std::thread::Builder::new().stack_size(64 << 20);
+    thread.spawn(checks).unwrap().join().unwrap();
+}
+
+#[test]
 fn an_impl_for_one_type_says_nothing_of_the_others() {
     // `holder<string>` compared the functions: code no backend takes.
     insta::assert_snapshot!(dump(

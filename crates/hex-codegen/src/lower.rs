@@ -528,28 +528,12 @@ impl<'a> Lowerer<'a> {
         FuncId(self.program.functions.len() as u32 - 1)
     }
 
-    /// A function that stands for one at the types `args`, if those are
-    /// nested deeper than any program writes: the code for a type needs the
-    /// code for a larger one, and so on without end, as in
-    /// `type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)`. The build
+    /// A function that stands for one at the types `args`, if no code is
+    /// made at those ([`hex_types::types::code_fits`]): the code for a type
+    /// needs the code for a larger one, and so on without end. The build
     /// stops with an error at the first.
     fn endless(&mut self, args: &[Type], at: Span) -> Option<FuncId> {
-        const DEPTH: usize = 64;
-        const PARTS: usize = 10_000;
-        fn fits(ty: &Type, depth: usize, parts: &mut usize) -> bool {
-            if depth == 0 || *parts == 0 {
-                return false;
-            }
-            *parts -= 1;
-            let mut fit = |ty: &Type| fits(ty, depth - 1, parts);
-            match ty {
-                Type::Con(_, args) | Type::Tuple(args) => args.iter().all(fit),
-                Type::Fun(params, ret) => params.iter().all(|p| fit(&p.ty)) && fit(ret),
-                Type::Var(_) | Type::Error => true,
-            }
-        }
-        let mut parts = PARTS;
-        if args.iter().all(|ty| fits(ty, DEPTH, &mut parts)) {
+        if hex_types::types::code_fits(args) {
             return None;
         }
         if let Some(func) = self.endless {
