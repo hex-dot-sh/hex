@@ -211,6 +211,7 @@ Masih di sini (2026-11-14):
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
 | D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
+| D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
 
 ---
 
@@ -13323,3 +13324,42 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
   tidak membuktikan bahwa codegen melepas nilai yang sama.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D426. Aturan inti Hex dibuktikan di Lean
+- **Konteks:** aturan tipe Hex hanya tertulis sebagai kalimat di reference dan
+  sebagai kode di compiler. Celah yang pernah ada (`let` yang generik padahal
+  nilainya memegang `Shared`) baru ketahuan dari program yang salah. Test tidak
+  bisa mengatakan bahwa celah lain tidak ada di aturannya.
+- **Yang dibuat:** folder `proof/`, proyek Lean 4 tanpa dependency (juga tanpa
+  Mathlib), dengan dua bagian:
+  1. Tipe. Program yang diberi tipe oleh aturan tidak pernah macet, dan tidak
+     ada closure yang memakai variabel setelah bloknya selesai. Isinya fungsi,
+     `let` generik, variant dan `switch`, rekursi, `Shared`, `let mut`,
+     closure yang mengubah variabel, array, dan `return`. Tiga aturan yang
+     dilonggarkan masing-masing punya program yang macet.
+  2. Hitungan referensi. Program yang diberi `inc` dan `dec` menurut aturan
+     `rc.rs` tidak pernah memakai objek yang sudah dibebaskan, tidak
+     meninggalkan objek, dan hasilnya sama seperti kalau setiap perubahan
+     membuat salinan.
+- **Mengapa hitungan referensi, bukan task:** bagian pertama menyalin array
+  setiap kali diubah. Hex mengubahnya di tempat kalau hitungannya 1, dan itu
+  hanya benar kalau hitungannya benar. Jadi janji "sama seperti salinan" baru
+  lengkap dengan bagian kedua.
+- **Pengaman:** `proof/check.sh` gagal kalau ada `sorry` atau aksioma selain
+  `propext`, `Classical.choice` dan `Quot.sound`.
+  `.github/workflows/proof.yml` menjalankannya kalau `proof/` berubah.
+  `crates/hex-types/tests/core_proof.rs` memberi program yang sama ke type
+  checker.
+- **Beda dengan Hex:** tidak ada celah yang ditemukan. Di beberapa tempat Hex
+  menolak lebih banyak dari yang perlu, dan `recheck.rs` memeriksa sedikit
+  lebih longgar daripada `check.rs`. Daftarnya di `proof/README.md`.
+- **Batas:** yang dibuktikan aturannya, bukan compiler-nya. Kedua bagian belum
+  disambung dengan teorema. Di luar bukti: task, trait, record, `float`, apa
+  yang dilepas saat panic, loop di bagian hitungan referensi, dan penghematan
+  di `rc.rs` (`reuse`, `specialize`, `lend_reads`). Daftar lengkapnya di
+  `proof/README.md`.
+- **Yang perlu dijaga:** kalau aturan tipe di `recheck.rs` atau `escape.rs`,
+  atau aturan `inc` dan `dec` di `rc.rs` berubah, `proof/` ikut diperiksa.
+  Tidak ada mesin yang mencocokkan keduanya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`. Workflow-nya
+  belum pernah berjalan di GitHub.
