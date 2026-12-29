@@ -1250,6 +1250,7 @@ impl Builder<'_, '_> {
         let mut params = vec![inner.var(Ty::Obj)];
         params.extend(types.iter().map(|ty| inner.var(*ty)));
         body(&mut inner, &params[1..], ret);
+        let boxes = std::mem::take(&mut inner.box_vars);
         let (vars, body) = inner.into_parts();
         let code = self.cx.add(Function {
             name: name.to_string(),
@@ -1262,6 +1263,7 @@ impl Builder<'_, '_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes,
         });
         let address = self.let_(U64, Value::FuncAddr(code));
         self.construct_fields(0, vec![address])
@@ -1318,6 +1320,7 @@ impl Builder<'_, '_> {
                     entry_cleanup: Vec::new(),
                     parts: Vec::new(),
                     borrowed: Vec::new(),
+                    boxes: Vec::new(),
                 });
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
@@ -1375,6 +1378,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -1403,6 +1407,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -1438,6 +1443,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code

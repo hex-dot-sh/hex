@@ -117,6 +117,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let mut codes = Vec::new();
@@ -174,6 +175,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let mut builder = Builder::new(self, name, HashMap::new());
         builder.vars = vars;
@@ -221,6 +223,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let mut builder = Builder::new(self, name, HashMap::new());
@@ -276,6 +279,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let name = self.program.functions[func.0 as usize].name.clone();

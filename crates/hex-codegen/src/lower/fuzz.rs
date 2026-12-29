@@ -255,6 +255,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let fn_name = self.program.functions[func.0 as usize].name.clone();
         let mut b = Builder::new(self, fn_name, HashMap::new());

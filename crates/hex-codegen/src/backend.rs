@@ -1755,7 +1755,7 @@ impl Emit<'_> {
             }
             Stmt::Shape(..) => {}
             Stmt::Cover(index) => self.cover(b, *index),
-            Stmt::Free(var) => {
+            Stmt::Free(var, _) => {
                 let object = self.get(b, *var).expect("an object");
                 self.call_runtime(b, "hex_free", &[object]);
             }
@@ -2107,7 +2107,7 @@ impl Emit<'_> {
                 Some(object)
             }
             Value::Reset(_) => unreachable!("expanded by rc"),
-            Value::Emptied(object) => {
+            Value::Emptied(object, _) => {
                 let object = self.get(b, *object).expect("an object");
                 let none = b.ins().iconst(pointer, 0);
                 b.ins().store(flags, none, object, DROP_OFFSET);

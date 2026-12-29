@@ -12,6 +12,7 @@
 //! parameter the function only reads is borrowed instead (T82): it owns
 //! nothing, and the caller keeps the reference.
 
+use std::collections::HashSet;
 use std::fmt::{self, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -81,6 +82,10 @@ pub struct Program {
     /// The elements of long array literals of constants, as read-only
     /// data that a new array copies (T256, D241).
     pub tables: Vec<Table>,
+    /// The functions that count references themselves, which
+    /// [`crate::rc`] leaves as they are: the drop functions, and the
+    /// derived ones, which borrow every parameter.
+    pub uncounted: HashSet<FuncId>,
 }
 
 /// The elements of an array literal of constants (T256): each stored as
@@ -141,6 +146,11 @@ pub struct Function {
     /// reference, and the function neither releases them nor lists them
     /// to release on a panic. Set by [`crate::rc::insert_all`].
     pub borrowed: Vec<VarId>,
+    /// The variables that hold the box of a `let mut` a closure changes,
+    /// whose one field is changed in place whoever else holds the box
+    /// ([`Value::Unbox`]). Only [`crate::recount`] reads it: no code
+    /// depends on it.
+    pub boxes: Vec<VarId>,
     /// The types of the values the function returns after its first, of
     /// type `ret` (D309): empty but for the copies [`crate::parts`] makes,
     /// which return a constructor's tag and then its fields. A `return`
@@ -285,9 +295,10 @@ pub enum Stmt {
     Shape(VarId, Vec<Ty>),
     /// Frees the object in the variable without running its drop
     /// function: the variable held its only reference, and its fields
-    /// were released or taken over already (T83). Added by
+    /// were released or taken over already (T83). The types are how its
+    /// fields are stored, as [`Stmt::Shape`] told them. Added by
     /// [`crate::rc::insert`].
-    Free(VarId),
+    Free(VarId, Vec<Ty>),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
     /// Marks coverage counter `index` ([`Program::cover`]): adds 1 to it
@@ -333,8 +344,9 @@ pub enum Value {
     Reset(VarId),
     /// The memory of the unique object in the variable, whose fields were
     /// released or taken over: its drop function is cleared, so that
-    /// releasing it only frees it. Takes over the variable.
-    Emptied(VarId),
+    /// releasing it only frees it. Takes over the variable. The types are
+    /// how the fields were stored.
+    Emptied(VarId, Vec<Ty>),
     /// A token with no memory: a static object, which counting ignores and
     /// a constructor does not build in.
     NoReuse,
@@ -654,7 +666,7 @@ impl Value {
                 };
                 fields.iter().chain(token).map(|v| (*v, true)).collect()
             }
-            Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
+            Value::Reset(v) | Value::Emptied(v, _) => vec![(*v, true)],
             Value::Tag(var) | Value::Bare(var, _) | Value::Part(var, _) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
             Value::Neg(v, _)
@@ -771,7 +783,7 @@ fn block(
                         }
                     }
                     Value::Reset(v) => write!(line, "reset {}", var(v)),
-                    Value::Emptied(v) => write!(line, "emptied {}", var(v)),
+                    Value::Emptied(v, _) => write!(line, "emptied {}", var(v)),
                     Value::NoReuse => write!(line, "no memory"),
                     Value::Tag(v) => write!(line, "tag {}", var(v)),
                     Value::Bare(v, none) => write!(line, "bare tag {}, none {none:#x}", var(v)),
@@ -824,7 +836,7 @@ fn block(
                 let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
                 line = format!("shape {}: {}", var(v), fields.join(", "))
             }
-            Stmt::Free(v) => line = format!("free {}", var(v)),
+            Stmt::Free(v, _) => line = format!("free {}", var(v)),
             Stmt::Cover(index) => line = format!("cover {index}"),
             Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),
             Stmt::Break => line = "break".to_string(),
@@ -895,6 +907,25 @@ fn location(program: &Program, at: LocId, op: ArithOp) -> String {
             format!(" at {}:{}", at.line, at.col)
         }
     }
+}
+
+/// A function of `program` as text.
+pub fn show_function(program: &Program, function: &Function) -> String {
+    Show(program, function).to_string()
+}
+
+/// A statement of `function` as text: its first line, for one that holds
+/// others.
+pub fn show_stmt(program: &Program, function: &Function, stmt: &Stmt) -> String {
+    struct One<'a>(&'a Program, &'a Function, &'a Stmt);
+    impl fmt::Display for One<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            block(f, self.0, self.1, std::slice::from_ref(self.2), 0)
+        }
+    }
+    let text = One(program, function, stmt).to_string();
+    let line = text.lines().next().unwrap_or_default();
+    line.trim_end_matches(" {").to_string()
 }
 
 /// A function, with the names of the functions it calls.

@@ -400,6 +400,7 @@ impl Builder<'_, '_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, self.subst.clone());
         inner.file = self.file;

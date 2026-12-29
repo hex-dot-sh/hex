@@ -443,6 +443,7 @@ impl<'a> Pass<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         Some((slot, func))
     }

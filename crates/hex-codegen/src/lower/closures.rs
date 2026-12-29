@@ -424,6 +424,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key.to_string(), code);
         code
@@ -520,6 +521,7 @@ impl Builder<'_, '_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         })
     }
 
@@ -573,6 +575,7 @@ impl Builder<'_, '_> {
             inner.locals.insert(*id, var);
             if *shared {
                 inner.boxes.insert(*id);
+                inner.box_vars.push(var);
             }
         }
         if let Some(id) = itself {
@@ -611,9 +614,11 @@ impl Builder<'_, '_> {
         }
         inner.cover_body(&function.body);
         inner.tail(&function.body);
+        let boxes = std::mem::take(&mut inner.box_vars);
         let (vars, body) = inner.into_parts();
         let target = &mut self.cx.program.functions[code.0 as usize];
         target.params = params;
+        target.boxes = boxes;
         target.vars = vars;
         target.body = body;
     }
@@ -695,6 +700,7 @@ impl Builder<'_, '_> {
         if self.cx.boxed.contains(&id) {
             let boxed = self.construct_fields(0, vec![var]);
             self.boxes.insert(id);
+            self.box_vars.push(boxed);
             self.locals.insert(id, boxed);
         } else {
             self.locals.insert(id, var);

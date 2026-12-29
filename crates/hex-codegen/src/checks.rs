@@ -76,7 +76,7 @@ impl Facts {
                     Value::Runtime(symbol, args) if symbol.ends_with("_is_unique") => {
                         facts.changed.extend(args.iter().copied());
                     }
-                    Value::Reset(x) | Value::Emptied(x) => {
+                    Value::Reset(x) | Value::Emptied(x, _) => {
                         facts.changed.insert(*x);
                     }
                     _ => {}
