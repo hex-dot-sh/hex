@@ -126,9 +126,10 @@ fn mutants(root: &Path, folder: &Path, seed: u64) -> bool {
 }
 
 /// Whether `text` is a program with a `main`, and names no module that
-/// reaches outside.
+/// reaches outside. Nor one that writes to stderr, where a leak is told.
 fn runs_alone(text: &str) -> bool {
     text.contains("pub let main")
+        && !text.contains("Console.error")
         && OUTSIDE.iter().all(|module| {
             !(text.match_indices(module)).any(|(at, _)| {
                 let name = |c: char| c.is_alphanumeric() || c == '_';
@@ -146,6 +147,10 @@ enum Verdict {
 }
 
 fn verdict(text: &str) -> Verdict {
+    // Only `hex build` has the files a program reads as it is built.
+    if text.contains("Fs.embed") {
+        return Verdict::Refused;
+    }
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     if !parsed.diagnostics.is_empty() {
