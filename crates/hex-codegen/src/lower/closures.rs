@@ -17,6 +17,9 @@
 //! A local binding with a generic type (`let pair = x => (x, x)`, `let cmp
 //! = compare`) is lowered where it is used, once per use, with that use's
 //! types; a local `let rec` function calls itself through its own closure.
+//! The functions of `let rec f = ... and g = ...` all capture what any of
+//! them uses, so each can make the closures of the others from its own:
+//! none holds another, which would be a cycle that nothing releases.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -42,6 +45,8 @@ pub(super) struct Lazy {
     pub value: Rc<Expr>,
     /// Its own name, for a `let rec` function.
     pub itself: Option<DefId>,
+    /// The functions of its `let rec`, itself too, when they are several.
+    pub group: Rc<[(DefId, Rc<Expr>)]>,
     /// The pattern that binds the name, when it takes the value apart, and
     /// the types of what the name does not decide.
     pub part_of: Option<Rc<PartOf>>,
@@ -51,6 +56,43 @@ pub(super) struct Lazy {
 pub(super) struct PartOf {
     pub pattern: Pattern,
     pub others: Vec<(TyVar, Type)>,
+}
+
+impl Lazy {
+    /// `value`, which is not part of a `let rec`.
+    pub(super) fn new(value: Rc<Expr>, part_of: Option<Rc<PartOf>>) -> Self {
+        Self {
+            value,
+            itself: None,
+            group: Rc::new([]),
+            part_of,
+        }
+    }
+}
+
+/// A function that a closure is made for: the name it calls itself by, if
+/// it is a local `let rec` function, and where it is written.
+#[derive(Clone, Copy)]
+pub(super) struct Member<'e> {
+    pub itself: Option<DefId>,
+    pub span: Span,
+    pub function: &'e hex_syntax::ast::Function,
+}
+
+/// The functions of a local `let rec`, or `None` for what the checker has
+/// refused already.
+pub(super) fn members(group: &[(DefId, Rc<Expr>)]) -> Option<Vec<Member<'_>>> {
+    group
+        .iter()
+        .map(|(id, value)| match &value.kind {
+            ExprKind::Function(function) => Some(Member {
+                itself: Some(*id),
+                span: value.span,
+                function,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What [`walk`] visits.
@@ -409,27 +451,30 @@ impl Builder<'_, '_> {
         itself: Option<DefId>,
         subst: HashMap<hex_types::TyVar, Type>,
     ) -> VarId {
-        let ty = self
-            .cx
-            .unfold(&substitute(&self.cx.expr_type(span), &subst));
-        let Type::Fun(param_types, ret) = ty else {
-            self.cx.unsupported("this closure", "T45", span);
-            return self.unit();
+        let member = Member {
+            itself,
+            span,
+            function,
         };
-        let ret_type = *ret;
-        // A closure given to `Shared.modify` returns a pair: its result and
-        // its parameter's last value (D56).
-        let gives_back = self.cx.checked.gives_back.contains(&span);
-        let ret = if gives_back {
-            Ty::Obj
-        } else {
-            self.cx.ty(&ret_type, span)
-        };
+        self.closures(&[member], subst)[0]
+    }
 
-        // The values to capture, in the order they are first used.
+    /// New closures for the functions of `group`, which know each other by
+    /// name: one function, or those of a local `let rec` with `and`.
+    pub(super) fn closures(
+        &mut self,
+        group: &[Member],
+        subst: HashMap<hex_types::TyVar, Type>,
+    ) -> Vec<VarId> {
+        // The values to capture, in the order they are first used: what any
+        // of the functions uses, for each of them.
         let mut ids = Vec::new();
-        self.captures(&function.body, itself, &mut ids, &mut HashSet::new());
-        let changed = self.cx.changed(&function.body);
+        let mut seen: HashSet<DefId> = group.iter().filter_map(|m| m.itself).collect();
+        let mut changed = HashSet::new();
+        for member in group {
+            self.captures(&member.function.body, None, &mut ids, &mut seen);
+            changed.extend(self.cx.changed(&member.function.body));
+        }
         let mut values = Vec::new();
         let mut captured = Vec::new();
         for id in ids {
@@ -443,21 +488,75 @@ impl Builder<'_, '_> {
             captured.push((id, self.vars[value.0 as usize], shared));
             values.push(value);
         }
+        let codes: Vec<FuncId> = group.iter().map(|m| self.declare_closure(m)).collect();
+        for (i, member) in group.iter().enumerate() {
+            self.closure_code(i, group, &codes, &captured, subst.clone(), member);
+        }
+        codes
+            .into_iter()
+            .map(|code| self.closure_holding(code, &values))
+            .collect()
+    }
 
-        let (line, col) = self.cx.line_col(span);
-        let name = format!("{}.closure@{line}:{col}", self.name);
-        let code = self.cx.add(IrFunction {
-            name: name.clone(),
+    /// The closure whose code is `code`, with what it captured.
+    fn closure_holding(&mut self, code: FuncId, captured: &[VarId]) -> VarId {
+        let address = self.let_(U64, Value::FuncAddr(code));
+        let mut parts = vec![address];
+        parts.extend(captured);
+        self.construct_fields(0, parts)
+    }
+
+    /// The code of the closure `member`, without a body yet.
+    fn declare_closure(&mut self, member: &Member) -> FuncId {
+        let (line, col) = self.cx.line_col(member.span);
+        self.cx.add(IrFunction {
+            name: format!("{}.closure@{line}:{col}", self.name),
             export: None,
             conv: Conv::Hex,
             params: Vec::new(),
-            ret,
+            ret: Ty::Unit,
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
-        });
+        })
+    }
+
+    /// The body of `codes[at]`, the code of `member`, which is `group[at]`.
+    fn closure_code(
+        &mut self,
+        at: usize,
+        group: &[Member],
+        codes: &[FuncId],
+        captured: &[(DefId, Ty, bool)],
+        subst: HashMap<hex_types::TyVar, Type>,
+        member: &Member,
+    ) {
+        let Member {
+            itself,
+            span,
+            function,
+        } = *member;
+        let code = codes[at];
+        let ty = self
+            .cx
+            .unfold(&substitute(&self.cx.expr_type(span), &subst));
+        let Type::Fun(param_types, ret) = ty else {
+            return self.cx.unsupported("this closure", "T45", span);
+        };
+        let ret_type = *ret;
+        // A closure given to `Shared.modify` returns a pair: its result and
+        // its parameter's last value (D56).
+        let gives_back = self.cx.checked.gives_back.contains(&span);
+        let ret = if gives_back {
+            Ty::Obj
+        } else {
+            self.cx.ty(&ret_type, span)
+        };
+        self.cx.program.functions[code.0 as usize].ret = ret;
+
+        let name = self.cx.program.functions[code.0 as usize].name.clone();
         let mut inner = Builder::new(self.cx, name, subst);
         inner.file = self.file;
         inner.lazy = self.lazy.clone();
@@ -467,15 +566,29 @@ impl Builder<'_, '_> {
         stored.extend(captured.iter().map(|(_, ty, _)| *ty));
         let slots = slots(&stored);
         inner.shape(env, &stored);
-        for (i, (id, ty, shared)) in captured.into_iter().enumerate() {
-            let var = inner.field(env, slots[i + 1], ty);
-            inner.locals.insert(id, var);
-            if shared {
-                inner.boxes.insert(id);
+        let mut held = Vec::new();
+        for (i, (id, ty, shared)) in captured.iter().enumerate() {
+            let var = inner.field(env, slots[i + 1], *ty);
+            held.push(var);
+            inner.locals.insert(*id, var);
+            if *shared {
+                inner.boxes.insert(*id);
             }
         }
         if let Some(id) = itself {
             inner.locals.insert(id, env);
+        }
+        if group.len() > 1 {
+            let used = inner.used(&function.body);
+            for (other, code) in group.iter().zip(codes) {
+                match other.itself {
+                    Some(id) if other.itself != itself && used.contains(&id) => {
+                        let closure = inner.closure_holding(*code, &held);
+                        inner.locals.insert(id, closure);
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut params = vec![env];
         params.extend(inner.params(function, &param_types, &[]));
@@ -503,22 +616,10 @@ impl Builder<'_, '_> {
         target.params = params;
         target.vars = vars;
         target.body = body;
-
-        let address = self.let_(U64, Value::FuncAddr(code));
-        let mut parts = vec![address];
-        parts.extend(values);
-        self.construct_fields(0, parts)
     }
 
-    /// Adds to `ids` the variables of this function that `body` uses,
-    /// through the local generic functions it uses too.
-    fn captures(
-        &self,
-        body: &Expr,
-        itself: Option<DefId>,
-        ids: &mut Vec<DefId>,
-        seen: &mut HashSet<DefId>,
-    ) {
+    /// The variables and functions `body` names, in the order it does.
+    fn used(&self, body: &Expr) -> Vec<DefId> {
         let mut found = Vec::new();
         walk(body, &mut |node| {
             let span = match node {
@@ -533,7 +634,19 @@ impl Builder<'_, '_> {
                 found.push(*id);
             }
         });
-        for id in found {
+        found
+    }
+
+    /// Adds to `ids` the variables of this function that `body` uses,
+    /// through the local generic functions it uses too.
+    fn captures(
+        &self,
+        body: &Expr,
+        itself: Option<DefId>,
+        ids: &mut Vec<DefId>,
+        seen: &mut HashSet<DefId>,
+    ) {
+        for id in self.used(body) {
             if Some(id) == itself || !seen.insert(id) {
                 continue;
             }
@@ -541,8 +654,20 @@ impl Builder<'_, '_> {
                 ids.push(id);
             } else if let Some(lazy) = self.lazy.get(&id) {
                 let lazy = lazy.clone();
-                self.captures(&lazy.value, lazy.itself, ids, seen);
+                self.captures_of(&lazy, ids, seen);
             }
+        }
+    }
+
+    /// [`Self::captures`] for a generic function, and those of its `let
+    /// rec`.
+    fn captures_of(&self, lazy: &Lazy, ids: &mut Vec<DefId>, seen: &mut HashSet<DefId>) {
+        if lazy.group.is_empty() {
+            return self.captures(&lazy.value, lazy.itself, ids, seen);
+        }
+        seen.extend(lazy.group.iter().map(|(id, _)| *id));
+        for (_, value) in lazy.group.iter() {
+            self.captures(value, None, ids, seen);
         }
     }
 
@@ -611,7 +736,7 @@ impl Builder<'_, '_> {
                 self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
             }
             let mut uses = Vec::new();
-            self.captures(&lazy.value, lazy.itself, &mut uses, &mut HashSet::new());
+            self.captures_of(&lazy, &mut uses, &mut HashSet::new());
             if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
                 let name = self.cx.res.def(*id).name.clone();
                 self.cx.unsupported(
@@ -634,6 +759,12 @@ impl Builder<'_, '_> {
                 self.locals = locals;
                 self.subst = outer;
                 return value.unwrap_or_else(|| self.unit());
+            }
+            if let Some(at) = lazy.group.iter().position(|(other, _)| *other == id) {
+                return match members(&lazy.group) {
+                    Some(group) => self.closures(&group, subst)[at],
+                    None => self.unit(),
+                };
             }
             if let ExprKind::Function(function) = &lazy.value.kind {
                 return self.closure(lazy.value.span, function, lazy.itself, subst);

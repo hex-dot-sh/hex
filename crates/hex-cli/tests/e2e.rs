@@ -19802,6 +19802,72 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn local_functions_call_each_other() {
+    // `let rec f = ... and g = ...` inside a function (reference §5): kept,
+    // passed on, run in tasks, generic, and one group inside another; none
+    // of the closures leaks, though each can call the others.
+    let run = run(
+        "localrec",
+        r##"type rec tree = Leaf(int) | Node(array<tree>)
+let depth = (t: tree, names: array<string>): (int, string) => {
+  let tag = names->Array.join("/")
+  let rec one = (t: tree): int => switch t { | Leaf(_) => String.length(tag) | Node(ts) => 1 + many(ts, 0, 0) }
+  and many = (ts: array<tree>, i: int, best: int): int => if i == ts->Array.length { best } else { many(ts, i + 1, Math.max(best, one(ts->Array.unsafeGet(i)))) }
+  (one(t), tag)
+}
+let rec x = (n: int): int => if n <= 0 { 0 } else { p(n, n) + q(n, n) }
+and p = (n: int, m: int): int => if m <= 0 { y(n - 1) } else { q(n, m - 1) }
+and q = (n: int, m: int): int => if m <= 0 { n } else { p(n, m - 1) }
+and y = (n: int): int => if n <= 0 { 1 } else { x(n - 1) }
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let k = "three"
+  let rec even = (n: int): bool => if n == 0 { k == "three" } else { odd(n - 1) }
+  and odd = (n: int): bool => if n == 0 { false } else { even(n - 1) }
+  Console.log(`${even(10)} ${odd(7)} ${even(7)} ${even(1000000)}`)
+  Console.log(depth(Node([Leaf(1), Node([Leaf(2), Node([])])]), ["a", "bcd"]))
+  // Kept, passed on, and given to a task after the function's own value is gone.
+  let make = (base: array<int>): array<int => string> => {
+    let rec a = (n: int): string => if n <= 0 { `a${base}` } else { `a${b(n - 1)}` }
+    and b = (n: int): string => if n <= 0 { `b${base->Array.length}` } else { [n - 1]->Array.map(m => `b${c(m)}${a(0)}`)->Array.join("") }
+    and c = (n: int): string => { let f = if n % 2 == 0 { a } else { b }
+      f(n - 1) }
+    [a, b, c]
+  }
+  let fs = make([1, 2, 3])
+  Console.log(fs->Array.map(f => f(5)))
+  Console.log(Task.map([1, 2, 3, 4], i => fs->Array.map(f => f(i))->Array.join(",")))
+  // Generic, at two types.
+  let rec flip = (xs: array<'a>, n: int, out: array<'a>): array<'a> => if n == 0 { out } else { flop(xs, n - 1, Array.concat([xs->Array.unsafeGet(n - 1)], out)) }
+  and flop = (xs, n, out) => if n == 0 { out } else { flip(xs, n - 1, Array.concat(out, [xs->Array.unsafeGet(n - 1)])) }
+  Console.log(flip([1, 2, 3, 4], 4, []))
+  Console.log(flop(["a", "b", "c"], 3, []))
+  // A variable that one of them changes.
+  let seen: Shared.t<array<string>> = Shared.make([])
+  let rec down = (n: int): unit => if n > 0 { seen->Shared.modify((mut s) => s->Array.push(`d${n}`))
+    up(n - 1) }
+  and up = (n: int): unit => if n > 0 { seen->Shared.modify((mut s) => s->Array.push(`u${n}`))
+    down(n - 1) }
+  down(5)
+  up(2)
+  Console.log(seen->Shared.get)
+  // One in the other, with the names of the outer.
+  Console.log([x(1), x(2), x(5), y(6)])
+  let rec x = (n: int): int => { 
+    let rec p = (m: int): int => if m <= 0 { y(n - 1) } else { q(m - 1) }
+    and q = (m: int): int => if m <= 0 { n } else { p(m - 1) }
+    if n <= 0 { 0 } else { p(n) + q(n) } }
+  and y = (n: int): int => if n <= 0 { 1 } else { x(n - 1) }
+  Console.log([x(1), x(2), x(5), y(6)])
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn a_cancelled_task_gives_back_what_it_took_of_a_database() {
     // A place in a `Sql.Pool` was lost for good when the task that had it
     // was cancelled, by a `Task.timeout` around a query for one: after

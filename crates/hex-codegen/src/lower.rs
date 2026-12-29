@@ -2470,7 +2470,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 StmtKind::Expr(e) => Some(self.expr(e)),
                 StmtKind::LetRec(bindings) => {
-                    self.local_rec(bindings, stmt.span);
+                    self.local_rec(bindings);
                     None
                 }
                 StmtKind::Open(_) => None,
@@ -2558,33 +2558,42 @@ impl<'a, 'b> Builder<'a, 'b> {
         (self.cx.local_type(id)).is_some_and(|scheme| !scheme.vars.is_empty())
     }
 
-    /// A local `let rec f = ...`, which calls itself through its closure.
-    fn local_rec(&mut self, bindings: &[RecBinding], span: Span) {
-        let [binding] = bindings else {
-            return self.cx.unsupported(
-                "mutually recursive local functions",
-                "a later milestone",
-                span,
-            );
-        };
-        let ExprKind::Function(function) = &binding.value.kind else {
+    /// A local `let rec f = ... and g = ...`: functions that call each
+    /// other, and themselves, through their closures.
+    fn local_rec(&mut self, bindings: &[RecBinding]) {
+        let group: Option<std::rc::Rc<[_]>> = bindings
+            .iter()
+            .map(|binding| {
+                let id = self.cx.res.bindings.get(&binding.name.span)?;
+                Some((*id, std::rc::Rc::new(binding.value.clone())))
+            })
+            .collect();
+        let Some(group) = group else { return };
+        let Some(members) = closures::members(&group) else {
             return;
         };
-        let Some(&id) = self.cx.res.bindings.get(&binding.name.span) else {
-            return;
-        };
-        if self.generic(id) {
-            let lazy = closures::Lazy {
-                value: std::rc::Rc::new(binding.value.clone()),
-                itself: Some(id),
-                part_of: None,
-            };
-            self.lazy.insert(id, lazy);
+        // The types of all of them are found together, so a use of one with
+        // a generic type makes the others at its types too.
+        if group.iter().any(|(id, _)| self.generic(*id)) {
+            for (id, value) in group.iter() {
+                let lazy = closures::Lazy {
+                    value: value.clone(),
+                    itself: Some(*id),
+                    group: match group.len() {
+                        1 => std::rc::Rc::new([]),
+                        _ => group.clone(),
+                    },
+                    part_of: None,
+                };
+                self.lazy.insert(*id, lazy);
+            }
             return;
         }
         let subst = self.subst.clone();
-        let closure = self.closure(binding.value.span, function, Some(id), subst);
-        self.locals.insert(id, closure);
+        let made = self.closures(&members, subst);
+        for ((id, _), closure) in group.iter().zip(made) {
+            self.locals.insert(*id, closure);
+        }
     }
 
     /// `let pattern = value else { ... }`: the names are bound after it.

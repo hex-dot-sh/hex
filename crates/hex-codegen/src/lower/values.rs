@@ -87,14 +87,10 @@ impl Lowerer<'_> {
                 })),
             };
             let value = Rc::new(value.clone());
-            found.extend(ids.into_iter().map(|id| {
-                let lazy = Lazy {
-                    value: value.clone(),
-                    itself: None,
-                    part_of: part_of.clone(),
-                };
-                (id, lazy)
-            }));
+            found.extend(
+                ids.into_iter()
+                    .map(|id| (id, Lazy::new(value.clone(), part_of.clone()))),
+            );
         }
         found
     }

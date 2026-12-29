@@ -102,11 +102,8 @@ impl Builder<'_, '_> {
             {
                 if omitted.contains(&label.text) {
                     if let Some(&id) = self.cx.res.bindings.get(&label.span) {
-                        let lazy = super::closures::Lazy {
-                            value: std::rc::Rc::new(value.clone()),
-                            itself: None,
-                            part_of: None,
-                        };
+                        let value = std::rc::Rc::new(value.clone());
+                        let lazy = super::closures::Lazy::new(value, None);
                         self.lazy.insert(id, lazy);
                     }
                     continue;
