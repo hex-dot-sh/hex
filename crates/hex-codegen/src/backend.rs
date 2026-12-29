@@ -362,14 +362,19 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
-    // A stack on Windows grows page by page as it is touched, so a large
-    // frame touches each of its pages in order (D398).
-    if target.os == Os::Windows {
-        flags
-            .set("enable_probestack", "true")
-            .and_then(|()| flags.set("probestack_strategy", "inline"))
-            .map_err(|e| e.to_string())?;
-    }
+    // A large frame touches the stack at each step of this many bytes, so
+    // none passes the guard below the stack untouched (D428). A stack on
+    // Windows grows page by page as it is touched, so there it is each of
+    // the frame's pages (D398).
+    let step = match target.os {
+        Os::Windows => 4 << 10,
+        _ => task::PROBE_STEP,
+    };
+    flags
+        .set("enable_probestack", "true")
+        .and_then(|()| flags.set("probestack_strategy", "inline"))
+        .and_then(|()| flags.set("probestack_size_log2", &step.ilog2().to_string()))
+        .map_err(|e| e.to_string())?;
     let isa = if target.native {
         cranelift_native::builder().map_err(|e| e.to_string())?
     } else {
@@ -2329,4 +2334,22 @@ pub fn symbols(program: &Program) -> Vec<String> {
             None => symbol_name(index, &function.name),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_frame_touches_the_guard_below_the_stack() {
+        // D428: a frame larger than the guard would pass it untouched and
+        // write over the stack of another task.
+        for name in ["aarch64-macos", "x86_64-linux"] {
+            let target = Target::parse(name).expect(name);
+            let isa = isa_for(Opt::None, target).unwrap();
+            let flags = isa.flags();
+            assert!(flags.enable_probestack(), "{name}");
+            assert_eq!(1 << flags.probestack_size_log2(), task::PROBE_STEP);
+        }
+    }
 }

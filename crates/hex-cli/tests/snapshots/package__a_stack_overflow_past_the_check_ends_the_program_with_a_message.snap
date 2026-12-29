@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "String::from_utf8_lossy(&deep.stderr)"
+---
+panic: stack overflow
+  a function called here needs more than 64 KB of stack, so this ends the program and not only its task

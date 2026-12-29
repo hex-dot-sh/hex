@@ -121,6 +121,29 @@ pub fn flush_stdout() {
     stdout().flush();
 }
 
+/// Writes what standard output has buffered and then `bytes` to standard
+/// error, from the handler of a fault: with nothing but `write`, and
+/// without what is buffered when the lock stays taken, as by the function
+/// that failed.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn last_words(bytes: &[u8]) {
+    use std::sync::TryLockError;
+    for _ in 0..50 {
+        let out = match STDOUT.try_lock() {
+            Ok(out) => out,
+            Err(TryLockError::Poisoned(out)) => out.into_inner(),
+            // Another thread writes: a moment.
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
+        crate::system::write_all(1, &out.bytes);
+        break;
+    }
+    crate::system::write_all(2, bytes);
+}
+
 /// Writes `bytes` to standard error, after standard output.
 pub fn write_stderr(bytes: &[u8]) {
     flush_stdout();

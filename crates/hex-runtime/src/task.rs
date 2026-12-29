@@ -69,6 +69,12 @@ const GUARD: usize = 64 << 10;
 /// reaching the guard page.
 pub const RED_ZONE: usize = 64 << 10;
 
+/// A function whose frame is larger than this touches the stack once in
+/// every so many bytes before it uses it (D428). Its frame may be larger
+/// than [`RED_ZONE`], so its own check comes too late; it then touches the
+/// guard, however large it is, and [`crate::signal`] ends the program.
+pub const PROBE_STEP: usize = RED_ZONE;
+
 /// A stack pointer whose offset in its region is below this has overflowed.
 pub const STACK_CHECK: usize = STACK_FLOOR + RED_ZONE;
 
@@ -665,6 +671,18 @@ thread_local! {
 #[inline(never)]
 pub(crate) fn running() -> Option<Running> {
     RUNNING.with(Cell::get)
+}
+
+/// Whether `address` is in the guard below the stack of the task that runs
+/// on this thread. Only reads, so a signal handler may ask.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn in_guard(address: usize) -> bool {
+    running().is_some_and(|running| {
+        // SAFETY: the running task lives while it runs, and nothing moves
+        // its stack.
+        let base = unsafe { (*running.task).stack.base } as usize;
+        (base..base + GUARD).contains(&address)
+    })
 }
 
 /// The bytes of stack left below the caller before the red zone of its

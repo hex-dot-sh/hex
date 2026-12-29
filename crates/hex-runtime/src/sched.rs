@@ -569,6 +569,8 @@ pub(crate) fn settle_yielded(task: &Task) {
 }
 
 fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
+    #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+    let _overflow = crate::signal::Alternate::new();
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), worker, index))));
     let mut tick = 0u32;
     // The blocking calls this worker has made.

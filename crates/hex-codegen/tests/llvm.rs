@@ -337,3 +337,18 @@ fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
     let (_, whole) = passed("aarch64-linux");
     assert!(whole >= 4, "{whole} whole");
 }
+
+#[test]
+fn a_large_frame_touches_the_guard_below_the_stack() {
+    // D428: a frame larger than the guard would pass it untouched and
+    // write over the stack of another task. LLVM touches each step of it.
+    let text = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let ir = ir(text);
+    let step = hex_runtime::task::PROBE_STEP;
+    for attribute in [
+        "\"probe-stack\"=\"inline-asm\"".to_string(),
+        format!("\"stack-probe-size\"=\"{step}\""),
+    ] {
+        assert!(ir.contains(&attribute), "{ir}");
+    }
+}

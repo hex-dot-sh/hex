@@ -215,6 +215,8 @@ Masih di sini (2026-11-14):
 | D424 | dibuat, menunggu tinjauan | Pemeriksa kedua untuk sisa aturan tipe: closure yang mengubah variabel, trait bawaan, `switch`, anotasi, dan pasangan yang tidak ditulis tipe |
 | D425 | dibuat, menunggu tinjauan | kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread (`scripts/loom.py`, `loom.yml`) |
 | D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
+| D427 | dibuat, menunggu tinjauan | Nilai top-level yang mungkin membaca nilai yang belum dihitung adalah error, bukan diurutkan ulang (melengkapi D15) |
+| D428 | dibuat, menunggu tinjauan | Fungsi yang butuh lebih dari 64 KB stack mengakhiri program dengan pesan, bukan hanya task-nya (melengkapi D46) |
 
 ---
 
@@ -13467,3 +13469,42 @@ dijawab D377 (`0.1.0-pre.1`).
   Tidak ada mesin yang mencocokkan keduanya.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`. Workflow-nya
   belum pernah berjalan di GitHub.
+
+## [2026-12-29] D427. Nilai top-level yang dibaca sebelum dihitung
+- **Konteks:** nilai top-level dihitung menurut urutan teks, dan modul yang
+  dipakai lebih dulu (D15). Nama yang dideklarasikan di bawah tidak dikenal,
+  jadi pembacaan terlalu awal lewat nama tidak mungkin. Tetapi `impl` dan
+  derive berjalan di tempat trait-nya dipakai, tanpa disebut di sana. `let
+  early = Go.go(3)` di atas `let later = ...` yang dibaca `impl Go for int`
+  membaca referensi null (segfault), atau angka 0 yang sesudahnya 42.
+- **Opsi:** (a) error yang menunjuk kedua nilai; (b) compiler mengurutkan ulang
+  nilainya; (c) nilai dihitung saat pertama kali dibaca.
+- **Yang dibuat:** (a). `crates/hex-codegen/src/order.rs` mengikuti setiap nilai
+  lewat semua fungsi yang mungkin ia jalankan. (b) mengubah urutan efek yang
+  ditulis pengguna, dan (c) menambah cek di setiap pembacaan.
+- **Batas:** fungsi yang hanya disimpan dianggap mungkin dipanggil, jadi
+  sebagian program yang sebenarnya benar juga ditolak. Tidak ada satu pun di
+  1.549 program repo ini yang ditolak karenanya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D428. Stack overflow di fungsi dengan frame besar
+- **Konteks:** setiap fungsi mengecek di awalnya bahwa masih ada 64 KB stack
+  (D46). Fungsi yang frame-nya sendiri lebih besar dari itu (ribuan nilai hidup
+  sekaligus, atau fungsi Rust yang rekursif) melewati cek itu dan menyentuh
+  penjaga di bawah stack: bus error tanpa pesan, dan stdout yang masih di
+  buffer hilang. Frame di atas 1 MB bahkan bisa melompati penjaganya dan
+  menulis di stack task lain; itu belum pernah terlihat, tetapi tidak ada yang
+  mencegahnya di macOS dan Linux.
+- **Yang dibuat:**
+  - Frame di atas 64 KB menyentuh stack setiap 64 KB sebelum dipakai, di
+    Cranelift dan LLVM. Sebesar apa pun, ia pasti menyentuh penjaga.
+  - Runtime menangkap SIGSEGV dan SIGBUS di stack cadangan setiap worker. Kalau
+    alamatnya di penjaga stack task yang sedang berjalan, ia menulis isi stdout,
+    `panic: stack overflow`, dan keluar dengan 101. Fault lain tetap seperti
+    sebelumnya.
+- **Yang berbeda dari D46:** seluruh program berakhir, bukan hanya task-nya,
+  karena tidak ada frame yang bisa di-unwind dari sana.
+- **Opsi lain:** ukuran frame dibaca setelah kode dibuat, lalu fungsi itu diberi
+  pembungkus yang mengecek ukuran sebenarnya. Panic-nya lalu tetap milik task,
+  dengan kompilasi kedua di kedua backend untuk kasus yang sangat jarang.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

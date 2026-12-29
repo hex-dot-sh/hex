@@ -685,6 +685,15 @@ impl<'ctx> Gen<'ctx> {
             AttributeLoc::Function,
             self.string_attribute("frame-pointer", "all"),
         );
+        // A large frame touches the stack at each step, as in debug builds
+        // (D428). On Windows LLVM has it touch each page by itself.
+        if self.os != Os::Windows {
+            let step = task::PROBE_STEP.to_string();
+            for (name, set) in [("probe-stack", "inline-asm"), ("stack-probe-size", &step)] {
+                let attribute = self.string_attribute(name, set);
+                value.add_attribute(AttributeLoc::Function, attribute);
+            }
+        }
         if sanitized() {
             let kind = Attribute::get_named_enum_kind_id("sanitize_address");
             value.add_attribute(

@@ -18,6 +18,21 @@ pub(crate) fn ignore_sigpipe() {
     }
 }
 
+/// Writes `bytes` to the descriptor `fd`, as far as it takes them; a signal
+/// handler may call it.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn write_all(fd: libc::c_int, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        // SAFETY: `bytes` is readable for its length.
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        match usize::try_from(n) {
+            Ok(n) if n > 0 => bytes = &bytes[n.min(bytes.len())..],
+            _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+}
+
 /// Turns TCP keep-alive probes of `stream` on or off, the first after
 /// `seconds` idle.
 #[cfg(windows)]

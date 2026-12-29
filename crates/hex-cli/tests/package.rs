@@ -1975,6 +1975,66 @@ fn write_native_crate(dir: &Path, cargo_name: &str, body: &str) {
     std::fs::write(dir.join("src/lib.rs"), body).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
+    // D428: the check at the start of each Hex function leaves 64 KB. Code
+    // that needs more, as this function in Rust, or a Hex function that
+    // keeps thousands of values, reaches the guard below the stack. That
+    // was a bus error with nothing said and standard output lost. Any
+    // other fault stays one.
+    use std::os::unix::process::ExitStatusExt;
+    runtime();
+    let root = TempDir::new("native-overflow");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn deep(n: i64) -> i64 {\n    \
+         let frame = std::hint::black_box([n as u8; 20_000]);\n    \
+         let below = if n > 0 { deep(n - 1) } else { 0 };\n    \
+         below + std::hint::black_box(&frame)[0] as i64\n}\n\n\
+         #[export]\npub fn wild(address: i64) -> i64 {\n    \
+         unsafe { (address as usize as *const i64).read_volatile() }\n}\n",
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.deep(5i64))\n  \
+         let last = () => if Array.length(args) > 0 { Native.wild(16i64) } else { Native.deep(1000i64) }\n  \
+         Task.scope(s => s->Task.spawn(() => Console.log(last())))\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build"])
+        .current_dir(app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let run = |args: &[&str]| Command::new(app.join("app")).args(args).output().unwrap();
+    let deep = run(&[]);
+    assert_eq!(deep.status.code(), Some(101), "{deep:?}");
+    assert_eq!(String::from_utf8_lossy(&deep.stdout), "15\n");
+    insta::assert_snapshot!(String::from_utf8_lossy(&deep.stderr));
+    let wild = run(&["wild"]);
+    let signal = wild.status.signal();
+    assert!(
+        signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS),
+        "{wild:?}"
+    );
+}
+
 #[test]
 fn a_native_crate_is_linked_into_the_program() {
     // T108: `hex build` compiles [native] with cargo, writes src/native.hex
