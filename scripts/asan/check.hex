@@ -1,0 +1,5 @@
+// The program scripts/asan.sh makes errors in, to know that they are seen.
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  Console.log(args[0])
+  Ok()
+}

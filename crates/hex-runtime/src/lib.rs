@@ -32,6 +32,12 @@ pub mod arena;
     reason = "the layout of `array`, whose buffer arrays share"
 )]
 pub mod array;
+#[cfg(feature = "asan")]
+#[allow(
+    unsafe_code,
+    reason = "tells AddressSanitizer of stacks and freed memory, and makes errors for it to find"
+)]
+pub mod asan;
 pub mod bench;
 #[allow(
     unsafe_code,

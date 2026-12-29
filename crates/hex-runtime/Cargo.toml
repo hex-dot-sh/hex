@@ -12,6 +12,12 @@ license.workspace = true
 name = "hex_runtime"
 crate-type = ["rlib"]
 
+[features]
+# For `scripts/asan.sh` alone, with `-Zsanitizer=address` (D421): memory
+# from the system's allocator, and switches between stacks that the
+# sanitizer knows of (`src/asan.rs`). Off, nothing of it is compiled.
+asan = []
+
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).
 libmimalloc-sys = { version = "0.1", default-features = false }

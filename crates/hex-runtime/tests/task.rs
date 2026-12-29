@@ -274,10 +274,17 @@ fn overflow_child() {
 #[test]
 fn overflow_hits_the_guard_page() {
     use std::os::unix::process::ExitStatusExt;
+    let asan_options = &format!(
+        "{}:handle_segv=0:handle_sigbus=0",
+        std::env::var("ASAN_OPTIONS").unwrap_or_default()
+    );
     for stack in ["fresh", "here", "shared"] {
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "overflow_child", "--ignored", "--nocapture"])
             .env("HEX_OVERFLOW_CHILD", stack)
+            // For scripts/asan.sh: AddressSanitizer would catch the signal
+            // and report an error.
+            .env("ASAN_OPTIONS", asan_options)
             .output()
             .unwrap();
         let signal = output.status.signal();

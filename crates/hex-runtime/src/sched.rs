@@ -418,11 +418,7 @@ impl Shared {
         spares.parked += 1;
         // A spare again: the calls that waited for one go on.
         if self.full.swap(false, Ordering::SeqCst) {
-            let waiting =
-                std::mem::take(&mut *self.waiting.lock().unwrap_or_else(|e| e.into_inner()));
-            for waker in waiting {
-                waker.wake();
-            }
+            self.wake_waiting();
             // Those it woke are in its slot.
             self.empty_next();
         }
@@ -434,6 +430,18 @@ impl Shared {
         }
         spares.wanted = spares.wanted.saturating_sub(1);
         spares.parked -= 1;
+    }
+}
+
+impl Shared {
+    /// Wakes the tasks that wait for a spare worker: under the lock, which
+    /// each takes before it goes on, so none ends and is freed while it is
+    /// being woken (D421).
+    fn wake_waiting(&self) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        for waker in waiting.drain(..) {
+            waker.wake();
+        }
     }
 }
 
@@ -731,4 +739,42 @@ pub fn run_main(main: impl FnOnce() -> i32 + Send + 'static) -> i32 {
         return 1;
     }
     status.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_does_not_go_on_while_a_spare_wakes_it() {
+        // D421: as in `reactor.rs`, for a task that waits before a blocking
+        // call and is woken by something else at the same time.
+        use crate::task::slow_wake;
+        let _test = slow_wake::test();
+        run(2, || {
+            // SAFETY: the scheduler lives while this task does, and the
+            // thread below is done with it before the task ends.
+            let shared = unsafe { &*scheduler().unwrap() };
+            shared.full.store(true, Ordering::SeqCst);
+            slow_wake::next();
+            let me = Waker::current().unwrap();
+            let freeing = std::thread::spawn(move || {
+                while shared.waiting.lock().unwrap().is_empty() {
+                    std::thread::yield_now();
+                }
+                shared.full.store(false, Ordering::SeqCst);
+                shared.wake_waiting();
+            });
+            let waking = std::thread::spawn(move || {
+                slow_wake::until_waking();
+                me.wake();
+            });
+            wait_for_a_call();
+            slow_wake::over();
+            freeing.join().unwrap();
+            waking.join().unwrap();
+        })
+        .unwrap();
+        assert!(!slow_wake::went_on());
+    }
 }

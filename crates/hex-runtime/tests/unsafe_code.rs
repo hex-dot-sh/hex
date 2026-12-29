@@ -16,6 +16,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "alloc",
             "arena",
             "array",
+            "asan",
             "blocking",
             "bytes",
             "channel",

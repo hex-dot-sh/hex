@@ -14,5 +14,9 @@ name = "hex_runtime"
 path = "lib.rs"
 crate-type = ["staticlib"]
 
+[features]
+# See `hex-runtime-core` (D421).
+asan = ["runtime/asan"]
+
 [dependencies]
 runtime = { package = "hex-runtime-core", path = ".." }

@@ -45,7 +45,12 @@ use crate::task::TaskHeader;
 const CHUNK: usize = 64 << 10;
 
 /// Objects larger than this get a block of their own.
+#[cfg(not(feature = "asan"))]
 const LARGE: usize = 16 << 10;
+/// Every object does under AddressSanitizer, which then sees a use past
+/// its end, and one after its arena is gone (D421).
+#[cfg(feature = "asan")]
+const LARGE: usize = 0;
 
 /// The chunks a thread keeps for the next arenas.
 const POOLED: usize = 64;
@@ -259,6 +264,12 @@ pub unsafe fn released(object: *mut Header) {
     while !arena.is_null() {
         if (*arena).tag == tag {
             (*arena).live -= 1;
+            // Nothing uses it from here until the arena goes.
+            #[cfg(feature = "asan")]
+            crate::asan::poison(
+                object.cast(),
+                crate::object::size_of_object(object) as usize,
+            );
             return;
         }
         arena = (*arena).outer;
