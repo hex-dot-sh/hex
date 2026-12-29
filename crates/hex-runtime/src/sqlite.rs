@@ -22,14 +22,15 @@
 //! takes no lock, and runs on the connection whose statements and pages
 //! this thread used before.
 
-use std::cell::{Cell, RefCell, UnsafeCell};
+use std::cell::{Cell, UnsafeCell};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use hex_ffi::{export, opaque, record, variant, Bytes};
 use rusqlite::config::DbConfig;
-use rusqlite::hooks::Action;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{ffi, Connection, OpenFlags};
 
@@ -382,7 +383,7 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     crate::sqlite_lock::install();
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.
-    let mut connection = Connection::open_with_flags(&shared.path, shared.flags).map_err(|e| {
+    let connection = Connection::open_with_flags(&shared.path, shared.flags).map_err(|e| {
         let f = failure(e);
         let path = &shared.path;
         let message = f
@@ -413,11 +414,16 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
         connection.set_db_config(quoted, false).map_err(failure)?;
     }
     connection
-        .update_hook(Some(|action, database: &str, table: &str, id| {
-            if action == Action::SQLITE_INSERT {
-                row_inserted(database, table, id);
-            }
-        }))
+        .create_scalar_function(
+            "last_insert_rowid",
+            0,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS,
+            |call| {
+                // SAFETY: only asked for its last id.
+                let last = unsafe { call.get_connection()? }.last_insert_rowid();
+                Ok(if last == *NO_ROW { BEFORE.get() } else { last })
+            },
+        )
         .map_err(failure)?;
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
@@ -499,125 +505,68 @@ fn read(value: ValueRef<'_>) -> Value {
     }
 }
 
-/// The table that `sql` inserts into, and the database it names it in: the
-/// name after the `INTO` that is in no parentheses.
-fn target(sql: &str) -> Option<(Option<String>, String)> {
-    let mut rest = sql;
-    let mut depth = 0;
-    loop {
-        match token(&mut rest)? {
-            Token::Name(word, false) if depth == 0 && word.eq_ignore_ascii_case("into") => break,
-            Token::Name(..) => {}
-            Token::Sign('(') => depth += 1,
-            Token::Sign(')') => depth -= 1,
-            Token::Sign(_) => {}
-        }
-    }
-    let Token::Name(first, _) = token(&mut rest)? else {
-        return None;
-    };
-    let Some(Token::Sign('.')) = token(&mut rest) else {
-        return Some((None, first));
-    };
-    match token(&mut rest)? {
-        Token::Name(table, _) => Some((Some(first), table)),
-        Token::Sign(_) => None,
-    }
-}
-
-enum Token {
-    /// A word, a number or a name or text in quotes, and whether it is one
-    /// of the last.
-    Name(String, bool),
-    Sign(char),
-}
-
-/// Takes the first token off `sql`, which SQLite has read without an error.
-fn token(sql: &mut &str) -> Option<Token> {
-    loop {
+/// Whether `sql` changes tables and not their rows. A virtual table has
+/// tables of its own, and SQLite counts the rows it puts in them.
+fn changes_tables(mut sql: &str) -> bool {
+    let word = loop {
         let rest = sql.trim_start();
-        *sql = if rest.starts_with("--") {
-            rest.split_once('\n')?.1
+        let after = if let Some(line) = rest.strip_prefix("--") {
+            line.split_once('\n')
         } else if let Some(comment) = rest.strip_prefix("/*") {
-            comment.split_once("*/")?.1
+            comment.split_once("*/")
         } else {
-            *sql = rest;
-            break;
+            break rest.split(|c: char| !c.is_ascii_alphabetic()).next();
         };
-    }
-    let first = sql.chars().next()?;
-    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
-    let end = match first {
-        '"' | '\'' | '`' => first,
-        '[' => ']',
-        _ if part(first) => {
-            let end = sql.find(|c| !part(c)).unwrap_or(sql.len());
-            let (word, rest) = sql.split_at(end);
-            *sql = rest;
-            return Some(Token::Name(word.to_string(), false));
-        }
-        _ => {
-            *sql = &sql[first.len_utf8()..];
-            return Some(Token::Sign(first));
-        }
+        sql = after.map_or("", |(_, after)| after);
     };
-    // Twice is itself, but for `]`.
-    let mut name = String::new();
-    let mut chars = sql[1..].char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c == end && (end == ']' || chars.next_if(|(_, next)| *next == end).is_none()) {
-            *sql = &sql[1 + at + 1..];
-            return Some(Token::Name(name, true));
-        }
-        name.push(c);
-    }
-    None
+    let word = word.unwrap_or_default();
+    (["create", "drop", "alter"].iter()).any(|w| word.eq_ignore_ascii_case(w))
 }
 
-/// A row that was inserted, by a statement or a trigger: the database, the
-/// table and the row's id.
-type Inserted = (String, String, i64);
+/// What a connection says its last inserted row is while a statement runs
+/// that has inserted none. SQLite keeps the id of the last one on the
+/// connection, and the row of this statement may have the same: that of the
+/// first row of a table, after the first one of another. No program knows
+/// this number, so it is no row's.
+static NO_ROW: LazyLock<i64> =
+    LazyLock::new(|| RandomState::new().hash_one("no row") as i64 | i64::MIN);
 
 thread_local! {
-    /// The last row that the statement at hand inserted into each table.
-    static INSERTED: RefCell<Vec<Inserted>> = const { RefCell::new(Vec::new()) };
+    /// The id that `last_insert_rowid()` gives in a statement that has
+    /// inserted no row, which is that of the statement before.
+    static BEFORE: Cell<i64> = const { Cell::new(0) };
 }
 
-/// Called by SQLite on the thread that runs the statement.
-fn row_inserted(database: &str, table: &str, id: i64) {
-    INSERTED.with_borrow_mut(|inserted| {
-        match (inserted.iter_mut()).find(|(d, t, _)| t == table && d == database) {
-            Some(found) => found.2 = id,
-            None => inserted.push((database.to_string(), table.to_string(), id)),
+/// Forgets the last inserted row of a connection, until this is dropped.
+struct Forgotten<'a>(&'a Connection, i64);
+
+impl<'a> Forgotten<'a> {
+    fn of(connection: &'a Connection) -> Self {
+        let before = connection.last_insert_rowid();
+        BEFORE.set(before);
+        set_last(connection, *NO_ROW);
+        Forgotten(connection, before)
+    }
+
+    /// The row inserted since: by the statement itself, as SQLite puts back
+    /// what a trigger changes.
+    fn since(&self) -> Option<i64> {
+        let last = self.0.last_insert_rowid();
+        (last != *NO_ROW).then_some(last)
+    }
+}
+
+impl Drop for Forgotten<'_> {
+    fn drop(&mut self) {
+        if self.since().is_none() {
+            set_last(self.0, self.1);
         }
-    });
+    }
 }
 
-/// Not inlined, for [`take_slot`]'s reason.
-#[inline(never)]
-fn take_inserted() -> Vec<Inserted> {
-    INSERTED.take()
-}
-
-/// The id of the row that `sql` itself inserted last, just now, and none
-/// that a trigger did. SQLite's own answer, `last`, is of the last insert on
-/// the connection: `before`, when `sql` inserts no row that has an id.
-fn inserted(sql: &str, before: i64, last: i64) -> Option<i64> {
-    let rows = take_inserted();
-    if last != before {
-        return Some(last);
-    }
-    if rows.is_empty() {
-        return None;
-    }
-    // Its id may be the one from before all the same: that of the first
-    // row of a table, after the first one of another.
-    let (database, table) = target(sql)?;
-    let same = |(d, t, _): &&Inserted| {
-        t.eq_ignore_ascii_case(&table)
-            && (database.as_ref()).is_none_or(|database| d.eq_ignore_ascii_case(database))
-    };
-    rows.iter().find(same).map(|_| last)
+fn set_last(connection: &Connection, id: i64) {
+    // SAFETY: the connection is open, and this thread has it.
+    unsafe { ffi::sqlite3_set_last_insert_rowid(connection.handle(), id) }
 }
 
 /// `1 argument`, `2 arguments`; `1 was`, `2 were`.
@@ -792,27 +741,39 @@ fn run_prepared(
                 .map_err(failure)?;
         }
     }
-    let columns: Vec<String> = statement.column_names().map(String::from).collect();
-    let width = columns.len();
+    let named = |statement: &rusqlite::Statement<'_>| -> Vec<String> {
+        statement.column_names().map(String::from).collect()
+    };
+    let mut columns = Vec::new();
     let mut rows = Vec::new();
     // Both are of the last statement that set them, which this one may not.
-    let (changes, last) = (connection.total_changes(), connection.last_insert_rowid());
-    take_inserted();
+    let (changes, last) = (connection.total_changes(), Forgotten::of(connection));
     {
         let mut found = statement.raw_query();
         while let Some(row) = found.next().map_err(failure)? {
-            let mut values = Vec::with_capacity(width);
-            for i in 0..width {
+            // Not before the first step: SQLite prepares a kept statement
+            // again in it when a table has changed since, and `select *`
+            // may then have other columns.
+            if rows.is_empty() {
+                columns = named(row.as_ref());
+            }
+            let mut values = Vec::with_capacity(columns.len());
+            for i in 0..columns.len() {
                 values.push(read(row.get_ref(i).map_err(failure)?));
             }
             rows.push(values);
         }
     }
-    let changed = match connection.total_changes() == changes {
-        true => 0,
-        false => connection.changes() as i64,
+    if rows.is_empty() {
+        columns = named(statement);
+    }
+    let (changed, inserted) = if connection.total_changes() == changes {
+        (0, last.since())
+    } else if changes_tables(sql) {
+        (0, None)
+    } else {
+        (connection.changes() as i64, last.since())
     };
-    let inserted = inserted(sql, last, connection.last_insert_rowid());
     Ok(Answer {
         columns,
         rows,
@@ -1174,34 +1135,31 @@ mod tests {
     }
 
     #[test]
-    fn the_table_of_an_insert() {
-        let of = |sql: &str| {
-            target(sql).map(|(database, table)| match database {
-                Some(database) => format!("{database}|{table}"),
-                None => table,
-            })
+    fn the_columns_are_those_of_the_table_now() {
+        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let ran = |sql: &str| {
+            let done = sqlite_execute(&db, sql.into(), vec![], vec![], vec![]);
+            let done = done.unwrap_or_else(|f| panic!("{sql}: {}", f.message));
+            let widths: Vec<usize> = done.rows.iter().map(|r| r.len()).collect();
+            (done.columns.join(" "), widths)
         };
-        for (sql, table) in [
-            ("insert into t values (1)", "t"),
-            (
-                "  -- into x\n /* into y */ REPLACE INTO T(a) VALUES (1)",
-                "T",
-            ),
-            (
-                "insert or ignore into aux . \"a \"\"b\" default values",
-                "aux|a \"b",
-            ),
-            ("insert into [a b] select 1", "a b"),
-            ("insert into `été` select 1", "été"),
-            (
-                "with x as (select ' into y' from z) insert into été$2 select * from x",
-                "été$2",
-            ),
+        let all = "select * from t";
+        for (change, columns, rows) in [
+            ("create table t (a int, b int)", "a b", 0),
+            ("insert into t values (1, 2)", "a b", 1),
+            ("alter table t add column c int", "a b c", 1),
+            ("alter table t drop column a", "b c", 1),
+            ("delete from t", "b c", 0),
+            ("alter table t rename column b to d", "d c", 0),
         ] {
-            assert_eq!(of(sql).as_deref(), Some(table), "{sql}");
+            ran(change);
+            let width = columns.split(' ').count();
+            assert_eq!(
+                ran(all),
+                (columns.to_string(), vec![width; rows]),
+                "{change}"
+            );
         }
-        assert_eq!(of("update t set a = 'x into y'"), None);
-        assert_eq!(of(""), None);
     }
 
     #[test]
@@ -1257,5 +1215,57 @@ mod tests {
             assert_eq!(ran(sql), (0, None), "{sql}");
         }
         assert_eq!(ran("delete from orders"), (5, None));
+
+        // The last id is the connection's: a statement that inserts nothing
+        // keeps it, and one that asks for it gets it.
+        let last = || {
+            let done = sqlite_execute(&db, LAST.into(), vec![], vec![], vec![]);
+            match done.unwrap_or_else(|f| panic!("{}", f.message)).rows[0][0] {
+                Value::Int(id) => id,
+                _ => panic!("no id"),
+            }
+        };
+        const LAST: &str = "select last_insert_rowid()";
+        assert_eq!(last(), 10);
+        ran("insert into orders values (20, 1)");
+        assert_eq!(
+            ran("insert into keys values (last_insert_rowid())"),
+            (1, None)
+        );
+        assert_eq!(last(), 20);
+        let two = "insert into orders (n) values (last_insert_rowid()), (last_insert_rowid())";
+        assert_eq!(ran(two), (2, Some(22)));
+        let ns = sqlite_execute(
+            &db,
+            "select n from orders where id > 20".into(),
+            vec![],
+            vec![],
+            vec![],
+        );
+        let ns = ns.unwrap_or_else(|f| panic!("{}", f.message)).rows;
+        assert!(matches!(
+            (&ns[0][0], &ns[1][0]),
+            (Value::Int(20), Value::Int(21))
+        ));
+        let failed = "insert into orders values (last_insert_rowid(), 1)";
+        assert!(sqlite_execute(&db, failed.into(), vec![], vec![], vec![]).is_err());
+        assert_eq!(last(), 22);
+
+        // A virtual table keeps its rows in tables of its own.
+        assert_eq!(
+            ran("/* a */ -- b\n Create virtual table notes using fts5(body)"),
+            (0, None)
+        );
+        assert_eq!(ran("insert into users (id) values (30)"), (1, Some(30)));
+        assert_eq!(
+            ran("insert into notes (rowid, body) values (30, 'a')"),
+            (1, Some(30))
+        );
+        assert_eq!(ran("insert into notes (body) values ('b')"), (1, Some(31)));
+        assert_eq!(ran("drop table notes"), (0, None));
+        // An update whose trigger inserts in the same table.
+        ran("create trigger s after update on orders begin insert into orders (n) values (0); end");
+        let upsert = "insert into orders (id) values (20) on conflict (id) do update set n = 2";
+        assert_eq!(ran(upsert), (1, None));
     }
 }
