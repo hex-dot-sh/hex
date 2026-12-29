@@ -25,9 +25,11 @@ use serde_json::{json, Value};
 use crate::{link, migrations, native};
 
 /// What the linker reads from the environment, besides `PATH`, and what
-/// changes the code of a build.
-const ENVIRONMENT: [&str; 12] = [
+/// changes the code of a build or asks for it to be checked again.
+const ENVIRONMENT: [&str; 14] = [
     "HEX_RELEASE_UNIT",
+    "HEX_KEEP_CHECKS",
+    "HEX_RECHECK",
     "SDKROOT",
     "DEVELOPER_DIR",
     "TOOLCHAINS",

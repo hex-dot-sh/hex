@@ -222,7 +222,7 @@ impl Lowerer<'_> {
                 crate::once::hoist(&mut program, &self.uncounted);
             }
             crate::inline::inline(&mut program, &self.uncounted);
-            crate::checks::remove(&mut program, &self.uncounted);
+            crate::checks::remove(&mut program, &self.uncounted, crate::checks::kept());
             crate::unique::hoist(&mut program, &self.uncounted);
         }
         crate::parts::split(&mut program, &self.uncounted);
