@@ -172,25 +172,55 @@ impl<T> Gated<T> {
 ///
 /// Whoever wants one takes it without the line, with a flag of its own say,
 /// and waits here only when none is free. Whoever puts one back calls
-/// [`Line::pass`], which hands it to the first in line: that one need not
-/// be quicker than a task that comes just then.
+/// [`Line::pass`], which wakes the first in line to try again. A task that
+/// runs may be quicker, and that is the point: one that is handed to a task
+/// that must first be woken lies idle until then, each time, once there is a
+/// line at all. So that the line moves all the same, one is handed over when
+/// none was for [`PATIENCE`].
 pub struct Line<T> {
     state: Mutex<LineState<T>>,
     /// How many wait, or are about to: so that `pass` takes no lock while
     /// none does.
     count: AtomicUsize,
+    /// Whether one in line was woken and has not tried yet: it will see
+    /// what is put back before, so `pass` takes no lock then either. Written
+    /// under the lock.
+    trying: AtomicBool,
+    patience: Duration,
 }
+
+/// See [`Line`]. The first in line waits this long at most, after the one
+/// before it, times how many it waits for.
+const PATIENCE: Duration = Duration::from_micros(500);
 
 struct LineState<T> {
     waiting: VecDeque<Arc<Place<T>>>,
-    /// When the line last moved.
+    /// When the line last moved: when one was put back.
     moved: Option<Instant>,
+    /// When one was last handed over, or the line began.
+    handed: Option<Instant>,
 }
 
 struct Place<T> {
     given: Mutex<Option<T>>,
+    /// Given one, or to try again.
     woken: AtomicBool,
     waker: Option<Waker>,
+}
+
+impl<T> Place<T> {
+    fn given(&self) -> MutexGuard<'_, Option<T>> {
+        self.given.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Under the lock of the line, which the task takes before it goes on:
+    /// it cannot end while it is being woken.
+    fn wake(&self) {
+        self.woken.store(true, Ordering::Release);
+        if let Some(waker) = self.waker {
+            waker.wake();
+        }
+    }
 }
 
 /// How a wait in a [`Line`] ended.
@@ -204,39 +234,46 @@ pub enum Waited<T> {
 
 impl<T> Default for Line<T> {
     fn default() -> Self {
-        Line {
-            state: Mutex::new(LineState {
-                waiting: VecDeque::new(),
-                moved: None,
-            }),
-            count: AtomicUsize::new(0),
-        }
+        Line::new(PATIENCE)
     }
 }
 
 impl<T> Line<T> {
+    fn new(patience: Duration) -> Self {
+        Line {
+            state: Mutex::new(LineState {
+                waiting: VecDeque::new(),
+                moved: None,
+                handed: None,
+            }),
+            count: AtomicUsize::new(0),
+            trying: AtomicBool::new(false),
+            patience,
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, LineState<T>> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Waits until the running task is given one: by `take`, which takes one
-    /// that is free now, or by [`Line::pass`]; until the line has not moved
-    /// for `at_most`; or until the task is cancelled.
+    /// Waits until the running task has one: that `take` took, which takes
+    /// one that is free now, or that [`Line::pass`] gave it; until the line
+    /// has not moved for `at_most`; or until the task is cancelled.
     ///
     /// `take` must not wait, and must see what was put back before a `pass`
-    /// that found no one waiting: both sides use `SeqCst`.
+    /// that found no one waiting, or one that tries: both sides use
+    /// `SeqCst`, `take` also where it finds none.
     pub fn wait(&self, at_most: Option<Duration>, take: impl Fn() -> Option<T>) -> Waited<T> {
         self.count.fetch_add(1, Ordering::SeqCst);
         let place = {
             let mut state = self.lock();
-            // Not past those that wait already: what is free is on its way
-            // to the first of them.
+            if let Some(taken) = take() {
+                self.count.fetch_sub(1, Ordering::SeqCst);
+                return Waited::Given(taken);
+            }
             if state.waiting.is_empty() {
-                if let Some(taken) = take() {
-                    self.count.fetch_sub(1, Ordering::SeqCst);
-                    return Waited::Given(taken);
-                }
                 state.moved = Some(now());
+                state.handed = state.moved;
             }
             let place = Arc::new(Place {
                 given: Mutex::new(None),
@@ -249,32 +286,57 @@ impl<T> Line<T> {
         let start = now();
         let mut left = at_most;
         let ended = loop {
-            let woken = self.sleep(&place, left);
-            // `pass` wakes this task under the lock, which it takes here
-            // before it goes on: it cannot end while it is being woken.
+            let went_on = self.sleep(&place, left);
             let mut state = self.lock();
             // Given one just as the time was up or the task was cancelled:
             // the call goes on, and the next wait sees the cancellation.
-            let given = place.given.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(given) = given {
+            if let Some(given) = place.given().take() {
                 break Waited::Given(given);
             }
-            if woken {
-                // Moved meanwhile: the time counts from then.
-                let moved = state.moved.map_or(start, |moved| moved.max(start));
-                left = at_most.map(|most| (moved + most).saturating_duration_since(now()));
-                if left != Some(Duration::ZERO) {
-                    continue;
+            if place.woken.swap(false, Ordering::Relaxed) {
+                // Before `take`, which so sees what was put back by whoever
+                // left it to this one.
+                self.trying.store(false, Ordering::SeqCst);
+            }
+            let mut ended = Waited::Cancelled;
+            if went_on {
+                if let Some(taken) = take() {
+                    ended = Waited::Given(taken);
+                } else {
+                    // Moved meanwhile: the time counts from then.
+                    let moved = state.moved.map_or(start, |moved| moved.max(start));
+                    left = at_most.map(|most| (moved + most).saturating_duration_since(now()));
+                    if left != Some(Duration::ZERO) {
+                        continue;
+                    }
+                    ended = Waited::TooLong;
                 }
             }
             state.waiting.retain(|other| !Arc::ptr_eq(other, &place));
-            break match woken {
-                true => Waited::TooLong,
-                false => Waited::Cancelled,
-            };
+            // More may be free, which whoever put them back left to this one.
+            self.hand_out(&mut state, &take);
+            break ended;
         };
         self.count.fetch_sub(1, Ordering::SeqCst);
         ended
+    }
+
+    /// Hands what is free to those in line, the first one first.
+    fn hand_out(&self, state: &mut LineState<T>, take: &impl Fn() -> Option<T>) {
+        while !state.waiting.is_empty() {
+            let Some(taken) = take() else { return };
+            state.handed = Some(now());
+            let Some(first) = state.waiting.pop_front() else {
+                return;
+            };
+            if first.woken.load(Ordering::Relaxed) {
+                // It was to try, and need not: before the next `take`, as in
+                // `wait`.
+                self.trying.store(false, Ordering::SeqCst);
+            }
+            *first.given() = Some(taken);
+            first.wake();
+        }
     }
 
     /// Waits until `place` is woken or for `at_most`; gives `false` when the
@@ -311,27 +373,27 @@ impl<T> Line<T> {
         went_on
     }
 
-    /// Gives what is free to those in line, the first one first; `take`
-    /// takes one that is free, as in [`Line::wait`]. Called after each one
-    /// is put back.
+    /// Tells the line that one was put back; `take` takes one that is free,
+    /// as in [`Line::wait`]. Called after each one is put back.
     pub fn pass(&self, take: impl Fn() -> Option<T>) {
-        if self.count.load(Ordering::SeqCst) == 0 {
+        if self.count.load(Ordering::SeqCst) == 0 || self.trying.load(Ordering::SeqCst) {
             return;
         }
         let mut state = self.lock();
-        if !state.waiting.is_empty() {
-            state.moved = Some(now());
+        let Some(first) = state.waiting.front().cloned() else {
+            return;
+        };
+        if self.trying.load(Ordering::Relaxed) {
+            return;
         }
-        while !state.waiting.is_empty() {
-            let Some(taken) = take() else { return };
-            let Some(first) = state.waiting.pop_front() else {
-                return;
-            };
-            *first.given.lock().unwrap_or_else(|e| e.into_inner()) = Some(taken);
-            first.woken.store(true, Ordering::Release);
-            if let Some(waker) = first.waker {
-                waker.wake();
-            }
+        let now = now();
+        state.moved = Some(now);
+        let handed = state.handed.unwrap_or(now);
+        if now.saturating_duration_since(handed) >= self.patience {
+            self.hand_out(&mut state, &take);
+        } else {
+            self.trying.store(true, Ordering::SeqCst);
+            first.wake();
         }
     }
 }

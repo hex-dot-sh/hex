@@ -91,7 +91,7 @@ struct Shared {
     /// The calls that wait for a slot.
     lent: Line<Result<usize, Closed>>,
     /// Whether a connection of this database is writing: writers take
-    /// turns here, in order, rather than in SQLite's busy handler, which
+    /// turns here, each in its time, rather than in SQLite's busy handler, which
     /// polls with growing sleeps and let some wait past its timeout.
     writing: AtomicBool,
     /// The calls that wait to write.
@@ -155,7 +155,7 @@ impl Drop for Writing {
 }
 
 fn take_turn(shared: &Shared) -> Option<()> {
-    let took = (shared.writing).compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed);
+    let took = (shared.writing).compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst);
     took.is_ok().then_some(())
 }
 
@@ -415,7 +415,7 @@ fn take_slot(shared: &Shared) -> Option<usize> {
         // with the thread that has it.
         if !slot.load(Ordering::SeqCst)
             && slot
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
         {
             LAST.with(|last| last.set(index));

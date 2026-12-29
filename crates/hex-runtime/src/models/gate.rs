@@ -51,16 +51,26 @@ fn a_cancelled_task_passes_its_turn_on() {
 }
 
 /// Something one task has at a time, and the line for it.
-#[derive(Default)]
 struct Only {
     taken: AtomicBool,
     line: Line<()>,
     inside: AtomicUsize,
 }
 
+/// A line that hands over each time, and one that never does.
+const EITHER: [Duration; 2] = [Duration::ZERO, Duration::MAX];
+
 impl Only {
+    fn new(patience: Duration) -> Arc<Only> {
+        Arc::new(Only {
+            taken: AtomicBool::new(false),
+            line: Line::new(patience),
+            inside: AtomicUsize::new(0),
+        })
+    }
+
     fn take(&self) -> Option<()> {
-        let took = (self.taken).compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed);
+        let took = (self.taken).compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst);
         took.is_ok().then_some(())
     }
 
@@ -86,11 +96,10 @@ impl Only {
 
 /// Each in line gets it, one at a time: none waits for good because it
 /// got in line just as the one before put it back.
-#[test]
-fn everyone_in_line_gets_a_turn() {
-    model(3, || {
-        run(|| {
-            let only = Arc::new(Only::default());
+fn everyone_gets_a_turn(patience: Duration) {
+    model(3, move || {
+        run(move || {
+            let only = Only::new(patience);
             for _ in 0..2 {
                 let only = only.clone();
                 spawn(move || assert_eq!(only.using(None), Waited::Given(())));
@@ -100,13 +109,22 @@ fn everyone_in_line_gets_a_turn() {
     });
 }
 
+#[test]
+fn everyone_in_line_is_handed_one() {
+    everyone_gets_a_turn(EITHER[0]);
+}
+
+#[test]
+fn everyone_in_line_tries_until_it_has_one() {
+    everyone_gets_a_turn(EITHER[1]);
+}
+
 /// The first in line is cancelled just as it is its turn: whether it takes
 /// it or leaves, the one behind it gets it.
-#[test]
-fn a_cancelled_task_leaves_the_line() {
-    model(3, || {
-        run(|| {
-            let only = Arc::new(Only::default());
+fn a_cancelled_task_leaves(patience: Duration) {
+    model(3, move || {
+        run(move || {
+            let only = Only::new(patience);
             only.take().unwrap();
             let scope = Cancel::default();
             let (first, second) = (only.clone(), only.clone());
@@ -122,14 +140,66 @@ fn a_cancelled_task_leaves_the_line() {
     });
 }
 
+#[test]
+fn a_cancelled_task_leaves_a_line_that_hands_over() {
+    a_cancelled_task_leaves(EITHER[0]);
+}
+
+#[test]
+fn a_cancelled_task_leaves_a_line_that_tries() {
+    a_cancelled_task_leaves(EITHER[1]);
+}
+
+/// Two are put back at once, and one task was woken for both: the one
+/// behind it gets the other.
+fn two_come_back(patience: Duration) {
+    model(2, move || {
+        run(move || {
+            let both = Arc::new((AtomicUsize::new(0), Line::new(patience)));
+            let take = |both: &(AtomicUsize, Line<()>)| {
+                let left = both.0.load(Ordering::SeqCst);
+                let took = |left: usize| {
+                    let (ok, no) = (Ordering::SeqCst, Ordering::SeqCst);
+                    both.0.compare_exchange(left, left - 1, ok, no)
+                };
+                match left {
+                    0 => None,
+                    _ => match took(left) {
+                        Ok(_) => Some(()),
+                        Err(0) => None,
+                        Err(left) => took(left).ok().map(|_| ()),
+                    },
+                }
+            };
+            for _ in 0..2 {
+                let both = both.clone();
+                spawn(move || assert_eq!(both.1.wait(None, || take(&both)), Waited::Given(())));
+            }
+            for _ in 0..2 {
+                both.0.fetch_add(1, Ordering::SeqCst);
+                both.1.pass(|| take(&both));
+            }
+        })
+    });
+}
+
+#[test]
+fn two_come_back_and_are_handed_over() {
+    two_come_back(EITHER[0]);
+}
+
+#[test]
+fn two_come_back_and_two_try() {
+    two_come_back(EITHER[1]);
+}
+
 /// The time is up just as it is given: neither wakes the task once it has
 /// gone on, and what it was given is not lost.
-#[test]
-fn the_time_is_up_as_a_turn_comes() {
-    model(3, || {
+fn the_time_is_up(patience: Duration) {
+    model(3, move || {
         let reactor = crate::reactor::models::running();
-        run(|| {
-            let only = Arc::new(Only::default());
+        run(move || {
+            let only = Only::new(patience);
             only.take().unwrap();
             let waiting = only.clone();
             spawn(move || {
@@ -140,4 +210,14 @@ fn the_time_is_up_as_a_turn_comes() {
         });
         drop(reactor);
     });
+}
+
+#[test]
+fn the_time_is_up_as_one_is_handed_over() {
+    the_time_is_up(EITHER[0]);
+}
+
+#[test]
+fn the_time_is_up_as_a_task_is_to_try() {
+    the_time_is_up(EITHER[1]);
 }

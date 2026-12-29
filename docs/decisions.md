@@ -13529,10 +13529,13 @@ dijawab D377 (`0.1.0-pre.1`).
   - **SQLite:** transaksi menunggu giliran menulis sebagai task, di luar
     panggilan yang memakai thread. Dulu setiap yang menunggu memegang satu
     thread, jadi dengan 60 transaksi sekaligus yang sedang menulis tidak
-    mendapat thread untuk selesai. Giliran berurutan, bisa dibatalkan, dan
-    menjadi `Error` setelah 30 detik tanpa giliran yang bergerak. Hal yang
-    sama untuk satu-satunya koneksi database di memori: perintah lewat `db`
-    di dalam transaksinya sendiri dulu menunggu selamanya.
+    mendapat thread untuk selesai. Menunggu bisa dibatalkan, dan menjadi
+    `Error` setelah 30 detik tanpa giliran yang bergerak. Hal yang sama untuk
+    satu-satunya koneksi database di memori: perintah lewat `db` di dalam
+    transaksinya sendiri dulu menunggu selamanya. Yang di depan antrean
+    dibangunkan untuk mencoba lagi, dan paling lambat setiap 0,5 ms satu
+    diserahkan langsung: menyerahkan setiap koneksi membuat 100 task yang
+    membaca lewat 8 koneksi hampir tiga kali lebih lambat.
 - **Spec:** `Channel` yang dikirimi ujungnya sendiri juga membuat siklus dan
   bocor, sama seperti `Shared`; kalimat di `overview.md` hanya menyebut
   `Shared`. Kalimatnya yang diperbaiki, bukan bahasanya: melarangnya butuh
