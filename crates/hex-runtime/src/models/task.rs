@@ -46,6 +46,24 @@ fn a_wake_is_not_lost_whenever_it_comes() {
     });
 }
 
+/// Two wakes for two things: the task sees both, however they fall
+/// together, is queued once at a time, and neither comes after its end.
+#[test]
+fn two_wakes_at_once_are_both_seen() {
+    model(3, || {
+        run(|| {
+            let me = Waker::current().unwrap();
+            let flags = [(); 2].map(|_| Arc::new(Flag::default()));
+            for flag in flags.clone() {
+                spawn(move || flag.wake(me));
+            }
+            for flag in flags {
+                flag.wait();
+            }
+        })
+    });
+}
+
 /// A task that lets others run and is woken meanwhile does not park for
 /// good after.
 #[test]

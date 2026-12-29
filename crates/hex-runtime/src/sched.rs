@@ -548,7 +548,10 @@ pub(crate) fn settle_parking(task: &Task) -> bool {
         Ordering::Acquire,
     );
     if parked.is_err() {
-        task.state.store(state::RUNNABLE, Ordering::Release);
+        // A `swap`, not a `store`: another task may have woken this one since,
+        // which it finds queued already, and what that task did before must
+        // be seen here, or the wait it ends goes on for good (D425).
+        task.state.swap(state::RUNNABLE, Ordering::AcqRel);
     }
     parked.is_ok()
 }
