@@ -341,7 +341,10 @@ pub unsafe extern "C" fn hex_shared_put_object(guard: *mut Header, value: *mut H
         let old = cell.word.swap(value as u64, Ordering::SeqCst) as *mut Header;
         let epoch = cell.epoch.fetch_add(1, Ordering::SeqCst);
         let readers = &cell.readers[(epoch % 2) as usize];
-        wait_until(|| readers.load(Ordering::Acquire) == 0);
+        // `SeqCst`, as a reader's count before it looks at the epoch again:
+        // else this could miss a count that is there, and the reader still see
+        // the old epoch (D425).
+        wait_until(|| readers.load(Ordering::SeqCst) == 0);
         hex_dec(old);
     }
 }

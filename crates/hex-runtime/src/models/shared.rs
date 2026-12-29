@@ -2,7 +2,7 @@
 //! forgotten, and no value freed while it is read.
 
 use super::*;
-use crate::object::{hex_alloc, HEADER_SIZE};
+use crate::object::{hex_alloc, hex_is_unique, HEADER_SIZE};
 use crate::scope::Cancel;
 use crate::sync::{clock, model, objects};
 use crate::task::on_threads::{run, spawn};
@@ -115,6 +115,96 @@ fn a_cancelled_task_leaves_a_freed_lock_to_the_next() {
 #[test]
 fn a_cancelled_task_leaves_a_handed_lock_to_the_next() {
     cancelled_as_its_turn_comes(true);
+}
+
+/// A task takes a value while another replaces it.
+#[test]
+fn a_value_is_not_freed_while_it_is_read() {
+    model(4, || {
+        run(|| {
+            // SAFETY: a live cell of objects, its guard, and the objects
+            // made for it.
+            unsafe {
+                let first = object();
+                let cell = Sent(hex_shared_make_object(first));
+                hex_dec(first);
+                let ended = spawn(move || {
+                    let read = hex_shared_get_object(cell.get());
+                    crate::object::is_shared(read);
+                    hex_dec(read);
+                });
+                let guard = hex_shared_lock(cell.get());
+                let new = object();
+                hex_shared_put_object(guard, new);
+                hex_dec(new);
+                hex_dec(guard);
+                ended.join();
+                hex_dec(cell.get());
+            }
+            assert_eq!(objects::live(), 0);
+        })
+    });
+}
+
+/// Two in a row: the second moves the epoch back to the counter that a slow
+/// reader may still be in.
+#[test]
+fn nor_when_it_is_replaced_twice() {
+    model(3, || {
+        run(|| {
+            // SAFETY: as above.
+            unsafe {
+                let first = object();
+                let cell = Sent(hex_shared_make_object(first));
+                hex_dec(first);
+                let ended = spawn(move || {
+                    for _ in 0..2 {
+                        let guard = hex_shared_lock(cell.get());
+                        let new = object();
+                        hex_shared_put_object(guard, new);
+                        hex_dec(new);
+                        hex_dec(guard);
+                    }
+                });
+                // On this task, as an order in which it stops the other one
+                // twice would need one more preemption.
+                let read = hex_shared_get_object(cell.get());
+                crate::object::is_shared(read);
+                hex_dec(read);
+                ended.join();
+                hex_dec(cell.get());
+            }
+            assert_eq!(objects::live(), 0);
+        })
+    });
+}
+
+/// A value that was read and then replaced belongs to its reader alone.
+#[test]
+fn a_replaced_value_is_changed_in_place_by_its_reader() {
+    model(4, || {
+        run(|| {
+            // SAFETY: as above.
+            unsafe {
+                let first = object();
+                let cell = Sent(hex_shared_make_object(first));
+                hex_dec(first);
+                let ended = spawn(move || {
+                    let read = hex_shared_get_object(cell.get());
+                    if hex_is_unique(read) {
+                        objects::changed(read as usize);
+                    }
+                    hex_dec(read);
+                });
+                let guard = hex_shared_lock(cell.get());
+                let new = object();
+                hex_shared_put_object(guard, new);
+                hex_dec(new);
+                hex_dec(guard);
+                ended.join();
+            }
+        })
+    });
 }
 
 /// `update(s, n => n + by)` as the compiler writes it.
