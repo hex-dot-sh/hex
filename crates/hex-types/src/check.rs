@@ -69,7 +69,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
-use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
+use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Severity, Span};
 
 mod contract;
 mod ctors;
@@ -92,6 +92,7 @@ pub use schema::{SchemaDialect, SchemaInfo};
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
+use crate::recheck;
 use crate::reflect::is_language_decorator;
 use crate::resolve::{
     deriving_paths, is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution,
@@ -285,7 +286,18 @@ pub fn check(module: &SourceModule, res: &mut Resolution) -> Checked {
     let closures = escape::analyze(module, res);
     checked.keeps = closures.keeps;
     checked.diagnostics.extend(closures.diagnostics);
+    if recheck::enabled() && !has_errors(res, &checked) {
+        let problems = recheck::recheck(module, res, &checked);
+        checked.diagnostics.extend(problems);
+    }
     checked
+}
+
+/// Whether the program has an error, which leaves types unknown.
+fn has_errors(res: &Resolution, checked: &Checked) -> bool {
+    (res.diagnostics.iter())
+        .chain(&checked.diagnostics)
+        .any(|d| d.severity == Severity::Error)
 }
 
 fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
@@ -353,6 +365,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         derive_scopes: Vec::new(),
         derive_next: None,
         derive_attr_vars: HashMap::new(),
+        attr_names: None,
+        attr_ctors: HashMap::new(),
         in_place: false,
         index_reads: HashSet::new(),
     };
@@ -636,6 +650,11 @@ struct Checker<'a> {
     /// The `'field` of each attribute of a derive written in Hex, by its
     /// definition: what a use of the attribute makes the field's type.
     derive_attr_vars: HashMap<DefId, TyVar>,
+    /// While the arguments of an attribute are checked, the names bound in
+    /// them, for [`derives::AttrRecord::names`].
+    attr_names: Option<Vec<DefId>>,
+    /// The constructor each bare name in those arguments was read as.
+    attr_ctors: HashMap<Span, DefId>,
     /// While the target of an assignment, or an `@inout` argument, is
     /// checked: `xs[i]` there is the element, which that code changes
     /// (D343). A read is an `option`.
@@ -785,6 +804,15 @@ impl Checker<'_> {
         for (id, scheme) in defs {
             let ty = self.subst.resolve(&scheme.ty);
             self.out.def_types.insert(id, Scheme { ty, ..scheme });
+        }
+        for record in self.out.derive_attrs.values_mut().flatten() {
+            record.ty = self.subst.resolve(&record.ty);
+            for ty in record.types.values_mut() {
+                *ty = self.subst.resolve(ty);
+            }
+            for scheme in record.names.values_mut() {
+                scheme.ty = self.subst.resolve(&scheme.ty);
+            }
         }
         self.out.var_names = self.subst.rigid_names().collect();
         self.out.generic = std::mem::take(&mut self.generic);
@@ -2759,6 +2787,9 @@ impl Checker<'_> {
     fn bind_def(&mut self, span: Span, ty: Type) {
         if let Some(id) = self.res.bindings.get(&span) {
             self.out.def_types.insert(*id, Scheme::mono(ty));
+            if let Some(names) = &mut self.attr_names {
+                names.push(*id);
+            }
         }
     }
 

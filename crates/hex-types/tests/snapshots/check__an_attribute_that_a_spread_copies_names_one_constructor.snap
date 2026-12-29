@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type left = | Center(int) | A\ntype right = | B | A\ntrait Pos = { let pos: self => string }\nderive Pos for record = {\n  @attribute(Field)\n  let at = (p: left): left => p\n  let pos = _ => \"record\"\n}\nderive Pos for variant = {\n  @attribute(Field)\n  let at = (p: right): right => p\n  let pos = _ => \"variant\"\n}\n@deriving(Pos)\ntype base = {@at(A) item: int}\n@deriving(Pos)\ntype fine = {...base}\n@deriving(Pos)\ntype wrong = | V({...base})\n\"#)"
+---
+
+error: `A` is a constructor of `left` here, and of `right` where it is copied
+  --> test.hex:15:18
+   |
+15 | type base = {@at(A) item: int}
+   |                  ^ a type spread copies this attribute
+   |
+   = help: the attribute takes another type in the derive of the type it is copied into: write the field in that type, with an attribute of its own, instead of the spread

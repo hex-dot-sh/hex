@@ -797,6 +797,45 @@ fn a_shared_value_read_through_another_name_keeps_its_type() {
 }
 
 #[test]
+fn an_attribute_that_a_spread_copies_runs_at_the_type_of_each_copy() {
+    // `x => [x, x]` is written once and runs for an `int`, a `string` and a
+    // `float`. Its types were once those of the last type that copies it:
+    // 4096 was counted as a `string`, and crashed.
+    let source = r#"trait Look = { let look: self => string }
+derive Look for record = {
+  @attribute(Field)
+  let twice = (f: 'field => array<'field>): ('field => array<'field>) => f
+  let look = value => {
+    let shown = Fields.map(value, f => switch f.attrs.twice {
+      | Some(g) => `${g(f.value)->Array.length}`
+      | None => "-"
+    })
+    shown->Array.join(",")
+  }
+}
+@deriving(Look)
+type page<'a> = {@twice(x => [x, x]) item: 'a}
+@deriving(Look)
+type ints = {...page<int>}
+@deriving(Look)
+type names = {...page<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: ints = {item: 4096}
+  let b: names = {item: "a string long enough for the heap"}
+  let c: page<float> = {item: 1.5}
+  Console.log(`${Look.look(a)} ${Look.look(b)} ${Look.look(c)}`)
+  Ok()
+}
+"#;
+    let ran = run("spread_attribute", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, "2 2 2\n", "")
+    );
+}
+
+#[test]
 fn annotated_local_functions_are_generic() {
     // B11, D220: a local function with its own type variables runs for
     // every type it is given: with `where`, `let rec`, an enclosing

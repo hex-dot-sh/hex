@@ -329,7 +329,7 @@ impl Builder<'_, '_> {
                     let scheme = self.cx.checked.def_types[&id].clone();
                     let used = self.type_at(callee.span);
                     let mut subst = std::collections::HashMap::new();
-                    super::bind(&scheme.ty, &used, &mut subst);
+                    self.cx.bind_at(&scheme.ty, &used, &mut subst, callee.span);
                     let (function, _) = self.cx.bodies[&id];
                     let mut omitted: Vec<String> = Vec::new();
                     for param in &function.params {

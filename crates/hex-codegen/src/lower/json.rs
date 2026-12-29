@@ -24,7 +24,7 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DeclBody, DefId, TyCon, Type};
 
-use super::{bind, covers, slots, Builder, Lowerer};
+use super::{covers, slots, Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 const I64: Ty = Ty::Int {
@@ -155,7 +155,7 @@ impl Lowerer<'_> {
             )
         };
         let mut subst = HashMap::new();
-        bind(&checked.def_types[&operation].ty, &used, &mut subst);
+        self.bind_at(&checked.def_types[&operation].ty, &used, &mut subst, at);
         Some(self.instance(operation, subst, at))
     }
 

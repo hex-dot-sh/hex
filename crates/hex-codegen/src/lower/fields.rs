@@ -648,13 +648,11 @@ impl Builder<'_, '_> {
                 }
             }
         };
-        let record = (self.cx.checked.derive_attrs.get(&type_def))
-            .and_then(|records| {
-                records.iter().find(|r| {
-                    r.trait_def == read.trait_def && r.attr == read.attr && r.owner == owner
-                })
-            })
-            .cloned();
+        let record = (self.cx.checked.derive_attrs.get(&type_def)).and_then(|records| {
+            records
+                .iter()
+                .find(|r| r.trait_def == read.trait_def && r.attr == read.attr && r.owner == owner)
+        });
         let Some(record) = record else {
             return self.none_of(&ty, expr.span);
         };
@@ -664,17 +662,27 @@ impl Builder<'_, '_> {
             subst.insert(*var, arg.clone());
         }
         let outer = std::mem::replace(&mut self.subst, subst);
+        self.cx.attributes.push(record);
+        if self.cx.recheck {
+            // What the derive reads is what the attribute gives here.
+            let given = match hex_types::types::substitute(&record.ty, &self.subst) {
+                Type::Fun(_, ret) => *ret,
+                other => other,
+            };
+            let given = Type::Con(TyCon::Option, vec![given]);
+            self.cx.same_type(&given, &ty, expr.span);
+        }
         let value = if self.cx.bodies.contains_key(&record.attr) {
             let scheme = self.cx.checked.def_types[&record.attr].clone();
             let used = hex_types::types::substitute(&record.ty, &self.subst);
             let mut types = HashMap::new();
-            super::bind(&scheme.ty, &used, &mut types);
+            self.cx.bind_at(&scheme.ty, &used, &mut types, record.span);
             let func = self.cx.instance(record.attr, types, record.span);
             let (params, ret) = match self.cx.unfold(&used) {
                 Type::Fun(params, ret) => (params, self.cx.ty(&ret, record.span)),
                 other => (Vec::new(), self.cx.ty(&other, record.span)),
             };
-            let args = self.attribute_call_args(&record, &params);
+            let args = self.attribute_call_args(record, &params);
             self.let_(ret, Value::Call(func, args))
         } else if let Some(&global) = self.cx.globals.get(&record.attr) {
             let stored = self.cx.ty(&record.ty, record.span);
@@ -682,6 +690,7 @@ impl Builder<'_, '_> {
         } else {
             self.unit()
         };
+        self.cx.attributes.pop();
         self.subst = outer;
         self.some_of(&ty, value, expr.span)
     }

@@ -4249,6 +4249,35 @@ type wrong = {a: int}
 }
 
 #[test]
+fn an_attribute_that_a_spread_copies_names_one_constructor() {
+    // `A` is found by the type the attribute takes, and a derive has one of
+    // its own for records and for variants: the code, written once, cannot
+    // be both.
+    insta::assert_snapshot!(dump(
+        r#"type left = | Center(int) | A
+type right = | B | A
+trait Pos = { let pos: self => string }
+derive Pos for record = {
+  @attribute(Field)
+  let at = (p: left): left => p
+  let pos = _ => "record"
+}
+derive Pos for variant = {
+  @attribute(Field)
+  let at = (p: right): right => p
+  let pos = _ => "variant"
+}
+@deriving(Pos)
+type base = {@at(A) item: int}
+@deriving(Pos)
+type fine = {...base}
+@deriving(Pos)
+type wrong = | V({...base})
+"#
+    ));
+}
+
+#[test]
 fn a_contract_is_served_by_a_call() {
     // The error of the handlers is the router's, which only a call says:
     // through `mount`, the router read an `int` as a `string`, and crashed.

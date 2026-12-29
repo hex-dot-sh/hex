@@ -8,6 +8,8 @@
 //! whose operations are the block's, generic in `self`; the code generator
 //! unrolls each intrinsic for the fields or constructors of that type.
 
+use std::collections::HashMap;
+
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
@@ -215,6 +217,13 @@ pub struct AttrRecord {
     /// The variables that stand for the type's parameters in `ty` and in
     /// the types of `args`, in order.
     pub params: Vec<TyVar>,
+    /// The type of each expression in the arguments, and of each name bound
+    /// there. A spread copies a field with its attributes into other types
+    /// (D28), and the arguments, written once, have types of their own for
+    /// each: `x` in `@show(x => ...)` is an `int` where `...page<int>` is
+    /// written, and a `string` where `...page<string>` is.
+    pub types: HashMap<Span, Type>,
+    pub names: HashMap<DefId, Scheme>,
 }
 
 /// `f.attrs.x` and the others in a derive block (T409).
@@ -1631,61 +1640,21 @@ impl Checker<'_> {
                 );
                 self.expect(field_ty, decorator.span, &wanted, origin);
             }
-            let args = decorator.args.clone().unwrap_or_default();
-            match self.subst.shallow(&ty) {
-                Type::Fun(params, _) => {
-                    let positional: Vec<&Param> =
-                        params.iter().filter(|p| p.label.is_none()).collect();
-                    let required = params.iter().filter(|p| !p.optional && p.label.is_none());
-                    // A function with no parameters may be written alone,
-                    // as `@string` (T413, D336 (4)).
-                    if (decorator.args.is_none() && !positional.is_empty())
-                        || args.len() < required.count()
-                        || args.len() > positional.len()
-                    {
-                        let wanted = positional.len();
-                        self.report(
-                            Diagnostic::error(
-                                format!(
-                                    "`@{name}` takes {wanted} argument{}",
-                                    if wanted == 1 { "" } else { "s" }
-                                ),
-                                decorator.span,
-                            )
-                            .with_label(format!("{} given", args.len()))
-                            .with_help(format!(
-                                "write `@{name}(...)` with the arguments of `{name}` in the derive"
-                            )),
-                        );
-                        for arg in &args {
-                            self.expr(arg);
-                        }
-                        continue;
-                    }
-                    for (arg, param) in args.iter().zip(positional) {
-                        let found = self.expr_hinted(arg, &param.ty);
-                        let origin = super::Origin::new(attr.span, "the attribute's parameter");
-                        self.expect(&found, arg.span, &param.ty, origin);
-                    }
-                    if !self.labeled_attribute_args(name, decorator, &params) {
-                        continue;
-                    }
-                }
-                _ if !args.is_empty() || decorator.args.is_some() => {
-                    self.report(
-                        Diagnostic::error(format!("`@{name}` takes no arguments"), decorator.span)
-                            .with_label("nothing goes in the parentheses")
-                            .with_help(format!(
-                                "write `@{name}` alone: it is a value of the derive"
-                            )),
-                    );
-                    for arg in &args {
-                        self.expr(arg);
-                    }
-                    continue;
-                }
-                _ => {}
+            // The types of the arguments are kept for this use alone.
+            let outer = std::mem::take(&mut self.out.expr_types);
+            self.attr_names = Some(Vec::new());
+            let ok = self.attribute_args(decorator, attr.span, &ty);
+            let names = self.attr_names.take().unwrap_or_default();
+            let types = std::mem::replace(&mut self.out.expr_types, outer);
+            self.out
+                .expr_types
+                .extend(types.iter().map(|(span, ty)| (*span, ty.clone())));
+            if !ok {
+                continue;
             }
+            let names = (names.into_iter())
+                .filter_map(|id| Some((id, self.out.def_types.get(&id)?.clone())))
+                .collect();
             let ty = self.subst.resolve(&ty);
             self.out
                 .derive_attrs
@@ -1696,14 +1665,78 @@ impl Checker<'_> {
                     owner: owner.clone(),
                     attr: attr.def,
                     span: decorator.span,
-                    args,
+                    args: decorator.args.clone().unwrap_or_default(),
                     labeled: (decorator.labeled.iter())
                         .map(|a| (a.label.text.clone(), a.value.clone()))
                         .collect(),
                     ty,
                     params: params.clone(),
+                    types,
+                    names,
                 });
         }
+    }
+
+    /// Checks the arguments of the attribute written as `decorator`, whose
+    /// type at this use is `ty` and which is declared at `declared`. False
+    /// when they are wrong, reported.
+    fn attribute_args(&mut self, decorator: &Decorator, declared: Span, ty: &Type) -> bool {
+        let name = decorator.name.last().text.as_str();
+        let args = decorator.args.as_deref().unwrap_or_default();
+        match self.subst.shallow(ty) {
+            Type::Fun(params, _) => {
+                let positional: Vec<&Param> = params.iter().filter(|p| p.label.is_none()).collect();
+                let required = params.iter().filter(|p| !p.optional && p.label.is_none());
+                // A function with no parameters may be written alone,
+                // as `@string` (T413, D336 (4)).
+                if (decorator.args.is_none() && !positional.is_empty())
+                    || args.len() < required.count()
+                    || args.len() > positional.len()
+                {
+                    let wanted = positional.len();
+                    self.report(
+                        Diagnostic::error(
+                            format!(
+                                "`@{name}` takes {wanted} argument{}",
+                                if wanted == 1 { "" } else { "s" }
+                            ),
+                            decorator.span,
+                        )
+                        .with_label(format!("{} given", args.len()))
+                        .with_help(format!(
+                            "write `@{name}(...)` with the arguments of `{name}` in the derive"
+                        )),
+                    );
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                    return false;
+                }
+                for (arg, param) in args.iter().zip(positional) {
+                    let found = self.expr_hinted(arg, &param.ty);
+                    let origin = super::Origin::new(declared, "the attribute's parameter");
+                    self.expect(&found, arg.span, &param.ty, origin);
+                }
+                if !self.labeled_attribute_args(name, decorator, &params) {
+                    return false;
+                }
+            }
+            _ if !args.is_empty() || decorator.args.is_some() => {
+                self.report(
+                    Diagnostic::error(format!("`@{name}` takes no arguments"), decorator.span)
+                        .with_label("nothing goes in the parentheses")
+                        .with_help(format!(
+                            "write `@{name}` alone: it is a value of the derive"
+                        )),
+                );
+                for arg in args {
+                    self.expr(arg);
+                }
+                return false;
+            }
+            _ => {}
+        }
+        true
     }
 
     /// The labeled arguments of the attribute `name` written as

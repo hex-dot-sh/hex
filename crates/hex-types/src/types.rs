@@ -64,7 +64,7 @@ pub fn positional(params: &[Param]) -> impl Iterator<Item = &Param> {
 /// Pairs the parameters of two function types: positional ones in order,
 /// labeled ones by label. `None` when they differ in number, labels or
 /// which are optional.
-fn pair_params<'p>(a: &'p [Param], b: &'p [Param]) -> Option<Vec<(&'p Type, &'p Type)>> {
+pub(crate) fn pair_params<'p>(a: &'p [Param], b: &'p [Param]) -> Option<Vec<(&'p Type, &'p Type)>> {
     if a.len() != b.len() {
         return None;
     }

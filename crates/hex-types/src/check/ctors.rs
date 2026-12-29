@@ -30,6 +30,41 @@ impl Checker<'_> {
     /// The definition the constructor `path` stands for, chosen from
     /// `expected` when it is written without a module.
     pub(super) fn choose_ctor(&mut self, path: &Path, expected: Option<&Type>) -> Option<DefId> {
+        let id = self.expected_ctor(path, expected)?;
+        // The arguments of an attribute are checked again for each type a
+        // spread copies it into (D28), and are compiled once per type from
+        // one `uses`, which has room for one answer.
+        if self.attr_names.is_some() {
+            let name = path.last();
+            let before = self.attr_ctors.insert(name.span, id);
+            if let Some(before) = before.filter(|before| *before != id) {
+                self.two_ctors(name, before, id);
+            }
+        }
+        Some(id)
+    }
+
+    /// The bare name `name`, in an attribute that a spread copies, is one
+    /// constructor for one type and another for the other.
+    fn two_ctors(&mut self, name: &Name, a: DefId, b: DefId) {
+        let text = &name.text;
+        let of = |id| self.ctor_type_name(id).unwrap_or_default();
+        let (a, b) = (of(a), of(b));
+        self.report(
+            Diagnostic::error(
+                format!("`{text}` is a constructor of `{a}` here, and of `{b}` where it is copied"),
+                name.span,
+            )
+            .with_label("a type spread copies this attribute")
+            .with_help(
+                "the attribute takes another type in the derive of the type it is copied into: \
+                 write the field in that type, with an attribute of its own, instead of the spread",
+            ),
+        );
+    }
+
+    /// [`Checker::choose_ctor`], without the check for copied attributes.
+    fn expected_ctor(&mut self, path: &Path, expected: Option<&Type>) -> Option<DefId> {
         let name = path.last();
         let resolved = self.res.uses.get(&name.span).copied();
         if path.segments.len() != 1 {

@@ -15,6 +15,7 @@ pub mod loader;
 pub mod manifest;
 pub mod native;
 pub mod query;
+pub mod recheck;
 pub mod reflect;
 pub mod registry;
 pub mod resolve;

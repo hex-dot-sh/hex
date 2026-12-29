@@ -16,8 +16,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
+use hex_types::check::derives::AttrRecord;
 use hex_types::types::substitute;
-use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
+use hex_types::{
+    Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type, TypeDecl,
+};
 
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
@@ -120,6 +123,8 @@ fn lower_as(
     let mut lowerer = Lowerer {
         res,
         checked,
+        attributes: Vec::new(),
+        recheck: hex_types::recheck::enabled(),
         files,
         program: Program::default(),
         bodies: HashMap::new(),
@@ -233,6 +238,13 @@ struct Lowerer<'a> {
     cover: Option<crate::cover::Plan>,
     res: &'a Resolution,
     checked: &'a Checked,
+    /// The attributes whose arguments are being lowered, innermost last:
+    /// the code there has types of its own for each type the attribute is
+    /// on ([`AttrRecord::types`]).
+    attributes: Vec<&'a AttrRecord>,
+    /// Whether the types of each instance are checked again
+    /// ([`hex_types::recheck`]).
+    recheck: bool,
     /// The program's files, to find where a panic happens.
     files: Vec<&'a SourceFile>,
     program: Program,
@@ -537,6 +549,74 @@ impl<'a> Lowerer<'a> {
         self.drops.insert(fields.to_vec(), func);
         self.uncounted.insert(func);
         Some(func)
+    }
+
+    /// The type the checker found for the expression at `span`.
+    fn expr_type(&self, span: Span) -> Type {
+        (self.attributes.iter().rev())
+            .find_map(|record| record.types.get(&span))
+            .or_else(|| self.checked.expr_types.get(&span))
+            .cloned()
+            .unwrap_or(Type::Error)
+    }
+
+    /// The type the checker found for the local name `id`.
+    fn local_type(&self, id: DefId) -> Option<&'a Scheme> {
+        (self.attributes.iter().rev())
+            .find_map(|record| record.names.get(&id))
+            .or_else(|| self.checked.def_types.get(&id))
+    }
+
+    /// Fills `subst` with the types that the variables of `general` stand
+    /// for in `used`, the type of a use of it at `at`. When types are
+    /// checked again ([`hex_types::recheck`]), `general` must then be
+    /// `used`: a variable that is two types at once would make code for one
+    /// of them read the other.
+    fn bind_at(&mut self, general: &Type, used: &Type, subst: &mut HashMap<TyVar, Type>, at: Span) {
+        bind(general, used, subst);
+        if self.recheck {
+            self.same_type(&substitute(general, subst), used, at);
+        }
+    }
+
+    /// Reports `a` and `b`, two types for the value at `at`, when they are
+    /// not one type.
+    fn same_type(&mut self, a: &Type, b: &Type, at: Span) {
+        if !self.agree(a, b) {
+            let message = format!("compiled as `{}`, used as `{}`", self.show(a), self.show(b));
+            (self.diagnostics).push(hex_types::recheck::internal_error(message, at));
+        }
+    }
+
+    /// Whether `a` and `b` are one type, with every alias expanded. A call
+    /// the compiler writes itself, as those of `Flag.parse`, leaves out the
+    /// parts of a type that choose nothing: they are [`Type::Error`], and
+    /// one left where it matters is reported by [`Lowerer::ty`].
+    fn agree(&self, a: &Type, b: &Type) -> bool {
+        match (a, b) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y && xs.len() == ys.len() => {
+                xs.iter().zip(ys).all(|(x, y)| self.agree(x, y))
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.agree(x, y))
+            }
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                let pairs = calls::canonical(ps).into_iter().zip(calls::canonical(qs));
+                ps.len() == qs.len()
+                    && (pairs.into_iter()).all(|(p, q)| {
+                        ps[p].label == qs[q].label
+                            && ps[p].optional == qs[q].optional
+                            && self.agree(&ps[p].ty, &qs[q].ty)
+                    })
+                    && self.agree(r, s)
+            }
+            (Type::Var(x), Type::Var(y)) => x == y,
+            _ => {
+                let (x, y) = (self.unfold(a), self.unfold(b));
+                (x != *a || y != *b) && self.agree(&x, &y)
+            }
+        }
     }
 
     /// The file `span` is in.
@@ -1248,14 +1328,7 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The concrete type of the expression at `span`.
     fn type_at(&self, span: Span) -> Type {
-        let ty = self
-            .cx
-            .checked
-            .expr_types
-            .get(&span)
-            .cloned()
-            .unwrap_or(Type::Error);
-        substitute(&ty, &self.subst)
+        substitute(&self.cx.expr_type(span), &self.subst)
     }
 
     fn ty_at(&mut self, span: Span) -> Ty {
@@ -1350,7 +1423,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             ExprKind::Unit => self.unit(),
             // `{}` where a record whose fields are all optional is expected
             // (D331 (1)).
-            ExprKind::Block(stmts) if self.cx.checked.empty_records.contains(&expr.span) => {
+            ExprKind::Block(stmts)
+                if self.cx.checked.empty_records.contains(&expr.span)
+                    && self.cx.record(&self.type_at(expr.span)).is_some() =>
+            {
                 debug_assert!(stmts.is_empty());
                 self.record(expr, None, &[])
             }
@@ -2383,11 +2459,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// Whether the binding `id` has a generic type, with variables of its
     /// own.
     fn generic(&self, id: DefId) -> bool {
-        self.cx
-            .checked
-            .def_types
-            .get(&id)
-            .is_some_and(|scheme| !scheme.vars.is_empty())
+        (self.cx.local_type(id)).is_some_and(|scheme| !scheme.vars.is_empty())
     }
 
     /// A local `let rec f = ...`, which calls itself through its closure.
@@ -2743,7 +2815,8 @@ impl Builder<'_, '_> {
         }
         let used = self.type_at(span);
         let mut subst = HashMap::new();
-        bind(&checked.def_types[&id].ty, &used, &mut subst);
+        self.cx
+            .bind_at(&checked.def_types[&id].ty, &used, &mut subst, span);
         let Some(self_ty) = subst.get(&sig.self_var) else {
             return id;
         };
@@ -2761,7 +2834,7 @@ impl Builder<'_, '_> {
         let scheme = self.cx.checked.def_types[&id].clone();
         let used = self.type_at(callee.span);
         let mut subst = HashMap::new();
-        bind(&scheme.ty, &used, &mut subst);
+        self.cx.bind_at(&scheme.ty, &used, &mut subst, callee.span);
         self.cx.instance(id, subst, callee.span)
     }
 

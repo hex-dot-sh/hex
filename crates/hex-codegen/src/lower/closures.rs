@@ -26,7 +26,7 @@ use hex_syntax::Span;
 use hex_types::types::substitute;
 use hex_types::{DefId, DefKind, Type};
 
-use super::{bind, slots, Builder, Lowerer};
+use super::{slots, Builder, Lowerer};
 use crate::ir::{Alloc, Conv, FuncId, Function as IrFunction, Stmt, Ty, Value, VarId};
 
 const U64: Ty = Ty::Int {
@@ -402,12 +402,7 @@ impl Builder<'_, '_> {
     ) -> VarId {
         let ty = self
             .cx
-            .checked
-            .expr_types
-            .get(&span)
-            .cloned()
-            .unwrap_or(Type::Error);
-        let ty = self.cx.unfold(&substitute(&ty, &subst));
+            .unfold(&substitute(&self.cx.expr_type(span), &subst));
         let Type::Fun(param_types, ret) = ty else {
             self.cx.unsupported("this closure", "T45", span);
             return self.unit();
@@ -551,8 +546,10 @@ impl Builder<'_, '_> {
     /// How the variable `id`, which lives in a box, is stored.
     pub(super) fn box_type(&mut self, id: DefId) -> Ty {
         let span = self.cx.res.def(id).span.unwrap_or(Span::empty(0));
-        let ty = self.cx.checked.def_types[&id].ty.clone();
-        let ty = substitute(&ty, &self.subst);
+        let ty = match self.cx.local_type(id) {
+            Some(scheme) => substitute(&scheme.ty, &self.subst),
+            None => Type::Error,
+        };
         self.cx.ty(&ty, span)
     }
 
@@ -582,8 +579,10 @@ impl Builder<'_, '_> {
         if let Some(lazy) = self.lazy.get(&id).cloned() {
             // A local generic binding: lowered here with this use's types.
             let mut subst = self.subst.clone();
-            let scheme = self.cx.checked.def_types[&id].ty.clone();
-            bind(&scheme, &self.type_at(expr.span), &mut subst);
+            let used = self.type_at(expr.span);
+            if let Some(scheme) = self.cx.local_type(id) {
+                self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
+            }
             let mut uses = Vec::new();
             self.captures(&lazy.value, lazy.itself, &mut uses, &mut HashSet::new());
             if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
@@ -618,7 +617,7 @@ impl Builder<'_, '_> {
             let scheme = self.cx.checked.def_types[&id].clone();
             let used = self.type_at(expr.span);
             let mut subst = HashMap::new();
-            bind(&scheme.ty, &used, &mut subst);
+            self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
             let func = self.cx.instance(id, subst, expr.span);
             let Type::Fun(params, ret) = self.cx.unfold(&used) else {
                 return self.unit();

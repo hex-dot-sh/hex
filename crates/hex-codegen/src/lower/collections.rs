@@ -13,7 +13,7 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
-use super::{bind, intrinsics, Builder, Lowerer};
+use super::{intrinsics, Builder, Lowerer};
 use crate::ir::{Stmt, Ty, Value, VarId};
 
 impl Lowerer<'_> {
@@ -30,7 +30,7 @@ impl Lowerer<'_> {
         let id = self.stdlib_def(module, name)?;
         let scheme = self.checked.def_types.get(&id)?.clone();
         let mut subst = std::collections::HashMap::new();
-        bind(&scheme.ty, concrete, &mut subst);
+        self.bind_at(&scheme.ty, concrete, &mut subst, at);
         Some(self.instance(id, subst, at))
     }
 
