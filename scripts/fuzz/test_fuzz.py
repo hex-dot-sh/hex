@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+import fuzz
+
 FUZZ = pathlib.Path(__file__).resolve().parent / "fuzz.py"
 # A `hex build [--release] program.hex` that makes a program out of `cat`.
 GOOD = 'printf \'#!/bin/sh\\ncat expected\\n\' > program; chmod +x program'
@@ -69,11 +71,30 @@ class Fuzz(unittest.TestCase):
 
     def test_programs_stay_the_same(self):
         """A seed in a report means the same program later, and anywhere."""
-        sys.path.insert(0, str(FUZZ.parent))
-        import fuzz
-        for kind, (generate, _) in fuzz.KINDS.items():
-            self.assertEqual(generate(7, 2), generate(7, 2), kind)
-            self.assertNotEqual(generate(7, 2), generate(8, 2), kind)
+        # `mutants` makes its programs in Rust.
+        for kind in fuzz.KINDS.keys() - {"mutants"}:
+            self.assertEqual(first_program(kind, 7), first_program(kind, 7), kind)
+            self.assertNotEqual(first_program(kind, 7), first_program(kind, 8), kind)
+
+
+class Stop(Exception):
+    pass
+
+
+class Written(fuzz.Trial):
+    """Ends the check of a program when it is to be built."""
+
+    def build(self, source, name="program", release=False):
+        raise Stop(source)
+
+
+def first_program(kind, seed):
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            fuzz.KINDS[kind](seed, Written(pathlib.Path(folder), None))
+        except Stop as stop:
+            return str(stop)
+    raise AssertionError(f"{kind} {seed} builds nothing")
 
 
 if __name__ == "__main__":

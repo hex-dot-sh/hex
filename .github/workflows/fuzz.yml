@@ -1,6 +1,6 @@
-# Random programs whose output is known, against both backends
-# (scripts/fuzz/fuzz.py): a wrong output, a crash, a leak, or a build that
-# fails or never ends.
+# Random programs, against the type checker and both backends
+# (scripts/fuzz/fuzz.py): a wrong output, a crash, a leak, a build that
+# fails or never ends, and a program that has to be refused but is not.
 #
 # - Every push to main and every pull request tries the same seeds, so a
 #   failure there comes from the change.
@@ -35,8 +35,8 @@ on:
         description: The first seed; empty for seeds of today
         default: ''
       kinds:
-        description: Kinds of programs, with commas between
-        default: values,tasks,loops,numbers
+        description: Kinds of programs, with commas between; empty for all
+        default: ''
 
 permissions:
   contents: read
@@ -78,6 +78,7 @@ jobs:
         run: scripts/fuzz/test_fuzz.py
       # Not --release: the compiler checks more of itself in this build.
       - run: cargo build --locked -p hex-cli -p hex-runtime
+      - run: cargo build --locked -p hex-codegen --example mutants
       - name: The same seeds
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         run: scripts/fuzz/fuzz.py --count 25
@@ -86,11 +87,11 @@ jobs:
         env:
           MINUTES: ${{ inputs.minutes || '30' }}
           START: ${{ inputs.start }}
-          KINDS: ${{ inputs.kinds || 'values,tasks,loops,numbers' }}
+          KINDS: ${{ inputs.kinds }}
           MACHINE: ${{ matrix.machine }}
         # Each machine has seeds of its own: 20261228, the machine, 00000.
         run: |
-          scripts/fuzz/fuzz.py --kinds "$KINDS" --minutes "$MINUTES" \
+          scripts/fuzz/fuzz.py ${KINDS:+--kinds "$KINDS"} --minutes "$MINUTES" \
             --start "${START:-$(date -u +%Y%m%d)${MACHINE}00000}"
       - name: Programs that failed
         if: failure()
