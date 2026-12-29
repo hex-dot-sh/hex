@@ -26,6 +26,7 @@ create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
 -- loses posts: drops the table `posts` and its rows
 -- loses users.email: drops the column `users.email` and its values
 -- warning: the new column `users.mail` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+drop index "users_tenant_email_key";
 drop table "posts";
 create table "articles" (
   "id" integer not null primary key,
@@ -49,16 +50,16 @@ create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
 
 -- with the renames
 -- Postgres
+alter index "users_tenant_email_key" rename to "users_tenant_mail_key";
 alter table "posts" rename to "articles";
 alter table "articles" rename constraint "posts_pkey" to "articles_pkey";
 alter table "articles" rename constraint "posts_author_fkey" to "articles_author_fkey";
-alter table "users" rename column "email" to "mail";
-alter index "users_tenant_email_key" rename to "users_tenant_mail_key";
 alter index "posts_author_idx" rename to "articles_author_idx";
--- SQLite
-alter table "posts" rename to "articles";
 alter table "users" rename column "email" to "mail";
+-- SQLite
 drop index "users_tenant_email_key";
 drop index "posts_author_idx";
+alter table "posts" rename to "articles";
+alter table "users" rename column "email" to "mail";
 create unique index "users_tenant_mail_key" on "users" ("tenant", "mail");
 create index "articles_author_idx" on "articles" ("author");

@@ -605,6 +605,7 @@ fn snapshot_from_json(value: &Value, schema: &SchemaInfo) -> Result<Snapshot, St
                 default: c.get("default").and_then(Value::as_str).map(str::to_string),
                 checks: strings(&c, "checks")?,
                 references,
+                kind: None,
             });
         }
         let mut indexes = Vec::new();
@@ -724,7 +725,51 @@ fn given_renames(
         }
         renames.columns.push((now, column, to_column.to_string()));
     }
+    one_to_one(&renames, old)?;
     Ok(renames)
+}
+
+/// That each of `renames` has a name of its own to go from and to, which
+/// nothing that stays has: the one that has it would be taken for the
+/// renamed one, and is dropped in a migration of its own.
+fn one_to_one(renames: &Renames, old: &Snapshot) -> Result<(), Failure> {
+    let check =
+        |shown: &str, of: &str, pairs: &[(&String, &String)], has: &dyn Fn(&str) -> bool| {
+            for (i, (from, to)) in pairs.iter().enumerate() {
+                let flag = format!("`--rename {of}{from}={of}{to}`");
+                if let Some((f, t)) = pairs[..i].iter().find(|(f, t)| (f == from) != (t == to)) {
+                    return Err(Failure::Usage(format!(
+                        "{flag} and `--rename {of}{f}={of}{t}` name one {shown} twice"
+                    )));
+                }
+                if has(to) && !pairs.iter().any(|(f, _)| f == to) {
+                    return Err(Failure::Usage(format!(
+                        "{flag}: the migrations have a {shown} `{of}{to}` already; drop it in a \
+                     migration of its own first"
+                    )));
+                }
+            }
+            Ok(())
+        };
+    let tables: Vec<_> = renames.tables.iter().map(|(f, t)| (f, t)).collect();
+    check("table", "", &tables, &|name| old.table(name).is_some())?;
+    let mut done: Vec<&String> = Vec::new();
+    for (table, ..) in &renames.columns {
+        if done.contains(&table) {
+            continue;
+        }
+        done.push(table);
+        let before = (renames.tables.iter())
+            .find(|(_, now)| now == table)
+            .map_or(table, |(before, _)| before);
+        let columns: Vec<_> = (renames.columns.iter())
+            .filter(|(t, ..)| t == table)
+            .map(|(_, f, t)| (f, t))
+            .collect();
+        let has = |name: &str| (old.table(before)).is_some_and(|t| t.column(name).is_some());
+        check("column", &format!("{table}."), &columns, &has)?;
+    }
+    Ok(())
 }
 
 /// The renames and the changes from `old` to `new`, with each rename and
@@ -1575,6 +1620,7 @@ mod tests {
             default: None,
             checks: Vec::new(),
             references: None,
+            kind: None,
         }
     }
 

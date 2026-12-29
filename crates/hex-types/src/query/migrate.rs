@@ -12,20 +12,24 @@
 //!   (or reads `--rename`), and [`diff`] takes the [`Renames`].
 //! - [`Diff::losses`] are the changes that lose rows or values, which the
 //!   caller confirms first.
-//! - [`write`] gives the statements. Postgres changes a column in place
-//!   and names each constraint as it names an inline one
-//!   (`<table>_<column>_key`, `_fkey`, `_check`, `<table>_pkey`), renaming
-//!   them with their table or column so a later migration finds them.
-//!   SQLite has no `alter column`: a table whose columns change is built
+//! - [`write`] gives the statements. What goes is dropped first, by its old
+//!   name; then come the renames, and then what is new: so a name that one
+//!   table gives up is free when another takes it.
+//! - Postgres changes a column in place and names each constraint as it
+//!   names an inline one (`<table>_<column>_key`, `_fkey`, `_check`,
+//!   `<table>_pkey`), renaming them with their table or column so a later
+//!   migration finds them. A schema where two would have one name is a
+//!   compile error (`check::schema`).
+//! - SQLite has no `alter column`: a table whose columns change is built
 //!   again and its rows copied, which the runner does with foreign keys off
 //!   and checks before committing, as SQLite's documentation says.
 //! - Tables are created referenced first; in Postgres a reference to a
 //!   table created later in the same migration, which only a cycle needs
-//!   (D186), is added after both, and a table dropped with others drops its
-//!   references to them first.
+//!   (D186), is added after both, and so is one to a key that the migration
+//!   changes or moves, whose old references go before anything else.
 
 use super::dialect::{self, Dialect};
-use super::table::{Generated, Index, Table};
+use super::table::{ColumnKind, Generated, Index, Table};
 
 /// The tables of a schema, as a database has them after its migrations.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +61,11 @@ pub struct SnapColumn {
     /// Without `check`.
     pub checks: Vec<String>,
     pub references: Option<SnapReference>,
+    /// What its field holds, which the type does not always say: SQLite
+    /// has one for `int` and `bool`, and one for text and dates. `None` as
+    /// read from `snapshot.json`, which does not record it. The database is
+    /// the same whatever it is, so [`SnapColumn::same`] leaves it out.
+    pub kind: Option<ColumnKind>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +113,7 @@ impl SnapTable {
                     column: r.column.clone(),
                     on_delete: r.on_delete.map(|a| a.sql().to_string()),
                 }),
+                kind: Some(c.kind.clone()),
             })
             .collect();
         let index = |i: &Index, unique: bool| SnapIndex {
@@ -127,6 +137,45 @@ impl SnapTable {
 }
 
 impl SnapColumn {
+    /// Whether the database has the two as one column.
+    fn same(&self, other: &SnapColumn) -> bool {
+        let of = |c: &SnapColumn| SnapColumn {
+            kind: None,
+            ..c.clone()
+        };
+        of(self) == of(other)
+    }
+
+    /// Whether Postgres has the constraint `<table>_<column>_key` for it:
+    /// not for a primary key that is `@unique` too, whose one index is the
+    /// key's.
+    fn has_unique_key(&self) -> bool {
+        self.unique && !self.primary
+    }
+
+    /// What it holds: as its schema says, or as far as its check and its
+    /// default tell.
+    fn holds(&self) -> Option<ColumnKind> {
+        if self.kind.is_some() {
+            return self.kind.clone();
+        }
+        let fill = self.default.as_deref().unwrap_or_default();
+        let name = quoted(&self.name);
+        if (self.checks.iter()).any(|c| c.starts_with(&format!("{name} in ("))) {
+            Some(ColumnKind::Enum(Vec::new()))
+        } else if fill == dialect::SQLITE_NOW {
+            Some(ColumnKind::Date)
+        } else if fill == dialect::SQLITE_UUID {
+            Some(ColumnKind::Uuid)
+        } else if !self.checks.is_empty() || fill.starts_with('\'') {
+            Some(ColumnKind::String)
+        } else if self.ty == "integer" && !matches!(fill, "" | "0" | "1") {
+            Some(ColumnKind::Int)
+        } else {
+            None
+        }
+    }
+
     /// Its definition in `create table` or `add column`, as
     /// [`dialect::column_definition`] writes it, with its reference when
     /// `reference`.
@@ -188,6 +237,35 @@ impl Renames {
             .map_or(column, |(_, _, new)| new)
             .to_string()
     }
+
+    /// The reference `r` of a table of `old`, by the new names: a database
+    /// follows a renamed table or column in the references to it.
+    fn reference(&self, old: &Snapshot, r: &SnapReference) -> SnapReference {
+        let table = self.table(&r.table);
+        let column = if old.table(&r.table).is_some() {
+            self.column(&table, &r.column)
+        } else {
+            r.column.clone()
+        };
+        SnapReference {
+            table,
+            column,
+            on_delete: r.on_delete.clone(),
+        }
+    }
+
+    /// The column `c` of the table of `old` that is now `table`, as the
+    /// database has it after the renames.
+    fn moved(&self, old: &Snapshot, table: &str, c: &SnapColumn) -> SnapColumn {
+        let name = self.column(table, &c.name);
+        let (from, to) = (quoted(&c.name), quoted(&name));
+        SnapColumn {
+            checks: c.checks.iter().map(|k| k.replace(&from, &to)).collect(),
+            references: (c.references.as_ref()).map(|r| self.reference(old, r)),
+            name,
+            ..c.clone()
+        }
+    }
 }
 
 /// What a schema has that its snapshot has not, and the reverse, after
@@ -235,8 +313,11 @@ pub struct Diff {
     pub created: Vec<SnapTable>,
     /// The tables in both that changed, in the order of the schema.
     pub changed: Vec<TableDiff>,
-    /// The tables of the schema, for the order of references.
-    pub tables: Vec<String>,
+    /// Both sides whole, and the renames between them: a key that changes
+    /// is referenced by tables that may not.
+    pub old: Snapshot,
+    pub new: Snapshot,
+    pub renames: Renames,
 }
 
 /// How a table in both differs.
@@ -245,7 +326,7 @@ pub struct TableDiff {
     /// Its name in the snapshot, when the schema renamed it.
     pub renamed_from: Option<String>,
     pub new: SnapTable,
-    /// The columns as they were, by their old names.
+    /// The table as it was, by its old names.
     pub old: SnapTable,
     pub renamed_columns: Vec<(String, String)>,
     pub added: Vec<SnapColumn>,
@@ -268,6 +349,23 @@ impl TableDiff {
             && self.created_indexes.is_empty()
             && self.renamed_indexes.is_empty()
     }
+
+    /// The columns in both, as they were (by their old names) and as they
+    /// are.
+    fn kept(&self) -> impl Iterator<Item = (&SnapColumn, &SnapColumn)> {
+        self.old.columns.iter().filter_map(|c| {
+            let renamed = self.renamed_columns.iter().find(|(old, _)| *old == c.name);
+            let now = renamed.map_or(&c.name, |(_, new)| new);
+            Some((c, self.new.column(now)?))
+        })
+    }
+
+    /// The old name of the column now `name`.
+    fn was<'t>(&'t self, name: &'t str) -> &'t str {
+        (self.renamed_columns.iter())
+            .find(|(_, new)| new == name)
+            .map_or(name, |(old, _)| old)
+    }
 }
 
 /// A change that loses rows or values: `item` is what `--allow-loss`
@@ -284,7 +382,9 @@ impl Diff {
     }
 
     /// The changes that lose data: a dropped table or column, and a column
-    /// whose type changes, but for a longer `varchar` or `text`.
+    /// whose type changes, but for a longer `varchar` or `text`. SQLite has
+    /// one type for several of Hex's, so there a change between those is
+    /// one too, as far as [`SnapColumn::holds`] tells.
     pub fn losses(&self) -> Vec<Loss> {
         let mut out = Vec::new();
         for table in &self.dropped {
@@ -313,6 +413,15 @@ impl Diff {
                             t.new.name, new.name, old.ty, new.ty
                         ),
                     });
+                } else if let Some((from, to)) = refused(old, new) {
+                    out.push(Loss {
+                        item: format!("{}.{}", t.new.name, new.name),
+                        what: format!(
+                            "changes the type of `{}.{}` from {from} to {to}, which cannot \
+                             read every value it has",
+                            t.new.name, new.name
+                        ),
+                    });
                 }
             }
         }
@@ -325,7 +434,9 @@ impl Diff {
         let mut out = Vec::new();
         for t in &self.changed {
             for c in &t.added {
-                if !c.nullable && c.default.is_none() && !c.identity {
+                // `integer` is SQLite's, which numbers such a key itself.
+                let numbered = c.identity || (c.primary && c.ty == "integer");
+                if !c.nullable && c.default.is_none() && !numbered {
                     out.push(format!(
                         "the new column `{}.{}` is required and has no default, so adding it \
                          fails if the table has rows; give it `@default(...)`, make it \
@@ -354,10 +465,51 @@ fn widens(old: &str, new: &str) -> bool {
     }
 }
 
+/// What a column of the same type held and holds, when it held values it
+/// cannot read any more: text that is no date, or a number that is no
+/// `bool`. A variant's check refuses the others by itself.
+fn refused(old: &SnapColumn, new: &SnapColumn) -> Option<(&'static str, &'static str)> {
+    match (old.holds()?, new.holds()?) {
+        (ColumnKind::Int, ColumnKind::Bool) => Some(("`int`", "`bool`")),
+        (ColumnKind::String, ColumnKind::Date) => Some(("`string`", "`Date.t`")),
+        (ColumnKind::Uuid, ColumnKind::Date) => Some(("a UUID", "`Date.t`")),
+        (ColumnKind::Enum(_), ColumnKind::Date) => Some(("a variant", "`Date.t`")),
+        _ => None,
+    }
+}
+
+/// The type `ty` without its length and collation: `varchar` and `text`
+/// are both `text`, whose values compare with each other's.
+fn base_type(ty: &str) -> &str {
+    let ty = ty.split(" collate ").next().unwrap_or(ty);
+    if ty.starts_with("varchar(") {
+        "text"
+    } else {
+        ty
+    }
+}
+
+/// The value of the column `c`, quoted already, of the Postgres type `old`
+/// as one of `new`. Between some types Postgres has no cast, and refuses
+/// the statement also when the table is empty: those go through their
+/// text, which only takes a value both types write the same.
+fn cast(c: &str, old: &str, new: &str) -> String {
+    let to = new.split(" collate ").next().unwrap_or(new);
+    let number = |ty: &str| matches!(ty, "bigint" | "double precision");
+    match (base_type(old), base_type(new)) {
+        ("text", _) | (_, "text") => format!("{c}::{to}"),
+        (a, b) if a == b || (number(a) && number(b)) => format!("{c}::{to}"),
+        ("boolean", b) if number(b) => format!("{c}::int::{to}"),
+        _ => format!("{c}::text::{to}"),
+    }
+}
+
 /// How `new` differs from `old`, with `renames`.
 pub fn diff(old: &Snapshot, new: &Snapshot, renames: &Renames) -> Diff {
     let mut out = Diff {
-        tables: new.tables.iter().map(|t| t.name.clone()).collect(),
+        old: old.clone(),
+        new: new.clone(),
+        renames: renames.clone(),
         ..Diff::default()
     };
     for table in &old.tables {
@@ -371,7 +523,7 @@ pub fn diff(old: &Snapshot, new: &Snapshot, renames: &Renames) -> Diff {
             out.created.push(table.clone());
             continue;
         };
-        let changed = table_diff(d_old(before, renames, old), table, renames);
+        let changed = table_diff(old, before, table, renames);
         if !changed.is_empty() {
             out.changed.push(changed);
         }
@@ -379,24 +531,12 @@ pub fn diff(old: &Snapshot, new: &Snapshot, renames: &Renames) -> Diff {
     out
 }
 
-/// `before`, with the names of the tables and columns its references name
-/// changed as `renames` say: a database follows a renamed table or column
-/// in the references to it.
-fn d_old(before: &SnapTable, renames: &Renames, old: &Snapshot) -> SnapTable {
-    let mut table = before.clone();
-    for c in &mut table.columns {
-        if let Some(r) = &mut c.references {
-            let target = renames.table(&r.table);
-            if old.table(&r.table).is_some() {
-                r.column = renames.column(&target, &r.column);
-            }
-            r.table = target;
-        }
-    }
-    table
-}
-
-fn table_diff(before: SnapTable, table: &SnapTable, renames: &Renames) -> TableDiff {
+fn table_diff(
+    old: &Snapshot,
+    before: &SnapTable,
+    table: &SnapTable,
+    renames: &Renames,
+) -> TableDiff {
     let name = &table.name;
     let mut out = TableDiff {
         renamed_from: (before.name != *name).then(|| before.name.clone()),
@@ -407,22 +547,16 @@ fn table_diff(before: SnapTable, table: &SnapTable, renames: &Renames) -> TableD
     // The old columns under their new names.
     let mut moved: Vec<SnapColumn> = Vec::new();
     for c in &before.columns {
-        let now = renames.column(name, &c.name);
-        if now != c.name && table.column(&now).is_some() {
-            out.renamed_columns.push((c.name.clone(), now.clone()));
+        let now = renames.moved(old, name, c);
+        if now.name != c.name && table.column(&now.name).is_some() {
+            out.renamed_columns.push((c.name.clone(), now.name.clone()));
         }
-        let mut c2 = c.clone();
-        if now != c.name {
-            let (from, to) = (quoted(&c.name), quoted(&now));
-            c2.checks = c2.checks.iter().map(|k| k.replace(&from, &to)).collect();
-            c2.name = now;
-        }
-        moved.push(c2);
+        moved.push(now);
     }
     for c in &moved {
         match table.column(&c.name) {
             None => out.dropped.push(c.clone()),
-            Some(now) if now != c => out.altered.push((c.clone(), now.clone())),
+            Some(now) if !now.same(c) => out.altered.push((c.clone(), now.clone())),
             Some(_) => {}
         }
     }
@@ -551,6 +685,134 @@ fn creation_order(created: &[SnapTable]) -> Vec<(usize, Vec<String>)> {
     out
 }
 
+impl Diff {
+    /// Whether the key that `r` names, by its new names, is there all along:
+    /// the primary key before and after, of types whose values compare. A
+    /// table made by this migration has its key from the start, and one
+    /// outside the schema does not change.
+    fn key_stays(&self, r: &SnapReference) -> bool {
+        let old = (self.old.tables.iter()).find(|t| self.renames.table(&t.name) == r.table);
+        let Some(old) = old else {
+            return true;
+        };
+        let before = (old.columns.iter())
+            .find(|c| self.renames.column(&r.table, &c.name) == r.column && c.primary);
+        let after = (self.new.table(&r.table))
+            .and_then(|t| t.column(&r.column))
+            .filter(|c| c.primary);
+        match (before, after) {
+            (Some(a), Some(b)) => base_type(&a.ty) == base_type(&b.ty),
+            _ => false,
+        }
+    }
+
+    /// Whether the reference of the new column `c`, if it has one, can be
+    /// written with it: the key it names is there already.
+    fn reference_is_ready(&self, c: &SnapColumn) -> bool {
+        c.references.as_ref().is_none_or(|r| self.key_stays(r))
+    }
+}
+
+/// The references that a migration of Postgres takes apart: one that
+/// changes, and one whose column or key changes type or stops being the
+/// key, also of a table that does not change itself. One that goes with its
+/// column or its table is dropped apart when the key it names goes too.
+#[derive(Default)]
+struct Loose {
+    /// `(table, column)` by their old names: dropped before anything else.
+    dropped: Vec<(String, String)>,
+    /// The table by its new name and the column, for what is there already:
+    /// added after everything it names.
+    added: Vec<(String, SnapColumn)>,
+}
+
+fn loose_references(diff: &Diff) -> Loose {
+    let mut out = Loose::default();
+    for t in &diff.old.tables {
+        let name = diff.renames.table(&t.name);
+        let now = diff.new.table(&name);
+        for c in &t.columns {
+            let after = now.and_then(|n| n.column(&diff.renames.column(&name, &c.name)));
+            let has = after.filter(|a| a.references.is_some());
+            let Some(r) = &c.references else {
+                out.added.extend(has.map(|a| (name.clone(), a.clone())));
+                continue;
+            };
+            let key = diff.renames.reference(&diff.old, r);
+            let goes = !diff.key_stays(&key)
+                || after.is_some_and(|a| {
+                    a.references.as_ref() != Some(&key) || base_type(&a.ty) != base_type(&c.ty)
+                });
+            // A table takes a reference to itself with it.
+            if goes && (now.is_some() || r.table != t.name) {
+                out.dropped.push((t.name.clone(), c.name.clone()));
+                out.added.extend(has.map(|a| (name.clone(), a.clone())));
+            }
+        }
+    }
+    out
+}
+
+/// The constraint `@unique` of a column makes in Postgres.
+fn unique_name(table: &str, column: &str) -> String {
+    format!("{table}_{column}_key")
+}
+
+/// The constraint of the checks of a column in Postgres.
+fn check_name(table: &str, column: &str) -> String {
+    format!("{table}_{column}_check")
+}
+
+/// `name` as Postgres keeps it, which cuts a name after 63 bytes: it does so
+/// itself where a statement names a column, not where a text does.
+fn kept_by_postgres(name: &str) -> &str {
+    let end = (0..=name.len().min(63)).rfind(|&i| name.is_char_boundary(i));
+    &name[..end.unwrap_or(0)]
+}
+
+/// What a [`Rename`] of a database's names renames.
+#[derive(Clone)]
+enum Named {
+    Table,
+    /// A constraint of the table that had this name.
+    Constraint(String),
+    Index,
+}
+
+struct Rename<T> {
+    from: String,
+    to: String,
+    what: T,
+}
+
+impl<T> Rename<T> {
+    fn new(from: String, to: String, what: T) -> Rename<T> {
+        Rename { from, to, what }
+    }
+}
+
+/// `renames` without those that change nothing, in an order where each new
+/// name is free: one whose name another still has waits for it, and when
+/// all wait, as two that trade names do, one steps aside first.
+fn in_order<T: Clone>(d: &dyn Dialect, renames: Vec<Rename<T>>) -> Vec<Rename<T>> {
+    let mut left: Vec<Rename<T>> = renames.into_iter().filter(|r| r.from != r.to).collect();
+    let mut out = Vec::new();
+    let mut aside = 0;
+    while !left.is_empty() {
+        let free = |r: &Rename<T>| !left.iter().any(|o| d.same_name(&o.from, &r.to));
+        if let Some(i) = left.iter().position(free) {
+            out.push(left.remove(i));
+            continue;
+        }
+        aside += 1;
+        let name = format!("__hex_old_{aside}");
+        let first = &mut left[0];
+        let from = std::mem::replace(&mut first.from, name.clone());
+        out.push(Rename::new(from, name, first.what.clone()));
+    }
+    out
+}
+
 struct Writer<'d> {
     d: &'d dyn Dialect,
     out: Vec<String>,
@@ -619,113 +881,100 @@ impl Writer<'_> {
         ));
     }
 
-    fn rename_constraint(&mut self, table: &str, from: &str, to: &str) {
-        if from != to {
-            self.push(format!(
-                "alter table {} rename constraint {} to {}",
-                self.q(table),
-                self.q(from),
-                self.q(to)
-            ));
-        }
-    }
-
-    /// The constraints Postgres named after the table `from` and the
-    /// column `column` (`<table>_<column>_key`), renamed for `to` and
-    /// `now`, on the table now named `table`.
-    fn rename_column_constraints(
-        &mut self,
-        table: &str,
-        (from, to): (&str, &str),
-        c: &SnapColumn,
-        now: &str,
-    ) {
-        if c.unique {
-            self.rename_constraint(
-                table,
-                &format!("{from}_{}_key", c.name),
-                &format!("{to}_{now}_key"),
-            );
-        }
-        if c.references.is_some() {
-            self.rename_constraint(
-                table,
-                &dialect::reference_name(from, &c.name),
-                &dialect::reference_name(to, now),
-            );
-        }
-        if !c.checks.is_empty() {
-            self.rename_constraint(
-                table,
-                &format!("{from}_{}_check", c.name),
-                &format!("{to}_{now}_check"),
-            );
-        }
-    }
-
-    fn rename_tables(&mut self, diff: &Diff) {
+    /// Renames the tables of `diff`, and in Postgres with them the
+    /// constraints named after a table or a column, and the indexes; then
+    /// the columns. `loose` are the references dropped already.
+    fn rename(&mut self, diff: &Diff, loose: &[(String, String)]) {
+        let mut names: Vec<Rename<Named>> = Vec::new();
         for t in &diff.changed {
-            if let Some(from) = &t.renamed_from {
-                self.push(format!(
-                    "alter table {} rename to {}",
-                    self.q(from),
-                    self.q(&t.new.name)
-                ));
-                if self.d.alters_columns() {
-                    if t.old.columns.iter().any(|c| c.primary) {
-                        self.rename_constraint(
-                            &t.new.name,
-                            &format!("{from}_pkey"),
-                            &format!("{}_pkey", t.new.name),
-                        );
+            let (from, to) = (&t.old.name, &t.new.name);
+            names.push(Rename::new(from.clone(), to.clone(), Named::Table));
+            if !self.d.alters_columns() {
+                continue;
+            }
+            let mut constraint = |old: String, new: String| {
+                names.push(Rename::new(old, new, Named::Constraint(from.clone())));
+            };
+            for (old, new) in t.kept() {
+                let (a, b) = (&old.name, &new.name);
+                if old.primary && new.primary {
+                    constraint(format!("{from}_pkey"), format!("{to}_pkey"));
+                }
+                if old.has_unique_key() && new.has_unique_key() {
+                    constraint(unique_name(from, a), unique_name(to, b));
+                }
+                let dropped = loose.iter().any(|(t, c)| t == from && c == a);
+                if old.references.is_some() && !dropped {
+                    constraint(
+                        dialect::reference_name(from, a),
+                        dialect::reference_name(to, b),
+                    );
+                }
+                let checks = diff.renames.moved(&diff.old, to, old).checks;
+                if !checks.is_empty() && checks == new.checks {
+                    constraint(check_name(from, a), check_name(to, b));
+                }
+            }
+            for (from, to) in &t.renamed_indexes {
+                names.push(Rename::new(from.clone(), to.clone(), Named::Index));
+            }
+        }
+        // Where each table is by now, for its constraints.
+        let mut tables: Vec<(String, String)> = Vec::new();
+        for Rename { from, to, what } in in_order(self.d, names) {
+            let (from_q, to_q) = (self.q(&from), self.q(&to));
+            match what {
+                Named::Table => {
+                    self.push(format!("alter table {from_q} rename to {to_q}"));
+                    match tables.iter_mut().find(|(_, now)| *now == from) {
+                        Some((_, now)) => *now = to,
+                        None => tables.push((from, to)),
                     }
-                    for c in &t.old.columns {
-                        self.rename_column_constraints(
-                            &t.new.name,
-                            (from, &t.new.name),
-                            c,
-                            &c.name,
-                        );
+                }
+                Named::Constraint(table) => {
+                    let now = tables.iter().find(|(old, _)| *old == table);
+                    let now = self.q(now.map_or(&table, |(_, now)| now));
+                    self.push(format!(
+                        "alter table {now} rename constraint {from_q} to {to_q}"
+                    ));
+                }
+                Named::Index => self.push(format!("alter index {from_q} rename to {to_q}")),
+            }
+        }
+        for t in &diff.changed {
+            let mut columns: Vec<Rename<()>> = (t.renamed_columns.iter())
+                .map(|(from, to)| Rename::new(from.clone(), to.clone(), ()))
+                .collect();
+            // A table that SQLite builds again has what it drops until then,
+            // and `b` there is in the way of a column renamed to `B`.
+            if !self.d.alters_columns() && needs_rebuild(t) {
+                for (i, c) in t.dropped.iter().enumerate() {
+                    if columns.iter().any(|r| self.d.same_name(&r.to, &c.name)) {
+                        let aside = format!("__hex_gone_{i}");
+                        columns.push(Rename::new(c.name.clone(), aside, ()));
                     }
                 }
             }
-        }
-    }
-
-    fn rename_columns(&mut self, diff: &Diff) {
-        for t in &diff.changed {
-            let table = &t.new.name;
-            for (from, to) in &t.renamed_columns {
+            for Rename { from, to, .. } in in_order(self.d, columns) {
                 self.push(format!(
                     "alter table {} rename column {} to {}",
-                    self.q(table),
-                    self.q(from),
-                    self.q(to)
+                    self.q(&t.new.name),
+                    self.q(&from),
+                    self.q(&to)
                 ));
-                if self.d.alters_columns() {
-                    if let Some(c) = t.old.column(from) {
-                        self.rename_column_constraints(table, (table, table), c, to);
-                    }
-                }
             }
         }
     }
 
-    /// The tables `diff` drops: in Postgres, the references among them go
-    /// first, so a cycle can be dropped (D186).
+    fn drop_column(&mut self, table: &str, column: &str) {
+        self.push(format!(
+            "alter table {} drop column {}",
+            self.q(table),
+            self.q(column)
+        ));
+    }
+
     fn drop_tables(&mut self, diff: &Diff) {
-        if self.d.alters_columns() {
-            for t in &diff.dropped {
-                for c in &t.columns {
-                    let Some(r) = &c.references else {
-                        continue;
-                    };
-                    if r.table != t.name && diff.dropped.iter().any(|o| o.name == r.table) {
-                        self.drop_constraint(&t.name, &dialect::reference_name(&t.name, &c.name));
-                    }
-                }
-            }
-        }
         for t in &diff.dropped {
             self.push(format!("drop table {}", self.q(&t.name)));
         }
@@ -735,13 +984,17 @@ impl Writer<'_> {
     /// references Postgres adds after them.
     fn create_tables(&mut self, diff: &Diff) -> Vec<(String, SnapColumn)> {
         let mut later = Vec::new();
-        for (i, deferred) in creation_order(&diff.created) {
+        for (i, mut deferred) in creation_order(&diff.created) {
             let t = &diff.created[i];
-            let deferred = if self.d.needs_referenced_table() {
-                deferred
+            if self.d.needs_referenced_table() {
+                deferred.extend(
+                    (t.columns.iter())
+                        .filter(|c| !diff.reference_is_ready(c))
+                        .map(|c| c.name.clone()),
+                );
             } else {
-                Vec::new()
-            };
+                deferred.clear();
+            }
             self.create_table(t, &deferred, &t.name);
             for c in &t.columns {
                 if deferred.contains(&c.name) {
@@ -757,33 +1010,26 @@ impl Writer<'_> {
 
     /// Postgres: each change in place.
     fn altering(&mut self, diff: &Diff) {
-        self.rename_tables(diff);
-        self.rename_columns(diff);
+        // What goes, by its old name. References first, which hold on to
+        // the keys and tables they name.
+        let Loose { dropped, added } = loose_references(diff);
+        for (table, c) in &dropped {
+            self.drop_constraint(table, &dialect::reference_name(table, c));
+        }
         for t in &diff.changed {
-            for (from, to) in &t.renamed_indexes {
-                self.push(format!(
-                    "alter index {} rename to {}",
-                    self.q(from),
-                    self.q(to)
-                ));
-            }
             for index in &t.dropped_indexes {
                 self.drop_index(&index.name);
             }
         }
-        // What a changed column no longer has.
         for t in &diff.changed {
-            let table = &t.new.name;
+            let table = &t.old.name;
             for (old, new) in &t.altered {
-                let c = &new.name;
-                if old.references.is_some() && old.references != new.references {
-                    self.drop_constraint(table, &dialect::reference_name(table, c));
-                }
-                if old.unique && !new.unique {
-                    self.drop_constraint(table, &format!("{table}_{c}_key"));
+                let c = t.was(&new.name);
+                if old.has_unique_key() && !new.has_unique_key() {
+                    self.drop_constraint(table, &unique_name(table, c));
                 }
                 if !old.checks.is_empty() && old.checks != new.checks {
-                    self.drop_constraint(table, &format!("{table}_{c}_check"));
+                    self.drop_constraint(table, &check_name(table, c));
                 }
                 if old.primary && !new.primary {
                     self.drop_constraint(table, &format!("{table}_pkey"));
@@ -797,93 +1043,35 @@ impl Writer<'_> {
                 }
             }
             for c in &t.dropped {
-                self.push(format!(
-                    "alter table {} drop column {}",
-                    self.q(table),
-                    self.q(&c.name)
-                ));
+                self.drop_column(table, &c.name);
             }
         }
         self.drop_tables(diff);
-        let mut later = self.create_tables(diff);
+        self.rename(diff, &dropped);
+        let mut later = added;
+        later.extend(self.create_tables(diff));
         for t in &diff.changed {
             for c in &t.added {
+                let ready = diff.reference_is_ready(c);
                 self.push(format!(
                     "alter table {} add column {}",
                     self.q(&t.new.name),
-                    c.definition(self.d, true)
+                    c.definition(self.d, ready)
                 ));
+                if !ready {
+                    later.push((t.new.name.clone(), c.clone()));
+                }
             }
         }
-        // The type, NULL and the default.
         for t in &diff.changed {
-            let table = self.q(&t.new.name);
             for (old, new) in &t.altered {
-                let c = self.q(&new.name);
-                if old.ty != new.ty {
-                    let cast = new.ty.split(" collate ").next().unwrap_or(&new.ty);
-                    self.push(format!(
-                        "alter table {table} alter column {c} type {} using {c}::{cast}",
-                        new.ty
-                    ));
-                }
-                if old.nullable != new.nullable {
-                    let set = if new.nullable { "drop" } else { "set" };
-                    self.push(format!(
-                        "alter table {table} alter column {c} {set} not null"
-                    ));
-                }
-                if old.default != new.default {
-                    match &new.default {
-                        Some(fill) => self.push(format!(
-                            "alter table {table} alter column {c} set default {fill}"
-                        )),
-                        None => {
-                            self.push(format!("alter table {table} alter column {c} drop default"))
-                        }
-                    }
-                }
+                self.alter_column(&t.new.name, old, new);
             }
         }
         // What a changed column has now.
         for t in &diff.changed {
-            let table = &t.new.name;
             for (old, new) in &t.altered {
-                let c = &new.name;
-                if new.identity && !old.identity {
-                    self.push(format!(
-                        "alter table {} alter column {} add {}",
-                        self.q(table),
-                        self.q(c),
-                        self.d.identity().unwrap_or_default()
-                    ));
-                }
-                if new.primary && !old.primary {
-                    self.push(format!(
-                        "alter table {} add primary key ({})",
-                        self.q(table),
-                        self.q(c)
-                    ));
-                }
-                if new.unique && !old.unique {
-                    self.push(format!(
-                        "alter table {} add constraint {} unique ({})",
-                        self.q(table),
-                        self.q(&format!("{table}_{c}_key")),
-                        self.q(c)
-                    ));
-                }
-                if !new.checks.is_empty() && old.checks != new.checks {
-                    self.push(format!(
-                        "alter table {} add constraint {} check ({})",
-                        self.q(table),
-                        self.q(&format!("{table}_{c}_check")),
-                        new.checks.join(" and ")
-                    ));
-                }
-                if new.references.is_some() && old.references != new.references {
-                    later.push((table.clone(), new.clone()));
-                }
+                self.add_constraints(&t.new.name, old, new);
             }
         }
         for (table, c) in later {
@@ -896,31 +1084,106 @@ impl Writer<'_> {
         }
     }
 
+    /// The type, NULL and the default of a changed column. A default of
+    /// another type goes before the type changes, which Postgres would cast
+    /// it to and may not be able to.
+    fn alter_column(&mut self, table: &str, old: &SnapColumn, new: &SnapColumn) {
+        let (table, c) = (self.q(table), self.q(&new.name));
+        let retyped = old.ty != new.ty;
+        if old.default.is_some() && (retyped || new.default.is_none()) {
+            self.push(format!("alter table {table} alter column {c} drop default"));
+        }
+        if retyped {
+            self.push(format!(
+                "alter table {table} alter column {c} type {} using {}",
+                new.ty,
+                cast(&c, &old.ty, &new.ty)
+            ));
+        }
+        if old.nullable != new.nullable {
+            let set = if new.nullable { "drop" } else { "set" };
+            self.push(format!(
+                "alter table {table} alter column {c} {set} not null"
+            ));
+        }
+        if let Some(fill) = &new.default {
+            if retyped || old.default != new.default {
+                self.push(format!(
+                    "alter table {table} alter column {c} set default {fill}"
+                ));
+            }
+        }
+    }
+
+    /// What a changed column has now and had not, but for its reference.
+    fn add_constraints(&mut self, table: &str, old: &SnapColumn, new: &SnapColumn) {
+        let c = &new.name;
+        if new.identity && !old.identity {
+            self.push(format!(
+                "alter table {} alter column {} add {}",
+                self.q(table),
+                self.q(c),
+                self.d.identity().unwrap_or_default()
+            ));
+            // It counts from 1, also when the table has rows: it goes on
+            // after the largest number there. An empty table has none, and
+            // a counter takes none below 1.
+            let (table, column) = (self.q(table), self.q(c));
+            self.push(format!(
+                "select setval(pg_get_serial_sequence({}, {}), max({column})) from {table} \
+                 having max({column}) > 0",
+                dialect::string(&table),
+                dialect::string(kept_by_postgres(c)),
+            ));
+        }
+        if new.primary && !old.primary {
+            self.push(format!(
+                "alter table {} add primary key ({})",
+                self.q(table),
+                self.q(c)
+            ));
+        }
+        if new.has_unique_key() && !old.has_unique_key() {
+            self.push(format!(
+                "alter table {} add constraint {} unique ({})",
+                self.q(table),
+                self.q(&unique_name(table, c)),
+                self.q(c)
+            ));
+        }
+        if !new.checks.is_empty() && old.checks != new.checks {
+            self.push(format!(
+                "alter table {} add constraint {} check ({})",
+                self.q(table),
+                self.q(&check_name(table, c)),
+                new.checks.join(" and ")
+            ));
+        }
+    }
+
     /// SQLite: a column is added or dropped in place when SQLite can, and
     /// otherwise the table is built again.
     fn rebuilding(&mut self, diff: &Diff) {
         let rebuilt: Vec<bool> = diff.changed.iter().map(needs_rebuild).collect();
-        self.rename_tables(diff);
-        self.rename_columns(diff);
-        for (t, rebuilt) in diff.changed.iter().zip(&rebuilt) {
-            if *rebuilt {
-                continue;
-            }
+        // What goes, by its old name: also the indexes of a table built
+        // again, whose names another table may take before it is.
+        for t in &diff.changed {
             for (from, _) in &t.renamed_indexes {
                 self.drop_index(from);
             }
             for index in &t.dropped_indexes {
                 self.drop_index(&index.name);
             }
-            for c in &t.dropped {
-                self.push(format!(
-                    "alter table {} drop column {}",
-                    self.q(&t.new.name),
-                    self.q(&c.name)
-                ));
+        }
+        for (t, rebuilt) in diff.changed.iter().zip(&rebuilt) {
+            if !rebuilt {
+                for c in &t.dropped {
+                    self.drop_column(&t.old.name, &c.name);
+                }
             }
         }
         self.drop_tables(diff);
+        self.rename(diff, &[]);
         self.create_tables(diff);
         for (t, rebuilt) in diff.changed.iter().zip(&rebuilt) {
             if *rebuilt {
@@ -952,18 +1215,37 @@ impl Writer<'_> {
         let name = &t.new.name;
         let temporary = format!("__hex_new_{name}");
         self.create_table(&t.new, &[], &temporary);
-        let kept: Vec<String> = (t.new.columns.iter())
-            .filter(|c| !t.added.iter().any(|a| a.name == c.name))
-            .map(|c| self.q(&c.name))
-            .collect();
-        if !kept.is_empty() {
-            let list = kept.join(", ");
-            self.push(format!(
-                "insert into {} ({list}) select {list} from {}",
-                self.q(&temporary),
-                self.q(name)
-            ));
+        let (mut into, mut values) = (Vec::new(), Vec::new());
+        for c in &t.new.columns {
+            let Some((old, _)) = t.kept().find(|(_, new)| new.name == c.name) else {
+                continue;
+            };
+            let name = self.q(&c.name);
+            // SQLite numbers a row whose key is NULL, so a column that
+            // becomes the key would get values it never had. A text is no
+            // such key, and is refused.
+            let numbered = c.primary && c.ty == "integer";
+            values.push(if old.nullable && numbered {
+                format!("ifnull({name}, 'NULL')")
+            } else {
+                name.clone()
+            });
+            into.push(name);
         }
+        // When no column stays the rows do, each with what the new columns
+        // are filled with: naming one of them is enough. A required one
+        // without a default refuses the rows, as in Postgres.
+        if let ([], Some(c)) = (into.as_slice(), t.new.columns.first()) {
+            into.push(self.q(&c.name));
+            values.push(c.default.clone().unwrap_or("null".to_string()));
+        }
+        self.push(format!(
+            "insert into {} ({}) select {} from {}",
+            self.q(&temporary),
+            into.join(", "),
+            values.join(", "),
+            self.q(name)
+        ));
         self.push(format!("drop table {}", self.q(name)));
         self.push(format!(
             "alter table {} rename to {}",
@@ -976,8 +1258,9 @@ impl Writer<'_> {
     }
 }
 
-/// Whether SQLite builds the table of `t` again: for a changed column, and
-/// for a column it cannot add or drop in place.
+/// Whether SQLite builds the table of `t` again: for a changed column, for
+/// a column it cannot add or drop in place, and when no column stays, since
+/// it cannot drop the last one.
 fn needs_rebuild(t: &TableDiff) -> bool {
     let simple_drop = |c: &SnapColumn| !c.primary && !c.unique && c.references.is_none();
     // A constant default: an expression in parentheses is not one.
@@ -989,7 +1272,10 @@ fn needs_rebuild(t: &TableDiff) -> bool {
             && (c.nullable || c.default.is_some())
             && (c.references.is_none() || (c.nullable && c.default.is_none()))
     };
-    !t.altered.is_empty() || !t.dropped.iter().all(simple_drop) || !t.added.iter().all(simple_add)
+    !t.altered.is_empty()
+        || t.kept().next().is_none()
+        || !t.dropped.iter().all(simple_drop)
+        || !t.added.iter().all(simple_add)
 }
 
 #[cfg(test)]

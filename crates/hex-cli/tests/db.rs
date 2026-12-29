@@ -553,6 +553,271 @@ fn postgres_migrations_run() {
     three_versions(dir.path(), "Postgres", "t183_", &url);
 }
 
+/// A change of a schema on a database with rows: the tables before and
+/// after, the rows, and what a statement gives after the migration. The
+/// tables of each have a letter of their own, as all run on one database.
+struct Change {
+    schema: &'static str,
+    before: &'static str,
+    rows: &'static str,
+    after: &'static str,
+    read: &'static str,
+    gives: &'static str,
+}
+
+/// Each was refused by a database, or lost rows, before (attack round 5).
+const CHANGES: &[Change] = &[
+    // The only column is replaced, by one SQLite cannot add in place.
+    Change {
+        schema: "only_column",
+        before: r#"@deriving(Query.Table) @name("a_w") type w = {x: string}
+let tables = DB.schema("only_column", [a_w])"#,
+        rows: "insert into a_w values ('x'), ('y')",
+        after: r#"@deriving(Query.Table) @name("a_w")
+type w = {@unique y?: string, @default(7) z: int}
+let tables = DB.schema("only_column", [a_w])"#,
+        read: "select count(*), sum(z) from a_w",
+        gives: "2 14",
+    },
+    // The counter goes on after the rows there are, also for a name that
+    // is quoted twice.
+    Change {
+        schema: "counter",
+        before: r#"@deriving(Query.Table) @name("b_T")
+type t = {@primary @column("I'd \"q\"") id: int, n: int}
+let tables = DB.schema("counter", [b_T])"#,
+        rows: r#"insert into "b_T" values (1, 1), (2, 2)"#,
+        after: r#"@deriving(Query.Table) @name("b_T")
+type t = {@primary @autoIncrement @column("I'd \"q\"") id: int, n: int}
+let tables = DB.schema("counter", [b_T])"#,
+        read: r#"insert into "b_T" ("n") values (3) returning *"#,
+        gives: "3 3",
+    },
+    // A counter takes no number below 1, and SQLite's goes on from there.
+    Change {
+        schema: "counter_below",
+        before: r#"@deriving(Query.Table) @name("c_t") type t = {@primary id: int, n: int}
+@deriving(Query.Table) @name("c_none") type none = {@primary id: int, n: int}
+let tables = DB.schema("counter_below", [c_t, c_none])"#,
+        rows: "insert into c_t values (-9, 1)",
+        after: r#"@deriving(Query.Table) @name("c_t")
+type t = {@primary @autoIncrement id: int, n: int}
+@deriving(Query.Table) @name("c_none")
+type none = {@primary @autoIncrement id: int, n: int}
+let tables = DB.schema("counter_below", [c_t, c_none])"#,
+        read: "insert into c_none (n) values (3) returning *",
+        gives: "1 3",
+    },
+    // A type and its default; and types Postgres has no cast between.
+    Change {
+        schema: "types",
+        before: r#"@deriving(Query.Table) @name("d_t")
+type t = {@default("a") x: string, on: bool, n: int}
+let tables = DB.schema("types", [d_t])"#,
+        rows: "insert into d_t values ('5', true, 1)",
+        after: r#"@deriving(Query.Table) @name("d_t")
+type t = {@default(1) x: int, @default(0) on: int, n: bool}
+let tables = DB.schema("types", [d_t])"#,
+        read: r#"select x, "on", n from d_t"#,
+        gives: "5 1 1",
+    },
+    // A key and the column that references it.
+    Change {
+        schema: "key_type",
+        before: r#"@deriving(Query.Table) @name("e_u") type u = {@primary id: int}
+@deriving(Query.Table) @name("e_o") type o = {@references(u) @index u: int}
+let tables = DB.schema("key_type", [e_u, e_o])"#,
+        rows: "insert into e_u values (1); insert into e_o values (1)",
+        after: r#"@deriving(Query.Table) @name("e_u") type u = {@primary id: string}
+@deriving(Query.Table) @name("e_o") type o = {@references(u) @index u: string}
+let tables = DB.schema("key_type", [e_u, e_o])"#,
+        read: "select e_o.u || '!' from e_o inner join e_u on e_u.id = e_o.u",
+        gives: "1!",
+    },
+    // The key moves, and its reference with it.
+    Change {
+        schema: "key_moved",
+        before: r#"@deriving(Query.Table) @name("f_u") type u = {@primary id: int, code: string}
+@deriving(Query.Table) @name("f_o") type o = {n: int, @references(u) @index u: int}
+let tables = DB.schema("key_moved", [f_u, f_o])"#,
+        rows: "insert into f_u values (1, 'x'); insert into f_o values (4, 1)",
+        after: r#"@deriving(Query.Table) @name("f_u") type u = {@primary code: string, id: int}
+@deriving(Query.Table) @name("f_o") type o = {n: int, @references(u) @index c?: string}
+@deriving(Query.Table) @name("f_new") type made = {@references(u) @index c: string}
+let tables = DB.schema("key_moved", [f_u, f_o, f_new])"#,
+        read: "select code, id, n from f_u, f_o",
+        gives: "x 1 4",
+    },
+    // An index's name goes to another table, whose own takes a third.
+    Change {
+        schema: "index_moves",
+        before: r#"@deriving(Query.Table) @name("g_a") type a = {@index("g_1") x: int}
+@deriving(Query.Table) @name("g_b") type b = {@index("g_2") x: int}
+@deriving(Query.Table) @name("g_c") type c = {x: int}
+let tables = DB.schema("index_moves", [g_c, g_b, g_a])"#,
+        rows: "insert into g_a values (3)",
+        after: r#"@deriving(Query.Table) @name("g_a") type a = {@index("g_2") x: float}
+@deriving(Query.Table) @name("g_b") type b = {@index("g_3") x: int}
+@deriving(Query.Table) @name("g_c") type c = {@index("g_1") x: int}
+let tables = DB.schema("index_moves", [g_c, g_b, g_a])"#,
+        read: "select x / 2 from g_a",
+        gives: "1.5",
+    },
+    // Two columns trade names, and a table takes the one another had.
+    Change {
+        schema: "names",
+        before: r#"@deriving(Query.Table) @name("h_a") type a = {@unique p: int, q: int}
+@deriving(Query.Table) @name("h_b") type b = {@primary id: int}
+let tables = DB.schema("names", [h_a, h_b])"#,
+        rows: "insert into h_a values (1, 2); insert into h_b values (5)",
+        after: r#"@deriving(Query.Table) @name("h_b") type a = {p: int, @unique q: int}
+@deriving(Query.Table) @name("h_c") type b = {@primary id: int}
+let tables = DB.schema("names", [h_b, h_c])"#,
+        read: "select p, q, id from h_b, h_c",
+        gives: "2 1 5",
+    },
+    // One constraint of two attributes.
+    Change {
+        schema: "unique_key",
+        before: r#"@deriving(Query.Table) @name("i_t") type t = {@primary @unique id: int, n: int}
+let tables = DB.schema("unique_key", [i_t])"#,
+        rows: "insert into i_t values (1, 2)",
+        after: r#"@deriving(Query.Table) @name("i_t") type t = {id: int, @primary n: int}
+let tables = DB.schema("unique_key", [i_t])"#,
+        read: "select id, n from i_t",
+        gives: "1 2",
+    },
+];
+
+/// What the statement in `TEST_SQL` gives, a line for each row.
+const READ: &str = r#"let shown = (v: Sql.value): string =>
+  switch v {
+  | Sql.Int(n) => `${n}`
+  | Sql.Float(f) => `${f}`
+  | Sql.Text(s) => s
+  | Sql.Bool(b) => if b { "1" } else { "0" }
+  | _ => "?"
+  }
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let get = (name: string) => Env.get(name)->Option.getOr("")
+  let db = try DB.connect(get("TEST_DB"))
+  let found = try Sql.execute(db, get("TEST_SQL"), [])
+  for row in found.rows {
+    Console.log(row->Array.map(shown)->Array.join(" "))
+  }
+  Sql.close(db)
+  Ok()
+}
+"#;
+
+/// Each of [`CHANGES`] on the database at `url`, whose rows stay.
+fn changes(dir: &Path, driver: &str, url: &str) {
+    let module = |text: &str| text.replace("DB.", &format!("{driver}."));
+    let write_all = |of: fn(&Change) -> &'static str| {
+        for change in CHANGES {
+            let file = format!("src/{}.hex", change.schema);
+            write(dir, &[(&file, &module(of(change)))]);
+        }
+    };
+    package(dir, "app", &[("src/main.hex", &module(READ))]);
+    write_all(|c| c.before);
+    ok(dir, &["generate"]);
+    for change in CHANGES {
+        append(
+            dir,
+            change.schema,
+            "0001_init.sql",
+            &format!("{};\n", change.rows),
+        );
+    }
+    write_all(|c| c.after);
+    let losses = [
+        "a_w.x", "d_t.x", "d_t.on", "d_t.n", "e_u.id", "e_o.u", "f_o.u", "g_a.x",
+    ];
+    let renames = ["h_a=h_b", "h_b=h_c", "h_a.p=h_b.q", "h_a.q=h_b.p"];
+    let mut args = vec!["generate"];
+    for loss in losses {
+        args.extend(["--allow-loss", loss]);
+    }
+    for rename in renames {
+        args.extend(["--rename", rename]);
+    }
+    ok(dir, &args);
+    ok(dir, &["generate", "--check"]);
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", stderr(&built));
+    for change in CHANGES {
+        let schema = change.schema;
+        ok(dir, &["migrate", schema, "--url", url]);
+        let ran = Command::new(dir.join("app"))
+            .env("TEST_DB", url)
+            .env("TEST_SQL", change.read)
+            .output()
+            .unwrap();
+        let given = stdout(&ran) + &stderr(&ran);
+        assert_eq!(given, format!("{}\n", change.gives), "{schema}");
+    }
+}
+
+#[test]
+fn changes_keep_the_rows_on_sqlite() {
+    runtime();
+    let dir = TempDir::new("changes");
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    changes(dir.path(), "Sqlite", &url);
+}
+
+#[test]
+fn changes_keep_the_rows_on_postgres() {
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("changes_postgres");
+    changes(dir.path(), "Postgres", &url);
+}
+
+#[test]
+fn a_rename_takes_a_name_that_is_free() {
+    // A column that is there already, and stays, would be taken for the
+    // renamed one; and one column cannot become two.
+    let dir = TempDir::new("rename_onto");
+    let table = |fields: &str| {
+        format!(
+            "@deriving(Query.Table) @name(\"t\") type t = {{{fields}}}\n\
+             let tables = Sqlite.schema(\"main\", [t])\n"
+        )
+    };
+    package(
+        dir.path(),
+        "app",
+        &[("src/tables.hex", &table("a: int, b: int, c: int"))],
+    );
+    ok(dir.path(), &["generate"]);
+    write(dir.path(), &[("src/tables.hex", &table("b: int, d: int"))]);
+    let errors: Vec<String> = [
+        vec!["generate", "--rename", "t.a=t.b"],
+        vec!["generate", "--rename", "t.a=t.d", "--rename", "t.c=t.d"],
+    ]
+    .iter()
+    .map(|args| {
+        let out = db(dir.path(), args);
+        assert_eq!(out.status.code(), Some(2));
+        stderr(&out).lines().next().unwrap_or_default().to_string()
+    })
+    .collect();
+    insta::assert_snapshot!(errors.join("\n"), @r#"
+hex db: `--rename t.a=t.b`: the migrations have a column `t.b` already; drop it in a migration of its own first
+hex db: `--rename t.c=t.d` and `--rename t.a=t.d` name one column twice
+"#);
+}
+
 /// The tables of a client's database in T228: the first version, and the
 /// second with a column added.
 const CLIENT_V1: &str = r#"@deriving(Query.Table)
