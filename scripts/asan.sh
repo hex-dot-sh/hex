@@ -11,6 +11,7 @@
 #                                   # runtime
 #   scripts/asan.sh fuzz            # the random programs of scripts/fuzz
 #   scripts/asan.sh debug json_     # only the tests with `json_` in their name
+#   HEX_ASAN_SHARE=2/3 scripts/asan.sh release      # the second of three
 #   HEX_ASAN_SEEDS=200 HEX_ASAN_START=5000 scripts/asan.sh fuzz
 #
 # Every part but `runtime` first makes errors on purpose in a compiled
@@ -149,7 +150,17 @@ skipped=(
 
 e2e() {
     programs
-    cargo test --locked -p hex-cli --test e2e -- --test-threads "$jobs" "${skipped[@]}" "$@"
+    local tests=() share=${HEX_ASAN_SHARE:-1/1}
+    # By name, each once, so that all the shares together are all the tests.
+    while read -r name; do
+        tests+=("$name")
+    done < <(cargo test --locked -q -p hex-cli --test e2e -- --list "${skipped[@]}" "$@" |
+        sed -n 's/: test$//p' | awk -v part="${share%/*}" -v of="${share#*/}" 'NR % of == part % of')
+    [[ ${#tests[@]} -gt 0 ]] || {
+        echo "asan.sh: no such test" >&2
+        return 1
+    }
+    cargo test --locked -p hex-cli --test e2e -- --test-threads "$jobs" --exact "${tests[@]}"
 }
 
 fuzz() {
