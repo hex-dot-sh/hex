@@ -450,9 +450,16 @@ impl Diff {
     }
 }
 
+/// The type of a `Date.t` in Postgres before it had its digits, and now.
+/// The values change by the microseconds that no `Date.t` read has.
+const DATES: (&str, &str) = ("timestamptz", "timestamptz(3)");
+
 /// Whether a column of type `old` keeps every value as one of type `new`:
-/// a longer `varchar`, or `text`.
+/// a longer `varchar`, or `text`, or the dates a program reads.
 fn widens(old: &str, new: &str) -> bool {
+    if (old, new) == DATES {
+        return true;
+    }
     let length = |ty: &str| -> Option<(u64, String)> {
         let rest = ty.strip_prefix("varchar(")?;
         let (n, tail) = rest.split_once(')')?;
@@ -479,13 +486,14 @@ fn refused(old: &SnapColumn, new: &SnapColumn) -> Option<(&'static str, &'static
 }
 
 /// The type `ty` without its length and collation: `varchar` and `text`
-/// are both `text`, whose values compare with each other's.
+/// are both `text`, whose values compare with each other's, and so do those
+/// of `timestamptz` with and without its digits.
 fn base_type(ty: &str) -> &str {
     let ty = ty.split(" collate ").next().unwrap_or(ty);
-    if ty.starts_with("varchar(") {
-        "text"
-    } else {
-        ty
+    match ty.split_once('(') {
+        Some(("varchar", _)) => "text",
+        Some((name, _)) => name,
+        None => ty,
     }
 }
 
@@ -497,6 +505,8 @@ fn cast(c: &str, old: &str, new: &str) -> String {
     let to = new.split(" collate ").next().unwrap_or(new);
     let number = |ty: &str| matches!(ty, "bigint" | "double precision");
     match (base_type(old), base_type(new)) {
+        // As it was read: a cast would round it to the next millisecond.
+        _ if (old, new) == DATES => format!("date_trunc('milliseconds', {c})::{to}"),
         ("text", _) | (_, "text") => format!("{c}::{to}"),
         (a, b) if a == b || (number(a) && number(b)) => format!("{c}::{to}"),
         ("boolean", b) if number(b) => format!("{c}::int::{to}"),
@@ -1348,6 +1358,28 @@ mod tests {
             let snapshot = Snapshot::of(d, &[&t]);
             assert_eq!(create_all(d, &snapshot), create_table(d, &t));
         }
+    }
+
+    #[test]
+    fn a_date_gets_the_digits_of_a_date() {
+        let mut dates = table();
+        dates.columns.push(Column {
+            generated: Some(Generated::Now),
+            ..column("at", ColumnKind::Date)
+        });
+        let new = Snapshot::of(&Postgres, &[&dates]);
+        let mut old = new.clone();
+        let at = old.tables[0].columns.last_mut().unwrap();
+        at.ty = "timestamptz".into();
+        let diff = diff(&old, &new, &Renames::default());
+        assert!(diff.losses().is_empty() && diff.warnings().is_empty());
+        assert_eq!(
+            write(&Postgres, &diff),
+            "alter table \"orders\" alter column \"at\" drop default;\n\
+             alter table \"orders\" alter column \"at\" type timestamptz(3) \
+             using date_trunc('milliseconds', \"at\")::timestamptz(3);\n\
+             alter table \"orders\" alter column \"at\" set default now();\n"
+        );
     }
 
     #[test]

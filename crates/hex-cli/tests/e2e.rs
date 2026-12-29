@@ -23726,6 +23726,29 @@ fn queries_write_rows() {
 }
 
 #[test]
+fn queries_read_what_they_write_themselves() {
+    // `query_cases/alone.hex` on SQLite: numbers and strings written in
+    // `Query.map`, and rows found by the time they were made.
+    // `scripts/postgres.sh` runs the same on PostgreSQL, where they had
+    // other types and other digits
+    // (`postgres_and_sqlite_read_what_a_query_writes`).
+    let dir = workdir("queryalone");
+    std::fs::write(dir.join("alone.hex"), include_str!("query_cases/alone.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Alone.alone(db, Alone.sqliteTables) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/alone.expected")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn queries_write_limited_rows() {
     // T240 (D182 (b)): the rows of `query_cases/limited.hex` on SQLite:
     // `update` and `delete` after `sortBy`, `take` and `skip`, written by

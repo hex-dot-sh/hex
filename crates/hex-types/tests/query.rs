@@ -785,6 +785,111 @@ let joined = j1->Query.map(j => (j.id, rooms->Query.find(r => r.id == j.owner)))
 }
 
 #[test]
+fn what_a_query_writes_itself_has_a_type() {
+    // Alone, `0.5` is a `numeric` in Postgres and `3` an `integer`: a row
+    // did not read them, and what a query around it worked out was not
+    // what Hex works out. A string that is no column compared in the order
+    // of the database's language.
+    insta::assert_snapshot!(queries_with(
+        r#"
+@deriving(Query.Table)
+@name("rows")
+type row = {@primary @uuid id: string, f: float, n: int, s: string}
+type made = {n: int, rate: float, big: int, less: float, name: string, given: string, gone: option<int>}
+
+let given = "x"
+let read = rows->Query.map(r => (r.f, 0.5, -0.5, 3, -9223372036854775807, "a", true))
+let mapped = rows
+  ->Query.map((r): made => {n: r.n, rate: 0.1, big: 3000000, less: -1.5, name: "B", given, gone: None})
+  ->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5 && m.name < "a" && m.given < "a")
+let both = rows->Query.filter(r => 0.1 + 0.2 != 0.3 && r.f * 2.0 > 1.0 && "B" < given && r.s < "a")
+let ids = rows->Query.filter(r => r.id->String.toLowerCase < "a")
+"#,
+        true
+    ), @r##"
+rows->Query.map(r => (r.f, 0.5, -0.5, 3, -9223372036854775807, "a", true))
+  Postgres: select "f", 0.5::double precision, (-0.5)::double precision, 3::bigint, (-9223372036854775807)::bigint, 'a', true from "rows"
+  inside:   select "f" as "0", 0.5::double precision as "1", (-0.5)::double precision as "2", 3::bigint as "3", (-9223372036854775807)::bigint as "4", 'a'::text collate "C" as "5", true as "6", 0 as "#order" from "rows"
+  SQLite:   select "f", 0.5, -0.5, 3, -9223372036854775807, 'a', 1 from "rows"
+  inside:   select "f" as "0", 0.5 as "1", -0.5 as "2", 3 as "3", -9223372036854775807 as "4", 'a' as "5", 1 as "6", 0 as "#order" from "rows"
+
+rows
+  ->Query.map((r): made => {n: r.n, rate: 0.1, big: 3000000, less: -1.5, name: "B", given, gone: None})
+  ->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5 && m.name < "a" && m.given < "a")
+  params:   given
+  Postgres: select "n", 0.1::double precision, 3000000::bigint, (-1.5)::double precision, 'B', $1::text, null from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($1::text collate "C" < 'a')
+  inside:   select "n", 0.1::double precision as "rate", 3000000::bigint as "big", (-1.5)::double precision as "less", 'B'::text collate "C" as "name", $<1>::text collate "C" as "given", null::bigint as "gone", 0 as "#order" from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($<1>::text collate "C" < 'a')
+  SQLite:   select "n", 0.1, 3000000, -1.5, 'B', ?1, null from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?1 < 'a')
+  inside:   select "n", 0.1 as "rate", 3000000 as "big", -1.5 as "less", 'B' as "name", ?<1> as "given", null as "gone", 0 as "#order" from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?<1> < 'a')
+
+rows->Query.filter(r => 0.1 + 0.2 != 0.3 && r.f * 2.0 > 1.0 && "B" < given && r.s < "a")
+  params:   0.1 + 0.2 != 0.3, "B" < given
+  Postgres: select "id", "f", "n", "s" from "rows" where (($1::boolean and (("f" * 2.0) > 1.0)) and $2::boolean) and ("s" < 'a')
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", 0 as "#order" from "rows" where (($<1>::boolean and (("f" * 2.0) > 1.0)) and $<2>::boolean) and ("s" < 'a')
+  SQLite:   select "id", "f", "n", "s" from "rows" where ((?1 and (("f" * 2.0) > 1.0)) and ?2) and ("s" < 'a')
+  inside:   select "id", "f", "n", "s", 0 as "#order" from "rows" where ((?<1> and (("f" * 2.0) > 1.0)) and ?<2>) and ("s" < 'a')
+
+rows->Query.filter(r => r.id->String.toLowerCase < "a")
+  Postgres: select "id", "f", "n", "s" from "rows" where lower("id"::text collate "C") collate "C" < 'a'
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", 0 as "#order" from "rows" where lower("id"::text collate "C") collate "C" < 'a'
+  SQLite:   select "id", "f", "n", "s" from "rows" where lower("id") < 'a'
+  inside:   select "id", "f", "n", "s", 0 as "#order" from "rows" where lower("id") < 'a'
+"##);
+}
+
+#[test]
+fn a_call_that_lacks_an_argument_is_an_error_of_its_type() {
+    insta::assert_snapshot!(errors(
+        r#"
+@deriving(Query.Table)
+@name("rows")
+type row = {@primary id: int, name: string}
+
+let a = rows->Query.sortBy(r => r.id)
+let b = rows->Query.filter()
+let c = rows->Query.filter(r => r.name->String.includes)
+let d = rows->Query.filter(_ => Option.isNone())
+"#
+    ), @r#"
+error: this function takes 3 arguments, but 2 were given
+ --> test.hex:6:9
+  |
+6 | let a = rows->Query.sortBy(r => r.id)
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 2 arguments
+  |               ------------ takes 3 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:7:9
+  |
+7 | let b = rows->Query.filter()
+  |         ^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |               ------------ takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:8:33
+  |
+8 | let c = rows->Query.filter(r => r.name->String.includes)
+  |                                 ^^^^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |                                         --------------- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 1 argument, but 0 were given
+ --> test.hex:9:33
+  |
+9 | let d = rows->Query.filter(_ => Option.isNone())
+  |                                 ^^^^^^^^^^^^^^^ 0 arguments
+  |                                 ------------- takes 1 argument
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+"#);
+}
+
+#[test]
 fn a_statement_has_the_values_it_uses() {
     // A value of a part that is left out was sent all the same, and the
     // database refused it: every such query failed.

@@ -61,6 +61,13 @@ pub trait Dialect {
         }
     }
 
+    /// `written`, a value the query writes itself, as a `base`, for where
+    /// nothing beside it says its type: a column of a select, or the
+    /// other side of another such value.
+    fn typed(&self, written: &str, _base: &Base) -> String {
+        written.to_string()
+    }
+
     /// The clause that gives back `columns` (written already) of the rows
     /// a statement wrote.
     fn returning(&self, columns: &[String]) -> String {
@@ -170,6 +177,19 @@ pub struct Postgres;
 /// SQLite (`hex/sqlite`).
 pub struct Sqlite;
 
+/// The type in Postgres of a value of `base` that is not a column's.
+fn value_type(base: &Base) -> &'static str {
+    match base {
+        Base::Int => "bigint",
+        Base::Float => "double precision",
+        Base::String | Base::Enum(_) => "text",
+        Base::Bool => "boolean",
+        Base::Bytes => "bytea",
+        Base::Date => "timestamptz",
+        Base::Uuid => "uuid",
+    }
+}
+
 impl Dialect for Postgres {
     fn name(&self) -> &'static str {
         "Postgres"
@@ -187,7 +207,10 @@ impl Dialect for Postgres {
             ColumnKind::Uuid => "uuid".to_string(),
             ColumnKind::Bool => "boolean".to_string(),
             ColumnKind::Bytes => "bytea".to_string(),
-            ColumnKind::Date => "timestamptz".to_string(),
+            // With the milliseconds a `Date.t` has: what `now()` and other
+            // programs write is rounded to them, so a column compares as
+            // the value that is read from it does.
+            ColumnKind::Date => "timestamptz(3)".to_string(),
             ColumnKind::Enum(_) => "text collate \"C\"".to_string(),
         }
     }
@@ -209,19 +232,21 @@ impl Dialect for Postgres {
         format!("{expr} collate \"C\"")
     }
 
+    fn typed(&self, written: &str, base: &Base) -> String {
+        // Alone, `0.5` is a `numeric` and `3` an `integer`, whose sums are
+        // worked out otherwise. The sign is part of the number: the
+        // smallest `bigint` without it is none.
+        if written.starts_with('-') {
+            format!("({written})::{}", value_type(base))
+        } else {
+            format!("{written}::{}", value_type(base))
+        }
+    }
+
     fn param(&self, n: &str, base: &Base) -> String {
         // Postgres cannot always tell the type of a parameter, as in
         // `$1 is null`, so each says it.
-        let ty = match base {
-            Base::Int => "bigint",
-            Base::Float => "double precision",
-            Base::String | Base::Enum(_) => "text",
-            Base::Bool => "boolean",
-            Base::Bytes => "bytea",
-            Base::Date => "timestamptz",
-            Base::Uuid => "uuid",
-        };
-        format!("${n}::{ty}")
+        format!("${n}::{}", value_type(base))
     }
 
     fn as_uuid(&self, value: &str) -> String {
@@ -234,7 +259,8 @@ impl Dialect for Postgres {
 
     fn read_date(&self, expr: &str) -> String {
         // The milliseconds since 1970, whatever the session's time zone
-        // and date style; `now()` has microseconds, which `Date.t` drops.
+        // and date style. A column of another program may have
+        // microseconds, which `Date.t` drops.
         format!("floor(extract(epoch from {expr}) * 1000)::bigint")
     }
 

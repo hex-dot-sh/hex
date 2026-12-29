@@ -13848,3 +13848,35 @@ dijawab D377 (`0.1.0-pre.1`).
   7. `Http.test` menjawab 500 untuk jawaban yang tidak bisa dikirim server, dan
      tanpa isi untuk `HEAD`, 204 dan 304.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D445. Build release: argumen tanpa register tidak lewat stack
+- **Konteks:** fungsi Hex di build release memanggil dengan `tailcc`, yang
+  membuat fungsi yang dipanggil membuang argumennya sendiri dari stack. Kalau
+  fungsi itu berhenti karena `panic` atau dibatalkan, tabel pembongkaran stack
+  tidak tahu berapa yang sudah dibuang, jadi program berhenti dengan
+  `SIGSEGV` atau membaca memori yang salah. Ini kena setiap fungsi dengan
+  argumen lebih banyak dari register: 8 bilangan bulat di arm64, 6 di x86-64.
+- **Yang dibuat:** argumen tanpa register ditulis pemanggil ke memori milik
+  thread (`task::ARGS`, 8.192 tempat), dan dibaca fungsi yang dipanggil di awal
+  sekali, sebelum ia memanggil apa pun. Stack tidak pernah berisi argumen.
+- **Akibatnya:** fungsi dengan lebih dari 8.192 argumen ditolak saat build.
+  Panggilan dengan argumen yang muat di register tidak berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D446. Kolom `Date.t` di Postgres menyimpan milidetik
+- **Konteks:** `now()` Postgres punya mikrodetik, sedangkan `Date.t` milidetik.
+  Kolom yang diisi `@defaultNow` dibandingkan dengan mikrodetiknya, tetapi
+  dibaca tanpa itu. Jadi `filter(m => m.at == row.at)` tidak menemukan barisnya
+  sendiri, dan `m.at > row.at` menemukannya: halaman sesudah satu baris
+  mengulang baris itu. Di SQLite dan di array tidak begitu.
+- **Yang dibuat:** tipe kolomnya `timestamptz(3)` (sebelumnya `timestamptz`),
+  sehingga nilai dari `now()` dan dari program lain ikut dibulatkan.
+- **Database lama:** `snapshot.json` mencatat tipe kolom, jadi `hex db generate`
+  berikutnya menulis `alter table ... type timestamptz(3)` untuk setiap kolom
+  tanggal, dengan nilai seperti yang selama ini terbaca. Postgres menulis ulang
+  tabelnya dan menguncinya selama itu.
+- **Pilihan lain:** memotong mikrodetik di setiap perbandingan (indeks kolomnya
+  tidak terpakai), atau hanya di `default` (nilai dari program lain tetap salah).
+- **Yang perlu dijawab:** cukupkah migrasi otomatis itu, atau perlu catatan
+  khusus di pengumuman rilis karena tabel besar terkunci selama ditulis ulang?
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

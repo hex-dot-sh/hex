@@ -815,6 +815,28 @@ module Connection = {
     | _ => 0
     }
 
+  // The bytes of a `bytea` as a server with `bytea_output = 'escape'`
+  // writes them: as they are, but for `\\` and `\ooo`, a byte in octal.
+  let unescaped = (text: bytes): bytes => {
+    let n = Bytes.length(text)
+    let at = (i: int): int => text->Bytes.get(i)->Option.getOr(0)
+    let mut out = Bytes.withCapacity(n)
+    let mut i = 0
+    while i < n {
+      if at(i) != 92 {
+        out->Bytes.push(at(i))
+        i = i + 1
+      } else if at(i + 1) == 92 {
+        out->Bytes.push(92)
+        i = i + 2
+      } else {
+        out->Bytes.push((at(i + 1) - 48) * 64 + (at(i + 2) - 48) * 8 + at(i + 3) - 48)
+        i = i + 4
+      }
+    }
+    out
+  }
+
   // A value of a column, from its text.
   let decode = (oid: int, text: bytes): Sql.value => {
     let s = text->Bytes.toString->Result.getOr("")
@@ -835,6 +857,8 @@ module Connection = {
       | Ok(b) => Sql.Blob(b)
       | Error(_) => Sql.Text(s)
       }
+    } else if oid == 17 {
+      Sql.Blob(unescaped(text))
     } else {
       Sql.Text(s)
     }

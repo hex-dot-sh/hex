@@ -24,8 +24,8 @@ rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map((r): tupled => {id: r.id
 
 rooms->Query.map((r): marked => {kind: 2, id: r.id, status: Live})
   ->Query.sortBy(m => (m.kind, m.status, -1, "a", 1.5, m.id), Query.Desc)
-  Postgres: select 2, "id", 'Live' from "rooms" order by "rooms"."id" desc
-  inside:   select 2 as "kind", "id", 'Live' as "status", row_number() over (order by "id" desc) as "#order" from "rooms" order by "id" desc
+  Postgres: select 2::bigint, "id", 'Live' from "rooms" order by "rooms"."id" desc
+  inside:   select 2::bigint as "kind", "id", 'Live'::text as "status", row_number() over (order by "id" desc) as "#order" from "rooms" order by "id" desc
   SQLite:   select 2, "id", 'Live' from "rooms" order by "rooms"."id" desc
   inside:   select 2 as "kind", "id", 'Live' as "status", row_number() over (order by "id" desc) as "#order" from "rooms" order by "id" desc
 

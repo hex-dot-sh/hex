@@ -45,6 +45,15 @@ pub const FUNCTIONS: &[&str] = &[
     "delete",
 ];
 
+/// How many arguments `function` of [`FUNCTIONS`] takes.
+fn arity(function: &str) -> usize {
+    match function {
+        "count" | "exists" | "delete" => 1,
+        "sortBy" => 3,
+        _ => 2,
+    }
+}
+
 /// The functions that end a chain: what they give is not a query of rows
 /// another can go on from.
 const LAST: &[&str] = &["count", "exists", "insert", "update", "delete"];
@@ -88,6 +97,16 @@ impl Reader for QueryReader {
     }
 
     fn read(&self, call: &Node, reports: &mut Vec<Report>) -> Option<Read<Compiled>> {
+        // A call that lacks an argument is an error of its type already.
+        let mut lacks = false;
+        call.walk(&mut |n| {
+            if let NodeKind::Read { function, args } = &n.kind {
+                lacks |= args.len() < arity(function);
+            }
+        });
+        if lacks {
+            return None;
+        }
         let mut cx = Cx {
             reports,
             params: Vec::new(),
@@ -1186,6 +1205,15 @@ impl Cx<'_> {
         stdlib: bool,
         args: &[Node],
     ) -> Out<Row> {
+        let takes = match function {
+            "String.startsWith" | "String.endsWith" | "String.includes" => 2,
+            "String.toLowerCase" | "Option.isNone" | "Option.isSome" => 1,
+            _ => 0,
+        };
+        if stdlib && args.len() < takes {
+            // An error of its type already.
+            return Err(Failed);
+        }
         let known = if stdlib {
             match function {
                 "String.startsWith" => Some(Func::StartsWith),

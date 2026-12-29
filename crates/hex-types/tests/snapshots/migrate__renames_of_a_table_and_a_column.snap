@@ -15,7 +15,7 @@ create table "articles" (
   "id" bigint not null primary key generated always as identity,
   "author" uuid not null references "users" ("id") on delete cascade,
   "title" text collate "C" not null,
-  "at" timestamptz not null default now()
+  "at" timestamptz(3) not null default now()
 );
 create index "articles_author_idx" on "articles" ("author");
 alter table "users" add column "mail" text collate "C" not null;

@@ -4172,6 +4172,87 @@ fn postgres_and_sqlite_write_the_same_limited_rows() {
 }
 
 #[test]
+fn postgres_and_sqlite_read_what_a_query_writes() {
+    // `query_cases/alone.hex` by one program on PostgreSQL and on SQLite,
+    // the same lines, which `queries_read_what_they_write_themselves` in
+    // `e2e.rs` checks on SQLite alone. Then what only PostgreSQL has: a
+    // `bytea` written with `bytea_output = 'escape'`, and a time further
+    // than a `Date.t` goes. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-alone");
+    let app = root.path().join("app");
+    let main = r#"@deriving(Query.Table)
+@name("bodies")
+type body = {@primary id: int, raw: bytes, at: Date.t}
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let pg = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
+  let lite = try Sqlite.connect("sqlite::memory:")
+  let a = try Alone.alone(pg, Alone.postgresTables)
+  let b = try Alone.alone(lite, Alone.sqliteTables)
+  if a != b {
+    Console.log(`SQLite: ${b}`)
+  }
+  for line in a { Console.log(line) }
+  try pg->Sql.executeMultiple("drop table if exists bodies; create table bodies (id bigint primary key, raw bytea not null, at timestamptz(3) not null)")
+  let raw = Bytes.fromString("\\x41 \u{0}\u{1f}~é")
+  let _ = try pg->Query.run(Query.insert(bodies, {id: 1, raw, at: Date.fromTime(0)}))
+  let read: result<array<body>, Sql.sqlError> = try Sql.transaction(pg, tx => {
+    let _ = try tx->Sql.execute("set local bytea_output = 'escape'", [])
+    Ok(tx->Query.all(bodies))
+  })
+  Console.log(`${read->Result.map(l => l->Array.map(row => row.raw == raw))}`)
+  try pg->Sql.executeMultiple("update bodies set at = '290000-01-01 00:00:00+00'")
+  Console.log(`${pg->Query.all(bodies)}`)
+  Sql.close(pg)
+  Ok()
+}
+"#;
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/alone.hex", include_str!("query_cases/alone.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        format!(
+            "{}Ok([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
+             further than a date goes)\n",
+            include_str!("query_cases/alone.expected")
+        )
+    );
+}
+
+#[test]
 fn postgres_and_sqlite_write_the_same_rows_by_other_keys() {
     // T241 (D184 (b), D185): the rows of `query_cases/keys.hex`, in tables
     // without a primary key created by the DDL `Query.Table` writes (with

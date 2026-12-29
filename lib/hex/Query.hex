@@ -542,13 +542,15 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
 
 // A `Date.t` as a column holds it (T182): ISO 8601 text in UTC with
 // milliseconds, as `Date.toISOString` writes it (D102), which Postgres
-// reads into a `timestamptz`.
+// reads into a `timestamptz(3)`.
 let ofDate = (d: Date.t): Sql.value => Sql.Text(Date.toISOString(d))
 
 // A `Date.t` from a column: the milliseconds since 1970 that Postgres
 // gives (`Dialect::read_date`), or the text SQLite stores.
 let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
   switch v {
+  | Sql.Int(ms) if ms > 8640000000000000 || ms < -8640000000000000 =>
+    Error(Sql.Decode(`column ${column} holds a time ${ms} ms from 1970, further than a date goes`))
   | Sql.Int(ms) => Ok(Date.fromTime(ms))
   | Sql.Text(text) =>
     switch Date.fromString(text) {

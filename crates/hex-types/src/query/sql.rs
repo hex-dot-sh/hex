@@ -139,7 +139,8 @@ impl<'d> Writer<'d> {
         self.scoped(select, || {
             let mut columns = Vec::new();
             for (path, expr, kind) in select.row.leaves() {
-                let column = self.column(expr, &path, aliased)?;
+                let written = self.alone(expr, kind, aliased)?;
+                let column = self.column(expr, written, &path, aliased);
                 // The program reads what the outermost select gives.
                 columns.push(if aliased {
                     column
@@ -148,7 +149,7 @@ impl<'d> Writer<'d> {
                 });
             }
             for (expr, alias) in &select.hidden {
-                columns.push(self.column(expr, alias, true)?);
+                columns.push(self.column(expr, self.expr(expr)?, alias, true));
             }
             Ok(columns)
         })
@@ -206,14 +207,29 @@ impl<'d> Writer<'d> {
         }
     }
 
-    fn column(&self, expr: &Expr, name: &str, aliased: bool) -> Out {
-        let written = self.expr(expr)?;
-        Ok(match expr {
+    fn column(&self, expr: &Expr, written: String, name: &str, aliased: bool) -> String {
+        match expr {
             Expr::Column(c) if !aliased || c == name => written,
             _ if aliased && written == self.d.quote(name) => written,
             _ if aliased => format!("{written} as {}", self.d.quote(name)),
             _ => written,
-        })
+        }
+    }
+
+    /// A value of a row, which has nothing beside it that says its type.
+    /// Inside another select (`inner`), it is also what the queries around
+    /// it compare: a string by its bytes, as a column of a table.
+    fn alone(&self, expr: &Expr, kind: &Kind, inner: bool) -> Out {
+        let mut written = self.expr(expr)?;
+        let untyped = matches!(expr, Expr::Null | Expr::Literal(Literal::String(_)));
+        if number(expr).is_some() || (inner && untyped) {
+            written = self.d.typed(&written, &kind.base);
+        }
+        let text = kind.base == Base::String || matches!(expr, Expr::UuidText(_));
+        if inner && text && !matches!(expr, Expr::Column(_) | Expr::Joined { .. }) {
+            written = self.d.bytes_order(&written);
+        }
+        Ok(written)
     }
 
     /// `select` giving `columns`, those of its row, with their names when
@@ -433,7 +449,13 @@ impl<'d> Writer<'d> {
                     BinaryOp::And => "and",
                     BinaryOp::Or => "or",
                 };
-                format!("{} {op} {}", self.operand(a)?, self.operand(b)?)
+                let mut left = self.operand(a)?;
+                if let (Some(base), Some(_)) = (number(a), number(b)) {
+                    left = self.d.typed(&self.expr(a)?, &base);
+                } else if free_text(a) && free_text(b) {
+                    left = self.d.bytes_order(&left);
+                }
+                format!("{left} {op} {}", self.operand(b)?)
             }
             Expr::Same { negated, a, b } => {
                 self.d.same(&self.operand(a)?, &self.operand(b)?, *negated)
@@ -447,7 +469,11 @@ impl<'d> Writer<'d> {
                 let mut written = Vec::new();
                 let mut literals = Vec::new();
                 for arg in args {
-                    written.push(self.operand(arg)?);
+                    let mut one = self.operand(arg)?;
+                    if *func == Func::Lower && free_text(arg) {
+                        one = self.d.bytes_order(&one);
+                    }
+                    written.push(one);
                     literals.push(match arg {
                         Expr::Literal(Literal::String(s)) => Some(s.as_str()),
                         _ => None,
@@ -516,6 +542,32 @@ fn names_other_columns(select: &Select, aliased: bool) -> bool {
             _ => false,
         })
     })
+}
+
+/// The type of `expr` when it is a number written in the query.
+fn number(expr: &Expr) -> Option<Base> {
+    match expr {
+        Expr::Literal(Literal::Int(_)) => Some(Base::Int),
+        Expr::Literal(Literal::Float(_)) => Some(Base::Float),
+        Expr::Unary(UnaryOp::Neg, value) => number(value),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a string made from no column, which would compare in
+/// the order of the database's language.
+fn free_text(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(Literal::String(_)) | Expr::Param(_, Base::String) | Expr::UuidText(_) => {
+            true
+        }
+        Expr::Func {
+            func: Func::Lower,
+            args,
+            ..
+        } => args.iter().all(free_text),
+        _ => false,
+    }
 }
 
 fn literal_of(literal: &Literal) -> super::Literal {
