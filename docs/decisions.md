@@ -210,6 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
+| D418 | usulan; menunggu Damaera | `Ui` di macOS dengan SwiftUI: paket `apple`, `Apple.run`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13133,6 +13134,57 @@ dijawab D377 (`0.1.0-pre.1`).
   setiap island tetap program sendiri dengan state sendiri.
 - **Status:** diputuskan. API `Ui` tidak berubah; polanya ditulis di
   README paket `Ui`, bagian "Components".
+
+## [2026-12-29] D418. `Ui` di macOS dengan SwiftUI (melanjutkan D399)
+
+- **Konteks:** D399 memilih SwiftUI untuk macOS dan iOS, dan meminta bukti
+  lebih dulu bahwa aturan flexbox `Ui` bisa ditiru di sana. Web selesai,
+  dan Damaera meminta rancangannya (2026-12-29).
+- **Yang dicoba** (`~/hex-swiftui-proto`, di luar repo; `Ui` dan Hex tidak
+  diubah): contoh `mail` pada tiga ukuran dan halaman, digambar SwiftUI dari
+  `Scene` yang sama, di luar layar, lalu kotak tiap elemen dibandingkan
+  dengan Chrome.
+  1. 129 dari 133 kotak berbeda paling banyak 1 poin. Empat sisanya dua
+     teks panjang dan pembungkusnya, sampai 6 poin: tinggi baris SwiftUI
+     lebih 1 poin tiap baris.
+  2. Flexbox ditulis dengan protokol `Layout` milik SwiftUI, sekitar 130
+     baris Swift, tanpa dependency.
+  3. Swift ikut ditautkan tanpa mengubah compiler: `build.rs` memanggil
+     `swiftc`, dan objek Swift menyebut sendiri framework yang diperlukan.
+     Program debug 5,1 MB.
+  4. Di luar thread utama program jatuh: 23 dari 24 kali dengan worker
+     bawaan, 0 dari 12 dengan `HEX_WORKERS=1`.
+- **Belum dicoba:** jendela sungguhan, klik dan ketikan, perubahan sesudah
+  layar pertama, animasi, `Baseline`, `AspectRatio`, dan Mac Intel.
+- **Usulan:**
+  1. **Paket sendiri**, `apple/` di repo `Ui`, dengan crate dan Swift-nya.
+     Kalau masuk paket `ui`, setiap server yang memakai `Ui` harus
+     mengompilasi Swift. Paket yang sama dipakai untuk iOS nanti, dan
+     Android mendapat paket `android`.
+  2. **Bentuk:** `Apple.run(app, ~title, ~width=?, ~height=?, ~baseUrl=?)`.
+     Ia kembali saat aplikasinya ditutup. `~baseUrl` untuk alamat
+     seperti `"/api/change"`, yang di web milik halamannya.
+  3. **Pembagian kerja:** Hex memegang model, `update`, `view`, dan
+     jaringan (`Http.fetch`), waktu, dan penyimpanan. Swift hanya menggambar
+     dan mengirim kejadian. Perubahan dikirim sebagai `Scene.patch`
+     (JSON berversi), dan tiap elemen menjadi objek `@Observable`, sehingga
+     hanya elemen yang berubah digambar lagi.
+     WebSocket dibuka oleh Swift, karena Hex hanya punya sisi servernya.
+  4. **macOS 14 ke atas**, karena `@Observable`.
+  5. **Satu perubahan Hex:** `#[export(main)]` di `hex-ffi`: fungsi itu
+     jalan di thread utama, sementara program Hex berjalan di thread lain.
+- **Opsi lain:** (a) `taffy` untuk layout: dependency baru, dan ukuran teks
+  harus bolak-balik antara Rust dan SwiftUI; (b) hanya `HStack` dan
+  `VStack`: tidak punya `FlexWrap`, `FlexShrink` atau `FlexBasis`, jadi
+  hasilnya berbeda dari web; (c) `HEX_WORKERS=1` sebagai pengganti
+  `#[export(main)]`: harus diatur dari luar program.
+- **Urutan:** (1) `#[export(main)]`, jendela, teks, kotak, tombol, dan
+  halaman kartu tanpa animasi; (2) input teks, gulir, `flatList`, `modal`,
+  jaringan dan penyimpanan, sampai contoh `mail` jalan penuh; (3) elemen
+  form, gambar, gestur; (4) animasi; (5) paket `.app` yang ditandatangani.
+  Tiap bagian diuji dengan membandingkan kotaknya dengan Chrome.
+- **Nomor:** D418 belum dipakai di branch mana pun (diperiksa 2026-12-29).
+- **Status:** menunggu Damaera.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
