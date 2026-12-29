@@ -92,6 +92,9 @@ Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
   `main` dan pull request, seed baru tiap malam. `scripts/fuzz/fuzz.py`
   juga jalan di laptop: seed yang gagal diulang dengan perintah yang
   dicetaknya.
+- AddressSanitizer dijalankan CI (`.github/workflows/asan.yml`, D421):
+  test runtime, test e2e dan program acak. `scripts/asan.sh <bagian>
+  [nama test]` juga jalan di laptop.
 - Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
   kegagalan CI atau mengerjakan kode khusus Linux.
 - Tidak ada di CI, jadi tetap dicek lokal: `scripts/cross.sh`,
@@ -105,7 +108,8 @@ Cargo workspace di `crates/`:
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`, SQLite untuk `hex/sqlite`
   (D147); Turso dan htmx adalah paket sendiri di luar repo ini (D371,
-  D387). Package
+  D387). `unsafe` hanya boleh di modul yang disebut di `lib.rs`; fungsi
+  yang dipanggil kode Hex ditulis aman dengan `#[abi]` (D422). Package
   kodenya `hex-runtime-core` (rlib, dipakai compiler); package
   `hex-runtime` di `crates/hex-runtime/archive` membungkusnya menjadi
   `libhex_runtime.a` dengan mimalloc untuk alokasi Rust (T459, D365)
