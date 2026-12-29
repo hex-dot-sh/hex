@@ -345,10 +345,11 @@ pub fn hex_bytes_from_base64(text: &str, url: bool) -> Own<Blob> {
 /// `object` as lowercase hex.
 #[abi]
 pub fn hex_bytes_to_hex(object: &[u8]) -> Own<Text> {
-    let raw = object;
-    let mut out = String::with_capacity(raw.len() * 2);
-    for b in raw {
-        out.push_str(&format!("{b:02x}"));
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(object.len() * 2);
+    for b in object {
+        out.push(DIGITS[usize::from(b >> 4)] as char);
+        out.push(DIGITS[usize::from(b & 15)] as char);
     }
     text(&out)
 }
