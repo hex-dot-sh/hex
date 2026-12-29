@@ -161,28 +161,42 @@ impl Scope {
     }
 
     /// Cancels the scope and those inside it, and wakes their tasks that
-    /// wait in [`park_until`].
+    /// wait in [`park_until`]. With a list and not a call for each: a scope
+    /// may be inside as many others as there are tasks, and this runs on the
+    /// stack of one (D429).
     fn cancel(&self) {
+        let mut next = self.cancel_this();
+        while let Some(scope) = next.pop() {
+            next.append(&mut scope.cancel_this());
+        }
+    }
+
+    /// Cancels this scope alone, and gives those directly inside it: none
+    /// when it was cancelled before, as they are then too, or will be.
+    fn cancel_this(&self) -> Vec<Arc<Scope>> {
         if self.cancelled.swap(true, Ordering::AcqRel) {
-            return;
+            return Vec::new();
         }
-        let inner: Vec<Arc<Scope>> = {
-            let state = self.lock();
-            // Under the lock, so each task is still waiting.
-            for waker in state.waiting.values() {
-                waker.wake();
-            }
-            state.inner.values().filter_map(Weak::upgrade).collect()
-        };
-        for scope in inner {
-            scope.cancel();
+        let state = self.lock();
+        // Under the lock, so each task is still waiting.
+        for waker in state.waiting.values() {
+            waker.wake();
         }
+        state.inner.values().filter_map(Weak::upgrade).collect()
     }
 
     /// Whether this scope, or one it is inside, is cancelled.
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-            || self.parent.as_ref().is_some_and(|p| p.is_cancelled())
+        let mut scope = self;
+        loop {
+            if scope.cancelled.load(Ordering::Acquire) {
+                return true;
+            }
+            match &scope.parent {
+                Some(parent) => scope = parent,
+                None => return false,
+            }
+        }
     }
 
     /// Waits on the scope's task until `ready` holds.
@@ -769,5 +783,26 @@ mod tests {
         let kept = Scope::new(Some(outer.clone()));
         outer.cancel();
         assert!(kept.is_cancelled());
+    }
+
+    #[test]
+    fn scopes_inside_one_another_at_any_depth_are_cancelled() {
+        // D429: one call for each scope ended the program at the end of the
+        // stack, with 12,000 tasks that each wait in a scope of their own.
+        let nest = || {
+            let mut scopes = vec![Scope::new(None)];
+            for _ in 0..5_000 {
+                let around = scopes[scopes.len() - 1].clone();
+                scopes.push(Scope::new(Some(around)));
+            }
+            let (first, last) = (&scopes[0], &scopes[scopes.len() - 1]);
+            assert!(!last.is_cancelled());
+            first.cancel();
+            assert!(last.cancelled.load(Ordering::Acquire));
+            // The innermost first: none is then the last to hold those around.
+            while scopes.pop().is_some() {}
+        };
+        let small = std::thread::Builder::new().stack_size(128 * 1024);
+        small.spawn(nest).unwrap().join().unwrap();
     }
 }
