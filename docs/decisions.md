@@ -13290,6 +13290,11 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Pengaman:** `tests/unsafe_code.rs` menyimpan daftar modulnya.
   `tests/signatures.rs` mencocokkan setiap fungsi `#[abi]` dengan tabel
   codegen, deklarasi di `lib/`, dan daftar argumen yang diambil alih.
+  Setiap tipe milik stdlib harus berpasangan dengan tepat satu tipe Rust, dan
+  fungsi tanpa deklarasi harus ada di daftar dengan alasannya.
+- **Kunci dan menunggu:** `std::sync::Mutex` tidak boleh dipegang selama task
+  menunggu, karena task bisa lanjut di thread lain. Yang dipakai sambil
+  menunggu memakai `gate.rs`.
 - **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
   tidak membuktikan bahwa codegen melepas nilai yang sama.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
