@@ -152,6 +152,8 @@ impl<'a> Lowerer<'a> {
             boxes: Vec::new(),
         });
         let values: Vec<(&'a Let, String)> = self.values.clone();
+        self.init = Some(func);
+        let mut kept = 0;
         let mut b = Builder::new(self, "init".to_string(), HashMap::new());
         for (binding, _) in values {
             if lazy(b.cx, binding) {
@@ -162,6 +164,8 @@ impl<'a> Lowerer<'a> {
                 .filter_map(|name| b.cx.res.bindings.get(&name.span).copied())
                 .collect();
             b.file = bound.first().map(|id| b.cx.res.def(*id).file);
+            let entry = (kept, binding.pattern.span, b.file);
+            b.cx.init_bindings.push(entry);
             b.let_binding(binding);
             for id in bound {
                 if let (Some(&global), Some(&var)) = (b.cx.globals.get(&id), b.locals.get(&id)) {
@@ -171,6 +175,7 @@ impl<'a> Lowerer<'a> {
                         b.let_(Ty::Unit, Value::Runtime("hex_immortal", vec![var]));
                     }
                     b.push(Stmt::SetGlobal(global, var));
+                    kept += 1;
                 }
             }
         }

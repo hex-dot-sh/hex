@@ -23,6 +23,7 @@ mod key;
 pub mod llvm;
 pub mod lower;
 pub mod once;
+pub mod order;
 pub mod parts;
 pub mod rc;
 pub mod recount;

@@ -146,6 +146,8 @@ fn lower_as(
             .find(|id| res.stdlib_files.contains(id) && res.file_modules[*id as usize] == "Iter"),
         iterators: Default::default(),
         values: Vec::new(),
+        init: None,
+        init_bindings: Vec::new(),
         globals: HashMap::new(),
         top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
@@ -217,6 +219,10 @@ impl Lowerer<'_> {
         if !self.diagnostics.is_empty() {
             return Err(self.diagnostics);
         }
+        let early = self.read_too_early();
+        if !early.is_empty() {
+            return Err(early);
+        }
         if self.recheck {
             let problems = crate::spot::check(&self.program, &self.iterators);
             if !problems.is_empty() {
@@ -274,6 +280,53 @@ fn miscounted(problem: &crate::recount::Problem) -> Diagnostic {
 }
 
 impl Lowerer<'_> {
+    /// The errors for top-level values that are read before they are
+    /// computed ([`crate::order`]).
+    fn read_too_early(&self) -> Vec<Diagnostic> {
+        let Some(init) = self.init else {
+            return Vec::new();
+        };
+        let early = crate::order::check(&self.program, init);
+        early.iter().map(|early| self.too_early(early)).collect()
+    }
+
+    fn too_early(&self, early: &crate::order::Early) -> Diagnostic {
+        let full = self.program.globals[early.global.0 as usize].0.as_str();
+        let reader = self.program.functions[early.reader.0 as usize]
+            .name
+            .as_str();
+        let later = (self.globals.iter())
+            .find(|(_, global)| **global == early.global)
+            .map(|(id, _)| self.res.def(*id));
+        let declared = later.and_then(|def| def.span);
+        // The value that needs it: one, unless some have no name.
+        let mut needing = (self.init_bindings.iter()).filter(|(kept, ..)| *kept == early.after);
+        let needing = (needing.next(), needing.next());
+        // Without the module where both are in one.
+        let module = full.rsplit_once('.').map_or("", |(module, _)| module);
+        let one_file = matches!(needing, (Some((_, _, file)), None)
+            if later.is_some_and(|def| Some(def.file) == *file));
+        let short = |name: &str| match name.strip_prefix(module) {
+            Some(rest) if one_file => rest.trim_start_matches('.').to_string(),
+            _ => name.to_string(),
+        };
+        let (name, reader) = (short(full), short(reader));
+        let error =
+            |span| Diagnostic::error(format!("`{name}` is read before it is computed"), span);
+        let error = match (needing, declared) {
+            ((Some((_, needing, _)), None), Some(declared)) => error(*needing)
+                .with_label(format!("this may run `{reader}`, which reads `{name}`"))
+                .with_secondary(declared, "this is computed later"),
+            _ => error(declared.unwrap_or(Span::empty(0))).with_label(format!(
+                "a value computed before this may run `{reader}`, which reads it"
+            )),
+        };
+        error.with_help(format!(
+            "top-level values are computed in the order they are written, and those of a module \
+             after those of the modules it names: put `{name}` first, or make it a function"
+        ))
+    }
+
     /// The errors for closures that change a `let mut` and are kept, which
     /// `hex_types::escape` did not refuse.
     fn not_on_the_spot(&self, problems: Vec<crate::spot::Problem>) -> Vec<Diagnostic> {
@@ -361,6 +414,10 @@ struct Lowerer<'a> {
     /// The top-level values that are not functions, in the order they are
     /// computed (D15), with their module.
     values: Vec<(&'a Let, String)>,
+    /// The function that computes them, and each of them with how many
+    /// globals were set before it and its file, for [`crate::order`].
+    init: Option<FuncId>,
+    init_bindings: Vec<(usize, Span, Option<u32>)>,
     /// The global of each top-level value.
     globals: HashMap<DefId, GlobalId>,
     /// The top-level values with a generic type, lowered where used.

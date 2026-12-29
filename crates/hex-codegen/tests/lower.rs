@@ -776,3 +776,40 @@ fn derives_written_in_hex_leave_no_reflection() {
     let body = |text: &str| text.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(body(&derived), body(&written), "{derived}\n\n{written}");
 }
+
+#[test]
+fn a_top_level_value_is_computed_before_it_is_read() {
+    // An `impl` or a derive reads what no name in the value tells of. Each
+    // of these read a null reference, or a number that was 0 and then 42.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let later = "let later = [40, 2]->Array.reduce(0, (a, b) => a + b)\n";
+    let wrong = [
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet early = Go.go(3)\n{later}\
+             impl Go for int = {{ let go = _ => later }}\n"
+        ),
+        format!(
+            "type t = {{a: int}}\nlet early = `${{{{a: 1}}}}`\n{later}\
+             impl Show for t = {{ let show = _ => `${{later}}` }}\n"
+        ),
+        // Through a generic function, and in a value without a name.
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet twice = x => Go.go(x) + Go.go(x)\n\
+             let _ = twice(3)\n{later}impl Go for int = {{ let go = _ => later }}\n"
+        ),
+        // Nothing says that the closure is not called before `later`.
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet early = [() => Go.go(3)]\n{later}\
+             impl Go for int = {{ let go = _ => later }}\n"
+        ),
+    ];
+    let errors: Vec<String> = (wrong.iter())
+        .map(|program| ir(&format!("{program}{main}")))
+        .collect();
+    insta::assert_snapshot!(errors.join("\n"));
+    let right = ir(&format!(
+        "trait Go = {{ let go: self => int }}\n{later}\
+         impl Go for int = {{ let go = _ => later }}\nlet early = Go.go(3)\n{main}"
+    ));
+    assert!(right.contains("fn init"), "{right}");
+}
