@@ -483,7 +483,7 @@ fn a_type_changes_with_its_default() {
     insta::assert_snapshot!(migration(&before, &after, &Renames::default()), @r#"
 -- Postgres
 -- loses t.x: changes the type of `t.x` from `text collate "C"` to `bigint`, which may change or refuse its values
--- loses t.at: changes the type of `t.at` from `timestamptz` to `double precision`, which may change or refuse its values
+-- loses t.at: changes the type of `t.at` from `timestamptz(3)` to `double precision`, which may change or refuse its values
 -- loses t.on: changes the type of `t.on` from `boolean` to `bigint`, which may change or refuse its values
 -- loses t.n: changes the type of `t.n` from `bigint` to `boolean`, which may change or refuse its values
 -- loses t.raw: changes the type of `t.raw` from `bytea` to `text collate "C"`, which may change or refuse its values
