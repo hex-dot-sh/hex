@@ -2497,6 +2497,13 @@ pub struct Point { pub x: f64, pub y: f64 }
 #[variant]
 pub enum Shape { Circle(f64), Square(f64) }
 
+// Several named fields: Hex reads the type of the crate up to each comma.
+#[variant]
+pub enum Event { Quit, Key { code: i32, name: String }, Wide { a: i128, b: Option<u8>, c: Vec<f32> } }
+
+#[export]
+pub fn echo(events: Vec<Event>) -> Vec<Event> { events }
+
 #[opaque]
 pub struct Ticket { label: String }
 
@@ -2555,6 +2562,9 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
          Console.log([\"x\", \"y\"]->Array.map(Native.issue)->Array.map(Native.label))\n  \
          let bad = Task.isolate(() => [u]->Array.map(Native.refuse))\n  \
          Console.log(bad)\n  \
+         let events = [Native.Quit, Native.Key({code: 7i32, name: \"k\"}), \
+         Native.Wide({a: -5i128, b: Some(3u8), c: [1.5f32]})]\n  \
+         Console.log(Native.echo(events) == events)\n  \
          Ok()\n}\n",
     )
     .unwrap();
@@ -2594,7 +2604,7 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
         "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n[\"x\", \"y\"]\n\
-         Error({message: \"no dog\"})\n"
+         Error({message: \"no dog\"})\ntrue\n"
     );
 
     // A field of a type Hex has no other for names its owner.

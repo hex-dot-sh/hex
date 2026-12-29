@@ -1493,7 +1493,7 @@ fn close_at(text: &str, open: usize, left: char, right: char) -> Result<usize, S
             }
         }
     }
-    Err("this `#[export]` function is missing its closing `)`".to_string())
+    Err(format!("a `{left}` is missing its closing `{right}`"))
 }
 
 fn word_at(text: &str, i: usize, word: &str) -> bool {
@@ -1527,8 +1527,8 @@ fn type_end(text: &str, start: usize) -> usize {
     let mut depth: i32 = 0;
     for (offset, c) in text[start..].char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = (depth - 1).max(0),
             '{' | ';' if depth == 0 => return start + offset,
             _ => {}
         }
@@ -1542,8 +1542,8 @@ fn split_top(text: &str, sep: char) -> Vec<&str> {
     let mut depth: i32 = 0;
     for (offset, c) in text.char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth = (depth - 1).max(0),
             _ if c == sep && depth == 0 => {
                 parts.push(&text[start..offset]);
                 start = offset + c.len_utf8();
@@ -1559,8 +1559,8 @@ fn split_once_top(text: &str, sep: char) -> Option<(&str, &str)> {
     let mut depth: i32 = 0;
     for (offset, c) in text.char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth = (depth - 1).max(0),
             _ if c == sep && depth == 0 => {
                 return Some((&text[..offset], &text[offset + c.len_utf8()..]));
             }
