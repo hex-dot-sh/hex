@@ -184,7 +184,7 @@ Satu langkah punya 16,7 ms.
 ### Isi engine (diajukan)
 
 Yang sudah ada di paket: `sprite`, `rect`, `label`, `layer`, `camera`,
-`background`, `body`, `wall`, `area` dan `group`. Sisanya usulan nama.
+`background`, `body`, `wall`, `area`, `group`, `music`, `sound` dan `listener`. Sisanya usulan nama.
 
 | | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ Yang sudah ada di paket: `sprite`, `rect`, `label`, `layer`, `camera`,
 | Cahaya | tidak ada | `sun`, `lamp`, `spot`, `sky` |
 | Tabrakan | `body`, `wall`, `area` | bentuk 3D untuk ketiganya |
 | Layar | `layer`: tetap di layar, untuk skor dan menu | sama |
-| Suara | `sound`, `music` | suara yang punya tempat |
+| Suara | `sound`, `music`, `listener` | arah hadap telinga |
 
 Bukan bagian dari `view`: `Tween`, `Timer`, `Save`, `Random`, `Online` dan
 `Play` (dulu `GameTest`). Menu dan tombol lengkap, shader buatan pemakai, tulang yang
@@ -420,6 +420,22 @@ tombol per putaran: dari event tombol sampai sampel pertama dicampur p50
 perangkatnya sendiri, yang tidak terukur dari dalam program. Jam musik
 berjalan 1,00006 kali waktu nyata selama 14 detik. Belum dicoba: gamepad
 sungguhan (test memakai gamepad tiruan SDL) dan jeda headphone Bluetooth.
+
+**Suara yang punya tempat dibuat 2026-12-29** (permintaan Damaera):
+`Game.play(~at, ~reach)`, `Game.sound` di `view`, dan `Game.listener` untuk
+telinganya; tanpa itu, kameranya. Yang di kiri terdengar di kiri, dan yang
+jauh makin pelan. Yang belum ada: pantulan ruang, arah hadap di 3D, dan
+pembatas saat jumlah suara melewati batas, jadi game mengatur sendiri
+kerasnya.
+
+**Suara terjadwal dibuat 2026-12-29:** `Game.play(~after=0.1)`, tepat sampai
+sampelnya di mana pun frame-nya jatuh. Di macOS arm64, 40 ketukan yang
+diminta dari `update` meleset p50 0,01 ms dan paling jauh 0,16 ms.
+
+**Panen berirama dari GE5 dibuat 2026-12-29** di repo game itu, dengan tiga
+lagu dan gambar kotak-kotak. Test-nya memainkan ketiga lagu sampai selesai.
+Belum dinilai: apakah seru, dan itu hanya bisa dijawab orang yang
+memainkannya.
 
 GE5 adalah titik berhenti: menurut spec game itu, kalau panen berirama tidak
 seru, inti game dibahas ulang dulu sebelum engine ditambah. Muat ulang
