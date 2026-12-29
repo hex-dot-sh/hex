@@ -13773,3 +13773,57 @@ dijawab D377 (`0.1.0-pre.1`).
   yang juga menamai crate-nya `native` akan bentrok dengan paket lain yang
   begitu. Usulan: crate dinamai menurut paketnya.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D441. Nama variabel untuk field di `Env.load`
+- **Konteks:** `Env.load` hanya menemukan field camelCase biasa. `pool_size`,
+  `databaseURL`, `type_` dan field dengan `@Json.key` selalu dilaporkan
+  "missing" walaupun variabelnya ada, dan aturan `Validate` yang gagal menyebut
+  variabel yang salah. Angka dengan `@Json.string` tidak bisa dibaca dari
+  variabel maupun formulir.
+- **Yang dibuat:** nama variabel dihitung dari kunci JSON field itu, per kata:
+  `databaseUrl`, `databaseURL` dan `database_url` semuanya `DATABASE_URL`;
+  `@Json.key("appPort") port` adalah `APP_PORT`. Pesan error memakai hitungan
+  yang sama. Angka dengan `@Json.string` dibaca seperti angka biasa.
+- **Di perbaikan yang sama:** `@deriving(Flag)` menolak dua field yang salah
+  satunya mematikan yang lain (`cache: bool` dan `noCache`), karena `--no-cache`
+  tidak bisa berarti keduanya; kolom `i64` ditolak di tipenya dengan saran
+  `int`; dan `Compress.brotliDecompress` menolak format "large window", seperti
+  Node.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D442. Urutan langkah migrasi, dan nama yang bentrok di database
+- **Konteks:** beberapa migrasi yang sah ditolak database (default bersama
+  tipenya, kunci yang dirujuk tabel lain, nama index yang pindah tabel), dan satu
+  menghapus semua baris tanpa pesan: tabel SQLite yang semua kolomnya diganti.
+- **Yang dibuat:**
+  1. Urutannya selalu: hapus yang memakai nama lama, ganti nama, lalu tambah yang
+     baru, dengan rujukan (`references`) paling akhir. Ini mengganti butir 7 di
+     rincian `hex db` (D189).
+  2. Baris selalu disalin saat tabel SQLite dibangun ulang, juga kalau tidak ada
+     kolom lama yang tersisa; `@autoIncrement` di tabel Postgres yang sudah
+     berisi melanjutkan dari angka terbesar.
+  3. Dua constraint, index atau tabel yang mendapat nama sama di database adalah
+     error compile, begitu juga nama yang dipesan (`hex_migrations`, `hex_push`,
+     `__hex_…`, `sqlite_…`, kolom sistem Postgres seperti `xmin`).
+  4. `--rename` ke nama yang sudah dipakai ditolak, dan kolom SQLite yang
+     menjadi kunci ditolak kalau berisi NULL.
+- **Akibat:** database Postgres yang sudah punya dua constraint bentrok menyebut
+  yang kedua `…_key1`; nama itu mungkin perlu disunting tangan di file
+  migrasinya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D443. Ganti tipe yang tidak terlihat oleh SQLite
+- **Konteks:** `snapshot.json` hanya menyimpan tipe database. SQLite memakai satu
+  tipe untuk `int` dan `bool`, dan satu untuk `string`, tanggal, uuid dan varian.
+  Jadi `int` menjadi `bool`, atau `string` menjadi `Date.t`, tidak menghasilkan
+  migrasi, dan nilai lama baru gagal dibaca saat program berjalan. Sekarang hanya
+  ketahuan kalau default atau check kolom lamanya menunjukkan isinya.
+- **Usulan:** satu kunci tambahan per kolom SQLite di `snapshot.json` dan
+  `hex_push`, `"holds": "int"` (atau `bool`, `string`, `uuid`, `date`,
+  `variant`). `hexSnapshot` tetap 1: compiler lama mengabaikan kunci itu.
+- **Yang perlu dijawab:**
+  1. Kapan file lama mendapat kunci itu? Usulan: langsung di `hex db generate`
+     berikutnya, bukan menunggu migrasi baru.
+  2. Apa isi migrasinya, karena tabelnya sendiri tidak berubah? Usulan: file
+     berisi komentar, tempat orang menulis pengubahan nilainya.
+- **Status:** terbuka, menunggu jawaban Damaera.
