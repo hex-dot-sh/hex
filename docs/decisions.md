@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
-| D418 | bentuk disetujui; bagian 1 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D418 | bentuk disetujui; bagian 1 dan 2 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13214,8 +13214,27 @@ dijawab D377 (`0.1.0-pre.1`).
      Tanpa compiler Swift, jendelanya dilewati dan sisanya tetap jadi.
   4. **Tanpa mengubah Hex:** nama `Native` di sebuah paket milik crate-nya,
      jadi crate `ui` pindah ke paket dalam, `bridge/`.
-- **Status:** bentuk disetujui; bagian 1 dibuat di branch `wasm`, bagian 2–5
-  belum.
+- **Bagian 2 dibuat** (2026-12-29), tanpa mengubah Hex: `textInput`,
+  `scrollView`, `flatList`, `sectionList`, `modal`, `Fetch.fetch`,
+  `AsyncStorage`, `Clipboard`, `History`, `Ref` dan sumber `Listen` selain
+  koneksi. Contoh `mail` dipakai penuh di jendela uji: buka, bintang, cari,
+  arsip, urungkan, kembali, tulis, kirim.
+  1. Kotaknya sama dengan Chrome sampai 0,8 poin untuk 195 dari 195 elemen.
+  2. `Ui.Native.run` mendapat `~baseUrl` dan `~address="/"`. Yang kedua
+     tambahan kecil: alamat pertama untuk `Listen.address`.
+  3. Isi kolom teks milik jendela selama orang mengetik. Jawaban program
+     untuk teks yang lebih lama tidak menghapus huruf sesudahnya, kecuali
+     program memang menggantinya.
+  4. Yang disimpan `AsyncStorage` ada di `~/Library/Application Support`,
+     satu folder per nama program. Nanti `.app` (bagian 5) memakai
+     identitasnya sendiri.
+  5. Kesalahan bagian 1 yang diperbaiki: gaya yang hanya mengubah warna
+     atau tebal huruf tidak digambar ulang.
+- **Belum ada:** cookie, `Fetch.upload`, `WebSocket`, `Listen.events`,
+  `Share`, header daftar yang menempel, `~onRefresh`, `~onLayout`.
+- **Masih belum teruji:** jendela yang terlihat, mouse di atas tombol,
+  papan ketik sungguhan (juga huruf Jepang), VoiceOver, Mac Intel, macOS 14.
+- **Status:** bentuk disetujui; bagian 1 dan 2 dibuat, bagian 3–5 belum.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
