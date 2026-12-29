@@ -142,8 +142,8 @@ finished-task-stack use-after-poison"
 #   another way each time with the sanitizer;
 # - one that measures memory, of which freed blocks stay a while;
 # - one that limits how long a build takes;
-# - one that looks for what is not in a program: the sanitizer keeps a table
-#   of all data, and so the linker all data.
+# - three that look for what is not in a program: on Linux the sanitizer
+#   keeps a table of all data, and so the linker all data.
 skipped=(
     --skip every_test_passes_with_release_builds
     --skip a_debug_build_is_the_same_on_one_thread_and_on_many
@@ -151,6 +151,8 @@ skipped=(
     --skip a_thousand_event_streams
     --skip a_long_literal_of_constants_builds_in_seconds
     --skip tzdata_puts_the_database_in_the_binary_only_with_the_key
+    --skip a_server_without_compress_has_no_encoders
+    --skip markdown_is_left_out_of_programs_that_do_not_name_it
 )
 
 e2e() {
