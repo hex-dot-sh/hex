@@ -1189,6 +1189,9 @@ struct Builder<'a, 'b> {
     /// The source file of the code being lowered, where its `opaque` types
     /// are their representation (D29); none for generated functions.
     file: Option<u32>,
+    /// Whether the value being worked on has a type variable as its type in
+    /// the code ([`Builder::written_at`]).
+    variable: bool,
     /// Each copy a read of a `let mut` variable set, with the variable
     /// (see `copies`).
     copies: Vec<(VarId, VarId)>,
@@ -1232,6 +1235,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             counted: true,
             bare: false,
             file: None,
+            variable: false,
             copies: Vec::new(),
             field_at: HashMap::new(),
             ctor_at: HashMap::new(),
@@ -1257,8 +1261,10 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The operation `member` of the `impl` of `trait_name` for `ty`, as
     /// [`Lowerer::builtin_operation`] finds it, except in the file of an
-    /// `opaque` type, which sees its representation (D29) as the type
-    /// checker does: there `+` on the type is the representation's.
+    /// `opaque` alias, which sees its representation (D29) as the type
+    /// checker does: there `+` on the type is the representation's. A
+    /// record or a variant has no other type behind it, and code that says
+    /// `'a` does not see what the type is made of ([`Builder::written_at`]).
     fn own_operation(
         &mut self,
         trait_name: &str,
@@ -1266,13 +1272,34 @@ impl<'a, 'b> Builder<'a, 'b> {
         ty: &Type,
         at: Span,
     ) -> Option<(FuncId, Type)> {
-        if let (Type::Con(TyCon::Named(id), _), Some(file)) = (ty, self.file) {
-            let opaque = self.cx.checked.types.get(id).is_some_and(|d| d.opaque);
-            if opaque && self.cx.res.def(*id).file == file {
-                return None;
+        let checked = self.cx.checked;
+        let mut ty = ty.clone();
+        while let (Type::Con(TyCon::Named(id), args), Some(file), false) =
+            (&ty, self.file, self.variable)
+        {
+            let Some(decl) = checked.types.get(id) else {
+                break;
+            };
+            let DeclBody::Alias(target) = &decl.body else {
+                break;
+            };
+            if !decl.opaque || self.cx.res.def(*id).file != file {
+                break;
             }
+            ty = substitute(target, &decl.args_map(args));
         }
-        self.cx.builtin_operation(trait_name, member, ty, at)
+        self.cx.builtin_operation(trait_name, member, &ty, at)
+    }
+
+    /// What `f` gives, for a value the code wrote at `span`: where its type
+    /// is a type variable there, [`Builder::own_operation`] takes the type
+    /// it stands for as every other file sees it.
+    fn written_at<T>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> T) -> T {
+        let variable = matches!(self.cx.expr_type(span), Type::Var(_));
+        let outer = std::mem::replace(&mut self.variable, variable);
+        let result = f(self);
+        self.variable = outer;
+        result
     }
 
     /// [`Builder::own_operation`], without the type.
@@ -2025,7 +2052,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             (UnaryOp::Neg, _) => {
                 let value = self.expr(operand);
                 let operand_ty = self.type_at(expr.span);
-                if let Some(func) = self.own_impl("Num", "negate", &operand_ty, expr.span) {
+                let own = self.written_at(expr.span, |s| {
+                    s.own_impl("Num", "negate", &operand_ty, expr.span)
+                });
+                if let Some(func) = own {
                     return self.let_(ty, Value::Call(func, vec![value]));
                 }
                 let at = self.cx.loc(expr.span);
@@ -2153,22 +2183,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 CmpOp::Eq | CmpOp::Ne => derive::Derive::Eq,
                 _ => derive::Derive::Compare,
             };
-            let own = self.operation(kind, &ty, op_span).is_some();
+            let own = self.written_at(lhs.span, |s| s.operation(kind, &ty, op_span).is_some());
             (own || self.vars[a.0 as usize] == Ty::Obj).then_some((op, ty))
         });
         if let Some((op, ty)) = structural {
-            return match op {
-                CmpOp::Eq => self.equal(a, b, &ty, op_span),
+            return self.written_at(lhs.span, |s| match op {
+                CmpOp::Eq => s.equal(a, b, &ty, op_span),
                 CmpOp::Ne => {
-                    let same = self.equal(a, b, &ty, op_span);
-                    self.let_(Ty::Bool, Value::Not(same))
+                    let same = s.equal(a, b, &ty, op_span);
+                    s.let_(Ty::Bool, Value::Not(same))
                 }
                 _ => {
-                    let order = self.ordering(a, b, &ty, op_span);
-                    let zero = self.let_(order_ty(), Value::Const(Const::Int(0)));
-                    self.let_(Ty::Bool, Value::Compare(op, order, zero))
+                    let order = s.ordering(a, b, &ty, op_span);
+                    let zero = s.let_(order_ty(), Value::Const(Const::Int(0)));
+                    s.let_(Ty::Bool, Value::Compare(op, order, zero))
                 }
-            };
+            });
         }
         // `+`, `-`, `*`, `/` and `%` through an `impl Num` (T101).
         let member = match op {
@@ -2181,7 +2211,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         if let Some(member) = member {
             let operand_ty = self.type_at(expr.span);
-            if let Some(func) = self.own_impl("Num", member, &operand_ty, op_span) {
+            let own = self.written_at(expr.span, |s| {
+                s.own_impl("Num", member, &operand_ty, op_span)
+            });
+            if let Some(func) = own {
                 let ty = self.ty_at(expr.span);
                 return self.let_(ty, Value::Call(func, vec![a, b]));
             }
@@ -2249,7 +2282,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 TemplatePart::Expr(e) => {
                     let value = self.expr(e);
                     let ty = self.type_at(e.span);
-                    match self.part(value, &ty, e.span) {
+                    match self.written_at(e.span, |s| s.part(value, &ty, e.span)) {
                         Some(Part::Text(text)) => pieces.push((Part::Text(text), 16)),
                         Some(scalar @ Part::Scalar { room, .. }) => pieces.push((scalar, room)),
                         None => continue,
@@ -2924,7 +2957,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
             let types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
             let ret = self.type_at(expr.span);
-            let lowered = self.intrinsic((&module, &name), &args, &types, &ret, expr.span);
+            let first = values.first().map_or(expr.span, |v| v.span);
+            let lowered = self.written_at(first, |s| {
+                s.intrinsic((&module, &name), &args, &types, &ret, expr.span)
+            });
             return lowered.unwrap_or_else(|| {
                 self.cx
                     .unsupported(&format!("`{module}.{name}`"), "T47–T50", callee.span);

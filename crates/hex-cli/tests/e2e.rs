@@ -300,6 +300,80 @@ fn modules_from_other_files() {
     assert_eq!(run.status, 0);
 }
 
+#[test]
+fn the_file_of_an_opaque_type_uses_its_impls_too() {
+    // Only an alias is its representation in its own file, and only where
+    // the code says the type: a record has nothing behind it, and a
+    // function over `'a` takes the `impl` as in any other file. Both ran
+    // the machine's `+` on an object before, and crashed.
+    let dir = workdir("own_file_impls");
+    std::fs::write(
+        dir.join("money.hex"),
+        r#"pub opaque type t = array<int>
+pub let make = (v: int): t => [v]
+let list = (a: t): array<int> => a
+impl Num for t = {
+  let add = (a, b) => [(list(a)[0] ?? 0) + (list(b)[0] ?? 0)]
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Show for t = { let show = a => `money ${list(a)[0] ?? 0}` }
+pub let double = (x: 'a): 'a where 'a: Num => x + x
+pub let text = (x: 'a): string where 'a: Show => `${x}`
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        r#"opaque type point = {x: int}
+impl Num for point = {
+  let add = (a, b) => {x: a.x + b.x}
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => {x: -a.x}
+}
+opaque type inner = point
+let raw = (a: inner): point => a
+opaque type n = int
+impl Show for n = { let show = _ => "n" }
+impl Num for n = {
+  let add = (a, b) => 100
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+let double = (x: 'a): 'a where 'a: Num => x + x
+let text = (x: 'a): string where 'a: Show => `${x}`
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Money.text(Money.double(Money.make(2))))
+  let a: point = {x: 1}
+  Console.log((a + a).x)
+  Console.log((-a).x)
+  let b: inner = {x: 4}
+  Console.log(raw(b + b).x)
+  let k: n = 5
+  Console.log(`${k} ${text(k)}`)
+  let same: int = k + k
+  let other: int = double(k)
+  Console.log(`${same} ${other}`)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        "money 4\n2\n-1\n8\n5 n\n10 100\n"
+    );
+}
+
 /// Builds `file` in `dir` and runs it; the directory is kept.
 fn build_and_run(dir: &Path, file: &str) -> String {
     let built = hex_build_with(dir, Path::new(file), &[]);
