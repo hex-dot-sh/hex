@@ -313,6 +313,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         from_types: HashSet::new(),
         flag_calls: Vec::new(),
         client_calls: Vec::new(),
+        serving_refs: Vec::new(),
+        serving_callees: HashSet::new(),
         flag_refs: Vec::new(),
         flag_callees: HashSet::new(),
         rows_calls: Vec::new(),
@@ -539,6 +541,11 @@ struct Checker<'a> {
     /// The calls of `Http.client`, whose type is checked at the end, once
     /// the annotation that gives it is known (T426).
     client_calls: Vec<Span>,
+    /// Every mention of `Http.contract` and `Http.Contract.handle`, and the
+    /// ones called with all their arguments: only a call is tied to the
+    /// contract of its handlers.
+    serving_refs: Vec<(Span, contract::Serving)>,
+    serving_callees: HashSet<Span>,
     /// Every mention of `Flag.parse`, and the ones that are called
     /// directly with all their arguments: only those can be compiled.
     flag_refs: Vec<Span>,
@@ -761,6 +768,7 @@ impl Checker<'_> {
         self.check_wildcards();
         self.check_flag_calls();
         self.check_client_calls();
+        self.check_serving_refs();
         self.check_rows_calls();
         self.check_embed_refs();
         self.explain_opens();
@@ -5967,6 +5975,9 @@ impl Checker<'_> {
                 if self.is_stdlib(expr, "Sql", "rows") {
                     self.rows_refs.push(expr.span);
                 }
+                if let Some(which) = self.serving(expr) {
+                    self.serving_refs.push((expr.span, which));
+                }
                 if let Some(bytes) = self.embed_function(expr) {
                     self.embed_refs.push((expr.span, bytes));
                 }
@@ -7178,6 +7189,7 @@ impl Checker<'_> {
                     self.rows_callees.insert(callee.span);
                 }
                 if let Some(which) = self.serving(callee) {
+                    self.serving_callees.insert(callee.span);
                     let values: Vec<&Expr> = (first_value.into_iter())
                         .chain(args.iter().filter_map(|arg| match &arg.kind {
                             ArgKind::Positional(value) => Some(value),

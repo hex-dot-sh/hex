@@ -4247,3 +4247,26 @@ type wrong = {a: int}
 "#
     ));
 }
+
+#[test]
+fn a_contract_is_served_by_a_call() {
+    // The error of the handlers is the router's, which only a call says:
+    // through `mount`, the router read an `int` as a `string`, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int}
+@deriving(Http.Route)
+type route = | @Http.Route.get("/users/:id") User({id: int})
+@deriving(Http.Contract)
+@routes(route)
+type api = {user: user}
+let handlers: apiHandlers<int> = {user: (_req, _) => Error(4096)}
+
+let fine = Http.router()->Http.contract(handlers)
+let mount = Http.contract(_, handlers)
+let app: Http.router<string> = mount(Http.router())
+let serve = Http.contract
+let answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)
+"#
+    ));
+}

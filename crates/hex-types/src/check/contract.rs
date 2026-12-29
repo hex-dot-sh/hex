@@ -644,6 +644,32 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `Http.contract` and `Http.Contract.handle` are tied to the contract of
+    /// their handlers at a call ([`Checker::serving_call`]). As a value, or
+    /// with `_` or `...`, nothing would say that the error of the handlers is
+    /// the router's.
+    pub(super) fn check_serving_refs(&mut self) {
+        for (span, which) in std::mem::take(&mut self.serving_refs) {
+            let (name, call) = match which {
+                Serving::Contract => ("Http.contract", "router->Http.contract(handlers)"),
+                Serving::Handle => (
+                    "Http.Contract.handle",
+                    "Http.Contract.handle(handlers, req, route)",
+                ),
+                // Its type is all there is to check, and it is known.
+                Serving::Client => continue,
+            };
+            if self.serving_callees.contains(&span) {
+                continue;
+            }
+            self.report(
+                Diagnostic::error(format!("`{name}` must be called directly"), span)
+                    .with_label("used here as a value")
+                    .with_help(format!("call it with all its arguments: `{call}`")),
+            );
+        }
+    }
+
     /// The calls `Http.client(baseUrl)`: each gives the `client` of a
     /// contract, which its type must say.
     pub(super) fn check_client_calls(&mut self) {
