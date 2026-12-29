@@ -136,3 +136,99 @@ pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
         Ok(TcpListener::from_std(listener))
     }
 }
+
+/// An open folder, whose entries are reached through it and not by path:
+/// someone else may put a symlink where a folder was a moment ago.
+#[cfg(unix)]
+pub(crate) struct Folder(std::os::fd::OwnedFd);
+
+#[cfg(unix)]
+impl Folder {
+    /// The folder `name` in `parent`, or at the path `name` without one; a
+    /// symlink is an error (`ELOOP` or `ENOTDIR`).
+    pub(crate) fn open(parent: Option<&Folder>, name: &std::ffi::OsStr) -> io::Result<Folder> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let name = c_name(name)?;
+        let parent = parent.map_or(libc::AT_FDCWD, |p| p.0.as_raw_fd());
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        loop {
+            // SAFETY: a string that ends with NUL, and an open folder.
+            let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
+            if fd >= 0 {
+                // SAFETY: just opened, and nothing else has it.
+                return Ok(Folder(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+
+    /// The names in the folder, without `.` and `..`.
+    pub(crate) fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        let copy = self.0.try_clone()?;
+        // SAFETY: an open folder, which the stream takes over if it opens.
+        let stream = unsafe { libc::fdopendir(copy.as_raw_fd()) };
+        if stream.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let _ = copy.into_raw_fd();
+        let mut names = Vec::new();
+        let result = loop {
+            errno_clear();
+            // SAFETY: the open stream, which only this function reads.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                let error = io::Error::last_os_error();
+                break match error.raw_os_error() {
+                    None | Some(0) => Ok(names),
+                    Some(_) => Err(error),
+                };
+            }
+            // SAFETY: the entry's name ends with NUL, and stays until the
+            // next `readdir`.
+            let name = unsafe { std::ffi::CStr::from_ptr((&raw const (*entry).d_name).cast()) };
+            if name != c"." && name != c".." {
+                names.push(std::ffi::OsStr::from_bytes(name.to_bytes()).to_owned());
+            }
+        };
+        // SAFETY: opened above, and not used after.
+        unsafe { libc::closedir(stream) };
+        result
+    }
+
+    /// Removes the entry `name`: an empty folder with `folder`, else a file
+    /// or a symlink.
+    pub(crate) fn remove(&self, name: &std::ffi::OsStr, folder: bool) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let name = c_name(name)?;
+        let flags = if folder { libc::AT_REMOVEDIR } else { 0 };
+        // SAFETY: a string that ends with NUL, and an open folder.
+        match unsafe { libc::unlinkat(self.0.as_raw_fd(), name.as_ptr(), flags) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn c_name(name: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+/// Sets `errno` to 0: `readdir` gives a null at the end and for an error.
+#[cfg(unix)]
+fn errno_clear() {
+    // SAFETY: the calling thread's own `errno`.
+    unsafe {
+        #[cfg(target_os = "macos")]
+        let errno = libc::__error();
+        #[cfg(not(target_os = "macos"))]
+        let errno = libc::__errno_location();
+        *errno = 0;
+    }
+}

@@ -97,6 +97,9 @@ struct State {
     running: usize,
     /// The first panic among the children.
     failure: Option<Failure>,
+    /// A child ended with neither a result nor a panic, and was not
+    /// cancelled: a check of its test failed ([`crate::test`]).
+    stopped: bool,
     /// The scope's own task, while it waits for its children.
     waiter: Option<Waker>,
     /// The tasks of this scope waiting in [`park_until`], which its
@@ -462,18 +465,19 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
         }
     }
     let failure = own.or_else(|| state.failure.take());
+    let stopped = state.stopped;
     drop(state);
     match (outcome, failure) {
-        (_, Some(failure)) => {
-            if let Some(object) = outcome {
+        (Some(object), None) if !stopped => object as *mut Header,
+        (object, failure) => {
+            if let Some(object) = object {
                 // SAFETY: the closure's result, which nothing else holds.
                 unsafe { hex_dec(object as *mut Header) };
             }
-            fail_with(failure)
+            // Without a failure, cancelled from outside or stopped by a
+            // failed check: the caller unwinds without a message.
+            failure.map_or_else(failed, fail_with)
         }
-        (Some(object), None) => object as *mut Header,
-        // Cancelled from outside: the caller unwinds without a message.
-        (None, None) => failed(),
     }
 }
 
@@ -543,7 +547,8 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
 
 /// Records how a task of `scope` ended, cancels the scope for the first
 /// panic, and wakes the scope's task. `outcome` is `None` and `failure` is
-/// too for a task that was cancelled.
+/// too for a task that was cancelled, and for one whose test's check
+/// failed, which cancels the scope as a panic does.
 fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Failure>) {
     let mut state = scope.lock();
     state.children[index] = match outcome {
@@ -551,8 +556,10 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
         None => Child::Failed,
     };
     state.running -= 1;
-    let first = outcome.is_none() && failure.is_some() && state.failure.is_none();
-    if first {
+    let ends = outcome.is_none() && (failure.is_some() || !scope.is_cancelled());
+    if ends && failure.is_none() {
+        state.stopped = true;
+    } else if ends && state.failure.is_none() {
         state.failure = failure;
     }
     // Under the lock: once `running` reaches 0 the scope's task may go on
@@ -561,7 +568,7 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
         waiter.wake();
     }
     drop(state);
-    if first {
+    if ends {
         scope.cancel();
     }
 }
@@ -580,11 +587,15 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
 pub unsafe extern "C" fn hex_task_await(id: i64, index: i64) -> *mut Header {
     let scope = find(id as u64).expect("an open scope");
     let index = index as usize;
-    let mut state = scope
-        .wait(|state| state.failure.is_some() || !matches!(state.children[index], Child::Running));
+    let mut state = scope.wait(|state| {
+        state.failure.is_some() || state.stopped || !matches!(state.children[index], Child::Running)
+    });
     if let Some(failure) = state.failure.clone() {
         drop(state);
         return fail_with(failure);
+    }
+    if state.stopped {
+        return failed();
     }
     match std::mem::replace(&mut state.children[index], Child::Taken) {
         Child::Done(object) => object.0,

@@ -20065,6 +20065,493 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_server_whose_task_is_cancelled_stops() {
+    // D431: a server ran in a scope of its own, so `Task.timeout` around it
+    // never came back, and a panic beside it was never shown.
+    let port = free_port().to_string();
+    let run = run(
+        "serverscope",
+        r##"let app = Http.router()->Http.get("/slow", _ => {
+  Task.sleep(~ms=60000)
+  Ok(Http.text("late"))
+})
+
+let handler = (_: Net.socket): result<unit, string> => Ok()
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  // A server whose task is cancelled stops, with a request in progress too.
+  let (served, answer) = Task.both(
+    () => Task.timeout(~ms=600, () => Http.serve(app, ~port))->Result.isError,
+    () => {
+      Task.sleep(~ms=200)
+      Http.fetch(`http://127.0.0.1:${port}/slow`)->Result.isError
+    },
+  )
+  Console.log((served, answer))
+  let net = Task.timeout(~ms=200, () => Net.serve(handler, ~port))
+  Console.log(net->Result.isError)
+  // The panic beside a server is the program's.
+  let beside = Task.isolate(() => Task.both(
+    () => Http.serve(app, ~port),
+    () => {
+      Task.sleep(~ms=100)
+      panic("beside")
+    },
+  ))
+  switch beside {
+  | Error({message}) => Console.log(message)
+  | Ok(_) => Console.log("no panic")
+  }
+  Ok()
+}
+"##,
+        &[&port],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r"
+    (true, false)
+    true
+    beside
+    ");
+}
+
+#[test]
+fn fetch_waits_and_keeps_no_longer_than_it_says() {
+    // D432: a connection kept for the next request was closed only by a
+    // request to the same host, a few bytes of gzip opened to any size, and a
+    // server that read nothing, or never answered the TLS handshake, held a
+    // fetch without `~timeout` for ever.
+    let port = free_port().to_string();
+    let run = run_with_env(
+        "fetchpeers",
+        r##"let seen: Shared.t<array<string>> = Shared.make([])
+
+let see = (what: string) => {
+  let _ = seen->Shared.update(s => Array.concat(s, [what]))
+}
+
+let answer = (length: string, coding: string, body: bytes): bytes => {
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${length}`,
+    `content-encoding: ${coding}`,
+    "",
+    "",
+  ]
+  Bytes.concat([head->Array.join("\u{d}\n")->Bytes.fromString, body])
+}
+
+let whole = (coding: string, body: bytes): bytes =>
+  answer(`${Bytes.length(body)}`, coding, body)
+
+let zeros = (n: int): bytes => Compress.gzip(Bytes.alloc(n))
+
+let peer = (socket: Net.socket): result<unit, string> => {
+  let request = switch socket->Net.Socket.read {
+  | Ok(Some(bytes)) => bytes->Bytes.toString->Result.getOr("a TLS hello")
+  | _ => return Ok()
+  }
+  let send = (bytes: bytes) => {
+    let _ = socket->Net.Socket.write(bytes)
+  }
+  if request->String.includes("/kept") {
+    send(whole("identity", Bytes.fromString("ok")))
+    switch socket->Net.Socket.read {
+    | Ok(None) => see("closed")
+    | _ => see("not closed")
+    }
+  } else if request->String.includes("/bomb") {
+    send(whole("gzip, gzip", Compress.gzip(zeros(1000000))))
+  } else if request->String.includes("/nested") {
+    let names = Array.fromInitializer(6, _ => "gzip")->Array.join(", ")
+    send(whole(names, zeros(10)))
+  } else if request->String.includes("/fits") {
+    send(whole("gzip", zeros(1000)))
+  } else if request->String.includes("/plus") {
+    send(answer("+2", "identity", Bytes.fromString("ok")))
+  } else {
+    // Reads no more, and says nothing, but keeps the connection.
+    Task.sleep(~ms=60000)
+    socket->Net.Socket.end
+  }
+  Ok()
+}
+
+let told = (r: result<Http.response, Http.httpError>, at: string): string =>
+  switch r {
+  | Ok(res) => `${Bytes.length(res->Http.Response.bytes)} bytes`
+  | Error(Http.InvalidResponse(why)) => why->String.replace(at, "peer")
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let at = `127.0.0.1:${port}`
+  let asks = () => {
+    Task.sleep(~ms=100)
+    Console.log(told(Http.fetch(`http://${at}/kept`), at))
+    // With no request after it.
+    Task.sleep(~ms=1500)
+    Console.log(seen->Shared.get)
+    Console.log(told(Http.fetch(`http://${at}/fits`), at))
+    Console.log(told(Http.fetch(`http://${at}/bomb`), at))
+    Console.log(told(Http.fetch(`http://${at}/nested`), at))
+    Console.log(told(Http.fetch(`http://${at}/plus`), at))
+    let large = Http.Text("x"->String.repeat(20000000))
+    Console.log(
+      told(Http.fetch(`http://${at}/deaf`, ~method="POST", ~body=large), at),
+    )
+    Console.log(told(Http.fetch(`https://${at}/`), at))
+  }
+  // The panic stops the server beside it.
+  let ended = Task.isolate(() => Task.both(() => Net.serve(peer, ~port), () => {
+    asks()
+    panic("done")
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port],
+        &[
+            ("HEX_FETCH_HEAD_MS", "300"),
+            ("HEX_FETCH_GAP_MS", "300"),
+            ("HEX_FETCH_IDLE_MS", "300"),
+            ("HEX_FETCH_MAX_BODY", "1000"),
+        ],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    2 bytes
+    ["closed"]
+    1000 bytes
+    the body of http://peer/bomb is not valid gzip: more than 1000 bytes
+    the body of http://peer/nested has 6 encodings, more than 5
+    the answer's content-length is not valid: +2
+    TimedOut
+    TimedOut
+    Error({message: "done"})
+    "#);
+}
+
+#[test]
+fn fetch_reads_no_answer_that_came_too_early() {
+    // An answer that filled a TLS record left the one sent after it in
+    // `rustls`, and the next request got it.
+    let port = free_port().to_string();
+    let dir = tls_dir();
+    let run = run_with_env(
+        "fetchsecure",
+        r##"let filled = (n: int): bytes => Bytes.fromString("a"->String.repeat(n))
+
+let answer = (body: bytes): bytes => {
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${Bytes.length(body)}`,
+    "",
+    "",
+  ]
+  Bytes.concat([head->Array.join("\u{d}\n")->Bytes.fromString, body])
+}
+
+// Fills one TLS record of 16384 bytes with the answer to `/first`, and sends
+// another answer right after it, which no one asked for.
+let early = (socket: Tls.socket): result<unit, string> => {
+  while true {
+    let request = switch socket->Tls.Socket.read {
+    | Ok(Some(bytes)) => bytes->Bytes.toString->Result.getOr("")
+    | _ => return Ok()
+    }
+    let sent = if request->String.includes("/first") {
+      let head = Bytes.length(answer(filled(16000))) - 16000
+      Bytes.concat(
+        [answer(filled(16384 - head)), answer(Bytes.fromString("nobody's"))],
+      )
+    } else {
+      answer(Bytes.fromString("its own"))
+    }
+    let _ = socket->Tls.Socket.write(sent)
+  }
+  Ok()
+}
+
+let told = (r: result<Http.response, Http.httpError>): string =>
+  switch r {
+  | Ok(res) => {
+    let text = res->Http.Response.text
+    if String.length(text) > 100 {
+      `${String.length(text)} characters`
+    } else {
+      text
+    }
+  }
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let at = `https://localhost:${port}`
+  let ended = Task.isolate(() => Task.both(() => {
+    let context = try Tls.fromFiles(
+      `${dir}/server.pem`,
+      `${dir}/server-key.pem`,
+    )
+    Tls.serve(early, ~port, ~context)
+    ->Result.mapError(e => Tls.message(e))
+    ->Console.log
+    Ok()
+  }, () => {
+    Task.sleep(~ms=200)
+    Console.log(told(Http.fetch(`${at}/first`)))
+    Console.log(told(Http.fetch(`${at}/second`)))
+    panic("done")
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port, &dir],
+        &[("SSL_CERT_FILE", &format!("{dir}/ca.pem"))],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    16342 characters
+    its own
+    Error({message: "done"})
+    "#);
+}
+
+#[test]
+fn fetch_opens_a_connection_again_that_an_http2_server_closed() {
+    // No one read the end of an idle HTTP/2 connection, so the first request
+    // after it failed, also one that may not be sent twice.
+    let port = free_port().to_string();
+    let dir = tls_dir();
+    let run = run_with_env(
+        "restarted",
+        r##"// A server that speaks HTTP/2, stopped and started again on its port.
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app = Http.router()
+  ->Http.post("/", req => Ok(Http.text(req->Http.Request.text)))
+  for round in 1 to 3 {
+    let ended = Task.isolate(
+      () => Task.both(() => Http.serve(app, ~port, ~tls), () => {
+        Task.sleep(~ms=150)
+        for i in 1 to 2 {
+          let body = Http.Text(`round ${round}, request ${i}`)
+          switch Http.fetch(
+            `https://localhost:${port}/`,
+            ~method="POST",
+            ~body,
+          ) {
+          | Ok(res) => Console.log(res->Http.Response.text)
+          | Error(e) => Console.log(e)
+          }
+        }
+        panic("stopped")
+      }),
+    )
+    Console.log(ended->Result.map(_ => ()))
+  }
+  Ok()
+}
+"##,
+        &[&port, &dir],
+        &[("SSL_CERT_FILE", &format!("{dir}/ca.pem"))],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    round 1, request 1
+    round 1, request 2
+    Error({message: "stopped"})
+    round 2, request 1
+    round 2, request 2
+    Error({message: "stopped"})
+    round 3, request 1
+    round 3, request 2
+    Error({message: "stopped"})
+    "#);
+}
+
+#[test]
+fn postgres_trusts_no_server_without_its_proof() {
+    // A server that began SCRAM and then let the client in without its own
+    // proof was taken, and one could ask for two thousand million rounds,
+    // which no `Task.timeout` stops.
+    let port = free_port().to_string();
+    let run = run(
+        "scram",
+        r##"// A server that asks for SCRAM-SHA-256 and then does what `way` says.
+let int32 = (n: int): bytes => {
+  let mut b = Bytes.alloc(4)
+  b->Bytes.writeInt32BE(0, n)
+  b
+}
+
+let auth = (code: int, text: string): bytes => {
+  let body = Bytes.concat([int32(code), Bytes.fromString(text)])
+  Bytes.concat([Bytes.fromString("R"), int32(Bytes.length(body) + 4), body])
+}
+
+let ready = Bytes.concat(
+  [Bytes.fromString("Z"), int32(5), Bytes.fromString("I")],
+)
+
+let server = (way: string) =>
+  (socket: Net.socket): result<unit, string> => {
+    let read = (): string =>
+      switch socket->Net.Socket.read {
+      | Ok(Some(b)) => b->Bytes.toString->Result.getOr("")
+      | _ => ""
+      }
+    let send = (b: bytes) => {
+      let _ = socket->Net.Socket.write(b)
+    }
+    let _ = read()
+    send(auth(10, "SCRAM-SHA-256\u{0}\u{0}"))
+    let nonce = read()->String.split("r=")->Array.at(-1)->Option.getOr("")
+    switch way {
+    | "skip" => send(Bytes.concat([auth(0, ""), ready]))
+    | "lie" => {
+      send(auth(11, `r=${nonce}x,s=c2FsdA==,i=4096`))
+      let _ = read()
+      send(Bytes.concat([auth(12, "v=c2FsdA=="), auth(0, ""), ready]))
+    }
+    | rounds => send(auth(11, `r=${nonce}x,s=c2FsdA==,i=${rounds}`))
+    }
+    let _ = read()
+    Ok()
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  for way in ["skip", "lie", "2000000000"] {
+    let _ = Task.isolate(
+      () => Task.both(() => Net.serve(server(way), ~port), () => {
+        Task.sleep(~ms=100)
+        switch Postgres.connect(`postgres://u:secret@127.0.0.1:${port}/x`) {
+        | Ok(_) => Console.log(`${way}: connected`)
+        | Error(e) => Console.log(`${way}: ${Sql.message(e)}`)
+        }
+        panic("done")
+      }),
+    )
+  }
+  Ok()
+}
+"##,
+        &[&port],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r"
+    skip: the server could not prove it knows the password
+    lie: the server could not prove it knows the password
+    2000000000: the server asks for 2000000000 rounds of SCRAM-SHA-256, more than 10000000
+    ");
+}
+
+#[test]
+fn a_child_that_is_stopped_does_not_stop_its_task() {
+    // macOS tells of a child that only stopped as of one that ended: the
+    // thread that waits for it held the lock that `Process.kill` takes.
+    let run = run(
+        "stopped",
+        r##"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let child = try Process.spawn("sleep", ["0.2"])
+  Console.log(Process.kill(child, ~signal=Process.SIGSTOP))
+  Task.sleep(~ms=100)
+  Console.log(Task.timeout(~ms=100, () => Process.wait(child)->Result.isOk))
+  Console.log(Process.kill(child, ~signal=Process.SIGCONT))
+  Console.log(Process.wait(child))
+  let own = () => Process.run("/bin/sh", ["-c", "kill -STOP $$"])->Result.isOk
+  Console.log(Task.timeout(~ms=200, own))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    true
+    Error(Timeout)
+    true
+    Ok({stdout: "", stderr: "", status: Some(0), signal: None})
+    Error(Timeout)
+    "#);
+}
+
+#[test]
+fn a_failed_check_ends_the_tasks_beside_it() {
+    // A failed check stops its task without a panic, and the tasks beside
+    // it, such as the server under test, ran on: `hex test` never ended.
+    let run = hex_test(
+        "checkbeside",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/main.test.hex",
+                r#"let forever = () => while true { Task.sleep(~ms=50) }
+
+pub let testBoth = () => {
+  let _ = Task.both(forever, () => Test.equal(1, 2))
+  Test.error("not reached")
+}
+
+pub let testMap = () => {
+  let _ = [1, 2, 3]->Task.map(n => if n == 2 { Test.fatal("two") } else { forever() })
+  Test.error("not reached")
+}
+
+pub let testScope = () => {
+  Task.scope(s => {
+    s->Task.spawn(forever)
+    s->Task.spawn(() => Test.equal("a", "b"))
+  })
+  Test.error("not reached")
+}
+
+pub let testPanicStays = () => {
+  let _ = Task.both(
+    () => {
+      Task.sleep(~ms=20)
+      panic("beside")
+    },
+    forever,
+  )
+}
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.status, 1, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    --- FAIL: testBoth
+        src/main.test.hex:4:36: Test.equal
+          got:  1
+          want: 2
+    --- FAIL: testMap
+        src/main.test.hex:9:48: two
+    --- FAIL: testScope
+        src/main.test.hex:16:25: Test.equal
+          got:  "a"
+          want: "b"
+    --- FAIL: testPanicStays
+        panic: beside
+          at src/main.test.hex:25:7
+    FAIL  checkbeside  4 of 4 tests failed  <t>
+    "#);
+}
+
+#[test]
 fn sqlite_transactions_wait_for_one_another() {
     // D429: a task that waited for SQLite's one writer had a thread of the
     // blocking calls to itself, so with 60 transactions at once the one that

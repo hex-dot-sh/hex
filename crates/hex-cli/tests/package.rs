@@ -3715,6 +3715,23 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   Sql.close(db)
   let again = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
   Console.log((try again->Sql.execute("select k from left_open order by k", [])).rows)
+
+  // `COPY ... FROM STDIN` waited for data for ever, and more than 32767
+  // arguments were a panic.
+  let copy = "copy left_open from stdin"
+  Console.log(told(again->Sql.execute(copy, [])->Result.map(_ => ())))
+  Console.log(told(again->Sql.executeMultiple(`${copy}; select 1`)))
+  let many = (n: int): string => {
+    let places = Array.fromInitializer(n, i => `$${i + 1}::int`)->Array.join(", ")
+    let args = Array.fromInitializer(n, i => Sql.Int(i))
+    switch again->Sql.execute(`select max(v) from unnest(array[${places}]) as t(v)`, args) {
+    | Ok(rs) => `${rs.rows}`
+    | Error(e) => Sql.message(e)
+    }
+  }
+  Console.log(many(65535))
+  Console.log(many(65536))
+  Console.log(ask(again, 7))
   let _ = try again->Sql.execute("drop table left_open", [])
   Sql.close(again)
   Ok()

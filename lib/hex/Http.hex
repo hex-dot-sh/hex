@@ -1627,6 +1627,7 @@ pub let serve = (
   | Some(context) => serveTlsRaw(port, context, respond)
   | None => serveRaw(port, respond)
   }
+  if cancelled() { stop() }
   switch status {
   | 0 => Ok()
   | 1 => Error(Bind({port, message: problem()}))
@@ -1695,6 +1696,8 @@ type strings = array<string>
 let fetchRaw: (string, string, strings, strings, bytes, int) => answer
 let deadlineRaw: Duration.t => int
 let fetchStatus: () => int
+// The most bytes the body of an answer may have, opened.
+let bodyLimit: () => int
 let fetchProblem: () => string
 let answerStatus: answer => int
 let answerReason: answer => string
@@ -1877,22 +1880,33 @@ let codingsOf = (h: headers): array<string> => {
 let opens = (name: string): bool =>
   name == "gzip" || name == "x-gzip" || name == "deflate" || name == "br"
 
-// `data` opened as `name` says; `deflate` is zlib's, and raw deflate when
-// that is not it, as undici reads the servers that send it so.
-let openedAs = (name: string, data: bytes): result<bytes, string> =>
+// `data` opened as `name` says, up to `limit` bytes; `deflate` is zlib's, and
+// raw deflate when that is not it, as undici reads the servers that send it
+// so.
+let openedAs = (
+  name: string,
+  data: bytes,
+  limit: int,
+): result<bytes, Compress.compressError> =>
   switch name {
-  | "br" => Compress.brotliDecompress(data)->Result.mapError(Compress.message)
+  | "br" => Compress.brotliDecompress(data, ~maxOutputLength=limit)
   | "deflate" =>
-    switch Compress.inflate(data) {
-    | Ok(opened) => Ok(opened)
-    | Error(first) =>
-      switch Compress.inflateRaw(data) {
-      | Ok(opened) => Ok(opened)
-      | Error(_) => Error(Compress.message(first))
-      }
+    switch Compress.inflate(data, ~maxOutputLength=limit) {
+    | Error(Compress.InvalidData(_) as first) =>
+      Compress.inflateRaw(data, ~maxOutputLength=limit)->Result.mapError(second =>
+        switch second {
+        | Compress.TooLarge(_) => second
+        | _ => first
+        }
+      )
+    | opened => opened
     }
-  | _ => Compress.gunzip(data)->Result.mapError(Compress.message)
+  | _ => Compress.gunzip(data, ~maxOutputLength=limit)
   }
+
+// The most encodings `fetch` undoes, one in the other: a few bytes may name
+// thousands. As many as undici takes.
+let mostCodings = 5
 
 // The answer with its body opened, as fetch in JS gives it (T234, D160):
 // the encodings of `content-encoding` undone, last one first. An answer with
@@ -1908,14 +1922,21 @@ let opened = (res: response): result<response, httpError> => {
   | _ => return Ok(res)
   }
   if Bytes.length(data) == 0 { return Ok(res) }
+  if n > mostCodings {
+    return Error(
+      InvalidResponse(
+        `the body of ${res.url} has ${n} encodings, more than ${mostCodings}`,
+      ),
+    )
+  }
   for i in 0 to n - 1 {
     let name = names->Array.unsafeGet(n - 1 - i)
-    data = switch openedAs(name, data) {
+    data = switch openedAs(name, data, bodyLimit()) {
     | Ok(d) => d
-    | Error(message) =>
+    | Error(e) =>
       return Error(
         InvalidResponse(
-          `the body of ${res.url} is not valid ${name}: ${message}`,
+          `the body of ${res.url} is not valid ${name}: ${Compress.message(e)}`,
         ),
       )
     }

@@ -166,7 +166,7 @@ fn watch(pid: libc::pid_t, exit: &Exit) {
         // SAFETY: a zeroed `siginfo_t` for `waitid` to fill.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         // SAFETY: waiting for our own child, without reaping it.
-        let r = unsafe {
+        unsafe {
             libc::waitid(
                 libc::P_PID,
                 pid as libc::id_t,
@@ -174,32 +174,27 @@ fn watch(pid: libc::pid_t, exit: &Exit) {
                 libc::WEXITED | libc::WNOWAIT,
             )
         };
-        if r == 0 || std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
-            break;
-        }
-    }
-    // Reaped under the lock, so `kill` never signals the id once it is
-    // free to be given to another process.
-    let mut state = lock(&exit.state);
-    let mut raw = 0;
-    let status = loop {
-        // SAFETY: reaping our own child.
-        let r = unsafe { libc::waitpid(pid, &mut raw, 0) };
-        if r == pid {
-            break if libc::WIFSIGNALED(raw) {
-                Status::Signal(libc::WTERMSIG(raw))
-            } else {
-                Status::Code(libc::WEXITSTATUS(raw))
-            };
-        }
-        if r < 0 && std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
+        // Reaped under the lock, so `kill` never signals the id once it is
+        // free to be given to another process, and without waiting: macOS
+        // gives back from `waitid` for a child that only stopped too. Its
+        // stop is taken here, so that the next `waitid` waits.
+        let mut state = lock(&exit.state);
+        let mut raw = 0;
+        // SAFETY: asking about our own child, and reaping it if it ended.
+        let r = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG | libc::WUNTRACED) };
+        let interrupted = || std::io::Error::last_os_error().kind() == ErrorKind::Interrupted;
+        if r == 0 || (r == pid && libc::WIFSTOPPED(raw)) || (r < 0 && interrupted()) {
             continue;
         }
-        break Status::Unknown;
-    };
-    state.status = Some(status);
-    for waker in state.waiting.drain(..) {
-        waker.wake();
+        state.status = Some(match r == pid {
+            true if libc::WIFSIGNALED(raw) => Status::Signal(libc::WTERMSIG(raw)),
+            true => Status::Code(libc::WEXITSTATUS(raw)),
+            false => Status::Unknown,
+        });
+        for waker in state.waiting.drain(..) {
+            waker.wake();
+        }
+        return;
     }
 }
 

@@ -322,6 +322,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "fetchRaw", "hex_http_fetch"),
     ("Http", "deadlineRaw", "hex_http_deadline"),
     ("Http", "fetchStatus", "hex_net_status"),
+    ("Http", "bodyLimit", "hex_http_body_limit"),
     ("Http", "fetchProblem", "hex_net_problem"),
     ("Http", "answerStatus", "hex_http_answer_status"),
     ("Http", "answerReason", "hex_http_answer_reason"),

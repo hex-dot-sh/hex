@@ -72,6 +72,10 @@ module Scram = {
   */
   pub type proof = {message: string, serverSignature: bytes}
 
+  // The most rounds of PBKDF2 a server may ask for: about two seconds, and
+  // nothing stops them once they run. Postgres asks for 4096 by default.
+  let mostRounds = 10000000
+
   pub let prove = (
     s: start,
     serverFirst: string,
@@ -83,6 +87,11 @@ module Scram = {
       part(serverFirst, "i")->Option.flatMap(Int.parse(_))->Option.getOr(0)
     if !nonce->String.startsWith(s.nonce) || rounds < 1 {
       return Error("the server's SCRAM-SHA-256 message is not valid")
+    }
+    if rounds > mostRounds {
+      return Error(
+        `the server asks for ${rounds} rounds of SCRAM-SHA-256, more than ${mostRounds}`,
+      )
     }
     let salt = switch Bytes.fromBase64(salt) {
     | Ok(b) => b
@@ -151,9 +160,10 @@ module Wire = {
     b
   }
 
+  /** A format, or how many there are of something: up to 65535. */
   pub let int16 = (n: int): bytes => {
     let mut b = Bytes.alloc(2)
-    b->Bytes.writeInt16BE(0, n)
+    b->Bytes.writeUInt16BE(0, n)
     b
   }
 
@@ -246,6 +256,10 @@ module Wire = {
 
   pub let terminate = (): bytes => message(88, Bytes.alloc(0))
 
+  /** Ends a `COPY ... FROM STDIN`, which waits for data, as failed. */
+  pub let copyFail = (): bytes =>
+    message(102, cstring("hex/postgres sends no data for COPY FROM STDIN"))
+
   /** A password, or a SASL response. */
   pub let password = (body: bytes): bytes => message(112, body)
 
@@ -270,19 +284,21 @@ module Wire = {
     } else if have >= 5 && length < 4 {
       Error(`the server sent a message of length ${length}`)
     } else {
-      let rest = box.data->Bytes.slice(box.at, size)
-      switch read(box.stream) {
-      | Ok(Some(more)) =>
-        next(
-          {
-            ...box,
-            data: if have == 0 { more } else { Bytes.concat([rest, more]) },
-            at: 0,
-          },
-        )
-      | Ok(None) => Error("the server closed the connection")
-      | Error(m) => Error(m)
+      // The parts of a long message are put together once, when all of it
+      // is there.
+      let mut parts = [box.data->Bytes.slice(box.at, size)]
+      let mut missing = if have >= 5 { length + 1 - have } else { 5 - have }
+      while missing > 0 {
+        switch read(box.stream) {
+        | Ok(Some(more)) => {
+          missing = missing - Bytes.length(more)
+          parts->Array.push(more)
+        }
+        | Ok(None) => return Error("the server closed the connection")
+        | Error(m) => return Error(m)
+        }
       }
+      next({...box, data: Bytes.concat(parts), at: 0})
     }
   }
 
@@ -660,6 +676,9 @@ module Connection = {
   let afterCode = (body: bytes): string =>
     body->Bytes.slice(4, Bytes.length(body))->Bytes.toString->Result.getOr("")
 
+  let unproved = (): Sql.sqlError =>
+    Sql.Connection("the server could not prove it knows the password")
+
   /** Opens a connection and signs in. */
   pub let connect = (c: Config.t): result<t, Sql.sqlError> => {
     let net = switch c.connectTimeout {
@@ -692,6 +711,7 @@ module Connection = {
     let mut box = Wire.inbox(stream, Bytes.alloc(0))
     let mut scram = None
     let mut proof = None
+    let mut proved = false
     let mut ready = false
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
@@ -729,18 +749,16 @@ module Connection = {
           proof = Some(p)
           try send(stream, Wire.password(Bytes.fromString(p.message)))
         } else if code == 12 {
-          let trusted = switch proof {
+          proved = switch proof {
           | Some(p) => Scram.verify(p, afterCode(body))
           | None => false
           }
-          if !trusted {
-            return Error(
-              Sql.Connection(
-                "the server could not prove it knows the password",
-              ),
-            )
-          }
-        } else if code != 0 {
+          if !proved { return Error(unproved()) }
+        } else if code == 0 {
+          // One that began SCRAM and then lets the client in without its
+          // own proof may be anyone.
+          if scram->Option.isSome && !proved { return Error(unproved()) }
+        } else {
           return Error(
             Sql.Connection(
               `the server asks for authentication ${code}, which hex/postgres does not support`,
@@ -887,6 +905,16 @@ module Connection = {
     sql: string,
     args: array<Sql.value>,
   ): result<outcome, Sql.sqlError> => {
+    if Array.length(args) > 65535 {
+      return Error(
+        Sql.Database(
+          {
+            code: "54023",
+            message: `a statement takes at most 65535 arguments, not ${Array.length(args)}`,
+          },
+        ),
+      )
+    }
     let types = args->Array.map(oidOf)
     let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
     let cached = conn.statements->Shared.get->Map.get(key)
@@ -930,6 +958,9 @@ module Connection = {
         count = affected(tag)
       } else if kind == 69 {
         failed = Some(Wire.failure(body))
+      } else if kind == 71 {
+        // The server passed over the `Sync` that came with the statement.
+        try send(conn.stream, Bytes.concat([Wire.copyFail(), Wire.sync()]))
       } else if kind == 90 {
         block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true
@@ -976,6 +1007,8 @@ module Connection = {
       } else if kind == 67 {
         let (text, _) = Wire.textAt(body, 0)
         tag = text
+      } else if kind == 71 {
+        try send(conn.stream, Wire.copyFail())
       } else if kind == 90 {
         block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true

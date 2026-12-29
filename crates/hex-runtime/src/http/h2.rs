@@ -833,6 +833,8 @@ pub(crate) struct Client {
 struct Driver {
     connection: Option<h2::client::Connection<Io, Bytes>>,
     in_flight: usize,
+    /// When the last stream ended, or the connection was opened.
+    idle_since: Instant,
     running: bool,
     /// The driving task's, to stop it when the last stream ends.
     waker: Option<std::task::Waker>,
@@ -853,6 +855,7 @@ impl Drop for Flight {
         let mut driver = lock(&self.0.driver);
         driver.in_flight -= 1;
         if driver.in_flight == 0 {
+            driver.idle_since = Instant::now();
             if let Some(waker) = driver.waker.take() {
                 waker.wake();
             }
@@ -888,6 +891,7 @@ impl Client {
                 driver: Mutex::new(Driver {
                     connection: Some(connection),
                     in_flight: 0,
+                    idle_since: Instant::now(),
                     running: false,
                     waker: None,
                 }),
@@ -912,6 +916,43 @@ impl Client {
     /// Whether the connection ended, or refused a stream.
     pub(crate) fn is_dead(&self) -> bool {
         self.dead.load(Ordering::Acquire)
+    }
+
+    /// Since when no stream is in flight; `None` while one is. Does not wait
+    /// for who drives the connection, as the reactor's thread asks.
+    pub(super) fn idle_since(&self) -> Option<Instant> {
+        let driver = self.driver.try_lock().ok()?;
+        (driver.in_flight == 0).then_some(driver.idle_since)
+    }
+
+    /// Reads what the server sent while no stream was in flight and no one
+    /// drove the connection: most close one that is idle for a while. Gives
+    /// whether it is still open.
+    fn still_open(&self) -> bool {
+        let looked = block_on(
+            std::future::poll_fn(|cx| {
+                let mut driver = lock(&self.driver);
+                if driver.running {
+                    return Poll::Ready(true);
+                }
+                let ended = match driver.connection.as_mut() {
+                    Some(connection) => Pin::new(connection).poll(cx).is_ready(),
+                    None => true,
+                };
+                if ended {
+                    driver.connection = None;
+                }
+                // As in `drive`.
+                self.registration.forget_waiters();
+                Poll::Ready(!ended)
+            }),
+            None,
+        );
+        let open = matches!(looked, Run::Done(true));
+        if !open {
+            self.dead.store(true, Ordering::Release);
+        }
+        open
     }
 
     fn begin(self: &Arc<Self>) -> Flight {
@@ -957,7 +998,10 @@ impl Client {
         }
     }
 
-    /// Sends `ask` as one stream and reads the whole answer.
+    /// Sends `ask` as one stream and reads the whole answer. `Refused` when
+    /// it may be sent again on another connection: the server closed this
+    /// one before it answered, and did not take the request, or the method
+    /// may be sent twice (RFC 9113 §8.7).
     pub(crate) fn exchange(
         self: &Arc<Self>,
         ask: &super::client::Ask<'_>,
@@ -969,6 +1013,10 @@ impl Client {
             );
             return Err(Failed::Failed);
         };
+        if !self.still_open() {
+            crate::net::set_last(crate::net::RESET, "other side closed".to_string());
+            return Err(Failed::Refused);
+        }
         let _flight = self.begin();
         let send = self.send.clone();
         let body = Bytes::copy_from_slice(ask.body);
@@ -987,12 +1035,25 @@ impl Client {
             Ok::<_, (bool, h2::Error)>((response, head_by))
         };
         let peer = format!("{}:{}", ask.host, ask.port);
-        let started = match block_on(exchange, ask.deadline) {
+        let unanswered = |e: &h2::Error| {
+            let closed = e.is_io() || (e.is_go_away() && e.is_remote());
+            let refused = e.is_reset() && e.reason() == Some(h2::Reason::REFUSED_STREAM);
+            if closed {
+                self.dead.store(true, Ordering::Release);
+            }
+            if refused || (closed && super::client::idempotent(ask.method)) {
+                Failed::Refused
+            } else {
+                Failed::Failed
+            }
+        };
+        let start_by = super::client::sooner(ask.deadline, limits.head);
+        let started = match block_on(exchange, start_by) {
             Run::Done(Ok(started)) => started,
             Run::Done(Err((started, e))) => {
                 record_h2(&e, &peer);
                 return if started {
-                    Err(Failed::Failed)
+                    Err(unanswered(&e))
                 } else {
                     self.dead.store(true, Ordering::Release);
                     Err(Failed::Refused)
@@ -1020,7 +1081,7 @@ impl Client {
             Run::Done(Ok(parts)) => parts,
             Run::Done(Err((_, e))) => {
                 record_h2(&e, &peer);
-                return Err(Failed::Failed);
+                return Err(unanswered(&e));
             }
             Run::TimedOut => {
                 super::client::timed_out();

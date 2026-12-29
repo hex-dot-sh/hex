@@ -13,7 +13,9 @@
 //!
 //! Connections are kept per scheme, host and port once an answer is read
 //! to its end (Node's keep-alive agent): at most [`MAX_IDLE`] of them, for
-//! [`IDLE_TIME`] each, unless the request says `connection: close`. A
+//! [`Patience::idle`] each, unless the request says `connection: close`, and
+//! no more than [`most_kept`] in all. [`sweep`] closes those no request
+//! asked for in that time, also when the program fetches no more. A
 //! kept connection the server closed meanwhile is noticed before it is
 //! used; one that fails before any byte of the answer is replaced once,
 //! for a method that may be sent twice.
@@ -29,7 +31,8 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
@@ -65,11 +68,16 @@ const TIMEOUT_MESSAGE: &str = "The operation was aborted due to timeout";
 /// `headersTimeout` and `bodyTimeout`: the head within 300 s of the
 /// request, the body with no pause longer than 300 s, at most 64 MB, and
 /// at most 32 informational answers (1xx) before the real one. Tests make
-/// them shorter with `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS` and
-/// `HEX_FETCH_MAX_BODY`.
+/// them shorter with `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS`,
+/// `HEX_FETCH_IDLE_MS` and `HEX_FETCH_MAX_BODY`.
 pub(crate) struct Patience {
+    /// To connect, handshake included, and for the head after the request
+    /// was sent.
     pub head: Duration,
+    /// For the next part of the request to go, or of the body to come.
     pub gap: Duration,
+    /// How long a kept connection waits for a request, as Node's agent.
+    pub idle: Duration,
     pub body: usize,
     pub informational: usize,
 }
@@ -81,6 +89,7 @@ pub(crate) fn patience() -> &'static Patience {
         Patience {
             head: Duration::from_millis(number("HEX_FETCH_HEAD_MS").unwrap_or(300_000)),
             gap: Duration::from_millis(number("HEX_FETCH_GAP_MS").unwrap_or(300_000)),
+            idle: Duration::from_millis(number("HEX_FETCH_IDLE_MS").unwrap_or(4_000)),
             body: number("HEX_FETCH_MAX_BODY").map_or(64 << 20, |n| n as usize),
             informational: 32,
         }
@@ -109,8 +118,15 @@ pub(crate) fn too_large() {
 
 /// How many connections are kept per scheme, host and port.
 pub(crate) const MAX_IDLE: usize = 16;
-/// How long a kept connection waits for a request, as Node's agent.
-pub(crate) const IDLE_TIME: Duration = Duration::from_secs(4);
+/// How long a request waits for another task's first connection to the same
+/// host, which tells whether it speaks HTTP/2, before it opens its own.
+const SLOW_OPEN: Duration = Duration::from_secs(1);
+
+/// How many connections are kept in all: an eighth of what the program may
+/// have open, so that its files and servers find descriptors left.
+fn most_kept() -> usize {
+    (crate::conns::limit() / 8).clamp(MAX_IDLE, 1024)
+}
 /// The longest head an answer may have.
 const MAX_HEAD: usize = 64 * 1024;
 
@@ -232,7 +248,10 @@ impl Transport {
         }
     }
 
+    /// Writes `data` by `deadline`, with no pause longer than
+    /// [`Patience::gap`]: the server may never read it.
     fn write_all(&mut self, mut data: &[u8], deadline: Option<Instant>) -> Result<(), ()> {
+        let next = || sooner(deadline, patience().gap);
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "write EBADF".to_string());
             return Err(());
@@ -241,7 +260,7 @@ impl Transport {
             loop {
                 match crate::tls::write(tls, stream, &mut data) {
                     Step::Ready(_) => return Ok(()),
-                    Step::Wait(readable) => wait_on(&self.socket, readable, deadline)?,
+                    Step::Wait(readable) => wait_on(&self.socket, readable, next())?,
                     Step::End => {
                         set_last(RESET, "other side closed".to_string());
                         return Err(());
@@ -260,7 +279,7 @@ impl Transport {
                     return Err(());
                 }
                 Ok(n) => data = &data[n..],
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(false, deadline)?,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(false, next())?,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => {
                     record("write", &e, &self.peer);
@@ -273,7 +292,17 @@ impl Transport {
 
     /// Whether a kept connection is still open and quiet: the server sent
     /// nothing, not even the end of the stream.
-    fn quiet(&self) -> bool {
+    fn quiet(&mut self) -> bool {
+        // What came with the last answer and was not read, which `rustls`
+        // holds: it would be read as the answer to the next request.
+        if let Some(tls) = self.tls.as_mut() {
+            let Ok(state) = tls.process_new_packets() else {
+                return false;
+            };
+            if state.plaintext_bytes_to_read() > 0 || state.peer_has_closed() {
+                return false;
+            }
+        }
         let Some(stream) = self.socket.stream.as_ref() else {
             return false;
         };
@@ -299,13 +328,13 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
     }
 }
 
-/// A new connection for `ask`, after its TLS handshake.
-fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
+/// A new connection for `ask`, after its TLS handshake, by `deadline`.
+fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
     crate::system::ignore_sigpipe();
     let addrs = resolve(ask.host, ask.port).ok_or(())?;
     let mut socket = None;
     for (i, addr) in addrs.iter().enumerate() {
-        match connect_one(*addr, ask.deadline) {
+        match connect_one(*addr, deadline) {
             Ok(s) => {
                 socket = Some((s, *addr));
                 break;
@@ -353,7 +382,7 @@ fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
     loop {
         match with_room(|| crate::tls::handshake(&mut conn, stream)) {
             Step::Ready(_) => break,
-            Step::Wait(readable) => transport.wait(readable, ask.deadline)?,
+            Step::Wait(readable) => transport.wait(readable, deadline)?,
             Step::End => {
                 transport.tls_failed("connect", &crate::tls::Problem::Closed);
                 return Err(());
@@ -372,37 +401,133 @@ type Key = (bool, String, u16);
 
 /// Kept connections by scheme, host and port, newest last, with when each
 /// was kept.
-type Kept = HashMap<Key, Vec<(Transport, Instant)>>;
+#[derive(Default)]
+struct Kept {
+    by_host: HashMap<Key, Vec<(Transport, Instant)>>,
+    count: usize,
+}
 
-static IDLE: Mutex<Option<Kept>> = Mutex::new(None);
+impl Kept {
+    fn take(&mut self, key: &Key) -> Option<(Transport, Instant)> {
+        let list = self.by_host.get_mut(key)?;
+        let last = list.pop();
+        if list.is_empty() {
+            self.by_host.remove(key);
+        }
+        self.count -= usize::from(last.is_some());
+        last
+    }
+
+    /// Takes out the oldest connection, to any host.
+    fn oldest(&mut self) -> Option<Transport> {
+        let first = |list: &Vec<(Transport, Instant)>| list.first().map(|(_, since)| *since);
+        let (key, _) = (self.by_host.iter())
+            .filter_map(|(key, list)| Some((key, first(list)?)))
+            .min_by_key(|(_, since)| *since)?;
+        let key = key.clone();
+        self.first(&key)
+    }
+
+    /// Takes out the oldest connection to `key`.
+    fn first(&mut self, key: &Key) -> Option<Transport> {
+        let list = self.by_host.get_mut(key)?;
+        let (transport, _) = list.remove(0);
+        if list.is_empty() {
+            self.by_host.remove(key);
+        }
+        self.count -= 1;
+        Some(transport)
+    }
+
+    /// Takes out those kept for `time` or longer.
+    fn older(&mut self, time: Duration) -> Vec<Transport> {
+        let mut old = Vec::new();
+        self.by_host.retain(|_, list| {
+            let n = list.partition_point(|(_, since)| since.elapsed() >= time);
+            old.extend(list.drain(..n).map(|(transport, _)| transport));
+            !list.is_empty()
+        });
+        self.count -= old.len();
+        old
+    }
+}
+
+static IDLE: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
+
+fn idle() -> MutexGuard<'static, Kept> {
+    IDLE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn kept(key: &Key) -> Option<Transport> {
-    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let list = idle.get_or_insert_with(HashMap::new).get_mut(key)?;
-    while let Some((transport, since)) = list.pop() {
-        if since.elapsed() < IDLE_TIME && transport.quiet() {
+    loop {
+        let (mut transport, since) = idle().take(key)?;
+        if since.elapsed() < patience().idle && transport.quiet() {
             return Some(transport);
         }
     }
-    None
 }
 
 fn keep(key: Key, transport: Transport) {
-    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let list = idle
-        .get_or_insert_with(HashMap::new)
-        .entry(key)
-        .or_default();
-    list.retain(|(_, since)| since.elapsed() < IDLE_TIME);
-    if list.len() >= MAX_IDLE {
-        list.remove(0);
-    }
+    let mut idle = idle();
+    let known = idle.by_host.get(&key).map_or(0, Vec::len);
+    let extra = if known >= MAX_IDLE {
+        idle.first(&key)
+    } else if idle.count >= most_kept() {
+        idle.oldest()
+    } else {
+        None
+    };
+    let list = idle.by_host.entry(key).or_default();
     list.push((transport, Instant::now()));
+    idle.count += 1;
+    drop(idle);
+    drop(extra);
+    sweep_later();
+}
+
+/// Whether [`sweep`] is going to run.
+static SWEEPING: AtomicBool = AtomicBool::new(false);
+
+/// Has [`sweep`] run in a while, on the reactor's thread.
+fn sweep_later() {
+    if !SWEEPING.swap(true, Ordering::AcqRel) {
+        crate::reactor::after(patience().idle / 2, sweep);
+    }
+}
+
+/// Closes the connections no request asked for in [`Patience::idle`], to
+/// any host: each holds a descriptor, which the program may need for
+/// something else. Runs again as long as something is left.
+fn sweep() {
+    SWEEPING.store(false, Ordering::Release);
+    let time = patience().idle;
+    let mut clients = Vec::new();
+    let mut idle = idle();
+    let old = idle.older(time);
+    let mut hosts = hosts();
+    hosts.retain(|key, speaks| match speaks {
+        Speaks::Opening => true,
+        Speaks::Http1 => idle.by_host.contains_key(key),
+        Speaks::Http2(client) => {
+            let stays = client.idle_since().is_none_or(|at| at.elapsed() < time);
+            if !stays {
+                clients.push(client.clone());
+            }
+            stays
+        }
+    });
+    let left = idle.count > 0 || !hosts.is_empty();
+    drop((hosts, idle));
+    // Closed once the locks are free.
+    drop((old, clients));
+    if left {
+        sweep_later();
+    }
 }
 
 /// Whether a request may be sent again after a kept connection failed
 /// (RFC 9110 §9.2.2).
-fn idempotent(method: &str) -> bool {
+pub(super) fn idempotent(method: &str) -> bool {
     matches!(
         method,
         "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" | "TRACE"
@@ -497,10 +622,29 @@ enum Speaks {
     Http1,
 }
 
-static HOSTS: Mutex<Option<HashMap<Key, Speaks>>> = Mutex::new(None);
+static HOSTS: LazyLock<Mutex<HashMap<Key, Speaks>>> = LazyLock::new(Mutex::default);
 
-fn hosts() -> std::sync::MutexGuard<'static, Option<HashMap<Key, Speaks>>> {
+fn hosts() -> MutexGuard<'static, HashMap<Key, Speaks>> {
     HOSTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps `client` for `key`; at [`most_kept`] hosts, the one that has had
+/// nothing to do for longest goes.
+fn keep_client(key: Key, client: Arc<super::h2::Client>) {
+    let mut hosts = hosts();
+    let extra = if hosts.len() >= most_kept() {
+        let idle = hosts.iter().filter_map(|(key, speaks)| match speaks {
+            Speaks::Http2(client) => Some((client.idle_since()?, key)),
+            _ => None,
+        });
+        let longest = idle.min_by_key(|(at, _)| *at).map(|(_, key)| key.clone());
+        longest.and_then(|key| hosts.remove(&key))
+    } else {
+        None
+    };
+    hosts.insert(key, Speaks::Http2(client));
+    drop(hosts);
+    drop(extra);
 }
 
 /// What is known of `key`: an HTTP/2 connection to use, or a wait.
@@ -512,7 +656,6 @@ enum Known {
 
 fn known(key: &Key) -> Known {
     let mut hosts = hosts();
-    let hosts = hosts.get_or_insert_with(HashMap::new);
     match hosts.get(key) {
         Some(Speaks::Http2(client)) if client.is_dead() => {
             hosts.remove(key);
@@ -532,7 +675,6 @@ impl Opening {
     /// marked it first.
     fn start(key: &Key) -> Option<Opening> {
         let mut hosts = hosts();
-        let hosts = hosts.get_or_insert_with(HashMap::new);
         match hosts.get(key) {
             Some(Speaks::Http1) => Some(Opening(None)),
             Some(Speaks::Opening) => None,
@@ -545,7 +687,11 @@ impl Opening {
 
     fn settle(mut self, speaks: Speaks) {
         if let Some(key) = self.0.take() {
-            hosts().get_or_insert_with(HashMap::new).insert(key, speaks);
+            match speaks {
+                Speaks::Http2(client) => keep_client(key, client),
+                speaks => drop(hosts().insert(key, speaks)),
+            }
+            sweep_later();
         }
     }
 }
@@ -554,10 +700,8 @@ impl Drop for Opening {
     fn drop(&mut self) {
         if let Some(key) = self.0.take() {
             let mut hosts = hosts();
-            if let Some(hosts) = hosts.as_mut() {
-                if matches!(hosts.get(&key), Some(Speaks::Opening)) {
-                    hosts.remove(&key);
-                }
+            if matches!(hosts.get(&key), Some(Speaks::Opening)) {
+                hosts.remove(&key);
             }
         }
     }
@@ -581,6 +725,7 @@ fn wait_a_moment(deadline: Option<Instant>) -> bool {
 pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     let key: Key = (ask.secure, ask.host.to_ascii_lowercase(), ask.port);
     let mut refused = false;
+    let slow = Instant::now() + SLOW_OPEN;
     // An HTTP/2 connection to the host, or one being opened.
     let opening = loop {
         if !ask.secure {
@@ -593,6 +738,8 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
                 Err(super::h2::Failed::Refused) if !refused => refused = true,
                 Err(_) => return None,
             },
+            // Its server may never answer the handshake.
+            Known::Opening if Instant::now() >= slow => break Opening(Some(key.clone())),
             Known::Opening => {
                 if !wait_a_moment(ask.deadline) {
                     return None;
@@ -623,7 +770,8 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             Err(_) => return None,
         }
     }
-    let mut transport = open(ask).ok()?;
+    let open_by = sooner(ask.deadline, patience().head);
+    let mut transport = open(ask, open_by).ok()?;
     let chose_h2 = transport
         .tls
         .as_ref()
@@ -636,8 +784,7 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
         ) else {
             return None;
         };
-        let client =
-            super::h2::Client::start(stream, registration, tls, ask.deadline, &transport.peer)?;
+        let client = super::h2::Client::start(stream, registration, tls, open_by, &transport.peer)?;
         opening.settle(Speaks::Http2(client.clone()));
         return client.exchange(ask).ok();
     }
@@ -774,12 +921,12 @@ fn send(
         } else if chunked {
             read_chunked(t, deadline)?
         } else if let Some(first) = length.first() {
-            let Some(n) = first
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|n| length.iter().all(|l| l.trim().parse::<usize>() == Ok(*n)))
-            else {
+            // Digits alone (RFC 9110 §8.6): `parse` takes `+5` too.
+            let size = |l: &str| match l.trim() {
+                l if l.bytes().all(|b| b.is_ascii_digit()) => l.parse::<usize>().ok(),
+                _ => None,
+            };
+            let Some(n) = size(first).filter(|n| length.iter().all(|l| size(l) == Some(*n))) else {
                 set_last(
                     INVALID_RESPONSE,
                     format!(
@@ -940,6 +1087,13 @@ pub fn hex_http_deadline(ns: i64) -> i64 {
     }
     let at = Instant::now() + Duration::from_nanos(ns as u64);
     (at.duration_since(epoch()).as_nanos() as i64).max(1)
+}
+
+/// The most bytes a body may have ([`Patience::body`]), for the stdlib,
+/// which opens the compressed ones.
+#[abi]
+pub fn hex_http_body_limit() -> i64 {
+    patience().body as i64
 }
 
 fn empty_answer() -> Own<Holding<Answer>> {
@@ -1191,6 +1345,42 @@ mod tests {
         assert_eq!(split_url("http://[::1]/"), Some((false, "::1", 80, "/")));
         assert_eq!(split_url("ftp://example.com/"), None);
         assert_eq!(split_url("http://example.com:99999/"), None);
+    }
+
+    #[test]
+    fn kept_connections_are_counted_and_let_go_oldest_first() {
+        let transport = |peer: &str| Transport {
+            socket: Socket::empty(),
+            tls: None,
+            buf: Vec::new(),
+            peer: peer.to_string(),
+        };
+        let start = Instant::now();
+        let mut kept = Kept::default();
+        for (i, (host, peer)) in [("a", "a1"), ("b", "b1"), ("a", "a2"), ("c", "c1")]
+            .into_iter()
+            .enumerate()
+        {
+            let at = start - Duration::from_secs(40 - 10 * i as u64);
+            let list = kept.by_host.entry((false, host.to_string(), 80));
+            list.or_default().push((transport(peer), at));
+            kept.count += 1;
+        }
+        let key = |host: &str| (false, host.to_string(), 80);
+        assert_eq!(kept.oldest().unwrap().peer, "a1");
+        // Kept for 30, 20 and 10 seconds.
+        let old = kept.older(Duration::from_secs(25));
+        assert_eq!(
+            old.iter().map(|t| t.peer.as_str()).collect::<Vec<_>>(),
+            ["b1"]
+        );
+        assert!(!kept.by_host.contains_key(&key("b")));
+        assert_eq!(kept.count, 2);
+        assert_eq!(kept.take(&key("a")).unwrap().0.peer, "a2");
+        assert!(kept.take(&key("a")).is_none());
+        assert_eq!(kept.first(&key("c")).unwrap().peer, "c1");
+        assert!(kept.oldest().is_none());
+        assert_eq!((kept.count, kept.by_host.len()), (0, 0));
     }
 
     #[test]

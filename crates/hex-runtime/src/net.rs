@@ -446,8 +446,10 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
     };
     crate::signal::install();
     let serving = Arc::new(Serving {
-        accept: Cancel::default(),
-        work: Cancel::default(),
+        // Inside the caller's scope: a server whose task is cancelled stops
+        // with its connections (D431).
+        accept: Cancel::inside(),
+        work: Cancel::inside(),
         stopping: AtomicBool::new(false),
         open: AtomicUsize::new(0),
     });
@@ -486,6 +488,8 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
             Err(_) => break,
         }
     });
+    // Also when no signal stopped it, but its task was cancelled.
+    serving.stopping.store(true, Ordering::Release);
     let deadline = Instant::now() + GRACE;
     while serving.open.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
         crate::reactor::sleep(Duration::from_millis(10));

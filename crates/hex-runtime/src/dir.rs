@@ -17,6 +17,8 @@ use hex_ffi::{export, record};
 use crate::blocking::blocking;
 use crate::file::{failure, Failure};
 use crate::fs::{child, key, parent, Memory, Tree};
+#[cfg(unix)]
+use crate::system::Folder;
 
 /// A name in a folder, and whether it is a folder (1) or not (0).
 #[record]
@@ -180,6 +182,44 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
     .map(|()| 0)
 }
 
+/// Removes the folder `dir` with what is in it: through open folders, as a
+/// symlink that someone puts in the place of a folder meanwhile would lead
+/// out of the tree (CVE-2022-21658 in Rust's own).
+#[cfg(unix)]
+fn remove_tree(dir: &Path) -> Result<(), Failed> {
+    let folder = Folder::open(None, dir.as_os_str()).map_err(at(dir))?;
+    empty(folder, dir)?;
+    std::fs::remove_dir(dir).map_err(at(dir))
+}
+
+/// Removes what is in `folder`, whose path is `dir`.
+#[cfg(unix)]
+fn empty(folder: Folder, dir: &Path) -> Result<(), Failed> {
+    for name in folder.names().map_err(at(dir))? {
+        let path = dir.join(&name);
+        match Folder::open(Some(&folder), &name) {
+            Ok(inner) => {
+                empty(inner, &path)?;
+                folder.remove(&name, true).map_err(at(&path))?;
+            }
+            // A file or a symlink; and what may not be opened may be an
+            // empty folder that can still be removed.
+            Err(error) => match folder.remove(&name, false) {
+                Ok(()) => {}
+                Err(_) if error.kind() == ErrorKind::PermissionDenied => {
+                    folder.remove(&name, true).map_err(|_| at(&path)(error))?;
+                }
+                Err(_) if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
+                    return Err(at(&path)(error))
+                }
+                Err(error) => return Err(at(&path)(error)),
+            },
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn remove_tree(dir: &Path) -> Result<(), Failed> {
     for entry in std::fs::read_dir(dir).map_err(at(dir))? {
         let entry = entry.map_err(at(dir))?;
@@ -492,6 +532,41 @@ mod tests {
         assert!(std::path::Path::new(&p("a/b/c.txt")).exists());
         assert_eq!(fs_remove(&p("a"), 1), Ok(0));
         assert_eq!(fs_remove(&p("a"), 1).err().unwrap().code, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Removing walks through open folders and never by a path, where
+    /// someone else may have put a symlink in the place of a folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_is_removed_without_what_its_symlinks_lead_to() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("hex-dir-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = |s: &str| root.join(s);
+        std::fs::create_dir_all(p("kept/deep")).unwrap();
+        std::fs::write(p("kept/a.txt"), "a").unwrap();
+        for depth in ["tree", "tree/x", "tree/x/y"] {
+            std::fs::create_dir_all(p(depth)).unwrap();
+            std::fs::write(p(depth).join("file"), "f").unwrap();
+            std::os::unix::fs::symlink(p("kept"), p(depth).join("link")).unwrap();
+            std::os::unix::fs::symlink("nowhere", p(depth).join("broken")).unwrap();
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(p("tree/s")).unwrap();
+        // Empty, and may not be read: it can be removed all the same.
+        std::fs::create_dir(p("tree/shut")).unwrap();
+        std::fs::set_permissions(p("tree/shut"), std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let folder = Folder::open(None, p("tree").as_os_str()).unwrap();
+        assert!(Folder::open(Some(&folder), "link".as_ref()).is_err());
+        assert!(Folder::open(Some(&folder), "x".as_ref()).is_ok());
+        assert!(Folder::open(None, p("tree/link").as_os_str()).is_err());
+
+        let tree = p("tree").to_string_lossy().into_owned();
+        assert_eq!(fs_remove(&tree, 1), Ok(0));
+        assert!(!p("tree").exists());
+        assert_eq!(std::fs::read(p("kept/a.txt")).unwrap(), b"a");
+        assert!(p("kept/deep").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 

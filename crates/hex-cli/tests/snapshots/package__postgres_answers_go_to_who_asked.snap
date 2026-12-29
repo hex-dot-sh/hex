@@ -22,3 +22,8 @@ a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 [[Int(2)]]
+COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
+COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
+[[Int(65534)]]
+a statement takes at most 65535 arguments, not 65536 (54023)
+its own

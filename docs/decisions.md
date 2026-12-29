@@ -219,6 +219,8 @@ Masih di sini (2026-11-14):
 | D428 | dibuat, menunggu tinjauan | Fungsi yang butuh lebih dari 64 KB stack mengakhiri program dengan pesan, bukan hanya task-nya (melengkapi D46) |
 | D429 | dibuat, menunggu tinjauan | Library Rust yang butuh banyak stack berjalan di stack worker; transaksi SQLite antre sebagai task, paling lama 30 detik; batas kedalaman regex dan TOML; siklus lewat `Channel` disebut di spec |
 | D430 | dibuat, menunggu tinjauan | Statement yang meninggalkan transaksi terbuka, atau mengakhiri transaksi dari dalam, adalah `Error` (SQLite dan Postgres) |
+| D431 | dibuat, menunggu tinjauan | Server berhenti saat task-nya dibatalkan; cek yang gagal menghentikan task di sampingnya |
+| D432 | dibuat, menunggu tinjauan | Batas `Http.fetch` dan driver Postgres terhadap server yang diam atau jahat |
 
 ---
 
@@ -13567,4 +13569,53 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Batas:** keadaan lain yang menempel di koneksi (`set`, `pragma`, tabel
   sementara, `listen`) tetap menempel, seperti di pool lain. Driver di luar
   repo ini (`turso`) harus menjaganya sendiri.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D431. Server dan pembatalan
+- **Konteks:** spec: pembatalan sampai ke task lain dalam satu `Task.scope`, dan
+  berlaku di titik tunggu. `Http.serve`, `Net.serve` dan `Tls.serve` memakai
+  scope sendiri di luar scope task-nya, jadi `Task.timeout` di sekelilingnya
+  tidak pernah kembali, dan panic di samping server (`Task.both`) tidak pernah
+  tampil. Hal serupa di `hex test`: cek yang gagal di satu task tidak
+  membatalkan task di sampingnya, dan `hex test` menggantung tanpa pesan.
+- **Yang dibuat:** scope server ada di dalam scope task-nya. Saat dibatalkan,
+  server berhenti menerima koneksi, koneksi yang menunggu ditutup, dan handler
+  yang berjalan dibatalkan di titik tunggu berikutnya; `serve` menunggu mereka
+  paling lama `graceTime` (10 detik). SIGTERM tetap seperti dulu: permintaan
+  yang berjalan boleh selesai. Cek yang gagal membatalkan scope-nya seperti
+  panic.
+- **Akibat lain:** handler ada di dalam scope yang memanggil `serve`, jadi
+  `Env.withVars`, `Time.withFixed` dan `Log.collect` di sekelilingnya berlaku
+  juga untuk handler, seperti untuk task lain yang dimulai di dalamnya.
+- **Opsi lain:** permintaan yang berjalan boleh selesai juga saat dibatalkan;
+  tetapi `Task.timeout` lalu bisa molor 10 detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D432. Batas terhadap server yang diam atau jahat
+- **Konteks:** D121 menjanjikan bahwa `Http.fetch` tanpa `~timeout` tidak
+  menunggu selamanya dan tidak membaca lebih dari 64 MB. Tidak dijaga: membuka
+  koneksi (server yang tidak menjawab handshake TLS), mengirim body (server
+  yang tidak membaca), dan body terkompresi (1 KB menjadi 600 MB). Koneksi yang
+  disimpan hanya ditutup oleh permintaan ke host yang sama, jadi program yang
+  memanggil banyak host kehabisan descriptor.
+- **Yang dibuat, `Http.fetch`:**
+  - membuka koneksi paling lama 300 detik, dan body yang dikirim tidak boleh
+    berhenti lebih dari 300 detik;
+  - batas 64 MB berlaku untuk body sesudah dibuka, dan paling banyak 5 encoding
+    bertumpuk, seperti undici;
+  - koneksi yang tidak dipakai selama 4 detik ditutup, HTTP/2 juga, dan yang
+    disimpan paling banyak seperdelapan dari descriptor yang boleh dibuka
+    (16 sampai 1024);
+  - koneksi HTTP/2 yang menganggur diperiksa dulu sebelum dipakai; kalau server
+    menutupnya, permintaan dikirim di koneksi baru. Kalau koneksi putus sebelum
+    ada jawaban, hanya metode yang boleh diulang (RFC 9110 §9.2.2) yang diulang,
+    seperti di HTTP/1.1;
+  - permintaan lain ke host yang sama menunggu koneksi pertama paling lama satu
+    detik, lalu membuka koneksinya sendiri.
+- **Yang dibuat, `Postgres`:** server yang memulai SCRAM tanpa memberi buktinya
+  ditolak; paling banyak 10 juta putaran SCRAM (Postgres memakai 4096);
+  `COPY ... FROM STDIN` menjadi `Error` karena driver tidak mengirim data; sampai
+  65535 argumen, dan lebih dari itu `Error`.
+- **Opsi lain:** batas-batas itu menjadi argumen `fetch`; bisa ditambah nanti
+  tanpa mengubah yang ada.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

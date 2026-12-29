@@ -510,9 +510,11 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
     let port = listener.local_addr()?.port();
     let state = Arc::new(State {
         port,
-        accept: Cancel::default(),
-        idle: Cancel::default(),
-        work: Cancel::default(),
+        // Inside the caller's scope: a server whose task is cancelled stops
+        // with its connections (D431).
+        accept: Cancel::inside(),
+        idle: Cancel::inside(),
+        work: Cancel::inside(),
         stopping: AtomicBool::new(false),
         busy: AtomicUsize::new(0),
         websockets: Arc::default(),
@@ -595,6 +597,8 @@ impl Server {
         });
         drop(registration);
         drop(self.listener);
+        // Also when no signal stopped it, but its task was cancelled.
+        self::Shutdown(state.clone()).shutdown();
         let deadline = Instant::now() + limits.grace_time;
         while state.busy.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
             crate::reactor::sleep(Duration::from_millis(10));
