@@ -66,11 +66,24 @@ inductive Op where
   | prim (p : Prim)
   deriving DecidableEq, Repr
 
+/-- What can be done to a variable, given the value of an expression. -/
+inductive Change where
+  /-- `x = e`. -/
+  | assign
+  /-- `x->Array.push(e)`. -/
+  | push
+  /-- `x[i] = v`, where `e` is `(i, v)`: panics outside the array. -/
+  | setAt
+  deriving DecidableEq, Repr
+
 inductive Expr where
   | lit (l : Lit)
   | var (i : Nat)
-  /-- `(x1, ..., xn) => body`; in the body `x1` is 0. -/
-  | fn (n : Nat) (body : Expr)
+  /-- `(x1, ..., xn) => body`; in the body `x1` is 0. `refs` are the
+  variables from outside that the closure changes, by their numbers where it
+  is written: those it shares, and of any other it keeps the value of the
+  moment. Hex finds the list itself; here it is part of the program. -/
+  | fn (n : Nat) (refs : List Nat) (body : Expr)
   | op (o : Op) (es : List Expr)
   | ite (c a b : Expr)
   /-- Each arm is a pattern, a guard and a body. -/
@@ -80,6 +93,11 @@ inductive Expr where
   /-- `let rec f1 = ... and f2 = ...; rest`: each a number of parameters and
   a body. In the bodies and in `rest`, `f1` is 0 (after the parameters). -/
   | letRec (defs : List (Nat × Expr)) (rest : Expr)
+  /-- `let mut x = e; rest`. -/
+  | letMut (e rest : Expr)
+  /-- Changes the variable `i` with the value of `e`. -/
+  | change (i : Nat) (c : Change) (e : Expr)
+  | while (c body : Expr)
   /-- `return e`. -/
   | ret (e : Expr)
   deriving Repr
@@ -95,10 +113,33 @@ inductive Val where
   | recClos (env : List Val) (defs : List (Nat × Expr)) (i : Nat)
   /-- A `Shared` value: its place in the store. -/
   | loc (l : Nat)
+  /-- Not a value of a program: what stands in an environment for a `let mut`
+  variable, the place of its value in the variables alive now. -/
+  | cell (l : Nat)
   deriving Repr
 
 /-- The values of the names in scope. -/
 abbrev Env := List Val
+
+/-- What a use of the name `i` gives, where `C` are the values of the `let
+mut` variables that are alive. -/
+def look (C : List Val) (env : Env) (i : Nat) : Option Val :=
+  match env[i]? with
+  | some (.cell l) => C[l]?
+  | v => v
+
+/-- What a closure that changes the variables `refs` takes along for the name
+`i`, for which `v` stands: a variable of `refs` as a variable, any other as
+the value it has now. -/
+def takeAlong (C : List Val) (refs : List Nat) (i : Nat) : Val → Option Val
+  | .cell l => if refs.contains i then some (.cell l) else C[l]?
+  | v => some v
+
+/-- What a closure takes along of its surroundings; `i` is the number of the
+first name. -/
+def capture (C : List Val) (refs : List Nat) (i : Nat) : Env → Option Env
+  | [] => some []
+  | v :: vs => (takeAlong C refs i v).bind fun w => (capture C refs (i + 1) vs).map (w :: ·)
 
 /-! ## Values that are only built
 
@@ -113,7 +154,7 @@ def Op.isConst : Op → Bool
 
 mutual
 def Expr.isConst : Expr → Bool
-  | .lit _ | .var _ | .fn _ _ => true
+  | .lit _ | .var _ | .fn _ _ _ => true
   | .op o es => o.isConst && allConst es
   | _ => false
 def allConst : List Expr → Bool
@@ -130,15 +171,15 @@ def Op.build : Op → List Val → Option Val
   | _, _ => none
 
 mutual
-def evalConst (env : Env) : Expr → Option Val
+def evalConst (C : List Val) (env : Env) : Expr → Option Val
   | .lit l => some (.lit l)
-  | .var i => env[i]?
-  | .fn n body => some (.clos env n body)
-  | .op o es => (evalConsts env es).bind o.build
+  | .var i => look C env i
+  | .fn n refs body => (capture C refs 0 env).map fun env => .clos env n body
+  | .op o es => (evalConsts C env es).bind o.build
   | _ => none
-def evalConsts (env : Env) : List Expr → Option (List Val)
+def evalConsts (C : List Val) (env : Env) : List Expr → Option (List Val)
   | [] => some []
-  | e :: es => (evalConst env e).bind fun v => (evalConsts env es).map (v :: ·)
+  | e :: es => (evalConst C env e).bind fun v => (evalConsts C env es).map (v :: ·)
 end
 
 /-! ## Matching -/

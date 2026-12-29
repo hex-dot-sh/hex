@@ -110,14 +110,30 @@ theorem subst_inst (θ : Nat → Ty) (ts : List Ty) (t : Ty) :
 
 end Ty
 
+/-- How a name may be used. -/
+inductive Mode where
+  /-- A value. For a function declared by name, `runs` says for each parameter
+  whether the function only runs a closure given there, on the spot; for any
+  other value it is `[]`, which promises nothing. -/
+  | val (runs : List Bool)
+  /-- A `let mut` variable. -/
+  | mutable
+  /-- A parameter that the function only runs: it can be called, and given to
+  another function that only runs it, and nothing else. -/
+  | here
+  /-- Out of reach: a `here` name inside a closure that is kept. -/
+  | hidden
+  deriving DecidableEq
+
 /-- The type of a name: `ty`, generic in the variables `vars`
 (`Scheme` in `types.rs`). -/
 structure Scheme where
   vars : List Nat
   ty : Ty
+  mode : Mode := .val []
 
 /-- A name with one type. -/
-abbrev Ty.mono (t : Ty) : Scheme := ⟨[], t⟩
+abbrev Ty.mono (t : Ty) : Scheme := ⟨[], t, .val []⟩
 
 /-- `a` is a variable of the scheme that it is not generic in. -/
 def Scheme.Free (a : Nat) (s : Scheme) : Prop := a ∉ s.vars ∧ Ty.Has a s.ty
