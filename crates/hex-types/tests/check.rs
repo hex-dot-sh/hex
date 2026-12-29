@@ -3362,6 +3362,156 @@ module Inner = {
 }
 
 #[test]
+fn a_schemas_names_are_its_own_in_the_database() {
+    // Postgres names a constraint after its table and column, so two of
+    // them, or one and an index or a table, may have one name: it then
+    // gives the second another, which a migration would not find. SQLite
+    // names no constraint, and takes `Total` and `total` for one name. A
+    // name that the database or `hex db` has already is refused too.
+    let tables = r#"@deriving(Query.Table) @name("a") @unique(["b", "c"])
+type a = {@primary id: int, @unique b_c: string, b: int, c: int}
+type kind = On | Off
+@deriving(Query.Table) @name("b")
+type b = {@primary id: int, @references(d) c_d?: int, e_f: kind, @unique g_h: int}
+@deriving(Query.Table) @name("b_c")
+type bc = {@primary id: int, @references(d) d?: int}
+@deriving(Query.Table) @name("b_e")
+type be = {@primary id: int, f: kind}
+@deriving(Query.Table) @name("b_g")
+type bg = {@primary id: int, @unique h: int}
+@deriving(Query.Table) @name("d")
+type d = {@primary @autoIncrement id: int, @index("d_pkey") n: int}
+@deriving(Query.Table) @name("d_id_seq")
+type seq = {@primary @unique id: int}
+@deriving(Query.Table) @name("totals")
+type total = {@primary id: int, total: int, @column("Total") all: int, @index("d") xmin: int}
+@deriving(Query.Table) @name("hex_push")
+type push = {@primary id: int, @index("sqlite_n") n: int}
+"#;
+    let list = "[a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push]";
+    insta::assert_snapshot!(dump(&format!(
+        "{tables}let schema = Postgres.schema(\"main\", {list})\n"
+    )), @r#"
+schema: Query.schema<Postgres.dialect>
+
+error: the name "xmin" of a column is Postgres's own
+  --> test.hex:20:73
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                         ^^^^^^ this table
+   |
+   = help: give the column another with `@column("...")`
+
+error: the name "hex_push" of a table is `hex db`'s own
+  --> test.hex:20:81
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                                 ^^^^^^^^ this table
+   |
+   = help: give the table another with `@name("...")`
+
+error: the unique constraint of `b_c` in "a" and an index in "a" are both named "a_b_c_key"
+  --> test.hex:20:39
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                       ^ in this table
+   |
+   = help: the database makes this name from the table and the column: write another for the index, as the last argument of `@index` or `@unique`
+
+error: the reference of `d` in "b_c" and the reference of `c_d` in "b" are both named "b_c_d_fkey"
+  --> test.hex:20:45
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                             ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the check of `f` in "b_e" and the check of `e_f` in "b" are both named "b_e_f_check"
+  --> test.hex:20:50
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                                  ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the unique constraint of `h` in "b_g" and the unique constraint of `g_h` in "b" are both named "b_g_h_key"
+  --> test.hex:20:55
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                                       ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the counter of `id` in "d" has the name of a table, "d_id_seq"
+  --> test.hex:20:60
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            ^ in this table
+   |                                                               -------- the first
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the primary key in "d" and an index in "d" are both named "d_pkey"
+  --> test.hex:20:60
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            ^ in this table
+   |
+   = help: the database makes this name from the table and the column: write another for the index, as the last argument of `@index` or `@unique`
+
+error: an index in "totals" has the name of a table, "d"
+  --> test.hex:20:73
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            - the first
+   |                                                                         ^^^^^^ an index of this table
+   |
+   = help: an index's name is used once in a database: write another as the last argument of `@index` or `@unique`
+"#);
+    insta::assert_snapshot!(dump(&format!(
+        "{tables}let schema = Sqlite.schema(\"main\", {list})\n"
+    )), @r#"
+schema: Query.schema<Sqlite.dialect>
+
+error: `total` and `all` of "totals" are one column in SQLite
+  --> test.hex:20:71
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                       ^^^^^^ "total" and "Total"
+   |
+   = help: name one of them with `@column("...")`
+
+error: the name "hex_push" of a table is `hex db`'s own
+  --> test.hex:20:79
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                               ^^^^^^^^ this table
+   |
+   = help: give the table another with `@name("...")`
+
+error: the name "sqlite_n" of an index is SQLite's own
+  --> test.hex:20:79
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                               ^^^^^^^^ this table
+   |
+   = help: write another as the last argument of `@index` or `@unique`
+
+error: an index in "totals" has the name of a table, "d"
+  --> test.hex:20:71
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                          - the first
+   |                                                                       ^^^^^^ an index of this table
+   |
+   = help: an index's name is used once in a database: write another as the last argument of `@index` or `@unique`
+"#);
+}
+
+#[test]
 fn a_schema_migrates_a_database_of_its_dialect() {
     // T228 (D140 point 8): `Query.migrate` takes a database and a schema
     // of one dialect, so a Postgres schema with a `Sqlite.t` is an error.

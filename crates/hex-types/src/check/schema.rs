@@ -16,6 +16,8 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
 use super::Checker;
+use crate::query::dialect::{self, Dialect};
+use crate::query::table::{Column, ColumnKind, Generated, Table};
 use crate::resolve::DefId;
 use crate::types::{TyCon, Type};
 
@@ -34,6 +36,93 @@ impl SchemaDialect {
             SchemaDialect::Sqlite => "SQLite",
         }
     }
+
+    fn dialect(self) -> &'static dyn Dialect {
+        match self {
+            SchemaDialect::Postgres => &dialect::Postgres,
+            SchemaDialect::Sqlite => &dialect::Sqlite,
+        }
+    }
+}
+
+/// A name that a table's `create table` and `create index` take in the
+/// database.
+struct Taken {
+    name: String,
+    /// What has it, as `an index` or `the unique constraint of `email``.
+    what: String,
+    table: String,
+    span: Span,
+    index: bool,
+    /// Whether it is among the names of tables and indexes, and among those
+    /// of constraints. The index of a unique constraint is in both.
+    relation: bool,
+    constraint: bool,
+}
+
+/// Whose the name `name` of a table or an index, or of a column, is in every
+/// database of `dialect`: a migration that takes it is refused.
+fn keeper(name: &str, column: bool, dialect: SchemaDialect) -> Option<&'static str> {
+    let name = &name.to_ascii_lowercase();
+    // Its two tables, and the names it uses while a migration runs.
+    if name.starts_with("__hex_") || !column && (name == "hex_migrations" || name == "hex_push") {
+        return Some("`hex db`");
+    }
+    let system = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
+    match dialect {
+        SchemaDialect::Postgres if column && system.contains(&name.as_str()) => Some("Postgres"),
+        SchemaDialect::Sqlite if !column && name.starts_with("sqlite_") => Some("SQLite"),
+        _ => None,
+    }
+}
+
+/// The names that `t`, listed at `span`, takes in a database of `d` beside
+/// its own. SQLite gives a constraint none.
+fn names_of(t: &Table, span: Span, d: &dyn Dialect) -> Vec<Taken> {
+    let taken = |name: String, what: String, (relation, constraint)| Taken {
+        name,
+        what,
+        table: t.name.clone(),
+        span,
+        index: false,
+        relation,
+        constraint,
+    };
+    let mut out: Vec<Taken> = (t.indexes.iter().chain(&t.unique_keys))
+        .map(|i| Taken {
+            index: true,
+            ..taken(i.name.clone(), "an index".into(), (true, false))
+        })
+        .collect();
+    if !d.alters_columns() {
+        return out;
+    }
+    for c in &t.columns {
+        let mut constraint = |what: &str, suffix: &str, kinds| {
+            let name = format!("{}_{}_{suffix}", t.name, c.name);
+            out.push(taken(name, format!("the {what} of `{}`", c.field), kinds));
+        };
+        if c.unique && !c.primary {
+            constraint("unique constraint", "key", (true, true));
+        }
+        if c.references.is_some() {
+            constraint("reference", "fkey", (false, true));
+        }
+        if matches!(c.kind, ColumnKind::Enum(_)) {
+            constraint("check", "check", (false, true));
+        }
+        if c.generated == Some(Generated::Identity) {
+            constraint("counter", "seq", (true, false));
+        }
+        if c.primary {
+            out.push(taken(
+                format!("{}_pkey", t.name),
+                "the primary key".into(),
+                (true, true),
+            ));
+        }
+    }
+    out
 }
 
 /// A schema of the program (D140 point 6).
@@ -376,7 +465,7 @@ impl Checker<'_> {
         if !ok {
             return;
         }
-        if !self.schema_names_once(&name, &tables) {
+        if !self.schema_names_once(&name, dialect, &tables) {
             return;
         }
         let package = self.package_key(self.file);
@@ -413,16 +502,23 @@ impl Checker<'_> {
 
     /// Whether the tables of the schema `name` have names of their own, and
     /// so do their indexes, which a database keeps one of per schema (D187
-    /// point 2).
-    fn schema_names_once(&mut self, name: &str, tables: &[(DefId, Span)]) -> bool {
-        let mut seen_tables: Vec<(&str, Span)> = Vec::new();
-        let mut seen_indexes: Vec<(&str, &str, Span)> = Vec::new();
+    /// point 2), and their constraints. Postgres names a constraint after
+    /// its table and column, which two may share (`a.b_c` and `a_b.c`): it
+    /// then gives the second another name, which no migration would find.
+    fn schema_names_once(
+        &mut self,
+        name: &str,
+        dialect: SchemaDialect,
+        tables: &[(DefId, Span)],
+    ) -> bool {
+        let d = dialect.dialect();
+        let mut listed: Vec<(&Table, Span)> = Vec::new();
         let mut reports = Vec::new();
         for (table, span) in tables {
             let Some(t) = self.out.tables.get(table) else {
                 continue;
             };
-            if let Some((_, first)) = seen_tables.iter().find(|(n, _)| *n == t.name) {
+            if let Some((_, first)) = listed.iter().find(|(o, _)| d.same_name(&o.name, &t.name)) {
                 reports.push(
                     Diagnostic::error(
                         format!("the schema \"{name}\" has two tables named \"{}\"", t.name),
@@ -434,29 +530,70 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            seen_tables.push((&t.name, *span));
-            for index in t.indexes.iter().chain(&t.unique_keys) {
-                if let Some((_, other, first)) =
-                    seen_indexes.iter().find(|(n, _, _)| *n == index.name)
-                {
+            let kept = |what: &str, name: &str, column: bool, help: &str| {
+                let by = keeper(name, column, dialect)?;
+                let message = format!("the name \"{name}\" of {what} is {by}'s own");
+                Some(
+                    Diagnostic::error(message, *span)
+                        .with_label("this table")
+                        .with_help(help),
+                )
+            };
+            let help = "give the table another with `@name(\"...\")`";
+            reports.extend(kept("a table", &t.name, false, help));
+            for i in t.indexes.iter().chain(&t.unique_keys) {
+                let help = "write another as the last argument of `@index` or `@unique`";
+                reports.extend(kept("an index", &i.name, false, help));
+            }
+            for c in &t.columns {
+                let help = "give the column another with `@column(\"...\")`";
+                reports.extend(kept("a column", &c.name, true, help));
+            }
+            // Two of one name are an error of the derive; a database may
+            // take more names for one.
+            for (i, c) in t.columns.iter().enumerate() {
+                let same = |o: &&Column| o.name != c.name && d.same_name(&o.name, &c.name);
+                if let Some(other) = t.columns[..i].iter().find(same) {
                     reports.push(
                         Diagnostic::error(
                             format!(
-                                "the index \"{}\" of \"{}\" has the name of one of \"{other}\"",
-                                index.name, t.name
+                                "`{}` and `{}` of \"{}\" are one column in {}",
+                                other.field,
+                                c.field,
+                                t.name,
+                                dialect.name()
                             ),
                             *span,
                         )
-                        .with_label("an index of this table")
-                        .with_secondary(*first, "the table with the first")
-                        .with_help(
-                            "an index's name is used once in a database: write another as the \
-                             last argument of `@index` or `@unique`",
-                        ),
+                        .with_label(format!("\"{}\" and \"{}\"", other.name, c.name))
+                        .with_help("name one of them with `@column(\"...\")`"),
                     );
+                }
+            }
+            listed.push((t, *span));
+        }
+        let mut seen: Vec<Taken> = (listed.iter())
+            .map(|(t, span)| Taken {
+                name: t.name.clone(),
+                what: "the table".into(),
+                table: t.name.clone(),
+                span: *span,
+                index: false,
+                relation: true,
+                constraint: false,
+            })
+            .collect();
+        for (t, span) in &listed {
+            for taken in names_of(t, *span, d) {
+                let clash = seen.iter().find(|o| {
+                    d.same_name(&o.name, &taken.name)
+                        && (o.relation && taken.relation || o.constraint && taken.constraint)
+                });
+                if let Some(first) = clash {
+                    reports.push(clash_report(&taken, first));
                     continue;
                 }
-                seen_indexes.push((&index.name, &t.name, *span));
+                seen.push(taken);
             }
         }
         let ok = reports.is_empty();
@@ -494,6 +631,50 @@ impl Checker<'_> {
             _ => String::new(),
         }
     }
+}
+
+/// The report of `taken`, whose name `first` has.
+fn clash_report(taken: &Taken, first: &Taken) -> Diagnostic {
+    let (name, table, other) = (&taken.name, &taken.table, &first.table);
+    let message = if taken.index && first.index {
+        format!("the index \"{name}\" of \"{table}\" has the name of one of \"{other}\"")
+    } else if first.what == "the table" {
+        format!(
+            "{} in \"{table}\" has the name of a table, \"{name}\"",
+            taken.what
+        )
+    } else {
+        format!(
+            "{} in \"{table}\" and {} in \"{other}\" are both named \"{name}\"",
+            taken.what, first.what
+        )
+    };
+    let help = if taken.index {
+        "an index's name is used once in a database: write another as the last argument of \
+         `@index` or `@unique`"
+    } else if first.index {
+        "the database makes this name from the table and the column: write another for the \
+         index, as the last argument of `@index` or `@unique`"
+    } else {
+        "Postgres makes this name from the table and the column: name one of the tables with \
+         `@name(\"...\")`, or one of the columns with `@column(\"...\")`"
+    };
+    let report = Diagnostic::error(message, taken.span)
+        .with_label(if taken.index {
+            "an index of this table"
+        } else {
+            "in this table"
+        })
+        .with_help(help);
+    if taken.span == first.span {
+        return report;
+    }
+    let label = if taken.index && first.index {
+        "the table with the first"
+    } else {
+        "the first"
+    };
+    report.with_secondary(first.span, label)
 }
 
 /// A cycle of `edges` through `start`, in order, if there is one.

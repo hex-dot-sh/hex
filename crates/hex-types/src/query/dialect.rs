@@ -25,6 +25,11 @@ pub trait Dialect {
         format!("\"{}\"", name.replace('"', "\"\""))
     }
 
+    /// Whether `a` and `b` name one thing.
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        a == b
+    }
+
     /// The type of `column`, with its collation: `bigint`,
     /// `varchar(40) collate "C"`.
     fn column_type(&self, column: &Column) -> String;
@@ -255,7 +260,8 @@ impl Dialect for Postgres {
 }
 
 /// A UUID version 4, as text, from SQLite's own functions.
-const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) \
+pub(super) const SQLITE_UUID: &str =
+    "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) \
     || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' \
     || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) \
     || '-' || lower(hex(randomblob(6))))";
@@ -264,11 +270,16 @@ const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(random
 /// as a `Date.t` is stored (D102): `2026-11-25T10:00:00.000Z`. SQLite's
 /// `CURRENT_TIMESTAMP` is `2026-11-25 10:00:00`, which would sort before
 /// the same second written by the program.
-const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+pub(super) const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
 
 impl Dialect for Sqlite {
     fn name(&self) -> &'static str {
         "SQLite"
+    }
+
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        // Also between quotes, for the letters of ASCII.
+        a.eq_ignore_ascii_case(b)
     }
 
     fn column_type(&self, column: &Column) -> String {
