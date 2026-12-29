@@ -649,6 +649,69 @@ pub fn in_arena<R>(work: impl FnOnce() -> R) -> R {
     result
 }
 
+/// A closure for tests, written in Rust.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[repr(C)]
+    struct Closure {
+        header: Header,
+        /// Dropped with the closure, so a test sees when that is.
+        run: Option<Arc<dyn Fn() + Send + Sync>>,
+    }
+
+    /// The closures alive, so that a call of one already freed is seen
+    /// without reading it.
+    static ALIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn drop_closure(object: *mut Header, mode: u64) {
+        if mode == RELEASE {
+            ALIVE.lock().unwrap().retain(|a| *a != object as usize);
+            // SAFETY: a `Closure` being freed.
+            unsafe { (&raw mut (*object.cast::<Closure>()).run).drop_in_place() };
+        }
+    }
+
+    unsafe extern "C" fn call_closure(closure: usize, argument: usize) -> u64 {
+        assert!(
+            ALIVE.lock().unwrap().contains(&closure),
+            "the closure was released before this call"
+        );
+        // SAFETY: a live closure `closure` made; the call takes over it and
+        // its argument, when there is one.
+        unsafe {
+            let object = closure as *mut Header;
+            let run = (*object.cast::<Closure>()).run.clone();
+            hex_dec(object);
+            if argument != 0 {
+                hex_dec(argument as *mut Header);
+            }
+            run.unwrap()();
+        }
+        0
+    }
+
+    /// The function that calls what [`closure`] makes, as compiled code
+    /// passes it.
+    pub fn call_number() -> u64 {
+        call_closure as *const () as u64
+    }
+
+    /// A closure that runs `run`.
+    pub fn closure(run: impl Fn() + Send + Sync + 'static) -> Own<Func> {
+        // SAFETY: the size of a `Closure`, with its field written.
+        unsafe {
+            let size = std::mem::size_of::<Closure>() as u64;
+            let object = alloc_heap(size, Some(drop_closure));
+            (&raw mut (*object.cast::<Closure>()).run).write(Some(Arc::new(run)));
+            ALIVE.lock().unwrap().push(object as usize);
+            Own::from_raw(object)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

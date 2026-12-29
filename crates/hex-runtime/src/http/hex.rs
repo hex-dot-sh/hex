@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use super::{Limits, Request, Response};
 use crate::object::{alloc_heap, hex_dec, hex_inc, Header, RELEASE};
 use crate::string::{bytes, hex_string_new};
-use crate::unwind::{enter, take_failure, Entry};
+use crate::unwind::take_failure;
+use crate::value::{Any, Arg, Call, Own, Shared};
 
 /// A request as Hex code sees it, and the answer it writes.
 #[repr(C)]
@@ -30,7 +31,7 @@ struct Inner {
     body: Vec<u8>,
     /// What runs on the connection's task once the request is done and
     /// its arena freed (T214): a WebSocket's session, which may last hours.
-    later: Option<Later>,
+    later: Option<Shared>,
     /// A body read as it arrived (T215) has been read, by a form or whole.
     taken: bool,
     /// The temporary files of the request's form, removed once its answer
@@ -39,30 +40,6 @@ struct Inner {
     /// The status a body refused by `formData` or `jsonAs` asks for: 413
     /// or 415, 0 when none (D206).
     refusal: u16,
-}
-
-/// A closure `() => unit` and the compiler's function that calls it, held
-/// until it runs.
-struct Later {
-    closure: *mut Header,
-    call: Entry,
-}
-
-impl Later {
-    /// Runs the closure; false when it panicked or was cancelled.
-    fn run(self) -> bool {
-        let Later { closure, call } = self;
-        std::mem::forget(self);
-        // SAFETY: the call takes over the reference this held.
-        unsafe { enter(call, closure as usize, 0) }.is_some()
-    }
-}
-
-impl Drop for Later {
-    fn drop(&mut self) {
-        // SAFETY: the reference this holds, to a closure that never ran.
-        unsafe { hex_dec(self.closure) };
-    }
 }
 
 unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
@@ -583,12 +560,11 @@ pub extern "C" fn hex_http_streamable() -> bool {
 /// and `call` the compiler's function that calls one.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_later(raw: *mut Header, closure: *mut Header, call: u64) {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    // SAFETY: a live closure, borrowed; the copy is a reference of its own.
-    let closure = unsafe { crate::arena::out_of_arenas(closure) };
-    let later = Later { closure, call };
+    // SAFETY: a live closure, borrowed, and the function that calls it.
+    let later = unsafe {
+        hex_inc(closure);
+        Shared::new(Own::from_raw(closure), Call::from_abi(&call))
+    };
     // SAFETY: a live raw request.
     unsafe { with(raw, |inner| inner.later = Some(later)) };
 }
@@ -779,14 +755,6 @@ pub extern "C" fn hex_http_problem() -> *mut Header {
     PROBLEM.with(|p| text(&p.borrow()))
 }
 
-/// A closure shared between connection tasks.
-#[derive(Clone, Copy)]
-struct Closure(*mut Header, Entry);
-
-// SAFETY: the closure is shared (D41) before any other task gets it.
-unsafe impl Send for Closure {}
-unsafe impl Sync for Closure {}
-
 /// `Http.serve`: serves on `port` until a shutdown, calling `closure` with
 /// a raw request for each request, through `call`. Takes over the closure.
 /// Gives 0 once shut down, 1 when the port cannot be bound and 2 for
@@ -875,18 +843,8 @@ unsafe fn serve_on(
     // such as `listening on :8080`, must not wait in the buffer until then
     // when standard output is a pipe (T79).
     crate::io::flush_stdout();
-    // Shared between the connection tasks (D41), out of any arena first
-    // (T87).
-    let closure = unsafe {
-        let out = crate::arena::out_of_arenas(closure);
-        hex_dec(closure);
-        crate::object::hex_share(out);
-        out
-    };
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
-    let shared = Closure(closure, call);
+    // SAFETY: the closure and the function that calls it, handed over.
+    let closure = unsafe { Shared::new(Own::from_raw(closure), Call::from_abi(&call)) };
     let fail = |status: i64, error: std::io::Error| {
         PROBLEM.with(|p| *p.borrow_mut() = error.to_string());
         status
@@ -899,7 +857,6 @@ unsafe fn serve_on(
         }) {
         Ok(server) => server,
         Err(error) => {
-            unsafe { hex_dec(closure) };
             return fail(1, error);
         }
     };
@@ -912,9 +869,8 @@ unsafe fn serve_on(
         let line = format!("{}\n", announce.replace("{address}", &address));
         crate::io::write_stderr(line.as_bytes());
     }
-    let handler = Arc::new(move |request: Request| run(shared, request));
+    let handler = Arc::new(move |request: Request| run(&closure, request));
     let served = server.serve(Limits::default(), handler);
-    unsafe { hex_dec(closure) };
     match served {
         Ok(()) => 0,
         Err(error) => fail(2, error),
@@ -922,21 +878,19 @@ unsafe fn serve_on(
 }
 
 /// Runs the closure for one request.
-fn run(closure: Closure, request: Request) -> Response {
-    let Closure(closure, call) = closure;
+fn run(closure: &Shared, request: Request) -> Response {
     // The request is the raw request's from here on, not a copy (R17).
     let raw = new_raw(request);
     // Everything the request allocates goes in an arena, freed in one step
     // once the answer is taken (T87, D65); the raw request is on the heap.
     // SAFETY: left below, on this task, with no arena inside it left over.
     let arena = unsafe { crate::arena::enter() };
-    // SAFETY: the call takes over a reference to the closure and to the
-    // raw request; this keeps one of each.
-    let finished = unsafe {
-        hex_inc(closure);
+    // SAFETY: the call takes over a reference to the raw request; this
+    // keeps one.
+    let finished = closure.run_with(unsafe {
         hex_inc(raw);
-        enter(call, closure as usize, raw as usize)
-    };
+        Own::<Any>::from_raw(raw)
+    });
     let (answer, method, target, later) = unsafe {
         with(raw, |inner| {
             let later = inner.later.take();
@@ -945,7 +899,7 @@ fn run(closure: Closure, request: Request) -> Response {
                 headers: std::mem::take(&mut inner.headers),
                 body: std::mem::take(&mut inner.body),
             };
-            if finished.is_some() {
+            if finished {
                 return (answer, String::new(), String::new(), later);
             }
             // What the log says of a request that failed.
@@ -971,7 +925,7 @@ fn run(closure: Closure, request: Request) -> Response {
             let _ = take_failure();
         }
     }
-    if finished.is_some() {
+    if finished {
         return answer;
     }
     // A panic, or a cancellation, which has none.

@@ -24,10 +24,11 @@ use std::time::{Duration, Instant};
 use mio::net::{TcpListener, TcpStream, UdpSocket};
 use mio::Interest;
 
-use crate::object::{alloc_heap, hex_dec, hex_inc, Header, RELEASE};
+use crate::object::{alloc_heap, hex_dec, Header, RELEASE};
 use crate::reactor::{register, Registration, Wait};
 use crate::scope::Cancel;
-use crate::unwind::{enter, take_failure, Entry};
+use crate::unwind::take_failure;
+use crate::value::{Any, Arg, Call, Own, Shared};
 
 /// Worked.
 pub(crate) const OK: i64 = 0;
@@ -492,12 +493,12 @@ pub fn shutdown_all() -> bool {
     any
 }
 
-#[derive(Clone, Copy)]
-struct Closure(*mut Header, Entry);
-
-// SAFETY: the closure is shared (D41) before any other task gets it.
-unsafe impl Send for Closure {}
-unsafe impl Sync for Closure {}
+/// How long a server that stops waits for its open connections.
+const GRACE: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(10)
+};
 
 /// `Net.serve`: runs `closure` with each connection to `server`, each on a
 /// task of its own, until SIGTERM or SIGINT; then waits up to 10 s for
@@ -535,17 +536,8 @@ pub(crate) unsafe fn serve_with(
     crate::io::flush_stdout();
     let inner = inner_of::<Server>(server);
     hex_dec(server);
-    // Shared between the connection tasks (D41), out of any arena first.
-    let closure = {
-        let out = crate::arena::out_of_arenas(closure);
-        hex_dec(closure);
-        crate::object::hex_share(out);
-        out
-    };
-    let call: Entry = std::mem::transmute::<u64, Entry>(call);
-    let shared = Closure(closure, call);
+    let closure = Shared::new(Own::from_raw(closure), Call::from_abi(&call));
     let (Some(listener), Some(registration)) = (&inner.listener, &inner.registration) else {
-        hex_dec(closure);
         set_last(OTHER, "accept EBADF".to_string());
         return OTHER;
     };
@@ -571,6 +563,8 @@ pub(crate) unsafe fn serve_with(
             Ok(Some(socket)) => {
                 let serving = serving.clone();
                 let open = open.clone();
+                // Its own reference: the connection may outlive the server's.
+                let closure = closure.clone();
                 serving.open.fetch_add(1, Ordering::AcqRel);
                 let slot = crate::conns::open();
                 let spawned = crate::sched::spawn(move || {
@@ -578,7 +572,7 @@ pub(crate) unsafe fn serve_with(
                     serving.work.run(|| {
                         let peer = socket.peer_text();
                         if let Some(object) = open(socket) {
-                            connection(shared, object, peer);
+                            connection(&closure, Own::from_raw(object), peer);
                         }
                     });
                     serving.open.fetch_sub(1, Ordering::AcqRel);
@@ -591,26 +585,18 @@ pub(crate) unsafe fn serve_with(
             Err(_) => break,
         }
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + GRACE;
     while serving.open.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
         crate::reactor::sleep(Duration::from_millis(10));
     }
     serving.work.cancel();
-    hex_dec(closure);
     ok();
     OK
 }
 
 /// Runs the closure for one connection; a panic is logged.
-fn connection(closure: Closure, object: *mut Header, peer: String) {
-    let Closure(closure, call) = closure;
-    // SAFETY: the call takes over a reference to the closure and to the
-    // socket.
-    let finished = unsafe {
-        hex_inc(closure);
-        enter(call, closure as usize, object as usize)
-    };
-    if finished.is_some() {
+fn connection(closure: &Shared, object: Own<Any>, peer: String) {
+    if closure.run_with(object) {
         return;
     }
     let mut fields = vec![("remote", peer)];
@@ -1226,6 +1212,38 @@ pub unsafe extern "C" fn hex_dgram_port(socket: *const Header) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connection still being opened when the grace time ends, such as a
+    /// TLS handshake about to finish, calls the closure after the server
+    /// has given up its own reference.
+    #[test]
+    fn a_connection_that_outlives_the_server_keeps_the_closure() {
+        use crate::value::testing::{call_number, closure};
+        let _lock = crate::object::test_lock();
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        crate::sched::run(2, || unsafe {
+            let host = text("127.0.0.1");
+            let server = hex_net_listen(host, 0);
+            let port = hex_net_server_port(server) as u16;
+            let run = closure(|| CALLED.store(true, Ordering::Release));
+            let client = std::thread::spawn(move || {
+                std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()
+            });
+            let open = |socket| {
+                shutdown_all();
+                // Longer than the grace time, whatever is cancelled.
+                let until = Instant::now() + GRACE * 3;
+                while Instant::now() < until {
+                    crate::reactor::sleep(Duration::from_millis(10));
+                }
+                Some(handle(Arc::new(socket), drop_socket))
+            };
+            assert_eq!(serve_with(server, run.into_raw(), call_number(), open), OK);
+            drop(client.join().unwrap());
+        })
+        .unwrap();
+        assert!(CALLED.load(Ordering::Acquire));
+    }
 
     #[test]
     fn errors_read_as_node_writes_them() {
