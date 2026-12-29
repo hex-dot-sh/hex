@@ -32403,3 +32403,82 @@ Error({message: "no tree"})
 Error({message: "no number"})
 "#);
 }
+
+#[test]
+fn a_lent_value_changes_places_with_a_constant() {
+    // The check of the reference counts gave the one reference to the name
+    // that the caller lends, and refused the right counts of the others.
+    let run = run(
+        "lentswap",
+        r#"type person = {name: string, tags: array<string>}
+
+let text = (s: option<string>): string => s ?? "none"
+
+// `p` is lent by the caller and read after; `y` starts as a constant.
+let two = (p: option<string>, n: int): (string, int) => {
+  let mut x = Some("")
+  let mut y = p
+  for _ in 0 to n {
+    let t = y
+    y = x
+    x = t
+  }
+  (p ?? "a long piece of text", n)
+}
+let three = (p: option<string>, q: option<string>, n: int): array<option<string>> => {
+  let mut x = p
+  let mut y = Some("")
+  let mut z = q
+  for i in 1 to n {
+    let t = x
+    x = y
+    y = z
+    z = t
+    if i == 2 { Console.log(text(p)) }
+  }
+  [p, x, y, z]
+}
+let field = (r: person, n: int): (string, string, array<string>) => {
+  let start = r.tags
+  let mut x = start
+  let mut y: array<string> = []
+  for _ in 1 to n {
+    let t = x
+    x = y
+    y = t
+  }
+  (r.name, `${x}`, start)
+}
+let branch = (p: option<string>, swapped: bool): option<string> => {
+  let mut x = p
+  let mut y: option<string> = None
+  if swapped {
+    let t = x
+    x = y
+    y = t
+  }
+  Console.log((text(p), text(x), text(y)))
+  p
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((two(None, 1), two(Some("a short one, and more"), 2)))
+  Console.log(three(Some("p"), Some("a long piece of text"), 4))
+  Console.log(field({name: "n", tags: ["a", "b"]}, 3))
+  Console.log((branch(Some("a long piece of text"), true), branch(Some("s"), false)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(("a long piece of text", 1), ("a short one, and more", 2))
+p
+[Some("p"), Some(""), Some("a long piece of text"), Some("p")]
+("n", "[]", ["a", "b"])
+("a long piece of text", "none", "a long piece of text")
+("s", "s", "none")
+(Some("a long piece of text"), Some("s"))
+"#);
+}

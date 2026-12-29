@@ -634,7 +634,7 @@ impl<'a> Context<'a> {
             flags: BTreeSet::new(),
             why: HashMap::new(),
             targets: Vec::new(),
-            live: Live::of(function),
+            live: Live::of(self, function),
             at: None,
             seen,
         };
@@ -796,7 +796,7 @@ struct Check<'a, 'b> {
     /// Where a name of each variable last ended, and what ended it.
     why: HashMap<VarId, (Option<&'a Stmt>, &'static str)>,
     targets: Vec<Target>,
-    live: Live,
+    live: Live<'a, 'b>,
     /// The statement at hand.
     at: Option<&'a Stmt>,
     /// The answer of [`Context::looked_at`], by the address of the
@@ -816,10 +816,12 @@ enum Meet {
 }
 
 /// Which variables with objects may still be read, before they are set
-/// again, where the paths of a function meet.
-#[derive(Default)]
-struct Live {
-    /// The bit of each variable in the sets.
+/// again, where the paths of a function meet, and which of them give up a
+/// reference then that they have there already.
+struct Live<'a, 'b> {
+    cx: &'b Context<'a>,
+    /// The bit of each variable in the sets that says it is read; the next
+    /// one says that it gives up a reference.
     bits: HashMap<VarId, usize>,
     /// By the address of the statement.
     at: HashMap<(usize, Meet), Bits>,
@@ -833,34 +835,54 @@ enum Jumps {
     Block { label: u32, exit: Bits },
 }
 
-impl Live {
-    fn of(function: &Function) -> Live {
+impl<'a, 'b> Live<'a, 'b> {
+    fn of(cx: &'b Context<'a>, function: &Function) -> Live<'a, 'b> {
         let objects = (0..).zip(&function.vars).filter(|(_, ty)| **ty == Ty::Obj);
         let mut live = Live {
-            bits: objects.map(|(v, _)| VarId(v)).zip(0..).collect(),
+            cx,
+            bits: (objects.map(|(v, _)| VarId(v)))
+                .zip((0..).step_by(2))
+                .collect(),
             at: HashMap::new(),
         };
-        let none = vec![0; live.bits.len() / 64 + 1];
+        let none = vec![0; live.bits.len() * 2 / 64 + 1];
         live.before(&function.body, none, &mut Vec::new());
         live
     }
 
     /// Whether `v` may be read where paths meet at `stmt`.
     fn read(&self, stmt: &Stmt, meet: Meet, v: VarId) -> bool {
-        let bit = self.bits[&v];
-        self.at[&(std::ptr::from_ref(stmt) as usize, meet)][bit / 64] & (1 << (bit % 64)) != 0
+        has(&self.at[&(address(stmt), meet)], self.bits[&v])
     }
 
-    fn add(&self, to: &mut Bits, vars: &[VarId]) {
+    /// Whether `v` may give up a reference that it has where paths meet at
+    /// `stmt`.
+    fn gives_up(&self, stmt: &Stmt, meet: Meet, v: VarId) -> bool {
+        has(&self.at[&(address(stmt), meet)], self.bits[&v] + 1)
+    }
+
+    /// Each of `vars` is read, and may give up a reference.
+    fn add(&self, to: &mut Bits, vars: &[VarId], gives_up: bool) {
         for bit in vars.iter().filter_map(|v| self.bits.get(v)) {
-            to[bit / 64] |= 1 << (bit % 64);
+            to[bit / 64] |= 1 << (bit % 64) | u64::from(gives_up) << (bit % 64 + 1);
         }
     }
 
     fn remove(&self, from: &mut Bits, v: VarId) {
         if let Some(bit) = self.bits.get(&v) {
-            from[bit / 64] &= !(1 << (bit % 64));
+            from[bit / 64] &= !(0b11 << (bit % 64));
         }
+    }
+
+    /// The variables `value` uses, each with whether it gives up a
+    /// reference.
+    fn uses(&self, value: &Value) -> Vec<(VarId, bool)> {
+        let (Value::Call(callee, args) | Value::Borrow(callee, args)) = value else {
+            return value.uses();
+        };
+        (args.iter().enumerate())
+            .map(|(i, v)| (*v, self.cx.takes(*callee, i)))
+            .collect()
     }
 
     /// What may be read from the start of `stmts` on, if that is `after`
@@ -868,30 +890,39 @@ impl Live {
     fn before(&mut self, stmts: &[Stmt], after: Bits, jumps: &mut Vec<Jumps>) -> Bits {
         let mut live = after;
         for stmt in stmts.iter().rev() {
-            let here = std::ptr::from_ref(stmt) as usize;
+            let here = address(stmt);
             match stmt {
                 Stmt::Let(v, value) => {
                     self.remove(&mut live, *v);
-                    let uses: Vec<VarId> = value.uses().iter().map(|(v, _)| *v).collect();
-                    self.add(&mut live, &uses);
+                    for (v, gives_up) in self.uses(value) {
+                        self.add(&mut live, &[v], gives_up);
+                    }
                 }
+                // What `v` gives up later is what `other` has here.
                 Stmt::Assign(v, other) => {
+                    let gives_up = self.bits.get(v).is_some_and(|bit| has(&live, bit + 1));
                     self.remove(&mut live, *v);
-                    self.add(&mut live, &[*other]);
+                    self.add(&mut live, &[*other], gives_up);
                 }
-                Stmt::Inc(v)
-                | Stmt::Dec(v)
-                | Stmt::DecField(v, _)
+                // What it gives up later is what it gets here.
+                Stmt::Inc(v) => {
+                    self.remove(&mut live, *v);
+                    self.add(&mut live, &[*v], false);
+                }
+                Stmt::Dec(v) | Stmt::Free(v, _) => self.add(&mut live, &[*v], true),
+                Stmt::DecField(v, _)
+                | Stmt::DecElement(v, _)
                 | Stmt::Shape(v, _)
-                | Stmt::Free(v, _)
-                | Stmt::SetGlobal(_, v) => self.add(&mut live, &[*v]),
-                Stmt::DecElement(v, w) | Stmt::Store(v, _, w) => self.add(&mut live, &[*v, *w]),
-                Stmt::StoreElement(v, i, w) => self.add(&mut live, &[*v, *i, *w]),
-                Stmt::Results(vars) | Stmt::OnPanic(vars) => self.add(&mut live, vars),
+                | Stmt::SetGlobal(_, v) => self.add(&mut live, &[*v], false),
+                Stmt::Store(v, _, w) | Stmt::StoreElement(v, _, w) => {
+                    self.add(&mut live, &[*v], false);
+                    self.add(&mut live, &[*w], true);
+                }
+                Stmt::Results(vars) | Stmt::OnPanic(vars) => self.add(&mut live, vars, true),
                 Stmt::Cover(_) => {}
                 Stmt::Return(v) | Stmt::Panic(v, _) => {
                     live.fill(0);
-                    self.add(&mut live, &[*v]);
+                    self.add(&mut live, &[*v], matches!(stmt, Stmt::Return(_)));
                 }
                 Stmt::Unreachable | Stmt::Unwind => live.fill(0),
                 Stmt::Break | Stmt::Continue | Stmt::Exit(_) => {
@@ -942,7 +973,7 @@ impl Live {
                         jumps.push(to(next.clone()));
                         let mut round = self.before(body, next.clone(), jumps);
                         jumps.pop();
-                        self.add(&mut round, held);
+                        self.add(&mut round, held, true);
                         self.at.insert((here, Meet::Round), round.clone());
                         self.at.insert((here, Meet::Step), next);
                         if round == live {
@@ -955,6 +986,14 @@ impl Live {
         }
         live
     }
+}
+
+fn address(stmt: &Stmt) -> usize {
+    std::ptr::from_ref(stmt) as usize
+}
+
+fn has(bits: &Bits, bit: usize) -> bool {
+    bits[bit / 64] & (1 << (bit % 64)) != 0
 }
 
 /// Takes one reference to `id` out of `left`; whether there was one.
@@ -2425,6 +2464,8 @@ impl<'a> Check<'a, '_> {
         // of a box stays: what is read from the box is alive only until a
         // closure sets it.
         let mut pairs: BTreeMap<(Id, Id), Id> = BTreeMap::new();
+        // How many names of each give up a reference after.
+        let mut wanted: BTreeMap<(Id, Id), u32> = BTreeMap::new();
         let mut names = BTreeMap::new();
         for (v, ia) in &a.names {
             let Some(ib) = b.names.get(v) else {
@@ -2434,6 +2475,8 @@ impl<'a> Check<'a, '_> {
             if boxed || self.live.read(at.0, at.1, *v) {
                 let id = *pairs.entry((*ia, *ib)).or_insert(v.0);
                 names.insert(*v, id);
+                let gives_up = self.live.gives_up(at.0, at.1, *v);
+                *wanted.entry((*ia, *ib)).or_default() += u32::from(gives_up);
             }
         }
         let owns = |state: &State| -> BTreeMap<Id, u32> {
@@ -2442,11 +2485,17 @@ impl<'a> Check<'a, '_> {
         };
         let (mut left_a, mut left_b) = (owns(a), owns(b));
         let mut given: BTreeMap<(Id, Id), u32> = pairs.keys().map(|pair| (*pair, 0)).collect();
-        // One reference to each that can have one, then the others: with
-        // `x = y; y = x` in a loop, two names are of two objects each, and
-        // the function may have two references to both.
-        for most in [1, u32::MAX] {
+        // Each reference of a path goes to one object after, which on that
+        // path is the object it is of; one left over is an error. So all
+        // ways to share them out are true of both paths, and this only
+        // chooses what can be shown from here on. First to each object what
+        // its names give up later, then the others: with `z = x; x = y;
+        // y = z` in a loop, `x` and `y` have a reference each, and one of
+        // the two objects may have a third name that has none, as a
+        // borrowed parameter.
+        for all in [false, true] {
             for (ia, ib) in pairs.keys() {
+                let most = if all { u32::MAX } else { wanted[&(*ia, *ib)] };
                 let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
                 let has = |left: &BTreeMap<Id, u32>, id: &Id| left.get(id).copied().unwrap_or(0);
                 let (na, nb) = (has(&left_a, ia), has(&left_b, ib));
@@ -3247,6 +3296,49 @@ mod tests {
         insta::assert_snapshot!(swapped(false, &[3]), @"loop, on cancel dec v3: a task cancelled here never releases v4");
         insta::assert_snapshot!(swapped(false, &[3, 3]), @"loop, on cancel dec v3, v3: a task cancelled here releases v3, and the function owns no reference to it");
         insta::assert_snapshot!(swapped(true, &[0, 0, 3, 4]), @"loop, on cancel dec v0, v0, v3, v4: a task cancelled here releases v3, and the function owns no reference to it");
+    }
+
+    #[test]
+    fn a_borrowed_parameter_has_no_reference_where_two_names_change_places() {
+        // `x = "s"; y = p`, and in each round `z = x; x = y; y = z`, with
+        // `p` read after: `x` and `y` have a reference each, to the text or
+        // to what the caller lends as `p`, which has none itself.
+        let swapped = |taken: bool, released: &[u32]| {
+            let mut body = vec![set(2, Value::Const(Const::Str(StrId(0))))];
+            body.push(Stmt::Assign(V(3), V(2)));
+            body.extend(taken.then_some(Stmt::Inc(V(0))));
+            body.extend([
+                Stmt::Assign(V(4), V(0)),
+                Stmt::Loop {
+                    body: vec![
+                        Stmt::Assign(V(5), V(3)),
+                        Stmt::Assign(V(3), V(4)),
+                        Stmt::Assign(V(4), V(5)),
+                        Stmt::If {
+                            cond: V(1),
+                            then: vec![Stmt::Break],
+                            else_: vec![],
+                        },
+                    ],
+                    step: vec![],
+                    held: released.iter().map(|v| V(*v)).collect(),
+                    charge: Charge::One,
+                },
+            ]);
+            body.extend(released.iter().map(|v| Stmt::Dec(V(*v))));
+            body.push(set(6, log(0)));
+            said(&[O, Ty::Bool], &[0], &[O, O, O, O, U], body)
+        };
+        insta::assert_snapshot!(swapped(true, &[3, 4]), @"fine");
+        // No reference was taken, or one of the two is not released.
+        insta::assert_snapshot!(swapped(false, &[3, 4]), @"loop, on cancel dec v3, v4: a task cancelled here releases v4, and the function owns no reference to it");
+        insta::assert_snapshot!(swapped(true, &[3]), @"loop, on cancel dec v3: a task cancelled here never releases v0");
+        insta::assert_snapshot!(swapped(true, &[]), @"loop: a task cancelled here never releases v0");
+        // `p` is released in the place of the one that may have it: right
+        // before the first round, and one too many after it.
+        insta::assert_snapshot!(swapped(true, &[0, 3]), @"loop, on cancel dec v0, v3: a task cancelled here releases v3, and the function owns no reference to it");
+        insta::assert_snapshot!(swapped(true, &[0, 4]), @"loop, on cancel dec v0, v4: a task cancelled here releases v4, and the function owns no reference to it");
+        insta::assert_snapshot!(swapped(true, &[0, 3, 4]), @"loop, on cancel dec v0, v3, v4: a task cancelled here releases v4, and the function owns no reference to it");
     }
 
     #[test]

@@ -520,9 +520,22 @@ let kept = (a: array<int>, b: array<int>, c: array<int>): array<array<int>> => {
   [x, y, a, b]
 }
 
+// `a` is only lent here, and read after; `y` starts as a constant.
+let lent = (a: option<string>, n: int): string => {
+  let mut x = a
+  let mut y = Some("")
+  for i in 1 to n {
+    let z = x
+    x = y
+    y = z
+  }
+  a ?? "none"
+}
+
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(turned([1], [2], [3]))
   Console.log(kept([1], [2], [3]))
+  Console.log(lent(Some("a"), 3))
   Ok()
 }
 "#;
