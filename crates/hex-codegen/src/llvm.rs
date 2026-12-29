@@ -210,6 +210,14 @@ const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 /// module is compiled, which its text does not show, needs a new number.
 const COMPILED_AS: &str = "release 1 default<O2>";
 
+/// Whether compiled code asks AddressSanitizer about each address it reads
+/// and writes (D421): with `HEX_ASAN_CODE` set, for `scripts/asan.sh`. Such
+/// a program links only with a runtime built for it.
+fn sanitized() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("HEX_ASAN_CODE").is_ok_and(|v| v == "1"))
+}
+
 /// The object of one unit, from the cache when it has it. The key is the
 /// hash of all that the object is made from: the module as this backend
 /// writes it, before LLVM optimizes it, the processor, and LLVM's version.
@@ -228,6 +236,9 @@ fn unit_object(
     for part in [COMPILED_AS, &llvm, &cpu.name, &cpu.features] {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
+    }
+    if sanitized() {
+        hash.update("asan");
     }
     // The target's triple is in the module.
     hash.update(gen.module.write_bitcode_to_memory().as_slice());
@@ -294,8 +305,13 @@ pub fn optimized_ir(program: &Program, name: &str) -> Result<String> {
 
 /// Runs the passes of `--release` over the module.
 fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
+    let passes = if sanitized() {
+        "default<O2>,asan"
+    } else {
+        "default<O2>"
+    };
     gen.module
-        .run_passes("default<O2>", machine, PassBuilderOptions::create())
+        .run_passes(passes, machine, PassBuilderOptions::create())
         .map_err(|e| e.to_string())
 }
 
@@ -669,6 +685,13 @@ impl<'ctx> Gen<'ctx> {
             AttributeLoc::Function,
             self.string_attribute("frame-pointer", "all"),
         );
+        if sanitized() {
+            let kind = Attribute::get_named_enum_kind_id("sanitize_address");
+            value.add_attribute(
+                AttributeLoc::Function,
+                self.context.create_enum_attribute(kind, 0),
+            );
+        }
         // Unwind tables, which the system's unwinder reads (D68).
         let uwtable = Attribute::get_named_enum_kind_id("uwtable");
         value.add_attribute(
