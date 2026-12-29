@@ -13266,3 +13266,28 @@ dijawab D377 (`0.1.0-pre.1`).
   `box` the type `Shared.t<array<int>>`", di file mana pun.
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
+
+## [2026-12-29] D421. Runtime dan program Hex di bawah AddressSanitizer
+- **Konteks:** runtime dan kode hasil compile mengelola memori sendiri:
+  hitungan referensi, arena, stack task. Test dan program acak hanya
+  melihat output yang salah atau program yang mati. Membaca memori yang
+  sudah dibebaskan sering tidak kelihatan sama sekali.
+- **Yang dibuat:** `scripts/asan.sh`, dengan empat bagian: test runtime,
+  test end-to-end dengan build debug, yang sama dengan `--release`, dan
+  program acak dari `scripts/fuzz`.
+  - Runtime dibangun dengan fitur `asan`: memori dari alokator sistem, blok
+    sendiri untuk setiap objek di arena, dan setiap pindah stack
+    diberitahukan ke sanitizer. Tanpa fitur itu runtime tidak berubah.
+  - Dengan `HEX_ASAN_CODE=1`, kode `--release` juga ditanyakan alamatnya.
+    Kode Cranelift tidak bisa, jadi di build debug hanya runtime yang
+    diperiksa.
+  - `HEX_ASAN_PROBE` membuat kesalahan dengan sengaja di stack sebuah task.
+    Skripnya berhenti kalau salah satunya tidak dilaporkan.
+- **Perubahan di compiler:** membaca `let mut` yang diubah closure menjadi
+  operasi sendiri di IR (`unbox`). Hasilnya hanya dipinjam selama tidak ada
+  yang bisa mengubah variabelnya; selain itu referensinya dihitung.
+- **CI:** `.github/workflows/asan.yml`, di push ke `main` dan pull request
+  yang menyentuh compiler, runtime atau stdlib.
+- **Tidak diperiksa:** kebocoran (itu tugas `HEX_LEAK_CHECK`), balapan data
+  antar-thread, dan kode C di SQLite.
+- **Status:** dibuat. Workflow-nya belum pernah berjalan di GitHub.
