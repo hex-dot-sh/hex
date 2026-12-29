@@ -526,7 +526,8 @@ enum Ran {
 fn run(mut lent: Lent, turn: Option<Writing>, asked: Asked) -> Ran {
     let shared = lent.shared.clone();
     let ran = match lent.connection() {
-        Ok(connection) => run_outside(&shared, connection, &asked, turn.is_some()),
+        Ok(connection) => run_outside(&shared, connection, &asked, turn.is_some())
+            .and_then(|answer| alone(connection, Ok(answer)).map_err(Stopped::Writing)),
         Err(f) => Err(Stopped::Writing(f)),
     };
     // The connection first, so the next to write finds it.
@@ -566,9 +567,6 @@ fn run_outside(
     // and SQLite refuses the reader's upgrade at once while another
     // connection writes, without waiting for `busy_timeout`: with tasks
     // writing one file, some got SQLITE_BUSY.
-    if !connection.is_autocommit() {
-        return run_prepared(connection, &mut statement, asked).map_err(Stopped::Writing);
-    }
     let _turn = match held {
         true => None,
         false => Some(Writing::try_take(shared).ok_or(Stopped::NoTurn)?),
@@ -588,6 +586,24 @@ fn run_outside(
             ended.and(answer)
         })
         .map_err(Stopped::Writing)
+}
+
+/// What a statement or a script outside a transaction gave. One that left a
+/// transaction open is rolled back, and is an error: `begin`, or a script
+/// with it whose next statement failed. Another call may be lent the
+/// connection next, and what it writes would be lost with that transaction
+/// (D430).
+fn alone<T>(connection: &Connection, done: Result<T, Failure>) -> Result<T, Failure> {
+    if connection.is_autocommit() {
+        return done;
+    }
+    let _ = connection.execute_batch("ROLLBACK");
+    done.and(Err(Failure {
+        code: "SQLITE_MISUSE".to_string(),
+        message: "the statement left a transaction open, which was rolled back; \
+                  use Sql.transaction"
+            .to_string(),
+    }))
 }
 
 /// The statement for `sql` on `connection`, taken from its cache when this
@@ -744,7 +760,8 @@ pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failur
     let turn = Writing::wait(&db.shared)?;
     let mut lent = Lent::wait(&db.shared)?;
     blocking(move || {
-        let done = (lent.connection()).and_then(|c| c.execute_batch(&sql).map_err(failure));
+        let done =
+            (lent.connection()).and_then(|c| alone(c, c.execute_batch(&sql).map_err(failure)));
         drop(lent);
         drop(turn);
         done.map(|()| 0)
@@ -824,9 +841,23 @@ fn within<T>(
     f: impl FnOnce(&Connection) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
-    match held.as_mut() {
-        Some(held) => f(held.lent.connection()?),
-        None => Err(ended()),
+    let connection = held.as_mut().ok_or_else(ended)?.lent.connection()?;
+    // What runs after a `commit`, or after a failure for which SQLite rolled
+    // all of it back (a full disk, `or rollback`), would run outside the
+    // transaction and be kept (D430).
+    still_inside(connection)?;
+    let done = f(connection)?;
+    still_inside(connection)?;
+    Ok(done)
+}
+
+fn still_inside(connection: &Connection) -> Result<(), Failure> {
+    match connection.is_autocommit() {
+        false => Ok(()),
+        true => Err(Failure {
+            code: "SQLITE_MISUSE".to_string(),
+            message: "a statement ended the transaction, or failed and rolled it back".to_string(),
+        }),
     }
 }
 
@@ -871,6 +902,9 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         _ => Ok(Vec::new()),
     };
     let done = match broken {
+        // Nothing is left to roll back.
+        _ if connection.is_autocommit() && commit == 0 => Ok(()),
+        _ if connection.is_autocommit() => still_inside(connection),
         Ok(broken) if broken.is_empty() => {
             let sql = if commit == 1 { "COMMIT" } else { "ROLLBACK" };
             connection.execute_batch(sql).map_err(failure)

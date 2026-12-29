@@ -554,6 +554,8 @@ module Connection = {
   pub type t = {
     stream: Wire.stream,
     pending: Shared.t<bytes>,
+    // What the server last said of the transaction: `I` when none is open.
+    block: Shared.t<int>,
     statements: Shared.t<Map.t<string, prepared>>,
     made: Shared.t<int>,
   }
@@ -563,6 +565,21 @@ module Connection = {
     columns: array<string>,
     rows: array<array<Sql.value>>,
     affected: int,
+  }
+
+  // `I`, the last byte of a `ReadyForQuery` outside a transaction.
+  let idle = 73
+
+  /** Whether a transaction is open on the connection. */
+  pub let inTransaction = (conn: t): bool => conn.block->Shared.get != idle
+
+  // After an answer: what the server sent past it, and how `ReadyForQuery`
+  // says the transaction stands.
+  let settle = (conn: t, rest: bytes, block: int): unit => {
+    let _ = conn.pending->Shared.update(_ => rest)
+    if conn.block->Shared.get != block {
+      let _ = conn.block->Shared.update(_ => block)
+    }
   }
 
   // How many statements a connection keeps prepared; past that, a statement
@@ -741,6 +758,7 @@ module Connection = {
       {
         stream,
         pending: Shared.make(Wire.rest(box)),
+        block: Shared.make(idle),
         statements: Shared.make(Map.make()),
         made: Shared.make(0),
       },
@@ -899,6 +917,7 @@ module Connection = {
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
+    let mut block = idle
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
       box = after
@@ -912,10 +931,11 @@ module Connection = {
       } else if kind == 69 {
         failed = Some(Wire.failure(body))
       } else if kind == 90 {
+        block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true
       }
     }
-    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    conn->settle(Wire.rest(box), block)
     switch failed {
     | Some(e) => {
       if !fresh && stale(e) {
@@ -947,6 +967,7 @@ module Connection = {
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
+    let mut block = idle
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
       box = after
@@ -956,10 +977,11 @@ module Connection = {
         let (text, _) = Wire.textAt(body, 0)
         tag = text
       } else if kind == 90 {
+        block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true
       }
     }
-    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    conn->settle(Wire.rest(box), block)
     switch failed {
     | Some(e) => Error(e)
     | None => Ok(tag)
@@ -1006,6 +1028,27 @@ let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
   | _ => false
   }
 
+// What a statement outside a transaction gave. One that left a transaction
+// open is rolled back, and is an error: `begin`, or a text with it whose next
+// statement failed. Its connection goes back to the pool, where what the next
+// tasks write would be lost with that transaction (D430).
+let alone = (
+  conn: Connection.t,
+  answer: result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> => {
+  if brokenBy(answer) || !Connection.inTransaction(conn) { return answer }
+  try Connection.simple(conn, "ROLLBACK")
+  let _ = try answer
+  Error(
+    Sql.Database(
+      {
+        code: "25001",
+        message: "the statement left a transaction open, which was rolled back; use Sql.transaction",
+      },
+    ),
+  )
+}
+
 // Where a transaction stands. `Cut` while a statement of it runs, and from
 // then on when the statement stopped before its whole answer was read, as
 // its task was cancelled or the connection failed: the next statement
@@ -1028,6 +1071,14 @@ let cutShort = (): Sql.sqlError =>
     "a statement of this transaction was stopped before its answer came, so the transaction is rolled back",
   )
 
+let endedInside = (): Sql.sqlError =>
+  Sql.Database(
+    {
+      code: "25P01",
+      message: "a statement ended the transaction, which Sql.transaction does itself",
+    },
+  )
+
 // A statement of a transaction that is open still.
 let inside = (
   t: tx,
@@ -1044,7 +1095,13 @@ let inside = (
     switch answer {
     | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
     | Error(Sql.Connection(_)) => ()
-    | _ => t->become(Open)
+    | _ if Connection.inTransaction(t.conn) => t->become(Open)
+    // `commit` or `rollback`: what ran next would run outside it (D430).
+    | _ => {
+      t->become(Lost(endedInside()))
+      let _ = try answer
+      return Error(endedInside())
+    }
     }
     answer
   }
@@ -1106,13 +1163,13 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     if shut->Shared.get {
       Error(closed())
     } else {
-      pool->Sql.Pool.use(conn => run(conn, sql, args, named))
+      pool->Sql.Pool.use(conn => conn->alone(run(conn, sql, args, named)))
     },
   executeMultiple: sql =>
     if shut->Shared.get {
       Error(closed())
     } else {
-      pool->Sql.Pool.use(conn => Connection.simple(conn, sql))
+      pool->Sql.Pool.use(conn => conn->alone(Connection.simple(conn, sql)))
     },
   begin: () => {
     if shut->Shared.get { return Error(closed()) }

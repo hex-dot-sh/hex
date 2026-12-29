@@ -218,6 +218,7 @@ Masih di sini (2026-11-14):
 | D427 | dibuat, menunggu tinjauan | Nilai top-level yang mungkin membaca nilai yang belum dihitung adalah error, bukan diurutkan ulang (melengkapi D15) |
 | D428 | dibuat, menunggu tinjauan | Fungsi yang butuh lebih dari 64 KB stack mengakhiri program dengan pesan, bukan hanya task-nya (melengkapi D46) |
 | D429 | dibuat, menunggu tinjauan | Library Rust yang butuh banyak stack berjalan di stack worker; transaksi SQLite antre sebagai task, paling lama 30 detik; batas kedalaman regex dan TOML; siklus lewat `Channel` disebut di spec |
+| D430 | dibuat, menunggu tinjauan | Statement yang meninggalkan transaksi terbuka, atau mengakhiri transaksi dari dalam, adalah `Error` (SQLite dan Postgres) |
 
 ---
 
@@ -13545,4 +13546,25 @@ dijawab D377 (`0.1.0-pre.1`).
   `stringifyError`) daripada panic.
 - **Batas:** paket `turso` di luar repo ini menyalin antrean lama SQLite, jadi
   kemungkinan punya masalah yang sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D430. Transaksi yang dibuka atau diakhiri oleh statement
+- **Konteks:** `db->Sql.execute("begin", [])`, atau teks `begin; ...; commit`
+  yang gagal di tengah, mengembalikan koneksinya ke pool dengan transaksi
+  masih terbuka. Task lain yang lalu mendapat koneksi itu menulis dan mendapat
+  `Ok`, dan tulisannya hilang saat program selesai (SQLite), atau semua
+  statement-nya ditolak (Postgres). Sebaliknya, setelah statement yang
+  mengakhiri transaksi dari dalam (`commit`, `rollback`, atau `insert or
+  rollback` yang gagal di SQLite), statement berikutnya dalam transaksi itu
+  tersimpan satu per satu.
+- **Yang dibuat:** setelah setiap statement, driver melihat apakah transaksi
+  masih terbuka (`sqlite3_get_autocommit`, `ReadyForQuery`). Di luar
+  `Sql.transaction`, transaksi yang tertinggal di-rollback dan statement-nya
+  menjadi `Error`. Di dalamnya, statement yang mengakhiri transaksi dan semua
+  yang sesudahnya menjadi `Error`.
+- **Opsi lain:** seperti node-postgres, yang membiarkannya dan hanya menulis di
+  dokumentasi bahwa transaksi tidak boleh lewat pool.
+- **Batas:** keadaan lain yang menempel di koneksi (`set`, `pragma`, tabel
+  sementara, `listen`) tetap menempel, seperti di pool lain. Driver di luar
+  repo ini (`turso`) harus menjaganya sendiri.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

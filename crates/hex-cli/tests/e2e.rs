@@ -20113,6 +20113,62 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_statement_leaves_no_transaction_open_in_sqlite() {
+    // D430: `begin` alone, or a script with it that failed, went back to the
+    // others with its connection: what they wrote after it said `Ok`, and
+    // was lost when the program ended. And after a statement that ended a
+    // transaction, or that failed and rolled all of it back, the next ones
+    // of that transaction were kept one by one.
+    let dir = workdir("sqliteopen-db");
+    let url = format!("sqlite:{}", dir.join("open.db").display());
+    let run = run(
+        "sqliteopen",
+        r##"let told = (r: result<'a, Sql.sqlError>): string =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(e) => Sql.message(e)
+  }
+
+let insert = (n: int): string => `insert into t values (${n})`
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Sqlite.connect(url)
+  try db->Sql.executeMultiple("create table t (k int unique)")
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(1)}; insert into nosuch values (1); commit`)))
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(1)}`)))
+  for sql in ["begin", "begin immediate", "savepoint a", "commit"] {
+    Console.log(`${sql}: ${told(db->Sql.execute(sql, []))}`)
+  }
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(2)}; commit`)))
+  Console.log(told(db->Sql.execute(insert(3), [])))
+
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(told(tx->Sql.execute(insert(4), [])))
+    Console.log(told(tx->Sql.execute("insert or rollback into t values (3)", [])))
+    Console.log(told(tx->Sql.execute(insert(5), [])))
+    Ok()
+  })))
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(told(tx->Sql.execute("rollback", [])))
+    let _ = tx->Sql.execute(insert(6), [])
+    Error(Sql.Connection("mine"))
+  })))
+  Sql.close(db)
+
+  let again = try Sqlite.connect(url)
+  Console.log((try again->Sql.execute("select k from t order by k", [])).rows)
+  Ok()
+}
+"##,
+        &[&url],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn a_task_cancelled_as_its_turn_ends_gives_back_its_place() {
     // A cancelled task also stops where its turn ends (D30), which is any
     // call or loop round: also in the calls that give back its place in a

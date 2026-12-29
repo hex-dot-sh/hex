@@ -13,3 +13,12 @@ true
 true
 Error("the transaction was rolled back, not committed: a statement in it failed (25P02)")
 its own
+the statement left a transaction open, which was rolled back; use Sql.transaction (25001)
+the statement left a transaction open, which was rolled back; use Sql.transaction (25001)
+column "nothing" does not exist (42703)
+ok
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+[[Int(2)]]

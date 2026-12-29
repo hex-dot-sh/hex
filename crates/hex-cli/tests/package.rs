@@ -3692,7 +3692,31 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   })
   Console.log(failed->Result.mapError(Sql.message))
   Console.log(ask(db, 6))
+
+  // D430: a transaction that a statement opened went back to the pool.
+  let told = (r: result<unit, Sql.sqlError>): string =>
+    switch r {
+    | Ok() => "ok"
+    | Error(e) => Sql.message(e)
+    }
+  let insert = (db: Postgres.t, n: int): string =>
+    told(db->Sql.execute(`insert into left_open values (${n})`, [])->Result.map(_ => ()))
+  try db->Sql.executeMultiple("drop table if exists left_open; create table left_open (k int)")
+  Console.log(told(db->Sql.execute("begin", [])->Result.map(_ => ())))
+  Console.log(told(db->Sql.executeMultiple("begin; insert into left_open values (1)")))
+  Console.log(told(db->Sql.executeMultiple("begin; insert into left_open values (1); select nothing")))
+  Console.log(insert(db, 2))
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(insert(tx, 3))
+    Console.log(told(tx->Sql.execute("rollback", [])->Result.map(_ => ())))
+    Console.log(insert(tx, 4))
+    Ok()
+  })->Result.flatMap(r => r)))
   Sql.close(db)
+  let again = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
+  Console.log((try again->Sql.execute("select k from left_open order by k", [])).rows)
+  let _ = try again->Sql.execute("drop table left_open", [])
+  Sql.close(again)
   Ok()
 }
 "#;
