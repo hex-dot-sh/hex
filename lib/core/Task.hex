@@ -188,7 +188,6 @@ pub let isolate = (f: () => 'a): result<'a, panic> => {
 // for `f`, such as a connection of a pool. A cancelled task goes on to run
 // `undo`, which should not wait: a wait stops it there.
 @onTask(0)
-@runsHere(1)
 pub(package) let undoing = (f: () => 'a, undo: () => unit): 'a =>
   switch runCaught(() => Done(f())) {
   | Done(v) => v
