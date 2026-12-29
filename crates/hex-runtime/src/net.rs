@@ -373,6 +373,23 @@ struct Serving {
     open: AtomicUsize,
 }
 
+/// A connection the server waits for when it stops, until this is dropped:
+/// with the connection's task, also one that could not start.
+struct Open(Arc<Serving>);
+
+impl Open {
+    fn new(serving: &Arc<Serving>) -> Open {
+        serving.open.fetch_add(1, Ordering::AcqRel);
+        Open(serving.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Starts a graceful shutdown of every `Net.serve`; gives whether there
 /// was one to shut down.
 pub fn shutdown_all() -> bool {
@@ -447,21 +464,19 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         }
         match accept_one(listener, registration, forever()) {
             Ok(Some(socket)) => {
-                let serving = serving.clone();
+                let counted = Open::new(&serving);
                 let open = open.clone();
                 // Its own reference: the connection may outlive the server's.
                 let closure = closure.clone();
-                serving.open.fetch_add(1, Ordering::AcqRel);
                 let slot = crate::conns::open();
                 let spawned = crate::sched::spawn(move || {
                     let _slot = slot;
-                    serving.work.run(|| {
+                    counted.0.work.run(|| {
                         let peer = socket.peer_text();
                         if let Some(object) = open(socket) {
                             connection(&closure, object, peer);
                         }
                     });
-                    serving.open.fetch_sub(1, Ordering::AcqRel);
                 });
                 if spawned.is_err() {
                     // No memory for a task: the socket was dropped with it.
@@ -1003,6 +1018,36 @@ mod tests {
         })
         .unwrap();
         assert!(CALLED.load(Ordering::Acquire));
+    }
+
+    /// A connection whose task cannot start, for want of memory, is not one
+    /// the server waits for when it stops.
+    #[test]
+    fn a_connection_that_cannot_start_is_not_waited_for() {
+        use crate::value::testing::closure;
+        let _lock = crate::object::test_lock();
+        static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+        // One worker, as the failure is asked for on its thread.
+        crate::sched::run(1, || {
+            let server = hex_net_listen("127.0.0.1", 0);
+            let port = hex_net_server_port(server.held()) as u16;
+            let (run, call) = closure(|| panic!("the connection's task started"));
+            let client = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                // Until the server drops the connection.
+                let _ = stream.read(&mut [0]);
+                let serving = SERVING.lock().unwrap().last().unwrap().upgrade().unwrap();
+                shutdown_all();
+                serving
+            });
+            crate::sched::FAIL_SPAWN.set(true);
+            assert_eq!(hex_net_serve(server, run, call), OK);
+            assert!(!crate::sched::FAIL_SPAWN.get(), "no task was refused");
+            let serving = client.join().unwrap();
+            LEFT.store(serving.open.load(Ordering::Acquire), Ordering::Release);
+        })
+        .unwrap();
+        assert_eq!(LEFT.load(Ordering::Acquire), 0);
     }
 
     #[test]
