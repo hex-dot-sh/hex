@@ -818,6 +818,141 @@ hex db: `--rename t.c=t.d` and `--rename t.a=t.d` name one column twice
 "#);
 }
 
+/// The schema `main` of SQLite tables, each a name and its fields.
+fn tables(all: &[(&str, &str)]) -> String {
+    let mut text = String::new();
+    for (name, fields) in all {
+        text.push_str(&format!(
+            "@deriving(Query.Table) @name(\"{name}\") type {name} = {{{fields}}}\n"
+        ));
+    }
+    let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
+    text.push_str(&format!(
+        "let tables = Sqlite.schema(\"main\", [{}])\n",
+        names.join(", ")
+    ));
+    text
+}
+
+#[test]
+fn a_column_is_renamed_in_a_chain_of_tables() {
+    // `b` is the old name of one table and the new name of another: a
+    // column of either is found by the names on both sides, where the old
+    // name was taken for the new one and the column was not found.
+    let old = [
+        ("a", "@primary id: int, x: int"),
+        ("b", "@primary id: int, z: int"),
+    ];
+    let new = [
+        ("b", "@primary id: int, x: int"),
+        ("c", "@primary id: int, w: int"),
+    ];
+    let mut written = Vec::new();
+    for column in ["b.z=c.w", "c.z=c.w"] {
+        let dir = TempDir::new(&format!("rename_chain_{}", &column[..1]));
+        package(dir.path(), "app", &[("src/tables.hex", &tables(&old))]);
+        ok(dir.path(), &["generate", "--name", "one"]);
+        write(dir.path(), &[("src/tables.hex", &tables(&new))]);
+        let args = ["--rename", "a=b", "--rename", "b=c", "--rename", column];
+        ok(
+            dir.path(),
+            &[&["generate", "--name", "two"], &args[..]].concat(),
+        );
+        let file = dir.path().join("migrations/main/0002_two.sql");
+        written.push(std::fs::read_to_string(file).unwrap());
+    }
+    assert_eq!(written[0], written[1]);
+    insta::assert_snapshot!(written[0], @r#"
+-- Migration 0002_two of the schema "main" (SQLite), written by `hex db generate`.
+-- It may be edited, for instance to fill a table.
+
+alter table "b" rename to "c";
+alter table "a" rename to "b";
+alter table "c" rename column "z" to "w";
+"#);
+}
+
+#[test]
+fn a_migration_ends_as_a_person_left_it() {
+    // The row that records it was glued to the text of the file: after an
+    // open comment, which SQLite allows, it was never written, so the
+    // migration ran again each time; without a last `;` it was refused.
+    runtime();
+    let one = ("t", "@primary id: int, x: int");
+    for (at, end) in [
+        "update t set x = x + 1",
+        "update t set x = x + 1;\n/* from 1 now",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let dir = TempDir::new(&format!("migration_end_{at}"));
+        let url = format!("sqlite:{}", dir.path().join("app.db").display());
+        package(dir.path(), "app", &[("src/tables.hex", &tables(&[one]))]);
+        ok(dir.path(), &["generate", "--name", "one"]);
+        append(
+            dir.path(),
+            "main",
+            "0001_one.sql",
+            "\ninsert into t values (1, 100);\n",
+        );
+        let both = tables(&[one, ("u", "@primary id: int")]);
+        write(dir.path(), &[("src/tables.hex", &both)]);
+        ok(dir.path(), &["generate", "--name", "two"]);
+        append(dir.path(), "main", "0002_two.sql", end);
+        for _ in 0..3 {
+            ok(dir.path(), &["migrate", "--url", &url]);
+        }
+        write(
+            dir.path(),
+            &[(
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+                 let db = try Sqlite.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))\n  \
+                 let found = try db->Sql.execute(\"select x from t\", [])\n  \
+                 let ran = try db->Sql.execute(\"select name from hex_migrations order by name\", [])\n  \
+                 Console.log(`${found.rows} ${ran.rows}`)\n  Ok()\n}\n",
+            )],
+        );
+        assert_eq!(
+            run_app(dir.path(), "app", &url),
+            "[[Int(101)]] [[Text(\"0001_one\")], [Text(\"0002_two\")]]\n",
+            "{end}"
+        );
+    }
+}
+
+#[test]
+fn several_at_once_in_a_new_checkout() {
+    // Each builds the program that reaches the database, in the same
+    // folder: one started what another was still writing.
+    runtime();
+    let dir = TempDir::new("at_once");
+    let one = tables(&[("t", "@primary id: int")]);
+    package(dir.path(), "app", &[("src/tables.hex", &one)]);
+    ok(dir.path(), &["generate", "--name", "one"]);
+    for round in 0..3 {
+        let _ = std::fs::remove_dir_all(dir.path().join("target"));
+        let started: Vec<_> = (0..3)
+            .map(|n| {
+                let file = dir.path().join(format!("{round}-{n}.db"));
+                Command::new(env!("CARGO_BIN_EXE_hex"))
+                    .args(["db", "migrate", "--url"])
+                    .arg(format!("sqlite:{}", file.display()))
+                    .current_dir(dir.path())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("hex runs")
+            })
+            .collect();
+        for one in started {
+            let out = one.wait_with_output().unwrap();
+            assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+        }
+    }
+}
+
 /// The tables of a client's database in T228: the first version, and the
 /// second with a column added.
 const CLIENT_V1: &str = r#"@deriving(Query.Table)

@@ -692,32 +692,43 @@ fn given_renames(
         }
     }
     for (table, column, to_table, to_column) in columns {
-        // The table by its old or its new name.
-        let now = (renames.tables.iter())
+        // The table by its old or its new name, which may be the old name of
+        // one table and the new name of another: then what follows `=`
+        // decides, and the columns the two have.
+        let by_old = (renames.tables.iter())
             .find(|(o, _)| *o == table)
             .map_or(table.clone(), |(_, n)| n.clone());
-        let before = (renames.tables.iter())
-            .find(|(_, n)| *n == table)
-            .map_or(table.clone(), |(o, _)| o.clone());
-        let Some(old_table) = old.table(&before) else {
+        let by_new = renames.tables.iter().find(|(_, n)| *n == table);
+        let mut found = vec![(table.clone(), by_old)];
+        found.extend(by_new.cloned());
+        found.retain(|(before, _)| old.table(before).is_some());
+        if found.is_empty() {
             continue;
-        };
-        if to_table.is_some_and(|t| t != now && t != table) {
+        }
+        if let Some(t) = to_table {
+            found.retain(|(_, now)| t == now || t == table);
+            found.sort_by_key(|(_, now)| t != now);
+        }
+        if found.is_empty() {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}={}.{to_column}` moves a column to another table; a \
                  rename keeps its table",
                 to_table.unwrap_or_default()
             )));
         }
-        if old_table.column(&column).is_none() {
+        let has = |of: &Snapshot, table: &str, column: &str| {
+            of.table(table).is_some_and(|t| t.column(column).is_some())
+        };
+        let fits = |(before, now): &&(String, String)| {
+            has(old, before, &column) && has(new, now, to_column)
+        };
+        let (before, now) = found.iter().find(fits).unwrap_or(&found[0]).clone();
+        if !has(old, &before, &column) {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}=...`: the table `{before}` has no column `{column}`"
             )));
         }
-        if !new
-            .table(&now)
-            .is_some_and(|t| t.column(to_column).is_some())
-        {
+        if !has(new, &now, to_column) {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}=...`: the table `{now}` of the schema has no column \
                  `{to_column}`"
@@ -1193,14 +1204,7 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
         })?;
         // Run unless another run recorded it while this one waited for the
         // lock (D190).
-        sections.push((
-            format!("migrate\t{key}\t{name}"),
-            format!(
-                "{sql}\ninsert into \"hex_migrations\" (\"schema\", \"name\") values ({}, {});\n",
-                dialect::string(&key),
-                dialect::string(name)
-            ),
-        ));
+        sections.push((format!("migrate\t{key}\t{name}"), sql));
     }
     let done = runner.run_all(&sections);
     for (i, (name, _)) in pending.iter().take(done.done).enumerate() {
@@ -1341,21 +1345,26 @@ let changing = (
 let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> =>
   changing(db, tx => Sql.executeMultiple(tx, sql))
 
-// One migration, `migrate\t<schema>\t<name>` and its SQL with the row
-// that records it, unless `hex_migrations` has it: another run recorded it
-// while this one waited for the lock. Prints `row\tran` or `row\tskipped`.
+// One migration, `migrate\t<schema>\t<name>` and its SQL, and the row that
+// records it, unless `hex_migrations` has it: another run recorded it while
+// this one waited for the lock. The row is a statement of its own, as in
+// `Query.migrate`: the text of a file may end in the middle of a comment, or
+// without a `;`. Prints `row\tran` or `row\tskipped`.
 let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
   let parts = head->String.split("\t")
   let key = parts->Array.at(1)->Option.getOr("")
   let name = parts->Array.at(2)->Option.getOr("")
   let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
   let find = `select "name" from "hex_migrations" where "schema" = ${one} and "name" = ${two}`
+  let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
+  let row = [Sql.Text(key), Sql.Text(name)]
   changing(db, tx => {
-    let found = try Sql.execute(tx, find, [Sql.Text(key), Sql.Text(name)])
+    let found = try Sql.execute(tx, find, row)
     if found.rows->Array.length > 0 {
       Console.log("row\tskipped")
     } else {
       try Sql.executeMultiple(tx, sql)
+      let _ = try Sql.execute(tx, record, row)
       Console.log("row\tran")
     }
     Ok()
@@ -1450,17 +1459,21 @@ impl Runner {
             env!("CARGO_PKG_VERSION"),
             stamp_of(&source)
         );
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            failed(format!(
+                "cannot create `{}`: {}",
+                dir.display(),
+                cli::io_text(&e)
+            ))
+        })?;
+        // One at a time: another `hex db` in this package may be writing the
+        // program just now. Where the file system has no locks, as before.
+        let lock = std::fs::File::create(dir.join("lock"));
+        let _held = lock.and_then(|file| file.lock().map(|()| file));
         let fresh = binary.is_file()
             && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp)
             && std::fs::read_to_string(&path).is_ok_and(|s| s == source);
         if !fresh {
-            std::fs::create_dir_all(&dir).map_err(|e| {
-                failed(format!(
-                    "cannot create `{}`: {}",
-                    dir.display(),
-                    cli::io_text(&e)
-                ))
-            })?;
             let written = std::fs::write(&path, &source)
                 .and_then(|()| std::fs::remove_file(&stamp_path).or(Ok(())));
             if let Err(e) = written {
