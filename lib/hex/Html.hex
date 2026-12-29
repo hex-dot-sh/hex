@@ -3205,13 +3205,17 @@ pub module Css = {
   // past ASCII, some of which are no longer part of a word.
   type opening = Block | Address | Unclear
 
+  // The byte at `i`, or a space where there is none. Not a closure in the
+  // function below: with one, a constant `Html.css` would be computed again
+  // at each use in a release build.
+  let byteAt = (bytes: bytes, i: int): int => bytes->Bytes.get(i)->Option.getOr(32)
+
   let openingAfter = (text: string): opening => {
     let lower = text->String.toLowerCase
     if !lower->String.endsWith("url") { return Block }
     let bytes = Bytes.fromString(lower)
     let mut i = Bytes.length(bytes) - 4
-    let byte = (i: int): int => bytes->Bytes.get(i)->Option.getOr(32)
-    let mut before = byte(i)
+    let mut before = bytes->byteAt(i)
     // `#url` is a color or an id, and `@url` the name of a rule.
     if before == 35 || before == 64 { return Block }
     // CSS reads a NUL as a character past ASCII (U+FFFD).
@@ -3219,7 +3223,7 @@ pub module Css = {
     if !isWord(before) { return Address }
     while before >= 48 && before <= 57 || before >= 97 && before <= 102 || before == 45 {
       i = i - 1
-      before = byte(i)
+      before = bytes->byteAt(i)
     }
     if before == 43 { Unclear } else { Block }
   }
