@@ -114,11 +114,19 @@ pub fn wait_for_room(evict: bool) -> bool {
 /// Waits until a connection closes, or until `timeout`; gives `false`
 /// when cancelled. Outside a task, it sleeps a moment.
 pub fn wait_for_close(timeout: Option<Duration>) -> bool {
+    let seen = CLOSED.load(Ordering::Acquire);
+    wait_until(timeout, || {
+        CLOSED.load(Ordering::Acquire) != seen || !full()
+    })
+}
+
+/// [`wait_for_close`], until `room`, which is asked each time a connection
+/// closes.
+fn wait_until(timeout: Option<Duration>, room: impl Fn() -> bool) -> bool {
     let Some(waker) = Waker::current() else {
         std::thread::sleep(Duration::from_millis(10));
         return true;
     };
-    let seen = CLOSED.load(Ordering::Acquire);
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     lock(&WAITING).push((key, waker));
     let until = timeout.map(|t| Instant::now() + t);
@@ -134,11 +142,7 @@ pub fn wait_for_close(timeout: Option<Duration>) -> bool {
             }
         })
     });
-    let woken = crate::scope::park_until(|| {
-        CLOSED.load(Ordering::Acquire) != seen
-            || !full()
-            || until.is_some_and(|u| Instant::now() >= u)
-    });
+    let woken = crate::scope::park_until(|| room() || until.is_some_and(|u| Instant::now() >= u));
     lock(&WAITING).retain(|(k, _)| *k != key);
     if let Some(alarm) = alarm {
         alarm.stop();
@@ -230,19 +234,22 @@ mod tests {
         // ends for another reason, and stopping it does not wait for it.
         use crate::task::slow_wake;
         let _test = slow_wake::test();
-        // As many connections as may be, so the task waits.
-        OPEN.fetch_add(limit(), Ordering::SeqCst);
         crate::sched::run(2, || {
+            // Not the count of open connections, which other tests share.
+            let room = Arc::new(std::sync::atomic::AtomicBool::new(false));
             slow_wake::next();
-            std::thread::spawn(|| {
+            let closing = room.clone();
+            std::thread::spawn(move || {
                 slow_wake::until_waking();
+                closing.store(true, Ordering::SeqCst);
                 drop(open());
             });
-            wait_for_close(Some(Duration::from_millis(20)));
+            wait_until(Some(Duration::from_millis(20)), || {
+                room.load(Ordering::SeqCst)
+            });
             slow_wake::over();
         })
         .unwrap();
-        OPEN.fetch_sub(limit(), Ordering::SeqCst);
         assert!(!slow_wake::went_on());
     }
 
