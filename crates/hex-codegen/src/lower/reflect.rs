@@ -224,6 +224,23 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// The name and the JSON key of each field of the record `ty`, one after
+    /// the other in an `array<string>`; empty when it does not derive
+    /// `Json`.
+    pub(super) fn field_keys(&mut self, ty: &Type, at: Span) -> VarId {
+        let fields = match self.cx.unfold(ty) {
+            Type::Con(TyCon::Named(id), _) => self.cx.checked.json.get(&id).cloned(),
+            _ => None,
+        };
+        let texts = fields
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|field| [&field.name, &field.key])
+            .map(|text| self.text_const(text))
+            .collect();
+        self.array_of(&string(), texts, at)
+    }
+
     /// A new array of `element`s holding `values`.
     pub(super) fn array_of(&mut self, element: &Type, values: Vec<VarId>, at: Span) -> VarId {
         let stored = self.cx.ty(element, at);

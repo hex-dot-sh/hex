@@ -85,6 +85,9 @@ impl Checker<'_> {
                     if let Some(short) = &flag.short {
                         spellings.push(format!("-{short}"));
                     }
+                    if self.is_switch(field) {
+                        spellings.push(format!("--no-{}", flag.flag));
+                    }
                 }
                 for spelling in spellings {
                     if spelling == "--help" || spelling == "-h" {
@@ -116,11 +119,15 @@ impl Checker<'_> {
                                 field.name
                             )
                         };
+                        let help = "rename one of the fields, or give it `@Flag.name`";
                         self.report(
                             Diagnostic::error(both, field.span)
                                 .with_label("this is already used")
                                 .with_secondary(first, format!("`{previous}` uses it too"))
-                                .with_help("rename one of the fields, or give it `@Flag.name`"),
+                                .with_help(match spelling.strip_prefix("--no-") {
+                                    Some(on) => format!("{help}: `{spelling}` turns `--{on}` off"),
+                                    None => help.to_string(),
+                                }),
                         );
                     }
                     used.push((spelling, field.span, field.name.clone()));
@@ -194,6 +201,17 @@ impl Checker<'_> {
                 )
             }
             Type::Error => true,
+            _ => false,
+        }
+    }
+
+    /// A `bool`, or an `option` of one: `--no-verbose` turns it off.
+    fn is_switch(&mut self, field: &FieldType) -> bool {
+        match self.subst.resolve(&field.ty) {
+            Type::Con(TyCon::Bool, _) => true,
+            Type::Con(TyCon::Option, args) => {
+                matches!(args.first(), Some(Type::Con(TyCon::Bool, _)))
+            }
             _ => false,
         }
     }

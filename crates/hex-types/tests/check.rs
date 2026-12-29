@@ -1394,6 +1394,58 @@ fn flag_attributes_and_types() {
 }
 
 #[test]
+fn a_flag_that_turns_another_off() {
+    // `--no-cache` cleared `cache`, and nothing could set `noCache`.
+    insta::assert_snapshot!(dump(
+        "@deriving(Flag)\ntype a = {cache: bool, noCache: bool}\n\
+         @deriving(Flag)\ntype b = {noCache: string, cache?: bool}\n\
+         @deriving(Flag)\ntype c = {cache: int, noCache: bool}\n"
+    ), @r#"
+error: `cache` and `noCache` both use the flag `--no-cache`
+ --> test.hex:2:24
+  |
+2 | type a = {cache: bool, noCache: bool}
+  |           ----- `cache` uses it too
+  |                        ^^^^^^^ this is already used
+  |
+  = help: rename one of the fields, or give it `@Flag.name`: `--no-cache` turns `--cache` off
+
+error: `noCache` and `cache` both use the flag `--no-cache`
+ --> test.hex:4:28
+  |
+4 | type b = {noCache: string, cache?: bool}
+  |           ------- `noCache` uses it too
+  |                            ^^^^^ this is already used
+  |
+  = help: rename one of the fields, or give it `@Flag.name`: `--no-cache` turns `--cache` off
+"#);
+}
+
+#[test]
+fn an_i64_is_no_column() {
+    // It was taken for an `int`, which could then not be compiled.
+    insta::assert_snapshot!(dump(
+        "@deriving(Query.Table)\n@name(\"rows\")\ntype row = {@primary id: int, v: i64, w?: i64}\n"
+    ), @r#"
+error: the field `v` cannot be a column
+ --> test.hex:3:31
+  |
+3 | type row = {@primary id: int, v: i64, w?: i64}
+  |                               ^ `i64` has no column
+  |
+  = help: write `int`: a column holds 64-bit numbers
+
+error: the field `w` cannot be a column
+ --> test.hex:3:39
+  |
+3 | type row = {@primary id: int, v: i64, w?: i64}
+  |                                       ^ `i64` has no column
+  |
+  = help: write `int`: a column holds 64-bit numbers
+"#);
+}
+
+#[test]
 fn traits_are_declared() {
     // T98: each operation gets its type, generic in `self` and the
     // trait's parameters.

@@ -645,6 +645,15 @@ impl Builder<'_, '_> {
             (("Flag", "read"), [args, defaults]) => {
                 self.flag_read(*args, *defaults, &types[1], span)
             }
+            // The keys of a record's fields, for the errors of `Env.load`:
+            // of the `'a` of a `result<'a, _>`.
+            (("Env", "keysOf"), [_]) => {
+                let read = match self.cx.unfold(&types[0]) {
+                    Type::Con(TyCon::Result, args) => args[0].clone(),
+                    other => other,
+                };
+                self.field_keys(&read, span)
+            }
             // Conversions are single instructions (§2).
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
             // A `char` is its code point; `Json.charOf` is only given valid

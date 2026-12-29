@@ -167,7 +167,11 @@ let shownDefault = (
     if text == "false" || text == "null" || text == "[]" {
       None
     } else if s.kind == "choice" {
-      Some(wordOf(s, text->String.unsafeSlice(1, String.length(text) - 1)))
+      let names: result<array<string>, Json.decodeError> = Json.Codec.fromJson(value)
+      switch names {
+      | Ok(names) => Some(`[${names->Array.map(name => wordOf(s, name))->Array.join(", ")}]`)
+      | Error(_) => Some(wordOf(s, text->String.unsafeSlice(1, String.length(text) - 1)))
+      }
     } else {
       Some(text)
     }

@@ -538,8 +538,8 @@ fn token(sql: &mut &str) -> Option<Token> {
         let rest = sql.trim_start();
         *sql = if rest.starts_with("--") {
             rest.split_once('\n')?.1
-        } else if rest.starts_with("/*") {
-            rest[2..].split_once("*/")?.1
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            comment.split_once("*/")?.1
         } else {
             *sql = rest;
             break;

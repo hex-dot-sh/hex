@@ -30750,3 +30750,152 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 441 98 10031 4.75 1194
 "#);
 }
+
+#[test]
+fn settings_are_read_by_the_names_of_their_fields() {
+    // `Env.load` looked for the key `poolSize` only, so a field `pool_size`
+    // or `databaseURL`, or one with a `@Json.key`, was always missing. A
+    // number with `@Json.string` was read from neither a variable nor a
+    // form, and a rule named the field's own variable.
+    let run = run(
+        "envnames",
+        r#"@deriving(Json, Validate)
+type names = {
+  pool_size: int,
+  databaseURL: string,
+  http2Port: u16,
+  type_: string,
+  _x: string,
+  @Json.key("db.max-idle") idle: int,
+  @Json.key("appPort") @min(1) port: int,
+  missing_one?: int,
+}
+
+@deriving(Json, Validate)
+@Json.case("snake_case")
+type cased = {maxConn: int, @minLength(2) hostName: string}
+
+@deriving(Json, Validate)
+type digits = {@Json.string id: int, @Json.string big: option<u64>, @Json.string part: float}
+
+type any = {json: Json.t}
+impl Json.Codec for any = {
+  let toJson = a => a.json
+  let fromJson = json => Ok({json: json})
+}
+impl Validate.Rules for any = {
+  let rules = (_: any, _: string): array<Validate.error> => []
+}
+
+let load = (vars: array<(string, string)>): result<'a, Env.loadError>
+where 'a: Json.Codec, 'a: Validate.Rules => Env.withVars(vars, () => Env.load())
+
+let vars = [
+  ("POOL_SIZE", "4"),
+  ("DATABASE_URL", "db"),
+  ("HTTP2_PORT", "80"),
+  ("TYPE", "t"),
+  ("X", "x"),
+  ("DB_MAX_IDLE", "7"),
+  ("APP_PORT", "1"),
+]
+
+let app = Http.router()->Http.post("/f", (req: Http.request) => {
+  let read: result<digits, Http.httpError> = Http.Request.formAs(req)
+  Ok(Http.text(`${read}`))
+})
+
+let form = (fields: array<(string, string)>): unit => {
+  let req = Http.Request.post("/f", ~form=Form.fromEntries(fields))
+  Console.log(Http.Response.text(Http.test(app, req)))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: result<names, Env.loadError> = load(vars)
+  Console.log(a)
+  let a: result<names, Env.loadError> = load(Array.concat(vars, [("APP_PORT", "0")]))
+  Console.log(a)
+  for (name, _) in vars {
+    let a: result<names, Env.loadError> = load(vars->Array.filter(((n, _)) => n != name))
+    Console.log(a)
+  }
+  let a: result<names, Env.loadError> = load(Array.concat(vars, [("DB_MAX_IDLE", "x")]))
+  Console.log(a)
+  let b: result<cased, Env.loadError> = load([("MAX_CONN", "3"), ("HOST_NAME", "h")])
+  Console.log(b)
+  let c: result<digits, Env.loadError> = load([("ID", "5"), ("BIG", "18446744073709551615"), ("PART", "0.5")])
+  Console.log(c)
+  let c: result<digits, Env.loadError> = load([("ID", "5x"), ("PART", "1")])
+  Console.log(c)
+  let d: result<any, Env.loadError> = load([("A_B", "1"), ("c", "2"), ("D", "")])
+  // A codec that keeps the value it was given.
+  Console.log(d->Result.map(x => Json.print(x.json)))
+  Console.log(d->Result.map(x => Json.print(Json.object([("in", x.json)]))))
+  let m: result<Map.t<string, string>, Json.decodeError> = switch d {
+  | Ok(x) => Json.Codec.fromJson(x.json)
+  | Error(_) => Ok(Map.make())
+  }
+  Console.log(m)
+  let d: result<Map.t<string, string>, Json.decodeError> = Json.parse("{\"A_B\": \"1\", \"\": \"2\"}")->Result.flatMap(Json.Codec.fromJson)
+  Console.log(d)
+  form([("id", "5"), ("part", "1.5")])
+  form([("id", "0x5"), ("part", "1.5")])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok({pool_size: 4, databaseURL: "db", http2Port: 80, type_: "t", _x: "x", idle: 7, port: 1, missing_one: None})
+Error(environment: APP_PORT: must be at least 1)
+Error(environment: POOL_SIZE: missing)
+Error(environment: DATABASE_URL: missing)
+Error(environment: HTTP2_PORT: missing)
+Error(environment: TYPE: missing)
+Error(environment: X: missing)
+Error(environment: DB_MAX_IDLE: missing)
+Error(environment: APP_PORT: missing)
+Error(environment: DB_MAX_IDLE: expected int, found "x")
+Error(environment: HOST_NAME: must have at least 2 characters)
+Ok({id: 5, big: Some(18446744073709551615), part: 0.5})
+Error(environment: ID: expected int, found "5x")
+Ok("{\"aB\":\"1\"}")
+Ok("{\"in\":{\"aB\":\"1\"}}")
+Ok(Map.fromEntries([("aB", "1")]))
+Ok(Map.fromEntries([("A_B", "1"), ("", "2")]))
+Ok({id: 5, big: None, part: 1.5})
+Error(JsonBody(expected int at $.id, found "0x5"))
+"#);
+}
+
+#[test]
+fn the_help_shows_a_list_of_choices_as_it_is_written() {
+    let run = run(
+        "flaghelplist",
+        r#"type mode = FastMode | SlowMode
+
+@deriving(Flag)
+type options = {modes: array<mode>, mode: mode, names: array<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let defaults = {modes: [FastMode, SlowMode], mode: SlowMode, names: ["a"]}
+  Console.log(Flag.parse(["-h"], ~defaults))
+  Console.log(Flag.parse(["--modes", "fast-mode"], ~defaults))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Usage: flaghelplist [flags]
+
+Flags:
+      --modes <fast-mode|slow-mode>...  (default [fast-mode, slow-mode])
+      --mode <fast-mode|slow-mode>      (default slow-mode)
+      --names <string>...               (default ["a"])
+  -h, --help                            Show this help)
+Ok({modes: [FastMode], mode: SlowMode, names: ["a"]})
+"#);
+}

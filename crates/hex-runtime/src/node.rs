@@ -3,8 +3,9 @@
 //! A value is the compiler's object for a constructor of the stdlib's
 //! `node`, in the order declared: `Null`, `Boolean(bool)`, `Integer(int)`,
 //! `Number(float)`, `Text(string)`, `List(array<node>)`,
-//! `Fields(array<(string, node)>)` and `Unsigned(u64)`: a tag after the
-//! header, then the field. A member is a tuple of the key and the value.
+//! `Fields(array<(string, node)>)`, `Unsigned(u64)`, `Unread(string)` and
+//! `Variables(array<string>)`: a tag after the header, then the field. A
+//! member is a tuple of the key and the value.
 
 use crate::object::{hex_alloc, DropFn, Header, HEADER_SIZE};
 use crate::string::bytes;
@@ -22,6 +23,10 @@ const TEXT: u64 = 4;
 const LIST: u64 = 5;
 const FIELDS: u64 = 6;
 const UNSIGNED: u64 = 7;
+/// A text that a reader of numbers reads too; here it is a string.
+const UNREAD: u64 = 8;
+/// The first member of the environment that `Env.load` reads: no value.
+const VARIABLES: u64 = 9;
 
 /// The Hex type `node`.
 pub enum Json {}
@@ -104,16 +109,31 @@ impl<'a> Node<'a> {
                 INTEGER => View::Integer(*field(object, 0)),
                 UNSIGNED => View::Unsigned(*field(object, 0)),
                 NUMBER => View::Number(*field(object, 0)),
-                TEXT => View::Text(string(field(object, 0))),
+                TEXT | UNREAD => View::Text(string(field(object, 0))),
                 LIST => View::List(slots(*field(object, 0)).iter().map(move |item| node(*item))),
-                FIELDS => View::Fields((slots(*field(object, 0)).iter()).map(move |member| {
-                    let key = string(field(*member, 0));
-                    (key, node(*field(*member, 8)))
-                })),
+                FIELDS => {
+                    View::Fields(members(slots(*field(object, 0))).iter().map(move |member| {
+                        let key = string(field(*member, 0));
+                        (key, node(*field(*member, 8)))
+                    }))
+                }
                 _ => unreachable!("a node"),
             }
         }
     }
+}
+
+/// `slots`, the members of an object, without the one that is no value.
+///
+/// # Safety
+///
+/// `slots` must be live tuples of a string and a `node`.
+unsafe fn members(slots: &[*const Header]) -> &[*const Header] {
+    let hidden = slots.first().is_some_and(|member| {
+        // SAFETY: as this function's.
+        unsafe { crate::object::constructor(*field(*member, 8)) == VARIABLES }
+    });
+    &slots[usize::from(hidden)..]
 }
 
 /// The text of the string in `slot`.
