@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
-| D418 | bentuk disetujui; bagian 1 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: paket `apple`, `Apple.run`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D418 | bentuk disetujui; bagian 1 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13199,6 +13199,21 @@ dijawab D377 (`0.1.0-pre.1`).
   4. `~baseUrl` belum ada; baru berguna bersama jaringan di bagian 2.
 - **Belum teruji:** jendela yang terlihat, mouse di atas tombol, keyboard,
   VoiceOver, mode gelap, Mac Intel, dan macOS 14 sungguhan.
+- **Diubah** (Damaera, 2026-12-29): `Apple.run` terasa aneh, karena menyebut
+  nama perusahaan dan memaksa `main` lain di tiap platform. Gantinya:
+  1. **`Ui.Native.run(app, ~title, ~window=?)`** di paket `ui` sendiri, untuk
+     semua yang bukan web. Paket `apple` tidak ada lagi.
+  2. **`Ui.Platform.os()`**, seperti `Platform.OS` di React Native: `IOS`,
+     `Android`, `MacOS`, `Windows`, `Linux`, atau `Web`. Di server juga
+     `Web`. `Ui.Native.run` panic kalau ia sudah ditanyakan sebelumnya,
+     misalnya oleh nilai di tingkat atas file. Test: `~platform` di
+     `AppTest.start`.
+  3. **Biayanya diukur dulu.** Server contoh `mail` (release) tetap
+     14.659 KB tanpa SwiftUI, dan `app.wasm`-nya tetap 268,6 KB. Yang
+     bertambah hanya kompilasi Swift di Mac, sekitar 6 detik CPU, sekali.
+     Tanpa compiler Swift, jendelanya dilewati dan sisanya tetap jadi.
+  4. **Tanpa mengubah Hex:** nama `Native` di sebuah paket milik crate-nya,
+     jadi crate `ui` pindah ke paket dalam, `bridge/`.
 - **Status:** bentuk disetujui; bagian 1 dibuat di branch `wasm`, bagian 2–5
   belum.
 
