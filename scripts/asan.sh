@@ -13,6 +13,7 @@
 #   scripts/asan.sh debug json_     # only the tests with `json_` in their name
 #   HEX_ASAN_SHARE=2/3 scripts/asan.sh release      # the second of three
 #   HEX_ASAN_SEEDS=200 HEX_ASAN_START=5000 scripts/asan.sh fuzz
+#   HEX_ASAN_KINDS=calls,mutants scripts/asan.sh fuzz
 #
 # Every part but `runtime` first makes errors on purpose in a compiled
 # program (`HEX_ASAN_PROBE`, crates/hex-runtime/src/asan.rs), and stops
@@ -138,7 +139,7 @@ finished-task-stack use-after-poison"
 
 # Tests of the end-to-end suite that say nothing here or cannot pass:
 # - its second run of itself with --release: the part `release` is that;
-# - two that compare programs byte by byte, which the linker writes in
+# - three that compare programs byte by byte, which the linker writes in
 #   another way each time with the sanitizer;
 # - one that measures memory, of which freed blocks stay a while;
 # - one that limits how long a build takes;
@@ -148,6 +149,7 @@ skipped=(
     --skip every_test_passes_with_release_builds
     --skip a_debug_build_is_the_same_on_one_thread_and_on_many
     --skip a_release_build_compiles_only_the_units_that_changed
+    --skip queries_are_written_for_the_dialect_of_the_database
     --skip a_thousand_event_streams
     --skip a_long_literal_of_constants_builds_in_seconds
     --skip tzdata_puts_the_database_in_the_binary_only_with_the_key
@@ -170,9 +172,15 @@ e2e() {
     cargo test --locked -p hex-cli --test e2e -- --test-threads "$jobs" --exact "${tests[@]}"
 }
 
+# The kinds of random programs that build and run them. Not `escapes`, which
+# the compiler refuses, nor `rebuilds`, which are of the first kinds too and
+# look at what a second build takes from the first.
+kinds=${HEX_ASAN_KINDS:-values,tasks,loops,numbers,generics,switches,calls,mutants}
+
 fuzz() {
     programs
-    HEX_ASAN_CODE=1 scripts/fuzz/fuzz.py --count "${HEX_ASAN_SEEDS:-15}" \
+    cargo build --locked -p hex-codegen --example mutants
+    HEX_ASAN_CODE=1 scripts/fuzz/fuzz.py --kinds "$kinds" --count "${HEX_ASAN_SEEDS:-15}" \
         --start "${HEX_ASAN_START:-1}" --jobs "$jobs" --limit 300 --keep "$out/fuzz"
 }
 
