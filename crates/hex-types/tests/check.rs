@@ -4464,3 +4464,25 @@ type numbers = {b: box<int>}
 "#
     ));
 }
+
+#[test]
+fn what_a_value_turns_out_to_be_has_the_traits_asked_before() {
+    // The error was dropped, and its type left unknown.
+    insta::assert_snapshot!(dump(
+        r#"type held = {v: int, f: () => int}
+let field = x => {
+  let _ = x + x
+  x.v
+}
+let pattern = x => {
+  let _ = x == x
+  let {f} = x
+  f()
+}
+let loop = x => {
+  let _ = x + x
+  for y in x { Console.log(y) }
+}
+"#
+    ));
+}

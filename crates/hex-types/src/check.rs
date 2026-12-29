@@ -3508,8 +3508,8 @@ impl Checker<'_> {
                 self.record_from_fields(span, &names, true).map(|id| {
                     let args = self.fresh_args(id);
                     let record = Type::Con(TyCon::Named(id), args.clone());
-                    // A fresh variable always unifies with a type.
-                    let _ = self.subst.unify(ty, &record);
+                    // Refused when the value needs a trait the record has not.
+                    self.expect(ty, span, &record, None);
                     (id, args)
                 })
             }
@@ -5136,8 +5136,8 @@ impl Checker<'_> {
                     Type::Var(var) if !self.subst.is_rigid(var) => {
                         let element = self.subst.fresh();
                         let array = Type::Con(TyCon::Array, vec![element.clone()]);
-                        // A fresh variable always unifies with a type.
-                        let _ = self.subst.unify(&ty, &array);
+                        // Refused when the value needs a trait no array has.
+                        self.expect(&ty, items.span, &array, None);
                         element
                     }
                     other => {
@@ -5949,8 +5949,9 @@ impl Checker<'_> {
                         let arity = self.out.types[owner].params.len();
                         let args: Vec<Type> = (0..arity).map(|_| self.subst.fresh()).collect();
                         let record = Type::Con(TyCon::Named(*owner), args.clone());
-                        // A fresh variable always unifies with a type.
-                        let _ = self.subst.unify(ty, &record);
+                        // Refused when the value needs a trait the record
+                        // has not.
+                        self.expect(ty, name.span, &record, None);
                         (*owner, args)
                     }
                     several => {

@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type held = {v: int, f: () => int}\nlet field = x => {\n  let _ = x + x\n  x.v\n}\nlet pattern = x => {\n  let _ = x == x\n  let {f} = x\n  f()\n}\nlet loop = x => {\n  let _ = x + x\n  for y in x { Console.log(y) }\n}\n\"#)"
+---
+field: _ => int
+pattern: _ => int
+loop: _ => unit
+
+error: `held` does not implement `Num`
+ --> test.hex:4:5
+  |
+4 |   x.v
+  |     ^ this needs `held` to implement `Num`
+  |
+  = help: write `impl Num for held = { ... }` next to the type to use `+`, `-`, `*`, `/`, `%` and unary `-` on it
+
+error: `held` does not implement `Eq`
+ --> test.hex:8:7
+  |
+8 |   let {f} = x
+  |       ^^^ this needs `held` to implement `Eq`
+  |
+  = help: `held` holds a function, which cannot be compared or hashed; write `impl Eq for held = { ... }` to compare it another way
+
+error: `array<'a>` does not implement `Num`
+  --> test.hex:13:12
+   |
+13 |   for y in x { Console.log(y) }
+   |            ^ this needs `array<'a>` to implement `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
