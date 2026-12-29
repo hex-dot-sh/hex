@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use mio::net::{TcpListener, TcpStream, UdpSocket};
 use mio::Interest;
 
+use crate::gate::Gate;
 use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
 use crate::task::charge_io;
@@ -206,6 +207,8 @@ pub struct Server {
     registration: Option<Registration>,
     listener: Option<TcpListener>,
     local: Option<SocketAddr>,
+    /// Held by the task that accepts, see [`accept_in_turn`].
+    turn: Gate,
 }
 
 /// A TCP connection, or the empty one a failed call gives.
@@ -290,6 +293,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
             registration: None,
             listener: None,
             local: None,
+            turn: Gate::default(),
         }))
     };
     let Ok(port) = u16::try_from(port) else {
@@ -328,6 +332,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
         local: listener.local_addr().ok(),
         registration: Some(registration),
         listener: Some(listener),
+        turn: Gate::default(),
     }))
 }
 
@@ -343,7 +348,8 @@ pub fn hex_net_server_port(server: &Arc<Server>) -> i64 {
     server.local.map_or(0, |a| a.port() as i64)
 }
 
-/// The next connection to `server`, waiting for one.
+/// The next connection to `server`, waiting for one. Several tasks may wait:
+/// each connection goes to one of them.
 #[abi]
 pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
     let empty = || holding(Arc::new(Socket::empty()));
@@ -352,7 +358,7 @@ pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
         return empty();
     };
     loop {
-        match accept_one(listener, registration, forever()) {
+        match accept_one(&server.turn, listener, registration) {
             Ok(Some(socket)) => {
                 ok();
                 return holding(Arc::new(socket));
@@ -367,30 +373,50 @@ pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
 }
 
 /// One connection, or `None` for a failure worth trying again after.
-pub(crate) fn accept_one(
+fn accept_one(
+    turn: &Gate,
     listener: &TcpListener,
     registration: &Registration,
-    deadline: Option<Instant>,
 ) -> Result<Option<Socket>, Wait> {
-    let accepted = listener.accept();
-    charge_io(0);
-    match accepted {
-        Ok((stream, _)) => Ok(Socket::open(stream).ok()),
-        Err(e) if e.kind() == ErrorKind::WouldBlock => {
-            match wait_for(registration, true, deadline) {
-                Wait::Ready => Ok(None),
-                wait => Err(wait),
+    let accepted = accept_in_turn(turn, registration, || listener.accept())?;
+    Ok(accepted.and_then(|(stream, _)| Socket::open(stream).ok()))
+}
+
+/// What `accept` gives once there is a connection, or `None` for a failure
+/// worth trying again after.
+///
+/// A registration wakes one task. So of the tasks that accept on one server
+/// one at a time does it, which holds `turn`, and the others wait for that.
+/// The next one tries before it waits: what came while the one before it was
+/// taking its connection, or giving up, is there for it.
+fn accept_in_turn<T>(
+    turn: &Gate,
+    registration: &Registration,
+    accept: impl Fn() -> io::Result<T>,
+) -> Result<Option<T>, Wait> {
+    let Some(_held) = turn.enter() else {
+        return Err(Wait::Cancelled);
+    };
+    loop {
+        let accepted = accept();
+        charge_io(0);
+        match accepted {
+            Ok(accepted) => return Ok(Some(accepted)),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                match wait_for(registration, true, forever()) {
+                    Wait::Ready => {}
+                    wait => return Err(wait),
+                }
             }
-        }
-        Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
-        Err(e) if e.kind() == ErrorKind::ConnectionAborted => Ok(None),
-        // Out of descriptors: again once a connection closes, or after a
-        // second (R10).
-        Err(_) => {
-            if crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
-                Ok(None)
-            } else {
-                Err(Wait::Cancelled)
+            Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::ConnectionAborted => return Ok(None),
+            // Out of descriptors: again once a connection closes, or after a
+            // second (R10).
+            Err(_) => {
+                return match crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                    true => Ok(None),
+                    false => Err(Wait::Cancelled),
+                }
             }
         }
     }
@@ -504,7 +530,7 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         if !crate::conns::wait_for_room(false) {
             break;
         }
-        match accept_one(listener, registration, forever()) {
+        match accept_one(&inner.turn, listener, registration) {
             Ok(Some(socket)) => {
                 let counted = Open::new(&serving);
                 let open = open.clone();
@@ -1061,7 +1087,11 @@ pub fn hex_dgram_port(socket: &Arc<Datagram>) -> i64 {
     local.map_or(0, |a| a.port() as i64)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/net.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 

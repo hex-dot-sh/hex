@@ -269,6 +269,8 @@ pub module Server = {
   /**
   `accept(s)` returns the next connection, waiting for one.
 
+  Several tasks may wait at once: each connection goes to one of them.
+
   ## Examples
 
   ```hex ignore

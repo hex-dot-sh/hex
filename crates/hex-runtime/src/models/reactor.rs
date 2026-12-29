@@ -42,7 +42,13 @@ impl Drop for Running {
 }
 
 /// A source the poll of a model reports.
-struct Nothing;
+pub(crate) struct Nothing;
+
+/// The source of `registration` is readable.
+pub(crate) fn report(registration: &Registration) {
+    let token = Token(registration.token);
+    super::reactor().registry.report(token);
+}
 
 impl Source for Nothing {
     fn register(&mut self, _: &::mio::Registry, _: Token, _: Interest) -> io::Result<()> {
@@ -125,7 +131,7 @@ fn a_wait_that_is_cancelled_as_its_source_is_ready() {
             let cancel = Cancel::default();
             let cancelled = cancel.clone();
             spawn(move || cancelled.cancel());
-            super::reactor().registry.report(Token(registration.token));
+            report(&registration);
             let deadline = now() + LATE;
             cancel.run(|| registration.wait_readable_until(deadline));
         });
@@ -144,7 +150,7 @@ fn a_wait_after_one_that_ended_as_its_time_was_up() {
         let registration = register(&mut Nothing, Interest::READABLE).unwrap();
         run(|| {
             let deadline = now() + SOON;
-            super::reactor().registry.report(Token(registration.token));
+            report(&registration);
             if registration.wait_readable_until(deadline) == Wait::Ready {
                 assert_eq!(registration.wait_readable_until(deadline), Wait::TimedOut);
             }

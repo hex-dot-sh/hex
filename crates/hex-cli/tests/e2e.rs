@@ -32187,3 +32187,58 @@ NaN: Error(environment: A: expected f32, found "NaN")
 7: Ok({a: None, b: None, c: None, d: Some(7)})
 "#);
 }
+
+#[test]
+fn several_tasks_accept_on_one_server() {
+    // The reactor wakes one task for a server: of several in `accept` the
+    // last one alone was woken, and none once one of them had given up. Here
+    // the first in line gives up, then the last, before anyone connects.
+    let run = run(
+        "acceptors",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = Net.Server.address(server).port
+  let givesUp = (): bool =>
+    Task.timeout(~ms=300, () => Net.Server.accept(server))->Result.isError
+  let taken = Shared.make(0)
+  // Each keeps its connection until all three have one.
+  let accepts = (): result<unit, Net.netError> => {
+    let conn = try Net.Server.accept(server)
+    let _ = Shared.update(taken, n => n + 1)
+    while Shared.get(taken) < 3 { Task.sleep(~ms=1) }
+    conn->Net.Socket.write(Bytes.fromString("hello"))
+  }
+  let served = Task.timeout(~ms=60000, () => Task.scope(s => {
+    let (first, last) = Task.both(givesUp, () => {
+      Task.sleep(~ms=100)
+      for _ in 1 to 3 {
+        s->Task.spawn(() => {
+          switch accepts() {
+          | Ok() => ()
+          | Error(e) => Console.log(`accept: ${e}`)
+          }
+        })
+      }
+      Task.sleep(~ms=50)
+      givesUp()
+    })
+    Console.log(`gave up: ${first} ${last}`)
+    let clients = Array.fromInitializer(3, _ => Net.connect(~host="127.0.0.1", ~port))
+    clients->Array.map(client =>
+      client
+      ->Result.flatMap(c => c->Net.Socket.read)
+      ->Result.map(b => b->Option.map(Bytes.length))
+    )
+  }))
+  Console.log(served)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+gave up: true true
+Ok([Ok(Some(5)), Ok(Some(5)), Ok(Some(5))])
+"#);
+}
