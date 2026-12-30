@@ -6,6 +6,7 @@ use crate::object::{hex_alloc, hex_is_unique};
 use crate::scope::Cancel;
 use crate::sync::{model, objects};
 use crate::task::on_threads::{run, spawn};
+use std::time::Duration;
 
 /// An end that goes to another task.
 #[derive(Clone, Copy)]
@@ -27,6 +28,21 @@ fn open(objects: bool) -> (Sent, Sent) {
     (Sent(tx), Sent(unsafe { hex_channel_receiver(tx) }))
 }
 
+/// The same, which keeps what it has for a task that waited for `fair`.
+fn open_fair(objects: bool, fair: Duration) -> (Sent, Sent) {
+    let (tx, rx) = open(objects);
+    // SAFETY: a live sender.
+    let mut state = unsafe { channel(tx.get()) }.lock();
+    state.takers = Queue::new(fair);
+    state.givers = Queue::new(fair);
+    drop(state);
+    (tx, rx)
+}
+
+/// A channel that keeps what it has for whoever waits, and one that never
+/// does: the clock of a model stands still.
+const EITHER: [Duration; 2] = [Duration::ZERO, Duration::MAX];
+
 fn send(tx: Sent, value: i64) -> bool {
     // SAFETY: a live sender.
     unsafe { hex_channel_send_word(tx.get(), value) }
@@ -47,11 +63,10 @@ fn drop_end(end: Sent) {
 }
 
 /// The sender waits for room, the receiver for values, then for the end.
-#[test]
-fn values_in_order_then_the_end() {
-    model(3, || {
-        run(|| {
-            let (tx, rx) = open(false);
+fn values_in_order_then_the_end(fair: Duration) {
+    model(3, move || {
+        run(move || {
+            let (tx, rx) = open_fair(false, fair);
             spawn(move || {
                 assert!(!send(tx, 1));
                 assert!(!send(tx, 2));
@@ -64,10 +79,19 @@ fn values_in_order_then_the_end() {
 }
 
 #[test]
-fn two_senders_wait_for_room() {
-    model(2, || {
-        run(|| {
-            let (tx, rx) = open(false);
+fn values_in_order_then_the_end_kept() {
+    values_in_order_then_the_end(EITHER[0]);
+}
+
+#[test]
+fn values_in_order_then_the_end_again() {
+    values_in_order_then_the_end(EITHER[1]);
+}
+
+fn two_senders_wait_for_room(fair: Duration) {
+    model(2, move || {
+        run(move || {
+            let (tx, rx) = open_fair(false, fair);
             // SAFETY: a live sender, one reference for each task.
             unsafe { crate::object::hex_inc(tx.get()) };
             for value in [1, 2] {
@@ -83,13 +107,22 @@ fn two_senders_wait_for_room() {
     });
 }
 
+#[test]
+fn two_senders_wait_for_room_kept() {
+    two_senders_wait_for_room(EITHER[0]);
+}
+
+#[test]
+fn two_senders_wait_for_room_again() {
+    two_senders_wait_for_room(EITHER[1]);
+}
+
 /// A value comes just as the first receiver waiting is cancelled: it takes
 /// the value, or the other one does.
-#[test]
-fn a_cancelled_receiver_leaves_the_value_to_the_next() {
-    model(2, || {
-        run(|| {
-            let (tx, rx) = open(false);
+fn a_cancelled_receiver_leaves_the_value_to_the_next(fair: Duration) {
+    model(2, move || {
+        run(move || {
+            let (tx, rx) = open_fair(false, fair);
             let scope = Cancel::default();
             let cancelled = scope.clone();
             let first = Arc::new(std::sync::Mutex::new(Err(GOT)));
@@ -110,12 +143,63 @@ fn a_cancelled_receiver_leaves_the_value_to_the_next() {
     });
 }
 
-/// As above, for two senders that wait for room.
 #[test]
-fn a_cancelled_sender_leaves_the_room_to_the_next() {
-    model(2, || {
-        run(|| {
-            let (tx, rx) = open(false);
+fn a_cancelled_receiver_leaves_the_value_to_the_next_kept() {
+    a_cancelled_receiver_leaves_the_value_to_the_next(EITHER[0]);
+}
+
+#[test]
+fn a_cancelled_receiver_leaves_the_value_to_the_next_again() {
+    a_cancelled_receiver_leaves_the_value_to_the_next(EITHER[1]);
+}
+
+/// The sender goes with its value sent, as the first receiver is cancelled:
+/// one of the two takes the value, and the other one comes to the end.
+fn a_value_kept_as_the_channel_closes(fair: Duration) {
+    model(2, move || {
+        run(move || {
+            let (tx, rx) = open_fair(false, fair);
+            let scope = Cancel::default();
+            let cancelled = scope.clone();
+            let first = Arc::new(std::sync::Mutex::new(Err(GOT)));
+            let got = first.clone();
+            let ended = spawn(move || {
+                let taken = cancelled.run(|| take(rx));
+                *got.lock().unwrap() = taken;
+            });
+            let second = Arc::new(std::sync::Mutex::new(Err(GOT)));
+            let got = second.clone();
+            let other = spawn(move || *got.lock().unwrap() = take(rx));
+            assert!(!send(tx, 1));
+            scope.cancel();
+            drop_end(tx);
+            ended.join();
+            other.join();
+            let (first, second) = (*first.lock().unwrap(), *second.lock().unwrap());
+            match first {
+                Ok(1) => assert_eq!(second, Err(CLOSED)),
+                _ => assert_eq!(second, Ok(1)),
+            }
+            drop_end(rx);
+        })
+    });
+}
+
+#[test]
+fn a_value_kept_as_the_channel_closes_kept() {
+    a_value_kept_as_the_channel_closes(EITHER[0]);
+}
+
+#[test]
+fn a_value_kept_as_the_channel_closes_again() {
+    a_value_kept_as_the_channel_closes(EITHER[1]);
+}
+
+/// Room comes just as the first sender waiting is cancelled.
+fn a_cancelled_sender_leaves_the_room_to_the_next(fair: Duration) {
+    model(2, move || {
+        run(move || {
+            let (tx, rx) = open_fair(false, fair);
             assert!(!send(tx, 0));
             let scope = Cancel::default();
             let cancelled = scope.clone();
@@ -135,6 +219,16 @@ fn a_cancelled_sender_leaves_the_room_to_the_next() {
             assert!(take(rx).is_ok());
         })
     });
+}
+
+#[test]
+fn a_cancelled_sender_leaves_the_room_to_the_next_kept() {
+    a_cancelled_sender_leaves_the_room_to_the_next(EITHER[0]);
+}
+
+#[test]
+fn a_cancelled_sender_leaves_the_room_to_the_next_again() {
+    a_cancelled_sender_leaves_the_room_to_the_next(EITHER[1]);
 }
 
 #[test]

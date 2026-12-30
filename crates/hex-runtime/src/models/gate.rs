@@ -7,8 +7,14 @@ use crate::sync::model;
 use crate::task::on_threads::{run, spawn};
 
 /// A gate, and how many are inside.
-#[derive(Default)]
 struct Room(Gate, AtomicUsize);
+
+/// A gate that is handed to a task that waited for `fair`.
+fn gate(fair: Duration) -> Gate {
+    let gate = Gate::default();
+    gate.lock_state().waiting = Queue::new(fair);
+    gate
+}
 
 impl Room {
     fn inside(&self, _: Held<'_>) {
@@ -17,11 +23,10 @@ impl Room {
     }
 }
 
-#[test]
-fn one_task_at_a_time_is_inside() {
-    model(3, || {
-        run(|| {
-            let room = Arc::new(Room::default());
+fn one_task_at_a_time_is_inside(fair: Duration) {
+    model(3, move || {
+        run(move || {
+            let room = Arc::new(Room(gate(fair), AtomicUsize::new(0)));
             for _ in 0..2 {
                 let room = room.clone();
                 spawn(move || room.inside(room.0.enter_always()));
@@ -31,13 +36,22 @@ fn one_task_at_a_time_is_inside() {
     });
 }
 
+#[test]
+fn one_task_at_a_time_is_handed_the_gate() {
+    one_task_at_a_time_is_inside(EITHER[0]);
+}
+
+#[test]
+fn one_task_at_a_time_takes_the_gate() {
+    one_task_at_a_time_is_inside(EITHER[1]);
+}
+
 /// The gate opens just as the first task waiting is cancelled: the one
 /// behind it goes in.
-#[test]
-fn a_cancelled_task_passes_its_turn_on() {
-    model(3, || {
-        run(|| {
-            let gate = Arc::new(Gate::default());
+fn a_cancelled_task_passes_its_turn_on(fair: Duration) {
+    model(3, move || {
+        run(move || {
+            let gate = Arc::new(gate(fair));
             let held = gate.enter().unwrap();
             let scope = Cancel::default();
             let (first, second) = (gate.clone(), gate.clone());
@@ -50,6 +64,16 @@ fn a_cancelled_task_passes_its_turn_on() {
     });
 }
 
+#[test]
+fn a_cancelled_task_passes_on_what_it_was_handed() {
+    a_cancelled_task_passes_its_turn_on(EITHER[0]);
+}
+
+#[test]
+fn a_cancelled_task_wakes_the_next() {
+    a_cancelled_task_passes_its_turn_on(EITHER[1]);
+}
+
 /// Something one task has at a time, and the line for it.
 struct Only {
     taken: AtomicBool,
@@ -57,7 +81,7 @@ struct Only {
     inside: AtomicUsize,
 }
 
-/// A line that hands over each time, and one that never does.
+/// A gate or a line that hands over each time, and one that never does.
 const EITHER: [Duration; 2] = [Duration::ZERO, Duration::MAX];
 
 impl Only {

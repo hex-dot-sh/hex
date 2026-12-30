@@ -14,7 +14,9 @@
 //! a `bool` or a `char`, or an object, which is shared (D41) as it is sent,
 //! never copied. A full channel parks its senders and an empty one its
 //! receivers, in queues that a cancellation wakes (T69); each value goes
-//! to one receiver. `Channel.trySend` (T193, D99) never parks: it tells
+//! to one receiver. A value or a place may be taken before the task it woke
+//! gets going, but is kept for one that has waited long ([`Queue`], D451).
+//! `Channel.trySend` (T193, D99) never parks: it tells
 //! whether the value went in, found no room, or found no receiver. What
 //! is left when both ends are gone is released.
 
@@ -23,9 +25,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::object::{alloc_heap, hex_dec, hex_share, Header, HEADER_SIZE, RELEASE, STATIC_RC};
-use crate::sync::atomic::{AtomicBool, Ordering};
+use crate::queue::{Queue, Turn};
 use crate::sync::{locals, Mutex, MutexGuard};
-use crate::task::Waker;
 
 struct Channel {
     state: Mutex<State>,
@@ -38,15 +39,55 @@ struct State {
     room: usize,
     senders: usize,
     receivers: usize,
-    /// Receivers waiting for a value, and senders waiting for room.
-    takers: VecDeque<Arc<Waiting>>,
-    givers: VecDeque<Arc<Waiting>>,
+    /// Receivers waiting for a value, and how many values are kept for
+    /// tasks that were woken and have not come for them yet.
+    takers: Queue,
+    values_kept: usize,
+    /// Senders waiting for room, and the places kept for them.
+    givers: Queue,
+    places_kept: usize,
 }
 
-struct Waiting {
-    /// Set, with the state locked, when the task is woken.
-    woken: AtomicBool,
-    waker: Option<Waker>,
+impl State {
+    /// The values that are kept for no one.
+    fn values(&self) -> usize {
+        self.items.len() - self.values_kept
+    }
+
+    /// The places that are free and kept for no one.
+    fn places(&self) -> usize {
+        self.room - self.items.len() - self.places_kept
+    }
+
+    fn put(&mut self, word: u64) {
+        self.items.push_back(word);
+        self.pass_value();
+    }
+
+    /// The first value, when the caller may have one.
+    fn pop(&mut self) -> Option<u64> {
+        let word = self.items.pop_front();
+        self.pass_place();
+        if self.senders == 0 && self.items.is_empty() {
+            // Those that found only values kept for others.
+            self.takers.wake_all();
+        }
+        word
+    }
+
+    /// Wakes the first receiver waiting, if there is a value for it.
+    fn pass_value(&mut self) {
+        if !self.takers.is_empty() && self.values() > 0 && self.takers.wake_first() {
+            self.values_kept += 1;
+        }
+    }
+
+    /// Wakes the first sender waiting, if there is a place for it.
+    fn pass_place(&mut self) {
+        if !self.givers.is_empty() && self.places() > 0 && self.givers.wake_first() {
+            self.places_kept += 1;
+        }
+    }
 }
 
 /// An end of a channel.
@@ -116,12 +157,12 @@ unsafe extern "C" fn drop_end(object: *mut Header, mode: u64) {
             if (*end).sender {
                 state.senders -= 1;
                 if state.senders == 0 {
-                    wake_all(&mut state.takers);
+                    state.takers.wake_all();
                 }
             } else {
                 state.receivers -= 1;
                 if state.receivers == 0 {
-                    wake_all(&mut state.givers);
+                    state.givers.wake_all();
                 }
             }
         }
@@ -153,8 +194,10 @@ pub extern "C" fn hex_channel_open(room: i64, objects: bool) -> *mut Header {
             room: room.max(1) as usize,
             senders: 1,
             receivers: 0,
-            takers: VecDeque::new(),
-            givers: VecDeque::new(),
+            takers: Queue::default(),
+            values_kept: 0,
+            givers: Queue::default(),
+            places_kept: 0,
         }),
         objects,
     });
@@ -333,27 +376,40 @@ fn send(channel: &Channel, word: u64) -> bool {
             unsafe { hex_dec(word as *mut Header) };
         }
     };
+    let mut before = None;
+    let mut state = channel.lock();
     loop {
-        let waiting = {
-            let mut state = channel.lock();
-            if state.receivers == 0 {
-                drop(state);
-                release(word);
-                return crate::scope::cancelled();
+        if state.receivers == 0 {
+            drop(state);
+            release(word);
+            return crate::scope::cancelled();
+        }
+        if state.places() > 0 {
+            state.put(word);
+            return false;
+        }
+        let waiting = state.givers.join(before.as_deref());
+        drop(state);
+        let went_on = waiting.wait();
+        state = channel.lock();
+        let turn = state.givers.leave(&waiting);
+        if turn == Turn::Handed {
+            state.places_kept -= 1;
+        }
+        if !went_on {
+            if turn != Turn::Waiting {
+                // Woken just as the cancellation came: pass the turn on.
+                state.pass_place();
             }
-            if state.items.len() < state.room {
-                state.items.push_back(word);
-                wake_one(&mut state.takers);
-                return false;
-            }
-            let waiting = Waiting::new();
-            state.givers.push_back(waiting.clone());
-            waiting
-        };
-        if !wait(channel, &waiting, |state| &mut state.givers) {
+            drop(state);
             release(word);
             return true;
         }
+        if turn == Turn::Handed && state.receivers > 0 {
+            state.put(word);
+            return false;
+        }
+        before = Some(waiting);
     }
 }
 
@@ -362,7 +418,7 @@ fn send(channel: &Channel, word: u64) -> bool {
 fn refusal(state: &State) -> Option<i64> {
     if state.receivers == 0 {
         Some(TRY_CLOSED)
-    } else if state.items.len() >= state.room {
+    } else if state.places() == 0 {
         Some(TRY_FULL)
     } else {
         None
@@ -372,15 +428,15 @@ fn refusal(state: &State) -> Option<i64> {
 /// Puts `word`, which the caller hands over, in the channel if there is
 /// room, never waiting: [`TRY_SENT`], [`TRY_FULL`] or [`TRY_CLOSED`]. A
 /// value that does not go in is released. A sender parked for room is not
-/// ahead of it, as a `send` that finds room is not (Rust's `try_send`).
+/// ahead of it, as a `send` that finds room is not (Rust's `try_send`),
+/// unless the place is kept for that sender.
 fn try_send(channel: &Channel, word: u64) -> i64 {
     let outcome = {
         let mut state = channel.lock();
         match refusal(&state) {
             Some(outcome) => outcome,
             None => {
-                state.items.push_back(word);
-                wake_one(&mut state.takers);
+                state.put(word);
                 return TRY_SENT;
             }
         }
@@ -403,83 +459,40 @@ fn set_status(status: i64) {
 /// The next value, or `None` when the channel is closed and empty or the
 /// task was cancelled, which [`STATUS`] tells.
 fn take(channel: &Channel) -> Option<u64> {
+    let mut before = None;
+    let mut state = channel.lock();
     loop {
-        let waiting = {
-            let mut state = channel.lock();
-            if let Some(word) = state.items.pop_front() {
-                wake_one(&mut state.givers);
-                set_status(GOT);
-                return Some(word);
+        if state.values() > 0 {
+            set_status(GOT);
+            return state.pop();
+        }
+        // Values that are kept may still go to this task, when one they
+        // are kept for is cancelled.
+        if state.senders == 0 && state.items.is_empty() {
+            set_status(CLOSED);
+            return None;
+        }
+        let waiting = state.takers.join(before.as_deref());
+        drop(state);
+        let went_on = waiting.wait();
+        state = channel.lock();
+        let turn = state.takers.leave(&waiting);
+        if turn == Turn::Handed {
+            state.values_kept -= 1;
+        }
+        if !went_on {
+            if turn != Turn::Waiting {
+                // Woken just as the cancellation came: pass the turn on.
+                state.pass_value();
             }
-            if state.senders == 0 {
-                set_status(CLOSED);
-                return None;
-            }
-            let waiting = Waiting::new();
-            state.takers.push_back(waiting.clone());
-            waiting
-        };
-        if !wait(channel, &waiting, |state| &mut state.takers) {
             set_status(CANCELLED);
             return None;
         }
-    }
-}
-
-impl Waiting {
-    fn new() -> Arc<Waiting> {
-        Arc::new(Waiting {
-            woken: AtomicBool::new(false),
-            waker: Waker::current(),
-        })
-    }
-}
-
-/// Parks until `waiting` is woken, then gives `true`; or until the task is
-/// cancelled, then leaves the queue `queue` picks and gives `false`.
-fn wait(
-    channel: &Channel,
-    waiting: &Arc<Waiting>,
-    queue: impl Fn(&mut State) -> &mut VecDeque<Arc<Waiting>>,
-) -> bool {
-    let woken = if waiting.waker.is_some() {
-        crate::scope::park_until(|| waiting.woken.load(Ordering::Acquire))
-    } else {
-        // Not a task of a scheduler: nothing can wake it.
-        while !waiting.woken.load(Ordering::Acquire) {
-            crate::sync::yield_now();
+        if turn == Turn::Handed {
+            set_status(GOT);
+            return state.pop();
         }
-        true
-    };
-    // The waker wakes this task with the state locked: taking the lock
-    // waits for that, so the task cannot end while it is being woken.
-    let mut state = channel.lock();
-    if woken {
-        return true;
-    }
-    let queue = queue(&mut state);
-    if waiting.woken.load(Ordering::Acquire) {
-        // Woken just as the cancellation came: pass the turn on.
-        wake_one(queue);
-    } else {
-        queue.retain(|w| !Arc::ptr_eq(w, waiting));
-    }
-    false
-}
-
-/// Wakes the first task of `queue`, with the state locked.
-fn wake_one(queue: &mut VecDeque<Arc<Waiting>>) {
-    if let Some(next) = queue.pop_front() {
-        next.woken.store(true, Ordering::Release);
-        if let Some(waker) = next.waker {
-            waker.wake();
-        }
-    }
-}
-
-fn wake_all(queue: &mut VecDeque<Arc<Waiting>>) {
-    while !queue.is_empty() {
-        wake_one(queue);
+        before = Some(waiting);
     }
 }
 
@@ -492,6 +505,8 @@ mod tests {
     use super::*;
     use crate::object::{hex_alloc, hex_inc, hex_is_unique};
     use crate::object::{live_objects, test_lock};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     #[test]
     fn values_in_order_then_the_end() {
@@ -644,6 +659,61 @@ mod tests {
             hex_dec(rx);
             hex_dec(tx);
         }
+        assert_eq!(live_objects(), live);
+    }
+
+    /// One task takes the only value and gives it back, again and again, as
+    /// a job does with a connection of a pool. Others that want it once have
+    /// it soon, though the first is always the quickest to take it (D451).
+    #[test]
+    fn a_task_that_waits_is_not_passed_over_for_good() {
+        const ROUNDS: usize = 400;
+        static USES: AtomicUsize = AtomicUsize::new(0);
+        static LATEST: AtomicUsize = AtomicUsize::new(0);
+        #[derive(Clone, Copy)]
+        struct Ends(*mut Header, *mut Header);
+        // SAFETY: an end is shared as it is made, and these outlive the run.
+        unsafe impl Send for Ends {}
+        impl Ends {
+            /// The value, and back with it after a while.
+            fn turn(self) {
+                // SAFETY: live ends.
+                unsafe {
+                    assert_eq!(hex_channel_take_word(self.1), 7);
+                    crate::reactor::sleep(Duration::from_micros(200));
+                    assert!(!hex_channel_send_word(self.0, 7));
+                }
+            }
+        }
+        let _lock = test_lock();
+        let live = live_objects();
+        let tx = hex_channel_open(1, false);
+        // SAFETY: a live sender, and at the end the test's own references.
+        unsafe {
+            let ends = Ends(tx, hex_channel_receiver(tx));
+            assert!(!hex_channel_send_word(tx, 7));
+            crate::sched::run(1, move || {
+                let spawn = |f: Box<dyn FnOnce() + Send>| crate::sched::spawn(f).unwrap();
+                spawn(Box::new(move || {
+                    for _ in 0..ROUNDS {
+                        ends.turn();
+                        USES.fetch_add(1, Ordering::AcqRel);
+                    }
+                }));
+                for _ in 0..3 {
+                    spawn(Box::new(move || {
+                        ends.turn();
+                        LATEST.fetch_max(USES.load(Ordering::Acquire), Ordering::AcqRel);
+                    }));
+                }
+            })
+            .unwrap();
+            hex_dec(ends.0);
+            hex_dec(ends.1);
+        }
+        assert_eq!(USES.load(Ordering::Acquire), ROUNDS);
+        let latest = LATEST.load(Ordering::Acquire);
+        assert!(latest < ROUNDS / 2, "the last had it after {latest} uses");
         assert_eq!(live_objects(), live);
     }
 }

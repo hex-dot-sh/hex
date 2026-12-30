@@ -11,11 +11,13 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::queue::{Queue, Turn, Waiting};
 use crate::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::sync::{now, Mutex, MutexGuard};
 use crate::task::Waker;
 
-/// One task at a time may hold it; others park until it is free.
+/// One task at a time may hold it; others park until it is free, or theirs
+/// ([`Queue`], D451).
 #[derive(Default)]
 pub struct Gate {
     state: Mutex<GateState>,
@@ -24,12 +26,7 @@ pub struct Gate {
 #[derive(Default)]
 struct GateState {
     held: bool,
-    waiting: VecDeque<Arc<Turn>>,
-}
-
-struct Turn {
-    woken: AtomicBool,
-    waker: Option<Waker>,
+    waiting: Queue,
 }
 
 /// The gate, free again when this is dropped, on whatever thread.
@@ -43,66 +40,55 @@ impl Gate {
     /// Takes the gate, or gives `None` when the task was cancelled while
     /// it waited.
     pub fn enter(&self) -> Option<Held<'_>> {
-        self.enter_when(|woken| crate::scope::park_until(woken))
+        self.enter_when(Waiting::wait)
     }
 
     /// Takes the gate, however long that is, also for a cancelled task.
     pub fn enter_always(&self) -> Held<'_> {
-        let waited = self.enter_when(|woken| {
-            while !woken() {
-                crate::task::park();
-            }
+        let entered = self.enter_when(|waiting| {
+            waiting.wait_always();
             true
         });
-        waited.expect("nothing stops this wait")
+        entered.expect("nothing stops this wait")
     }
 
-    /// Takes the gate; `park` waits until what it is given holds, or gives
-    /// `false` to stop waiting.
-    fn enter_when(&self, park: impl Fn(&mut dyn FnMut() -> bool) -> bool) -> Option<Held<'_>> {
+    /// Takes the gate; `wait` gives `false` when it stops waiting.
+    fn enter_when(&self, wait: impl Fn(&Waiting) -> bool) -> Option<Held<'_>> {
+        let mut before = None;
+        let mut state = self.lock_state();
         loop {
-            let turn = {
-                let mut state = self.lock_state();
-                if !state.held {
-                    state.held = true;
-                    return Some(Held(self));
+            if !state.held {
+                state.held = true;
+                return Some(Held(self));
+            }
+            let waiting = state.waiting.join(before.as_deref());
+            drop(state);
+            let went_on = wait(&waiting);
+            state = self.lock_state();
+            let turn = state.waiting.leave(&waiting);
+            if went_on && turn == Turn::Handed {
+                return Some(Held(self));
+            }
+            if !went_on {
+                if turn == Turn::Handed {
+                    state.held = false;
                 }
-                let turn = Arc::new(Turn {
-                    woken: AtomicBool::new(false),
-                    waker: Waker::current(),
-                });
-                state.waiting.push_back(turn.clone());
-                turn
-            };
-            let woken = if turn.waker.is_some() {
-                park(&mut || turn.woken.load(Ordering::Acquire))
-            } else {
-                while !turn.woken.load(Ordering::Acquire) {
-                    crate::sync::yield_now();
-                }
-                true
-            };
-            if !woken {
-                let mut state = self.lock_state();
-                if turn.woken.load(Ordering::Acquire) {
+                if turn != Turn::Waiting {
                     // Woken as the cancellation came: pass the turn on.
-                    wake_first(&mut state.waiting);
-                } else {
-                    state.waiting.retain(|t| !Arc::ptr_eq(t, &turn));
+                    state.pass();
                 }
                 return None;
             }
+            before = Some(waiting);
         }
     }
 }
 
-/// Wakes the first task that waits, under the gate's lock, which the task
-/// takes before it goes on.
-fn wake_first(waiting: &mut VecDeque<Arc<Turn>>) {
-    if let Some(next) = waiting.pop_front() {
-        next.woken.store(true, Ordering::Release);
-        if let Some(waker) = next.waker {
-            waker.wake();
+impl GateState {
+    /// Wakes the first task that waits, unless the gate is held again.
+    fn pass(&mut self) {
+        if !self.held {
+            self.held = self.waiting.wake_first();
         }
     }
 }
@@ -111,7 +97,7 @@ impl Drop for Held<'_> {
     fn drop(&mut self) {
         let mut state = self.0.lock_state();
         state.held = false;
-        wake_first(&mut state.waiting);
+        state.pass();
     }
 }
 
@@ -440,6 +426,44 @@ mod tests {
         })
         .unwrap();
         assert_eq!(DONE.load(Ordering::Acquire), 50);
+    }
+
+    /// A task that goes in again as soon as it is out does not keep the
+    /// others out for good (D451).
+    #[test]
+    fn a_task_that_waits_long_is_handed_the_gate() {
+        const ROUNDS: usize = 400;
+        static ENTERED: AtomicUsize = AtomicUsize::new(0);
+        static LATEST: AtomicUsize = AtomicUsize::new(0);
+        crate::sched::run(1, || {
+            let gate = Arc::new(Gate::default());
+            let often = gate.clone();
+            let inside = |gate: &Gate| {
+                let _held = gate.enter().unwrap();
+                crate::reactor::sleep(Duration::from_micros(200));
+            };
+            crate::sched::spawn(move || {
+                for _ in 0..ROUNDS {
+                    inside(&often);
+                    ENTERED.fetch_add(1, Ordering::AcqRel);
+                }
+            })
+            .unwrap();
+            for _ in 0..3 {
+                let gate = gate.clone();
+                crate::sched::spawn(move || {
+                    inside(&gate);
+                    LATEST.fetch_max(ENTERED.load(Ordering::Acquire), Ordering::AcqRel);
+                })
+                .unwrap();
+            }
+        })
+        .unwrap();
+        let latest = LATEST.load(Ordering::Acquire);
+        assert!(
+            latest < ROUNDS / 2,
+            "the last went in after {latest} others"
+        );
     }
 
     /// A cancelled task stops waiting, and the gate is not lost with it;

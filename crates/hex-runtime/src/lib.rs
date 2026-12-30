@@ -104,6 +104,7 @@ pub mod process;
 #[cfg_attr(windows, path = "windows/prof.rs")]
 #[allow(unsafe_code, reason = "walks the stack in a signal handler")]
 pub mod prof;
+mod queue;
 pub mod reactor;
 pub mod regex;
 #[allow(unsafe_code, reason = "switches between the stacks of tasks")]
