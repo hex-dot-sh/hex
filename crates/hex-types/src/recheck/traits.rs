@@ -175,9 +175,9 @@ impl Recheck<'_> {
         // both have to do.
         let own = (self.checked.types.get(&id))
             .is_some_and(|decl| decl.opaque && matches!(decl.body, DeclBody::Alias(_)))
-            && self.home(id) == self.file;
+            && self.sees_through(id);
         // What a type is made of in code of every file ([`EVERY_FILE`]).
-        let inside = self.file == EVERY_FILE || self.home(id) == self.file;
+        let inside = self.file == EVERY_FILE || self.sees_through(id);
         if let Some((record, map)) = self.impl_of(ty, |of| self.built_in(of) == Some(t)) {
             let conditions = self.conditions(record, &map, asked);
             if !own || conditions.is_err() {

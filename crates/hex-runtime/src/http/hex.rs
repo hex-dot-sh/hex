@@ -31,6 +31,8 @@ pub struct RawRequest {
 
 struct Inner {
     request: Request,
+    /// Made by the program, for `Http.test` say, and not read by a server.
+    made: bool,
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
@@ -47,18 +49,10 @@ struct Inner {
     refusal: u16,
 }
 
-impl Drop for Inner {
-    fn drop(&mut self) {
-        // Of a request that `Http.test` ran on a task that was cancelled.
-        for path in &self.temps {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-fn new_raw(request: Request) -> Own<Holding<RawRequest>> {
+fn new_raw(request: Request, made: bool) -> Own<Holding<RawRequest>> {
     let inner = Mutex::new(Inner {
         request,
+        made,
         status: 500,
         headers: Vec::new(),
         body: Vec::new(),
@@ -95,7 +89,7 @@ pub fn hex_http_raw_new(
     names: Items<'_, Text>,
     values: Items<'_, Text>,
 ) -> Own<Holding<RawRequest>> {
-    new_raw(Request {
+    let request = Request {
         method: method.to_string(),
         target: target.to_string(),
         headers: (names.iter().zip(values.iter()))
@@ -103,7 +97,8 @@ pub fn hex_http_raw_new(
             .collect(),
         body: body.to_vec(),
         streamed: false,
-    })
+    };
+    new_raw(request, true)
 }
 
 /// The body of the request, as bytes (T129).
@@ -439,17 +434,20 @@ fn read_whole(max: usize) -> (i64, Vec<u8>) {
 }
 
 /// Keeps `path`, a temporary file of the request's form, to be removed
-/// once its answer is written; or with `path` "", gives the paths kept so
-/// far and forgets them (D205).
+/// once its answer is written (D205), and gives it; or nothing when no
+/// server read the request, so that nothing would remove the file. With
+/// `path` "", gives the paths kept so far and forgets them.
 #[abi]
 pub fn hex_http_temps(raw: &Raw, path: &str) -> Own<Array<Text>> {
     with(raw, |inner| {
         if path.is_empty() {
             let temps = std::mem::take(&mut inner.temps);
             texts(temps.iter().map(String::as_str))
+        } else if inner.made {
+            texts([])
         } else {
             inner.temps.push(path.to_string());
-            texts([])
+            texts([path])
         }
     })
 }
@@ -717,7 +715,7 @@ fn answer_with(server: super::Server, limits: Limits, closure: Shared) -> std::i
 /// Runs the closure for one request.
 fn run(closure: &Shared, request: Request) -> Response {
     // The request is the raw request's from here on, not a copy (R17).
-    let raw = new_raw(request);
+    let raw = new_raw(request, false);
     // Everything the request allocates goes in an arena, freed in one step
     // once the answer is taken (T87, D65); the raw request is on the heap.
     let (finished, answer, method, target, later) = in_arena(|| {
@@ -938,7 +936,7 @@ mod tests {
             }
         });
         crate::sched::run(1, move || {
-            let raw = new_raw(request(true));
+            let raw = new_raw(request(true), false);
             let raw: Raw = raw.held().clone();
             let ended = Arc::new(AtomicBool::new(false));
             let check = || assert!(raw.inner.try_lock().is_ok(), "the request is locked");

@@ -43,6 +43,17 @@ impl Gate {
         self.enter_when(Waiting::wait)
     }
 
+    /// Takes the gate, also when the task is cancelled, unless another has it
+    /// then. For what tasks leave to do to whoever has it: each looks for it
+    /// with this once it is out, or did not go in, and of tasks that are
+    /// cancelled together the last one finds the gate free.
+    pub fn enter_or_leave_it(&self) -> Option<Held<'_>> {
+        self.enter().or_else(|| {
+            let mut state = self.lock_state();
+            (!std::mem::replace(&mut state.held, true)).then(|| Held(self))
+        })
+    }
+
     /// Takes the gate, however long that is, also for a cancelled task.
     pub fn enter_always(&self) -> Held<'_> {
         let entered = self.enter_when(|waiting| {

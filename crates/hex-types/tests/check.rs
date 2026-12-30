@@ -5076,6 +5076,8 @@ error: mismatched types
 6 | let ages: Map.t<name, int> = Map.fromEntries([("Ann", 30)])
   |           ---------------- expected because of this annotation
   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<name, int>`, found `Map.t<string, int>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:7:34
@@ -5083,6 +5085,8 @@ error: mismatched types
 7 | let names: option<Set.t<name>> = Some(Set.fromArray(["Ann"]))
   |            ------------------- expected because of this annotation
   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `option<Set.t<name>>`, found `option<Set.t<string>>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:8:38
@@ -5090,6 +5094,8 @@ error: mismatched types
 8 | let pairs: Map.t<(name, int), int> = Map.fromEntries([(("Ann", 1), 30)])
   |            ----------------------- expected because of this annotation
   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<(name, int), int>`, found `Map.t<(string, int), int>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 "#);
     let right = dump(&format!(
         r#"{types}let ages: Map.t<name, int> = Map.fromEntries([(named("Ann"), 30)])
@@ -5099,6 +5105,108 @@ let found = Map.get(ages, "ANN")
 "#
     ));
     assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_map_is_not_one_of_an_alias_through_a_trait_or_a_container() {
+    // The keys of a map that a trait's operation gives, and an `impl Hash`
+    // for a type that holds the alias, or that asks it for a trait of its
+    // own: a key was looked for by another `Hash` than it was put in with.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+trait Source<'k> = { let all: self => Map.t<'k, int> }
+type w = W(int)
+impl Source<string> for w = { let all = _ => Map.fromEntries([("Ann", 1)]) }
+let look = (k, x) => Map.get(Source.all(x), k)
+opaque type low = string
+type box<'a> = Box('a)
+impl Eq for box<low> = { let equal = (_, _) => true }
+impl Hash for box<low> = { let hash = _ => 1 }
+opaque type short = string
+trait Norm = { let norm: self => string }
+impl Norm for string = { let norm = s => s }
+impl Norm for short = { let norm = _ => "" }
+type pair<'a> = Pair('a, 'a)
+impl Eq for pair<'a> where 'a: Norm = { let equal = (_, _) => true }
+impl Hash for pair<'a> where 'a: Norm = { let hash = p => switch p { | Pair(a, _) => hash(Norm.norm(a)) } }
+opaque type plain = string
+impl Show for plain = { let show = _ => "plain" }
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (k: name) => look(k, W(1))
+let b = (m: Map.t<box<string>, int>): Map.t<box<low>, int> => m
+let c = (m: Map.t<pair<string>, int>): Map.t<pair<short>, int> => m
+"#
+    )), @r#"
+look: ('a, 'b) => option<int> where 'a: Eq, 'a: Hash, 'b: Source
+a: name => option<int>
+b: Map.t<box<string>, int> => Map.t<box<low>, int>
+c: Map.t<pair<string>, int> => Map.t<pair<short>, int>
+
+error: mismatched types
+  --> test.hex:21:30
+   |
+21 | let a = (k: name) => look(k, W(1))
+   |                      ---- the parameter's type comes from here
+   |                              ^^^^ `w` implements `Source<string>`, and this needs `Source<name>`
+   |
+   = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:22:63
+   |
+22 | let b = (m: Map.t<box<string>, int>): Map.t<box<low>, int> => m
+   |                                       -------------------- the return type is declared here
+   |                                                               ^ expected `Map.t<box<low>, int>`, found `Map.t<box<string>, int>`
+   |
+   = help: an `impl` makes `low` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:23:67
+   |
+23 | let c = (m: Map.t<pair<string>, int>): Map.t<pair<short>, int> => m
+   |                                        ----------------------- the return type is declared here
+   |                                                                   ^ expected `Map.t<pair<short>, int>`, found `Map.t<pair<string>, int>`
+   |
+   = help: an `impl` makes `short` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+"#);
+    let right = dump(&format!(
+        r#"{types}let a = (k: plain) => look(k, W(1))
+let b = (m: Map.t<box<string>, int>): Map.t<box<plain>, int> => m
+let c = (m: Map.t<pair<string>, int>): Map.t<pair<plain>, int> => m
+let d = (m: Map.t<string, int>): Map.t<plain, int> => m
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_type_variable_that_no_caller_can_choose() {
+    // The type of the function does not have the `'b` that a lambda in it
+    // names, so nothing said what it was, and the compiler stopped with an
+    // internal error. It is `unit`, as a type that nothing decides is.
+    insta::assert_snapshot!(dump(
+        r#"let first = (a: 'a): 'a => Iter.fromArray([])->Iter.reduce(a, (p: 'a, _: 'b) => p)
+trait Named = { let name: self => string }
+let named = (a: 'a): 'a =>
+  Iter.fromArray([])->Iter.reduce(a, (p: 'a, q: 'b) where 'b: Named => {
+    Console.log(Named.name(q))
+    p
+  })
+"#
+    ), @r#"
+first: 'a => 'a
+named: 'a => 'a
+
+error: cannot tell which type this is
+ --> test.hex:4:49
+  |
+4 |   Iter.fromArray([])->Iter.reduce(a, (p: 'a, q: 'b) where 'b: Named => {
+  |                                                 ^^ this needs a type that implements `Named`, but nothing says which
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+"#);
 }
 
 #[test]
@@ -5127,6 +5235,8 @@ error: mismatched types
 6 | let a = (x: index<int, string>): index<int, name> => x
   |                                  ---------------- the return type is declared here
   |                                                      ^ expected `index<int, name>`, found `index<int, string>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:7:44
@@ -5134,6 +5244,8 @@ error: mismatched types
 7 | let b = (x: outer<string>): outer<name> => x
   |                             ----------- the return type is declared here
   |                                            ^ expected `outer<name>`, found `outer<string>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:8:66
@@ -5141,6 +5253,8 @@ error: mismatched types
 8 | let c = (x: SharedMap.t<string, int>): SharedMap.t<name, int> => x
   |                                        ---------------------- the return type is declared here
   |                                                                  ^ expected `SharedMap.t<name, int>`, found `SharedMap.t<string, int>`
+  |
+  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
 "#);
     let right = dump(&format!(
         r#"{types}let a = (x: index<string, int>): index<name, int> => x
@@ -5204,6 +5318,7 @@ let e: both = (Center, 1)
 let f: res = Ok({name: "a", age: 1})
 let g = (x: option<maybe>): maybe => x ?? Some(0)
 let h = (~x: maybe=?, k: int) => (x ?? 0) + k
+let rec m = (~x: maybe=?, k: int): int => if k == 0 { x ?? 0 } else { m(~x=k, k - 1) }
 let i = (k: n) => {
   let mut t = 0
   for i in k downto 0 { t = t + i }

@@ -602,7 +602,7 @@ impl Ws {
         }
         let bytes = frame(opcode, payload);
         let Some(held) = self.gate.enter() else {
-            return;
+            return self.write_close(false);
         };
         // The close may have gone out while this one waited.
         if !over() {
@@ -642,7 +642,8 @@ impl Ws {
     /// Writes the close frame, if one was asked for, or waits until the task
     /// that writes it has. A task that is cancelled does not wait for the
     /// gate, unless it is to `always`, and then the one that has it writes
-    /// the frame, once it is through: each looks after it has left.
+    /// the frame, once it is through: each looks after it has left, or was
+    /// given the gate and did not take it, as when all of them are cancelled.
     fn write_close(&self, always: bool) {
         {
             let flags = self.flags();
@@ -652,7 +653,7 @@ impl Ws {
         }
         let held = match always {
             true => Some(self.gate.enter_always()),
-            false => self.gate.enter(),
+            false => self.gate.enter_or_leave_it(),
         };
         let Some(_held) = held else {
             return;

@@ -53,13 +53,13 @@ pub const HEADER_AT: usize = STACK_ALIGN - HEADER_SIZE;
 pub const STACK_FLOOR: usize = STACK_ALIGN - STACK_SIZE;
 
 /// The bytes at the start of a region that may not be touched: all below
-/// the stack.
-#[cfg(not(feature = "asan"))]
+/// the stack. Windows guards its stacks itself.
+#[cfg(all(unix, not(feature = "asan")))]
 const GUARD: usize = STACK_FLOOR;
 /// Less of them under AddressSanitizer (D421): the runtime's functions then
 /// have frames several times larger, for which [`RED_ZONE`], a constant in
 /// compiled code, is not enough.
-#[cfg(feature = "asan")]
+#[cfg(all(unix, feature = "asan"))]
 const GUARD: usize = 64 << 10;
 
 /// The room a function may still need when it starts (D46): its frame,

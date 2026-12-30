@@ -282,7 +282,9 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 /// holds it. Gives the guard, whose release releases the lock. It holds
 /// nothing ([`hex_shared_holds`]) when the task is cancelled, before or
 /// while it waits, and the stdlib then unwinds; or when the task holds
-/// the lock already, and the stdlib then panics (R21).
+/// the lock already, and the stdlib then panics (R21). Steady code
+/// ([`crate::scope::hex_task_steady`]) of a cancelled task gets a lock that
+/// is free: it is giving back what it took, and would stop halfway.
 ///
 /// # Safety
 ///
@@ -292,7 +294,7 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
     // SAFETY: a live cell.
     let cell = unsafe { self::cell(object) };
     let mut held = acquire(cell);
-    if held && crate::scope::cancelled() {
+    if held && crate::scope::cancelled() && !crate::task::is_steady() {
         // Cancelled before `f` runs: it never does.
         release(cell);
         held = false;

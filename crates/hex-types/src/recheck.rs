@@ -168,8 +168,18 @@ impl<'a> Recheck<'a> {
         let DeclBody::Alias(body) = &decl.body else {
             return None;
         };
-        (!decl.opaque || self.file == EVERY_FILE || self.home(*id) == self.file)
+        (!decl.opaque || self.file == EVERY_FILE || self.sees_through(*id))
             .then(|| substitute(body, &decl.args_map(args)))
+    }
+
+    /// Whether this file sees what the `opaque` alias `id` stands for: that
+    /// of its declaration does, and the test file of its module.
+    fn sees_through(&self, id: DefId) -> bool {
+        let home = self.home(id);
+        let module = |file: u32| self.res.files.iter().find(|f| f.id == file).map(|f| f.def);
+        home == self.file
+            || self.tests.iter().any(|(_, test)| *test == self.file)
+                && module(home).is_some_and(|tested| module(self.file) == Some(tested))
     }
 
     /// The file that sees through the `opaque` alias `id`: where it is
@@ -1740,6 +1750,7 @@ impl<'a> Recheck<'a> {
     /// arguments have the types of its parameters, at that place.
     fn attributes(&mut self) {
         for (type_def, records) in &self.checked.derive_attrs {
+            self.file = self.home(*type_def);
             for record in records {
                 self.attribute = Some(record);
                 let having = record.params.iter().map(|v| (*v, None)).collect();

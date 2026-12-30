@@ -19589,9 +19589,8 @@ fn forms_and_json_in_http_test() {
     // T215 (stdlib §5, D205–D207): `Http.Request.jsonAs` reads a body into
     // a type with `@deriving(Json)` and its error names the field that is
     // wrong; `Http.json` writes one. `formData` gives the files of a form
-    // that `Http.Request.post(~form)` sends, one and many, keeps a file
-    // over 64 KB in a temporary file (in the memory folder here) and
-    // removes it once the answer is written; `~maxFiles` and `~maxBytes`
+    // that `Http.Request.post(~form)` sends, one and many, all in memory, as
+    // the request is; `~maxFiles` and `~maxBytes`
     // refuse with 413, another content type with 415, and a router
     // without `~onError` answers those itself.
     let run = run(
@@ -20414,6 +20413,51 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         "late\nlate\nError({message: \"cannot open it\"})\nOk(4)\n\
          late\n[[Int(2)]]\nError(\"the transaction has ended\")\n"
     );
+}
+
+#[test]
+fn a_cancelled_task_that_undoes_something_takes_a_free_lock() {
+    // `Shared.modify` stopped in a cancelled task also where it undoes what
+    // the task did, so the driver of a database never got to end the
+    // transaction: a pool of Postgres lost a connection for good each time,
+    // and after `max` of them every query waited forever.
+    let run = run(
+        "sqlundo",
+        r##"let no = (): result<'a, Sql.sqlError> => Error(Sql.Connection("no"))
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let ends = Shared.make([])
+  let tx: Sql.t<int> = {
+    dialect: "mine",
+    execute: (_, _, _) => no(),
+    executeMultiple: _ => no(),
+    begin: no,
+    close: () => (),
+  }
+  let db = {...tx, begin: () => Ok((tx, commit => {
+    ends->Shared.modify((mut e) => e->Array.push(commit))
+    let _ = ends->Shared.update(e => e->Array.concat([!commit]))
+    Ok()
+  }))}
+  let late = Task.timeout(~ms=20, () => db->Sql.transaction(_ => {
+    Task.sleep(~ms=60000)
+    if true { Ok() } else { Error("") }
+  }))
+  Console.log((late->Result.isError, ends->Shared.get))
+  // Code of the program's own does not start another update.
+  let started = Shared.make(0)
+  let _ = Task.timeout(~ms=20, () => while true {
+    let _ = Task.isolate(() => while true { let _ = started->Shared.modify((mut n) => n = n + 1) })
+  })
+  let was = started->Shared.get
+  Task.sleep(~ms=20)
+  Console.log((was > 0, started->Shared.get == was))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "(true, [false, true])\n(true, true)\n");
 }
 
 #[test]
@@ -23369,6 +23413,10 @@ fn limits_of_a_database_that_no_program_reaches() {
     let url = `postgres://postgres@127.0.0.1:1/x?connect_timeout=${seconds}`
     Console.log(`${Postgres.connect(url)->Result.map(_ => ())}`)
   }
+  // What came after a zero was read as the server's own settings.
+  for place in ["u%00x:p@127.0.0.1:1/d", "u:p%00@127.0.0.1:1/d", "u:p@127.0.0.1:1/d%00search_path%00x"] {
+    Console.log(`${Postgres.connect(`postgres://${place}`)->Result.map(_ => ())}`)
+  }
   Ok()
 }
 "#,
@@ -23380,6 +23428,9 @@ Ok(1)
 Error(connect_timeout=x is not a number of seconds)
 Error(connect_timeout=9999999999 is not a number of seconds)
 Error(connect_timeout=99999999999999999999 is not a number of seconds)
+Error(the user in the URL has U+0000 in it, which PostgreSQL does not take)
+Error(the password in the URL has U+0000 in it, which PostgreSQL does not take)
+Error(the database in the URL has U+0000 in it, which PostgreSQL does not take)
 "#);
 }
 
@@ -34276,6 +34327,166 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
 [bad]
 13
 "#);
+}
+
+#[test]
+fn an_alias_is_a_value_of_a_query_in_its_file() {
+    // `i.id == k` was refused, as `cents` is not the type of a column.
+    let rows = run(
+        "aliasquery",
+        r#"opaque type cents = int
+opaque type name = string
+@deriving(Query.Table)
+@name("items")
+type item = {@primary id: int, note: option<string>}
+let byId = (k: cents) => items->Query.filter(i => i.id == k)
+let noted = (n: option<name>) => items->Query.filter(i => i.note == n)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table items (id integer primary key, note text)")
+  try db->Sql.executeMultiple("insert into items values (3, 'x'), (4, null)")
+  Console.log(try db->Query.all(byId(3)))
+  Console.log(try db->Query.all(noted(None)))
+  Console.log(try db->Query.all(noted(Some("x"))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(rows.stderr, "");
+    assert_eq!(
+        rows.stdout,
+        "[{id: 3, note: Some(\"x\")}]\n[{id: 4, note: None}]\n[{id: 3, note: Some(\"x\")}]\n"
+    );
+}
+
+#[test]
+fn a_test_file_sees_through_the_aliases_of_its_module() {
+    // It built the constructors of an `opaque` type, and `mk(1) + 1` and
+    // `let a: money = 5` were refused.
+    let run = hex_test(
+        "aliastest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/A.hex",
+                r#"pub opaque type money = int
+impl Eq for money = { let equal = (_, _) => true }
+pub let mk = (n: int): money => n
+let inside = (): (bool, bool) => (mk(1) == mk(2), [mk(1)] == [mk(2)])
+opaque type mine = string
+let shout = (m: mine): string => String.toUpperCase(m)
+"#,
+            ),
+            (
+                "src/A.test.hex",
+                r#"let testPlus = () => Test.equal(mk(1) + mk(2), 3)
+let testOpen = () => {
+  let a: money = 5
+  let m: mine = "x"
+  Test.equal(a == 6, false)
+  Test.equal(shout(m), "X")
+  // As in the module: the `impl` counts inside another type alone.
+  Test.equal((mk(1) == mk(2), [mk(1)] == [mk(2)]), inside())
+}
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    // That of another module does not.
+    let bad = hex_test(
+        "aliasothertest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/A.hex",
+                "pub opaque type money = int\npub let mk = (n: int): money => n\n",
+            ),
+            ("src/B.hex", "pub let one = 1\n"),
+            (
+                "src/B.test.hex",
+                "let testPlus = () => Test.equal(A.mk(1) + 1, 2)\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(bad.status, 1, "{}", bad.stdout);
+    assert!(bad.stderr.contains("A.money"), "{}", bad.stderr);
+}
+
+#[test]
+fn an_attribute_takes_what_the_alias_of_its_field_stands_for() {
+    // The second checker looked at it from the derive's file, which does not
+    // see through the alias: "the types of this program do not agree".
+    let checked = run(
+        "aliasattr",
+        r#"opaque type money = int
+@deriving(Validate)
+type item = {
+  @min(3) @max(9) price: money,
+  @with(n => if n > 0 { Ok() } else { Error("low") }) left: money,
+  @min(1) rest?: money,
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let broken = (i: item) => Validate.check(i)->Result.mapError(es => es->Array.map(e => e.path))
+  Console.log(broken({price: 2, left: 0, rest: 0}))
+  Console.log(broken({price: 3, left: 1}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(checked.stderr, "");
+    assert_eq!(
+        checked.stdout,
+        "Error([\"$.price\", \"$.left\", \"$.rest\"])\nOk({price: 3, left: 1, rest: None})\n"
+    );
+}
+
+#[test]
+fn a_form_of_a_request_without_a_server_keeps_its_files() {
+    // A file above 64 KB went to a temporary one, which nothing removed once
+    // no server answered the request; then the request's last use did, before
+    // the form's. `Http.test` removed it before the body was read.
+    let dir = workdir("formalone-tmp");
+    let forms = run_with_env(
+        "formalone",
+        r#"let sent = (): Http.request => {
+  let doc = Form.makeFile("doc", Bytes.fromString("x"->String.repeat(100_000)), ~filename="big.bin")
+  Http.Request.post("/f", ~form=Form.fromEntries([("a", "1")])->Form.appendFile(doc))
+}
+let read = (form: Form.t): string =>
+  switch form->Form.getFile("doc") {
+  | Some(file) => `${Form.bytes(file)->Result.map(Bytes.length)}`
+  | None => "no file"
+  }
+let streamed = (): Http.router<Http.httpError> => Http.router()->Http.post("/f", req => {
+  let form = try req->Http.Request.formData
+  let (tx, rx) = Channel.bounded(1)
+  Ok(Http.stream(rx, ~feed=() => tx->Channel.send(Bytes.fromString(read(form)))))
+})
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let form = Http.Request.formData(sent())
+  Console.log(form->Result.map(read))
+  Console.log(Http.test(streamed(), sent())->Http.Response.text)
+  Console.log(try Fs.readDir(Env.get("TMPDIR") ?? "/tmp"))
+  Ok()
+}
+"#,
+        &[],
+        &[("TMPDIR", dir.to_str().unwrap())],
+    );
+    assert_eq!(forms.stderr, "");
+    assert_eq!(forms.stdout, "Ok(\"Ok(100000)\")\nOk(100000)\n[]\n");
 }
 
 #[test]

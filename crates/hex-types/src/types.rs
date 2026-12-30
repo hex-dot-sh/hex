@@ -548,6 +548,14 @@ pub enum Mismatch {
     /// More than one `impl` of `missing` could cover `ty`, which inference
     /// left partly open.
     Ambiguous { ty: Type, missing: DefId },
+    /// `ty` implements `of` with the arguments `known`, and not with `args`,
+    /// which the code needs.
+    Args {
+        ty: Type,
+        of: DefId,
+        known: Vec<Type>,
+        args: Vec<Type>,
+    },
 }
 
 /// An `impl` of a declared trait as unification sees it (T100): the type
@@ -792,6 +800,14 @@ pub struct Subst {
     /// `opaque` alias with its own is none of what the alias stands for, in
     /// its file either.
     pub hashed: HashMap<DefId, Vec<usize>>,
+    /// The same for the declared traits: those of a trait's arguments that
+    /// are a key in what its operations take or give, and whether the type
+    /// that has the trait is one.
+    hashed_by: HashMap<DefId, (bool, Vec<usize>)>,
+    /// The types that an `impl` of `Eq` or `Hash` names in what it is for,
+    /// or one of a trait that such an `impl` asks for: only those can be
+    /// hashed or compared otherwise than what they stand for.
+    distinct: HashSet<DefId>,
     /// How many of those arguments [`Subst::unify`] is in.
     keys: usize,
     look: Look,
@@ -1024,7 +1040,7 @@ impl Subst {
                 let info = self.var_mut(var.0 as usize);
                 if let Some((_, known)) = info.declared.iter().find(|(d, _)| *d == missing) {
                     let known = known.clone();
-                    return self.unify_all(&known, args);
+                    return self.unify_args(&ty, missing, &known, args);
                 }
                 if info.rigid.is_some() {
                     return Err(Mismatch::Declared { ty, missing });
@@ -1063,9 +1079,15 @@ impl Subst {
                 }
                 self.asking += 1;
                 let (instance, known) = self.instantiate_head(&head, origin);
+                let keys = std::mem::take(&mut self.keys);
+                let key = self
+                    .hashed_by
+                    .get(&missing)
+                    .is_some_and(|(is_key, _)| *is_key);
                 let result = self
-                    .unify(&instance, &ty)
-                    .and_then(|()| self.unify_all(&known, args));
+                    .unify_at(key, &instance, &ty)
+                    .and_then(|()| self.unify_args(&ty, missing, &known, args));
+                self.keys = keys;
                 self.asking -= 1;
                 result
             }
@@ -1080,9 +1102,27 @@ impl Subst {
         (substitute(&head.scheme.ty, &fresh), args)
     }
 
-    fn unify_all(&mut self, xs: &[Type], ys: &[Type]) -> Result<(), Mismatch> {
-        for (x, y) in xs.iter().zip(ys) {
-            self.unify(x, y)?;
+    /// Makes `args` the arguments `known` of the trait `of`, as `ty`
+    /// implements it.
+    fn unify_args(
+        &mut self,
+        ty: &Type,
+        of: DefId,
+        known: &[Type],
+        args: &[Type],
+    ) -> Result<(), Mismatch> {
+        for (i, (x, y)) in known.iter().zip(args).enumerate() {
+            let key = (self.hashed_by.get(&of)).is_some_and(|(_, keys)| keys.contains(&i));
+            self.unify_at(key, x, y)
+                .map_err(|mismatch| match mismatch {
+                    Mismatch::Types => Mismatch::Args {
+                        ty: ty.clone(),
+                        of,
+                        known: known.to_vec(),
+                        args: args.to_vec(),
+                    },
+                    mismatch => mismatch,
+                })?;
         }
         Ok(())
     }
@@ -1100,6 +1140,13 @@ impl Subst {
                 info.binding.is_none() && info.rigid.is_none()
             })
             .collect()
+    }
+
+    /// Makes `var`, which nothing decides, `ty`.
+    pub fn settle(&mut self, var: TyVar, ty: Type) {
+        if self.vars[var.0 as usize].binding.is_none() {
+            self.var_mut(var.0 as usize).binding = Some(ty);
+        }
     }
 
     /// Binds the open variables in `ty` to [`Type::Error`]: `ty` flows into
@@ -1505,6 +1552,8 @@ impl Subst {
                 // After an error the variable becomes `Error`, so the same
                 // mistake is not reported again at each use.
                 let mut result = Ok(());
+                // What is asked of a key is not itself a key.
+                let keys = std::mem::take(&mut self.keys);
                 // A trait's arguments may hold the variable itself: what is
                 // asked of `other` then asks more of the variable, or finds
                 // what it is.
@@ -1513,6 +1562,7 @@ impl Subst {
                     let info = &self.vars[var.0 as usize];
                     let (traits, origin) = (info.traits.without(asked), info.origin);
                     if info.binding.is_some() {
+                        self.keys = keys;
                         return self.unify(&Type::Var(*var), other);
                     } else if !traits.is_empty() {
                         asked = asked.union(traits);
@@ -1524,6 +1574,7 @@ impl Subst {
                         break;
                     }
                 }
+                self.keys = keys;
                 if answered > 0 && result.is_ok() && self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
@@ -1548,11 +1599,7 @@ impl Subst {
                 if c1 == c2 && args1.len() == args2.len() =>
             {
                 for (i, (x, y)) in args1.iter().zip(args2).enumerate() {
-                    let key = usize::from(self.is_key(c1, i));
-                    self.keys += key;
-                    let fits = self.unify(x, y);
-                    self.keys -= key;
-                    fits?;
+                    self.unify_at(self.is_key(c1, i), x, y)?;
                 }
                 Ok(())
             }
@@ -1575,6 +1622,14 @@ impl Subst {
                 (None, None) => Err(Mismatch::Types),
             },
         }
+    }
+
+    /// [`Subst::unify`] of two arguments that are a `key`, or not.
+    fn unify_at(&mut self, key: bool, x: &Type, y: &Type) -> Result<(), Mismatch> {
+        self.keys += usize::from(key);
+        let fits = self.unify(x, y);
+        self.keys -= usize::from(key);
+        fits
     }
 
     /// Whether values of `con` are laid out by the hash of its argument `i`
@@ -1633,13 +1688,97 @@ impl Subst {
         }
     }
 
-    /// Whether `ty` is an `opaque` alias of this file that is not hashed or
-    /// not compared as what it stands for.
+    /// Finds the arguments of the declared traits that are a key in what
+    /// their operations take or give, after [`Subst::mark_hashed`]: each of
+    /// `traits` with its type, its parameters and those operations.
+    pub fn mark_hashed_by(&mut self, traits: &[(DefId, TyVar, &[TyVar], Vec<&Type>)]) {
+        loop {
+            let mut changed = false;
+            for (id, of, params, operations) in traits {
+                let mut vars = Vec::new();
+                (operations.iter()).for_each(|ty| self.key_vars(ty, false, &mut vars));
+                // A trait that an operation asks of a type of its own.
+                for ty in operations {
+                    let mut asked = Vec::new();
+                    collect_vars(ty, &mut asked);
+                    for (t, args) in asked.iter().flat_map(|var| self.declared(*var)) {
+                        let keys = self.hashed_by.get(t).map_or(&[][..], |(_, keys)| keys);
+                        (keys.iter().filter_map(|i| args.get(*i)))
+                            .for_each(|arg| self.key_vars(arg, true, &mut vars));
+                    }
+                }
+                let keys: Vec<usize> = (params.iter().enumerate())
+                    .filter(|(_, var)| vars.contains(*var))
+                    .map(|(i, _)| i)
+                    .collect();
+                let found = (vars.contains(of), keys);
+                if found != (false, Vec::new()) && self.hashed_by.get(id) != Some(&found) {
+                    self.hashed_by.insert(*id, found);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// Finds [`Subst::distinct`], from the `impl`s of all files.
+    pub fn mark_distinct(&mut self) {
+        let mut built_in = Traits::of(&[Trait::Eq, Trait::Hash]);
+        let mut declared: HashSet<DefId> = HashSet::new();
+        loop {
+            let before = (built_in, declared.len());
+            let (mut more, mut named) = (Vec::new(), HashSet::new());
+            let (known, asked) = (built_in, declared.clone());
+            let theirs = (self.builtin_impls.iter())
+                .filter(|(t, _)| known.contains(*t))
+                .map(|(_, scheme)| (scheme, &[][..]));
+            let ours = (self.impls.iter())
+                .filter(|head| asked.contains(&head.trait_def))
+                .map(|head| (&head.scheme, &head.args[..]));
+            for (scheme, args) in theirs.chain(ours) {
+                for (_, traits) in &scheme.bounds {
+                    built_in = built_in.union(*traits);
+                }
+                more.extend(scheme.declared.iter().map(|(_, t, _)| *t));
+                std::iter::once(&scheme.ty)
+                    .chain(args)
+                    .for_each(|ty| named_in(ty, &mut named));
+            }
+            declared.extend(more);
+            if (built_in, declared.len()) == before {
+                self.distinct = named;
+                return;
+            }
+        }
+    }
+
+    /// Whether `ty` is an `opaque` alias of this file that may not be
+    /// hashed, or not compared, as what it stands for, alone or in a type
+    /// that holds it ([`Subst::distinct`]).
     fn own_hash(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Con(con, _) if self.transparent.contains_key(con))
-            && [Trait::Eq, Trait::Hash]
-                .into_iter()
-                .any(|t| self.builtin_impl(t, ty).is_some())
+        matches!(ty, Type::Con(TyCon::Named(id), _) if self.distinct.contains(id)
+            && self.transparent.contains_key(&TyCon::Named(*id)))
+    }
+
+    /// The `opaque` alias of this file that keeps `xs` and `ys` apart only
+    /// because it is in a key of theirs ([`Subst::own_hash`]).
+    pub fn kept_apart(&mut self, xs: &[Type], ys: &[Type]) -> Option<DefId> {
+        let mut named = HashSet::new();
+        for ty in xs.iter().chain(ys) {
+            named_in(&self.resolve(ty), &mut named);
+        }
+        named.retain(|id| {
+            self.distinct.contains(id) && self.transparent.contains_key(&TyCon::Named(*id))
+        });
+        let first = named.into_iter().min()?;
+        let distinct = std::mem::take(&mut self.distinct);
+        let saved = self.snapshot();
+        let fit = xs.iter().zip(ys).all(|(x, y)| self.unify(x, y).is_ok());
+        self.rollback(saved);
+        self.distinct = distinct;
+        fit.then_some(first)
     }
 
     /// Whether `var` occurs in `ty`. Also lowers the level of every
@@ -1940,6 +2079,24 @@ impl<'a> Printer<'a> {
             }
             Type::Error => "_".to_string(),
         }
+    }
+}
+
+/// Collects the declared types that `ty` names.
+fn named_in(ty: &Type, out: &mut HashSet<DefId>) {
+    match ty {
+        Type::Con(con, args) => {
+            if let TyCon::Named(id) = con {
+                out.insert(*id);
+            }
+            args.iter().for_each(|ty| named_in(ty, out));
+        }
+        Type::Tuple(items) => items.iter().for_each(|ty| named_in(ty, out)),
+        Type::Fun(params, ret) => {
+            params.iter().for_each(|param| named_in(&param.ty, out));
+            named_in(ret, out);
+        }
+        Type::Var(_) | Type::Error => {}
     }
 }
 

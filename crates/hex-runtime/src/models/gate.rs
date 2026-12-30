@@ -74,6 +74,66 @@ fn a_cancelled_task_wakes_the_next() {
     a_cancelled_task_passes_its_turn_on(EITHER[1]);
 }
 
+/// Tasks that leave something to do to whoever has the gate, each of which
+/// looks once it is out, or did not go in: as `write_close` of a WebSocket.
+/// Cancelled together, the last of them does it.
+fn what_cancelled_tasks_leave_is_done(fair: Duration) {
+    struct Left {
+        gate: Gate,
+        asked: AtomicBool,
+        done: AtomicUsize,
+    }
+    impl Left {
+        fn look(&self) {
+            if !self.asked.load(Ordering::Relaxed) {
+                return;
+            }
+            let held = self.gate.enter_or_leave_it();
+            if held.is_some() && self.asked.swap(false, Ordering::Relaxed) {
+                self.done.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    model(2, move || {
+        let left = Arc::new(Left {
+            gate: gate(fair),
+            asked: AtomicBool::new(false),
+            done: AtomicUsize::new(0),
+        });
+        let inside = left.clone();
+        run(move || {
+            let scope = Cancel::default();
+            let held = inside.gate.enter().unwrap();
+            for asks in [false, true] {
+                let (left, scope) = (inside.clone(), scope.clone());
+                spawn(move || {
+                    scope.run(|| {
+                        match asks {
+                            true => left.asked.store(true, Ordering::Relaxed),
+                            false => drop(left.gate.enter()),
+                        }
+                        left.look();
+                    })
+                });
+            }
+            scope.cancel();
+            drop(held);
+            scope.run(|| inside.look());
+        });
+        assert_eq!(left.done.load(Ordering::Relaxed), 1);
+    });
+}
+
+#[test]
+fn what_cancelled_tasks_leave_is_done_as_the_gate_is_handed() {
+    what_cancelled_tasks_leave_is_done(EITHER[0]);
+}
+
+#[test]
+fn what_cancelled_tasks_leave_is_done_as_the_gate_is_free() {
+    what_cancelled_tasks_leave_is_done(EITHER[1]);
+}
+
 /// Something one task has at a time, and the line for it.
 struct Only {
     taken: AtomicBool,

@@ -414,7 +414,8 @@ module Named = {
   }
 
   // Where the text of `E'...'` ends whose first character is at `i`. After
-  // white space with a new line, another quote goes on with it.
+  // white space and `--` comments with a new line, another quote goes on
+  // with it.
   let escaped = (b: bytes, i: int): int => {
     let mut end = quoted(b, i, 39, ~escapes=true)
     while true {
@@ -427,7 +428,7 @@ module Named = {
           next = next + 1
         } else if c == 32 || c == 9 || c == 11 || c == 12 {
           next = next + 1
-        } else if lines && c == 45 && at(b, next + 1) == 45 {
+        } else if c == 45 && at(b, next + 1) == 45 {
           next = lineEnd(b, next)
         } else {
           break
@@ -606,15 +607,29 @@ module Config = {
       }
     | None => None
     }
+    let password = decoded(u->Url.password)
+    let applicationName = param("application_name")->Option.getOr("")
+    // Each is written with a zero byte after it: what follows one inside
+    // would be read as other parameters.
+    for (what, text) in [
+      ("user", user),
+      ("password", password),
+      ("database", database),
+      ("application_name", applicationName),
+    ] {
+      if text->String.includes("\u{0}") {
+        return Error(`the ${what} in the URL has U+0000 in it, which PostgreSQL does not take`)
+      }
+    }
     let config: t = {
       host: if host == "" { "localhost" } else { host },
       port: u->Url.port->Option.getOr(5432),
       user,
-      password: decoded(u->Url.password),
+      password,
       database: if database == "" { user } else { database },
       tls,
       max,
-      applicationName: param("application_name")->Option.getOr(""),
+      applicationName,
       connectTimeout,
     }
     Ok(config)
@@ -1301,14 +1316,22 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
   // as each that was in use comes back.
   let settle = () =>
     if shut->Shared.get { pool->Sql.Pool.drain(Connection.close) }
+  // Ends the use of a connection that is of no more use. Closed, not only
+  // dropped: a `tx` kept somewhere may hold it still.
+  let drop = (conn: Connection.t): unit => {
+    Wire.end(conn.stream)
+    pool->Sql.Pool.release(conn, ~broken=true)
+  }
   let using = (
     f: Connection.t => result<'a, Sql.sqlError>,
-  ): result<'a, Sql.sqlError> => {
+  ): result<'a, Sql.sqlError> => Task.steady(() => {
     if shut->Shared.get { return Error(closed()) }
-    let answer = pool->Sql.Pool.use(conn => conn->alone(f(conn)))
+    let conn = try pool->Sql.Pool.connect
+    let answer = Task.undoing(() => conn->alone(f(conn)), () => drop(conn))
+    if brokenBy(answer) { drop(conn) } else { pool->Sql.Pool.release(conn) }
     settle()
     answer
-  }
+  })
   {
     dialect: "postgres",
     execute: (sql, args, named) => using(conn => run(conn, sql, args, named)),
@@ -1316,12 +1339,7 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     begin: () => {
       if shut->Shared.get { return Error(closed()) }
       let conn = try pool->Sql.Pool.connect
-      // Closed, not only dropped: a `tx` kept somewhere holds it still.
-      let drop = () => {
-        Wire.end(conn.stream)
-        pool->Sql.Pool.release(conn, ~broken=true)
-      }
-      switch Task.undoing(() => Connection.simple(conn, "BEGIN"), drop) {
+      switch Task.undoing(() => Connection.simple(conn, "BEGIN"), () => drop(conn)) {
       | Ok() => {
         let t = {conn, turn: Shared.make(0), state: Shared.make(Open)}
         let ended = Shared.make(false)
@@ -1333,15 +1351,15 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
             was
           })
           if again { return Error(Sql.Connection("the transaction has ended")) }
-          let (outcome, broken) = Task.undoing(() => t->ending(commit), drop)
-          if broken { drop() } else { pool->Sql.Pool.release(conn) }
+          let (outcome, broken) = Task.undoing(() => t->ending(commit), () => drop(conn))
+          if broken { drop(conn) } else { pool->Sql.Pool.release(conn) }
           settle()
           outcome
         }
         Ok((inTransaction(t), finish))
       }
       | Error(e) => {
-        if brokenBy(Error(e)) { drop() } else { pool->Sql.Pool.release(conn) }
+        if brokenBy(Error(e)) { drop(conn) } else { pool->Sql.Pool.release(conn) }
         settle()
         Error(e)
       }

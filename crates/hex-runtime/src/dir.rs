@@ -39,15 +39,24 @@ pub(crate) fn os(code: i32) -> std::io::Error {
     std::io::Error::from_raw_os_error(code)
 }
 
-/// What `look` finds at a path. macOS answers `EINVAL` for a moment while
-/// another link takes the place of one on the way: it looks again then.
+/// What `look` finds at a path. While another link takes the place of one on
+/// the way, the kernel fails for a moment though both lead to it: macOS with
+/// `EINVAL`, for as long as the rename goes on, and Linux on ext4 with
+/// `ENOENT`, in 1 of 26,000 opens beside a loop of renames. It looks again
+/// then; for a file that is not there that is twice more on Linux.
 pub(crate) fn past_links<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
-    let mut again = if cfg!(target_os = "macos") { 100 } else { 0 };
+    let (moment, mut again) = match std::env::consts::OS {
+        "macos" => (libc::EINVAL, 100),
+        "linux" => (libc::ENOENT, 2),
+        _ => (0, 0),
+    };
     loop {
         match look() {
-            Err(e) if again > 0 && e.raw_os_error() == Some(libc::EINVAL) => {
+            Err(e) if again > 0 && e.raw_os_error() == Some(moment) => {
                 again -= 1;
-                std::thread::yield_now();
+                if moment == libc::EINVAL {
+                    std::thread::yield_now();
+                }
             }
             found => return found,
         }
@@ -777,8 +786,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_that_another_replaces_leads_somewhere() {
-        // macOS fails for a moment, while the rename goes on: the file of a
-        // site was not found then, though it is there before and after.
+        // macOS and Linux fail for a moment, while the rename goes on: the
+        // file of a site was not found then, though it is there before and
+        // after.
         use std::os::unix::fs::symlink;
         let root = std::env::temp_dir().join(format!("hex-dir-swap-{}", std::process::id()));
         let _ = remove_tree(&root);

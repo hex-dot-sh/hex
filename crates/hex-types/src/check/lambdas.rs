@@ -249,10 +249,26 @@ impl Checker<'_> {
             self.out.def_types.get(id).map(|s| s.ty.clone())
         });
         let ty = match known {
-            Some(ty) => self.type_shape(&ty),
+            Some(ty) => self.seen_shape(&ty),
             None => TypeShape::Unknown,
         };
         Node { id, ty, kind }
+    }
+
+    /// The type `ty` as the database has it: an `opaque` alias that this
+    /// file sees through is what it stands for.
+    fn seen_shape(&mut self, ty: &Type) -> TypeShape {
+        let seen = self.seen_through(ty);
+        self.type_shape(&seen)
+    }
+
+    fn seen_through(&mut self, ty: &Type) -> Type {
+        match self.subst.represent(ty) {
+            Type::Con(con @ (TyCon::Option | TyCon::Array), args) => {
+                Type::Con(con, args.iter().map(|ty| self.seen_through(ty)).collect())
+            }
+            ty => ty,
+        }
     }
 
     /// Whether `expr` names a parameter of the lambdas around.
@@ -487,7 +503,7 @@ impl Checker<'_> {
             }
             Type::Con(TyCon::Option, args) if args.len() == 1 => {
                 match self.layout(&args[0], depth + 1) {
-                    Layout::Leaf(_) => Layout::Leaf(self.type_shape(&ty)),
+                    Layout::Leaf(_) => Layout::Leaf(self.seen_shape(&ty)),
                     inner => Layout::Option(Box::new(inner)),
                 }
             }
@@ -525,7 +541,7 @@ impl Checker<'_> {
                     _ => Layout::Leaf(self.type_shape(&ty)),
                 }
             }
-            _ => Layout::Leaf(self.type_shape(&ty)),
+            _ => Layout::Leaf(self.seen_shape(&ty)),
         }
     }
 
@@ -601,7 +617,7 @@ impl Checker<'_> {
             };
             ids.push(id);
             let ty = match types.get(i) {
-                Some(ty) => self.type_shape(ty),
+                Some(ty) => self.seen_shape(ty),
                 None => TypeShape::Unknown,
             };
             params.push((name, ty));

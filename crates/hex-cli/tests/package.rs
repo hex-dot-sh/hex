@@ -3931,6 +3931,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Console.log(db->Sql.execute(sql, [], ~named=[("id", Sql.Int(1))])->Result.map(rs => rs.rows))
   named("select E'a\\'b :id' as a, e'\\\\' as b, :id::int as c")
   named("select E'a\\'b'\n  -- :id '\n  '\\':id' as a, :id::int as b, 'c\\' as c, :id::int as d")
+  named("select E'a' -- b\n '\\' :id' as a, :id::int as b")
   named("select /* a /* b */ :id */ $é$ :id $é$ as a, $$:id$$ as b, :id::int as c")
   named("select 1 as a$b$, :id::int as \"c:id\", $b$ :id $b$ as d")
 
@@ -3968,8 +3969,33 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(until(1))
   Console.log((code(tx->Sql.execute("select 1", [])), code(db->Sql.execute("select 1", [])), code(finish(true))))
   Console.log(until(0))
-  watch->Sql.close
   Console.log(code(db.begin()->Result.map(_ => ())))
+
+  // A transaction whose task is cancelled gives its connection back, and so
+  // does a statement, whatever holds the connection still.
+  let one = try Postgres.connect(`${url}?application_name=hexclose&max=1`)
+  let kept: Shared.t<array<Postgres.t>> = Shared.make([])
+  let cut = (f: Postgres.t => result<unit, Sql.sqlError>): string => {
+    let late = Task.timeout(~ms=20, () => one->Sql.transaction(tx => {
+      kept->Shared.modify((mut k) => k->Array.push(tx))
+      f(tx)
+    }))
+    let next = Task.timeout(~ms=20_000, () => one->Sql.execute("select 1", []))
+    `${late->Result.isError} ${next->Result.map(code)}`
+  }
+  Console.log(cut(_ => {
+    Task.sleep(~ms=60_000)
+    Ok()
+  }))
+  Console.log(cut(tx => tx->Sql.execute("select pg_sleep(1)", [])->Result.map(_ => ())))
+  Console.log(until(1))
+  Console.log(one->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    tx->Sql.execute("select 1", [])
+  })->Result.isOk)
+  Console.log(Task.timeout(~ms=20, () => one->Sql.execute("select pg_sleep(1)", []))->Result.isError)
+  Console.log((until(0), kept->Shared.get->Array.length))
+  watch->Sql.close
   Ok()
 }
 "##;
@@ -4004,6 +4030,7 @@ connection
 connection
 Ok([[Text(\"a'b :id\"), Text(\"\\\\\"), Int(1)]])
 Ok([[Text(\"a'b':id\"), Int(1), Text(\"c\\\\\"), Int(1)]])
+Ok([[Text(\"a' :id\"), Int(1)]])
 Ok([[Text(\" :id \"), Text(\":id\"), Int(1)]])
 Ok([[Int(1), Int(1), Text(\" :id \")]])
 ok
@@ -4013,6 +4040,12 @@ true
 (\"ok\", \"connection\", \"ok\")
 true
 connection
+true Ok(\"ok\")
+true Ok(\"ok\")
+true
+true
+true
+(true, 3)
 ";
 
 #[test]

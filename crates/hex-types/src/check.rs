@@ -67,6 +67,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Severity, Span};
@@ -102,7 +103,7 @@ use crate::suggest::closest;
 use crate::types::{
     collect_vars, covers, holds_function, holds_no_eq, overlap, positional, substitute,
     CtorPayload, CtorType, DeclBody, FieldType, Held, ImplHead, Mismatch, Param, Printer, Scheme,
-    Subst, Trait, Traits, TyCon, TyVar, Type, TypeDecl,
+    Subst, Trait, Traits, Transparent, TyCon, TyVar, Type, TypeDecl,
 };
 
 /// The `let` level of a top-level binding's value, where the type variables
@@ -352,6 +353,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         subst: Subst::default(),
         out: Checked::default(),
         type_vars: HashMap::new(),
+        named_vars: Vec::new(),
         generic: HashSet::new(),
         literals: HashMap::new(),
         strings: HashMap::new(),
@@ -437,9 +439,19 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
     for (id, items) in files.clone() {
         checker.file = id;
         checker.declarations(items);
-        transparent.push(std::mem::take(&mut checker.subst.transparent));
+        transparent.push((id, std::mem::take(&mut checker.subst.transparent)));
     }
+    let transparent = checker.with_tested(transparent);
     checker.subst.mark_hashed(&checker.out.types);
+    let traits: Vec<_> = (checker.out.traits.iter())
+        .map(|(id, sig)| {
+            let operations = sig.members.iter().map(|(_, ty)| ty).collect();
+            (*id, sig.self_var, &sig.params[..], operations)
+        })
+        .collect();
+    checker.subst.mark_hashed_by(&traits);
+    checker.subst.mark_distinct();
+    checker.named_vars.clear();
     let mut seen_through = HashMap::new();
     for ((id, items), transparent) in files.zip(transparent) {
         checker.file = id;
@@ -623,6 +635,8 @@ struct Checker<'a> {
     out: Checked,
     /// The rigid variable for each `'a` of the current top-level item (D5).
     type_vars: HashMap<DefId, Type>,
+    /// The rigid variables that annotations inside values made, and where.
+    named_vars: Vec<(TyVar, Span)>,
     /// Variables that a `let` generalized; they never get a type.
     generic: HashSet<TyVar>,
     /// Number literals by span, for suggesting a suffix in a mismatch.
@@ -962,10 +976,17 @@ impl Checker<'_> {
     }
 
     /// Gives a type to every variable inference left open (D21.9): `unit`
-    /// when it satisfies the variable's traits, otherwise an error.
+    /// when it satisfies the variable's traits, otherwise an error. So too
+    /// each `'b` that an annotation in a function names and the function's
+    /// type does not: no caller can choose it.
     fn default_leftovers(&mut self) {
         let mut reported = HashSet::new();
-        for var in self.subst.unbound() {
+        let named: HashMap<TyVar, Span> =
+            std::mem::take(&mut self.named_vars).into_iter().collect();
+        let mut left = self.subst.unbound();
+        left.extend(named.keys().copied());
+        left.sort_unstable();
+        for var in left {
             if self.generic.contains(&var) {
                 continue;
             }
@@ -980,13 +1001,12 @@ impl Checker<'_> {
                 (_, Some(t)) => Err(t),
                 (Some(t), None) => Ok(*t),
                 (None, None) => {
-                    let unit = self.subst.unify(&Type::Var(var), &Type::unit());
-                    debug_assert!(unit.is_ok(), "`unit` has every trait asked for");
+                    self.subst.settle(var, Type::unit());
                     continue;
                 }
             };
-            self.subst.poison(&Type::Var(var));
-            let Some(span) = self.subst.origin(var) else {
+            self.subst.settle(var, Type::Error);
+            let Some(span) = self.subst.origin(var).or(named.get(&var).copied()) else {
                 continue;
             };
             if !reported.insert(span) {
@@ -1036,7 +1056,8 @@ impl Checker<'_> {
                 let help = match mismatch {
                     Mismatch::Rigid { var, other } => Some(self.rigid_help(var, &other)),
                     _ => self
-                        .number_help(span, expected, found)
+                        .key_help(from_ref(expected), from_ref(found))
+                        .or_else(|| self.number_help(span, expected, found))
                         .or_else(|| self.optional_help(expected, found))
                         .or_else(|| self.index_help(span, found))
                         .or_else(|| self.schema_help(expected, found))
@@ -1178,6 +1199,31 @@ impl Checker<'_> {
                     )
                 };
                 self.report(diagnostic.with_help(help));
+                false
+            }
+            Err(Mismatch::Args {
+                ty,
+                of,
+                known,
+                args,
+            }) => {
+                let label = self.res.trait_label(of);
+                let types: Vec<&Type> = std::iter::once(&ty).chain(&known).chain(&args).collect();
+                let shown = self.show(&types);
+                let (known_as, wanted) = shown[1..].split_at(known.len());
+                let (known_as, wanted) = (known_as.join(", "), wanted.join(", "));
+                let mut diagnostic =
+                    Diagnostic::error("mismatched types", span).with_label(format!(
+                        "`{}` implements `{label}<{known_as}>`, and this needs `{label}<{wanted}>`",
+                        shown[0]
+                    ));
+                if let Some(origin) = origin {
+                    diagnostic = diagnostic.with_secondary(origin.span, origin.label);
+                }
+                if let Some(help) = self.key_help(&known, &args) {
+                    diagnostic = diagnostic.with_help(help);
+                }
+                self.report(diagnostic);
                 false
             }
             Err(Mismatch::Ambiguous { ty, missing }) => {
@@ -1717,6 +1763,21 @@ impl Checker<'_> {
             }
         };
         self.report(error);
+    }
+
+    /// Why an `opaque` alias in `xs` is not what it stands for in `ys`, in
+    /// its own file too.
+    fn key_help(&mut self, xs: &[Type], ys: &[Type]) -> Option<String> {
+        let alias = self.subst.kept_apart(xs, ys)?;
+        let DeclBody::Alias(body) = self.out.types.get(&alias)?.body.clone() else {
+            return None;
+        };
+        let name = self.res.type_path(alias, self.file);
+        let [body] = self.show(&[&body]).try_into().expect("one");
+        Some(format!(
+            "an `impl` makes `{name}` equal or hashed in its own way, so as a key of a `Map` or \
+             a `Set` it is not `{body}`, in this file either; use one of them for all the keys"
+        ))
     }
 
     /// Why an annotation variable such as `'a` cannot be `other`.
@@ -3413,6 +3474,8 @@ impl Checker<'_> {
         let Some(var) = vars.into_iter().find(own) else {
             return;
         };
+        // It keeps its name for what is said of the value.
+        self.generic.insert(var);
         let [name] = self.show(&[&Type::Var(var)]).try_into().expect("one");
         // Without an annotation, where the value names the variable first.
         let written = || {
@@ -3521,37 +3584,41 @@ impl Checker<'_> {
     fn shape(&mut self, function: &Function) -> Type {
         // The errors in the annotations come with the function itself.
         let reported = self.out.diagnostics.len();
-        let mut written = |annotation: Option<&TypeExpr>| match annotation {
-            Some(annotation) => self.type_expr(annotation),
-            None => self.subst.fresh(),
+        let mut written = |annotation: Option<&TypeExpr>, optional: bool| {
+            let Some(annotation) = annotation else {
+                return self.subst.fresh();
+            };
+            let ty = self.type_expr(annotation);
+            if !optional {
+                return ty;
+            }
+            // What a caller gives for `~port: option<int>=?`.
+            match self.subst.represent(&ty) {
+                Type::Con(TyCon::Option, mut args) => args.remove(0),
+                _ => Type::Error,
+            }
         };
         let mut params = Vec::new();
         for param in &function.params {
             params.push(match &param.kind {
                 ParamKind::Positional { annotation, .. } => {
-                    Param::positional(written(annotation.as_ref()))
+                    Param::positional(written(annotation.as_ref(), false))
                 }
                 ParamKind::Labeled {
                     label,
                     annotation,
                     default,
                 } => {
-                    let ty = written(annotation.as_ref());
                     let optional = matches!(default, Some(ParamDefault::Optional));
                     Param {
                         label: Some(label.text.clone()),
                         optional: default.is_some(),
-                        ty: match ty {
-                            // What a caller gives for `~port: option<int>=?`.
-                            Type::Con(TyCon::Option, mut args) if optional => args.remove(0),
-                            _ if optional && annotation.is_some() => Type::Error,
-                            ty => ty,
-                        },
+                        ty: written(annotation.as_ref(), optional),
                     }
                 }
             });
         }
-        let ret = written(function.return_type.as_ref());
+        let ret = written(function.return_type.as_ref(), false);
         self.out.diagnostics.truncate(reported);
         Type::Fun(params, Box::new(ret))
     }
@@ -6033,6 +6100,24 @@ impl Checker<'_> {
         tests && own(self.file).is_some_and(|tested| own(file) == Some(tested))
     }
 
+    /// `transparent`, the `opaque` aliases that each file sees through, where
+    /// a test file has those of its module too.
+    fn with_tested(&mut self, transparent: Vec<(u32, Transparent)>) -> Vec<Transparent> {
+        let of_each = |checker: &mut Self, (id, own): &(u32, Transparent)| {
+            checker.file = *id;
+            let tested = (transparent.iter())
+                .filter(|(other, aliases)| !aliases.is_empty() && checker.sees_inside(*other));
+            let mut all = own.clone();
+            for (_, aliases) in tested {
+                all.extend(aliases.iter().map(|(con, body)| (*con, body.clone())));
+            }
+            all
+        };
+        (transparent.iter())
+            .map(|entry| of_each(self, entry))
+            .collect()
+    }
+
     /// Whether `id` is a type of the current file, or of the module whose
     /// test file this is.
     fn is_own(&self, id: DefId) -> bool {
@@ -6544,6 +6629,9 @@ impl Checker<'_> {
         let level = self.rigid_level(id);
         let var = self.subst.fresh_rigid(&self.res.def(id).name, level);
         self.type_vars.insert(id, var.clone());
+        if let (Type::Var(var), Some(span)) = (&var, self.res.def(id).span) {
+            self.named_vars.push((*var, span));
+        }
         var
     }
 

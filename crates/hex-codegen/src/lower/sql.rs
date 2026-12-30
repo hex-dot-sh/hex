@@ -70,6 +70,7 @@ impl Lowerer<'_> {
     }
 
     fn sql_form(&self, ty: &Type) -> Option<Form> {
+        let ty = &self.unfold(ty);
         if self.is_date(ty) {
             return Some(Form::Date);
         }

@@ -1600,7 +1600,6 @@ Http.test(app, Http.Request.get("/none")).status == 404
 pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let handle = pipeline(app)
   let answered = Task.isolate(() => handle(req))
-  removeTemps(req.raw)
   let broken = text("internal server error", ~status=500)
   let res = switch answered {
   | Ok(res) => if sendable(res) { res } else { broken }
@@ -2448,6 +2447,7 @@ pub module Request = {
     let mut size = 0
     let mut pieces: array<bytes> = []
     let mut disk: option<(string, Fs.file)> = None
+    let mut spills = true
     let mut reading = true
     while reading {
       switch formNext(reader) {
@@ -2485,9 +2485,14 @@ pub module Request = {
             }
           | None => {
             pieces->Array.push(piece)
-            if size > inMemory {
+            if spills && size > inMemory {
               let path = tempPath()
-              let _ = temps(req.raw, path)
+              // A request that no server read has its body in memory, and
+              // its files stay there: no answer would end a temporary one.
+              if Array.length(temps(req.raw, path)) == 0 {
+                spills = false
+                continue
+              }
               let file = switch Fs.openPrivate(path) {
               | Ok(file) => file
               | Error(e) => return Error(Io(`${e}`))

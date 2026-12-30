@@ -478,7 +478,7 @@ pub module Pool = {
     Task.steady(() => take(p))
 
   /**
-  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again. A connection is given back once: a second `release` of it panics.
+  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again. A connection is given back once, to its own pool, and not used after that: `use` sees to it. A second `release` panics while `c` is free, or when no connection is in use. Otherwise the pool takes `c` for a changed copy of one in use, or for the one that another task was given since.
 
   ## Examples
 

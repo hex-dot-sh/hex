@@ -43,6 +43,14 @@ impl Recheck<'_> {
                 continue;
             };
             let name = self.res.def(id).name.clone();
+            // One that the type of no function around it has: no caller can
+            // choose it, so it is `unit` wherever it is named.
+            let unchosen = *ty == Type::unit()
+                && (self.names.get(&id)).is_none_or(|known| *known == Type::unit());
+            if unchosen {
+                self.names.insert(id, Type::unit());
+                continue;
+            }
             if !matches!(ty, Type::Var(var) if self.quantified.contains(var)) {
                 let shown = self.show(&[ty]);
                 let message = format!("`{name}` is any type, but here it is `{}`", shown[0]);

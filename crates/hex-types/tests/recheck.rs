@@ -713,3 +713,16 @@ let g = (x: r, y: r) => x < y && hash([x]) == hash([y])
     );
     assert_eq!(program.reports(), "");
 }
+
+#[test]
+fn a_type_variable_that_no_caller_can_choose_is_unit() {
+    let program = Program::new(
+        r#"let first = (a: 'a): 'a => Iter.fromArray([])->Iter.reduce(a, (p: 'a, q: 'b) => {
+  let r: 'b = q
+  let _ = (r, (z: 'c) => z)
+  p
+})
+"#,
+    );
+    assert_eq!(program.reports(), "");
+}

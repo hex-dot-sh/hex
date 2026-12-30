@@ -14057,6 +14057,39 @@ dijawab D377 (`0.1.0-pre.1`).
   fungsi sembarang.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
+## [2026-12-30] D456. Alias di file test, variabel tipe yang tak terpilih, dan batas `Sql.Pool`
+- **Konteks:** temuan putaran kesebelas yang aturannya tidak ditulis di
+  dokumentasi.
+  1. File test sebuah modul melihat isi tipe `opaque` modulnya, tetapi alias
+     `opaque` di sana tetap tertutup bagi pemeriksa tipe, sementara generator
+     kode sudah menganggapnya terbuka.
+  2. Variabel tipe yang hanya disebut di anotasi sebuah lambda atau nilai
+     lokal, dan tidak dipilih siapa pun, menghentikan build dengan galat
+     internal.
+  3. `Map.t<string, int>` masih bisa menjadi `Map.t<name, int>` lewat argumen
+     sebuah trait, atau kalau `impl Hash` ditulis untuk tipe yang memuat
+     aliasnya (`box<name>`).
+  4. `Sql.Pool.release` yang kedua untuk koneksi yang sama masih diterima
+     kalau koneksi lain sedang dipinjam.
+  5. File dari formulir hilang sebelum dibaca kalau permintaannya tidak dibaca
+     server, dan di `Http.test` sebelum jawaban yang mengalir selesai.
+- **Yang dibuat:**
+  1. File test melihat alias modulnya seperti modul itu sendiri:
+     `Test.equal(cents(5) + 1, 6)`.
+  2. Variabel seperti itu menjadi `unit`, atau error yang jelas kalau ia
+     diminta punya trait yang tidak dimiliki `unit`.
+  3. Keduanya ditolak.
+  4. Tidak diubah, batasnya ditulis di dokumentasi `release`. Koneksi yang
+     dikembalikan boleh berupa salinan yang sudah berubah, jadi pool tidak bisa
+     membedakannya dari koneksi lain yang sedang dipinjam. Driver bawaan tidak
+     pernah mengembalikan dua kali.
+  5. File itu tetap di memori, karena badan permintaannya memang sudah di
+     memori.
+- **Pilihan lain untuk 4:** `Pool.connect` memberi tiket yang harus dibawa ke
+  `release`. Itu mengubah API semua driver, jadi tidak dilakukan tanpa
+  persetujuan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
 ## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
 - **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
   dengan "Can't handle guaranteed tail call under win64 yet", juga untuk
