@@ -1794,7 +1794,9 @@ impl<'a> Resolver<'a> {
         let first = segments.first()?;
         let (mut module, consumed) = match self.find(Ns::Module, &first.text) {
             Some(id) => {
-                if let Some(diagnostic) = self.test_item(id, Ns::Module, &first.text, first.span) {
+                let diagnostic = (self.test_item(id, Ns::Module, &first.text, first.span))
+                    .or_else(|| self.trait_or_module(id, first));
+                if let Some(diagnostic) = diagnostic {
                     self.report(diagnostic);
                     return None;
                 }
@@ -1817,6 +1819,45 @@ impl<'a> Resolver<'a> {
             module = self.member(module, &segments[..index], Ns::Module, name)?;
         }
         Some(module)
+    }
+
+    /// The error for `name`, found as a trait of the prelude, when a module
+    /// of the package or a dependency has the name too. Every file sees the
+    /// trait without naming its module, so `Hash.hash` would be the trait's
+    /// in spite of a `Hash.hex` beside the file, and nothing would say so.
+    fn trait_or_module(&mut self, id: DefId, name: &Name) -> Option<Diagnostic> {
+        let importer = self.package_of(self.file);
+        let prelude = self.scopes.first()?.modules.iter().any(|(_, m)| *m == id);
+        if !prelude || importer == STDLIB_PACKAGE {
+            return None;
+        }
+        let named = self.loader.dependency(importer, &name.text).is_some()
+            || self.loader.built_in(importer, &name.text).is_some();
+        let (label, help) = if named {
+            (
+                "a dependency or a module in `hex.toml` has this name too".to_string(),
+                "give it another name in `hex.toml`".to_string(),
+            )
+        } else {
+            let path: Vec<String> = (self.package_prefix().into_iter())
+                .chain([name.text.clone()])
+                .collect();
+            let (file, _) = self.loader.file(&path)?;
+            if stdlib::is_source(&file) {
+                return None;
+            }
+            let file = file.strip_prefix("./").unwrap_or(&file).to_string();
+            (
+                format!("`{file}` has this name too"),
+                "rename the file: every file sees the trait by this name".to_string(),
+            )
+        };
+        let message = format!("`{}` is both a built-in trait and a module", name.text);
+        Some(
+            Diagnostic::error(message, name.span)
+                .with_label(label)
+                .with_help(help),
+        )
     }
 
     /// Records what the module name `name` stands for, for an editor. Only

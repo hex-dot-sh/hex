@@ -519,6 +519,54 @@ fn a_file_of_the_package_hides_the_stdlib() {
 }
 
 #[test]
+fn a_module_named_like_a_built_in_trait() {
+    // Every file sees the trait `Hash` by its name, so `Hash.hash` was the
+    // trait's and `Hash.hex` was passed over without a word.
+    let hash = "pub let hash = (s: string): int => String.length(s)\n";
+    insta::assert_snapshot!(
+        program(
+            "let a = Hash.hash(\"four\")\n\
+             let b = (s: string) => {\n  open Hash\n  hash(s)\n}\n\
+             let c = (x: 'x): int where 'x: Hash => hash(x)\n",
+            &[("util/hash.hex", hash)],
+        ),
+        @r#"
+loaded: [core/prelude.hex]
+a: _
+b: string => int
+c: 'x => int where 'x: Hash
+
+error: `Hash` is both a built-in trait and a module
+ --> main.hex:1:9
+  |
+1 | let a = Hash.hash("four")
+  |         ^^^^ `util/hash.hex` has this name too
+  |
+  = help: rename the file: every file sees the trait by this name
+
+error: `Hash` is both a built-in trait and a module
+ --> main.hex:3:8
+  |
+3 |   open Hash
+  |        ^^^^ `util/hash.hex` has this name too
+  |
+  = help: rename the file: every file sees the trait by this name
+"#
+    );
+    // A module inside the file is nearer than the trait.
+    assert_eq!(
+        program(
+            &format!(
+                "module Hash = {{ {} }}\nlet a = Hash.hash(\"four\")\n",
+                hash.trim_end()
+            ),
+            &[("Other.hex", hash)],
+        ),
+        "loaded: [core/prelude.hex, core/Char.hex, core/Option.hex, core/String.hex]\na: int\n"
+    );
+}
+
+#[test]
 fn a_file_of_the_package_hides_a_derive() {
     // A derive is named like a module (D151): the package's own `Json`
     // declares none, and the attributes named after it belong to it.
