@@ -2161,11 +2161,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let ret = self.ret.clone();
                     self.cx.same_type(&ret, &given, at);
                 }
-                let value = match value {
-                    Some(v) => self.expr(v),
-                    None => self.unit(),
-                };
-                let left = self.return_(value);
+                match value {
+                    // A call in it is a tail call too, as in the last
+                    // expression of the function (§5).
+                    Some(v) => self.tail(v),
+                    None => {
+                        let unit = self.unit();
+                        self.return_(unit);
+                    }
+                }
+                self.dead = true;
+                let left = self.var(Ty::Unit);
                 self.never(left, expr.span)
             }
             ExprKind::Assign { target, value } => {

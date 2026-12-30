@@ -393,3 +393,30 @@ pub let main = (_args: array<string>): result<unit, string> => {
     let object = hex_codegen::llvm::object_for(&program(text), "main", target);
     assert!(object.is_ok_and(|object| !object.is_empty()));
 }
+
+#[test]
+fn a_tail_call_that_llvm_broke_is_made_again() {
+    // LLVM's own tail call pass makes a loop of `odd`, which calls itself
+    // and returns 1 whatever that gives, and then what it returns is no
+    // longer what `even` gives. LLVM ends the compiler for such a call.
+    let text = "let rec even = (n: int): int => {\n  \
+                if n <= 0 { return 1 }\n  \
+                if n % 3 == 0 { return odd(n - 1) }\n  \
+                even(n - 1)\n}\n\
+                and odd = (n: int): int => {\n  \
+                if n <= 0 { return 1 }\n  \
+                if n % 3 == 0 {\n    let _ = odd(n - 1)\n    return 1\n  }\n  \
+                even(n - 1)\n}\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(Int.toString(even(Array.length(args))))\n  Ok()\n}\n";
+    let ir = hex_codegen::llvm::optimized_ir(&program(text), "main").expect("compiles");
+    let odd = body(&ir, "_Main_odd");
+    let calls: Vec<&str> = (odd.lines())
+        .filter(|line| line.contains("call tailcc"))
+        .collect();
+    assert_eq!(calls.len(), 2, "{odd}");
+    assert!(!calls[0].contains("musttail"), "{odd}");
+    assert!(calls[1].contains("musttail call tailcc"), "{odd}");
+    assert!(ir.contains("\"disable-tail-calls\"=\"true\""), "{ir}");
+    hex_codegen::llvm::object(&program(text), "main").expect("LLVM compiles it");
+}

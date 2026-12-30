@@ -2349,6 +2349,94 @@ fn tail_calls_never_grow_the_stack() {
 }
 
 #[test]
+fn a_tail_call_in_a_returned_expression_never_grows_the_stack() {
+    let source = r#"let rec first = (n: int, sum: int): int => {
+  if n == 0 { return sum }
+  return if n % 2 == 0 { first(n - 1, sum + 1) } else { first(n - 1, sum) }
+}
+let rec second = (n: int): string => {
+  return switch n {
+  | 0 => "second"
+  | n => second(n - 1)
+  }
+}
+let rec third = (n: int): option<int> => {
+  return {
+    let next = n - 1
+    if next < 0 { Some(3) } else { third(next) }
+  }
+}
+let rec fourth = (n: int): bool => {
+  return n == 0 || fourth(n - 1)
+}
+let rec fifth = (n: int, found: option<int>): int => {
+  return if n > 0 { return fifth(n - 1, found) } else { found ?? fifth(n, Some(5)) }
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(first(3000000, 0))
+  Console.log(second(3000000))
+  Console.log(third(3000000))
+  Console.log(fourth(3000000))
+  Console.log(fifth(3000000, None))
+  Ok()
+}
+"#;
+    let run = run("returned-tail", source, &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        ("1500000\nsecond\nSome(3)\ntrue\n5\n", "")
+    );
+}
+
+#[test]
+fn a_call_of_itself_beside_a_tail_call_compiles() {
+    // LLVM 19 makes a loop of a function that calls itself and returns
+    // something else after it, and then breaks its tail calls to others:
+    // the release build ended with an "LLVM ERROR". The functions made again
+    // for that keep their tail calls: 3,000,000 deep.
+    let source = r#"let rec even = (n: int): int => {
+  if n <= 0 { return 1 }
+  if n % 3 == 0 { return odd(n - 1, 1) }
+  even(n - 1)
+}
+and odd = (n: int, a: int): int => {
+  if n <= 0 { return 1 }
+  if n % 3 == 0 { return if n > 9 { 1 } else { odd(n - 1, a) } }
+  even(n - 1)
+}
+let rec left = (n: int, seen: array<int>): int => {
+  if n <= 0 { return Array.length(seen) }
+  if n % 1000000 == 1 {
+    let _ = left(n - 2, [])
+    return 7
+  }
+  right(n - 1, seen)
+}
+and right = (n: int, seen: array<int>): int => {
+  if n == 5 {
+    let _ = right(4, [n])
+    return 40
+  }
+  left(n - 1, seen)
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let more = Array.length(args)
+  Console.log(even(40 + more))
+  Console.log(left(3000000 + more, [1, 2]))
+  Console.log(left(3000001 + more, [1, 2]))
+  Console.log(right(3000001 + more, [1, 2]))
+  Console.log(left(12 + more, []))
+  Ok()
+}
+"#;
+    let run = run("own-call", source, &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        ("1\n40\n7\n40\n40\n", "")
+    );
+}
+
+#[test]
 fn isolate_runs_on_the_calling_task() {
     // D366 (T457): `Task.isolate` runs `f` on the calling task, not on a
     // new one. An update of a cell that isolates an update of the same

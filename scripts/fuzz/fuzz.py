@@ -19,6 +19,8 @@ a build that fails and one that never ends are all found:
   numbers   numbers of every size, in records and variants (gen_numbers.py)
   params    functions of up to thirty parameters, on the stack when they do
             not fit in the registers (gen_params.py)
+  tails     functions that end in calls of each other, deeper than the stack
+            has room for (gen_tails.py)
   generics  the same code at types of every shape (gen_generics.py)
   derives   attributes read by a derive in another file, on fields of every
             type, generic, optional and copied ones too (gen_derives.py)
@@ -65,6 +67,7 @@ import gen_loops
 import gen_numbers
 import gen_params
 import gen_switches
+import gen_tails
 import gen_values
 import rebuilds
 
@@ -231,6 +234,7 @@ KINDS = {
     "loops": printing(gen_loops.program, 12),
     "numbers": printing(gen_numbers.program, 12),
     "params": printing(gen_params.program, 6),
+    "tails": printing(gen_tails.program, 4),
     "generics": printing(gen_generics.program, 4),
     "derives": gen_derives.check,
     "switches": gen_switches.check,

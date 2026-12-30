@@ -25,7 +25,7 @@
 //! Each IR variable is a stack slot, which LLVM's `mem2reg` turns into
 //! registers; a `bool` is an `i8`, as in the Cranelift backend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
@@ -51,8 +51,8 @@ use inkwell::targets::{
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
-    InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
+    AsValueRef, BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionOpcode, InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -123,7 +123,10 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
     let context = Context::create();
     let cpu = Cpu::of(goal);
-    let (gen, machine) = module(&context, program, name, &cpu, &Units::whole(program), 0)?;
+    let units = Units::whole(program);
+    let make = || module(&context, program, name, &cpu, &units, 0);
+    let (gen, machine) = make()?;
+    let gen = optimized(gen, &machine, make)?;
     compile(&gen, &machine)
 }
 
@@ -234,7 +237,8 @@ fn unit_object(
     old: &HashMap<[u8; 32], Vec<u8>>,
 ) -> Result<(Vec<u8>, Taken)> {
     let context = Context::create();
-    let (gen, machine) = module(&context, program, name, cpu, units, unit)?;
+    let make = || module(&context, program, name, cpu, units, unit);
+    let (gen, machine) = make()?;
     let mut hash = Sha256::new();
     let llvm = format!("{:?}", inkwell::support::get_llvm_version());
     for part in [COMPILED_AS, &llvm, &cpu.name, &cpu.features] {
@@ -254,7 +258,7 @@ fn unit_object(
         };
         return Ok((object.clone(), taken));
     }
-    let object = compile(&gen, &machine)?;
+    let object = compile(&optimized(gen, &machine, make)?, &machine)?;
     let taken = Taken {
         hit: None,
         new: Some((key, object.clone())),
@@ -262,9 +266,8 @@ fn unit_object(
     Ok((object, taken))
 }
 
-/// Optimizes the module and compiles it to an object file.
+/// Compiles the optimized module to an object file.
 fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
-    optimize(gen, machine)?;
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
         .map_err(|e| e.to_string())?;
@@ -295,29 +298,92 @@ pub fn ir_for(program: &Program, name: &str, goal: HexTarget) -> Result<String> 
 /// `--release` does: for tests of what LLVM makes of what is written.
 pub fn optimized_ir(program: &Program, name: &str) -> Result<String> {
     let context = Context::create();
-    let (gen, machine) = module(
-        &context,
-        program,
-        name,
-        &Cpu::of(HexTarget::host()),
-        &Units::whole(program),
-        0,
-    )?;
-    optimize(&gen, &machine)?;
+    let (cpu, units) = (Cpu::of(HexTarget::host()), Units::whole(program));
+    let make = || module(&context, program, name, &cpu, &units, 0);
+    let (gen, machine) = make()?;
+    let gen = optimized(gen, &machine, make)?;
     Ok(gen.module.print_to_string().to_string())
 }
 
-/// Runs the passes of `--release` over the module.
-fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
+/// `gen` after the passes of `--release`, or, when they broke a tail call
+/// in it ([`broken_tail_calls`]), what they make of a new one from `make`
+/// in which the functions with such a call keep the calls of themselves.
+/// Should that not be enough, which no program is known for, all do.
+fn optimized<'ctx>(
+    mut gen: Gen<'ctx>,
+    machine: &TargetMachine,
+    make: impl Fn() -> Result<(Gen<'ctx>, TargetMachine)>,
+) -> Result<Gen<'ctx>> {
     let passes = if sanitized() {
         "default<O2>,asan"
     } else {
         "default<O2>"
     };
-    gen.module
-        .run_passes(passes, machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())?;
-    keep_off_the_stack(gen)
+    let mut keep = HashSet::new();
+    let mut all = false;
+    loop {
+        (gen.module)
+            .run_passes(passes, machine, PassBuilderOptions::create())
+            .map_err(|e| e.to_string())?;
+        let broken = broken_tail_calls(&gen);
+        if broken.is_empty() {
+            keep_off_the_stack(&gen)?;
+            return Ok(gen);
+        }
+        if all {
+            return Err(format!("LLVM broke a tail call in {broken:?}"));
+        }
+        let before = keep.len();
+        keep.extend(broken);
+        all = keep.len() == before;
+        gen = make()?.0;
+        let keeps = gen
+            .context
+            .create_string_attribute("disable-tail-calls", "true");
+        for f in gen.module.get_functions() {
+            if f.count_basic_blocks() > 0 && (all || keep.contains(&name_of(f))) {
+                f.add_attribute(AttributeLoc::Function, keeps);
+            }
+        }
+    }
+}
+
+fn name_of(f: FunctionValue) -> String {
+    f.get_name().to_string_lossy().into_owned()
+}
+
+/// The functions with a `musttail` call whose result is not what the
+/// function returns straight after it, which LLVM cannot compile: it ends
+/// the whole compiler. The pass of LLVM 19 that makes a loop of a function
+/// that calls itself leaves such a call where the function also ends in a
+/// call to another one, and returns something else after a call to itself:
+/// that was no tail call, but its result was not needed.
+fn broken_tail_calls(gen: &Gen) -> Vec<String> {
+    let broken = |call: InstructionValue| {
+        let Ok(site) = CallSiteValue::try_from(call) else {
+            return false;
+        };
+        if site.get_tail_call_kind() != LLVMTailCallKind::LLVMTailCallKindMustTail {
+            return false;
+        }
+        let ret = call.get_next_instruction();
+        let Some(ret) = ret.filter(|r| r.get_opcode() == InstructionOpcode::Return) else {
+            return true;
+        };
+        match ret.get_operand(0).and_then(|o| o.value()) {
+            Some(value) => value.as_value_ref() != call.as_value_ref(),
+            None => false,
+        }
+    };
+    (gen.module.get_functions())
+        .filter(|f| {
+            let instructions = (f.get_basic_block_iter()).flat_map(|b| b.get_instructions());
+            instructions
+                .filter(|i| i.get_opcode() == InstructionOpcode::Call)
+                .any(broken)
+        })
+        .map(name_of)
+        .collect()
 }
 
 /// Sees to it that no `tailcc` function has arguments on the stack
