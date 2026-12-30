@@ -13354,4 +13354,13 @@ dijawab D377 (`0.1.0-pre.1`).
 - **4. `Game.quit` di iOS:** (a) tidak melakukan apa-apa; (b) menutup
   aplikasi, yang tidak dianjurkan Apple. **Usulan:** (a).
 - **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
-- **Status:** menunggu jawaban Damaera.
+- **Jawaban Damaera (2026-12-30):** setuju, semua sesuai usulan.
+- **Target dibuat (2026-12-30):** link lewat `clang` milik Xcode, dan crate
+  native memakai compiler yang sama. Runtime untuk iOS dibangun
+  `scripts/runtimes.sh` kalau disebut namanya. `scripts/ios.sh` menjalankan
+  program uji di simulator dan membandingkannya dengan di Mac; workflow
+  `ios.yml` melakukannya di GitHub.
+- **`#[start]` dibuat (2026-12-30):** atribut di `hex-ffi` untuk crate yang
+  menjalankan aplikasinya sendiri, dan `hex build` memberi tahu linker.
+- **Status:** diputuskan. Butir 1 dan bagian compiler dari butir 2 dibuat;
+  mesin game di iOS, butir 3 dan 4 belum.

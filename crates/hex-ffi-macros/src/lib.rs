@@ -26,6 +26,60 @@ pub fn opaque(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(attr, item, types::expand_opaque)
 }
 
+/// The function that starts the app on iOS, where the system, or a library
+/// such as SDL, wants to be first and to call the program itself (D462):
+///
+/// ```ignore
+/// #[start]
+/// fn start(argc: c_int, argv: *mut *mut c_char, program: Program) -> c_int {
+///     // SAFETY: `program` is the `main` that SDL asks for.
+///     unsafe { SDL_RunApp(argc, argv, Some(program), std::ptr::null_mut()) }
+/// }
+/// ```
+///
+/// It is given what the C `main` is, and the Hex program, which it calls once
+/// on the main thread. On other systems a program starts by itself, and the
+/// function is left out. One crate of a program can have it.
+#[proc_macro_attribute]
+pub fn start(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(attr, item, expand_start)
+}
+
+fn expand_start(item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
+    let func: syn::ItemFn = syn::parse2(item)?;
+    let sig = &func.sig;
+    let is_plain = sig.asyncness.is_none()
+        && sig.unsafety.is_none()
+        && sig.abi.is_none()
+        && sig.generics.params.is_empty();
+    if !is_plain || sig.inputs.len() != 3 || matches!(sig.output, syn::ReturnType::Default) {
+        return Err(syn::Error::new_spanned(
+            sig,
+            "write it as `fn start(argc: c_int, argv: *mut *mut c_char, \
+             program: hex_ffi::Program) -> c_int`",
+        ));
+    }
+    let name = &sig.ident;
+    Ok(quote! {
+        #[cfg(target_os = "ios")]
+        #func
+
+        #[cfg(target_os = "ios")]
+        const _: () = {
+            use ::std::ffi::{c_char, c_int};
+            extern "C" {
+                /// That of the Hex program.
+                fn main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+            }
+            /// Where the app begins, as `hex build` tells the linker.
+            #[no_mangle]
+            extern "C" fn hex_start_app(argc: c_int, argv: *mut *mut c_char) -> c_int {
+                #name(argc, argv, main)
+            }
+        };
+    })
+}
+
 fn finish(
     attr: TokenStream,
     item: TokenStream,
@@ -684,6 +738,27 @@ mod tests {
             out.push('\n');
         }
         insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn start_is_where_an_app_begins() {
+        let tokens = |text: &str| text.parse::<proc_macro2::TokenStream>().unwrap();
+        let start = "fn start(argc: c_int, argv: *mut *mut c_char, program: Program) -> c_int \
+                     { unsafe { program(argc, argv) } }";
+        let expanded = expand_start(tokens(start)).unwrap();
+        let file: syn::File = syn::parse2(expanded).unwrap();
+        // All of it is for iOS alone.
+        assert_eq!(file.items.len(), 2);
+        let text = quote!(#file).to_string();
+        assert_eq!(text.matches("target_os = \"ios\"").count(), 2);
+        assert!(text.contains("fn hex_start_app"), "{text}");
+        for wrong in [
+            "fn start() -> c_int { 0 }",
+            "fn start(a: i32, b: i32, c: i32) {}",
+        ] {
+            let error = expand_start(tokens(wrong)).unwrap_err().to_string();
+            assert!(error.contains("program: hex_ffi::Program"), "{error}");
+        }
     }
 
     #[test]

@@ -38,7 +38,7 @@ use crate::string::is_inline;
 // functions were aligned.
 macro_rules! own_section {
     ($macos:literal, $linux:literal) => {
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         std::arch::global_asm!(
             concat!(".section __TEXT,", $macos, ",regular,pure_instructions"),
             ".p2align 6",
@@ -237,7 +237,7 @@ pub fn count_kept(n: i64) {
 /// accept this object.
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_alloc,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc")]
@@ -256,7 +256,7 @@ pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Head
 /// As [`hex_alloc`].
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_allocheap,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap")]
@@ -289,7 +289,7 @@ pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
 /// header before anything reads it.
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_allocf,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_fields")]
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *m
 /// As [`hex_alloc_fields`].
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_allocfh,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap_fields")]
@@ -354,7 +354,7 @@ fn freed() {
 /// `object` must be a live object.
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_inc,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_inc")]
@@ -389,7 +389,7 @@ pub unsafe extern "C" fn hex_inc(object: *mut Header) {
 /// taken out to change (R6), which a panic may release with its parent.
 #[no_mangle]
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_dec,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_dec")]
@@ -558,7 +558,7 @@ pub unsafe fn reaches_at_most(object: *mut Header, limit: usize) -> bool {
 
 /// Runs the drop function of an object whose count is zero, then frees it.
 #[cfg_attr(
-    target_os = "macos",
+    target_vendor = "apple",
     link_section = "__TEXT,__hex_free,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_free")]

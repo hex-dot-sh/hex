@@ -356,9 +356,9 @@ Yang dipelajari:
 - **Berkas dan simpanan** sudah benar: engine mencari berkas di sebelah
   program, dan SDL memberi folder simpanan milik aplikasi.
 
-### Rencana iOS: menunggu persetujuan Damaera
+### Rencana iOS
 
-Usulan, dengan pilihan lain di D462:
+Disetujui Damaera, 2026-12-30. Pilihan lain yang dipertimbangkan di D462:
 
 1. **Target** `aarch64-ios` dan `aarch64-ios-simulator`, minimal iOS 15.
    Hanya bisa dibangun di Mac dengan Xcode.
@@ -462,7 +462,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (selesai, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
-| GE8 | iOS: prototipe (dibuat 2026-12-30) dan rencana (diajukan), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
+| GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
 | GE11 | Web | paket, dan branch dari `wasm` | game pertama di browser |

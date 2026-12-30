@@ -10,6 +10,7 @@
 //!   - A macOS target from Linux by `zig cc` with the macOS SDK that
 //!     `SDKROOT` names, which Apple does not let anyone ship.
 //!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
+//!   - iOS and its simulator, on macOS, by the `clang` of Xcode (D462).
 //!
 //! `[native]` crates built for another target compile their C code with
 //! `zig cc` too, through wrappers this writes ([`cargo_for`]).
@@ -17,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hex_codegen::target::{Arch, Os, Target};
+use hex_codegen::target::{Arch, Os, Target, OLDEST_IOS};
 
 /// The runtime for `target`.
 pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
@@ -86,6 +87,8 @@ enum Linker {
     ZigMacos,
     /// `zig cc`, for Windows with the mingw ABI.
     ZigWindows,
+    /// The `clang` of Xcode, with the SDK of iOS or of its simulator.
+    Xcode,
 }
 
 fn linker(target: Target, host: Target) -> Linker {
@@ -95,6 +98,7 @@ fn linker(target: Target, host: Target) -> Linker {
         (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
         (false, Os::Macos, _) => Linker::ZigMacos,
+        (false, Os::Ios | Os::IosSimulator, _) => Linker::Xcode,
     }
 }
 
@@ -108,6 +112,7 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
             zig(target)?;
             sdk(target).map(|_| ())
         }
+        Linker::Xcode => xcode(target, Target::host()),
     }
 }
 
@@ -121,6 +126,36 @@ fn zig(target: Target) -> Result<PathBuf, String> {
             target.name()
         )
     })
+}
+
+/// The name of Apple's SDK for iOS or for its simulator, as `xcrun` takes it.
+fn ios_sdk(target: Target) -> &'static str {
+    match target.os {
+        Os::IosSimulator => "iphonesimulator",
+        _ => "iphoneos",
+    }
+}
+
+/// Why `host` cannot link for iOS, if it cannot: only Xcode has what that
+/// needs.
+fn xcode(target: Target, host: Target) -> Result<(), String> {
+    let name = target.name();
+    if host.os != Os::Macos {
+        return Err(format!(
+            "building for `{name}` needs Apple's SDK for iOS, which is only in Xcode; \
+             build it on a Mac"
+        ));
+    }
+    let mut xcrun = Command::new("xcrun");
+    xcrun.args(["--sdk", ios_sdk(target), "--show-sdk-path"]);
+    match xcrun.output() {
+        Ok(output) if output.status.success() => Ok(()),
+        _ => Err(format!(
+            "building for `{name}` needs Apple's SDK for iOS, and Xcode has none here; \
+             install Xcode from the App Store, open it once, and add iOS in its \
+             settings under Components"
+        )),
+    }
 }
 
 /// The macOS SDK named by `SDKROOT`, or why there is none.
@@ -163,6 +198,12 @@ pub(crate) fn link(
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
         }
+        Linker::Xcode => {
+            let mut clang = Command::new("xcrun");
+            clang.args(["--sdk", ios_sdk(target), "clang"]);
+            clang.args(["-target", target.llvm_triple()]);
+            clang
+        }
     };
     if kind == Linker::AppleArch {
         let arch = match target.arch {
@@ -183,14 +224,17 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos | Os::Windows => cc.arg(&native.archive),
             Os::Linux => cc.arg(with_weak_personality(&native.archive, &objects[0], i)?),
+            _ => cc.arg(&native.archive),
         };
     }
     if target.os == Os::Windows && !natives.is_empty() {
         cc.arg(with_own_std(runtime, &objects[0])?);
     } else {
         cc.arg(runtime);
+    }
+    if target.os.is_ios() && starts_app(natives)? {
+        cc.arg(format!("-Wl,-e,_{START_APP}"));
     }
     cc.arg("-o").arg(output);
     // After the archives that need them.
@@ -200,7 +244,7 @@ pub(crate) fn link(
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
-        Os::Macos => cc.arg("-Wl,-dead_strip"),
+        Os::Macos | Os::Ios | Os::IosSimulator => cc.arg("-Wl,-dead_strip"),
         // Without `--strip-debug` a Linux program carries the debug info of
         // the C library and of Rust's standard library, 6.5 MB of a hello
         // world's 7.6 MB, kept even for code `--gc-sections` drops (D148).
@@ -218,7 +262,7 @@ pub(crate) fn link(
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
         // (T122): programs that do not use it do not load the frameworks.
-        (Os::Macos, _) => {
+        (Os::Macos | Os::Ios | Os::IosSimulator, _) => {
             cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
             cc.arg("-Wl,-dead_strip_dylibs");
         }
@@ -241,6 +285,7 @@ pub(crate) fn link(
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
         Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
+        Linker::Xcode => "clang",
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -254,6 +299,53 @@ pub(crate) fn link(
             String::from_utf8_lossy(&result.stderr)
         ))
     }
+}
+
+/// Where an app begins that a `[native]` crate starts, with `#[start]` of
+/// `hex-ffi`. It calls the program's `main`, which is where others begin.
+const START_APP: &str = "hex_start_app";
+
+/// Whether one of `natives` starts the app itself (D462). Two cannot.
+fn starts_app(natives: &[crate::native::NativeLib]) -> Result<bool, String> {
+    let mut found: Vec<&Path> = Vec::new();
+    for native in natives {
+        let path = &native.archive;
+        let archive = std::fs::read(path).map_err(|e| {
+            format!(
+                "cannot read `{}`: {}",
+                path.display(),
+                crate::cli::io_text(&e)
+            )
+        })?;
+        let defines = defines_start(&archive)
+            .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        if defines {
+            found.push(path);
+        }
+    }
+    match found[..] {
+        [] => Ok(false),
+        [_] => Ok(true),
+        [first, second, ..] => Err(format!(
+            "two native crates start the app with `#[start]`, and only one can:\n  `{}`\n  `{}`",
+            first.display(),
+            second.display()
+        )),
+    }
+}
+
+/// Whether the archive lists [`START_APP`] among what its objects define.
+fn defines_start(archive: &[u8]) -> object::Result<bool> {
+    use object::read::archive::ArchiveFile;
+    let Some(symbols) = ArchiveFile::parse(archive)?.symbols()? else {
+        return Ok(false);
+    };
+    for symbol in symbols {
+        if symbol?.name().strip_prefix(b"_") == Some(START_APP.as_bytes()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What the Rust standard library, mimalloc and TLS need of Windows; then
@@ -457,12 +549,17 @@ const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
 /// Sets up `cargo` to build a `[native]` crate for `target`: `--target`,
 /// and `zig cc` as the C compiler of a Linux target (D127), for C++ too and
 /// for a crate that is built with CMake (D418). `dir` is where the wrapper
-/// scripts are written, in the target directory of the crate.
+/// scripts are written, in the target directory of the crate. For iOS both
+/// find the compiler of Xcode by themselves.
 pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result<(), String> {
     if target.native {
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
+    if target.os.is_ios() {
+        cmd.env("IPHONEOS_DEPLOYMENT_TARGET", OLDEST_IOS);
+        return Ok(());
+    }
     if target.os == Os::Macos && Target::host().os == Os::Macos {
         return Ok(());
     }
@@ -625,6 +722,46 @@ mod tests {
     }
 
     #[test]
+    fn one_crate_may_start_the_app() {
+        // An archive with only its list of symbols, all in no object.
+        let archive = |names: &[&str]| {
+            let count = names.len() as u32;
+            let mut list = count.to_be_bytes().to_vec();
+            list.extend(vec![0; names.len() * 4]);
+            for name in names {
+                list.extend(name.as_bytes());
+                list.push(0);
+            }
+            let mut bytes = b"!<arch>\n".to_vec();
+            let size = list.len();
+            bytes.extend(
+                format!("{:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", "/", 0, 0, 0, 0).bytes(),
+            );
+            bytes.extend(list);
+            bytes
+        };
+        let dir = crate::cli::TempDir::new("hex-start").unwrap();
+        let native = |file: &str, names: &[&str]| {
+            let path = dir.path().join(file);
+            std::fs::write(&path, archive(names)).unwrap();
+            crate::native::NativeLib {
+                archive: path,
+                flags: Vec::new(),
+            }
+        };
+        let plain = || native("plain.a", &["_main", "_hex_start_app_2", "hex_start_app"]);
+        let one = || native("one.a", &["_other", "_hex_start_app"]);
+        assert_eq!(starts_app(&[]), Ok(false));
+        assert_eq!(starts_app(&[plain()]), Ok(false));
+        assert_eq!(starts_app(&[plain(), one()]), Ok(true));
+        let two = native("two.a", &["_hex_start_app"]);
+        let message = starts_app(&[one(), plain(), two]).unwrap_err();
+        assert!(message.contains("only one can"), "{message}");
+        assert!(message.contains("one.a") && message.contains("two.a"));
+        assert!(!message.contains("plain.a"), "{message}");
+    }
+
+    #[test]
     fn each_target_has_its_linker() {
         let mac = Target {
             native: true,
@@ -643,11 +780,16 @@ mod tests {
             ("aarch64-macos", linux, Linker::ZigMacos),
             ("x86_64-windows", mac, Linker::ZigWindows),
             ("x86_64-windows", linux, Linker::ZigWindows),
+            ("aarch64-ios", mac, Linker::Xcode),
+            ("aarch64-ios-simulator", mac, Linker::Xcode),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");
         }
         assert_eq!(linker(mac, mac), Linker::Host);
+        let phone = Target::parse("aarch64-ios").unwrap();
+        let message = xcode(phone, linux).unwrap_err();
+        assert!(message.contains("build it on a Mac"), "{message}");
     }
 
     #[test]

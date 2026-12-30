@@ -262,13 +262,7 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
     let checked = check(&parsed.module, &mut res);
     let program =
         hex_codegen::lower_release(&file, &parsed.module, &res, &checked).expect("lowers");
-    for target in [
-        "x86_64-linux",
-        "x86_64-macos",
-        "aarch64-linux",
-        "aarch64-macos",
-        "x86_64-windows",
-    ] {
+    for target in hex_codegen::target::Target::ALL {
         let goal = hex_codegen::target::Target::parse(target).expect(target);
         hex_codegen::llvm::object_for(&program, "main", goal)
             .unwrap_or_else(|e| panic!("{target}: {e}"));

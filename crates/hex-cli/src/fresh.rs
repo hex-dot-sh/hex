@@ -107,7 +107,9 @@ impl Fresh {
                 (Modules::read(&dep.src), name)
             })
             .collect();
-        let tool = match target.native || target.os == Target::host().os {
+        let host = Target::host().os;
+        let is_cc = target.native || target.os == host || target.os.is_ios();
+        let tool = match is_cc {
             true => "cc",
             false => "zig",
         };

@@ -72,12 +72,14 @@ Options:
                      builds quickly
   --target <target>  Build for another machine: x86_64-linux,
                      aarch64-linux, x86_64-macos, aarch64-macos (arm64
-                     is aarch64) or x86_64-windows. A Linux binary is
-                     linked statically with musl by `zig cc`, so it runs
-                     on any distribution; a Windows one, also by `zig
-                     cc`, is an `.exe`; building for macOS on Linux needs
-                     SDKROOT. A release of `hex` has the runtime for
-                     Windows; for the others, set HEX_RUNTIME_DIR.
+                     is aarch64), x86_64-windows, aarch64-ios or
+                     aarch64-ios-simulator. A Linux binary is linked
+                     statically with musl by `zig cc`, so it runs on any
+                     distribution; a Windows one, also by `zig cc`, is an
+                     `.exe`; building for macOS on Linux needs SDKROOT,
+                     and iOS needs a Mac with Xcode. A release of `hex`
+                     has the runtime for Windows; for the others, set
+                     HEX_RUNTIME_DIR.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {

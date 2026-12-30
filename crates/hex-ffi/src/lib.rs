@@ -15,15 +15,24 @@
 //! when the last Hex holder is released. Rust borrows it back as `&T`.
 //! Argument objects stay with the caller; the caller owns the returned
 //! object.
+//!
+//! `#[start]` is for a crate that starts the app on iOS, as SDL does.
 
 mod value;
 
-pub use hex_ffi_macros::{export, opaque, record, variant};
+pub use hex_ffi_macros::{export, opaque, record, start, variant};
 pub use value::{
     alloc_heap_tagged, alloc_tagged, bytes_of, drop_guarded, field_mode, guard, guard_blocking,
     guard_main_thread, placeholder, read_field, read_ptr, release, str_of, tag_of, write_field,
     write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
 };
+
+/// The Hex program, as `#[start]` is given it: the C `main`, with its
+/// arguments. It gives the status that the app ends with.
+pub type Program = unsafe extern "C" fn(
+    argc: std::ffi::c_int,
+    argv: *mut *mut std::ffi::c_char,
+) -> std::ffi::c_int;
 
 /// A function that Hex calls with 128-bit numbers, passed as LLVM and
 /// Cranelift pass them: in pairs of registers. The C convention of Windows

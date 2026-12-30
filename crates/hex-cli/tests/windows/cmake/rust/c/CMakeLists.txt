@@ -3,6 +3,11 @@ project(made_with_cmake LANGUAGES C CXX)
 
 # What is installed on the computer that builds is not for the target.
 find_path(HOST_HEADER zlib.h)
+# What is in the SDK of iOS is.
+string(FIND "${HOST_HEADER}" "${CMAKE_OSX_SYSROOT}/usr/" OF_SDK)
+if(CMAKE_OSX_SYSROOT AND OF_SDK EQUAL 0)
+  unset(HOST_HEADER CACHE)
+endif()
 if(CMAKE_CROSSCOMPILING AND HOST_HEADER)
   message(FATAL_ERROR "found ${HOST_HEADER}/zlib.h, which is not of ${CMAKE_SYSTEM_NAME}")
 endif()

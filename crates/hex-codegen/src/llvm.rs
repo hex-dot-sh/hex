@@ -94,13 +94,13 @@ const TAILCC: u32 = 18;
 const X86_64_SYSV: u32 = 78;
 
 /// The section of the Hex code, and the symbols the linker gives for its
-/// ends: `section$start$..` on macOS, `__start_..` on Linux. `\x01` keeps
-/// LLVM from adding macOS's `_` to a name. On Windows the linker sorts what
+/// ends: `section$start$..` on macOS and iOS, `__start_..` on Linux. `\x01`
+/// keeps LLVM from adding the `_` of those two to a name. On Windows the linker sorts what
 /// comes after `$`, and the ends are symbols of the main unit
 /// ([`Gen::code_ends`]).
 fn section(os: Os) -> (&'static str, &'static str, &'static str) {
     match os {
-        Os::Macos => (
+        Os::Macos | Os::Ios | Os::IosSimulator => (
             "__TEXT,__hexcode,regular,pure_instructions",
             "\x01section$start$__TEXT$__hexcode",
             "\x01section$end$__TEXT$__hexcode",

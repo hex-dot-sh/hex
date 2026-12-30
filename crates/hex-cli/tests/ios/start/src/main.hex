@@ -1,0 +1,6 @@
+// The crate starts this on iOS, and on a Mac it starts by itself.
+pub let main = (args: array<string>): result<unit, string> => {
+  Console.log(Native.startsTooMany())
+  Console.log(args)
+  Error("ends")
+}

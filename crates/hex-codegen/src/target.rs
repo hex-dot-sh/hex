@@ -8,6 +8,7 @@
 //! dynamic with the host's C library.
 //!
 //! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
+//! `aarch64-ios` and `aarch64-ios-simulator` need a Mac with Xcode (D462).
 
 /// A processor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,7 +24,26 @@ pub enum Os {
     Macos,
     /// With the mingw ABI.
     Windows,
+    Ios,
+    /// The simulator of iOS, on a Mac with Apple silicon.
+    IosSimulator,
 }
+
+impl Os {
+    /// Whether programs for it are Mach-O, with the libraries of Apple.
+    pub fn is_apple(self) -> bool {
+        self == Os::Macos || self.is_ios()
+    }
+
+    /// Whether it is iOS, on a phone or simulated.
+    pub fn is_ios(self) -> bool {
+        matches!(self, Os::Ios | Os::IosSimulator)
+    }
+}
+
+/// The oldest iOS that a program runs on: the newest one for the first
+/// iPhone whose GPU has what games need, that of 2015 (D462).
+pub const OLDEST_IOS: &str = "15.0";
 
 /// A machine to build for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,12 +58,14 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 5] = [
+    pub const ALL: [&'static str; 7] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
         "aarch64-macos",
         "x86_64-windows",
+        "aarch64-ios",
+        "aarch64-ios-simulator",
     ];
 
     /// The machine `hex` runs on.
@@ -76,6 +98,8 @@ impl Target {
             "linux" => Os::Linux,
             "macos" => Os::Macos,
             "windows" if arch == Arch::X86_64 => Os::Windows,
+            "ios" if arch == Arch::Aarch64 => Os::Ios,
+            "ios-simulator" if arch == Arch::Aarch64 => Os::IosSimulator,
             _ => return None,
         };
         Some(Target {
@@ -94,6 +118,8 @@ impl Target {
             (Arch::X86_64, Os::Macos) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos) => "aarch64-macos",
             (_, Os::Windows) => "x86_64-windows",
+            (_, Os::Ios) => "aarch64-ios",
+            (_, Os::IosSimulator) => "aarch64-ios-simulator",
         }
     }
 
@@ -107,6 +133,8 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-darwin",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
+            (_, Os::Ios, _) => "aarch64-apple-ios",
+            (_, Os::IosSimulator, _) => "aarch64-apple-ios-sim",
         }
     }
 
@@ -120,6 +148,8 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-apple-macosx11.0.0",
             (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
+            (_, Os::Ios, _) => "arm64-apple-ios15.0.0",
+            (_, Os::IosSimulator, _) => "arm64-apple-ios15.0.0-simulator",
         }
     }
 
@@ -134,6 +164,8 @@ impl Target {
             (Arch::X86_64, Os::Macos, _) => "x86_64-macos",
             (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
             (_, Os::Windows, _) => "x86_64-windows-gnu",
+            (_, Os::Ios, _) => "aarch64-ios",
+            (_, Os::IosSimulator, _) => "aarch64-ios-simulator",
         }
     }
 
@@ -198,11 +230,19 @@ mod tests {
             Target::parse("x86_64-windows").unwrap().rust_triple(),
             "x86_64-pc-windows-gnu"
         );
+        let phone = Target::parse("arm64-ios").unwrap();
+        assert_eq!(phone.rust_triple(), "aarch64-apple-ios");
+        assert!(phone.os.is_ios() && phone.os.is_apple());
+        for name in ["aarch64-ios", "aarch64-ios-simulator"] {
+            let triple = Target::parse(name).unwrap().llvm_triple();
+            assert!(triple.contains(&format!("ios{OLDEST_IOS}.")), "{triple}");
+        }
         for bad in [
             "",
             "linux",
             "riscv64-linux",
             "aarch64-windows",
+            "x86_64-ios",
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");

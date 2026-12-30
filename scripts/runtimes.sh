@@ -10,7 +10,8 @@
 # Each needs `rustup target add` of its Rust triple. A Linux target is
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl; Windows
 # with `zig cc` too, and the mingw ABI. A macOS
-# target from Linux needs SDKROOT; without it, it is skipped.
+# target from Linux needs SDKROOT; without it, it is skipped. The targets of
+# iOS are built when they are named, on a Mac with Xcode (D462).
 # HEX_RUNTIME_RUSTFLAGS adds flags for rustc, for Windows alone.
 set -euo pipefail
 
@@ -38,6 +39,8 @@ for target in "${targets[@]}"; do
         x86_64-macos) rust=x86_64-apple-darwin zig=x86_64-macos ;;
         aarch64-macos) rust=aarch64-apple-darwin zig=aarch64-macos ;;
         x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
+        aarch64-ios) rust=aarch64-apple-ios zig= ;;
+        aarch64-ios-simulator) rust=aarch64-apple-ios-sim zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -47,6 +50,9 @@ for target in "${targets[@]}"; do
     envs=()
     if [[ $target == *-linux || $target == *-windows ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
+    elif [[ $target == *-ios* ]]; then
+        # As `OLDEST_IOS` in hex-codegen.
+        envs=("IPHONEOS_DEPLOYMENT_TARGET=15.0")
     elif [[ $(uname -s) != Darwin ]]; then
         if [[ -z ${SDKROOT:-} ]]; then
             echo "skipping $target: building it on Linux needs SDKROOT" >&2

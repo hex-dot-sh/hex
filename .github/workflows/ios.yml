@@ -1,0 +1,45 @@
+# Programs built with `hex build --target aarch64-ios-simulator`, run in the
+# simulator of iOS (D462; scripts/ios.sh). Apart from CI, as there are few
+# machines with macOS. It runs when what it consists of changes, and by hand:
+#
+#   gh workflow run ios.yml --ref <branch>
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/ios.yml
+      - scripts/ios.sh
+      - crates/hex-cli/tests/ios/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: In the simulator
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTUP_TOOLCHAIN: 1.101.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: ios
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: hex, and the runtimes of iOS
+        run: |
+          cargo build --locked -p hex-cli -p hex-runtime
+          scripts/runtimes.sh target/debug aarch64-ios aarch64-ios-simulator
+      - run: scripts/ios.sh
