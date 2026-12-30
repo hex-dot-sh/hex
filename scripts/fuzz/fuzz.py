@@ -38,6 +38,9 @@ The other kinds know something else about their programs:
             a crash is not (gen_calls.py)
   rebuilds  programs built one over the other in one folder: each prints what
             it prints when built alone (rebuilds.py)
+  loose     programs written without care for their types, of which what the
+            type checker refuses is taken out: the second type checker accepts
+            the rest too, and both builds do the same with it (gen_loose.py)
   mutants   correct programs of this repository, changed at random: what the
             type checker accepts, the second type checker accepts too, and
             both builds do the same with it
@@ -66,6 +69,7 @@ import gen_derives
 import gen_escapes
 import gen_generics
 import gen_loops
+import gen_loose
 import gen_numbers
 import gen_params
 import gen_switches
@@ -121,7 +125,10 @@ def run(command, folder, limit):
         out, err = process.communicate(timeout=limit)
         code = process.returncode
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except PermissionError:
+            pass  # What macOS says of a group that has just ended.
         out, err = process.communicate()
         code = None
     return code, out.decode(errors="replace"), err.decode(errors="replace")
@@ -185,6 +192,29 @@ class Trial:
                 found.append(f"hex build{' --release' if release else ''}: {wrong}")
         return found
 
+    def both_ways(self, name="program", seconds=5):
+        """What is wrong with a program of which nothing is known: a build that
+        fails, a crash, a leak, or a release build that does something else."""
+        source, runs = (self.folder / f"{name}.hex").read_text(), []
+        for release in (False, True):
+            build = f"hex build{' --release' if release else ''}"
+            wrong = self.build_problem(*self.build(source, name, release))
+            if wrong:
+                return [f"{build}: {wrong}"]
+            code, out, err = run([str(self.folder / name)], self.folder, seconds)
+            # A change can make a loop that never ends.
+            if code is None:
+                return []
+            # The end of `main`: `Ok`, an `Error`, or a panic.
+            if code not in (0, 1, 101):
+                return [f"{build}: the program exited with {code}:\n{tail(err)}"]
+            if code == 0 and err:
+                return [f"{build}: the program wrote to stderr:\n{tail(err)}"]
+            runs.append((code, out, err))
+        if runs[0] != runs[1]:
+            return [f"the release build does something else: {runs[0]!r:.600}\n{runs[1]!r:.600}"]
+        return []
+
 
 def printing(generate, size):
     """The check of a kind whose generator says what a program prints."""
@@ -202,32 +232,8 @@ def mutants(seed, trial):
         return [f"the changed programs of a seed took over {limit:g} seconds"]
     found = [f"exit {code}:\n{err.strip()}"] if code else []
     for name in out.split():
-        found += [f"{name}: {wrong}" for wrong in both_ways(trial, name.removesuffix(".hex"))]
+        found += [f"{name}: {wrong}" for wrong in trial.both_ways(name.removesuffix(".hex"))]
     return found
-
-
-def both_ways(trial, name, seconds=5):
-    """What is wrong with a program of which nothing is known: a build that
-    fails, a crash, a leak, or a release build that does something else."""
-    source, runs = (trial.folder / f"{name}.hex").read_text(), []
-    for release in (False, True):
-        build = f"hex build{' --release' if release else ''}"
-        wrong = trial.build_problem(*trial.build(source, name, release))
-        if wrong:
-            return [f"{build}: {wrong}"]
-        code, out, err = run([str(trial.folder / name)], trial.folder, seconds)
-        # A change can make a loop that never ends.
-        if code is None:
-            return []
-        # The end of `main`: `Ok`, an `Error`, or a panic.
-        if code not in (0, 1, 101):
-            return [f"{build}: the program exited with {code}:\n{tail(err)}"]
-        if code == 0 and err:
-            return [f"{build}: the program wrote to stderr:\n{tail(err)}"]
-        runs.append((code, out, err))
-    if runs[0] != runs[1]:
-        return [f"the release build does something else: {runs[0]!r:.600}\n{runs[1]!r:.600}"]
-    return []
 
 
 # What each kind finds wrong with the program of a seed: a list of texts.
@@ -245,6 +251,7 @@ KINDS = {
     "escapes": gen_escapes.check,
     "calls": gen_calls.check,
     "rebuilds": rebuilds.check,
+    "loose": gen_loose.check,
     "mutants": mutants,
 }
 
