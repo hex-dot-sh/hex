@@ -32924,3 +32924,147 @@ fn a_server_at_its_connection_limit_loses_no_request() {
         assert_eq!(run.status, 0, "{}", run.stderr);
     }
 }
+
+/// A server over TLS, whose certificates are in `HEX_TLS_DIR`.
+#[cfg(unix)]
+const H2_LIMITED: &str = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
+  try Http.serve(app, ~port, ~tls)->Error.context("serving")
+  Ok()
+}
+"#;
+
+/// The frames of an HTTP/2 client that says no more than it must: it answers
+/// no PING and never closes.
+#[cfg(unix)]
+const H2_CLIENT: &str = r#"// Reads until what came ends with `last`, in hex, or the server closes.
+let readTo = (socket: Tls.socket, last: string): result<string, Tls.tlsError> => {
+  let mut got = ""
+  let mut going = true
+  while going && !(got->String.endsWith(last)) {
+    switch try socket->Tls.Socket.read {
+    | Some(part) => got = `${got}${part->Bytes.toHex}`
+    | None => going = false
+    }
+  }
+  Ok(got)
+}
+
+// The client's preface, its settings, and `GET /` on stream 1.
+let preface = "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"
+let settings = "000000040000000000"
+let get = "00000e01050000000182848741096c6f63616c686f7374"
+let hello = `${preface}${settings}${get}`
+// The answer's body, and GOAWAY without an error, after stream 1.
+let ok = "0000020001000000016f6b"
+let goAway = "0000080700000000000000000100000000"
+"#;
+
+#[test]
+#[cfg(unix)]
+fn idle_http2_connections_make_room_for_new_ones() {
+    // D120: only HTTP/1.1 connections were closed to make room, so clients
+    // that keep an HTTP/2 connection each took every place, and each new one
+    // was closed as the only one that could be. With a limit of 36, 46
+    // clients ask, one after the other, and stay: the 10 that were idle
+    // longest are told to go, with the stream that was answered, 1, as the
+    // last one, so a client may send again what it sent after it.
+    let dir = tls_dir();
+    let env = [("HEX_TLS_DIR", dir.as_str())];
+    let server = limited_server("h2limited", H2_LIMITED, 100, &env);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2limitedclient",
+        &(H2_CLIENT.to_string()
+            + r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let mut sockets = []
+  let mut answered = 0
+  for _ in 1 to 46 {
+    let socket = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+    try socket->Tls.Socket.write(try Bytes.fromHex(hello))
+    let got = try Task.timeout(~ms=20000, () => readTo(socket, ok))
+    if (try got)->String.endsWith(ok) { answered = answered + 1 }
+    sockets->Array.push(socket)
+  }
+  Console.log(`answered: ${answered}`)
+  let mut gone = []
+  for (socket, i) in sockets->Array.mapWithIndex((s, i) => (s, i)) {
+    switch Task.timeout(~ms=if i < 10 { 20000 } else { 10 }, () => readTo(socket, goAway)) {
+    | Ok(Ok(got)) if got->String.endsWith(goAway) => gone->Array.push(i)
+    | _ => ()
+    }
+  }
+  Console.log(`gone: ${gone}`)
+  let res = try Http.fetch(`https://localhost:${port}/`)
+  Console.log(res->Http.Response.text)
+  Ok()
+}
+"#),
+        &[&server.port.to_string(), &ca],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let stopped = server.stop();
+    assert_eq!(
+        run.stdout, "answered: 46\ngone: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\nok\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_http2_connection_told_to_go_closes_after_its_answer() {
+    // D120: a stream that comes while a new client waits is answered, and
+    // its connection told to go. A client that neither closes nor answers
+    // the PING that comes with it kept the only place for 70 seconds.
+    let dir = tls_dir();
+    let env = [("HEX_TLS_DIR", dir.as_str())];
+    let server = limited_server("h2told", H2_LIMITED, 64, &env);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2toldclient",
+        &(H2_CLIENT.to_string()
+            + r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let first = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+  try first->Tls.Socket.write(try Bytes.fromHex(hello))
+  Console.log((try readTo(first, ok))->String.endsWith(ok))
+  // The second client speaks no TLS: the server says so and closes, once it
+  // has a place for it.
+  let second = try Net.connect(~host="localhost", ~port)
+  try second->Net.Socket.write(Bytes.fromString("not a handshake"))
+  Task.sleep(~ms=100)
+  // The same request on stream 3.
+  let again = get->String.replace("0000000182", "0000000382")
+  try first->Tls.Socket.write(try Bytes.fromHex(again))
+  switch Task.timeout(~ms=20000, () => second->Net.Socket.read) {
+  | Ok(Ok(_)) => Console.log("the second had its turn")
+  | other => Console.log(other)
+  }
+  // Until here the first client keeps its socket.
+  first->Tls.Socket.end
+  Ok()
+}
+"#),
+        &[&server.port.to_string(), &ca],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let stopped = server.stop();
+    assert_eq!(
+        run.stdout, "true\nthe second had its turn\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+}

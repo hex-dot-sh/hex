@@ -952,7 +952,8 @@ fn connection(
                 tls,
             } = conn;
             if let (Some(stream), Some(tls)) = (stream, tls) {
-                h2::serve(stream, registration, *tls, buf, state, limits, handler);
+                let io = h2::Io::new(stream, Arc::new(registration), Some(*tls), buf);
+                h2::serve(io, state, limits, handler, &idle);
             }
             return;
         }

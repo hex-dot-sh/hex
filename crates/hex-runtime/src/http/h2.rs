@@ -12,8 +12,9 @@
 //! - The server ([`serve`]) drives each connection on the connection's
 //!   task, and runs each stream on a task of its own, as a request of
 //!   HTTP/1.1, with the same limits. A shutdown sends GOAWAY and lets the
-//!   streams in progress finish. The connection counts as open until its
-//!   handlers have ended, also when the client has gone.
+//!   streams in progress finish. One without a stream may be asked to close
+//!   for a new connection ([`crate::conns`]). The connection counts as open
+//!   until its handlers have ended, also when the client has gone.
 //! - The client ([`Client`]) sends the streams of one host over one
 //!   connection. A task drives the connection while a request is in
 //!   flight, then stops, so a connection kept for later keeps no task (and
@@ -25,7 +26,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use mio::net::TcpStream;
@@ -119,11 +120,13 @@ pub(crate) fn block_on<F: Future>(future: F, deadline: Option<Instant>) -> Run<F
 
 /// A connection as `h2` reads and writes it.
 pub(crate) struct Io {
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
     registration: Arc<Registration>,
     tls: Option<rustls::Connection>,
     /// Plain bytes read before `h2` took the connection.
     early: Vec<u8>,
+    /// Something written waits for the socket to take it.
+    unsent: Arc<AtomicBool>,
 }
 
 impl Io {
@@ -134,10 +137,11 @@ impl Io {
         early: Vec<u8>,
     ) -> Io {
         Io {
-            stream,
+            stream: Arc::new(stream),
             registration,
             tls,
             early,
+            unsent: Arc::default(),
         }
     }
 
@@ -149,7 +153,7 @@ impl Io {
             return Ok(n);
         }
         let Some(tls) = &mut self.tls else {
-            let read = (&self.stream).read(out);
+            let read = (&*self.stream).read(out);
             charge_io(*read.as_ref().unwrap_or(&0));
             return read;
         };
@@ -171,7 +175,7 @@ impl Io {
             if is_spent() {
                 return Err(ErrorKind::Interrupted.into());
             }
-            let read = tls.read_tls(&mut &self.stream);
+            let read = tls.read_tls(&mut &*self.stream);
             charge_io(*read.as_ref().unwrap_or(&0));
             match read {
                 Ok(0) => return Ok(0),
@@ -239,10 +243,12 @@ impl AsyncWrite for Io {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        // Until all is flushed, which `h2` does before it waits.
+        this.unsent.store(true, Ordering::Relaxed);
         loop {
             std::task::ready!(poll_turn(cx));
             let tried = match &mut this.tls {
-                None => (&this.stream).write(buf),
+                None => (&*this.stream).write(buf),
                 Some(tls) => {
                     // Into rustls's buffer, then as much to the socket as
                     // it takes.
@@ -276,11 +282,15 @@ impl AsyncWrite for Io {
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         let Some(tls) = &mut this.tls else {
+            this.unsent.store(false, Ordering::Relaxed);
             return Poll::Ready(Ok(()));
         };
         loop {
             match flush_tls(tls, &this.stream) {
-                Ok(()) => return Poll::Ready(Ok(())),
+                Ok(()) => {
+                    this.unsent.store(false, Ordering::Relaxed);
+                    return Poll::Ready(Ok(()));
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     if !this.registration.poll_ready(false) {
                         return Poll::Pending;
@@ -321,19 +331,23 @@ const CONNECTION_SPECIFIC: &[&str] = &[
     "te",
 ];
 
-/// Serves HTTP/2 on a connection whose TLS handshake chose `h2`, with the
-/// bytes already read in `early`, until the client goes, the connection
-/// stays idle, or the server shuts down.
+/// How long a connection that closes for a new one has to say so.
+const GOODBYE: Duration = Duration::from_millis(500);
+/// How long after an answer went out some of it may be on its way.
+const ON_ITS_WAY: Duration = Duration::from_secs(5);
+
+/// Serves HTTP/2 on a connection whose TLS handshake chose `h2`, until the
+/// client goes, the connection stays idle, it is asked to close for a new
+/// one while it is idle, or the server shuts down.
 pub(super) fn serve(
-    stream: TcpStream,
-    registration: Registration,
-    tls: rustls::Connection,
-    early: Vec<u8>,
+    io: Io,
     state: &Arc<State>,
     limits: &Arc<Limits>,
     handler: &Handler,
+    idle: &crate::conns::Idle,
 ) {
-    let io = Io::new(stream, Arc::new(registration), Some(tls), early);
+    let (stream, registration) = (io.stream.clone(), io.registration.clone());
+    let unsent = io.unsent.clone();
     let mut builder = h2::server::Builder::new();
     builder
         .max_header_list_size(u32::try_from(limits.header_bytes).unwrap_or(u32::MAX))
@@ -355,31 +369,80 @@ pub(super) fn serve(
     // The first stream comes within the header time from the start, as
     // the first request of HTTP/1.1 (D120, R10).
     let mut first = Some(deadline);
+    // Whether no stream runs and every answer went out, and since when.
+    let mut is_idle = false;
+    let mut idle_from = Instant::now();
+    let mut ended = false;
     loop {
         let (scope, deadline) = if closing {
             (&state.work, Instant::now() + limits.grace_time)
-        } else if let Some(first) = first {
-            (&state.idle, first)
         } else {
-            (&state.idle, Instant::now() + limits.idle_time)
+            // Once it was asked to close, its own scope is cancelled.
+            let scope = match idle.is_last() {
+                true => &state.idle,
+                false => idle.scope(),
+            };
+            let deadline = first.unwrap_or_else(|| Instant::now() + limits.idle_time);
+            (scope, deadline)
         };
-        let next = scope.run(|| {
+        let mut next = scope.run(|| {
             block_on(
                 std::future::poll_fn(|cx| {
                     *lock(&wake) = Some(cx.waker().clone());
                     open.retain(|stream| stream.watch(cx));
-                    if open.len() >= MAX_STREAMS as usize {
+                    let next = if open.len() >= MAX_STREAMS as usize {
                         // Driven without taking a stream: answers still go.
-                        return connection.poll_closed(cx).map(|_| None);
+                        connection.poll_closed(cx).map(|_| None)
+                    } else {
+                        connection.poll_accept(cx)
+                    };
+                    let waits =
+                        next.is_pending() && open.is_empty() && !unsent.load(Ordering::Relaxed);
+                    if waits && !is_idle && !closing {
+                        idle_from = Instant::now();
+                        if !idle.is_last() {
+                            is_idle = true;
+                            idle.begin();
+                        } else if first.is_none() {
+                            // Its last streams have ended, and it does not
+                            // stay for a client that never closes.
+                            ended = true;
+                            return Poll::Ready(None);
+                        }
                     }
-                    connection.poll_accept(cx)
+                    next
                 }),
                 Some(deadline),
             )
         });
+        if ended {
+            return leave(connection, stream, registration, idle, idle_from);
+        }
+        if std::mem::take(&mut is_idle) {
+            idle.end();
+            if idle.asked() && !state.idle.is_cancelled() {
+                // To close for a new connection (D120), unless a stream came
+                // before the wait ended.
+                if !matches!(next, Run::Done(_)) {
+                    let look = std::future::poll_fn(|cx| Poll::Ready(connection.poll_accept(cx)));
+                    next = match block_on(look, None) {
+                        Run::Done(Poll::Ready(came)) => Run::Done(came),
+                        _ => return leave(connection, stream, registration, idle, idle_from),
+                    };
+                }
+                if matches!(next, Run::Done(Some(Ok(_)))) {
+                    idle.stay();
+                }
+            }
+        }
         match next {
             Run::Done(Some(Ok((request, respond)))) => {
                 first = None;
+                if idle.closes() {
+                    // GOAWAY: the client opens its next streams elsewhere,
+                    // and the connection closes once these have ended.
+                    connection.graceful_shutdown();
+                }
                 // A stream costs as much as a small read, and starts a task.
                 charge_io(0);
                 let parts = Arc::new(Mutex::new(Parts {
@@ -435,6 +498,8 @@ pub(super) fn serve(
     // go on as those of HTTP/1.1 do when the client has gone, and end with
     // the server.
     drop(connection);
+    drop(stream);
+    drop(registration);
     block_on(
         std::future::poll_fn(|cx| {
             *lock(&wake) = Some(cx.waker().clone());
@@ -446,6 +511,36 @@ pub(super) fn serve(
         }),
         None,
     );
+}
+
+/// Closes a connection without a stream for a new one. GOAWAY names the last
+/// stream that was taken, so the client may send again one that is on its way.
+fn leave(
+    mut connection: h2::server::Connection<Io, Bytes>,
+    stream: Arc<TcpStream>,
+    registration: Arc<Registration>,
+    idle: &crate::conns::Idle,
+    idle_from: Instant,
+) {
+    connection.abrupt_shutdown(h2::Reason::NO_ERROR);
+    let closed = std::future::poll_fn(|cx| connection.poll_closed(cx));
+    let _ = block_on(closed, Some(Instant::now() + GOODBYE));
+    drop(connection);
+    // A client that still reads its last answer gives back window meanwhile,
+    // and sending to a closed socket would cut the answer off.
+    if idle_from.elapsed() < ON_ITS_WAY {
+        let owned = (Arc::into_inner(stream), Arc::into_inner(registration));
+        if let (Some(stream), Some(registration)) = owned {
+            let conn = super::Conn {
+                stream: Some(stream),
+                registration,
+                buf: Vec::new(),
+                tls: None,
+            };
+            idle.lingers();
+            conn.close();
+        }
+    }
 }
 
 /// A stream whose handler runs: what it answers with, and its scope.
