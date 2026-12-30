@@ -13378,7 +13378,20 @@ dijawab D377 (`0.1.0-pre.1`).
   3. `Ui.NativeTest.share` menjawab menu itu dalam uji, tanpa membukanya.
   4. Kesalahan yang diperbaiki: ukuran persen di dalam `scrollView` dihitung
      dari panjang isinya, bukan dari yang terlihat.
-  5. Belum ada: `~isPagingEnabled` dan `~snapToInterval`.
+  5. Belum ada waktu itu: `~isPagingEnabled` dan `~snapToInterval`; lihat
+     bagian berikutnya.
+
+- **Berhenti per halaman, dua jari, dan gambar bergerak** (2026-12-30).
+  1. `~isPagingEnabled` dan `~snapToInterval` memakai `scrollTargetBehavior`
+     SwiftUI, untuk trackpad dan roda mouse. Ujung isi juga tempat berhenti,
+     dan halamannya tetap saat ukuran jendela berubah.
+  2. `swipeable` terbuka dengan dua jari di trackpad. Arah gerak pertama
+     menentukan: ke samping untuk barisnya, ke atas atau bawah untuk
+     daftarnya. Isi yang bergulir mendatar didahulukan.
+  3. GIF, APNG dan WebP bergerak dengan jeda dan jumlah putaran filenya,
+     tidak menggambar saat tidak terlihat, dan diam kalau sistem disetel
+     tidak memutar gambar bergerak.
+  4. `Ui.NativeTest.swipe` menggerakkan dua jari dalam uji.
 - **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel,
   muat ulang, `Share` dan `~onLayout` dibuat.
 
