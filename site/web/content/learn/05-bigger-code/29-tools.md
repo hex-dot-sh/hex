@@ -40,7 +40,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 ## A fast binary
 
-`hex build` is made to be quick to run again: it keeps what it compiled in `target/`, and the next build compiles only the functions that changed. `hex build --release` takes longer and makes a faster program. Use it for what you ship.
+`hex build` is made to be quick to run again: it keeps the functions it compiled in `~/.hex/cache`, shared by every project on your machine, and the next build compiles only the functions that changed. `hex build --release` takes longer and makes a faster program. Use it for what you ship.
 
 `--target` builds for another machine:
 

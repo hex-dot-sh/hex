@@ -7,12 +7,13 @@
 //! directory. A file is named after itself (`app.hex` writes `./app`); a
 //! package is named after `[package].name`.
 //!
-//! A Cranelift build keeps its compiled functions in
-//! `target/cache/<binary>` at the program's root, the package's directory
-//! or the file's, and a rebuild compiles only the functions that changed
-//! (T95, D69). A `--release` build keeps the objects of its units in
-//! `target/cache/<binary>.release` and compiles only the units that
-//! changed (FV34, D383).
+//! A Cranelift build keeps its compiled functions in the global cache,
+//! `.build` in the package cache, which every program on the machine
+//! shares, and a rebuild compiles only the functions that changed (T95,
+//! D69, D464). A `--release` build keeps the objects of its units in
+//! `target/cache/<binary>.release` at the program's root, the package's
+//! directory or the file's, and compiles only the units that changed
+//! (FV34, D383).
 //!
 //! When nothing changed at all, `hex build` stops before it checks the
 //! program ([`crate::fresh`], D395).
@@ -52,20 +53,21 @@ With no file, in a directory that has `hex.toml`, the program is
 the package, so package `todo-api` writes `./todo-api`. `[native]` builds
 that Cargo crate and links it; `src/native.hex` is the generated bindings.
 
-A build without `--release` keeps what it compiled in `target/cache/`, in
-the package's directory or the file's, and the next build compiles only
-the functions that changed. A `--release` build keeps the program it
-compiled there too, and compiles it again only when the program changed.
-When nothing changed since the last build, there is nothing to do and the
-binary stays as it is. Deleting `target/` is always safe.
+A build without `--release` keeps the functions it compiled in
+`~/.hex/cache/.build` (or `.build` in `HEX_CACHE`), which every program
+on this machine shares, and the next build of any of them compiles only
+the functions it does not find there. That cache stays under 1 GiB by
+dropping what was used longest ago; `hex cache clean` removes it. A
+`--release` build keeps the
+program it compiled in `target/cache/`, in the package's directory or the
+file's, and compiles it again only when the program changed. When nothing
+changed since the last build, there is nothing to do and the binary stays
+as it is. Deleting `target/` is always safe.
 
 In a workspace (a `hex.toml` with `[workspace]`), `hex build` in the root
 builds every member that has `src/main.hex`, each binary in its member's
 folder, and `-p <member>` builds one (a member is named by its
-`[package].name`). The members share one `target/` in the root, and one
-compile cache in it, so a function that two members have in common is
-compiled once. A build of one member keeps in that cache only the
-functions of that build.
+`[package].name`). The members share one `target/` in the root.
 
 Options:
   --release          Optimize the build with LLVM; without it, Cranelift
@@ -608,7 +610,8 @@ fn symbols(program: &hex_codegen::ir::Program, opt: Opt) -> HashMap<String, Stri
     symbols.into_iter().zip(names).collect()
 }
 
-/// The compile cache that the members of a workspace share (T188, D69):
+/// The `--release` cache that the members of a workspace share (T188,
+/// D69); a Cranelift build has the global one (D464):
 /// one file in the root's `target/`, which every member's build reads and
 /// adds to, so a function that two members have in common (the code of a
 /// package they both use, or one instance of a generic function) is
@@ -695,6 +698,23 @@ fn with_cache<T>(
     let shared = shared_root().as_deref() == Some(root);
     let name = if shared { "workspace" } else { stem };
     let path = cache_path(root, &cache_name(name, opt, target));
+    // A Cranelift build keeps its functions in the global cache (D464).
+    // The file a `hex` before it kept is not read again, only removed.
+    if let (Opt::None, Some(dir)) = (opt, hex_types::registry::build_cache_dir()) {
+        let _ = std::fs::remove_file(&path);
+        let mut cache = Cache::global(&dir);
+        let built = build(&mut cache)?;
+        stats(stem, opt, &cache, 0);
+        if let Err(e) = cache.save_global(threads::count()) {
+            eprintln!(
+                "hex: cannot write the build cache `{}`: {}; the next build \
+                 compiles these functions again",
+                dir.display(),
+                cli::io_text(&e)
+            );
+        }
+        return Ok(built);
+    }
     if !shared {
         let mut cache = Cache::load(&path);
         let built = build(&mut cache)?;

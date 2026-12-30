@@ -284,7 +284,7 @@ dirinya; tidak ada jalur pencarian baru.
 ### F1b. Build yang hemat disk (D464; sebelum REL19)
 
 - [ ] **REL22: Cache compile global.** Fungsi yang dikompilasi Cranelift
-  disimpan di `~/.hex/build/` (di bawah `HEX_CACHE` kalau diset), satu
+  disimpan di `~/.hex/cache/.build` (di bawah `HEX_CACHE` kalau diset), satu
   entri per kunci, ditulis lewat file sementara dan rename; `target/cache/`
   tinggal untuk stempel build dan program `--release`. Batas ukuran
   (usulan 1 GB), yang paling lama tidak dipakai dibuang, dan

@@ -278,10 +278,24 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root, and
-    // `<binary>.release` for `--release` (D383).
-    let suffix = if release() { ".release" } else { "" };
+    // T95, D69: the global cache, `.build` in the package cache (D464), and
+    // `target/cache/<binary>.release` at the program's root for
+    // `--release` (D383).
     let dir = workdir("cache");
+    let global = dir.join("hex-cache").join(".build");
+    let build_and_run = |dir: &Path, file: &str| -> String {
+        let built = build_command()
+            .arg(file)
+            .current_dir(dir)
+            .env("HEX_CACHE", global.parent().unwrap())
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "hex build failed:\n{stderr}");
+        assert_eq!(stderr, "", "a build says nothing");
+        let stem = Path::new(file).file_stem().unwrap();
+        text(&Command::new(dir.join(stem)).output().unwrap()).0
+    };
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
     std::fs::write(dir.join("greeting.hex"), greeting("hello")).unwrap();
@@ -291,9 +305,35 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = dir.join(format!("target/cache/app{suffix}"));
+    // The file a `hex` before D464 kept is not read, and is removed.
+    let old = dir.join("target/cache/app");
+    if !release() {
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"HEXCACH1 from before").unwrap();
+    }
+    // The files of the cache, each with what it holds.
+    let files = || -> Vec<(PathBuf, Vec<u8>)> {
+        if release() {
+            let path = dir.join("target/cache/app.release");
+            return std::fs::read(&path)
+                .map(|b| vec![(path, b)])
+                .unwrap_or_default();
+        }
+        let mut files = Vec::new();
+        for folder in std::fs::read_dir(&global).into_iter().flatten().flatten() {
+            for file in std::fs::read_dir(folder.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                files.push((file.path(), std::fs::read(file.path()).unwrap()));
+            }
+        }
+        files
+    };
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
-    assert!(cache.is_file(), "the first build writes the cache");
+    assert!(!files().is_empty(), "the first build writes the cache");
+    assert!(!old.exists(), "the old cache is removed");
     let first = std::fs::read(dir.join("app")).unwrap();
 
     // From the cache, the same binary. Without the one that is there, so
@@ -302,26 +342,48 @@ fn rebuilds_use_the_build_cache() {
     gone();
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
-    if release() {
-        gone();
-        let built = build_command()
-            .arg("app.hex")
-            .env("HEX_BUILD_STATS", "1")
-            .current_dir(&dir)
-            .output()
-            .unwrap();
-        assert_eq!(text(&built).1, "hex: app: 0 units compiled\n");
-    }
+    gone();
+    let built = build_command()
+        .arg("app.hex")
+        .env("HEX_BUILD_STATS", "1")
+        .env("HEX_CACHE", global.parent().unwrap())
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let what = if release() { "units" } else { "functions" };
+    assert_eq!(text(&built).1, format!("hex: app: 0 {what} compiled\n"));
 
     // A changed module is compiled again.
     std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
     assert_eq!(build_and_run(&dir, "app.hex"), "goodbye cache\n");
 
     // A damaged cache is ignored, then written again.
-    std::fs::write(&cache, b"HEXCACH1 not really").unwrap();
-    gone();
-    assert_eq!(build_and_run(&dir, "app.hex"), "goodbye cache\n");
-    assert!(std::fs::read(&cache).unwrap().len() > 100);
+    let compiled = || -> usize {
+        gone();
+        let built = build_command()
+            .arg("app.hex")
+            .env("HEX_BUILD_STATS", "1")
+            .env("HEX_CACHE", global.parent().unwrap())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{stderr}");
+        (stderr.strip_prefix("hex: app: "))
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no statistics:\n{stderr}"))
+    };
+    assert_eq!(compiled(), 0);
+    for (path, bytes) in files() {
+        std::fs::write(path, &bytes[..bytes.len() / 2]).unwrap();
+    }
+    assert!(compiled() > 0);
+    assert_eq!(compiled(), 0);
+    assert_eq!(
+        text(&Command::new(dir.join("app")).output().unwrap()).0,
+        "goodbye cache\n"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 
     // A package keeps it in its own directory, not in `src/`.
@@ -338,10 +400,68 @@ fn rebuilds_use_the_build_cache() {
          Console.log(\"package\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let built = build_command().current_dir(&dir).output().unwrap();
+    let built = build_command()
+        .current_dir(&dir)
+        .env("HEX_CACHE", dir.join("hex-cache"))
+        .output()
+        .unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    assert!(dir.join(format!("target/cache/cached{suffix}")).is_file());
+    assert_eq!(dir.join("target/cache/cached.release").is_file(), release());
+    assert_eq!(dir.join("hex-cache/.build").is_dir(), !release());
     assert!(!dir.join("src/target").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_copies_of_a_program_share_the_global_cache() {
+    // D464: the second copy, in another folder, compiles nothing; nor does
+    // another program, for the functions the two have in common.
+    if release() {
+        return;
+    }
+    let dir = workdir("global-cache");
+    let cache = dir.join("hex-cache");
+    let program = |folder: &str, word: &str| {
+        let folder = dir.join(folder);
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(
+            folder.join("hex.toml"),
+            "[package]\nname = \"copy\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("src/main.hex"),
+            format!(
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 Console.log(Array.map([1, 2, 3], n => Int.toString(n * 2))->Array.join(\"{word}\"))\n  \
+                 Ok()\n}}\n"
+            ),
+        )
+        .unwrap();
+        folder
+    };
+    let compiled = |folder: &Path| -> usize {
+        let built = build_command()
+            .current_dir(folder)
+            .env("HEX_CACHE", &cache)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{stderr}");
+        let ran = Command::new(folder.join("copy")).output().unwrap();
+        assert!(ran.status.success());
+        (stderr.strip_prefix("hex: copy: "))
+            .and_then(|rest| rest.strip_suffix(" functions compiled\n"))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no statistics:\n{stderr}"))
+    };
+    let first = compiled(&program("one", ","));
+    assert!(first > 0);
+    assert_eq!(compiled(&program("two", ",")), 0, "a copy");
+    let other = compiled(&program("three", ";"));
+    assert!(other > 0 && other * 4 < first, "{other} of {first}");
+    assert!(!dir.join("two/target/cache/copy").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -22032,7 +22152,6 @@ fn queries_are_written_for_the_dialect_of_the_database() {
         let _ = std::fs::remove_dir_all(&dir);
         return;
     }
-    assert!(dir.join("target/cache/app").is_file());
     let first = std::fs::read(dir.join("app")).unwrap();
     std::fs::write(dir.join("app.hex"), program("u => u.name != \"x\"")).unwrap();
     let changed = build_and_run(&dir, "app.hex");
@@ -24243,6 +24362,7 @@ fn a_debug_build_is_the_same_on_one_thread_and_on_many() {
     let _ = std::fs::remove_file(m6.join("web").join("web"));
     let build = |args: &[&str], at: &Path, threads: &str| {
         let _ = std::fs::remove_dir_all(at.join("target"));
+        let _ = std::fs::remove_dir_all(dir.join("cache/.build"));
         let built = Command::new(env!("CARGO_BIN_EXE_hex"))
             .arg("build")
             .args(args)
@@ -25528,6 +25648,8 @@ fn changing_a_derive_compiles_its_types_again() {
         let built = build_command()
             .current_dir(&dir)
             .env("HEX_BUILD_STATS", "1")
+            // A cache of its own, which no other test filled (D464).
+            .env("HEX_CACHE", dir.join("hex-cache"))
             .output()
             .unwrap();
         let (_, stderr) = text(&built);

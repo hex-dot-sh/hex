@@ -559,8 +559,9 @@ fn a_member_shared_by_two_is_compiled_once() {
 
 #[test]
 fn members_built_by_turns_compile_nothing_again() {
-    // T262 (D310): `-p web` leaves what only `api` uses in the shared
-    // cache, so `api` after it, and `web` after that, compile nothing.
+    // T262 (D310), and since D464 the global cache: `-p web` leaves what
+    // only `api` uses, so `api` after it, and `web` after that, compile
+    // nothing.
     runtime();
     let root = TempDir::new("turns");
     small(root.path());
@@ -605,9 +606,17 @@ fn members_built_by_turns_compile_nothing_again() {
             .unwrap_or_else(|| panic!("no statistics for {name}:\n{stderr}"));
         line.split_whitespace().next().unwrap().parse().unwrap()
     };
-    let cache_file = root.path().join("target/cache/workspace");
+    // How many files the global cache has (D464).
+    let cached = || -> usize {
+        let folders = std::fs::read_dir(root.path().join("cache/.build")).unwrap();
+        (folders.flatten())
+            .filter(|folder| folder.path().is_dir())
+            .map(|folder| std::fs::read_dir(folder.path()).unwrap().count())
+            .sum()
+    };
     assert!(compiled(&build(&["build"]), "api") > 0);
-    let size = std::fs::metadata(&cache_file).unwrap().len();
+    let size = cached();
+    assert!(size > 0);
 
     for member in ["web", "api", "web", "api"] {
         let stderr = build(&["build", "-p", member]);
@@ -621,7 +630,8 @@ fn members_built_by_turns_compile_nothing_again() {
         0,
         "{stderr}"
     );
-    assert_eq!(std::fs::metadata(&cache_file).unwrap().len(), size);
+    assert_eq!(cached(), size);
+    assert!(!root.path().join("target/cache/workspace").exists());
 }
 
 // T189: `hex publish` in a workspace, `hex fetch`, `hex cache clean` (D300–D303).

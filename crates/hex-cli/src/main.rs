@@ -57,7 +57,7 @@ Usage:
   hex publish --registry <dir>       Write this package to a local registry
   hex fetch [--locked]               Download what hex.lock names, without building
   hex update                         Move the branch dependencies to their newest commits
-  hex cache clean                    Remove the cache of downloaded packages
+  hex cache clean                    Remove the cache of packages and compiled functions
   hex fmt [-p <member>] [files or directories...]
                                      Format source files in place
   hex lsp                            Language server for editors

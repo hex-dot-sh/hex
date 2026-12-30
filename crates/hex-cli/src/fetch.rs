@@ -37,13 +37,15 @@ Options:
 ";
 
 pub const CACHE_HELP: &str = "\
-hex cache - the cache of downloaded packages
+hex cache - the cache of downloaded packages and compiled functions
 
 Usage: hex cache clean
 
-  clean   Remove the whole cache, `~/.hex/cache`, and say how much it held.
-          There is no partial clean, and `target/` is left alone. The next
-          build downloads what it needs again.
+  clean   Remove the whole cache, `~/.hex/cache`, and say how much it held:
+          the downloaded packages, and in `.build` the functions that
+          builds without `--release` compiled. There is no partial clean,
+          and `target/` is left alone. The next build downloads what it
+          needs again and compiles everything.
 
 `HEX_CACHE` names another directory for the cache.
 ";

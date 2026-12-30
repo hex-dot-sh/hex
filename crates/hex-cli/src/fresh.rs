@@ -1,7 +1,7 @@
 //! Whether `hex build` has anything to do (D395).
 //!
 //! A build that succeeds without a warning writes down what it was made
-//! of, in `target/cache/<binary>.stamp` next to the compile cache: the
+//! of, in `target/cache/<binary>.stamp`: the
 //! settings, each file it read with the hash of what it read, and the
 //! binary it left. The next build with the same settings, whose files hold
 //! the same and whose binary is still that one, stops there: it neither
@@ -194,6 +194,11 @@ impl Fresh {
         });
         let mut partial = self.stamp.as_os_str().to_owned();
         partial.push(format!(".{}", std::process::id()));
+        // The first file there since the compile cache left `target/`
+        // (D464).
+        if let Some(dir) = self.stamp.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         if std::fs::write(&partial, stamp.to_string()).is_err()
             || std::fs::rename(&partial, &self.stamp).is_err()
         {

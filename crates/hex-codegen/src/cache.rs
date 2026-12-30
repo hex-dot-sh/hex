@@ -18,10 +18,19 @@
 //! functions the last build did not use, up to [`UNUSED_LIMIT`] bytes of
 //! them ([`Cache::save_keeping`], T262, D310). The entries are in the file
 //! most recently used first, and what does not fit is dropped from the end.
+//!
+//! A Cranelift build keeps its functions in the global cache instead
+//! ([`Cache::global`], D464): one folder for every program on the machine,
+//! one file per key. Builds read the keys they need, and write each new
+//! one through a rename of its own, so builds of any project at the same
+//! time lose nothing. The folder is kept under [`GLOBAL_LIMIT`] by
+//! dropping the files used longest ago ([`trim`]). The files of programs
+//! above stay for `--release`, whose cache holds units, not functions.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// The start of a cache file, with the format's version.
 const MAGIC: &[u8; 8] = b"HEXCACH1";
@@ -45,6 +54,13 @@ pub const UNUSED_LIMIT: usize = 32 << 20;
 /// What an entry takes in a file, besides its blob: key and length.
 const ENTRY_OVERHEAD: usize = 36;
 
+/// How many bytes the global cache holds before [`trim`] drops the files
+/// used longest ago (D464).
+pub const GLOBAL_LIMIT: u64 = 1 << 30;
+
+/// The start of a file of the global cache, with the format's version.
+const ENTRY_MAGIC: &[u8; 8] = b"HEXFUNC1";
+
 /// Compiled functions, by key, for one binary.
 #[derive(Default)]
 pub struct Cache {
@@ -57,6 +73,9 @@ pub struct Cache {
     used: RefCell<HashSet<Key>>,
     /// What this build compiled.
     new: HashMap<Key, Vec<u8>>,
+    /// The folder of the global cache, when this is it: `old` is filled
+    /// from it by [`Cache::fetch`], with the keys a build asks for.
+    global: Option<PathBuf>,
 }
 
 impl Cache {
@@ -87,6 +106,40 @@ impl Cache {
         }
     }
 
+    /// The global cache in `dir` (D464), which holds the functions of
+    /// every program; nothing is read until [`Cache::fetch`].
+    pub fn global(dir: &Path) -> Cache {
+        Cache {
+            global: Some(dir.to_path_buf()),
+            ..Cache::default()
+        }
+    }
+
+    /// Reads from the global cache what it has of `keys`, on up to
+    /// `threads` threads; nothing for the cache of one program, which
+    /// [`Cache::load`] read whole. A file that cannot be read, or is not
+    /// whole, is not there.
+    pub(crate) fn fetch(&mut self, keys: &[Key], threads: usize) {
+        let Some(dir) = &self.global else {
+            return;
+        };
+        let mut found: Vec<(Key, Option<Vec<u8>>)> = keys
+            .iter()
+            .filter(|key| !self.old.contains_key(*key))
+            .map(|key| (*key, None))
+            .collect();
+        let now = SystemTime::now();
+        crate::threads::each_on(threads, &mut found, |_, (key, blob)| {
+            *blob = read_entry(&entry_path(dir, key), now);
+        });
+        for (key, blob) in found {
+            if let Some(blob) = blob {
+                self.old.insert(key, blob);
+                self.order.push(key);
+            }
+        }
+    }
+
     /// How many functions came from the cache.
     pub fn hits(&self) -> usize {
         self.used.borrow().len()
@@ -109,6 +162,31 @@ impl Cache {
     /// holds and compiled nothing leaves the file as it is.
     pub fn save_keeping(&self, path: &Path, limit: usize) -> std::io::Result<()> {
         self.write(path, Some(limit))
+    }
+
+    /// Writes what this build compiled to the global cache, each function
+    /// in a file of its own; then, now and then, drops what was used
+    /// longest ago ([`trim`]).
+    pub fn save_global(&self, threads: usize) -> std::io::Result<()> {
+        let Some(dir) = &self.global else {
+            return Ok(());
+        };
+        if self.new.is_empty() {
+            return Ok(());
+        }
+        let mut entries: Vec<(&Key, &Vec<u8>, std::io::Result<()>)> = self
+            .new
+            .iter()
+            .map(|(key, blob)| (key, blob, Ok(())))
+            .collect();
+        crate::threads::each_on(threads, &mut entries, |_, (key, blob, written)| {
+            *written = write_entry(&entry_path(dir, key), blob);
+        });
+        for (_, _, written) in entries {
+            written?;
+        }
+        trim_now_and_then(dir, GLOBAL_LIMIT);
+        Ok(())
     }
 
     fn write(&self, path: &Path, limit: Option<usize>) -> std::io::Result<()> {
@@ -223,6 +301,138 @@ impl Cache {
             self.new.insert(key, val);
         }
     }
+}
+
+/// The file of `key` in the global cache at `dir`: in a folder named by
+/// its first byte, so that no folder holds too many.
+fn entry_path(dir: &Path, key: &Key) -> PathBuf {
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    dir.join(&hex[..2]).join(&hex[2..])
+}
+
+/// How long a file of the global cache goes untouched while builds use
+/// it: its time is what [`trim`] goes by, and a day is close enough.
+const TOUCH_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The function in the file at `path`, when it is one; a file used
+/// longer than [`TOUCH_AFTER`] ago is marked used `now`.
+fn read_entry(path: &Path, now: SystemTime) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    let blob = bytes.strip_prefix(ENTRY_MAGIC)?;
+    let (length, blob) = blob.split_first_chunk::<4>()?;
+    if u32::from_le_bytes(*length) as usize != blob.len() {
+        return None;
+    }
+    let old = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| now.duration_since(at).unwrap_or_default() > TOUCH_AFTER);
+    if old {
+        // A file another user owns, or a folder that cannot be written,
+        // stays as it is; [`trim`] may drop it sooner, that is all.
+        if let Ok(file) = std::fs::File::options().append(true).open(path) {
+            let _ = file.set_modified(now);
+        }
+    }
+    Some(blob.to_vec())
+}
+
+/// Writes `blob` to `path` through a file of its own and a rename, so a
+/// build that reads it at the same time sees all of it or none.
+fn write_entry(path: &Path, blob: &[u8]) -> std::io::Result<()> {
+    let mut bytes = Vec::with_capacity(ENTRY_MAGIC.len() + 4 + blob.len());
+    bytes.extend_from_slice(ENTRY_MAGIC);
+    bytes.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(blob);
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(format!(".{}.partial", unique()));
+    let written = std::fs::write(&partial, &bytes).or_else(|e| {
+        // The first file in its folder.
+        let dir = path.parent().ok_or(e)?;
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&partial, &bytes)
+    });
+    written
+        .and_then(|()| std::fs::rename(&partial, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })
+}
+
+/// A name no other file being written has: this process, and a count.
+fn unique() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// How long after one [`trim`] the next may run: it reads every file of
+/// the cache, which a build should not do each time.
+const TRIM_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// Runs [`trim`] when the last one was more than [`TRIM_EVERY`] ago, as a
+/// file in `dir` records.
+fn trim_now_and_then(dir: &Path, limit: u64) {
+    let marker = dir.join("trimmed");
+    let due = std::fs::metadata(&marker)
+        .and_then(|meta| meta.modified())
+        .map_or(true, |at| at.elapsed().unwrap_or_default() > TRIM_EVERY);
+    if due && std::fs::write(&marker, b"").is_ok() {
+        trim(dir, limit);
+    }
+}
+
+/// Drops the files of the global cache in `dir` used longest ago until
+/// what is left takes no more than three quarters of `limit`, when it
+/// takes more than `limit` (D464); and a file left by a build that
+/// stopped while it wrote, after a day. Returns how many bytes are left.
+/// A file another build reads stays readable to it, and a file it then
+/// misses is compiled again.
+pub fn trim(dir: &Path, limit: u64) -> u64 {
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let now = SystemTime::now();
+    let Ok(folders) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    for folder in folders.flatten() {
+        if !folder.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(folder.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let at = meta.modified().unwrap_or(now);
+            let path = entry.path();
+            let partial = path.extension().is_some_and(|e| e == "partial");
+            if partial && now.duration_since(at).unwrap_or_default() > TOUCH_AFTER {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            files.push((at, meta.len(), path));
+        }
+    }
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    if total <= limit {
+        return total;
+    }
+    files.sort_by_key(|(at, _, _)| *at);
+    let keep = limit / 4 * 3;
+    for (_, size, path) in files {
+        if total <= keep {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= size;
+        }
+    }
+    total
 }
 
 /// The entries of a cache file; `None` unless it is whole and this
@@ -471,5 +681,159 @@ mod tests {
         let third = Cache::load(&path);
         assert_eq!(third.get(&[1; 32]), Some(&[9u8][..]));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// What the global cache in `dir` has of `keys`, as a new build sees it.
+    fn fetched(dir: &Path, keys: &[u8]) -> Vec<(u8, Vec<u8>)> {
+        let mut cache = Cache::global(dir);
+        let keys: Vec<Key> = keys.iter().map(|n| [*n; 32]).collect();
+        cache.fetch(&keys, 4);
+        let mut found: Vec<(u8, Vec<u8>)> = (cache.old().iter())
+            .map(|(key, blob)| (key[0], blob.clone()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn the_global_cache_gives_another_build_what_one_compiled() {
+        // D464: two programs, in any folder, share it.
+        let dir = temp("global");
+        let mut first = Cache::global(&dir);
+        first.fetch(&[[1; 32], [2; 32]], 1);
+        assert_eq!(first.hits(), 0);
+        first.insert(&[1; 32], vec![1, 1]);
+        first.insert(&[2; 32], Vec::new());
+        first.save_global(4).unwrap();
+        assert!(
+            dir.join("01").join("01".repeat(31)).is_file(),
+            "a file per key"
+        );
+
+        let mut second = Cache::global(&dir);
+        second.fetch(&[[1; 32], [2; 32], [3; 32]], 4);
+        assert!(second.get(&[1; 32]).is_some() && second.get(&[2; 32]).is_some());
+        assert_eq!(second.get(&[3; 32]), None);
+        assert_eq!((second.hits(), second.misses()), (2, 0));
+        // What a build did not ask for is not read.
+        assert_eq!(fetched(&dir, &[2]), vec![(2, vec![])]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_of_the_global_cache_is_not_there() {
+        let dir = temp("global-damaged");
+        let mut cache = Cache::global(&dir);
+        for n in [1, 2, 3, 4] {
+            cache.insert(&[n; 32], vec![n; 16]);
+        }
+        cache.save_global(1).unwrap();
+        let path = |n: u8| entry_path(&dir, &[n; 32]);
+        let whole = std::fs::read(path(1)).unwrap();
+        // Cut short, longer than it says, and not an entry at all.
+        std::fs::write(path(1), &whole[..whole.len() - 1]).unwrap();
+        std::fs::write(path(2), [&whole[..], &[0]].concat()).unwrap();
+        std::fs::write(path(3), b"hello").unwrap();
+        assert_eq!(fetched(&dir, &[1, 2, 3, 4]), vec![(4, vec![4; 16])]);
+        // Compiled again, it is whole again.
+        let mut again = Cache::global(&dir);
+        again.insert(&[1; 32], vec![1; 16]);
+        again.save_global(1).unwrap();
+        assert_eq!(fetched(&dir, &[1]), vec![(1, vec![1; 16])]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_at_the_same_time_lose_nothing_in_the_global_cache() {
+        let dir = temp("global-together");
+        std::thread::scope(|scope| {
+            for build in 0..8u8 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for round in 0..20u8 {
+                        // Each build's own keys, and some every build has.
+                        let mut cache = Cache::global(dir);
+                        let own = 100 + build;
+                        let common = round % 4;
+                        cache.fetch(&[[own; 32], [common; 32]], 2);
+                        cache.insert(&[own; 32], vec![own; 1000]);
+                        cache.insert(&[common; 32], vec![common; 3000]);
+                        cache.save_global(2).unwrap();
+                    }
+                });
+            }
+        });
+        let keys: Vec<u8> = (0..4).chain(100..108).collect();
+        let found = fetched(&dir, &keys);
+        assert_eq!(found.len(), keys.len());
+        for (n, blob) in found {
+            let len = if n < 100 { 3000 } else { 1000 };
+            assert_eq!(blob, vec![n; len], "key {n}");
+        }
+        // No file is left half written.
+        let mut files = 0;
+        for folder in std::fs::read_dir(&dir).unwrap().flatten() {
+            if folder.path().is_dir() {
+                for file in std::fs::read_dir(folder.path()).unwrap().flatten() {
+                    assert!(!file.path().to_string_lossy().ends_with(".partial"));
+                    files += 1;
+                }
+            }
+        }
+        assert_eq!(files, keys.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_the_global_cache_drops_what_was_used_longest_ago() {
+        let dir = temp("global-trim");
+        let mut cache = Cache::global(&dir);
+        for n in 1..=8 {
+            cache.insert(&[n; 32], vec![n; 88]);
+        }
+        cache.save_global(1).unwrap();
+        // Each file takes 8 + 4 + 88 = 100 bytes; 1 was used longest ago,
+        // 8 last.
+        let now = SystemTime::now();
+        for n in 1..=8u8 {
+            let at = now - Duration::from_secs(3 * 24 * 60 * 60) + Duration::from_secs(n.into());
+            let file = std::fs::File::options()
+                .append(true)
+                .open(entry_path(&dir, &[n; 32]))
+                .unwrap();
+            file.set_modified(at).unwrap();
+        }
+        // Without reading them, which marks them used.
+        let left = || -> Vec<u8> {
+            (1..=8)
+                .filter(|n| entry_path(&dir, &[*n; 32]).is_file())
+                .collect()
+        };
+        // Under the limit, nothing goes.
+        assert_eq!(trim(&dir, 800), 800);
+        assert_eq!(left(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        // A build uses 2, so it is not among the oldest any more.
+        let _ = fetched(&dir, &[2]);
+        // Over it, down to three quarters of it: 525 bytes, so 500.
+        assert_eq!(trim(&dir, 700), 500);
+        assert_eq!(left(), vec![2, 5, 6, 7, 8]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_left_half_written_goes_after_a_day() {
+        let dir = temp("global-partial");
+        let folder = dir.join("ab");
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = folder.join("cd.1-0.partial");
+        let new = folder.join("cd.1-1.partial");
+        std::fs::write(&old, [0; 10]).unwrap();
+        std::fs::write(&new, [0; 10]).unwrap();
+        let file = std::fs::File::options().append(true).open(&old).unwrap();
+        file.set_modified(SystemTime::now() - 2 * TOUCH_AFTER)
+            .unwrap();
+        assert_eq!(trim(&dir, 1 << 20), 10);
+        assert!(!old.exists() && new.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

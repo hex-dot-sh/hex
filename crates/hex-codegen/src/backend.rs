@@ -191,13 +191,24 @@ fn build_on(
     let count = program.functions.len();
     let mut slots: Vec<Slot> = Vec::with_capacity(count);
     slots.resize_with(count, Slot::default);
+    let mut cache = cache;
     let base = cache.as_ref().and_then(|_| key::base(isa));
-    if let (Some(cache), Some(base)) = (&cache, &base) {
-        let old = cache.old();
+    if let (Some(cache), Some(base)) = (&mut cache, &base) {
         crate::threads::each_on(threads, &mut slots, |index, slot| {
-            let keyed = key::of(base, program, &program.functions[index]);
-            slot.stored = (old.get(&keyed.key)).and_then(|blob| stored::read(blob, &keyed.refs));
-            slot.keyed = Some(keyed);
+            slot.keyed = Some(key::of(base, program, &program.functions[index]));
+        });
+        // The global cache reads only the keys this build has (D464).
+        let keys: Vec<_> = (slots.iter())
+            .filter_map(|slot| slot.keyed.as_ref().map(|keyed| keyed.key))
+            .collect();
+        cache.fetch(&keys, threads);
+        let old = cache.old();
+        crate::threads::each_on(threads, &mut slots, |_, slot| {
+            if let Some(keyed) = &slot.keyed {
+                slot.stored = old
+                    .get(&keyed.key)
+                    .and_then(|blob| stored::read(blob, &keyed.refs));
+            }
         });
     }
     let missing = slots.iter().filter(|slot| slot.stored.is_none()).count();

@@ -2108,6 +2108,14 @@ pub(crate) fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
+/// The global cache of compiled functions (D464): `.build` in the
+/// package cache, so `HEX_CACHE` moves it too and `hex cache clean`
+/// removes it. A package's folder starts with a letter, so it is never
+/// this one. `None` without a home directory or `HEX_CACHE`.
+pub fn build_cache_dir() -> Option<PathBuf> {
+    cache_dir().ok().map(|dir| dir.join(".build"))
+}
+
 pub(crate) fn cache_dir() -> Result<PathBuf, Diagnostic> {
     if let Some(dir) = std::env::var_os("HEX_CACHE") {
         return Ok(PathBuf::from(dir));

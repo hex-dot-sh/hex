@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
-| D464 | diputuskan; belum dibuat | Damaera 2026-12-30: cache compile global di `~/.hex/build/`, dan runtime sebagai library bersama di build debug; `HEX_TARGET` tidak dibuat; sebelum v0.1 (REL22, REL23) |
+| D464 | cache global dibuat (REL22); runtime bersama belum | Damaera 2026-12-30: cache compile global di `~/.hex/cache/.build`, dan runtime sebagai library bersama di build debug; `HEX_TARGET` tidak dibuat; sebelum v0.1 (REL22, REL23) |
 
 ---
 
@@ -13337,4 +13337,24 @@ dijawab D377 (`0.1.0-pre.1`).
   (cache global) dan REL23 (runtime bersama) di `docs/plan-release.md`.
 - **Nomor:** D462 dan D463 dipakai di worktree lain (diperiksa
   2026-12-30).
-- **Status:** diputuskan; belum dibuat.
+- **Dibuat, Rancangan 1 (REL22, 2026-12-30):**
+  - Letaknya `.build` di cache paket (`~/.hex/cache/.build`, atau
+    `$HEX_CACHE/.build`), bukan `~/.hex/build/`: dengan begitu `HEX_CACHE`
+    ikut memindahkannya (test yang memberi `HEX_CACHE` sendiri tidak
+    saling mengisi) dan `hex cache clean` ikut menghapusnya tanpa kode
+    tambahan. Nama folder paket selalu diawali huruf, jadi `.build` tidak
+    bisa bentrok dengan paket.
+  - Satu file per kunci di `<2 hex pertama>/<sisa>`, berisi `HEXFUNC1`,
+    panjang dan isi; file yang tidak utuh dianggap tidak ada. Build
+    menghitung semua kunci dulu, lalu membaca hanya file kunci itu
+    (paralel).
+  - Waktu file dipakai sebagai tanda "terakhir dipakai"; file yang dibaca
+    dan lebih tua dari sehari diberi waktu sekarang. Paling sering sejam
+    sekali (file `trimmed`), sesudah build yang menulis entri baru,
+    folder diperiksa; kalau lebih dari 1 GiB, file paling lama dibuang
+    sampai tinggal tiga perempat. File sementara yang tertinggal lebih
+    dari sehari ikut dibuang.
+  - File lama `target/cache/<binary>` (dan `workspace`) tidak dibaca lagi
+    dan dihapus oleh build berikutnya. Cache `--release` dan stempel tetap
+    di `target/cache/`.
+- **Status:** Rancangan 1 dibuat (REL22); Rancangan 2 belum.
