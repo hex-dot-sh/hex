@@ -14042,3 +14042,29 @@ dijawab D377 (`0.1.0-pre.1`).
     yang jalan sampai `hex use` berikutnya.
 - **Nomor:** D454–D459 dikosongkan untuk branch soundness.
 - **Status:** diputuskan dan dibuat; belum di `main`.
+
+## [2026-12-30] D461. Registry bawaan di hex.sh (REL15, REL16, mengubah D315 (d))
+- **Konteks:** D315 (d): registry statis di hex.sh, hanya diisi dari repo
+  ini, awalnya `aurelle`. Sesudah itu htmx (D387) dan Turso (D371) pindah ke
+  repo sendiri, dan hari ini hanya bisa dipakai lewat git.
+- **Yang tetap:** hanya Damaera yang menerbitkan, tidak ada akun dan tidak ada
+  unggahan dari luar. Paket orang lain lewat git (D111), `path`, atau
+  `[registry]` sendiri, yang tetap menang.
+- **Usulan teknis:**
+  1. Tanpa `[registry]`, compiler membaca `https://hex.sh/registry`.
+     `HEX_REGISTRY` menggantinya, untuk test dan cermin.
+  2. Berkasnya di bucket R2 yang sama dengan arsip rilis, dan `hex.sh/registry/*`
+     mengalihkan ke sana. Jadi menerbitkan paket tidak menerbitkan situs, dan
+     alamat di dalam compiler tidak berubah kalau tempatnya pindah.
+  3. `hex.lock` tetap mencatat SHA-256 setiap arsip. Arsip yang sudah terbit
+     tidak pernah diganti.
+  4. Arsip dibuat tanpa waktu ubah dan pemilik berkas, supaya checkout baru
+     memberi checksum yang sama.
+- **Pertanyaan 1, isi awal:** (a) `htmx` dan `turso`; (b) juga `aurelle`;
+  (c) hanya `aurelle`, seperti D315. **Usulan:** (a). Aurelle dibuat untuk
+  hex.sh, dan menerbitkannya berarti berjanji menjaga bentuknya.
+- **Pertanyaan 2, nama:** (a) nama tanpa pemilik (`htmx`) hanya untuk paket
+  dari tim Hex, dan paket orang lain nanti selalu `pemilik/nama`; (b) semua
+  pakai pemilik, juga milik kita (`hex-dot-sh/htmx`); (c) siapa cepat dia
+  dapat. **Usulan:** (a). Nama modul di kode sama untuk ketiganya.
+- **Status:** menunggu jawaban Damaera.
