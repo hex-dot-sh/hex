@@ -74,6 +74,11 @@ install_file target/release/hex hex 755
 # Those of a release, for `--target`, are not of this commit.
 rm -rf "$dest/runtimes"
 
+# Beside releases (`hex use`), this one is what runs until one is chosen.
+if [[ -d $dest/../versions ]]; then
+    rm -f "$dest/../version"
+fi
+
 printf 'commit %s\ndate %s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     >"$dest/.VERSION.new.$$"
 mv -f "$dest/.VERSION.new.$$" "$dest/VERSION"

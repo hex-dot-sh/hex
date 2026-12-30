@@ -14,7 +14,7 @@ curl -fsSL https://hex.sh/install.sh | sh
 ```
 
 That is [install.sh](/install.sh). It downloads the build for your machine,
-checks its SHA-256, and copies `hex` and its runtime to `~/.hex/bin`. It changes nothing in your
+checks its SHA-256, and puts `hex` and its runtime in `~/.hex`. It changes nothing in your
 shell. It prints the line to add to `~/.zshrc`, which puts `~/.hex/bin` in
 front of `PATH`:
 
@@ -34,8 +34,27 @@ A particular version:
 curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0-pre.4
 ```
 
-Run the same command again to put a newer release in place of the old one.
-Remove Hex with `rm -rf ~/.hex`.
+### Newer and older versions
+
+These come with releases after `0.1.0-pre.5`; with an older one, run the
+install command again first.
+
+```bash
+hex upgrade              # install the newest release, and use it
+hex upgrade --check      # only say whether there is one
+hex use 0.1.0-pre.4      # use that version, and download it if needed
+hex use                  # list the installed versions
+```
+
+To keep a project on one version, write it in a file `.hex-version` in the
+project's folder. `hex` runs that version there, whatever `hex use` chose:
+
+```text
+0.1.0-pre.4
+```
+
+Each version is a folder in `~/.hex/versions`, about 150 MB; delete the
+folder to remove it. Remove all of Hex with `rm -rf ~/.hex`.
 
 ## Build from a checkout
 

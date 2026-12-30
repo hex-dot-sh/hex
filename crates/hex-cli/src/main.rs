@@ -31,6 +31,7 @@ mod publish;
 mod test;
 mod verify;
 mod version;
+mod versions;
 mod workspace;
 
 const USAGE: &str = "\
@@ -58,6 +59,8 @@ Usage:
   hex fetch [--locked]               Download what hex.lock names, without building
   hex update                         Move the branch dependencies to their newest commits
   hex cache clean                    Remove the cache of downloaded packages
+  hex upgrade [--check]              Install the newest version of Hex
+  hex use [<version>]                Choose which version of Hex runs, or list them
   hex fmt [-p <member>] [files or directories...]
                                      Format source files in place
   hex lsp                            Language server for editors
@@ -81,6 +84,9 @@ static GLOBAL: hex_runtime::alloc::Mimalloc = hex_runtime::alloc::Mimalloc;
 const STACK: usize = 1 << 30;
 
 fn main() -> ExitCode {
+    if let Some(code) = versions::forward() {
+        return code;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A thread that cannot get the stack (a limit on address space) is
     // tried again with less, and the last try runs here.
@@ -128,6 +134,8 @@ fn run(args: &[String]) -> ExitCode {
         Some("fetch") => fetch::run_fetch(&args[1..]),
         Some("update") => fetch::run_update(&args[1..]),
         Some("cache") => fetch::run_cache(&args[1..]),
+        Some("upgrade") => versions::run_upgrade(&args[1..]),
+        Some("use") => versions::run_use(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
@@ -146,6 +154,8 @@ fn run(args: &[String]) -> ExitCode {
             Some("fetch") => cli::help(fetch::FETCH_HELP),
             Some("update") => cli::help(fetch::UPDATE_HELP),
             Some("cache") => cli::help(fetch::CACHE_HELP),
+            Some("upgrade") => cli::help(versions::UPGRADE_HELP),
+            Some("use") => cli::help(versions::USE_HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("lsp") => cli::help(lsp::HELP),
             _ => unknown(&args[1]),

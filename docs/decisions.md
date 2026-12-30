@@ -14029,5 +14029,16 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Pertanyaan 2, versi proyek yang belum terpasang** (kalau 1b): (a) error
   yang menyebut `hex use`; (b) diunduh sendiri. **Usulan:** (a), karena `hex
   build` tidak mengunduh compiler tanpa diminta.
+- **Keputusan (Damaera, 2026-12-30):** 1 (b) dan 2 (a).
+- **Dibuat:**
+  - `hex upgrade` mengganti `~/.hex/bin/hex` dengan versi yang baru; `hex use`
+    tidak. Versi baru dijalankan dulu (`--version`) sebelum dipilih.
+  - Kalau versi yang dipilih adalah berkas yang sama dengan yang di `PATH`,
+    `hex` tidak dijalankan dua kali (17 ms).
+  - `install.sh` memakai susunan yang sama. `0.1.0-pre.1` sampai `pre.5`
+    dipasangnya dengan susunan lama, atau di samping versi yang sudah bisa
+    berpindah, karena dari sana tidak ada jalan kembali.
+  - `scripts/install.sh` (dari sumber) menghapus pilihan, jadi hasil build itu
+    yang jalan sampai `hex use` berikutnya.
 - **Nomor:** D454–D459 dikosongkan untuk branch soundness.
-- **Status:** menunggu jawaban Damaera.
+- **Status:** diputuskan dan dibuat; belum di `main`.

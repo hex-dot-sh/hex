@@ -128,13 +128,34 @@ fn workdir(name: &str) -> PathBuf {
 
 const WINDOWS_RUNTIME: &str = "runtimes/x86_64-windows/libhex_runtime.a";
 
+/// The folder of an installed version.
+fn version_dir(home: &Path, version: &str) -> PathBuf {
+    home.join(".hex/versions").join(version)
+}
+
+/// Writes a file that can run.
+fn program(file: &Path, body: &str) {
+    std::fs::write(file, body).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(file, mode).unwrap();
+}
+
+/// The `hex` under test at `file`: a second name for it, as it is large.
+fn own_hex(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let hex = env!("CARGO_BIN_EXE_hex");
+    std::fs::hard_link(hex, file)
+        .or_else(|_| std::fs::copy(hex, file).map(|_| ()))
+        .unwrap();
+}
+
 /// A `.tar.gz` with `bin/hex`, the runtime, a file of `hex-ffi` that names
 /// the release, `VERSION` and `LICENSE-MIT`.
 fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
     let root = dir.join(name);
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("hex"), hex_body).unwrap();
+    program(&bin.join("hex"), hex_body);
     std::fs::write(bin.join("libhex_runtime.a"), b"runtime-bytes").unwrap();
     std::fs::create_dir_all(bin.join("hex-ffi/src")).unwrap();
     std::fs::write(bin.join("hex-ffi/src/lib.rs"), hex_body).unwrap();
@@ -375,14 +396,21 @@ fn release_install_installs_checks_and_replaces() {
     );
     assert_eq!(installed(&home), "echo hex-first\n");
     assert_eq!(
-        std::fs::read(home.join(".hex/bin/libhex_runtime.a")).unwrap(),
+        std::fs::read_to_string(home.join(".hex/version")).unwrap(),
+        "0.1.0\n"
+    );
+    // The runtime is beside the `hex` of its version, not the one on PATH.
+    let first = version_dir(&home, "0.1.0");
+    assert_eq!(
+        std::fs::read(first.join("bin/libhex_runtime.a")).unwrap(),
         b"runtime-bytes"
     );
-    assert!(std::fs::read_to_string(home.join(".hex/bin/VERSION"))
+    assert!(!home.join(".hex/bin/libhex_runtime.a").exists());
+    assert!(std::fs::read_to_string(first.join("bin/VERSION"))
         .unwrap()
         .contains("commit abc"));
     assert_eq!(
-        std::fs::read_to_string(home.join(".hex/LICENSE-MIT")).unwrap(),
+        std::fs::read_to_string(first.join("LICENSE-MIT")).unwrap(),
         "license\n"
     );
     let mode = std::fs::metadata(home.join(".hex/bin/hex"))
@@ -398,23 +426,24 @@ fn release_install_installs_checks_and_replaces() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("installed hex 0.2.0"), "{stdout}");
     assert_eq!(installed(&home), "echo hex-second\n");
-    // D386: the crate for `[native]` packages is the new one, with no file
-    // of the old one left.
-    let ffi = home.join(".hex/bin/hex-ffi");
-    assert_eq!(
-        std::fs::read_to_string(ffi.join("src/lib.rs")).unwrap(),
-        "echo hex-second\n"
-    );
-    assert!(ffi.join("second").exists() && !ffi.join("first").exists());
-    // D407: so is the runtime for Windows, which goes with its `hex`.
-    let windows = home.join(".hex/bin").join(WINDOWS_RUNTIME);
-    assert_eq!(
-        std::fs::read_to_string(&windows).unwrap(),
-        "echo hex-second\n"
-    );
+    // Each version has its own crate for `[native]` packages (D386) and its
+    // own runtime for Windows (D407); the one before is still there.
+    let second = version_dir(&home, "0.2.0");
+    assert!(second.join("bin/hex-ffi/second").exists());
+    assert!(!second.join("bin/hex-ffi/first").exists());
+    assert!(second.join("bin").join(WINDOWS_RUNTIME).exists());
+    assert!(first.join("bin/hex").exists());
+    assert!(!first.join("bin").join(WINDOWS_RUNTIME).exists());
+
+    // Installing a version again puts back what was in its folder.
+    std::fs::write(first.join("bin/hex"), "broken").unwrap();
+    std::fs::write(first.join("stray"), "").unwrap();
     let output = run(&home, &host.base(), &["--version", "0.1.0"]);
     assert!(output.status.success(), "{:?}", text(&output));
-    assert!(!windows.exists(), "a runtime of another version is left");
+    assert_eq!(installed(&home), "echo hex-first\n");
+    assert!(!first.join("stray").exists());
+    assert_eq!(names(&home.join(".hex/versions")), ["0.1.0", "0.2.0"]);
+    assert_eq!(names(&home.join(".hex")), ["bin", "version", "versions"]);
 
     let older = home_of(&host.dir, "older");
     let output = run(&older, &host.base(), &["--version", "0.1.0"]);
@@ -771,4 +800,311 @@ fn which(name: &str) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// The names in `dir`, in order.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A `hex` that prints its version for `--version`, and otherwise that it
+/// ran, with its arguments, and exits with 7.
+fn fake_hex(version: &str) -> String {
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"hex {version} (test)\"; exit 0; fi\n\
+         echo \"{version} ran: $*\"\nexit 7\n"
+    )
+}
+
+const HOST: &str = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+    (true, true) => "aarch64-macos",
+    (true, false) => "x86_64-macos",
+    (false, true) => "aarch64-linux",
+    (false, false) => "x86_64-linux",
+};
+
+/// Releases of `versions`, the last one the newest, for this machine. `odd`
+/// are more lists, each with its checksum and archive.
+fn releases(name: &str, versions: &[&str], odd: &[(&str, &str, Option<&str>)]) -> Host {
+    Host::start(name, &[], |base| {
+        let dir = workdir(&format!("{name}-files"));
+        let mut files = Vec::new();
+        let builds = versions.iter().map(|v| (*v, fake_hex(v), None));
+        let odd = odd
+            .iter()
+            .map(|(v, body, sum)| (*v, body.to_string(), *sum));
+        for (version, body, sum) in builds.chain(odd) {
+            let bytes = archive(&dir, version, &body);
+            let sum = sum.map_or_else(|| sha256(&bytes), str::to_string);
+            let url = format!("{base}/{version}.tar.gz");
+            let list = release_list(version, &[(HOST, &sum, &url)]);
+            if Some(&version) == versions.last() {
+                files.push(("/latest".to_string(), list.clone()));
+            }
+            files.push((format!("/{version}"), list));
+            files.push((format!("/{version}.tar.gz"), bytes));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        files
+    })
+}
+
+/// A home with the `hex` under test on PATH, as `install.sh` leaves it, and
+/// with `version` chosen and installed.
+fn home_with(host: &Host, version: &str) -> PathBuf {
+    let home = home_of(&host.dir, "home").canonicalize().unwrap();
+    std::fs::create_dir_all(home.join(".hex/bin")).unwrap();
+    std::fs::create_dir_all(home.join("work/deep")).unwrap();
+    let bin = version_dir(&home, version).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    own_hex(&home.join(".hex/bin/hex"));
+    program(&bin.join("hex"), &fake_hex(version));
+    std::fs::write(home.join(".hex/version"), format!("{version}\n")).unwrap();
+    home
+}
+
+/// Runs the `hex` on PATH in `<home>/<dir>`: its status and what it said,
+/// with the paths and ports of this run left out.
+fn hex(host: &Host, home: &Path, dir: &str, args: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new(home.join(".hex/bin/hex"))
+        .args(args)
+        .current_dir(home.join(dir))
+        .env("HOME", home)
+        .env("HEX_RELEASES_URL", host.base())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&output);
+    let said = format!("{stdout}{stderr}")
+        .replace(home.to_str().unwrap(), "~")
+        .replace(&host.base(), "<releases>")
+        .replace(HOST, "<machine>")
+        .replace(env!("CARGO_PKG_VERSION"), "<own>");
+    (output.status.code(), said)
+}
+
+#[test]
+fn hex_runs_the_version_that_is_chosen_or_that_the_project_names() {
+    let host = releases("use", &["0.1.0", "0.2.0"], &[]);
+    let home = home_with(&host, "0.1.0");
+    let ran = |dir: &str, args: &[&str]| hex(&host, &home, dir, args);
+
+    // The arguments and the exit status go through.
+    let (code, said) = ran("work", &["build", "--release", "a b.hex"]);
+    assert_eq!(
+        (code, &*said),
+        (Some(7), "0.1.0 ran: build --release a b.hex\n")
+    );
+
+    // A version that is missing is downloaded once.
+    let (code, said) = ran("work", &["use", "0.2.0"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(
+        said,
+        "downloading hex 0.2.0 for <machine>\nhex 0.2.0 is in use\n"
+    );
+    assert_eq!(ran("work", &["test"]).1, "0.2.0 ran: test\n");
+    assert_eq!(ran("work", &["use", "0.1.0"]).1, "hex 0.1.0 is in use\n");
+    assert_eq!(ran("work", &["use", "0.2.0"]).1, "hex 0.2.0 is in use\n");
+    assert!(version_dir(&home, "0.2.0")
+        .join("bin")
+        .join(WINDOWS_RUNTIME)
+        .exists());
+
+    // A project's file wins in its folder and below, and only there.
+    std::fs::write(home.join("work/.hex-version"), "0.1.0\n").unwrap();
+    assert_eq!(ran("work/deep", &["test"]).1, "0.1.0 ran: test\n");
+    assert_eq!(ran("", &["test"]).1, "0.2.0 ran: test\n");
+    insta::assert_snapshot!(ran("work/deep", &["use"]).1, @r"
+      0.2.0
+    * 0.1.0  (~/work/.hex-version)
+    ");
+    insta::assert_snapshot!(ran("work", &["use", "0.2.0"]).1, @r"
+    hex 0.2.0 is in use
+    in this folder it is 0.1.0, which `~/work/.hex-version` names
+    ");
+
+    // One that is not there stops everything but `hex use` and `hex upgrade`.
+    std::fs::write(home.join("work/.hex-version"), "0.3.0").unwrap();
+    let (code, said) = ran("work", &["build"]);
+    assert_eq!(code, Some(1));
+    insta::assert_snapshot!(said, @r"
+    hex: Hex 0.3.0 is not installed; `~/work/.hex-version` asks for it
+    run `hex use 0.3.0` to install it
+    ");
+    let (code, said) = ran("work", &["use", "0.3.0"]);
+    assert_eq!(code, Some(1));
+    assert!(said.contains("is there a release 0.3.0?"), "{said}");
+    std::fs::write(home.join("work/.hex-version"), "../../evil\n").unwrap();
+    let (code, said) = ran("work", &["build"]);
+    assert_eq!(code, Some(1));
+    insta::assert_snapshot!(said, @"hex: `~/work/.hex-version` does not name a version of Hex; write one line, such as `<own>`");
+
+    // Help for the two is there whatever version is chosen.
+    assert!(ran("", &["help", "use"]).1.starts_with("hex use - "));
+    assert!(ran("", &["upgrade", "--help"])
+        .1
+        .starts_with("hex upgrade - "));
+
+    // After an install from source, which leaves no choice, that one runs.
+    std::fs::remove_file(home.join(".hex/version")).unwrap();
+    assert!(ran("", &["--version"]).1.starts_with("hex <own> ("));
+    insta::assert_snapshot!(ran("", &["use"]).1, @r"
+      0.2.0
+      0.1.0
+    * <own>  (built from source)
+    ");
+}
+
+#[test]
+fn hex_upgrade_installs_the_newest_and_keeps_the_one_before() {
+    let host = releases("upgrade", &["0.1.0", "0.2.0"], &[]);
+    let home = home_with(&host, "0.1.0");
+    let ran = |args: &[&str]| hex(&host, &home, "work", args);
+
+    let (code, said) = ran(&["upgrade", "--check"]);
+    assert_eq!(code, Some(0));
+    insta::assert_snapshot!(said, @"hex 0.2.0 is out, and 0.1.0 is in use; `hex upgrade` installs it");
+    assert_eq!(names(&home.join(".hex/versions")), ["0.1.0"]);
+
+    let (code, said) = ran(&["upgrade"]);
+    assert_eq!(code, Some(0), "{said}");
+    insta::assert_snapshot!(said, @r"
+    downloading hex 0.2.0 for <machine>
+    hex 0.2.0 is in use
+    0.1.0 is still installed; `hex use 0.1.0` goes back to it
+    ");
+    assert_eq!(names(&home.join(".hex/versions")), ["0.1.0", "0.2.0"]);
+    // The one on PATH is the new one.
+    assert_eq!(installed(&home), fake_hex("0.2.0"));
+
+    own_hex(&home.join(".hex/bin/hex"));
+    let (code, said) = ran(&["upgrade"]);
+    assert_eq!(
+        (code, &*said),
+        (Some(0), "hex 0.2.0 is the newest version\n")
+    );
+    let (code, said) = ran(&["upgrade", "0.1.0"]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("run `hex use 0.1.0`"), "{said}");
+}
+
+#[test]
+fn a_failed_download_changes_nothing() {
+    let other = fake_hex("9.9.9");
+    let host = releases(
+        "failed",
+        &["0.1.0"],
+        &[
+            ("0.3.0", &fake_hex("0.3.0"), Some(&"ab".repeat(32))),
+            (
+                "0.4.0",
+                "#!/bin/sh\necho 'no such library' >&2\nexit 1\n",
+                None,
+            ),
+            ("0.5.0", &other, None),
+        ],
+    );
+    let home = home_with(&host, "0.1.0");
+    for (version, needle) in [
+        ("0.3.0", "failed its checksum"),
+        ("0.4.0", "does not run on this machine: no such library"),
+        ("0.5.0", "does not run on this machine: hex 9.9.9 (test)"),
+        ("0.6.0", "is there a release 0.6.0?"),
+    ] {
+        let (code, said) = hex(&host, &home, "work", &["use", version]);
+        assert_eq!(code, Some(1), "{version}: {said}");
+        assert!(said.contains(needle), "{version}: {said}");
+        assert_eq!(names(&home.join(".hex/versions")), ["0.1.0"], "{version}");
+        assert_eq!(hex(&host, &home, "work", &["x"]).1, "0.1.0 ran: x\n");
+    }
+    for bad in ["latest", "../0.1.0", "0.1"] {
+        let (code, said) = hex(&host, &home, "work", &["use", bad]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains("is not a version"), "{said}");
+    }
+}
+
+#[test]
+fn a_hex_that_install_sh_did_not_put_there_has_no_versions() {
+    let dir = workdir("brew").canonicalize().unwrap();
+    for (folder, needle) in [
+        ("opt/Cellar/hex/0.1.0/bin", "brew upgrade"),
+        ("src/target/debug", "was not installed by install.sh"),
+    ] {
+        let bin = dir.join(folder);
+        std::fs::create_dir_all(&bin).unwrap();
+        own_hex(&bin.join("hex"));
+        for args in [&["upgrade"][..], &["use"], &["use", "0.1.0"]] {
+            let output = Command::new(bin.join("hex")).args(args).output().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(text(&output).1.contains(needle), "{:?}", text(&output));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The version on PATH, when it is the chosen one, runs without starting
+/// again, and still finds what is beside it in its folder.
+#[test]
+fn the_newest_version_finds_its_own_runtimes() {
+    let own = env!("CARGO_PKG_VERSION");
+    let host = releases("own", &["0.1.0"], &[]);
+    let home = home_with(&host, own);
+    own_hex(&version_dir(&home, own).join("bin/hex"));
+    std::fs::write(
+        home.join("work/a.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(home.join(".hex/bin/hex"), home.join("linked")).unwrap();
+    for program in [".hex/bin/hex", "linked"] {
+        let output = Command::new(home.join(program))
+            .args(["build", "--target", "x86_64-windows", "a.hex"])
+            .current_dir(home.join("work"))
+            .env_remove("HEX_RUNTIME_DIR")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        let folder = version_dir(&home, own).join("bin/runtimes/x86_64-windows");
+        assert!(stderr.contains(folder.to_str().unwrap()), "{stderr}");
+    }
+}
+
+/// `0.1.0-pre.4` and the like cannot run another version: they get the old
+/// layout, or a folder beside the others when there is a `hex` that can.
+#[test]
+fn release_install_keeps_old_releases_off_the_path() {
+    let host = releases("legacy", &["0.1.0-pre.4", "0.1.0-pre.6"], &[]);
+    let (old, new) = ("0.1.0-pre.4", "0.1.0-pre.6");
+    let (os, arch) = HOST.split_once('-').map(|(arch, os)| (os, arch)).unwrap();
+    let os = if os == "macos" { "Darwin" } else { "Linux" };
+    let home = home_of(&host.dir, "home");
+    let install = |version: &str| {
+        let args = ["--version", version];
+        let output = command(&home, &host.base(), &args, None, os, arch);
+        assert!(output.status.success(), "{:?}", text(&output));
+    };
+    install(old);
+    assert_eq!(installed(&home), fake_hex(old));
+    assert!(home.join(".hex/bin/libhex_runtime.a").exists());
+    assert!(!home.join(".hex/versions").exists());
+
+    // The next one brings the new layout, and takes the old files away.
+    install(new);
+    assert_eq!(installed(&home), fake_hex(new));
+    assert_eq!(names(&home.join(".hex/bin")), ["hex"]);
+    assert_eq!(names(&home.join(".hex/versions")), [new]);
+
+    install(old);
+    assert_eq!(installed(&home), fake_hex(new));
+    assert_eq!(names(&home.join(".hex/versions")), [old, new]);
+    assert_eq!(
+        std::fs::read_to_string(home.join(".hex/version")).unwrap(),
+        format!("{old}\n")
+    );
 }

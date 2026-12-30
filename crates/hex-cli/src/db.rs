@@ -1451,7 +1451,7 @@ impl Runner {
         let path = dir.join("hexdb.hex");
         let binary = dir.join("hexdb");
         let stamp_path = dir.join("hexdb.stamp");
-        let hex = std::env::current_exe()
+        let hex = crate::versions::exe()
             .ok()
             .and_then(|exe| std::fs::metadata(exe).ok())
             .and_then(|m| m.modified().ok())

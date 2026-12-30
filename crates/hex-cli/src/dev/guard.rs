@@ -24,7 +24,7 @@ impl Guard {
     /// Starts the guard of the folder `out`. `None` when it cannot start:
     /// `hex dev` works without it.
     pub fn start(out: &Path) -> Option<Guard> {
-        let mut command = Command::new(std::env::current_exe().ok()?);
+        let mut command = Command::new(crate::versions::exe().ok()?);
         command
             .arg(COMMAND)
             .env(FOLDER, out)

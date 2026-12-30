@@ -1977,6 +1977,11 @@ fn help_for_hex_and_each_command() {
         ),
         (vec!["help", "verify"], "hex verify - write the spec pages"),
         (vec!["help", "lsp"], "hex lsp - language server"),
+        (vec!["help", "use"], "hex use - choose which version"),
+        (
+            vec!["upgrade", "--help"],
+            "hex upgrade - install the newest",
+        ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(&args)

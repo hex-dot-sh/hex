@@ -443,7 +443,7 @@ dirinya; tidak ada jalur pencarian baru.
   `cargo test -p hex-cli --test release_install`. Belum: uji Docker,
   arsip sungguhan, dan nama `scripts/install.sh` yang tidak tertukar
   dengan skrip unduhan.
-- [ ] **REL12: `hex upgrade`.** Spec dulu (overview, daftar perintah).
+- [x] **REL12: `hex upgrade`.** Spec dulu (overview, daftar perintah).
   `hex upgrade` (terbaru), `hex upgrade <versi>`, `hex upgrade --check`
   (hanya berkata ada versi baru; `hex` tidak pernah memeriksa sendiri
   tanpa diminta). Mengunduh dengan `curl` dan `tar` seperti registry
@@ -453,6 +453,9 @@ dirinya; tidak ada jalur pencarian baru.
   dari sumber. Test e2e dengan host rilis lokal (`HEX_RELEASES_URL`):
   naik versi, sudah terbaru, checksum salah, gagal di tengah, terpasang
   lewat Homebrew; pesan errornya snapshot.
+  - **Dibuat (2026-12-30, D460):** ditambah `hex use` dan `.hex-version`;
+    `hex upgrade <versi>` menjadi `hex use <versi>`. Dicoba dengan pre.4
+    dari hex.sh. Terbit bersama pre.6, dengan `install.sh` yang baru.
 - [ ] **REL13: Homebrew tap.** Formula yang mengunduh arsip rilis per
   platform (tidak mem-build dari sumber), dengan blok `test` yang
   mem-build satu program; diperbarui workflow rilis sebagai perubahan

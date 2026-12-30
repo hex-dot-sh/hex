@@ -117,7 +117,7 @@ impl Fresh {
         let natives = (natives.iter())
             .map(|lib| Some((lib, identity(lib)?)))
             .collect::<Option<Vec<_>>>()?;
-        let hex = std::env::current_exe().ok()?;
+        let hex = crate::versions::exe().ok()?;
         let runtime = link::runtime_lib(target).ok()?;
         let settings = format!(
             "{:?}",

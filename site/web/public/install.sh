@@ -4,11 +4,14 @@
 #   curl -fsSL https://hex.sh/install.sh | sh
 #
 # Recognises macOS and Linux (arm64 and x86-64), downloads the archive for
-# this machine, checks its SHA-256, and copies `hex` and `libhex_runtime.a`
-# to ~/.hex/bin, with the crates that packages with Rust code are built with
-# (hex-ffi, hex-ffi-macros) and the runtime for programs for Windows. It does not edit the shell; it prints the PATH line.
-# Running it again replaces the installed files only after the new archive
-# has been checked. A failed download leaves the old install as it was.
+# this machine, checks its SHA-256, and puts it in ~/.hex/versions/<version>:
+# `hex` with its runtime beside it, the crates that packages with Rust code
+# are built with (hex-ffi, hex-ffi-macros) and the runtime for programs for
+# Windows. ~/.hex/bin/hex, the one for PATH, runs the version that
+# ~/.hex/version names; `hex upgrade` and `hex use` change it later. It does
+# not edit the shell; it prints the PATH line. Nothing is replaced before the
+# new archive has been checked, so a failed download leaves the old install
+# as it was.
 #
 # The release list is $HEX_RELEASES_URL/latest (default
 # https://hex.sh/releases/latest), or $HEX_RELEASES_URL/<version> with
@@ -107,7 +110,7 @@ if [ $# -gt 0 ]; then
   case "$1" in
     --help|-h)
       echo "Usage: install.sh [--version <version>]"
-      echo "Installs Hex into ~/.hex/bin. See https://hex.sh/install"
+      echo "Installs Hex into ~/.hex. See https://hex.sh/install"
       exit 0
       ;;
     --version)
@@ -177,6 +180,11 @@ done < "$tmp/list"
 if [ -z "$found_version" ]; then
   fail "the release list at $releases_url/$list_name has no version line. Nothing was installed."
 fi
+case "$found_version" in
+  [!0-9]*|*[!0-9A-Za-z.-]*)
+    fail "the release list at $releases_url/$list_name has a version that is not one: $found_version. Nothing was installed."
+    ;;
+esac
 if [ -n "$version" ] && [ "$version" != "$found_version" ]; then
   fail "the release list $list_name says version $found_version, not $version. Nothing was installed."
 fi
@@ -245,7 +253,7 @@ if [ ! -f "$extract/bin/hex" ] || [ ! -f "$extract/bin/libhex_runtime.a" ]; then
 fi
 
 bindir="$hex_home/bin"
-mkdir -p "$bindir"
+versions="$hex_home/versions"
 
 # Copy under a temporary name, then mv, so a running `hex` never sees a
 # half-written file. The runtime goes first, as scripts/install.sh does.
@@ -269,35 +277,70 @@ install_folder() {
   mv "$stage" "$bindir/$name"
 }
 
-for crate in hex-ffi hex-ffi-macros; do
-  if [ -d "$extract/bin/$crate" ]; then
-    install_folder "$extract/bin/$crate" "$crate"
+# The releases from before `hex use` cannot run another version, so they are
+# never the `hex` on PATH when there are versions to choose from.
+case "$found_version" in
+  0.1.0-pre.[1-5]) chooses=no ;;
+  *) chooses=yes ;;
+esac
+
+if [ "$chooses" = no ] && { [ ! -d "$versions" ] || [ ! -f "$bindir/hex" ]; }; then
+  # On its own in ~/.hex/bin.
+  mkdir -p "$bindir"
+  rm -f "$hex_home/version"
+  for crate in hex-ffi hex-ffi-macros; do
+    if [ -d "$extract/bin/$crate" ]; then
+      install_folder "$extract/bin/$crate" "$crate"
+    fi
+  done
+  # The runtimes for `hex build --target` are of one version of `hex`.
+  if [ -d "$extract/bin/runtimes" ]; then
+    install_folder "$extract/bin/runtimes" runtimes
+  else
+    rm -rf "${bindir:?}/runtimes"
   fi
-done
-# The runtimes for `hex build --target` are of one version of `hex`.
-if [ -d "$extract/bin/runtimes" ]; then
-  install_folder "$extract/bin/runtimes" runtimes
+  install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644
+  install_file "$extract/bin/hex" hex 755
+  if [ -f "$extract/bin/VERSION" ]; then
+    install_file "$extract/bin/VERSION" VERSION 644
+  elif [ -f "$extract/VERSION" ]; then
+    install_file "$extract/VERSION" VERSION 644
+  fi
+  for extra in "$extract"/LICENSE* "$extract"/THIRD-PARTY-LICENSES; do
+    if [ -f "$extra" ]; then
+      cp "$extra" "$hex_home/"
+    fi
+  done
 else
-  rm -rf "${bindir:?}/runtimes"
-fi
-install_file "$extract/bin/libhex_runtime.a" libhex_runtime.a 644
-install_file "$extract/bin/hex" hex 755
-if [ -f "$extract/bin/VERSION" ]; then
-  install_file "$extract/bin/VERSION" VERSION 644
-elif [ -f "$extract/VERSION" ]; then
-  install_file "$extract/VERSION" VERSION 644
-fi
-
-for extra in "$extract"/LICENSE* "$extract"/THIRD-PARTY "$extract"/THIRD-PARTY-LICENSES; do
-  if [ -f "$extra" ]; then
-    name=$(basename "$extra")
-    stage="$hex_home/.$name.new.$$"
-    cp "$extra" "$stage"
-    mv -f "$stage" "$hex_home/$name"
+  mkdir -p "$bindir" "$versions"
+  # The folder gets its name when all of it is there.
+  stage="$versions/.new.$$"
+  rm -rf "$stage"
+  cp -R "$extract" "$stage"
+  chmod 755 "$stage/bin/hex"
+  if [ -d "$versions/$found_version" ]; then
+    rm -rf "$versions/.old.$$"
+    mv "$versions/$found_version" "$versions/.old.$$"
   fi
-done
+  mv "$stage" "$versions/$found_version"
+  rm -rf "$versions/.old.$$"
 
-echo "installed hex $found_version in $bindir"
+  echo "$found_version" > "$hex_home/.version.new.$$"
+  mv -f "$hex_home/.version.new.$$" "$hex_home/version"
+  if [ "$chooses" = yes ]; then
+    # One file under two names where the disk can: `hex` need not start twice.
+    stage="$bindir/.hex.new.$$"
+    rm -f "$stage"
+    ln "$versions/$found_version/bin/hex" "$stage" 2>/dev/null ||
+      cp "$versions/$found_version/bin/hex" "$stage"
+    mv -f "$stage" "$bindir/hex"
+    # What an older install.sh, or one from source, put beside it.
+    rm -rf "$bindir/libhex_runtime.a" "$bindir/VERSION" "$bindir/runtimes" \
+      "$bindir/hex-ffi" "$bindir/hex-ffi-macros"
+  fi
+fi
+
+echo "installed hex $found_version in $hex_home"
 if [ "$bindir" = "$HOME/.hex/bin" ]; then
   line='export PATH="$HOME/.hex/bin:$PATH"'
 else

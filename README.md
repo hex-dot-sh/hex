@@ -74,7 +74,7 @@ runtime suspends a task while it waits, so other requests go on.
 curl -fsSL https://hex.sh/install.sh | sh
 ```
 
-It checks the download's SHA-256 and copies `hex` to `~/.hex/bin`. The
+It checks the download's SHA-256 and puts `hex` in `~/.hex`. The
 [install page](https://hex.sh/install) lists the machines there is a build
 for, and what else you need. Then:
 

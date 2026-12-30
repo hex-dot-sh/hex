@@ -1194,7 +1194,7 @@ fn hex_ffi_dir() -> Result<Option<PathBuf>, String> {
         }
         return Ok(Some(dir));
     }
-    let beside = std::env::current_exe()
+    let beside = crate::versions::exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("hex-ffi")));
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");

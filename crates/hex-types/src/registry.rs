@@ -1912,6 +1912,12 @@ pub(crate) fn curl(url: &str) -> Result<Vec<u8>, String> {
     } else {
         "=https"
     };
+    curl_from(url, protocol)
+}
+
+/// The body at `url`, over the protocols of `curl --proto` alone, also
+/// after a redirect.
+pub fn curl_from(url: &str, protocol: &str) -> Result<Vec<u8>, String> {
     let output = Command::new("curl")
         .args([
             "--fail",

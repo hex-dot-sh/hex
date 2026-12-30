@@ -27,7 +27,7 @@ pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
     let name = target.name();
     let dir = match std::env::var_os("HEX_RUNTIME_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => std::env::current_exe()
+        None => crate::versions::exe()
             .ok()
             .and_then(|exe| exe.parent().map(|dir| dir.join("runtimes")))
             .unwrap_or_default(),
@@ -60,7 +60,7 @@ fn host_runtime() -> Result<PathBuf, String> {
             ))
         };
     }
-    let beside = std::env::current_exe()
+    let beside = crate::versions::exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("libhex_runtime.a")));
     match beside {
