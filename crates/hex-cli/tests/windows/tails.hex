@@ -1,0 +1,96 @@
+// Calls at the end of a function never grow the stack, also when what is called
+// takes more than the function itself: on Windows all but four parameters go on
+// the stack (D418). What each function does besides keeps LLVM from putting one
+// into the other.
+let rec few = (n: int, seen: array<string>): int =>
+  if n == 0 {
+    Array.length(seen)
+  } else {
+    let name = `${n}`
+    if String.length(name) > 100 { Console.log(name) }
+    many(n, name, name, n + 1, n * 2, String.length(name), seen, 0.5)
+  }
+and many = (
+  n: int,
+  a: string,
+  b: string,
+  c: int,
+  d: int,
+  e: int,
+  seen: array<string>,
+  x: float,
+): int => {
+  let all = `${a}${b}${c}${d}${e}`
+  if String.includes(all, "x") { Console.log(all) }
+  if n % 1000 == 6 && x < 0.7 {
+    few(n - 1, seen->Array.concat([all]))
+  } else if n % 5 == 3 && x < 0.7 {
+    many(n - 1, b, a, d, c, String.length(all) - e, seen, 0.9)
+  } else if n < 2 {
+    few(0, seen)
+  } else {
+    few(n - 1, seen)
+  }
+}
+
+// The same, by functions that are values.
+type rec step = {next: (step, int, int) => int, name: string}
+
+let rec wide = (
+  step: step,
+  n: int,
+  sum: int,
+  a: float,
+  b: string,
+  c: int,
+  d: array<int>,
+): int => {
+  let text = `${b} ${n}`
+  if String.includes(text, "x") { Console.log(text) }
+  if n <= 0 {
+    sum + Array.length(d)
+  } else {
+    let more = if a > 0.5 { c } else { String.length(text) }
+    step.next(step, n - 1, sum + more)
+  }
+}
+
+let byValue = (n: int): int => {
+  let next = (step: step, n, sum) => {
+    let name = `${step.name}${sum}`
+    if String.includes(name, "x") { Console.log(name) }
+    wide(step, n, sum, if n % 2 == 0 { 0.75 } else { 0.25 }, name, 2, [1, 2, 3])
+  }
+  let step = {next, name: "four"}
+  step.next(step, n, 0)
+}
+
+// Wide integers take two places.
+let rec even = (n: int, total: i128): i128 => {
+  let text = `${n} ${total}`
+  if String.includes(text, "x") { Console.log(text) }
+  if n <= 0 { total } else { odd(n - 1, total, 1i128, 2i128, 3i128, text) }
+}
+and odd = (
+  n: int,
+  total: i128,
+  a: i128,
+  b: i128,
+  c: i128,
+  text: string,
+): i128 => {
+  let next = `${text} ${a + b}`
+  if String.includes(next, "x") { Console.log(next) }
+  if String.length(next) > 4 {
+    even(n - 1, total + a + b + c)
+  } else {
+    odd(n - 1, total, c, b, a, next)
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(few(400000, []))
+  Console.log(byValue(400000))
+  Console.log(even(400000, 0i128))
+  Ok()
+}

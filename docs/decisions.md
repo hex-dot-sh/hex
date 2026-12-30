@@ -13309,5 +13309,15 @@ dijawab D377 (`0.1.0-pre.1`).
   yang sudah ada, supaya SDL terbangun untuk Windows tanpa setelan. Berlaku
   untuk Windows dan Linux; CMake tidak menemukan library milik komputer yang
   membangun.
+- **Panggilan ekor di Windows dengan `--release` (2026-12-30):** ditemukan
+  saat membangun game. Program Hex biasa pun bisa membuat compiler berhenti
+  dengan "Can't handle guaranteed tail call under win64 yet": fungsi yang
+  diakhiri panggilan ke fungsi dengan parameter lebih banyak, kalau lebih
+  dari empat, karena sisanya lewat stack dan LLVM tidak bisa meluaskan
+  tempatnya di Windows. Build biasa (Cranelift) tidak kena. Sekarang fungsi
+  pemanggil menerima parameter kosong secukupnya (`room.rs`), hanya di
+  Windows, jadi stack tetap tidak bertambah. Program ujinya
+  `crates/hex-cli/tests/windows/tails.hex`. `main` punya bug yang sama, dan
+  perbaikannya tidak bergantung pada engine.
 - **Status:** diputuskan, belum selesai dibuat. Yang masih terbuka hanya
   usulan di butir 8.

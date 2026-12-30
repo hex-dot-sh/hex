@@ -267,6 +267,7 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
         "x86_64-macos",
         "aarch64-linux",
         "aarch64-macos",
+        "x86_64-windows",
     ] {
         let goal = hex_codegen::target::Target::parse(target).expect(target);
         hex_codegen::llvm::object_for(&program, "main", goal)
@@ -302,4 +303,43 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
         stores += usize::from(store);
     }
     assert!(loads >= 2 && stores >= 2, "{loads} loads, {stores} stores");
+}
+
+#[test]
+fn a_tail_call_of_a_function_that_takes_more_compiles_for_windows() {
+    // Four parameters go in registers there and the others on the stack,
+    // where LLVM cannot make more room for a tail call (D418). LLVM would
+    // end this process if it had to. The calls are of functions, and of
+    // closures, and LLVM does not put one function into the other.
+    let text = r#"
+type rec step = {next: (step, int) => int, name: string}
+let rec few = (n: int, seen: array<string>): int => {
+  let name = `${n}`
+  if String.length(name) > 100 { Console.log(name) }
+  if n == 0 { Array.length(seen) } else { many(n, name, name, n + 1, n * 2, seen, 0.5) }
+}
+and many = (n: int, a: string, b: string, c: int, d: int, seen: array<string>, x: float): int => {
+  let all = `${a}${b}${c}${d}`
+  if String.includes(all, "x") { Console.log(all) }
+  if n % 7 == 6 && x < 0.7 { many(n - 1, b, a, d, c, seen, 0.9) } else { few(n - 1, seen) }
+}
+let rec wide = (step: step, n: int, a: float, b: string, c: int, d: array<int>): int => {
+  let text = `${b} ${n}`
+  if String.includes(text, "x") { Console.log(text) }
+  if n <= 0 { c + Array.length(d) } else { step.next(step, n - 1) }
+}
+pub let main = (_args: array<string>): result<unit, string> => {
+  let next = (step: step, n) => {
+    let name = `${step.name}${n}`
+    if String.includes(name, "x") { Console.log(name) }
+    wide(step, n, 0.5, name, 2, [1, 2, 3])
+  }
+  let step = {next, name: "four"}
+  Console.log(few(100, []) + step.next(step, 100))
+  Ok()
+}
+"#;
+    let target = hex_codegen::target::Target::parse("x86_64-windows").unwrap();
+    let object = hex_codegen::llvm::object_for(&program(text), "main", target);
+    assert!(object.is_ok_and(|object| !object.is_empty()));
 }

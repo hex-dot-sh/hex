@@ -390,7 +390,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE5 | Panen berirama, gambar kotak-kotak | repo game | langkah pertama spec game bisa dimainkan |
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (di Wine sudah, 2026-12-30) |
-| GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite |
+| GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
 | GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
@@ -503,7 +503,7 @@ menyerahkannya. Berlaku untuk semua program Hex, jadi baik juga masuk
 --target x86_64-windows` membangun game utuh dari macOS, tanpa setelan apa
 pun: crate yang memakai CMake atau C++ mendapat compiler dari `zig` dan
 berkas toolchain (juga untuk Linux). `examples/hills` menjadi satu `.exe`
-6,6 MB di build biasa, dengan gambar, suara dan peta di sebelahnya. Shader-nya
+6,1 MB dengan `--release`, dengan gambar, suara dan peta di sebelahnya. Shader-nya
 ditulis satu kali dalam HLSL, lalu dijadikan DXIL untuk Direct3D 12, SPIR-V
 untuk Vulkan dan MSL untuk Metal; hasilnya disimpan di paket, jadi pemakai
 engine tidak butuh compiler shader.
@@ -515,8 +515,31 @@ perangkat lunak. Gambarnya sama dengan yang di Mac (paling jauh selisih 2 dari
 belum: Windows sungguhan, GPU sungguhan, suara yang terdengar, dan gamepad.
 Paket `game` belum ada di GitHub, jadi CI Windows-nya menunggu itu.
 
+`--release` untuk Windows sempat gagal di compiler: panggilan ekor ke fungsi
+yang parameternya lebih banyak. Itu bug untuk semua program Hex, dan sudah
+diperbaiki di branch ini (D418); baik juga masuk `main` sebelum v0.1.0.
+Program uji Windows milik Hex juga dijalankan di Wine, biasa dan `--release`:
+hasilnya sama dengan di Mac, kecuali `native` dan `stacks`. Dua itu berhenti
+di Rosetta, juga versi lama yang di CI lolos di Windows asli, jadi keduanya
+(dan `server` serta `window`) menunggu CI berikutnya.
+
 Gambar yang dibandingkan itu juga menemukan tepi bergerigi pada huruf dan
 kotak yang diputar; sudah halus di semua sistem.
+
+**GE7 dibuat 2026-12-30:** `scripts/frames.sh` di paket membuka jendela
+dengan banyak benda selama lima detik per baris, dan menulis tabel ini dari
+`GAME_STATS`. Di M3 Pro dengan layar 120 Hz, `--release`, sementara mesinnya
+sangat sibuk (jadi p99 lebih banyak berisi gangguan program lain):
+
+| | frame per detik | terlambat | game, p50 | game, p99 |
+| --- | --- | --- | --- | --- |
+| 2.000 sprite bergerak | 115 | 9 dari 544 | 0,45 ms | 6,2 ms |
+| 10.000 sprite bergerak | 108 | 25 dari 506 | 2,1 ms | 13,9 ms |
+| 20.000 sprite bergerak | 79 | 61 dari 352 | 5,4 ms | 30,2 ms |
+| 1.000 benda yang memantul di 200 dinding | 116 | 19 dari 543 | 0,95 ms | 15,6 ms |
+| 5.000 benda yang memantul di 200 dinding | 105 | 31 dari 500 | 4,5 ms | 33,8 ms |
+| 5.000 tulisan yang berubah tiap langkah | 116 | 11 dari 541 | 1,6 ms | 4,9 ms |
+| 20.000 partikel | 118 | 11 dari 563 | 0,11 ms | 9,4 ms |
 
 **Target pertama macOS** (mesin kerja Damaera, umpan baliknya paling cepat),
 **lalu Windows** (sudah didukung `main`), **lalu iOS, Android, dan terakhir
