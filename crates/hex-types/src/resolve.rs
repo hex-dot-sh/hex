@@ -968,10 +968,14 @@ impl Resolution {
 
     /// Whether `file` sees inside the `opaque` types declared in `other`: it
     /// is that file, or the test file of its module, which sees its private
-    /// items (§9, stdlib §7, D268).
+    /// items (§9, stdlib §7, D268). What an `opaque` type of a native crate
+    /// is made of is in Rust, so nobody sees inside one.
     pub fn sees_inside(&self, file: u32, other: u32) -> bool {
         if other == file {
             return true;
+        }
+        if self.native_crate(other).is_some() {
+            return false;
         }
         let tests = (self.file_names.get(file as usize))
             .is_some_and(|name| crate::loader::is_test_file(name));
@@ -983,6 +987,13 @@ impl Resolution {
             false => module(id),
         };
         tests && own(file).is_some_and(|tested| own(other) == Some(tested))
+    }
+
+    /// The native crate whose functions `file` names, as it is in their
+    /// symbols, when it is the bindings to one.
+    pub fn native_crate(&self, file: u32) -> Option<&str> {
+        let loaded = self.files.iter().find(|loaded| loaded.id == file)?;
+        loaded.native.as_deref()
     }
 
     /// Whether a file of the program other than `file` is the module `own`
@@ -1023,6 +1034,9 @@ pub struct LoadedFile {
     pub module: SourceModule,
     /// The module's definition.
     pub def: DefId,
+    /// The native crate, as it is in symbols, when this is the bindings that
+    /// `hex build` wrote for one ([`crate::loader::Loader::is_native`]).
+    pub native: Option<String>,
 }
 
 /// The items of a module, in order; a later item with the same name hides
@@ -2797,6 +2811,8 @@ impl<'a> Resolver<'a> {
         stdlib: bool,
     ) -> DefId {
         let id = self.res.file_names.len() as u32;
+        let native = (crate::native::package_of(&text).map(str::to_string))
+            .filter(|_| !stdlib && self.loader.is_native(path));
         let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
@@ -2926,6 +2942,7 @@ impl<'a> Resolver<'a> {
             file,
             module: parsed.module,
             def,
+            native,
         });
         if let Some((test_id, test_file, module)) = tests {
             let comments = hex_syntax::lex(&test_file).comments;
@@ -2966,6 +2983,7 @@ impl<'a> Resolver<'a> {
                 file: test_file,
                 module,
                 def,
+                native: None,
             });
         }
         if !path.is_empty() {
@@ -3049,6 +3067,7 @@ impl<'a> Resolver<'a> {
                 items: found.items,
             },
             def,
+            native: None,
         });
     }
 

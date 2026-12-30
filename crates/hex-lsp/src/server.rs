@@ -1057,6 +1057,10 @@ impl Loader for OpenLoader<'_> {
         self.modules.dir(path)
     }
 
+    fn is_native(&mut self, path: &[String]) -> bool {
+        self.modules.is_native(path)
+    }
+
     fn twice(&mut self, path: &[String]) -> Option<(String, String)> {
         self.modules.twice(path)
     }

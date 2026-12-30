@@ -151,7 +151,8 @@ impl<'a> Lowerer<'a> {
                 .into_iter()
                 .filter_map(|name| b.cx.res.bindings.get(&name.span).copied())
                 .collect();
-            b.file = bound.first().map(|id| b.cx.res.def(*id).file);
+            // `let _ = ...` binds no name that would say it.
+            b.file = Some(b.cx.res.file_at(binding.pattern.span));
             let entry = (kept, binding.pattern.span, b.file);
             b.cx.init_bindings.push(entry);
             b.let_binding(binding);

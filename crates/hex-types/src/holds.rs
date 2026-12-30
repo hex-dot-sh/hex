@@ -363,10 +363,13 @@ impl Proof<'_> {
         }
         // In its own file an operator on an `opaque` alias is that of what
         // it stands for, and a function elsewhere runs the `impl`: both.
-        if !subst.no_eq_type(ty) {
-            if let Some(body) = subst.stands_for(ty) {
-                return self.each(known, &[body], t);
+        if let Some(body) = subst.stands_for(ty) {
+            // `@noEq` on the alias takes away what the type behind it has.
+            let removed = matches!(t, Trait::Eq | Trait::Ord | Trait::Hash);
+            if removed && !for_all && subst.no_eq_type(ty) {
+                return false;
             }
+            return self.each(known, &[body], t);
         }
         if for_all {
             return true;

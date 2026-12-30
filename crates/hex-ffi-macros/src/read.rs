@@ -1,0 +1,155 @@
+//! What `hex build` read of the crate, held against what Rust has.
+//!
+//! `hex build` tells Hex the types of an export from the text of the files
+//! in `src`, and Rust knows them by what the names mean. A type that
+//! `hex build` passed over, by an attribute written otherwise or in a file
+//! outside `src`, may have the name of one that it read, and then Hex would
+//! give Rust one for the other. So it says which ones it read, and any other
+//! does not build.
+
+use proc_macro2::TokenStream;
+use quote::quote;
+
+/// Names the package that `hex build` builds, and what it read there: the
+/// [`digest`] of each type and function, as in `name=1f,2e`.
+const READ: &str = "HEX_NATIVE_READ";
+
+/// Checks that `hex build` read the item, when it is what builds the crate.
+pub fn check(item: &TokenStream) -> syn::Result<TokenStream> {
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
+    if let Ok(read) = std::env::var(READ) {
+        check_in(&package, &read, item)?;
+    }
+    // Cargo expands the item again when the variable is another one.
+    Ok(quote! {
+        const _: ::core::option::Option<&'static str> = ::core::option_env!(#READ);
+    })
+}
+
+fn check_in(package: &str, read: &str, item: &TokenStream) -> syn::Result<()> {
+    // The attribute may be that of a crate that this one depends on, whose
+    // types are no part of an export.
+    let Some(read) = read
+        .strip_prefix(package)
+        .and_then(|rest| rest.strip_prefix('='))
+    else {
+        return Ok(());
+    };
+    // What is wrong with the item itself is said where it is expanded.
+    let Ok(item) = syn::parse2::<syn::Item>(item.clone()) else {
+        return Ok(());
+    };
+    let Some((name, text)) = described(&item) else {
+        return Ok(());
+    };
+    let digest = format!("{:x}", digest(&text));
+    if read.split(',').any(|one| one == digest) {
+        return Ok(());
+    }
+    Err(syn::Error::new_spanned(
+        name,
+        "`hex build` did not read this, so Hex would take it for something else of its name: it \
+         reads the text of the files in `src`, and the attribute has to be written as \
+         `#[export]`, `#[record]`, `#[variant]` or `#[opaque]` there",
+    ))
+}
+
+/// The name of `item`, and the item as `hex build` writes it too.
+fn described(item: &syn::Item) -> Option<(&syn::Ident, String)> {
+    let plain = |ty: &syn::Type| quote!(#ty).to_string();
+    let named = |fields: &syn::FieldsNamed| -> String {
+        (fields.named.iter())
+            .filter_map(|f| Some(format!("{}:{};", f.ident.as_ref()?, plain(&f.ty))))
+            .collect()
+    };
+    let (name, text) = match item {
+        syn::Item::Struct(item) => {
+            let syn::Fields::Named(fields) = &item.fields else {
+                return None;
+            };
+            (
+                &item.ident,
+                format!("struct {}{{{}}}", item.ident, named(fields)),
+            )
+        }
+        syn::Item::Enum(item) => {
+            let cases = item.variants.iter().map(|case| match &case.fields {
+                syn::Fields::Unit => format!("{};", case.ident),
+                syn::Fields::Unnamed(fields) => {
+                    let types = fields.unnamed.iter().map(|f| plain(&f.ty) + ";");
+                    format!("{}({});", case.ident, types.collect::<String>())
+                }
+                syn::Fields::Named(fields) => format!("{}{{{}}};", case.ident, named(fields)),
+            });
+            let cases: String = cases.collect();
+            (&item.ident, format!("enum {}{{{cases}}}", item.ident))
+        }
+        syn::Item::Fn(item) => {
+            let params = item.sig.inputs.iter().map(|input| match input {
+                syn::FnArg::Typed(typed) => plain(&typed.ty) + ";",
+                syn::FnArg::Receiver(_) => "self;".to_string(),
+            });
+            let params: String = params.collect();
+            let ret = match &item.sig.output {
+                syn::ReturnType::Default => String::new(),
+                syn::ReturnType::Type(_, ty) => plain(ty),
+            };
+            (
+                &item.sig.ident,
+                format!("fn {}({params})->{ret}", item.sig.ident),
+            )
+        }
+        _ => return None,
+    };
+    Some((name, text))
+}
+
+/// A number for `text`, without its spaces and the `r#` of its names:
+/// FNV-1a. `hex build` has the same (`hex-cli/src/native.rs`).
+fn digest(text: &str) -> u64 {
+    let text = text.replace("r#", "");
+    (text.bytes().filter(|b| !b.is_ascii_whitespace())).fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_hex_build_did_not_read_is_an_error() {
+        let point = quote!(
+            pub struct Point {
+                pub x: i64,
+                pub names: Vec<Option<String>>,
+            }
+        );
+        let read = format!(
+            "native=1,{:x},2",
+            digest("struct Point{x:i64;names:Vec<Option<String>>;}")
+        );
+        assert!(check_in("native", &read, &point).is_ok());
+        assert!(check_in("other", &read, &point).is_ok());
+        let error = check_in("native", "native=1,2", &point).unwrap_err();
+        assert!(error
+            .to_string()
+            .starts_with("`hex build` did not read this"));
+        let shape = quote!(
+            pub enum Shape {
+                Dot,
+                Line(i64, String),
+                Box { w: f64 },
+            }
+        );
+        let text = "enum Shape{Dot;Line(i64;String;);Box{w:f64;};}";
+        assert!(check_in("a", &format!("a={:x}", digest(text)), &shape).is_ok());
+        let area = quote!(
+            pub fn area(shape: &Shape, by: i64) -> Result<f64, String> {
+                todo!()
+            }
+        );
+        let text = "fn area(&Shape;i64;)->Result<f64,String>";
+        assert!(check_in("a", &format!("a={:x}", digest(text)), &area).is_ok());
+    }
+}

@@ -481,10 +481,6 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         in_place: false,
         index_reads: HashSet::new(),
     };
-    checker.subst.hashed = (["Map", "Set"].into_iter())
-        .filter_map(|module| checker.core_def(module, crate::resolve::Ns::Type, "t"))
-        .map(|id| (id, vec![0]))
-        .collect();
     checker.prelude();
     // Each file after the files it uses (D14).
     let files = (res.files.iter())
@@ -501,15 +497,16 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         transparent.push((id, std::mem::take(&mut checker.subst.transparent)));
     }
     let transparent = checker.with_tested(transparent);
-    checker.subst.mark_hashed(&checker.out.types);
     let traits: Vec<_> = (checker.out.traits.iter())
         .map(|(id, sig)| {
             let operations = sig.members.iter().map(|(_, ty)| ty).collect();
             (*id, sig.self_var, &sig.params[..], operations)
         })
         .collect();
-    checker.subst.mark_hashed_by(&traits);
-    checker.subst.mark_distinct();
+    let tables: Vec<_> = (["Map", "Set"].into_iter())
+        .filter_map(|module| checker.core_def(module, crate::resolve::Ns::Type, "t"))
+        .collect();
+    (checker.subst).mark_keys(&checker.out.types, &traits, &tables);
     checker.named_vars.clear();
     let mut seen_through = HashMap::new();
     for ((id, items), transparent) in files.zip(transparent) {
@@ -1471,17 +1468,7 @@ impl Checker<'_> {
     /// `native.hex` written by `hex build`: its `pub let` lines have a type
     /// and no body, and they call the Rust crate (T108).
     fn native_binding(&self) -> bool {
-        let Some(name) = self.res.file_names.get(self.file as usize) else {
-            return false;
-        };
-        if !crate::native::is_bindings(name) {
-            return false;
-        }
-        self.res
-            .files
-            .iter()
-            .find(|file| file.id == self.file)
-            .is_some_and(|file| crate::native::package_of(file.file.text()).is_some())
+        self.res.native_crate(self.file).is_some()
     }
 
     /// Reports each item seen outside its file whose type names a type
@@ -1984,8 +1971,8 @@ impl Checker<'_> {
         let name = self.res.type_path(alias, self.file);
         let [body] = self.show(&[&body]).try_into().expect("one");
         Some(format!(
-            "an `impl` makes `{name}` equal or hashed in its own way, so as a key of a `Map` or \
-             a `Set` it is not `{body}`, in this file either; use one of them for all the keys"
+            "an `impl` of `Eq` or `Hash` can tell `{name}` from `{body}`, so in a key of a `Map` \
+             or a `Set` they are two types, in this file too; use one of them for all the keys"
         ))
     }
 
@@ -6754,9 +6741,9 @@ impl Checker<'_> {
         }
         let names: Vec<String> = shown
             .iter()
-            .map(|id| format!("`{}`", self.out.types[id].name))
+            .map(|id| format!("`{}`", self.res.type_path(*id, self.file)))
             .collect();
-        let first_name = self.out.types[&shown[0]].name.clone();
+        let first_name = self.res.type_path(shown[0], self.file);
         self.report(
             Diagnostic::error("cannot tell which record type this is", span)
                 .with_label(format!("this could be {}", or_list(&names)))

@@ -4609,6 +4609,57 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         stderr.contains("has no prebuilt libraries, and `cargo` is not installed"),
         "{stderr}"
     );
+
+    // Attack round 17: unpacked and its source changed, the bindings were of
+    // the new source and the library of the old one, which read a number as
+    // a text.
+    let copy = root.path().join("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    let unpacked = Command::new("tar")
+        .arg("-xzf")
+        .arg(registry.join("test/greet/0.1.0.tar.gz"))
+        .arg("-C")
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(unpacked.success());
+    let library = copy.join("native/src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(&library, text.replace("name: String", "name: i64")).unwrap();
+    let hello = "pub let hello = (_: int): string => Native.greet(4096i64)\n";
+    std::fs::write(copy.join("src/hello.hex"), hello).unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ngreet = { path = \"../copy\" }\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Greet.Hello.hello(4096))\n  Ok()\n}\n",
+        )],
+    );
+    let _ = std::fs::remove_file(app.join("hex.lock"));
+    let build = |path: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+        command.arg("build").current_dir(&app);
+        if !path.is_empty() {
+            command.env("PATH", path);
+        }
+        let built = command.env("CARGO_TARGET_DIR", &cargo_target).output();
+        let built = built.unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.code(), stderr)
+    };
+    let (status, stderr) = build("/usr/bin:/bin");
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("has prebuilt libraries of other source than it has now"),
+        "{stderr}"
+    );
+    let (status, stderr) = build("");
+    assert_eq!(status, Some(0), "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello, 4096\n");
 }
 
 /// The name of this machine's prebuilt library (D128).
@@ -5683,6 +5734,27 @@ fn types_of_two_packages_with_one_module_name_have_two_names() {
 {"$ref":"#/components/schemas/Kinds.t"}
 "##;
     assert_eq!(stdout, both);
+
+    // Attack round 17: a `Kinds` inside `src/utils.hex` as well, whose types
+    // are of `Utils.Kinds` too.
+    let nested = "pub module Kinds = {\n  @deriving(Json, Http.Schema)\n  \
+                  pub type t = {c: bool}\n}\npub type inner = Kinds.t\n";
+    let filed = "pub type filed = Kinds.t\n";
+    std::fs::write(root.path().join("utils/src/utils.hex"), nested).unwrap();
+    std::fs::write(root.path().join("utils/src/other.hex"), filed).unwrap();
+    let main = "let name = (w: Type.t<'a>): string where 'a: Http.Schema =>\n  \
+         Json.print(Json.object(Http.Schema.schema(w).members))\n\
+         pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         let a: Type.t<Utils.inner> = Type.make()\n  \
+         let b: Type.t<Utils.Other.filed> = Type.make()\n  \
+         let c: Type.t<Kinds.t> = Type.make()\n  \
+         Console.log(name(a) == name(b))\n  \
+         Console.log(name(a) == name(c))\n  \
+         Console.log(name(b) == name(c))\n  Ok()\n}\n";
+    std::fs::write(app.join("src/main.hex"), main).unwrap();
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout, "false\nfalse\nfalse\n");
 }
 
 #[test]
@@ -6259,4 +6331,261 @@ fn files_read_when_building_go_with_the_package() {
         String::from_utf8_lossy(&ran.stdout),
         "hi from a file of greet 3\n"
     );
+}
+
+#[test]
+fn only_rust_makes_what_rust_reads() {
+    // Attack round 17: the test file of `native.hex` built a handle from a
+    // number; a native crate named `hex-runtime` took the place of the
+    // runtime's functions; and a type whose attribute `hex build` did not
+    // read passed for another of its name, so Rust read a number as a text.
+    runtime();
+    let root = TempDir::new("only-rust");
+    let app = root.path().join("app");
+    let library = r#"
+use hex_ffi::{export, opaque};
+
+#[opaque]
+pub struct Res { n: i64 }
+
+impl Drop for Res {
+    fn drop(&mut self) {
+        if self.n < 0 { panic!("drop of {}", self.n) }
+    }
+}
+
+#[export]
+pub fn res_new(n: i64) -> Res { Res { n } }
+
+#[export]
+pub fn res_n(r: &Res) -> i64 { r.n }
+
+#[export]
+pub fn give_up() -> i64 { std::process::abort() }
+"#;
+    write_native_crate(&app.join("native"), "native", library);
+    let native = "\n[native]\ncrate = \"native\"\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"before\")\n  \
+         let r = Native.resNew(-5i64)\n  \
+         Console.log(Native.resN(r))\n  Ok()\n}\n";
+    write_pkg(&app, "app", native, &[("src/main.hex", main)]);
+    let hex = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // What was printed before a panic in a `Drop` is not lost.
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(101), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "before\n");
+    let said = "panic: drop of -5 (in the `Drop` of `Res`)\n";
+    assert!(stderr.contains(said), "{stderr}");
+
+    // Nobody builds a handle in Hex, and a test program that Rust ends
+    // says so.
+    let tests = app.join("src/native.test.hex");
+    std::fs::write(
+        &tests,
+        "let testForged = () => {\n  let r: Native.res = {handle: 4096}\n  \
+         Test.equal(Native.resN(r), 5i64)\n}\n",
+    )
+    .unwrap();
+    let (status, _, stderr) = hex(&["test"]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("src/native.test.hex:2:23"), "{stderr}");
+    std::fs::write(
+        &tests,
+        "let testEnds = () => Test.equal(Native.giveUp(), 1i64)\n",
+    )
+    .unwrap();
+    let (status, _, stderr) = hex(&["test"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.contains("hex: the test program did not end by itself: signal: 6"),
+        "{stderr}"
+    );
+    std::fs::remove_file(&tests).unwrap();
+
+    // `#[ record ]` is no attribute that `hex build` reads.
+    let twice = format!(
+        "{library}\nmod a {{\n    #[hex_ffi::record]\n    pub struct Config {{ pub x: i64 }}\n}}\n\
+         mod b {{\n    use hex_ffi::{{export, record}};\n    #[ record ]\n    \
+         pub struct Config {{ pub x: String }}\n    \
+         #[export]\n    pub fn len_x(c: Config) -> i64 {{ c.x.len() as i64 }}\n}}\n"
+    );
+    std::fs::write(app.join("native/src/lib.rs"), twice).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+
+    // No crate is the runtime.
+    write_native_crate(&app.join("native"), "hex-runtime", library);
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("hex-runtime"), "{stderr}");
+}
+
+#[test]
+fn a_file_named_native_is_not_the_bindings() {
+    // Attack round 17: a `native.hex` that somebody wrote, with the first
+    // line of the generated one, called a function of the runtime at any type.
+    runtime();
+    let root = TempDir::new("handwritten-native");
+    let app = root.path().join("app");
+    let bindings = "// hex-native: hex_runtime\npub let regexNames: int => int\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.regexNames(4096))\n  Ok()\n}\n";
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[("src/main.hex", main), ("src/net/native.hex", bindings)],
+    );
+    let build = |dir: &std::path::Path, file: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(file)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (status, stderr) = build(&app, &[]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("src/net/native.hex:2:9"), "{stderr}");
+    // And beside a program that is one file.
+    let (status, stderr) = build(&app.join("src/net"), &["native.hex"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    std::fs::write(root.path().join("native.hex"), bindings).unwrap();
+    std::fs::write(root.path().join("alone.hex"), main).unwrap();
+    let (status, stderr) = build(root.path(), &["alone.hex"]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("native.hex:2:9"), "{stderr}");
+}
+
+#[test]
+fn tests_that_nothing_would_run_are_an_error() {
+    // Attack round 17: `src/utils.test.hex` in a package that depends on
+    // `utils` and has no `Utils` of its own was not read, and `hex test` said
+    // ok.
+    runtime();
+    let root = TempDir::new("hidden-tests");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("utils"),
+        "utils",
+        "",
+        &[("src/utils.hex", "pub let one = 1\n")],
+    );
+    let test = "let testOne = () => Test.equal(1, 2)\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => Ok()\n";
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nutils = { path = \"../utils\" }\n",
+        &[("src/main.hex", main), ("src/utils.test.hex", test)],
+    );
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("test")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    assert_eq!(
+        run(),
+        (
+            Some(1),
+            String::new(),
+            "hex: the tests in `src/utils.test.hex` do not run: `Utils` is the dependency \
+             `utils`; give the file another name, such as `utils_use.test.hex`\n"
+                .to_string()
+        )
+    );
+    let named = |file: &str| app.join("src").join(file);
+    std::fs::rename(named("utils.test.hex"), named("utils_use.test.hex")).unwrap();
+    let (status, stdout, stderr) = run();
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stdout.contains("testOne"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_native_crate_is_read_however_it_is_written() {
+    // Attack round 17: the macros hold what Rust has against what `hex build`
+    // read in the text, and must not refuse what is only written another way.
+    runtime();
+    let root = TempDir::new("native-ways");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r##"//! Many ways to write one thing.
+use hex_ffi::{export, opaque, record, variant, Bytes};
+mod inner;
+/// A record.
+#[record]
+#[derive(Clone, Debug)]
+pub struct Point { pub x: f64, y : f64, z: Option< Vec < i32 > >, r#match: String, /* a note, with a comma */ }
+#[derive(Clone)] #[record] pub struct Unite { only: i16 }
+#[variant] #[derive(Clone)] #[repr(u8)]
+pub enum Level { Low, High, #[allow(dead_code)] Mid(i64,), Named { a: i32, r#type2: String , }, Two(String, Vec<u8>) }
+#[opaque] pub struct Held { n: std::sync::Mutex<i64>, f: fn(i64) -> i64, m: std::collections::HashMap<String, Vec<(i64, [u8; 4])>> }
+#[opaque] pub struct Text { s: &'static str, }
+#[export] pub fn point(p : Point) -> Point { p }
+#[export]
+/// Said after it.
+#[inline(never)]
+#[must_use] pub fn level(#[allow(unused)] mut l: Level, _n: i64) -> Level { l = l.clone(); l }
+#[export(blocking)] pub fn held(n: i64,) -> Held { fn d(x: i64) -> i64 { x * 2 } Held { n: std::sync::Mutex::new(n), f: d, m: Default::default() } }
+#[export] pub fn held_n(h: & Held) -> i64 { (h.f)(*h.n.lock().unwrap()) + h.m.len() as i64 }
+#[export] pub fn text() -> Text { Text { s: "x" } }
+#[export] pub fn text_s(t: &Text, more: &str) -> String { format!("{}{more}", t.s) }
+#[export] pub fn ends(r: Result<Option<i64>, String>) -> Result<Vec<Option<String>>, String> { r.map(|n| vec![n.map(|n| n.to_string())]) }
+#[export] pub fn unit(u: Unite) -> Unite { u }
+#[export] pub fn bytes(b: Bytes, c: Vec<u8>, d: f32, e: u128) -> String { format!("{} {} {d} {e}", b.as_slice().len(), c.len()) }
+#[export] pub fn hidden(r#fn: Vec<Vec<f32>>) -> i64 { r#fn.len() as i64 }
+"##,
+    );
+    std::fs::write(
+        app.join("native/src/inner.rs"),
+        r#"use hex_ffi::export;
+#[export] pub fn deep(p: crate::Unite, q: super::Unite) -> i64 { p.clone().only_of() + q.only_of() }
+impl crate::Unite { fn only_of(&self) -> i64 { self.only as i64 } }
+"#,
+    )
+    .unwrap();
+    let main = r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let h = Native.held(4i64)
+  Console.log(Native.heldN(h))
+  Console.log(Native.textS(Native.text(), "y"))
+  Console.log(Native.ends(Ok(Some(5i64))))
+  Ok()
+}
+"#;
+    let native = "\n[native]\ncrate = \"native\"\n";
+    write_pkg(&app, "app", native, &[("src/main.hex", main)]);
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout, "8\nxy\nOk([Some(\"5\")])\n");
 }

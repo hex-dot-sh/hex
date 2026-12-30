@@ -14378,3 +14378,31 @@ dijawab D377 (`0.1.0-pre.1`).
   8. Hitungan pada nilai yang bukan angka tidak pernah menjadi kode: compiler
      berhenti dengan "internal error", juga di build milik pengguna.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D469. Kunci `Map` dengan `Hash` sendiri, dan batas dengan Rust
+- **Konteks:** temuan putaran ketujuh belas (type system dan pembuat kode)
+  yang aturannya belum ditulis di spec.
+  1. `Map` yang kuncinya punya `Hash` atau `Eq` buatan sendiri bisa dipakai
+     sebagai `Map` dengan tipe kunci lain, lalu `Map.get` menjawab `None`
+     untuk kunci yang ada.
+  2. `==` pada tipe `opaque` yang menamai tipe `@noEq` jalan di file tipenya.
+  3. Nilai `#[opaque]` milik Rust bisa dibuat dari angka di file test
+     `native.test.hex`; `native.hex` tulisan tangan bisa memanggil fungsi
+     runtime; crate native bernama `hex-runtime` menggantikan fungsi runtime;
+     dan tipe Rust yang atributnya tidak terbaca `hex build` tertukar dengan
+     tipe lain yang bernama sama. Semuanya membuat Rust membaca memori yang
+     salah.
+- **Yang dibuat:**
+  1. Di dalam kunci, tipe dengan `Eq` atau `Hash` sendiri tidak pernah melihat
+     lewat tipe `opaque`: `box<name>` dan `box<string>` adalah dua tipe,
+     untuk `impl` mana pun yang dipunyai `box`.
+  2. Operator di file tipe itu tetap milik tipe yang dinamainya, jadi `==`
+     di sana ditolak kalau tipe itu `@noEq`.
+  3. Tidak ada file Hex yang melihat isi nilai `#[opaque]`. Hanya
+     `src/native.hex` buatan `hex build`, di paket yang punya `[native]`, yang
+     fungsinya ada di Rust. Crate bernama `hex-runtime` ditolak. Atribut
+     Rust yang tidak terbaca `hex build` adalah error saat crate dibangun.
+  4. `hex test` menolak `utils.test.hex` kalau `Utils` adalah dependency (dulu
+     test-nya diam-diam tidak jalan), dan memberi tahu kalau program test mati
+     karena sinyal.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -19,7 +19,7 @@ use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::check::{derives::AttrRecord, ImplRecord};
 use hex_types::types::{collect_vars, substitute};
 use hex_types::{
-    Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type, Undecided,
+    Checked, DeclBody, DefId, DefKind, Printer, Resolution, Scheme, TyCon, TyVar, Type, Undecided,
 };
 
 use crate::ir::{
@@ -200,17 +200,7 @@ impl Lowerer<'_> {
     /// an ordinary function. The symbol string lives for the process.
     fn native_symbol(&mut self, id: DefId) -> Option<&'static str> {
         let def = self.res.def(id);
-        let path = self.res.file_names.get(def.file as usize)?;
-        if !hex_types::native::is_bindings(path) {
-            return None;
-        }
-        let text = self
-            .files
-            .iter()
-            .find(|file| file.name() == path)
-            .map(|file| file.text())
-            .unwrap_or("");
-        let package = hex_types::native::package_of(text)?;
+        let package = self.res.native_crate(def.file)?;
         let symbol = format!("hex_export_{package}_{}", def.name);
         Some(Box::leak(symbol.into_boxed_str()))
     }
@@ -1246,17 +1236,28 @@ impl<'a> Lowerer<'a> {
         args: &[Option<&Type>],
         file: Option<u32>,
     ) -> Option<(&'a ImplRecord, HashMap<TyVar, Type>)> {
+        self.impls_for(trait_id, ty, args, file).next()
+    }
+
+    /// Each `impl` that could be the one of [`Lowerer::impl_for`], the likely
+    /// ones first, and more than once if several files see it so.
+    fn impls_for<'s>(
+        &'s self,
+        trait_id: DefId,
+        ty: &'s Type,
+        args: &'s [Option<&Type>],
+        file: Option<u32>,
+    ) -> impl Iterator<Item = (&'a ImplRecord, HashMap<TyVar, Type>)> + 's {
         let checked = self.checked;
-        let of_trait: Vec<&ImplRecord> = (checked.impls.iter())
+        let of_trait: Vec<&'a ImplRecord> = (checked.impls.iter())
             .filter(|record| record.trait_def == trait_id)
             .collect();
-        if of_trait.is_empty() {
-            return None;
-        }
-        self.views(file).find_map(|view| {
-            (of_trait.iter()).find_map(|record| {
+        let views = (!of_trait.is_empty()).then(|| self.views(file));
+        views.into_iter().flatten().flat_map(move |view| {
+            let fitting = (of_trait.iter()).filter_map(|record| {
                 (self.head_seen(record, ty, args, view)).map(|subst| (*record, subst))
-            })
+            });
+            fitting.collect::<Vec<_>>()
         })
     }
 
@@ -1332,13 +1333,17 @@ impl<'a> Lowerer<'a> {
     /// Adds to `subst` the types that only the arguments of a trait in the
     /// `where` of `scheme` name.
     fn bind_declared(&self, scheme: &Scheme, subst: &mut HashMap<TyVar, Type>, file: Option<u32>) {
-        // One may decide the next.
-        for _ in &scheme.declared {
+        // One may decide the next, and which of several `impl`s it is: those
+        // with one to choose from are first, as in whatever order the type
+        // checker met them.
+        loop {
             let open = |ty: &Type, subst: &HashMap<TyVar, Type>| {
                 let mut vars = Vec::new();
                 collect_vars(ty, &mut vars);
                 (vars.iter()).any(|v| scheme.vars.contains(v) && !subst.contains_key(v))
             };
+            let mut several = None;
+            let mut one = None;
             for (var, trait_id, args) in &scheme.declared {
                 let Some(ty) = subst.get(var).cloned() else {
                     continue;
@@ -1350,11 +1355,26 @@ impl<'a> Lowerer<'a> {
                     .map(|arg| (!open(arg, subst)).then(|| substitute(arg, subst)))
                     .collect();
                 let known: Vec<Option<&Type>> = known.iter().map(Option::as_ref).collect();
-                if let Some((record, of)) = self.impl_for(*trait_id, &ty, &known, file) {
-                    for (arg, given) in args.iter().zip(&record.args) {
-                        self.bind(arg, &substitute(given, &of), subst);
-                    }
+                let mut fitting = self.impls_for(*trait_id, &ty, &known, file);
+                let Some((record, of)) = fitting.next() else {
+                    continue;
+                };
+                let given: Vec<Type> = record.args.iter().map(|a| substitute(a, &of)).collect();
+                if fitting.all(|(other, _)| std::ptr::eq(other, record)) {
+                    one = Some((args, given));
+                    break;
                 }
+                several.get_or_insert((args, given));
+            }
+            let Some((args, given)) = one.or(several) else {
+                return;
+            };
+            for (arg, given) in args.iter().zip(&given) {
+                self.bind(arg, given, subst);
+            }
+            // What a wrong type leaves open is asked no more.
+            if args.iter().any(|arg| open(arg, subst)) {
+                return;
             }
         }
     }
@@ -1457,8 +1477,26 @@ impl<'a> Lowerer<'a> {
     /// The modules the type `id` is in, as its own package names it: its
     /// file's module, then those it is nested in. With its package before
     /// it, `Utils.Kinds`, when another file of the program is a module of
-    /// that name: two types may not have one name.
+    /// that name: two types may not have one name. When they still would, as
+    /// a type of the `Kinds` in `src/utils.hex` and one of the
+    /// `src/kinds.hex` beside it, a number tells them apart: `Utils.Kinds_2`.
     fn module_of(&self, id: DefId) -> String {
+        let module = self.module_path(id);
+        if !module.contains('.') {
+            return module;
+        }
+        let name = &self.res.def(id).name;
+        let before = (0..id.0).map(DefId).filter(|&other| {
+            let def = self.res.def(other);
+            def.kind == DefKind::Type && def.name == *name && self.module_path(other) == module
+        });
+        match before.count() {
+            0 => module,
+            n => format!("{module}_{}", n + 1),
+        }
+    }
+
+    fn module_path(&self, id: DefId) -> String {
         let file = self.res.def(id).file;
         let own = match self.res.own_module(file) {
             own if self.res.has_other_module(own, file) => {
@@ -1711,9 +1749,10 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     /// Whether `ty` is an alias with `@noShow` that this code sees through:
-    /// it is hidden here too, whatever `impl` the type behind it has.
+    /// it is hidden here too, whatever `impl` the type behind it has. Code
+    /// that says `'a` does not see through it, so its own `impl Show` counts.
     fn hides(&self, ty: &Type) -> bool {
-        self.hidden || self.behind(ty).is_some() && self.cx.is_hidden(ty)
+        self.hidden || !self.variable && self.behind(ty).is_some() && self.cx.is_hidden(ty)
     }
 
     /// What the `opaque` alias `ty` stands for, if this code sees that.
@@ -3827,8 +3866,14 @@ impl Builder<'_, '_> {
         let ExprKind::Var(path) = &func.kind else {
             return false;
         };
-        let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
-        matches!(names.as_slice(), ["Array", "unsafeGet"])
+        // Not by the name alone: a program may have an `Array` of its own.
+        let res = self.cx.res;
+        (res.uses.get(&path.last().span)).is_some_and(|id| {
+            let def = res.def(*id);
+            def.name == "unsafeGet"
+                && res.stdlib_files.contains(&def.file)
+                && res.file_modules[def.file as usize] == "Array"
+        })
     }
 
     fn args_call_free(&self, args: &[Arg], param: &str) -> bool {

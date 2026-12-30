@@ -7,6 +7,7 @@ use quote::{format_ident, quote};
 use syn::ext::IdentExt;
 
 mod abi;
+mod read;
 mod types;
 
 /// A struct Hex sees as a record. Fields are stored in the runtime's slots.
@@ -38,8 +39,9 @@ fn finish(
             .to_compile_error()
             .into();
     }
-    match expand(item.into()) {
-        Ok(tokens) => tokens.into(),
+    let item = proc_macro2::TokenStream::from(item);
+    match read::check(&item).and_then(|read| Ok((read, expand(item)?))) {
+        Ok((read, tokens)) => quote!(#read #tokens).into(),
         Err(error) => error.to_compile_error().into(),
     }
 }
@@ -61,8 +63,10 @@ pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
     if package == "hex-runtime-core" {
         package = "hex-runtime".to_string();
     }
-    match expand_in(&package, attr.into(), item.into()) {
-        Ok(tokens) => tokens.into(),
+    let item = proc_macro2::TokenStream::from(item);
+    let read = read::check(&item);
+    match read.and_then(|read| Ok((read, expand_in(&package, attr.into(), item)?))) {
+        Ok((read, tokens)) => quote!(#read #tokens).into(),
         Err(error) => error.to_compile_error().into(),
     }
 }

@@ -36213,3 +36213,151 @@ Error(t:a)
 Error(t:a)
 "#);
 }
+
+#[test]
+fn a_module_named_array_is_not_the_core_one() {
+    // Attack round 17: a call of `Array.unsafeGet` counted as one that calls
+    // nothing, by its text, so the update was done as an atomic addition of
+    // what it gave before: other tasks' updates were lost.
+    let program = r#"module Array = {
+  pub let unsafeGet = (c: Shared.t<int>, by: int): int => {
+    let now = Shared.get(c)
+    let mut x = 0
+    for i in 0 to 5000 { x = (x * 31 + i) % 1000003 }
+    if x == -1 { 0 } else { now + by }
+  }
+}
+let cell = Shared.make(1)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let double = () => for _ in 1 to 10 {
+    let _ = cell->Shared.update(n => n + Array.unsafeGet(cell, 0))
+  }
+  Task.scope(s => {
+    for _ in 1 to 4 { s->Task.spawn(double) }
+  })
+  Console.log(Shared.get(cell))
+  Ok()
+}
+"#;
+    let run = run_with_env("ownarray", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "1099511627776\n");
+}
+
+#[test]
+fn an_impl_is_chosen_by_the_only_argument_that_has_one() {
+    // Attack round 17: two `impl`s fit `~x` until `~y` says what `'k` is.
+    // The type checker went by the order of the call, and the code that was
+    // made by that of the function's type: a right program was refused.
+    let program = r#"trait Conv<'k> = { let conv: self => 'k }
+trait Give<'k> = { let give: self => 'k }
+opaque type t = string
+impl Conv<int> for ('a, 'a) = {let conv = _ => 4096}
+impl Conv<string> for (t, string) = {let conv = ((_, b)) => b}
+impl Give<int> for bool = {let give = _ => 77}
+let both = (~x, ~y) => {
+  let a = Conv.conv(x)
+  let b = Give.give(y)
+  `${[a, b]}`
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let v: t = "abc"
+  Console.log(both(~y=true, ~x=(v, "def")))
+  Ok()
+}
+"#;
+    let run = run_with_env("onlyimpl", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "[4096, 77]\n");
+}
+
+#[test]
+fn code_in_the_file_of_a_type_sees_it_as_the_file_does() {
+    // Attack round 17: `let _` at the top of a file took the `impl`s of the
+    // `opaque` type, as code of another file does. And generic code in the
+    // file of a `@noShow` type hid what its own `impl Show` shows.
+    let dir = workdir("codeinthefile");
+    std::fs::write(
+        dir.join("Money.hex"),
+        r#"pub opaque type t = int
+impl Eq for t = { let equal = (_, _) => true }
+impl Num for t = {
+  let add = (x, _) => x
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => x
+}
+impl Show for t = { let show = _ => "own" }
+let a: t = 1
+let b: t = 2
+let shown = `${a} ${a == b} ${a + b}`
+let _ = Console.log(`named ${shown}`)
+let _ = Console.log(`under ${a} ${a == b} ${a + b}`)
+let (_, _) = (Console.log(`pair ${a} ${a == b} ${a + b}`), 1)
+pub let used = 1
+"#,
+    )
+    .expect("a file");
+    std::fs::write(
+        dir.join("Secret.hex"),
+        r#"@noShow
+pub opaque type t = int
+impl Show for t = { let show = _ => "own" }
+@noShow
+pub opaque type plain = int
+@noShow
+pub opaque type nothing = unit
+pub let make = (n: int): t => n
+pub let plain = (n: int): plain => n
+pub let nothing: nothing = ()
+pub let shown = x => `${x} ${[x]}`
+pub let here = (x: t): string => `${x} ${[x]}`
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"let shown = x => `${x} ${[x]}`
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Money.used)
+  let (s, p) = (Secret.make(1), Secret.plain(2))
+  Console.log(`${shown(s)} ${Secret.shown(s)} ${Secret.here(s)}`)
+  Console.log(`${shown(p)} ${Secret.shown(p)}`)
+  Console.log(`${Some(Secret.nothing)} ${Some()}`)
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+named 1 false 3
+under 1 false 3
+pair 1 false 3
+1
+own [own] own [own] <hidden> [own]
+<hidden> [<hidden>] <hidden> [<hidden>]
+Some(<hidden>) Some()
+"#);
+}
+
+#[test]
+fn a_panic_in_an_operator_used_as_a_value_names_its_place() {
+    // Attack round 17: the second `Num.divide` named the place of the first.
+    let program = r#"let apply = (f: (int, int) => int, a: int, b: int): int => f(a, b)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(apply(Num.divide, 6, 3))
+  Console.log(
+    apply(Num.divide, 6, 0),
+  )
+  Ok()
+}
+"#;
+    let run = run_with_env("placeofvalue", program, &[], &[]);
+    assert_eq!((run.status, run.stdout.as_str()), (101, "2\n"));
+    assert!(run.stderr.contains(":5:11"), "{}", run.stderr);
+}

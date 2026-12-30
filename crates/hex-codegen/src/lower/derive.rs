@@ -626,7 +626,9 @@ impl Builder<'_, '_> {
                     match (&parts[..], inline) {
                         ([], _) => s.text(b, &name),
                         // `Ok()` for a `()` payload (D21.10).
-                        ([_], false) if plain && stored[0] == Ty::Unit => {
+                        ([part], false)
+                            if plain && stored[0] == Ty::Unit && !s.cx.is_hidden(&part.ty) =>
+                        {
                             s.text(b, &format!("{name}()"))
                         }
                         (_, true) => s.show_parts(a, b, &parts, &format!("{name}({{"), "})", at),

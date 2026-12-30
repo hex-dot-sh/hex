@@ -5077,7 +5077,7 @@ error: mismatched types
   |           ---------------- expected because of this annotation
   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<name, int>`, found `Map.t<string, int>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:7:34
@@ -5086,7 +5086,7 @@ error: mismatched types
   |            ------------------- expected because of this annotation
   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `option<Set.t<name>>`, found `option<Set.t<string>>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:8:38
@@ -5095,7 +5095,7 @@ error: mismatched types
   |            ----------------------- expected because of this annotation
   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<(name, int), int>`, found `Map.t<(string, int), int>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 "#);
     let right = dump(&format!(
         r#"{types}let ages: Map.t<name, int> = Map.fromEntries([(named("Ann"), 30)])
@@ -5151,7 +5151,7 @@ error: mismatched types
    |                      ---- the parameter's type comes from here
    |                              ^^^^ `w` implements `Source<string>`, and this needs `Source<name>`
    |
-   = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+   = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
   --> test.hex:22:63
@@ -5160,7 +5160,7 @@ error: mismatched types
    |                                       -------------------- the return type is declared here
    |                                                               ^ expected `Map.t<box<low>, int>`, found `Map.t<box<string>, int>`
    |
-   = help: an `impl` makes `low` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+   = help: an `impl` of `Eq` or `Hash` can tell `low` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
   --> test.hex:23:67
@@ -5169,16 +5169,87 @@ error: mismatched types
    |                                        ----------------------- the return type is declared here
    |                                                                   ^ expected `Map.t<pair<short>, int>`, found `Map.t<pair<string>, int>`
    |
-   = help: an `impl` makes `short` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+   = help: an `impl` of `Eq` or `Hash` can tell `short` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 "#);
     let right = dump(&format!(
         r#"{types}let a = (k: plain) => look(k, W(1))
-let b = (m: Map.t<box<string>, int>): Map.t<box<plain>, int> => m
-let c = (m: Map.t<pair<string>, int>): Map.t<pair<plain>, int> => m
-let d = (m: Map.t<string, int>): Map.t<plain, int> => m
+let b = (m: Map.t<string, int>): Map.t<plain, int> => m
+type held<'a> = {{both: ('a, array<'a>)}}
+let c = (m: Map.t<held<string>, int>): Map.t<held<plain>, int> => m
+let d = (m: Map.t<option<string>, int>): Map.t<option<low>, int> => m
 "#
     ));
     assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_key_that_an_impl_looks_into_keeps_its_aliases_apart() {
+    // An `impl Hash` for `box<string>` is not one for a `box<name>`, and one
+    // that is for both may see which it is: the entries of the map were not
+    // found by the other name.
+    let types = r#"type box<'a> = {v: 'a}
+impl Eq for box<string> = { let equal = (_, _) => true }
+impl Hash for box<string> = { let hash = _ => 7 }
+opaque type name = string
+@noShow opaque type dark = string
+type said<'a> = {v: 'a}
+impl Eq for said<'a> where 'a: Show = { let equal = (a, b) => `${[a.v]}` == `${[b.v]}` }
+impl Hash for said<'a> where 'a: Show = { let hash = a => hash(`${[a.v]}`) }
+type index<'k> = {m: Map.t<said<'k>, int>}
+opaque type own<'a> = 'a
+impl Eq for own<'a> where 'a: Eq = { let equal = (_, _) => true }
+impl Hash for own<'a> where 'a: Hash = { let hash = _ => 7 }
+let owned = (a: 'a): own<'a> => a
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (m: Map.t<box<name>, int>): Map.t<box<string>, int> => m
+let b = (m: Set.t<said<dark>>): Set.t<said<string>> => m
+let c = (m: index<dark>): index<string> => m
+let d = k => [Set.fromArray([k]), Set.fromArray([owned(k)])]
+"#
+    )), @r#"
+owned: 'a => own<'a>
+a: Map.t<box<name>, int> => Map.t<box<string>, int>
+b: Set.t<said<dark>> => Set.t<said<string>>
+c: index<dark> => index<string>
+d: 'a => array<Set.t<'a>> where 'a: Eq, 'a: Hash
+
+error: mismatched types
+  --> test.hex:14:64
+   |
+14 | let a = (m: Map.t<box<name>, int>): Map.t<box<string>, int> => m
+   |                                     ----------------------- the return type is declared here
+   |                                                                ^ expected `Map.t<box<string>, int>`, found `Map.t<box<name>, int>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:15:56
+   |
+15 | let b = (m: Set.t<said<dark>>): Set.t<said<string>> => m
+   |                                 ------------------- the return type is declared here
+   |                                                        ^ expected `Set.t<said<string>>`, found `Set.t<said<dark>>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `dark` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:16:44
+   |
+16 | let c = (m: index<dark>): index<string> => m
+   |                           ------------- the return type is declared here
+   |                                            ^ expected `index<string>`, found `index<dark>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `dark` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:17:35
+   |
+17 | let d = k => [Set.fromArray([k]), Set.fromArray([owned(k)])]
+   |               ------------------ the first element sets the element type
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Set.t<'a>`, found `Set.t<own<'a>>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `own` from `'a`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+"#);
 }
 
 #[test]
@@ -5236,7 +5307,7 @@ error: mismatched types
   |                                  ---------------- the return type is declared here
   |                                                      ^ expected `index<int, name>`, found `index<int, string>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:7:44
@@ -5245,7 +5316,7 @@ error: mismatched types
   |                             ----------- the return type is declared here
   |                                            ^ expected `outer<name>`, found `outer<string>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 
 error: mismatched types
  --> test.hex:8:66
@@ -5254,7 +5325,7 @@ error: mismatched types
   |                                        ---------------------- the return type is declared here
   |                                                                  ^ expected `SharedMap.t<name, int>`, found `SharedMap.t<string, int>`
   |
-  = help: an `impl` makes `name` equal or hashed in its own way, so as a key of a `Map` or a `Set` it is not `string`, in this file either; use one of them for all the keys
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
 "#);
     let right = dump(&format!(
         r#"{types}let a = (x: index<string, int>): index<name, int> => x
@@ -7450,5 +7521,84 @@ error: this needs a type that contains itself
   |                    ^^^^^^^^^^ `maybe<'a>` would have to be `'a`
   |
   = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn a_type_that_has_no_eq_has_none_behind_an_alias() {
+    // Attack round 17: in the alias's file an operator is the one of the
+    // type it names, which `@noEq` has none of, whatever `impl` the alias has.
+    insta::assert_snapshot!(dump(
+        r#"
+@noEq
+type secret = {key: string}
+opaque type t = secret
+impl Eq for t = { let equal = (_, _) => true }
+impl Ord for t = { let compare = (_, _) => 0 }
+impl Hash for t = { let hash = _ => 3 }
+let a: t = {key: "a"}
+let equal = a == a
+let less = a < a
+let hashed = hash(a)
+let nested = [a] == [a]
+@noEq
+opaque type f = int => int
+impl Eq for f = { let equal = (_, _) => true }
+let g: f = x => x
+let same = g == g
+"#
+    ), @r#"
+a: t
+equal: bool
+less: bool
+hashed: int
+nested: bool
+g: f
+same: bool
+
+error: cannot use `==` on `t`
+ --> test.hex:9:13
+  |
+9 | let equal = a == a
+  |             ^ it contains `secret`, which does not implement `Eq`
+  |               -- `==` needs `Eq`
+  |
+  = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for secret = { ... }` to compare it another way
+
+error: cannot use `<` on `t`
+  --> test.hex:10:12
+   |
+10 | let less = a < a
+   |            ^ it contains `secret`, which does not implement `Ord`
+   |              - `<` needs `Ord`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Ord for secret = { ... }` to compare it another way
+
+error: `secret` does not implement `Hash`
+  --> test.hex:11:19
+   |
+11 | let hashed = hash(a)
+   |              ---- the parameter's type comes from here
+   |                   ^ this needs `secret` to implement `Hash`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Hash for secret = { ... }` to compare it another way
+
+error: cannot use `==` on `array<t>`
+  --> test.hex:12:14
+   |
+12 | let nested = [a] == [a]
+   |              ^^^ it contains `secret`, which does not implement `Eq`
+   |                  -- `==` needs `Eq`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for secret = { ... }` to compare it another way
+
+error: cannot use `==` on `f`
+  --> test.hex:17:12
+   |
+17 | let same = g == g
+   |            ^ it contains `int => int`, which does not implement `Eq`
+   |              -- `==` needs `Eq`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead
 "#);
 }

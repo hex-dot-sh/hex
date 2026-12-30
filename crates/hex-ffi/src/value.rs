@@ -69,6 +69,7 @@ extern "C" {
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
+    fn hex_native_drop_panic(message: *const u8, len: u64) -> !;
     fn hex_native_placeholder() -> *mut Header;
     fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) -> bool;
 }
@@ -418,8 +419,9 @@ pub trait HexOpaque: Sized + Send + Sync {
 pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
         let message = panic_message(&payload);
-        eprintln!("panic: {message} (in the `Drop` of `{type_name}`)");
-        std::process::exit(101);
+        let message = format!("{message} (in the `Drop` of `{type_name}`)");
+        // SAFETY: the bytes of a string that lives until the program ends.
+        unsafe { hex_native_drop_panic(message.as_ptr(), message.len() as u64) }
     }
 }
 

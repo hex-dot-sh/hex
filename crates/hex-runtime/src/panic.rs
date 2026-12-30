@@ -132,6 +132,17 @@ pub unsafe extern "C" fn hex_native_panic(message: *const u8, len: u64) {
     record(message, None);
 }
 
+/// Ends the program with a panic caught in the `Drop` of a native value,
+/// which cannot unwind: standard output is written first, as for any panic.
+///
+/// # Safety
+///
+/// `message` must point to `len` bytes of UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn hex_native_drop_panic(message: *const u8, len: u64) -> ! {
+    panic_message(text(message, len), None)
+}
+
 /// Has the compiled code unwind the running task once the native function it
 /// called returns, with no panic: the task was cancelled.
 pub(crate) fn unwind_native() {

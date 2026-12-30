@@ -1383,7 +1383,8 @@ impl Builder<'_, '_> {
             _ => None,
         };
         let seen = (written.as_ref()).map(|ty| self.as_written(ty, |s, ty| s.seen(ty)));
-        let key = format!("intrinsic {} {used:?} {seen:?}", id.0);
+        // And by its place, which a panic in it names.
+        let key = format!("intrinsic {} {used:?} {seen:?} {:?}", id.0, expr.span);
         let code = match self.cx.wrappers.get(&key) {
             Some(code) => *code,
             None => {
