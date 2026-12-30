@@ -342,7 +342,7 @@ Tidak digabung. Mesin: Xcode 26.5, simulator iOS 26.5.
 | SDL dan engine | terbangun dari sumber tanpa setelan tambahan |
 | Gambar | `tests/screens` di simulator sama persis dengan di Mac, 0 piksel beda |
 | Game utuh untuk iPhone | `hills --release` ter-link untuk iPhone: 4,5 MB, minimal iOS 15 |
-| Jendela, sentuhan, suara | **belum terlihat**: simulator di Mac ini macet belasan detik sesudah menyala, juga untuk aplikasi Apple sendiri |
+| Jendela, sentuhan, suara | belum terlihat di prototipe: simulator di Mac ini macet belasan detik sesudah menyala, juga untuk aplikasi Apple sendiri |
 | iPhone asli | belum dicoba: belum ada sertifikat |
 
 Yang dipelajari:
@@ -359,9 +359,12 @@ Yang dipelajari:
 ### Rencana iOS
 
 Disetujui Damaera, 2026-12-30. Pilihan lain yang dipertimbangkan di D462.
-Langkah 1 sampai 5 dibuat hari itu juga. Yang masih harus dilihat: `hills`
+Langkah 1 sampai 5 dibuat hari itu juga. `hills` dan `coins` sudah terlihat
 sebagai aplikasi di simulator GitHub (`scripts/ios.sh --github` di paket),
-karena simulator di Mac Damaera tidak pernah selesai menyala.
+karena simulator di Mac Damaera tidak pernah selesai menyala: menunya utuh,
+tongkat dan tombolnya di tempatnya, dan `hills` lanjut sesudah orang pindah
+ke aplikasi lain. Sentuhan jari dan suara baru diuji di test, belum di layar
+sungguhan; itu bagian dari langkah 6.
 
 1. **Target** `aarch64-ios` dan `aarch64-ios-simulator`, minimal iOS 15.
    Hanya bisa dibangun di Mac dengan Xcode.

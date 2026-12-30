@@ -13370,8 +13370,8 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Mesin game (2026-12-30):** paket `game` mulai lewat `#[start]`,
   istirahat selama orang di aplikasi lain, dan `Game.quit` tidak melakukan
   apa-apa di iOS.
-- **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Belum dilihat sebagai
-  aplikasi di layar, dan belum di iPhone asli.
+- **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Dilihat sebagai
+  aplikasi di simulator GitHub (2026-12-30), belum di iPhone asli.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,
