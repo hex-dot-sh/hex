@@ -5018,6 +5018,40 @@ type t = @hook("a") Aa(int) | Bb
 }
 
 #[test]
+fn an_attribute_goes_where_the_block_of_its_shape_has_it() {
+    // It was dropped without a word when only the other block had the place,
+    // and so was the second of one name in a block.
+    insta::assert_snapshot!(dump(
+        r#"trait Redact = {let redact: self => array<string>}
+derive Redact for record where 'field: Show = {
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Fields.map(value, f => if Option.isSome(f.attrs.hide) { "***" } else { `${f.value}` })
+}
+derive Redact for variant where 'field: Show = {
+  @attribute(Constructor)
+  let hide = ()
+  let redact = value => Constructors.match(value, c => if Option.isSome(c.attrs.hide) { ["***"] } else { Fields.map(c, f => `${f.value}`) })
+}
+@deriving(Redact)
+type login = {user: string, @hide password: string}
+@deriving(Redact)
+type event = @hide Reset(string) | Login({user: string, @hide password: string})
+@deriving(Redact)
+type copy = Login({...login})
+trait Twice = {let twice: self => int}
+derive Twice for record = {
+  @attribute(Field)
+  let mark = ()
+  @attribute(Type)
+  let mark = ()
+  let twice = _ => 1
+}
+"#
+    ));
+}
+
+#[test]
 fn a_public_trait_names_no_private_type() {
     insta::assert_snapshot!(dump(
         r#"type hidden = {a: int}

@@ -1808,7 +1808,10 @@ impl<'a> Recheck<'a> {
                 }),
         };
         let var = self.place_var(scheme, "'field");
-        if let (Some(found), Some(field)) = (var.and_then(|v| map.get(&v)), field) {
+        // Not in the attribute's own type when only its body or its `where`
+        // names it.
+        let found = (var.and_then(|v| map.get(&v))).or(record.field.as_ref().map(|(_, ty)| ty));
+        if let (Some(found), Some(field)) = (found, field) {
             // On an optional field, one for those sees what it holds.
             let held = match &field {
                 Type::Con(TyCon::Option, args) => self.same(found, &args[0]),

@@ -699,6 +699,13 @@ impl Builder<'_, '_> {
             {
                 let scheme = self.cx.checked.def_types[&record.attr].clone();
                 let mut types = HashMap::new();
+                if let Some((var, ty)) = &record.field {
+                    let mut shown = Vec::new();
+                    hex_types::types::collect_vars(&scheme.ty, &mut shown);
+                    if !shown.contains(var) {
+                        types.insert(*var, hex_types::types::substitute(ty, &self.subst));
+                    }
+                }
                 let at = (record.span, self.file);
                 self.cx.bind_scheme(&scheme, &used, &mut types, at);
                 let func = self.cx.instance(record.attr, types, record.span);

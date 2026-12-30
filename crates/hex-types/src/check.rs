@@ -1064,6 +1064,9 @@ impl Checker<'_> {
         }
         for record in self.out.derive_attrs.values_mut().flatten() {
             record.ty = self.subst.resolve(&record.ty);
+            if let Some((_, ty)) = &mut record.field {
+                *ty = self.subst.resolve(ty);
+            }
             for ty in record.types.values_mut() {
                 *ty = self.subst.resolve(ty);
             }

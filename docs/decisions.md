@@ -14443,6 +14443,16 @@ dijawab D377 (`0.1.0-pre.1`).
   6. Crate Rust yang menjadi dependency boleh bernama sama dengan crate
      native program ini. Fungsi atau tipenya bisa terambil sebagai milik
      crate yang dibaca Hex: angka dibaca sebagai teks, lalu crash.
+  7. Linker memakai nama pertama yang ditemukannya. Dua crate native dengan
+     allocator berbeda memakai allocator crate pertama untuk sebagian
+     memori crate kedua (crash di `--release`), dan dua fungsi C bernama
+     sama menjadi satu.
+  8. Atribut pendek (`@maxLength`) di field yang disalin type spread dicari
+     ulang di derive tipe penyalinnya: hilang tanpa pesan, atau menjadi
+     milik derive lain. `Validate.check` lalu menerima nilai yang salah.
+  9. Atribut di tempat yang hanya dipunyai blok bentuk lain (record atau
+     variant) dibuang tanpa pesan: `@hide` di field sebuah constructor
+     tidak menyembunyikan apa pun.
 - **Yang dibuat:**
   1. `self` dan intrinsic `Fields`/`Constructors` di dalam atribut adalah
      error, dengan saran memindahkannya ke operasi derive.
@@ -14456,4 +14466,16 @@ dijawab D377 (`0.1.0-pre.1`).
   6. Hanya crate yang dibaca `hex build` yang mendapat simbol C dan nama tipe
      yang dikenal Hex. `cargo build` biasa tidak membuat simbol
      `hex_export_...` lagi.
+  7. `hex build` memberi setiap nama di dalam library sebuah crate native
+     akhiran milik crate itu, kecuali fungsi yang dipanggil Hex. Jadi tiap
+     crate, dan runtime, memakai allocator, pustaka standar Rust dan kode C
+     miliknya sendiri. Dua pengecualian: `malloc` yang didefinisikan sebuah
+     crate tetap berlaku untuk seluruh program, dan di macOS hanya ada satu
+     mimalloc 3 (milik runtime), karena ia memakai slot thread yang tetap.
+     Ini menggantikan simbol lemah dari D379 dan pemisahan `std` untuk
+     Windows dari D398.
+  8. Atribut pendek tetap milik derive tempat ia ditulis, seperti sudah
+     berlaku untuk derive bawaan.
+  9. Atribut di tempat seperti itu adalah error, juga lewat type spread;
+     begitu juga dua atribut bernama sama di satu blok.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

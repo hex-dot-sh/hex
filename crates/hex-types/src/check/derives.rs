@@ -14,9 +14,8 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
 use super::{Checker, ImplRecord, Notes, ITEM_LEVEL};
-use crate::reflect::is_language_decorator;
 use crate::resolve::{AttrPlace, Ns, Place};
-use crate::resolve::{Derive, DeriveDecl};
+use crate::resolve::{Derive, DeriveAttr, DeriveDecl};
 use crate::types::{
     collect_vars, substitute, CtorPayload, DeclBody, ImplHead, JsonField, Mismatch, Param, Scheme,
     Traits, Transparent, TyCon, TyVar, Type, TypeDecl,
@@ -223,6 +222,9 @@ pub struct AttrRecord {
     /// The attribute's definition, a function or a value of the block.
     pub attr: DefId,
     pub span: Span,
+    /// The attribute's `'field` and the type it stands for here, which `ty`
+    /// need not name; `None` on a constructor.
+    pub field: Option<(TyVar, Type)>,
     /// Its arguments, as written.
     pub args: Vec<Expr>,
     /// Its labeled arguments, as written (T458).
@@ -403,6 +405,7 @@ impl Checker<'_> {
             attribute: None,
         });
         let mut defined: Vec<DefId> = Vec::new();
+        let mut attributes: Vec<&str> = Vec::new();
         for item in &derive.items {
             let ItemKind::Let(binding) = &item.kind else {
                 continue;
@@ -430,6 +433,21 @@ impl Checker<'_> {
                 .any(|d| d.name.segments.len() == 1 && d.name.last().text == "attribute");
             let Some((member, ty)) = member else {
                 if attribute {
+                    if attributes.contains(&name.text.as_str()) {
+                        let text = &name.text;
+                        self.report(
+                            Diagnostic::error(
+                                format!("`{text}` is defined twice in this derive"),
+                                name.span,
+                            )
+                            .with_label("defined again here")
+                            .with_help(
+                                "an attribute that goes in several places is defined once, \
+                                 as in `@attribute(Constructor, Field)`",
+                            ),
+                        );
+                    }
+                    attributes.push(&name.text);
                     // Generic in its own `'field`, which a use makes the
                     // field's type (T409).
                     self.type_vars.remove(&decl.field_type);
@@ -1822,7 +1840,6 @@ impl Checker<'_> {
         copied: bool,
     ) {
         let trait_def = request.trait_def;
-        let derives = self.res.derives(&request.decorators);
         let params: Vec<TyVar> = (type_decl.params.iter())
             .map(|p| {
                 let name = match self.param_defs.get(p) {
@@ -1859,19 +1876,12 @@ impl Checker<'_> {
             }
             let segments = &decorator.name.segments;
             let name = segments.last().map(|n| n.text.as_str()).unwrap_or("");
-            let ours = if crate::resolve::is_namespaced(decorator) {
-                (self.res.attribute_uses.get(&decorator.span))
-                    .and_then(|id| self.res.derive_of(*id))
-                    == Some(Derive::User(trait_def))
-            } else if segments.len() == 1 && !is_language_decorator(name) {
-                matches!(
-                    self.res.short_owners(&derives, name)[..],
-                    [(_, Derive::User(t), _)] if t == trait_def
-                )
-            } else {
-                false
-            };
-            if !ours {
+            // Whose it is where it is written: a short one that a spread
+            // copies stays that of the derive it had there, also when this
+            // type has another derive with an attribute of the name.
+            let owner_of_name = (self.res.attribute_uses.get(&decorator.span))
+                .and_then(|id| self.res.derive_of(*id));
+            if owner_of_name != Some(Derive::User(trait_def)) {
                 continue;
             }
             let Some(attr) = (decl.attributes.iter()).find(|a| a.name == name).cloned() else {
@@ -1893,14 +1903,40 @@ impl Checker<'_> {
                 );
                 continue;
             };
-            // In a place it does not go: reported with the decorators.
-            let fits = match owner {
-                AttrOwner::Type => attr.places.contains(&AttrPlace::Type),
-                AttrOwner::Constructor(_) => attr.places.contains(&AttrPlace::Constructor),
-                AttrOwner::Field { .. } => (attr.places.iter())
+            // In a place where no block has it: reported with the decorators.
+            let fits = |a: &DeriveAttr| match owner {
+                AttrOwner::Type => a.places.contains(&AttrPlace::Type),
+                AttrOwner::Constructor(_) => a.places.contains(&AttrPlace::Constructor),
+                AttrOwner::Field { .. } => (a.places.iter())
                     .any(|p| matches!(p, AttrPlace::Field | AttrPlace::OptionalField)),
             };
-            if !fits {
+            if !fits(&attr) {
+                let blocks = self.res.user_attributes(trait_def, name);
+                if blocks.iter().any(|(_, a)| fits(a)) {
+                    let trait_name = self.res.trait_label(trait_def);
+                    let shape = decl.shape.word();
+                    let here = match owner {
+                        AttrOwner::Type => "the type",
+                        AttrOwner::Constructor(_) => "a constructor",
+                        AttrOwner::Field { .. } => "a field",
+                    };
+                    let mut said = Diagnostic::error(
+                        format!(
+                            "`@{name}` does not go on {here} in `derive {trait_name} for {shape}`"
+                        ),
+                        decorator.span,
+                    )
+                    .with_label(format!("on {here} of `{}`, a {shape}", type_decl.name))
+                    .with_help(format!(
+                        "only the derive of `{trait_name}` for the other shape has it there; \
+                         remove it here"
+                    ));
+                    if copied {
+                        let whose = format!("`{}` copies {here} that has it", type_decl.name);
+                        said = said.with_secondary(request.span, whose);
+                    }
+                    self.report(said);
+                }
                 continue;
             }
             // The field's type, as the attribute sees it; on the type, the
@@ -2010,6 +2046,9 @@ impl Checker<'_> {
                 .filter_map(|id| Some((id, self.out.def_types.get(&id)?.clone())))
                 .collect();
             let ty = self.subst.resolve(&ty);
+            let field_var = (self.derive_attr_vars.get(&attr.def))
+                .zip(field_ty.as_ref())
+                .map(|(var, ty)| (*var, self.subst.resolve(ty)));
             types.insert(decorator.span, ty.clone());
             self.out
                 .derive_attrs
@@ -2020,6 +2059,7 @@ impl Checker<'_> {
                     owner: owner.clone(),
                     attr: attr.def,
                     span: decorator.span,
+                    field: field_var,
                     args: decorator.args.clone().unwrap_or_default(),
                     labeled: (decorator.labeled.iter())
                         .map(|a| (a.label.text.clone(), a.value.clone()))

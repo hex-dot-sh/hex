@@ -1244,6 +1244,54 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_short_attribute_that_a_spread_copies_keeps_its_derive() {
+    // Attack round 19: `@maxLength` was looked up again among the derives of
+    // the type that copies the field. With two that have one it was lost,
+    // and with another one it became that one's. And the `'field` of an
+    // attribute that only its body names was not known.
+    let source = r#"trait Zero = { let zero: () => self }
+impl Zero for int = { let zero = () => 7 }
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let from = (word: string): string where 'field: Zero, 'field: Show => {
+    let z: 'field = Zero.zero()
+    `${word} ${z}`
+  }
+  let look = value => Fields.map(value, f => f.attrs.from ?? "-")
+}
+@deriving(Validate, Json, Look)
+type form = {@maxLength(3) name: string, @default(7) @from("at") age: int}
+@deriving(Validate, Json, Look, Query.Table) @name("users")
+type user = {...form, @primary id: int}
+@deriving(Query.Table) @name("rows")
+type row = {@primary id: int, @default("no") @maxLength(3) name: string}
+@deriving(Json, Validate)
+type dto = {...row, more: int}
+
+let user = (text: string): result<user, Json.decodeError> => Json.fromJson(try Json.parse(text))
+let dto = (text: string): result<dto, Json.decodeError> => Json.fromJson(try Json.parse(text))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let long: user = {name: "far too long", age: 1, id: 2}
+  Console.log(Validate.check(long)->Result.isError)
+  Console.log(user("{\"name\":\"x\",\"id\":2}"))
+  Console.log(Look.look(long))
+  let long: dto = {id: 1, name: "far too long", more: 2}
+  Console.log(Validate.check(long)->Result.isError)
+  Console.log(dto("{\"id\":1,\"more\":2}")->Result.isError)
+  Ok()
+}
+"#;
+    let ran = run("spread_short_attribute", source, &[]);
+    let said = "true\nOk({name: \"x\", age: 7, id: 2})\n[\"-\", \"at 7\", \"-\"]\nfalse\ntrue\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
+}
+
+#[test]
 fn annotated_local_functions_are_generic() {
     // B11, D220: a local function with its own type variables runs for
     // every type it is given: with `where`, `let rec`, an enclosing
@@ -28411,7 +28459,7 @@ fn derives_written_in_hex_round_trip_variants() {
     // recursive variant; and decoding says where it failed.
     let run = run(
         "derives_in_hex_round_trip",
-        r#"type rec value =
+        r#"pub type rec value =
   | Num(int)
   | Text(string)
   | List(array<value>)
@@ -35352,6 +35400,7 @@ fn each_copy_of_an_attribute_is_compiled_as_it_was_checked() {
     // type. How a `try` converts its error was noted once for all of them:
     // the `int` in a `code` was read as the `string` in a `text`, and the
     // program crashed. So it was with `{}` and generic values taken apart.
+    // A type with another derive that has the names gets none (D472).
     let run = run(
         "copiednotes",
         r#"type code = Code(int)
@@ -35405,12 +35454,16 @@ type page<'a> = {
   item: 'a,
 }
 @deriving(Second)
+type other = {...page<string>, left: bool}
+@deriving(First)
 type copy = {...page<string>, left: bool}
 
 pub let main = (_: array<string>): result<unit, Error.t> => {
+  let z: other = {item: "a", left: true}
   let y: copy = {item: "a", left: true}
   let x: page<float> = {item: 1.5}
-  Console.log(Second.second(y))
+  Console.log(Second.second(z))
+  Console.log(First.first(y))
   Console.log(First.first(x))
   Ok()
 }
@@ -35420,7 +35473,8 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "Error(Text(\"its own\")) () 7, - - -\n\
+        "- - -, - - -\n\
+         Error(Text(\"code 4096\")) {a: None, b: None} 7, - - -\n\
          Error(Text(\"code 4096\")) {a: None, b: None} 7\n"
     );
 }
