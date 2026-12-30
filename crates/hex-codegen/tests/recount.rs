@@ -543,3 +543,29 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         assert_eq!(result.err(), None);
     }
 }
+
+#[test]
+fn what_is_read_from_a_variable_before_a_loop_changes_it() {
+    // `v` starts as `x.r`, whose array the loop goes over, and `v` is a copy
+    // of its own after the first change: `x` holds the array to the end.
+    let text = r#"type inner = {mut a: int, mut xs: array<string>}
+type outer = {mut r: inner, s: string}
+
+let changed = (x: outer): inner => {
+  let mut v = x.r
+  for e in x.r.xs {
+    let _ = v.xs->Array.shift
+    v.a = v.a + String.length(e)
+  }
+  v
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(changed({r: {a: 1, xs: ["ab", "cde"]}, s: "s"}))
+  Ok()
+}
+"#;
+    for built in counted(text).expect("the program is right") {
+        built.unwrap();
+    }
+}

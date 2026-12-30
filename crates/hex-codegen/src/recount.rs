@@ -2593,9 +2593,29 @@ impl<'a> Check<'a, '_> {
                     |((ia, ib), _): &&((Id, Id), Id)| if first { *ia == id } else { *ib == id };
                 (same.iter().find(of).map(|(_, id)| *id)).or_else(|| after(first, id))
             };
-            let lent = |first: bool, state: &State, of: Id, object: &Object| {
+            let direct = |first: bool, state: &State, object: &Object| {
+                origins(state, object.lent.as_ref()?, &|id| after_here(first, id), 0)
+            };
+            let (from_a, from_b) = (direct(true, a, oa), direct(false, b, ob));
+            // What only one path says it is lent from may be another object
+            // on the other: that of a `v` which the loop sets, and of which
+            // this was read before. If that object was itself read from
+            // somewhere, it is alive while that is, and does not change, as
+            // two hold it: so this is lent from there.
+            let both: BTreeSet<Id> = {
+                let from = |lent: &Option<BTreeSet<Origin>>| -> BTreeSet<Id> {
+                    lent.iter().flatten().map(|o| o.from).collect()
+                };
+                &from(&from_a) & &from(&from_b)
+            };
+            let lent = |first: bool, state: &State, of: Id, object: &Object, direct| {
                 if let Some(lent) = &object.lent {
-                    return origins(state, lent, &|id| after_here(first, id), 0);
+                    let up = |id: Id| {
+                        let held =
+                            (state.objects.get(&id)).is_some_and(|o| o.lent.is_some() && !o.boxed);
+                        after_here(first, id).filter(|id| !held || both.contains(id))
+                    };
+                    return origins(state, lent, &up, 0).or(direct);
                 }
                 // Another object after has the reference: this one is alive
                 // while that is.
@@ -2608,7 +2628,10 @@ impl<'a> Check<'a, '_> {
                     }])
                 })
             };
-            let lent = match (lent(true, a, *ia, oa), lent(false, b, *ib, ob)) {
+            let lent = match (
+                lent(true, a, *ia, oa, from_a),
+                lent(false, b, *ib, ob, from_b),
+            ) {
                 (Some(mut from_a), Some(from_b)) => {
                     from_a.extend(from_b);
                     Some(from_a)
@@ -3368,6 +3391,49 @@ mod tests {
         };
         insta::assert_snapshot!(read(vec![]), @"fine");
         insta::assert_snapshot!(read(vec![Stmt::Inc(V(2)), list(&[2]), set(6, run(2))]), @"v5: obj = peek v4.0: v4 is used after its object may be gone: a closure may have changed the variable it was read from, at `v6: unit = call closure v2()`");
+    }
+
+    #[test]
+    fn what_a_name_set_in_a_loop_held_before_stays_with_its_holder() {
+        // `v3` is read from the object of `v0` that `v2` has a reference of
+        // its own to. The loop gives `v2` another object, and `v3` stays:
+        // `v0` still holds what it was read from. With `v2` the one that
+        // held it, it does not.
+        let joined = |v: u32| Value::Runtime("hex_string_concat", vec![V(v), V(v)]);
+        let round = |first: Vec<Stmt>| {
+            let another = vec![set(5, joined(2)), Stmt::Dec(V(2)), Stmt::Assign(V(2), V(5))];
+            let body = vec![
+                set(4, log(3)),
+                Stmt::If {
+                    cond: V(1),
+                    then: vec![Stmt::Break],
+                    else_: another,
+                },
+            ];
+            let rest = vec![
+                Stmt::Loop {
+                    body,
+                    step: vec![],
+                    held: vec![V(2)],
+                    charge: Charge::One,
+                },
+                Stmt::Dec(V(2)),
+            ];
+            let vars = [O, O, U, O, O];
+            said(&[O, Ty::Bool], &[0], &vars, [first, rest].concat())
+        };
+        let held = vec![
+            set(2, Value::Field(V(0), 0)),
+            set(6, Value::Peek(V(0), 0)),
+            set(3, Value::Peek(V(6), 0)),
+        ];
+        let alone = vec![
+            set(6, Value::Peek(V(0), 0)),
+            set(2, joined(6)),
+            set(3, Value::Peek(V(2), 0)),
+        ];
+        insta::assert_snapshot!(round(held), @"fine");
+        insta::assert_snapshot!(round(alone), @"v4: unit = runtime hex_console_log_string(v3): v3 is used after its object may be gone: what it was read from is gone, at `dec v2`");
     }
 
     #[test]
