@@ -56,7 +56,7 @@ impl Checker<'_> {
     pub(super) fn read_lambdas(
         &mut self,
         module: &SourceModule,
-        mut aliases: HashMap<u32, Transparent>,
+        aliases: &HashMap<u32, Transparent>,
     ) {
         let mut tables: Vec<(DefId, crate::query::Table)> = (self.out.tables.iter())
             .map(|(id, t)| (*id, t.clone()))
@@ -85,16 +85,48 @@ impl Checker<'_> {
         }
         let reader = QueryReader;
         for loaded in &self.res.files {
-            self.file = loaded.id;
-            self.subst.transparent = aliases.remove(&loaded.id).unwrap_or_default();
+            self.see_as_at(loaded.file.full_span(), aliases);
             for item in &loaded.module.items {
                 self.lambdas_in_item(item, &reader);
             }
         }
-        self.file = 0;
-        self.subst.transparent = aliases.remove(&0).unwrap_or_default();
         for item in &module.items {
+            self.see_as_at(item.span, aliases);
             self.lambdas_in_item(item, &reader);
+        }
+        self.lambdas_in_attributes(&reader, aliases);
+    }
+
+    /// Reads the calls in the arguments of attributes, at the types that
+    /// each type has them with: a type spread copies them (D28).
+    fn lambdas_in_attributes(&mut self, reader: &QueryReader, aliases: &HashMap<u32, Transparent>) {
+        let mut attributes = std::mem::take(&mut self.out.derive_attrs);
+        let mut types: Vec<DefId> = attributes.keys().copied().collect();
+        types.sort();
+        for id in types {
+            let mut records = attributes.remove(&id).unwrap_or_default();
+            for record in &mut records {
+                self.see_as_at(record.span, aliases);
+                std::mem::swap(&mut self.out.expr_types, &mut record.types);
+                let noted = std::mem::take(&mut self.out.notes.query_uses);
+                let names: Vec<_> = (record.names.iter())
+                    .map(|(id, scheme)| (*id, self.out.def_types.insert(*id, scheme.clone())))
+                    .collect();
+                let before = self.out.diagnostics.len();
+                for arg in (record.args.iter()).chain(record.labeled.iter().map(|(_, arg)| arg)) {
+                    self.lambdas_in(arg, reader);
+                }
+                self.once_from(before);
+                for (id, scheme) in names {
+                    match scheme {
+                        Some(scheme) => self.out.def_types.insert(id, scheme),
+                        None => self.out.def_types.remove(&id),
+                    };
+                }
+                record.notes.query_uses = std::mem::replace(&mut self.out.notes.query_uses, noted);
+                std::mem::swap(&mut self.out.expr_types, &mut record.types);
+            }
+            self.out.derive_attrs.insert(id, records);
         }
     }
 
@@ -116,7 +148,18 @@ impl Checker<'_> {
                     self.lambdas_in_item(item, reader);
                 }
             }
-            _ => {}
+            ItemKind::Derive(derive) => {
+                for item in &derive.items {
+                    self.lambdas_in_item(item, reader);
+                }
+            }
+            // The arguments of attributes are read with the types that have
+            // them ([`Checker::lambdas_in_attributes`]).
+            ItemKind::Type(_)
+            | ItemKind::LetDecl { .. }
+            | ItemKind::Trait { .. }
+            | ItemKind::Open(_)
+            | ItemKind::Include(_) => {}
         }
     }
 
@@ -208,7 +251,7 @@ impl Checker<'_> {
                     .map(|taken| (build.places[taken.node.0 as usize], taken.path.clone()))
                     .collect();
                 let source = read.source.map(|id| build.places[id.0 as usize]);
-                self.out.query_uses.insert(
+                self.out.notes.query_uses.insert(
                     expr.span,
                     QueryUse {
                         query: index,

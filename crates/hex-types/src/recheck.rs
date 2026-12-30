@@ -1030,7 +1030,11 @@ impl<'a> Recheck<'a> {
             ExprKind::Var(path) | ExprKind::Constructor(path) => {
                 self.name_at(path.last(), span);
                 if let Some(name) = self.tied(expr).filter(|_| !self.called.contains(&span)) {
-                    self.report(format!("nothing ties the types of `{name}` here"), span);
+                    match (name, &known) {
+                        // The type of a client is all that ties it.
+                        ("client", Type::Fun(_, client)) => self.tie(name, &[], client, span),
+                        _ => self.report(format!("nothing ties the types of `{name}` here"), span),
+                    }
                 }
             }
             ExprKind::Block(stmts) => {
@@ -1755,8 +1759,8 @@ impl<'a> Recheck<'a> {
     /// arguments have the types of its parameters, at that place.
     fn attributes(&mut self) {
         for (type_def, records) in &self.checked.derive_attrs {
-            self.file = self.home(*type_def);
             for record in records {
+                self.file = self.res.file_at(record.span);
                 self.attribute = Some(record);
                 let having = record.params.iter().map(|v| (*v, None)).collect();
                 self.generic(&record.params, Vec::new(), having, |r| {

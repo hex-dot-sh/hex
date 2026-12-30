@@ -6613,3 +6613,42 @@ error: cannot use `<` on `name`
    = help: `name` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for name = { ... }` next to the type
 "#);
 }
+
+#[test]
+fn a_client_as_a_value_is_one_of_a_contract() {
+    // Only a call was looked at: at another type, the code generator said
+    // that this "cannot be compiled yet".
+    let program = |annotation: &str| {
+        dump(&format!(
+            r#"@deriving(Http.Route)
+type route = | @get("/n") Number
+@deriving(Http.Contract)
+@routes(route)
+type api = {{number: int}}
+let make{annotation} = Http.client
+"#
+        ))
+    };
+    assert!(!program(": string => apiClient").contains("error"));
+    insta::assert_snapshot!([program(": string => int"), program("")].join("\n"), @r#"
+make: string => int
+
+error: `Http.client` gives the client of a contract
+ --> test.hex:6:27
+  |
+6 | let make: string => int = Http.client
+  |                           ^^^^^^^^^^^ `int` is not one
+  |
+  = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
+
+make: string => 'a
+
+error: the type of `Http.client(...)` is not known
+ --> test.hex:6:12
+  |
+6 | let make = Http.client
+  |            ^^^^^^^^^^^ a client of which contract?
+  |
+  = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
+"#);
+}

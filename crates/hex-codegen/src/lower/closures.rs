@@ -912,6 +912,8 @@ impl Builder<'_, '_> {
             return self.native_value(expr, symbol);
         }
         match self.cx.res.def(id).kind {
+            // An operation that no `impl` has for the type here.
+            _ if self.lacks_impl(id, expr.span) => {}
             DefKind::Value {
                 top_level: true, ..
             } => self

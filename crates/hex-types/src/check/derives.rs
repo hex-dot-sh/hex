@@ -118,16 +118,29 @@ impl Intrinsic {
     }
 }
 
+/// The fields that a function given to an intrinsic of `Fields` is unrolled
+/// for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sees {
+    /// All of them: the call has no `~optional`, so `'field` of an optional
+    /// one is its whole `option`.
+    Every,
+    /// Those that are not optional.
+    Others,
+    /// It is the `~optional` one, whose `'field` is what the option holds.
+    Optional,
+}
+
 /// What a function in a derive block is given to, which the code generator
 /// unrolls (T408).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Unroll {
     /// An intrinsic of `Fields`, once per field, with its parameter `f`,
-    /// its `'field`, and whether it is the `~optional` one.
+    /// its `'field`, and which fields it is given.
     Field {
         param: Option<DefId>,
         var: TyVar,
-        optional: bool,
+        sees: Sees,
     },
     /// An intrinsic of `Constructors`, once per constructor, with its
     /// parameter `c`.
@@ -217,11 +230,18 @@ pub struct AttrRecord {
     pub labeled: Vec<(String, Expr)>,
     /// The attribute's type at this use: a function's, or the value's.
     pub ty: Type,
+    /// Whether it is a function, called with `args`, or a value.
+    pub called: bool,
     /// The variables that stand for the type's parameters in `ty` and in
     /// the types of `args`, in order.
     pub params: Vec<TyVar>,
-    /// The type of each expression in the arguments, and of each name bound
-    /// there. A spread copies a field with its attributes into other types
+    /// The parameter of the type that is the type of the field it is on, for
+    /// an attribute that goes on optional fields too. Where that parameter
+    /// is an `option`, the field is an optional one (D335), and `'field` what
+    /// it holds.
+    pub open_field: Option<TyVar>,
+    /// The type of each expression in the arguments, of [`AttrRecord::name`],
+    /// and of each name bound there. A spread copies a field with its attributes into other types
     /// (D28), and the arguments, written once, have types of their own for
     /// each: `x` in `@show(x => ...)` is an `int` where `...page<int>` is
     /// written, and a `string` where `...page<string>` is.
@@ -229,6 +249,16 @@ pub struct AttrRecord {
     pub names: HashMap<DefId, Scheme>,
     /// What those types decided.
     pub notes: Notes,
+}
+
+impl AttrRecord {
+    /// The attribute itself, as an expression whose type is that of this use.
+    pub fn name(&self) -> Expr {
+        Expr {
+            kind: ExprKind::Unit,
+            span: self.span,
+        }
+    }
 }
 
 /// `f.attrs.x` and the others in a derive block (T409).
@@ -632,10 +662,15 @@ impl Checker<'_> {
             Intrinsic::Fold => acc.clone().expect("a fold"),
             _ => self.subst.fresh(),
         };
-        let each = (self.field_function(&state, &name, each, intrinsic, &out, false))
+        let sees = match optional {
+            Some(_) => Sees::Others,
+            None => Sees::Every,
+        };
+        let each = (self.field_function(&state, &name, each, intrinsic, &out, sees))
             .map(|var| (each.span, var));
         let optional = optional.and_then(|f| {
-            (self.field_function(&state, &name, f, intrinsic, &out, true)).map(|var| (f.span, var))
+            (self.field_function(&state, &name, f, intrinsic, &out, Sees::Optional))
+                .map(|var| (f.span, var))
         });
         let entry = self.derive_optional.entry(state.key).or_default();
         if optional.is_some() {
@@ -846,8 +881,8 @@ impl Checker<'_> {
 
     /// The function `function` given to an intrinsic, checked with a
     /// `'field` of its own; `out` is what it gives (the error type for
-    /// `tryBuild`), and `optional` says it is the `~optional` one. Its
-    /// `'field`, unless it is not written in place.
+    /// `tryBuild`), and `sees` the fields it is given. Its `'field`, unless
+    /// it is not written in place.
     fn field_function(
         &mut self,
         state: &DeriveState,
@@ -855,7 +890,7 @@ impl Checker<'_> {
         function: &Expr,
         intrinsic: Intrinsic,
         out: &Type,
-        optional: bool,
+        sees: Sees,
     ) -> Option<TyVar> {
         if !matches!(function.kind, ExprKind::Function(_)) {
             self.report(
@@ -890,7 +925,7 @@ impl Checker<'_> {
         self.generic.insert(field);
         let outer = self.type_vars.insert(state.field_def, Type::Var(field));
         let var = Type::Var(field);
-        let held = if optional {
+        let held = if sees == Sees::Optional {
             Type::Con(TyCon::Option, vec![var.clone()])
         } else {
             var.clone()
@@ -931,7 +966,7 @@ impl Checker<'_> {
         self.derive_next = Some(Unroll::Field {
             param: f,
             var: field,
-            optional,
+            sees,
         });
         let found = self.expr_hinted(function, &expected);
         self.derive_next = None;
@@ -1237,6 +1272,13 @@ impl Checker<'_> {
         });
     }
 
+    /// Goes on as in the file whose text is at `at`, with the `opaque`
+    /// aliases it sees through, in `aliases`.
+    pub(super) fn see_as_at(&mut self, at: Span, aliases: &HashMap<u32, Transparent>) {
+        self.file = self.res.file_at(at);
+        self.subst.transparent = aliases.get(&self.file).cloned().unwrap_or_default();
+    }
+
     /// Once every block is checked: each field of a type that asks for a
     /// derive written in Hex has what the derive's `where` asks, as the
     /// type the derive's functions see it: an optional field whole, as an
@@ -1244,17 +1286,16 @@ impl Checker<'_> {
     pub(super) fn derive_requests(&mut self, aliases: &HashMap<u32, Transparent>) {
         let requests = std::mem::take(&mut self.derive_requests);
         for request in requests {
-            // As in the file of the type, which has the attributes.
-            self.file = self.res.def(request.type_def).file;
-            self.subst.transparent = aliases.get(&self.file).cloned().unwrap_or_default();
+            self.see_as_at(request.span, aliases);
             let Some(decl) = self.res.user_derives.get(&request.key).cloned() else {
                 continue;
             };
             let Some(type_decl) = self.out.types.get(&request.type_def).cloned() else {
                 continue;
             };
-            self.attribute_uses(&request, &decl, &type_decl);
-            self.spread_attribute_uses(&request, &decl, &type_decl);
+            self.attribute_uses(&request, &decl, &type_decl, aliases);
+            self.spread_attribute_uses(&request, &decl, &type_decl, aliases);
+            self.see_as_at(request.span, aliases);
             let fields: Vec<Seen> = match &type_decl.body {
                 DeclBody::Record(fields) => (fields.iter())
                     .map(|f| Seen {
@@ -1599,7 +1640,15 @@ impl Checker<'_> {
     /// is in a place its `@attribute` names, once, and is checked as a
     /// call where it is written, with `'field` the field's type and `self`
     /// the type; the code generator evaluates it for `f.attrs.x`.
-    fn attribute_uses(&mut self, request: &DeriveRequest, decl: &DeriveDecl, type_decl: &TypeDecl) {
+    /// Its arguments are read as the file that has them sees types, also
+    /// where a type of another file copies the field.
+    fn attribute_uses(
+        &mut self,
+        request: &DeriveRequest,
+        decl: &DeriveDecl,
+        type_decl: &TypeDecl,
+        aliases: &HashMap<u32, Transparent>,
+    ) {
         let trait_def = request.trait_def;
         let derives = self.res.derives(&request.decorators);
         let params: Vec<TyVar> = (type_decl.params.iter())
@@ -1669,6 +1718,7 @@ impl Checker<'_> {
             // The field's type, as the attribute sees it; on the type, the
             // type itself, as `@Validate.with` takes the whole record.
             let mut field_ty = matches!(owner, AttrOwner::Type).then(|| for_type.clone());
+            let mut open_field = None;
             if let AttrOwner::Field { ctor, field } = owner {
                 let Some(found) = self.field_of_owner(type_decl, ctor.as_deref(), field) else {
                     continue;
@@ -1685,6 +1735,10 @@ impl Checker<'_> {
                     Type::Con(TyCon::Option, vec![ty.clone()])
                 } else {
                     ty
+                };
+                open_field = match &whole {
+                    Type::Var(var) if attr.places.contains(&AttrPlace::OptionalField) => Some(*var),
+                    _ => None,
                 };
                 let place = match (&held, attr.places.contains(&AttrPlace::OptionalField)) {
                     (Some(_), true) => AttrPlace::OptionalField,
@@ -1718,6 +1772,7 @@ impl Checker<'_> {
                 continue;
             }
             seen.push((owner.clone(), attr.def));
+            self.see_as_at(decorator.span, aliases);
             let Some(scheme) = self.out.def_types.get(&attr.def).cloned() else {
                 continue;
             };
@@ -1725,6 +1780,9 @@ impl Checker<'_> {
             if let Some(&self_var) = self.derive_selves.get(&decl.self_type) {
                 fresh.insert(self_var, for_type.clone());
             }
+            // By its own type, which no file sees more of: an `opaque` alias
+            // of a function is a value.
+            let called = matches!(self.subst.shallow(&scheme.ty), Type::Fun(..));
             let ty = substitute(&scheme.ty, &fresh);
             if let (Some(field_ty), Some(var)) = (&field_ty, self.derive_attr_vars.get(&attr.def)) {
                 let wanted = fresh.get(var).cloned().unwrap_or(Type::Var(*var));
@@ -1741,9 +1799,9 @@ impl Checker<'_> {
             let outer = std::mem::take(&mut self.out.expr_types);
             let noted = std::mem::take(&mut self.out.notes);
             self.attr_names = Some(Vec::new());
-            let ok = self.attribute_args(decorator, attr.span, &ty);
+            let ok = self.attribute_args(decorator, attr.span, &ty, called);
             let names = self.attr_names.take().unwrap_or_default();
-            let types = std::mem::replace(&mut self.out.expr_types, outer);
+            let mut types = std::mem::replace(&mut self.out.expr_types, outer);
             let notes = std::mem::replace(&mut self.out.notes, noted);
             self.out.notes.extend(&notes);
             self.out
@@ -1756,6 +1814,7 @@ impl Checker<'_> {
                 .filter_map(|id| Some((id, self.out.def_types.get(&id)?.clone())))
                 .collect();
             let ty = self.subst.resolve(&ty);
+            types.insert(decorator.span, ty.clone());
             self.out
                 .derive_attrs
                 .entry(request.type_def)
@@ -1770,7 +1829,9 @@ impl Checker<'_> {
                         .map(|a| (a.label.text.clone(), a.value.clone()))
                         .collect(),
                     ty,
+                    called,
                     params: params.clone(),
+                    open_field,
                     types,
                     names,
                     notes,
@@ -1779,13 +1840,19 @@ impl Checker<'_> {
     }
 
     /// Checks the arguments of the attribute written as `decorator`, whose
-    /// type at this use is `ty` and which is declared at `declared`. False
-    /// when they are wrong, reported.
-    fn attribute_args(&mut self, decorator: &Decorator, declared: Span, ty: &Type) -> bool {
+    /// type at this use is `ty`, which is declared at `declared` and is a
+    /// function if `called`. False when they are wrong, reported.
+    fn attribute_args(
+        &mut self,
+        decorator: &Decorator,
+        declared: Span,
+        ty: &Type,
+        called: bool,
+    ) -> bool {
         let name = decorator.name.last().text.as_str();
         let args = decorator.args.as_deref().unwrap_or_default();
         match self.subst.shallow(ty) {
-            Type::Fun(params, _) => {
+            Type::Fun(params, _) if called => {
                 let positional: Vec<&Param> = params.iter().filter(|p| p.label.is_none()).collect();
                 let required = params.iter().filter(|p| !p.optional && p.label.is_none());
                 // A function with no parameters may be written alone,
@@ -1910,6 +1977,7 @@ impl Checker<'_> {
         request: &DeriveRequest,
         decl: &DeriveDecl,
         type_decl: &TypeDecl,
+        aliases: &HashMap<u32, Transparent>,
     ) {
         let mut records: Vec<(Option<String>, Vec<crate::types::FieldType>)> = Vec::new();
         match &type_decl.body {
@@ -1952,7 +2020,14 @@ impl Checker<'_> {
             own: Vec::new(),
         };
         let before = self.out.diagnostics.len();
-        self.attribute_uses(&copied, decl, type_decl);
+        self.attribute_uses(&copied, decl, type_decl, aliases);
+        self.once_from(before);
+    }
+
+    /// Of the diagnostics from number `before` on, leaves those that were
+    /// not told yet: an attribute that a type spread copies is checked for
+    /// each type.
+    pub(super) fn once_from(&mut self, before: usize) {
         let added = self.out.diagnostics.split_off(before);
         for diagnostic in added {
             let again = (self.out.diagnostics.iter()).any(|d| {
@@ -2026,12 +2101,8 @@ impl Checker<'_> {
             let mut found = None;
             for scope in self.derive_scopes.iter().rev() {
                 match scope {
-                    Some(Unroll::Field {
-                        param,
-                        var,
-                        optional,
-                    }) if *param == Some(id) => {
-                        found = Some((AttrPlace::Field, Some((*var, *optional))));
+                    Some(Unroll::Field { param, var, sees }) if *param == Some(id) => {
+                        found = Some((AttrPlace::Field, Some((*var, *sees))));
                         break;
                     }
                     Some(Unroll::Constructor { param, .. }) if *param == Some(id) => {
@@ -2112,7 +2183,7 @@ impl Checker<'_> {
                 "`@{text}` goes on {}, not on {here}",
                 goes.join(" or ")
             ))
-        } else if only_optional && matches!(field, Some((_, false))) {
+        } else if only_optional && matches!(field, Some((_, sees)) if sees != Sees::Optional) {
             Some(format!(
                 "`@{text}` goes on an optional field, which `~optional=f => ...` is given"
             ))
@@ -2138,7 +2209,18 @@ impl Checker<'_> {
             );
             return Some(Type::Error);
         }
-        let scheme = self.out.def_types.get(&attr.def).cloned()?;
+        let mut scheme = self.out.def_types.get(&attr.def).cloned()?;
+        scheme.ty = self.subst.resolve(&scheme.ty);
+        // As where it is written ([`AttrRecord::called`]).
+        let called = matches!(scheme.ty, Type::Fun(..));
+        let mut chosen = Vec::new();
+        collect_vars(
+            match &scheme.ty {
+                Type::Fun(_, ret) => ret,
+                other => other,
+            },
+            &mut chosen,
+        );
         // The variables the place it is read at decides.
         let mut decided = Vec::new();
         let mut fresh = self.subst.fresh_map(&scheme, None);
@@ -2152,12 +2234,27 @@ impl Checker<'_> {
             fresh.insert(attr_var, Type::Var(state.self_var));
             decided.push(attr_var);
         }
-        if let (Some((var, optional)), Some(attr_var)) = (field, attr_var) {
+        if let (Some((var, sees)), Some(attr_var)) = (field, attr_var) {
             // As where the attribute is written: on an optional field, one
             // that may go there sees the type inside the `option`, and one
             // only for fields the whole `option` (T458).
             let held = Type::Var(var);
-            let seen = if optional && !attr.places.contains(&AttrPlace::OptionalField) {
+            let inside = attr.places.contains(&AttrPlace::OptionalField);
+            if inside && sees == Sees::Every && chosen.contains(&attr_var) {
+                self.report(
+                    Diagnostic::error(format!("`{text}` cannot be read here"), name.span)
+                        .with_label(
+                            "on an optional field its `'field` is the type inside the `option`, \
+                             but here it is the whole field",
+                        )
+                        .with_help(format!(
+                            "give the optional fields a function of their own, which reads \
+                             `f.attrs.{text}` too: `~optional=f => ...`"
+                        )),
+                );
+                return Some(Type::Error);
+            }
+            let seen = if sees == Sees::Optional && !inside {
                 Type::Con(TyCon::Option, vec![held])
             } else {
                 held
@@ -2168,16 +2265,9 @@ impl Checker<'_> {
         // Any other is a type each use of the attribute chose, which nothing
         // here tells: read as a type of its own, an `int` would be taken for
         // a `string`.
-        let mut open = Vec::new();
-        collect_vars(
-            match &scheme.ty {
-                Type::Fun(_, ret) => ret,
-                other => other,
-            },
-            &mut open,
-        );
-        open.retain(|var| scheme.vars.contains(var) && !decided.contains(var));
-        if let Some(&var) = open.first() {
+        let open =
+            (chosen.into_iter()).find(|var| scheme.vars.contains(var) && !decided.contains(var));
+        if let Some(var) = open {
             let [shown] = self.show(&[&Type::Var(var)]).try_into().expect("one");
             self.report(
                 Diagnostic::error(format!("`{text}` cannot be read here"), name.span)
@@ -2193,7 +2283,7 @@ impl Checker<'_> {
         }
         let ty = substitute(&scheme.ty, &fresh);
         let given = match ty {
-            Type::Fun(_, ret) => *ret,
+            Type::Fun(_, ret) if called => *ret,
             other => other,
         };
         self.out.derive_attr_reads.insert(

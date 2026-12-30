@@ -181,7 +181,7 @@ fn queries_with(text: &str, inner: bool) -> String {
         .map(|d| d.render(&file))
         .collect();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    let mut uses: Vec<_> = checked.query_uses.iter().collect();
+    let mut uses: Vec<_> = checked.notes.query_uses.iter().collect();
     uses.sort_by_key(|(span, _)| span.start);
     let mut out = String::new();
     for (span, used) in uses {
@@ -305,7 +305,7 @@ fn first_has_one_row() {
     let parsed = parse(&file);
     let mut res = resolve(&parsed.module);
     let checked = check(&parsed.module, &mut res);
-    let used = checked.query_uses.values().next().expect("one query");
+    let used = checked.notes.query_uses.values().next().expect("one query");
     let first = &checked.queries[used.query].compiled.first;
     insta::assert_snapshot!(format!(
         "{}\n{}",
@@ -385,7 +385,7 @@ fn an_error_of_one_dialect_names_it() {
     let parsed = parse(&file);
     let mut res = resolve(&parsed.module);
     let checked = check(&parsed.module, &mut res);
-    let used = checked.query_uses.values().next().expect("one query");
+    let used = checked.notes.query_uses.values().next().expect("one query");
     let info = &checked.queries[used.query];
     assert!(write(&Postgres, &info.compiled.rows).is_ok());
     assert!(write(&Sqlite, &info.compiled.rows).is_ok());

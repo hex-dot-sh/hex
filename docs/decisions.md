@@ -14090,6 +14090,51 @@ dijawab D377 (`0.1.0-pre.1`).
   persetujuan.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
+## [2026-12-30] D457. Argumen atribut yang disalin, dan nilai generik di file lain
+- **Konteks:** temuan putaran kedua belas yang aturannya tidak ditulis di spec.
+  1. `{...base}` menyalin field beserta atributnya, dan argumennya diperiksa
+     untuk tiap tipe. Yang dicatat pemeriksa (konversi `try`, `{}`, nilai
+     generik yang dipecah) hanya satu untuk semua salinan, sehingga sebuah
+     `int` bisa dibaca sebagai `string`.
+  2. Nilai generik yang dipakai dari file lain dibuat dengan pandangan file
+     pemakainya, juga terhadap tipe `opaque`.
+  3. Fungsi di sebuah `let rec ... and` yang memanggil anggota lain dengan
+     variabel tipe yang tidak dipilih siapa pun menghentikan build.
+- **Yang dibuat:**
+  1. Tiap salinan menyimpan catatannya sendiri. Argumen atribut adalah kode file
+     tempat ia ditulis, juga di tipe file lain yang menyalinnya: alias `opaque`
+     dan operator di dalamnya berlaku seperti di sana.
+  2. Nilai generik, juga `compare`, `hash` dan `Console.log` sebagai nilai,
+     melihat tipe seperti file tempat ia ditulis, sama dengan fungsi.
+  3. Variabel seperti itu menjadi `unit`, sama dengan D456 nomor 2, atau error
+     yang jelas kalau ia diminta punya trait yang tidak dimiliki `unit`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D458. Atribut di field yang menjadi `option`, dan variabel tipe yang tersimpan di luar `impl`
+- **Konteks:** temuan putaran ketiga belas (khusus type system) yang aturannya
+  tidak ditulis di spec.
+  1. `type box<'a> = {@with(x => ...) item: 'a}` dipakai sebagai
+     `box<option<int>>`: derive membacanya sebagai field opsional (D335),
+     dengan `'field` tipe di dalam `option`, sedangkan atributnya dibuat untuk
+     seluruh `option`. Sebuah `int` terbaca sebagai `option`.
+  2. Atribut yang boleh di `Field` dan `OptionalField`, dengan `'field` di
+     hasilnya, dibaca di `Fields.map` tanpa `~optional`: di field opsional
+     `'field`-nya dua tipe sekaligus.
+  3. `let last = Shared.make(None)` bisa menerima `'a` milik sebuah `impl`,
+     derive atau atribut, sehingga satu nilai menyimpan tipe yang berbeda-beda.
+- **Yang dibuat:**
+  1. Atribut di field itu dibuat untuk tipe di dalam `option`-nya, sama
+     seperti kalau field-nya ditulis `item: option<int>`. Untuk `None` ia tidak
+     dipanggil. Kalau tipe di dalamnya tidak punya trait yang diminta derive,
+     build berhenti dengan error yang menyebut trait-nya.
+  2. Itu error, dengan saran memberi `~optional=f => ...`.
+  3. Itu error yang menunjuk nilainya dan tempat `'a`-nya.
+- **Pilihan lain untuk 1:** field bertipe `'a` tidak pernah opsional bagi
+  derive, apa pun `'a`-nya. Lebih sederhana dan tidak bisa kekurangan trait,
+  tetapi JSON `box<option<int>>` dengan `None` lalu menulis `null`, bukan
+  menghilangkan kuncinya (D335).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
 ## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
 - **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
   dengan "Can't handle guaranteed tail call under win64 yet", juga untuk

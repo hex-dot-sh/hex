@@ -705,6 +705,27 @@ const _: () = {
 };
 
 impl Resolution {
+    /// The file whose text is at `at`; 0 is the main file.
+    pub fn file_at(&self, at: Span) -> u32 {
+        (self.files.iter())
+            .find(|loaded| loaded.file.contains(at.start))
+            .map_or(0, |loaded| loaded.id)
+    }
+
+    /// The file that what is defined at `at` is of, as in [`Def::file`]: for
+    /// a test file read with its module, the module's.
+    pub fn home_at(&self, at: Span) -> u32 {
+        let id = self.file_at(at);
+        let Some(test) =
+            (self.files.iter()).find(|f| f.id == id && crate::loader::is_test_file(f.file.name()))
+        else {
+            return id;
+        };
+        (self.files.iter())
+            .find(|f| f.def == test.def && f.id != id)
+            .map_or(id, |module| module.id)
+    }
+
     /// The derive that `id` declares: the stdlib's own trait `From` and
     /// modules `Json`, `Sql` and `Flag`, and the traits `Http.Route` (T172)
     /// and `Query.Table` (T179), whatever name a program gives them

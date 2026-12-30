@@ -3338,7 +3338,7 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// `callee(args)`, or `piped->callee(args)`.
     fn call(&mut self, expr: &Expr, callee: &Expr, piped: Option<&Expr>, args: &[Arg]) -> VarId {
-        if let Some(used) = self.cx.checked.query_uses.get(&expr.span) {
+        if let Some(used) = self.cx.notes(expr.span).query_uses.get(&expr.span) {
             // A chain of `Query.*` calls, which the checker read (T180).
             return self.built_query(expr, used);
         }
@@ -3510,6 +3510,41 @@ impl Builder<'_, '_> {
         (self.cx.impl_for(*trait_id, self_ty, &args, self.file))
             .and_then(|(record, _)| record.members.iter().find(|(m, _)| *m == id))
             .map_or(id, |(_, operation)| *operation)
+    }
+
+    /// Whether `id`, used at `span`, is an operation of a trait: no `impl`
+    /// covers the type it is used at, which is told. The type checker finds
+    /// that wherever the type is written. What it does not see is what a
+    /// field of a type `'a` holds where that is an `option`, which a derive
+    /// reads as an optional field (D335).
+    pub(super) fn lacks_impl(&mut self, id: DefId, span: Span) -> bool {
+        let checked = self.cx.checked;
+        let Some((trait_id, sig)) =
+            (checked.traits.iter()).find(|(_, sig)| sig.members.iter().any(|(m, _)| *m == id))
+        else {
+            return false;
+        };
+        if !self.cx.diagnostics.is_empty() {
+            // The type may be unknown for what that says.
+            return true;
+        }
+        let used = self.type_at(span);
+        let mut subst = HashMap::new();
+        (self.cx).bind_at(&checked.def_types[&id].ty, &used, &mut subst, span);
+        let shown = match subst.get(&sig.self_var) {
+            Some(ty) => self.cx.show(ty),
+            None => return false,
+        };
+        let name = &self.cx.res.def(*trait_id).name;
+        self.cx.diagnostics.push(
+            Diagnostic::error("a type here lacks a trait that it needs", span)
+                .with_label(format!("`{shown}` does not implement `{name}`"))
+                .with_help(format!(
+                    "write an `impl {name} for {shown}`. In a derive, the type may be what an \
+                     `option` in a field holds, for a type with a field of its parameter"
+                )),
+        );
+        true
     }
 
     /// A call of `symbol`, a function of a native crate.

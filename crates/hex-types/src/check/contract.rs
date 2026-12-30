@@ -675,8 +675,17 @@ impl Checker<'_> {
                     "Http.Contract.handle",
                     "Http.Contract.handle(handlers, req, route)",
                 ),
-                // Its type is all there is to check, and it is known.
-                Serving::Client => continue,
+                // Its type is all there is to check, also as a value.
+                Serving::Client => {
+                    let ty = self.out.expr_types.get(&span).cloned();
+                    let called = self.serving_callees.contains(&span);
+                    if let (false, Some(ty)) = (called, ty) {
+                        if let Type::Fun(_, client) = self.subst.resolve(&ty) {
+                            self.client_call(&client, span);
+                        }
+                    }
+                    continue;
+                }
                 Serving::Document => {
                     self.document_ref(span);
                     continue;

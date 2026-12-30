@@ -198,9 +198,6 @@ pub struct Checked {
     /// (T180, D150 tier 4), without a dialect: the code generator writes
     /// each one's SQL for the dialects the program runs queries on.
     pub queries: Vec<lambdas::QueryInfo>,
-    /// Where a chain of `Query.*` calls is built, by the span of its last
-    /// call.
-    pub query_uses: HashMap<Span, lambdas::QueryUse>,
     /// The schemas of `Postgres.schema` and `Sqlite.schema` (D140 point 6,
     /// T183), in the order checked, for `hex db`.
     pub schemas: Vec<SchemaInfo>,
@@ -255,6 +252,9 @@ pub struct Notes {
     /// decides them: the `'a` of `walk` for the `count` that calls
     /// `walk([], n)`.
     pub group_vars: HashMap<DefId, Vec<(TyVar, Undecided)>>,
+    /// Where a chain of `Query.*` calls is built, by the span of its last
+    /// call.
+    pub query_uses: HashMap<Span, lambdas::QueryUse>,
 }
 
 impl Notes {
@@ -264,11 +264,13 @@ impl Notes {
             empty_records,
             taken_apart,
             group_vars,
+            query_uses,
         } = other.clone();
         self.conversions.extend(conversions);
         self.empty_records.extend(empty_records);
         self.taken_apart.extend(taken_apart);
         self.group_vars.extend(group_vars);
+        self.query_uses.extend(query_uses);
     }
 }
 
@@ -513,7 +515,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         }
     }
     checker.derive_requests(&seen_through);
-    checker.read_lambdas(module, seen_through);
+    checker.kept_outside();
+    checker.read_lambdas(module, &seen_through);
     checker.finish()
 }
 
@@ -1023,6 +1026,81 @@ impl Checker<'_> {
         self.out.var_names = self.subst.rigid_names().collect();
         self.out.generic = std::mem::take(&mut self.generic);
         self.out
+    }
+
+    /// A top-level value is made once, so its type holds no `'a` that an
+    /// `impl`, a derive or a function declares: it would keep a value of one
+    /// type for the uses at every other. A function finds that itself where
+    /// it is used, as its `'a` is then not generic; the types of an `impl`
+    /// and a derive are those of the trait.
+    fn kept_outside(&mut self) {
+        if !self.out.diagnostics.is_empty() {
+            // That may be why.
+            return;
+        }
+        let values: Vec<(DefId, Scheme)> = (self.out.def_types.iter())
+            .filter(|(id, _)| {
+                matches!(
+                    self.res.def(**id).kind,
+                    DefKind::Value {
+                        top_level: true,
+                        ..
+                    }
+                )
+            })
+            .map(|(id, scheme)| (*id, scheme.clone()))
+            .collect();
+        let mut found: Vec<(Span, DefId, Type, TyVar)> = Vec::new();
+        for (id, scheme) in values {
+            let ty = self.subst.resolve(&scheme.ty);
+            let mut vars = Vec::new();
+            collect_vars(&ty, &mut vars);
+            vars.retain(|var| !scheme.vars.contains(var) && self.subst.is_rigid(*var));
+            if let (Some(&var), Some(span)) = (vars.first(), self.res.def(id).span) {
+                found.push((span, id, ty, var));
+            }
+        }
+        // Once for each `'a`: at the value that keeps it, before the functions
+        // that have it.
+        found.sort_by_key(|(span, _, ty, _)| (matches!(ty, Type::Fun(..)), span.start));
+        let mut told = HashSet::new();
+        for (span, id, ty, var) in found.clone() {
+            if !told.insert(var) {
+                continue;
+            }
+            self.file = self.res.file_at(span);
+            let name = self.res.def(id).name.clone();
+            let [kept, own] = (self.show(&[&ty, &Type::Var(var)]).try_into()).expect("two");
+            // The first place that has one, or a function whose type has it,
+            // for the error to show both.
+            let types: Vec<(Span, Type)> = (self.out.expr_types.iter())
+                .map(|(at, ty)| (*at, ty.clone()))
+                .collect();
+            let from = (types.into_iter())
+                .filter(|(_, ty)| self.subst.shallow(ty) == Type::Var(var))
+                .map(|(at, _)| at)
+                .min_by_key(|at| (at.start, at.end))
+                .map(|at| (at, format!("this is a `{own}`")))
+                .or_else(|| {
+                    let (at, ..) = (found.iter()).find(|(at, _, _, v)| *v == var && *at != span)?;
+                    Some((*at, format!("here `{own}` is any type")))
+                });
+            let mut diagnostic = Diagnostic::error(
+                format!("`{name}` cannot keep a value of the type `{own}`"),
+                span,
+            )
+            .with_label(format!(
+                "its type is `{kept}`, but `{own}` is another type at each use"
+            ))
+            .with_help(format!(
+                "a top-level value has one type: write it, as in `let {name}: ...`, and give it \
+                 values of that type"
+            ));
+            if let Some((at, label)) = from {
+                diagnostic = diagnostic.with_secondary(at, label);
+            }
+            self.report(diagnostic);
+        }
     }
 
     /// Gives a type to every variable inference left open (D21.9): `unit`

@@ -35015,3 +35015,363 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
         "{stderr}"
     );
 }
+
+#[test]
+fn an_attribute_is_called_however_it_is_written() {
+    // `let within = around` has no body of its own: the function itself was
+    // read as the range it gives, and a generic one was left out.
+    let run = run(
+        "attributenames",
+        r#"trait Tag<'k> = { let tag: self => 'k }
+impl Tag<int> for string = { let tag = s => String.length(s) }
+type range = {low: string, high: string}
+let around = (n: int): range => {low: `${n - 1}`, high: `${n + 1}`}
+let helper = (_: 'a): string => "made by the helper"
+// To other files, and to a derive, a value.
+opaque type rule = int => string
+
+trait Limits = { let limits: self => array<string> }
+derive Limits for record where 'field: Show = {
+  @attribute(Field)
+  let within = around
+  @attribute(Field)
+  let generic = helper
+  @attribute(Field)
+  let none: option<'field> = None
+  @attribute(Field)
+  let list: array<'field> = []
+  @attribute(Field)
+  let rule: rule = n => `rule ${n}`
+  @attribute(Field)
+  let scaled = (n: int, ~by: int=2, ~more: option<int>=?): string => `${n * by} ${more}`
+  @attribute(Field)
+  let renamed = scaled
+  @attribute(Field)
+  let tagged = (x, y) => `${Tag.tag(x) == y}`
+  let limits = value => Fields.map(value, f =>
+    `${f.name}: ${f.attrs.within->Option.map(r => r.high)} ${f.attrs.generic} ${f.attrs.none} ${f.attrs.list} ${f.attrs.rule->Option.map(g => g(4))} ${f.attrs.scaled} ${f.attrs.renamed} ${f.attrs.tagged}`)
+}
+derive Limits for variant = {
+  @attribute(Constructor)
+  let within: int => range = around
+  @attribute(Type)
+  let whole: int => range = around
+  let limits = value => Constructors.match(value, c =>
+    [self.attrs.whole, c.attrs.within]->Array.filterMap(r => r)->Array.map(r => r.low))
+}
+
+@deriving(Limits)
+type item = {
+  @within(21) @none @list @rule size: int,
+  @generic(true) @none @list @renamed(3, ~by=5) name: string,
+  @scaled(3, ~more=1) @tagged("abc", 3) left: bool,
+}
+@deriving(Limits)
+@whole(3)
+type shape = | @within(21) Size(int) | Other
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Limits.limits({size: 1, name: "a", left: true})->Array.forEach(line => Console.log(line))
+  Console.log(Limits.limits(Size(1)))
+  Console.log(Limits.limits(Other))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"size: Some("22") None Some(None) Some([]) Some("rule 4") None None None
+name: None Some("made by the helper") Some(None) Some([]) None None Some("15 None") None
+left: None None None None None Some("6 Some(1)") None Some("true")
+["2", "20"]
+["2"]
+"#
+    );
+}
+
+#[test]
+fn an_attribute_on_an_optional_field_is_of_what_it_holds() {
+    // A `box<option<string>>` was read as one whose field is an `option`,
+    // but its attribute made for the whole `option`: it read a string as one.
+    let run = run(
+        "attributeoptional",
+        r#"trait Rules = { let rules: self => string }
+derive Rules for record where 'field: Show = {
+  @attribute(Field, OptionalField)
+  let least = (n: 'field): 'field => n
+  @attribute(Field, OptionalField)
+  let twice = (f: 'field => array<'field>): ('field => array<'field>) => f
+  @attribute(Field)
+  let whole = (n: 'field): 'field => n
+  let rules = value =>
+    Fields.map(value,
+      f => `${f.name} ${f.attrs.least} ${f.attrs.twice->Option.map(g => g(f.value))} ${f.attrs.whole}`,
+      ~optional=f => `${f.name}? ${f.attrs.least} ${f.attrs.twice->Option.map(g => f.value->Option.map(g))} ${f.attrs.whole}`)
+    ->Array.join(", ")
+}
+@deriving(Rules)
+type item = {
+  @least(1) @whole(Some(4)) size: option<int>,
+  @least(2) @whole(Some(3)) n?: int,
+  @least(3) @whole(5) m: int,
+}
+@deriving(Rules)
+type box<'a> = {@twice(x => [x, x]) it: 'a}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let some: item = {size: Some(1), m: 2}
+  Console.log(Rules.rules(some))
+  Console.log(Rules.rules({it: 7}))
+  Console.log(Rules.rules({it: Some("text")}))
+  Console.log(Rules.rules({it: Some(Some([1234567888]))}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"size? Some(1) None Some(Some(4)), n? Some(2) None Some(Some(3)), m Some(3) None Some(5)
+it None Some([7, 7]) None
+it? None Some(Some(["text", "text"])) None
+it? None Some(Some([Some([1234567888]), Some([1234567888])])) None
+"#
+    );
+}
+
+#[test]
+fn an_attribute_is_code_of_the_file_that_has_it() {
+    // It was compiled as the file of the derive sees types, so an operator on
+    // an `opaque` type did not do what it does in the function beside it; and
+    // where a type of another file copied the field, it was checked as that
+    // file sees them, and refused.
+    let dir = workdir("attributecode");
+    std::fs::write(
+        dir.join("shows.hex"),
+        r#"pub trait Look = { let look: self => string }
+pub derive Look for record = {
+  @attribute(Field)
+  let show = (f: 'field => string): ('field => string) => f
+  let look = value => Fields.map(value, f => switch f.attrs.show {
+    | Some(g) => g(f.value)
+    | None => "-"
+    })->Array.join(",")
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("price.hex"),
+        r#"open Shows
+pub opaque type cents = int
+impl Show for cents = { let show = _ => "cents" }
+impl Eq for cents = { let equal = (_, _) => true }
+impl Ord for cents = { let compare = (_, _) => 0 }
+let text = (c: cents) => `${c} ${c == 4} ${c < 9} ${compare(c, 9)} ${c + 1}`
+pub let make = (n: int): cents => n
+pub let plain = () => text(make(3))
+@deriving(Look)
+pub type base = {@show(c => `${c} ${c == 4} ${c < 9} ${compare(c, 9)} ${c + 1}`) price: cents}
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"open Shows
+@deriving(Look)
+type line = {...Price.base, n: int}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Price.plain())
+  let base: Price.base = {price: Price.make(3)}
+  Console.log(Look.look(base))
+  let line: line = {price: Price.make(3), n: 2}
+  Console.log(Look.look(line))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r"3 false true -1 4
+3 false true -1 4
+3 false true -1 4,-
+"
+    );
+}
+
+#[test]
+fn a_query_is_written_in_an_attribute_and_in_a_derive() {
+    // "`Query.filter` cannot be compiled yet". A copied attribute has a query
+    // of its own in each type.
+    let run = run(
+        "attributequery",
+        r#"@deriving(Query.Table)
+@name("items")
+type item = {@primary id: int, plain: string}
+
+type found<'a> = (Sqlite.t, 'a) => result<array<string>, Sql.sqlError>
+
+trait Look = { let look: (self, Sqlite.t) => result<string, Sql.sqlError> }
+
+derive Look for record = {
+  @attribute(Field)
+  let pick = (f: found<'field>): found<'field> => f
+  let look = (value, db) => {
+    let mut all = []
+    let _ = Fields.map(value, f => switch f.attrs.pick {
+    | Some(g) => all->Array.push(g(db, f.value))
+    | None => ()
+    })
+    let more = try db->Query.all(items->Query.filter(i => i.id > 1)->Query.map(i => i.plain))
+    let mut text = more->Array.join("+")
+    for one in all {
+      let rows = try one
+      text = `${text} ${rows->Array.join("/")}`
+    }
+    Ok(text)
+  }
+}
+
+@deriving(Look)
+type page<'a> = {
+  @pick((db, k) => db->Query.all(items->Query.filter(i => i.plain != "none")->Query.map(i => i.plain)))
+  item: 'a,
+}
+
+@deriving(Look)
+type numbers = {
+  @pick((db, k) => db->Query.all(items->Query.filter(i => i.id == k)->Query.map(i => i.plain)))
+  item: int,
+}
+
+@deriving(Look)
+type copied = {...numbers, other: bool}
+
+@deriving(Look)
+type texts = {...page<string>}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table items (id integer primary key, plain text not null)")
+  try db->Sql.executeMultiple("insert into items values (1, 'one'), (2, 'two')")
+  let x: numbers = {item: 1}
+  Console.log(Look.look(x, db))
+  let y: copied = {item: 2, other: true}
+  Console.log(Look.look(y, db))
+  let z: texts = {item: "k"}
+  Console.log(Look.look(z, db))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Ok("two one")
+Ok("two two")
+Ok("two one/two")
+"#
+    );
+}
+
+#[test]
+fn a_top_level_value_keeps_no_type_of_an_impl_or_a_derive() {
+    // The one `last` took a value of every type that the `impl` was used at,
+    // and gave it back as another.
+    let wrong = [
+        r#"trait Swap = { let swap: self => option<self> }
+impl Swap for option<'a> = {
+  let swap = value => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(value))
+    before
+  }
+}
+let use = () => (Swap.swap(Some(1)), Swap.swap(Some(["a"])))
+"#,
+        r#"trait Op = { let op: self => option<self> }
+derive Op for record = {
+  let op = value => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(value))
+    before
+  }
+}
+"#,
+        r#"@deriving(Validate)
+type box<'a> = {
+  @with(x => {
+    last->Shared.update(_ => Some([x]))
+    Ok()
+  }) item: 'a,
+}
+"#,
+        r#"trait Op = { let op: self => string }
+derive Op for record where 'field: Show = {
+  @attribute(Field)
+  let first = (n: 'field): 'field => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(n))
+    before ?? n
+  }
+  let op = value => Fields.map(value, f => `${f.attrs.first}`)->Array.join(",")
+}
+"#,
+    ];
+    for (i, code) in wrong.iter().enumerate() {
+        let dir = workdir(&format!("keptoutside{i}"));
+        let file = dir.join("app.hex");
+        let main = "pub let main = (_: array<string>): result<unit, Error.t> => Ok()\n";
+        std::fs::write(&file, format!("let last = Shared.make(None)\n{code}{main}")).unwrap();
+        let built = hex_build_with(&dir, &file, &[]);
+        let (_, stderr) = text(&built);
+        assert!(!built.status.success());
+        assert!(
+            stderr.contains("error: `last` cannot keep a value of the type `")
+                && stderr.contains("is another type at each use")
+                && stderr.contains("(1 error)"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn what_an_option_in_a_generic_field_holds_may_lack_a_trait() {
+    let dir = workdir("optionlacks");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"trait Tag = { let tag: self => string }
+impl Tag for option<int> = { let tag = _ => "option int" }
+impl Tag for bool = { let tag = _ => "bool" }
+trait Op = { let op: self => string }
+derive Op for record where 'field: Tag = {
+  let op = value => Fields.map(value, f => Tag.tag(f.value),
+    ~optional=f => switch f.value { | Some(x) => Tag.tag(x) | None => "-" })->Array.join(", ")
+}
+@deriving(Op)
+type box<'a> = {item: 'a}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Op.op({item: true}))
+  Console.log(Op.op({item: Some(3)}))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert!(
+        stderr.contains("error: a type here lacks a trait that it needs")
+            && stderr.contains("`int` does not implement `Tag`"),
+        "{stderr}"
+    );
+}

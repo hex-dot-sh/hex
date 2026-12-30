@@ -659,38 +659,52 @@ impl Builder<'_, '_> {
         // The type's parameters, as this instance has them.
         let mut subst = self.subst.clone();
         for (var, arg) in record.params.iter().zip(&type_args) {
+            let arg = match arg {
+                Type::Con(TyCon::Option, held) if record.open_field == Some(*var) => &held[0],
+                _ => arg,
+            };
             subst.insert(*var, arg.clone());
         }
         let outer = std::mem::replace(&mut self.subst, subst);
+        // Its arguments are code of the file that has them, not the derive's.
+        let written = Some(self.cx.res.home_at(record.span));
+        let reader = std::mem::replace(&mut self.file, written);
         self.cx.attributes.push(record);
+        // An attribute that is a function is called with what is written after
+        // its name. It need not have a body of its own: `let within = around`.
+        let used = hex_types::types::substitute(&record.ty, &self.subst);
+        let given = match &used {
+            Type::Fun(_, ret) if record.called => ret,
+            other => other,
+        };
         if self.cx.recheck {
             // What the derive reads is what the attribute gives here.
-            let given = match hex_types::types::substitute(&record.ty, &self.subst) {
-                Type::Fun(_, ret) => *ret,
-                other => other,
-            };
-            let given = Type::Con(TyCon::Option, vec![given]);
+            let given = Type::Con(TyCon::Option, vec![given.clone()]);
             self.cx.same_type(&given, &ty, expr.span);
         }
-        let value = if self.cx.bodies.contains_key(&record.attr) {
-            let scheme = self.cx.checked.def_types[&record.attr].clone();
-            let used = hex_types::types::substitute(&record.ty, &self.subst);
-            let mut types = HashMap::new();
-            self.cx.bind_at(&scheme.ty, &used, &mut types, record.span);
-            let func = self.cx.instance(record.attr, types, record.span);
-            let (params, ret) = match self.cx.unfold(&used) {
-                Type::Fun(params, ret) => (params, self.cx.ty(&ret, record.span)),
-                other => (Vec::new(), self.cx.ty(&other, record.span)),
-            };
-            let args = self.attribute_call_args(record, &params);
-            self.let_(ret, Value::Call(func, args))
-        } else if let Some(&global) = self.cx.globals.get(&record.attr) {
-            let stored = self.cx.ty(&record.ty, record.span);
-            self.let_(stored, Value::Global(global))
-        } else {
-            self.unit()
+        let value = match &used {
+            Type::Fun(params, ret)
+                if record.called && self.cx.bodies.contains_key(&record.attr) =>
+            {
+                let scheme = self.cx.checked.def_types[&record.attr].clone();
+                let mut types = HashMap::new();
+                let at = (record.span, self.file);
+                self.cx.bind_scheme(&scheme, &used, &mut types, at);
+                let func = self.cx.instance(record.attr, types, record.span);
+                let ret = self.cx.ty(ret, record.span);
+                let args = self.attribute_call_args(record, params);
+                self.let_(ret, Value::Call(func, args))
+            }
+            Type::Fun(params, ret) if record.called => {
+                let closure = self.value_of(&record.name(), record.attr);
+                let ret = self.cx.ty(ret, record.span);
+                let args = self.attribute_call_args(record, params);
+                self.let_(ret, Value::CallClosure(closure, args))
+            }
+            _ => self.value_of(&record.name(), record.attr),
         };
         self.cx.attributes.pop();
+        self.file = reader;
         self.subst = outer;
         self.some_of(&ty, value, expr.span)
     }

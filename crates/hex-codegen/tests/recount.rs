@@ -44,8 +44,12 @@ fn counted(text: &str) -> Option<[Result<Program, String>; 2]> {
         lower_release(&file, &parsed.module, &res, &checked).map_err(show),
     ];
     // An error of the program that is found only where the code is made.
+    let told = [
+        "error: cannot tell which type this is",
+        "error: a type here lacks a trait that it needs",
+    ];
     let open = |made: &Result<Program, String>| {
-        (made.as_ref()).is_err_and(|e| e.contains("error: cannot tell which type this is"))
+        (made.as_ref()).is_err_and(|e| told.iter().any(|error| e.contains(error)))
     };
     (!made.iter().any(open)).then_some(made)
 }
