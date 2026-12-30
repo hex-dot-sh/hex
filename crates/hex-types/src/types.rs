@@ -814,6 +814,9 @@ pub struct Subst {
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
     /// in, each for what the one before asks.
     asking: usize,
+    /// The variables that [`Subst::unify`] is making a type, and that type,
+    /// while it asks the type for the declared traits of the variable.
+    taking: Vec<(TyVar, Type)>,
     /// How many times it is inside an `impl` that was taken for all of a
     /// type it is only for some of, and how many of these the outermost has
     /// led to.
@@ -1115,12 +1118,15 @@ impl Subst {
             let key = (self.hashed_by.get(&of)).is_some_and(|(_, keys)| keys.contains(&i));
             self.unify_at(key, x, y)
                 .map_err(|mismatch| match mismatch {
-                    Mismatch::Types => Mismatch::Args {
-                        ty: ty.clone(),
-                        of,
-                        known: known.to_vec(),
-                        args: args.to_vec(),
-                    },
+                    Mismatch::Types => {
+                        let taking = self.taking.iter().cloned().collect();
+                        Mismatch::Args {
+                            ty: ty.clone(),
+                            of,
+                            known: known.to_vec(),
+                            args: args.iter().map(|a| substitute(a, &taking)).collect(),
+                        }
+                    }
                     mismatch => mismatch,
                 })?;
         }
@@ -1545,6 +1551,10 @@ impl Subst {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
+                if let Some((_, ty)) = self.taking.iter().find(|(v, _)| v == var) {
+                    let ty = ty.clone();
+                    return self.unify(&ty, other);
+                }
                 let level = self.vars[var.0 as usize].level;
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
@@ -1554,26 +1564,29 @@ impl Subst {
                 let mut result = Ok(());
                 // What is asked of a key is not itself a key.
                 let keys = std::mem::take(&mut self.keys);
-                // A trait's arguments may hold the variable itself: what is
-                // asked of `other` then asks more of the variable, or finds
-                // what it is.
+                // A trait's arguments may hold the variable itself, which is
+                // `other` then too: with `Into<'k>`, `Into.into(x) == x` asks
+                // for `'a: Into<'a>`. What is asked of `other` may also ask
+                // more of the variable.
                 let (mut asked, mut answered) = (Traits::default(), 0);
+                let taken = self.taking.len();
                 while result.is_ok() {
                     let info = &self.vars[var.0 as usize];
                     let (traits, origin) = (info.traits.without(asked), info.origin);
-                    if info.binding.is_some() {
-                        self.keys = keys;
-                        return self.unify(&Type::Var(*var), other);
-                    } else if !traits.is_empty() {
+                    if !traits.is_empty() {
                         asked = asked.union(traits);
                         result = self.satisfy(other, traits, origin);
                     } else if let Some((missing, args)) = info.declared.get(answered).cloned() {
                         answered += 1;
+                        if self.taking.len() == taken {
+                            self.taking.push((*var, other.clone()));
+                        }
                         result = self.require_declared(other, missing, &args, origin);
                     } else {
                         break;
                     }
                 }
+                self.taking.truncate(taken);
                 self.keys = keys;
                 if answered > 0 && result.is_ok() && self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);

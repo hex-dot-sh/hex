@@ -35431,6 +35431,58 @@ derive Op for record where 'field: Show = {
 }
 
 #[test]
+fn a_type_may_be_taken_to_itself() {
+    // `f` asks for `'a: Into<'a>`: the `'a` in the argument was asked for
+    // the same again, without end, and `(int, int)` then had no `Into`, or
+    // its `int` no `Zero`.
+    let source = r#"trait Zero = { let zero: () => self }
+trait Into<'k> = { let into: self => 'k }
+impl Zero for int = { let zero = () => 1 }
+impl Zero for ('a, 'a) where 'a: Zero = { let zero = () => (Zero.zero(), Zero.zero()) }
+impl Into<('b, 'a)> for ('a, 'b) = { let into = ((a, b)) => (b, a) }
+impl Into<option<string>> for option<int> = { let into = o => o->Option.map(n => `${n}`) }
+let same = (_: 'z, x: 'z): 'z => x
+let f = x => (x, Into.into(x) == x)
+let both = x => (Into.into(same(x, Zero.zero())), Into.into(Into.into(x)) == x)
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(f((9, 7)))
+  Console.log(f((("a", 1), ("a", 1))))
+  Console.log(both((9, 7)))
+  LAST
+  Ok()
+}
+"#;
+    let run = run("into-itself", &source.replace("LAST", ""), &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        (
+            "((9, 7), false)\n(((\"a\", 1), (\"a\", 1)), true)\n((1, 1), true)\n",
+            ""
+        )
+    );
+    let dir = workdir("into-another");
+    let wrong = [
+        (
+            "Console.log(f((9, \"a\")))",
+            "`(int, string)` implements `Into<(string, int)>`, and this needs `Into<(int, string)>`",
+        ),
+        (
+            "Console.log(f(Some(1)))",
+            "`option<int>` implements `Into<option<string>>`, and this needs `Into<option<int>>`",
+        ),
+    ];
+    for (last, ty) in wrong {
+        let file = dir.join("app.hex");
+        std::fs::write(&file, source.replace("LAST", last)).unwrap();
+        let (_, stderr) = text(&hex_build_with(&dir, &file, &[]));
+        assert!(
+            stderr.contains(ty) && stderr.contains("(1 error)"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn what_a_trait_gives_may_be_kept_as_one_type() {
     // `keep` takes every type that has a `Conv` to what `last` keeps, which
     // its uses decide.

@@ -22,6 +22,8 @@ a build that fails and one that never ends are all found:
   tails     functions that end in calls of each other, deeper than the stack
             has room for (gen_tails.py)
   generics  the same code at types of every shape (gen_generics.py)
+  traits    traits, impls with a `where` or for some types only, and generic
+            functions in three files (gen_traits.py)
   derives   attributes read by a derive in another file, on fields of every
             type, generic, optional and copied ones too (gen_derives.py)
 
@@ -68,6 +70,7 @@ import gen_numbers
 import gen_params
 import gen_switches
 import gen_tails
+import gen_traits
 import gen_values
 import rebuilds
 
@@ -236,6 +239,7 @@ KINDS = {
     "params": printing(gen_params.program, 6),
     "tails": printing(gen_tails.program, 4),
     "generics": printing(gen_generics.program, 4),
+    "traits": gen_traits.check,
     "derives": gen_derives.check,
     "switches": gen_switches.check,
     "escapes": gen_escapes.check,
