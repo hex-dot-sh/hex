@@ -195,6 +195,12 @@ pub fn place() -> Option<Slot> {
     open_below_limit().or_else(|| make_room(None, open_below_limit))
 }
 
+/// The place of a connection just accepted by an HTTP server that stops, which
+/// waits for none.
+pub fn place_now() -> Option<Slot> {
+    open_below_limit()
+}
+
 /// Waits for a connection to close, and asks one to, for an HTTP server that
 /// is out of descriptors; no longer than `timeout`. Gives `false` when the
 /// waiting task was cancelled.

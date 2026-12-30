@@ -9322,12 +9322,21 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 /// A port no one listens on now, for a server under test.
+/// A port that nothing uses, and that no other test of this run was given:
+/// one that is free again may be another test's in a moment.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        if GIVEN.lock().unwrap().insert(port) {
+            return port;
+        }
+    }
 }
 
 /// A Hex server under test, running until it is sent SIGTERM.
@@ -15456,7 +15465,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 fn a_request_sent_before_the_server_stops_is_answered() {
     // On connections kept alive, whose tasks wait for the next request as
     // SIGTERM comes: the wait ended, and a request that was there already
-    // was lost with the connection.
+    // was lost with the connection. And on ones the server had not accepted
+    // yet, which closed with the listener.
     use std::io::{Read, Write};
     let served = Served::start(
         "stopanswers",
@@ -15493,6 +15503,13 @@ fn a_request_sent_before_the_server_stops_is_answered() {
     };
     // Stopped, so that all of it is there when it goes on.
     signal("-STOP");
+    clients.extend((0..20).map(|_| {
+        let stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream
+    }));
     for stream in &mut clients {
         stream.write_all(request).unwrap();
     }
@@ -15501,8 +15518,9 @@ fn a_request_sent_before_the_server_stops_is_answered() {
     for stream in &mut clients {
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
+        // The end of the connection follows, whether the answer said so or
+        // came before the server knew that it stops.
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-        assert!(answer.contains("connection: close"), "{answer}");
         assert!(answer.ends_with("hi"), "{answer}");
     }
     let server = served.ended();

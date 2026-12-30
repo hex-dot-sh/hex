@@ -353,10 +353,14 @@ pub(super) fn serve(
         .max_header_list_size(u32::try_from(limits.header_bytes).unwrap_or(u32::MAX))
         .max_concurrent_streams(MAX_STREAMS);
     let deadline = Instant::now() + limits.header_time;
-    let handshake = state
-        .idle
-        .run(|| block_on(builder.handshake::<_, Bytes>(io), Some(deadline)));
-    let Run::Done(Ok(mut connection)) = handshake else {
+    let mut handshake = std::pin::pin!(builder.handshake::<_, Bytes>(io));
+    let mut done = (state.idle).run(|| block_on(handshake.as_mut(), Some(deadline)));
+    if matches!(done, Run::Cancelled) {
+        // The server stops: the client's first request may be here already.
+        let soon = deadline.min(Instant::now() + GOODBYE);
+        done = (state.work).run(|| block_on(handshake.as_mut(), Some(soon)));
+    }
+    let Run::Done(Ok(mut connection)) = done else {
         return;
     };
     // The streams whose handlers run, at most `MAX_STREAMS` (R9): the

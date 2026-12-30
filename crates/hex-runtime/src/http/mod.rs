@@ -432,6 +432,8 @@ struct State {
     stopping: AtomicBool,
     /// Connections with a request in progress.
     busy: AtomicUsize,
+    /// Connections accepted whose tasks have not ended.
+    open: AtomicUsize,
     /// The connections that became WebSockets (T214).
     websockets: Arc<websocket::Open>,
 }
@@ -520,6 +522,7 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
         work: Cancel::inside(),
         stopping: AtomicBool::new(false),
         busy: AtomicUsize::new(0),
+        open: AtomicUsize::new(0),
         websockets: Arc::default(),
     });
     Ok(Server {
@@ -558,6 +561,21 @@ impl Server {
         }
         let registration = register(&mut self.listener, Interest::READABLE)?;
         let limits = Arc::new(limits);
+        let tls = self.tls.take();
+        let start = |stream: TcpStream, slot: crate::conns::Slot| {
+            let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
+            let tls = tls.clone();
+            let idle = crate::conns::idle(slot, state.idle.child());
+            let open = Open::new(&state);
+            let spawned = crate::sched::spawn(move || {
+                let _open = open;
+                connection(stream, tls, &state, &limits, &handler, idle);
+            });
+            if spawned.is_err() {
+                // No memory for a task: the stream is dropped, and the
+                // client sees the connection close.
+            }
+        };
         state.accept.run(|| loop {
             // Connections may come without a pause.
             if may_go_on(None) == Wait::Cancelled {
@@ -574,16 +592,7 @@ impl Server {
                     let Some(slot) = crate::conns::place() else {
                         break;
                     };
-                    let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
-                    let tls = self.tls.clone();
-                    let idle = crate::conns::idle(slot, state.idle.child());
-                    let spawned = crate::sched::spawn(move || {
-                        connection(stream, tls, &state, &limits, &handler, idle);
-                    });
-                    if spawned.is_err() {
-                        // No memory for a task: the stream is dropped, and
-                        // the client sees the connection close.
-                    }
+                    start(stream, slot);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     let forever = Instant::now() + Duration::from_secs(3600);
@@ -602,12 +611,38 @@ impl Server {
                 }
             }
         });
-        drop(registration);
-        drop(self.listener);
         // Also when no signal stopped it, but its task was cancelled.
         self::Shutdown(state.clone()).shutdown();
-        let deadline = Instant::now() + limits.grace_time;
-        while state.busy.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+        // The connections the kernel has taken already, which would be reset
+        // with the listener: one whose request is here is answered.
+        for _ in 0..WAITING {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
+                    let Some(slot) = crate::conns::place_now() else {
+                        break;
+                    };
+                    start(stream, slot);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(_) => break,
+            }
+        }
+        drop(registration);
+        drop(self.listener);
+        let stopped = Instant::now();
+        loop {
+            // A connection that was waiting has only been woken: it is busy
+            // once its task has found a request that came before the stop,
+            // and has ended when there was none. A client of HTTP/2 that
+            // does not take its leave is not waited for.
+            let waited = stopped.elapsed();
+            let settling = state.open.load(Ordering::Acquire) > 0 && waited < SETTLES;
+            let busy = settling || state.busy.load(Ordering::Acquire) > 0;
+            if !busy || waited >= limits.grace_time {
+                break;
+            }
             crate::reactor::sleep(Duration::from_millis(10));
         }
         state.work.cancel();
@@ -859,6 +894,30 @@ impl Conn {
                 break;
             }
         }
+    }
+}
+
+/// The most connections a server that stops still takes from the kernel's
+/// queue: as many as may wait there, by the standard library's `listen`.
+const WAITING: usize = 128;
+
+/// How long a server that stops waits for connections without a request to
+/// have ended.
+const SETTLES: Duration = Duration::from_secs(1);
+
+/// Counts a connection as open until its task has ended.
+struct Open(Arc<State>);
+
+impl Open {
+    fn new(state: &Arc<State>) -> Self {
+        state.open.fetch_add(1, Ordering::AcqRel);
+        Open(state.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -1264,6 +1323,70 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_server_that_stops_answers_what_has_come() {
+        // With one worker, held while the requests arrive, the server's task
+        // is the first to run once it stops: no connection has seen its
+        // request by then, and one has not been accepted.
+        use std::io::{Read, Write};
+        let _lock = crate::object::test_lock();
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        let seen = answers.clone();
+        crate::sched::run(1, move || {
+            let server = bind(0).unwrap();
+            let port = server.port();
+            let stop = server.shutdown_handle();
+            crate::sched::spawn(move || {
+                let request = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";
+                let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let mut kept = connect();
+                kept.write_all(request).unwrap();
+                let first = connect();
+                // Both are waited for after this.
+                crate::reactor::sleep(Duration::from_millis(200));
+                let mut clients = vec![kept, first, connect()];
+                // The new one wakes the server's task, before the others wake.
+                std::thread::sleep(Duration::from_millis(100));
+                let sent = clients.iter_mut().map(|c| c.write_all(request));
+                sent.collect::<io::Result<()>>().unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                stop.shutdown();
+                // Read elsewhere, as the server runs on this thread.
+                std::thread::spawn(move || {
+                    for mut client in clients {
+                        let mut all = Vec::new();
+                        let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
+                        let _ = client.read_to_end(&mut all);
+                        let all = String::from_utf8(all).unwrap();
+                        let count = all.matches("HTTP/1.1 200").count();
+                        seen.lock().unwrap().push(count);
+                    }
+                });
+            })
+            .unwrap();
+            let handled = Arc::new(AtomicUsize::new(0));
+            let count = handled.clone();
+            let handler: Handler = Arc::new(move |_| {
+                count.fetch_add(1, Ordering::AcqRel);
+                Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: b"hi".to_vec(),
+                }
+            });
+            server.serve(Limits::default(), handler).unwrap();
+            // The program may end now.
+            assert_eq!(handled.load(Ordering::Acquire), 4);
+        })
+        .unwrap();
+        let started = Instant::now();
+        while answers.lock().unwrap().len() < 3 && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The first was asked twice.
+        assert_eq!(*answers.lock().unwrap(), [2, 1, 1]);
     }
 
     #[test]
