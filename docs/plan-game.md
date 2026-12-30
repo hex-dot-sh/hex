@@ -183,8 +183,9 @@ Satu langkah punya 16,7 ms.
 
 ### Isi engine (diajukan)
 
-Yang sudah ada di paket: `sprite`, `rect`, `label`, `layer`, `camera`,
-`background`, `body`, `wall`, `area`, `group`, `music`, `sound` dan `listener`. Sisanya usulan nama.
+Yang sudah ada di paket: `sprite`, `animation`, `tiles`, `rect`, `label`,
+`button`, `layer`, `camera`, `bounds`, `background`, `body`, `wall`, `area`,
+`group`, `music`, `sound` dan `listener`. Sisanya usulan nama.
 
 | | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
@@ -383,6 +384,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE3 | Jendela, sprite, input, langkah tetap, `GameTest` | paket, macOS | kotak yang bisa digerakkan |
 | GE4 | Suara dengan posisi musik, gamepad, teks | paket, macOS | selisih suara dan input diukur |
 | GE5 | Panen berirama, gambar kotak-kotak | repo game | langkah pertama spec game bisa dimainkan |
+| GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite |
 | GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
@@ -438,8 +440,29 @@ Belum dinilai: apakah seru, dan itu hanya bisa dijawab orang yang
 memainkannya.
 
 GE5 adalah titik berhenti: menurut spec game itu, kalau panen berirama tidak
-seru, inti game dibahas ulang dulu sebelum engine ditambah. Muat ulang
-gambar tanpa menutup game menyusul sesudah GE5.
+seru, inti game dibahas ulang dulu sebelum engine ditambah. Damaera memilih
+mengerjakan engine dulu (2026-12-30); gamenya ditinggal apa adanya, dan
+pertanyaan itu tetap terbuka.
+
+**Gambar dan tombol dari GE5b dibuat 2026-12-30:** potongan gambar
+(`sprite(~cell, ~frame)`), `animation`, `tiles` dengan tembok, `turn`,
+`scale`, `flip`, `fade`, `tint`, `button`, `pointer` dan tombol mouse (jari
+adalah tombol kiri), teks yang turun baris di `~width`, `bounds` dan
+`~shake` untuk kamera, dan muat ulang gambar saat game jalan. `~width` dan
+`~height` pindah dari `run` ke `make`. Di macOS arm64 dengan mesin sibuk,
+satu langkah dengan 2.000 kotak 0,35 ms, 2.000 animasi yang diputar 0,8 ms,
+dan peta 500 kali 500 tile 1,1 ms; 6,2 juta pixel peta tidak punya celah
+antar-tile. Sisa GE5b: `shape`, `particles`, `Tween`, `Timer`, `Random` dan
+`Save`. Belum ada: tombol yang dipilih dengan gamepad, roda mouse, beberapa
+jari sekaligus, dan gambar selain PNG.
+
+Pekerjaan itu menemukan celah kecepatan di compiler: record yang diserahkan
+ke fungsi lalu diubah sesudahnya (`rows = push(rows, x)`, lalu
+`rows.count = n`) menyalin semua isi array-nya di setiap putaran, sehingga
+2.000 kotak butuh 22 ms. Diperbaiki di `rc.rs` branch ini: memori record
+lama tidak ditahan untuk dipakai ulang kalau pemakaian terakhirnya
+menyerahkannya. Berlaku untuk semua program Hex, jadi baik juga masuk
+`main` tanpa menunggu engine.
 
 **Target pertama macOS** (mesin kerja Damaera, umpan baliknya paling cepat),
 **lalu Windows** (sudah didukung `main`), **lalu iOS, Android, dan terakhir
