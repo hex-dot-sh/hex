@@ -47,6 +47,15 @@ struct Inner {
     refusal: u16,
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Of a request that `Http.test` ran on a task that was cancelled.
+        for path in &self.temps {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 fn new_raw(request: Request) -> Own<Holding<RawRequest>> {
     let inner = Mutex::new(Inner {
         request,

@@ -47,7 +47,7 @@ const PING_AFTER: Duration = Duration::from_secs(30);
 /// Silence after which the connection is taken as gone.
 const GONE_AFTER: Duration = Duration::from_secs(60);
 /// How long a close waits for the client's own close.
-const CLOSE_WAIT: Duration = Duration::from_secs(5);
+const CLOSE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 /// How long one message may take to write.
 const WRITE_TIME: Duration = Duration::from_secs(30);
 /// What a frame counts for in the reading task's budget: the smallest take
@@ -327,14 +327,20 @@ fn check_text(data: &[u8], checked: &mut usize) -> bool {
 /// How the connection stands.
 #[derive(Default)]
 struct Flags {
-    /// The connection closes; the reader waits until then for the client's
-    /// close.
-    close_sent: Option<Instant>,
-    /// What the close frame says, set with `close_sent`, until someone
-    /// writes it: the task that closes, the reader before it ends the
-    /// connection ([`Ws::close_with`]), or whoever has the gate then
-    /// ([`Ws::write_close`]). No frame goes out after it.
+    /// A close was asked for: no message begins after that.
+    closing: bool,
+    /// What the close frame says, set with `closing`, until someone writes
+    /// it: the task that closes, the reader before it ends the connection
+    /// ([`Ws::close_with`]), or whoever has the gate then
+    /// ([`Ws::write_close`]). It goes out after the messages that others are
+    /// sending, and no frame after it.
     close: Option<Vec<u8>>,
+    /// The close frame has gone out; the reader waits until then for the
+    /// client's.
+    close_sent: Option<Instant>,
+    /// When the socket last took something after it had been full: then the
+    /// client reads, though it may say nothing.
+    drained: Option<Instant>,
     /// No more frames go either way.
     ended: bool,
     /// The server is shutting down: close with 1001.
@@ -490,6 +496,13 @@ impl Ws {
         }
     }
 
+    /// Waits until a full socket takes more, until `deadline`.
+    fn wait_to_write(&self, deadline: Instant) -> Result<(), Stop> {
+        self.wait(false, deadline)?;
+        self.flags().drained = Some(Instant::now());
+        Ok(())
+    }
+
     /// Reads more into `buf`, until `deadline`.
     fn fill(&self, buf: &mut Vec<u8>, deadline: Instant) -> Result<(), Stop> {
         let Some(stream) = &self.stream else {
@@ -554,7 +567,7 @@ impl Ws {
                 match step {
                     crate::tls::Step::Again => {}
                     crate::tls::Step::Ready(_) => return Ok(()),
-                    crate::tls::Step::Wait(_) => self.wait(false, deadline)?,
+                    crate::tls::Step::Wait(_) => self.wait_to_write(deadline)?,
                     crate::tls::Step::End | crate::tls::Step::Failed(_) => {
                         return Err(Stop::Closed)
                     }
@@ -568,7 +581,7 @@ impl Ws {
             match wrote {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => bytes = &bytes[n..],
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait(false, deadline)?,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait_to_write(deadline)?,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => return Err(Stop::Closed),
             }
@@ -582,9 +595,9 @@ impl Ws {
     fn send(&self, opcode: u8, payload: &[u8]) {
         let over = || {
             let flags = self.flags();
-            flags.ended || (flags.close_sent.is_some() && flags.close.is_none())
+            flags.ended || flags.close_sent.is_some()
         };
-        if self.flags().close_sent.is_some() || over() {
+        if self.flags().closing || over() {
             return;
         }
         let bytes = frame(opcode, payload);
@@ -597,7 +610,7 @@ impl Ws {
         }
         drop(held);
         // Of a task that came meanwhile, and was cancelled as it waited.
-        self.write_close();
+        self.write_close(false);
     }
 
     /// Writes a frame, with the gate held.
@@ -609,32 +622,39 @@ impl Ws {
 
     /// Sends a close with `code`, unless one went out already.
     fn close(&self, code: u16, reason: &[u8]) {
-        self.close_with(close_payload(code, reason));
+        self.close_with(close_payload(code, reason), false);
     }
 
     /// Sends a close that says `payload`, or the one that another task is
-    /// about to send: one has gone out when this returns.
-    fn close_with(&self, payload: Vec<u8>) {
+    /// about to send: one has gone out when this returns, unless the task was
+    /// cancelled and it does not `always` wait for that.
+    fn close_with(&self, payload: Vec<u8>, always: bool) {
         {
             let mut flags = self.flags();
-            if flags.close_sent.is_none() {
-                flags.close_sent = Some(Instant::now() + CLOSE_WAIT);
+            if !flags.closing {
+                flags.closing = true;
                 flags.close = Some(payload);
             }
         }
-        // The reader waits for the client's close from now on.
-        self.wake_reader();
-        self.write_close();
+        self.write_close(always);
     }
 
-    /// Writes the close frame, if one waits for that. A task that is
-    /// cancelled does not wait for the gate, and then the one that has it
-    /// writes the frame, once it is through: each looks after it has left.
-    fn write_close(&self) {
-        if self.flags().close.is_none() {
-            return;
+    /// Writes the close frame, if one was asked for, or waits until the task
+    /// that writes it has. A task that is cancelled does not wait for the
+    /// gate, unless it is to `always`, and then the one that has it writes
+    /// the frame, once it is through: each looks after it has left.
+    fn write_close(&self, always: bool) {
+        {
+            let flags = self.flags();
+            if !flags.closing || flags.close_sent.is_some() || flags.ended {
+                return;
+            }
         }
-        let Some(_held) = self.gate.enter() else {
+        let held = match always {
+            true => Some(self.gate.enter_always()),
+            false => self.gate.enter(),
+        };
+        let Some(_held) = held else {
             return;
         };
         let close = {
@@ -649,8 +669,11 @@ impl Ws {
                 .run(|| self.write_all(&bytes, until))
                 .is_err()
             {
-                self.end();
+                return self.end();
             }
+            // The reader waits for the client's close from now on.
+            self.flags().close_sent = Some(Instant::now() + CLOSE_WAIT);
+            self.wake_reader();
         }
     }
 
@@ -660,7 +683,7 @@ impl Ws {
     /// close frame, as with a message too large, which the client is
     /// still writing.
     fn fail(&self, code: u16, buf: &mut Vec<u8>) {
-        self.close(code, b"");
+        self.close_with(close_payload(code, b""), true);
         if let (Some(stream), None) = (&self.stream, &self.tls) {
             let _ = stream.shutdown(std::net::Shutdown::Write);
             let deadline = Instant::now() + Duration::from_secs(1);
@@ -685,9 +708,16 @@ impl Ws {
 
     fn read_with(&self, (reader, last, pinged): &mut (Reader, Instant, bool)) -> (i64, Vec<u8>) {
         loop {
-            let (ended, close_sent, going_away) = {
+            let (ended, closing, close_sent, going_away) = {
                 let flags = self.flags();
-                (flags.ended, flags.close_sent, flags.going_away)
+                let Flags {
+                    ended,
+                    closing,
+                    close_sent,
+                    going_away,
+                    ..
+                } = *flags;
+                (ended, closing, close_sent, going_away)
             };
             if ended {
                 return (ENDED, Vec::new());
@@ -709,7 +739,7 @@ impl Ws {
                 charge(FRAME_COST);
                 *last = Instant::now();
                 *pinged = false;
-                let closing = self.flags().close_sent.is_some();
+                let closing = self.flags().closing;
                 match next {
                     Next::Message(_, _) if closing => {}
                     Next::Message(opcode, data) => {
@@ -724,7 +754,8 @@ impl Ws {
                         // The client's close: answered with its code, then
                         // the server closes the connection (§7.1.1).
                         // One that another task is sending goes out first.
-                        self.close_with(code.map_or(Vec::new(), |c| close_payload(c, b"")));
+                        let payload = code.map_or(Vec::new(), |c| close_payload(c, b""));
+                        self.close_with(payload, true);
                         self.end();
                         return (ENDED, Vec::new());
                     }
@@ -735,13 +766,15 @@ impl Ws {
                 }
                 continue;
             }
-            if going_away && close_sent.is_none() {
+            if going_away && !closing {
                 self.close(GOING_AWAY, b"");
                 continue;
             }
             let deadline = match close_sent {
                 Some(at) => at,
-                None if *pinged => *last + GONE_AFTER,
+                // The messages before the close go out, each in its time.
+                None if closing => Instant::now() + WRITE_TIME,
+                None if *pinged => gone_at(*last, self.flags().drained),
                 None => *last + PING_AFTER,
             };
             let cancel = Cancel::inside();
@@ -767,10 +800,13 @@ impl Ws {
                     self.end();
                     return (ENDED, Vec::new());
                 }
+                Err(Stop::TimedOut) if closing => {}
                 Err(Stop::TimedOut) if !*pinged => {
                     *pinged = true;
                     self.send(PING, b"");
                 }
+                // It read something meanwhile.
+                Err(Stop::TimedOut) if gone_at(*last, self.flags().drained) > Instant::now() => {}
                 Err(Stop::TimedOut) => {
                     // Gone: no frame, not even a pong, for a minute.
                     self.end();
@@ -789,6 +825,14 @@ impl Ws {
             }
         }
     }
+}
+
+/// When a client that was sent a ping is taken as gone: its last bytes came
+/// at `last`, and it was seen to read at `drained`, most likely not up to the
+/// ping yet.
+fn gone_at(last: Instant, drained: Option<Instant>) -> Instant {
+    let gone = last + GONE_AFTER;
+    drained.map_or(gone, |drained| gone.max(drained + PING_AFTER))
 }
 
 thread_local! {
@@ -1028,48 +1072,115 @@ mod tests {
         .unwrap();
     }
 
+    /// A connection and its client.
+    fn pair() -> (Arc<Ws>, std::net::TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let taken = Taken {
+            stream: TcpStream::from_std(stream),
+            tls: None,
+            buf: Vec::new(),
+        };
+        (Arc::new(Ws::new(taken, 100)), client)
+    }
+
+    fn wait_until(done: impl Fn() -> bool) {
+        while !done() {
+            crate::reactor::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Reads on a task of its own, until the connection ends.
+    fn reads(ws: &Arc<Ws>) {
+        let reader = ws.clone();
+        crate::sched::spawn(move || {
+            assert_eq!(reader.read(), (ENDED, Vec::new()));
+        })
+        .unwrap();
+    }
+
     /// The client's close ended the connection while the server's own waited
     /// for its turn to be written, so the client saw none.
     #[test]
     fn a_close_that_waits_for_its_turn_goes_out() {
-        use std::io::Read;
         let _lock = crate::object::test_lock();
         let sent = crate::sched::run(1, || {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-            let (stream, _) = listener.accept().unwrap();
-            stream.set_nonblocking(true).unwrap();
-            let ws = Arc::new(Ws::new(
-                Taken {
-                    stream: TcpStream::from_std(stream),
-                    tls: None,
-                    buf: Vec::new(),
-                },
-                100,
-            ));
+            let (ws, mut client) = pair();
             let held = ws.gate.enter().unwrap();
             let closer = ws.clone();
             crate::sched::spawn(move || closer.close(4001, b"")).unwrap();
-            while ws.flags().close_sent.is_none() {
-                crate::reactor::sleep(Duration::from_millis(1));
-            }
-            let reader = ws.clone();
-            crate::sched::spawn(move || {
-                assert_eq!(reader.read(), (ENDED, Vec::new()));
-            })
-            .unwrap();
+            wait_until(|| ws.flags().closing);
+            reads(&ws);
             client
                 .write_all(&masked(0x88, &1000u16.to_be_bytes(), [0; 4]))
                 .unwrap();
             crate::reactor::sleep(Duration::from_millis(100));
             drop(held);
-            while !ws.flags().ended {
-                crate::reactor::sleep(Duration::from_millis(1));
-            }
+            wait_until(|| ws.flags().ended);
             ws.send(TEXT, b"late");
             let mut sent = Vec::new();
             client.read_to_end(&mut sent).unwrap();
             assert_eq!(sent, frame(CLOSE, &4001u16.to_be_bytes()));
+        });
+        sent.unwrap();
+    }
+
+    /// So it did while the task that closes was about to write it.
+    #[test]
+    fn a_close_that_is_being_written_goes_out() {
+        let _lock = crate::object::test_lock();
+        let sent = crate::sched::run(1, || {
+            let (ws, mut client) = pair();
+            let held = ws.gate.enter().unwrap();
+            // As `write_close` is once it has taken what the frame says.
+            ws.flags().closing = true;
+            reads(&ws);
+            client
+                .write_all(&masked(0x88, &1000u16.to_be_bytes(), [0; 4]))
+                .unwrap();
+            crate::reactor::sleep(Duration::from_millis(100));
+            let bytes = frame(CLOSE, &4001u16.to_be_bytes());
+            let soon = Instant::now() + Duration::from_secs(1);
+            assert!(ws.write_all(&bytes, soon).is_ok(), "it has ended");
+            ws.flags().close_sent = Some(soon);
+            drop(held);
+            wait_until(|| ws.flags().ended);
+            let mut sent = Vec::new();
+            client.read_to_end(&mut sent).unwrap();
+            assert_eq!(sent, bytes);
+        });
+        sent.unwrap();
+    }
+
+    /// The time for the client's close ran from when the close was asked for,
+    /// and ended a message that was still going out.
+    #[test]
+    fn a_close_waits_for_the_message_before_it() {
+        let _lock = crate::object::test_lock();
+        let sent = crate::sched::run(1, || {
+            let (ws, mut client) = pair();
+            let held = ws.gate.enter().unwrap();
+            let closer = ws.clone();
+            crate::sched::spawn(move || closer.close(4001, b"")).unwrap();
+            reads(&ws);
+            crate::reactor::sleep(CLOSE_WAIT + Duration::from_millis(200));
+            assert!(!ws.flags().ended);
+            let message = frame(TEXT, b"long");
+            let soon = Instant::now() + Duration::from_secs(1);
+            assert!(ws.write_all(&message, soon).is_ok());
+            drop(held);
+            // The client never answers.
+            let from = Instant::now();
+            wait_until(|| ws.flags().ended);
+            assert!(from.elapsed() > CLOSE_WAIT - Duration::from_millis(100));
+            let mut sent = Vec::new();
+            client.read_to_end(&mut sent).unwrap();
+            assert_eq!(
+                sent,
+                [message, frame(CLOSE, &4001u16.to_be_bytes())].concat()
+            );
         });
         sent.unwrap();
     }

@@ -497,12 +497,14 @@ impl Idle {
     /// have read it. Its place is free from now on: the reserve has room for
     /// some that keep a descriptor for that while, and a new connection need
     /// not wait for a client that is slow to go. The others keep their place.
-    pub fn lingers(&self) {
-        if LINGERING.fetch_add(1, Ordering::Relaxed) < lingerers() {
-            self.slot.take();
-        } else {
-            LINGERING.fetch_sub(1, Ordering::Relaxed);
+    /// Gives whether it is free.
+    pub fn lingers(&self) -> bool {
+        let free = LINGERING.fetch_add(1, Ordering::Relaxed) < lingerers();
+        match free {
+            true => _ = self.slot.take(),
+            false => _ = LINGERING.fetch_sub(1, Ordering::Relaxed),
         }
+        free
     }
 }
 

@@ -109,7 +109,7 @@ pub fn hex_fs_write(path: &str, content: &str) {
         Some(memory) => memory.write(path, content.as_bytes()),
         None => {
             let (path, content) = (path.to_string(), content.as_bytes().to_vec());
-            blocking_io(move || std::fs::write(path, content))
+            blocking_io(move || crate::dir::past_links(|| std::fs::write(&path, &content)))
         }
     };
     record(path, written);
@@ -138,7 +138,7 @@ pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
         Some(memory) => memory.write(path, content),
         None => {
             let (path, content) = (path.to_string(), content.to_vec());
-            blocking_io(move || std::fs::write(path, content))
+            blocking_io(move || crate::dir::past_links(|| std::fs::write(&path, &content)))
         }
     };
     written.map(|()| len).map_err(|e| failure(path, &e))

@@ -895,12 +895,16 @@ impl Conn {
     /// Closes after an answer the client may still be sending to: stops
     /// writing, then reads and drops what still comes, so the close does not
     /// reset the connection and lose the answer: until the client is quiet
-    /// for a moment, or for five seconds.
-    fn close(mut self) {
+    /// for a moment, or for five seconds; a `patient` one until it is quiet
+    /// for five seconds, or for a minute. Once `work` is cancelled, only for
+    /// a moment.
+    fn close(mut self, work: &Cancel, patient: bool) {
+        const MOMENT: Duration = Duration::from_millis(500);
+        const LONG: Duration = Duration::from_secs(5);
         let Some(stream) = &self.stream else {
             return;
         };
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let deadline = Instant::now() + MOMENT;
         if let Some(tls) = self.tls.as_mut() {
             // TLS's own end first, so the client knows the answer is whole.
             while let Some(crate::tls::Step::Wait(readable)) = crate::tls::close(tls, stream) {
@@ -910,10 +914,22 @@ impl Conn {
             }
         }
         let _ = stream.shutdown(std::net::Shutdown::Write);
-        let end = Instant::now() + Duration::from_secs(5);
+        work.run(|| match patient {
+            true => self.drain(LONG, Duration::from_secs(60)),
+            false => self.drain(MOMENT, LONG),
+        });
+        if work.is_cancelled() {
+            self.drain(MOMENT, MOMENT);
+        }
+    }
+
+    /// Reads and drops what comes, until nothing did for `quiet`, or for
+    /// `time`.
+    fn drain(&mut self, quiet: Duration, time: Duration) {
+        let end = Instant::now() + time;
         loop {
             self.buf.clear();
-            let quiet = Instant::now() + Duration::from_millis(500);
+            let quiet = Instant::now() + quiet;
             if self.fill(quiet.min(end)).is_err() {
                 break;
             }
@@ -1044,7 +1060,7 @@ fn connection(
             Ok(true) => {}
             Ok(false) => {
                 idle.lingers();
-                return conn.close();
+                return conn.close(&work, false);
             }
             Err(Some(reject)) => {
                 let answer = Response::text(reject.0, reject.1);
@@ -1052,7 +1068,7 @@ fn connection(
                 let deadline = Instant::now() + limits.write_time;
                 if work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
                     idle.lingers();
-                    conn.close();
+                    conn.close(&work, false);
                 }
                 return;
             }

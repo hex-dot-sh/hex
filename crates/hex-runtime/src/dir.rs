@@ -54,6 +54,20 @@ pub(crate) fn past_links<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::R
     }
 }
 
+/// Makes the folder `path` and its parents, where there are none yet.
+fn make_folders(path: &Path) -> std::io::Result<()> {
+    past_links(|| match std::fs::create_dir_all(path) {
+        // What is there was not seen to be a folder: `past_links`.
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            match past_links(|| std::fs::metadata(path)) {
+                Ok(meta) if meta.is_dir() => Ok(()),
+                _ => Err(e),
+            }
+        }
+        made => made,
+    })
+}
+
 fn at(path: &Path) -> impl FnOnce(std::io::Error) -> Failed + '_ {
     move |e| (path.to_string_lossy().into_owned(), e)
 }
@@ -83,9 +97,9 @@ pub fn fs_mkdir(path: &str, recursive: i64) -> Result<i64, Failure> {
     }
     on_disk(path, move |path| {
         let made = if recursive {
-            std::fs::create_dir_all(path)
+            make_folders(path)
         } else {
-            std::fs::create_dir(path)
+            past_links(|| std::fs::create_dir(path))
         };
         made.map_err(at(path))
     })
@@ -220,9 +234,9 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
         return done(remove_in(&mut memory.lock(), path, recursive)).map(|()| 0);
     }
     on_disk(path, move |path| {
-        let meta = std::fs::symlink_metadata(path).map_err(at(path))?;
+        let meta = past_links(|| std::fs::symlink_metadata(path)).map_err(at(path))?;
         if !meta.is_dir() {
-            return std::fs::remove_file(path).map_err(at(path));
+            return past_links(|| std::fs::remove_file(path)).map_err(at(path));
         }
         if !recursive {
             return Err(at(path)(os(libc::EISDIR)));
@@ -238,7 +252,7 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
 #[cfg(unix)]
 fn remove_tree(dir: &Path) -> Result<(), Failed> {
     let mut path = dir.to_path_buf();
-    let mut tree = Descent::new(dir).map_err(at(dir))?;
+    let mut tree = past_links(|| Descent::new(dir)).map_err(at(dir))?;
     // No call for each level either, so that a tree may be as deep as it
     // likes.
     while let Some(name) = tree.next_name() {
@@ -268,7 +282,7 @@ fn remove_tree(dir: &Path) -> Result<(), Failed> {
             path.pop();
         }
     }
-    std::fs::remove_dir(dir).map_err(at(dir))
+    past_links(|| std::fs::remove_dir(dir)).map_err(at(dir))
 }
 
 /// How many of the folders down to where a [`Descent`] is stay open.
@@ -387,7 +401,7 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
     }
     let destination = PathBuf::from(destination);
     on_disk(source, move |source| {
-        let meta = std::fs::symlink_metadata(source).map_err(at(source))?;
+        let meta = past_links(|| std::fs::symlink_metadata(source)).map_err(at(source))?;
         if meta.is_dir() {
             if inside(source, &destination) {
                 return Err(at(&destination)(os(libc::EINVAL)));
@@ -395,7 +409,7 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
             return copy_tree(source, &destination);
         }
         if let Some(dir) = destination.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(at(dir))?;
+            make_folders(dir).map_err(at(dir))?;
         }
         copy_one(source, &destination, meta.file_type())
     })
@@ -405,14 +419,15 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
 /// Whether `destination` is the folder `source` or inside it, through
 /// symlinks: copying there would never end.
 fn inside(source: &Path, destination: &Path) -> bool {
-    let Ok(source) = source.canonicalize() else {
+    let real = |path: &Path| past_links(|| path.canonicalize());
+    let Ok(source) = real(source) else {
         return false;
     };
     // The deepest part of `destination` that is there, then the rest.
     let mut rest = Vec::new();
     let mut there = destination;
     let found = loop {
-        if let Ok(found) = there.canonicalize() {
+        if let Ok(found) = real(there) {
             break found;
         }
         match (there.parent(), there.file_name()) {
@@ -437,15 +452,15 @@ fn inside(source: &Path, destination: &Path) -> bool {
 fn copy_tree(source: &Path, destination: &Path) -> Result<(), Failed> {
     let mut left = vec![(source.to_path_buf(), destination.to_path_buf())];
     while let Some((source, destination)) = left.pop() {
-        match std::fs::symlink_metadata(&destination) {
+        match past_links(|| std::fs::symlink_metadata(&destination)) {
             Ok(meta) if !meta.is_dir() => return Err(at(&destination)(os(libc::ENOTDIR))),
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                std::fs::create_dir_all(&destination).map_err(at(&destination))?
+                make_folders(&destination).map_err(at(&destination))?
             }
             Err(e) => return Err(at(&destination)(e)),
         }
-        for entry in std::fs::read_dir(&source).map_err(at(&source))? {
+        for entry in past_links(|| std::fs::read_dir(&source)).map_err(at(&source))? {
             let entry = entry.map_err(at(&source))?;
             let (from, to) = (entry.path(), destination.join(entry.file_name()));
             let kind = entry.file_type().map_err(at(&from))?;
@@ -462,7 +477,7 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), Failed> {
 /// Copies a file, or a symlink as a symlink, over what is at `to`, unless
 /// that is a folder.
 fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Failed> {
-    let there = std::fs::symlink_metadata(to);
+    let there = past_links(|| std::fs::symlink_metadata(to));
     if there.as_ref().is_ok_and(|m| m.is_dir()) {
         return Err(at(to)(os(libc::EISDIR)));
     }
@@ -473,12 +488,12 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
         return Err(at(to)(os(libc::EINVAL)));
     }
     if kind.is_symlink() {
-        let target = std::fs::read_link(from).map_err(at(from))?;
+        let target = past_links(|| std::fs::read_link(from)).map_err(at(from))?;
         if there.is_ok() {
-            std::fs::remove_file(to).map_err(at(to))?;
+            past_links(|| std::fs::remove_file(to)).map_err(at(to))?;
         }
         #[cfg(unix)]
-        let made = std::os::unix::fs::symlink(target, to);
+        let made = past_links(|| std::os::unix::fs::symlink(&target, to));
         // Windows has two kinds, by what the link leads to.
         #[cfg(windows)]
         let made = match std::fs::metadata(from).is_ok_and(|m| m.is_dir()) {
@@ -487,7 +502,9 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
         };
         return made.map_err(at(to));
     }
-    std::fs::copy(from, to).map(|_| ()).map_err(at(to))
+    past_links(|| std::fs::copy(from, to))
+        .map(|_| ())
+        .map_err(at(to))
 }
 
 /// Whether two paths lead to one file, also by a symlink or a second name.
@@ -495,7 +512,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     let id = |path: &Path| {
         use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
+        past_links(|| std::fs::metadata(path)).map(|m| (m.dev(), m.ino()))
     };
     #[cfg(windows)]
     let id = |path: &Path| path.canonicalize();
@@ -758,7 +775,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn a_link_that_another_replaces_leads_somewhere() {
         // macOS fails for a moment, while the rename goes on: the file of a
@@ -768,10 +784,15 @@ mod tests {
         let _ = remove_tree(&root);
         std::fs::create_dir_all(&root).unwrap();
         for name in ["one", "two"] {
-            std::fs::write(root.join(name), name).unwrap();
+            // The same in both: a call may see one, then the other.
+            std::fs::create_dir_all(root.join(name).join("deep")).unwrap();
+            for file in ["file", "made", "copy"] {
+                std::fs::write(root.join(name).join(file), name).unwrap();
+            }
         }
         symlink("one", root.join("link")).unwrap();
         let link = root.join("link").to_string_lossy().into_owned();
+        let to = |name: &str| format!("{link}/{name}");
         let done = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|s| {
             s.spawn(|| {
@@ -788,7 +809,11 @@ mod tests {
             while failed.is_none() && std::time::Instant::now() < until {
                 failed = (fs_real_path(&link).err())
                     .or_else(|| fs_stat(&link).err())
-                    .or_else(|| crate::file::file_open(&link, 5).err());
+                    .or_else(|| crate::file::file_open(&to("file"), 5).err())
+                    .or_else(|| crate::fs::fs_write_bytes(&to("made"), b"made").err())
+                    .or_else(|| fs_mkdir(&to("deep"), 1).err())
+                    .or_else(|| fs_copy(&to("file"), &to("copy")).err())
+                    .or_else(|| fs_copy(&to(""), &format!("{}/all", root.display())).err());
             }
             done.store(true, std::sync::atomic::Ordering::Relaxed);
             assert_eq!(failed, None);
