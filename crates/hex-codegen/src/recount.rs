@@ -3586,7 +3586,13 @@ mod tests {
             types.iter().chain(&names).any(|part| params.contains(part))
         };
         for (name, params) in &functions {
-            assert!(may_run_code(name) || !runs(params), "{name}{params}");
+            // What `hex_bytes_take` takes, from the bridge to Rust alone,
+            // frees the buffer of a `Vec<u8>`.
+            let known = name == "hex_bytes_take";
+            assert!(
+                may_run_code(name) || !runs(params) || known,
+                "{name}{params}"
+            );
         }
         assert!(functions.iter().filter(|(_, params)| runs(params)).count() > 5);
     }

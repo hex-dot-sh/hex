@@ -2259,6 +2259,11 @@ mod tests {
                 let rest = &text[at + 3..];
                 let name = rest.split(['(', '<']).next().unwrap();
                 let Some(end) = rest.find('{') else { continue };
+                // For the bridge to Rust alone: what it takes frees the
+                // buffer of a `Vec<u8>`, and is no code of a program.
+                if name == "hex_bytes_take" {
+                    continue;
+                }
                 let takes = &rest[name.len()..end];
                 let runs = ["Func", "Call", "DropFn", "Opaque", "Main", "Release", "fn("]
                     .iter()
