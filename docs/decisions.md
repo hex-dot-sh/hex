@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
-| D418 | bentuk disetujui; bagian 1 dan 2 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D418 | bentuk disetujui; bagian 1 sampai 4 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13313,10 +13313,30 @@ dijawab D377 (`0.1.0-pre.1`).
   4. `~title` sekarang nama untuk pembaca layar dan tidak ditampilkan.
      Header milik sistem di iOS dan Android diputuskan bersama
      penampilnya.
-  5. Belum ada animasi antar layar.
-- **Status:** bentuk disetujui; bagian 1–3 dibuat, bagian 4 dan 5 belum.
-  Kontrol form, font milik aplikasi, `<head>` dan `stack` dibuat;
-  berikutnya animasi (bagian 4).
+  5. Animasi antar layar: lihat bagian 4 di bawah.
+- **Bagian 4, animasi, dibuat** (disetujui dan dibuat 2026-12-30):
+  1. Di macOS tanpa API baru: `Transition`, `Animation`, `Ui.animated`
+     (`~entering`, `~exiting`, `~layout`), dan `modal` yang memakainya.
+  2. Satu jam untuk semuanya (`Motion.swift`), bukan animasi SwiftUI:
+     nilainya dihitung sendiri dengan kurva, pegas dan aturan berbalik
+     arah milik CSS. Hanya cat elemennya yang digambar lagi tiap bingkai,
+     bukan isinya atau layout-nya.
+  3. Yang pergi sudah tidak ada bagi program. Gambarnya tinggal sebentar
+     di tempat lama, tidak bisa ditekan, dan tidak dibacakan.
+  4. `Ui.screen(..., ~animation=Default)`, di web dan macOS:
+     `SlideFromRight`, `SlideFromBottom`, `Fade`, `NoAnimation`. `Default`
+     mengikuti sistem, jadi diam di web dan macOS. Kembali memutar gerakan
+     yang sama terbalik; layar lain di kedalaman yang sama langsung ada;
+     dan web tidak menambah gerakan kalau browser sudah menampilkan
+     geserannya (`hasUAVisualTransition`).
+  5. Uji: `test/moves.json` mencatat tempat 15 elemen pada 36 saat di
+     tengah gerakan di Chrome. Firefox dan WebKit cocok sampai 0,6 poin,
+     dan jendela macOS sampai 1 poin. `NativeTest.passTime` menghentikan
+     jamnya.
+  6. Belum: GIF, elemen yang berpindah antar layar, dan `From`/`Toward`
+     dengan ukuran (hanya transparansi, transform dan warna).
+- **Status:** bentuk disetujui; bagian 1–4 dibuat, bagian 5 (`.app`
+  bertanda tangan) belum.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
