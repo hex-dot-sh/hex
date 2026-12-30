@@ -662,7 +662,7 @@ const TREE: &str = ".hex-files";
 /// without one. A path that leaves the package (`..`, or absolute) is an
 /// error.
 fn native_dir(text: &str) -> Result<Option<String>, String> {
-    let Some(native) = crate::manifest::parse(text)
+    let Some(native) = crate::manifest::parse_dependency(text)
         .ok()
         .and_then(|parsed| parsed.native)
     else {
