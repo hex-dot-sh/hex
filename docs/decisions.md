@@ -14135,6 +14135,30 @@ dijawab D377 (`0.1.0-pre.1`).
   menghilangkan kuncinya (D335).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
+## [2026-12-30] D459. `where` di dalam `impl`, atribut yang tipenya belum diketahui, dan field yang sedang dibuka
+- **Konteks:** temuan putaran keempat belas (type system) yang aturannya tidak
+  ditulis di spec.
+  1. Fungsi di dalam sebuah `impl` atau derive bisa menulis `where 'a: Num`
+     untuk `'a` milik `impl`-nya. Pemakainya tidak pernah diberi tahu, jadi dua
+     `string` dijumlahkan seperti angka.
+  2. `@attribute(Field) let hook = top`, dengan `top` yang tipenya baru
+     ditentukan di bawah derive: `hook` dibaca sebagai nilai dan ditulis
+     sebagai fungsi.
+  3. `Fields.map(value, (mut f) => ...)`: `f.name` dibaca sebagai field yang
+     sedang dibuka, juga sesudah `f` diberi nilai lain.
+  4. `{a: _, a: 1}` di sebuah pola: pemeriksa kelengkapan memakai yang satu,
+     kode yang dibuat memakai yang lain.
+- **Yang dibuat:** keempatnya error yang jelas.
+  1. `where` di fungsi di dalamnya hanya boleh meminta yang sudah diminta
+     `impl` atau derive-nya. Di fungsi biasa tidak berubah: permintaannya
+     menjadi permintaan fungsi luarnya.
+  2. Tipe atribut harus diketahui di tempat ia ditulis; saran errornya menulis
+     tipenya.
+  3. Field dan constructor yang sedang dibuka tidak bisa `mut`; akumulator
+     `Fields.fold` tetap bisa. Sarannya `let mut other = f`.
+  4. Satu field sekali saja di sebuah pola, sama dengan di record.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
 ## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
 - **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
   dengan "Can't handle guaranteed tail call under win64 yet", juga untuk

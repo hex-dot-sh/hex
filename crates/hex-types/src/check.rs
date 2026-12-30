@@ -464,6 +464,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         derive: None,
         derive_selves: HashMap::new(),
         derive_fields: HashSet::new(),
+        impl_vars: Vec::new(),
         derive_optional: HashMap::new(),
         derive_requests: Vec::new(),
         derive_scopes: Vec::new(),
@@ -829,6 +830,8 @@ struct Checker<'a> {
     /// The `'field` of each function given to an intrinsic, which no `let`
     /// generalizes.
     derive_fields: HashSet<TyVar>,
+    /// The type variables of the `impl` whose operations are checked now.
+    impl_vars: Vec<TyVar>,
     /// For each derive block, by its trait's span: whether some intrinsic
     /// takes optional fields whole, and whether some takes them through
     /// `~optional`.
@@ -2343,6 +2346,10 @@ impl Checker<'_> {
             type_vars,
             index,
         } = state;
+        self.impl_vars.clear();
+        for ty in type_vars.values() {
+            collect_vars(ty, &mut self.impl_vars);
+        }
         self.type_vars = type_vars;
         let mut members: Vec<(DefId, DefId)> = Vec::new();
         for item in items {
@@ -4091,8 +4098,22 @@ impl Checker<'_> {
             unreachable!("found a record type")
         };
         let map = decl.args_map(&args);
-        for field in fields {
+        for (i, field) in fields.iter().enumerate() {
             let text = &field.name.text;
+            if let Some(first) = fields[..i].iter().find(|f| f.name.text == *text) {
+                self.report(
+                    Diagnostic::error(
+                        format!("field `{text}` is in this pattern twice"),
+                        field.name.span,
+                    )
+                    .with_label("named again here")
+                    .with_secondary(first.name.span, "first named here")
+                    .with_help(format!(
+                        "name `{text}` once: `{text}: pattern as name` both looks at the value \
+                         and names it"
+                    )),
+                );
+            }
             let field_ty = match declared.iter().find(|f| f.name == *text) {
                 Some(f) => {
                     let t = substitute(&f.ty, &map);
@@ -7793,6 +7814,9 @@ impl Checker<'_> {
             if let Some(t) = Trait::from_name(&name) {
                 if let Some(id) = self.res.uses.get(&bound.var.span) {
                     if let Type::Var(var) = self.rigid(*id) {
+                        if !self.subst.has(var, t) {
+                            self.not_promised(var, bound, &name);
+                        }
                         self.subst.add_bound(var, t);
                     }
                 }
@@ -7804,6 +7828,9 @@ impl Checker<'_> {
                 if let Some(id) = self.res.uses.get(&bound.var.span) {
                     let level = self.rigid_level(*id);
                     if let Type::Var(var) = self.rigid(*id) {
+                        if !self.subst.declared(var).iter().any(|(t, _)| *t == trait_id) {
+                            self.not_promised(var, bound, &name);
+                        }
                         let args = self.bound_args(trait_id, level);
                         self.subst.add_declared(var, trait_id, args);
                     }
@@ -7816,6 +7843,29 @@ impl Checker<'_> {
             }
             self.not_in_where(&name, path.span);
         }
+    }
+
+    /// Reports a `where` that asks a trait of a type variable of the `impl`
+    /// or the derive around it, which does not ask for it: every type that
+    /// has the trait would need it, and none was told.
+    fn not_promised(&mut self, var: TyVar, bound: &Bound, asked: &str) {
+        let around = if self.derive_fields.contains(&var) {
+            "derive"
+        } else if self.impl_vars.contains(&var) {
+            "impl"
+        } else {
+            return;
+        };
+        let name = &bound.var.text;
+        let help = self.where_help(name, asked);
+        self.report(
+            Diagnostic::error(
+                format!("the `{around}` around this does not ask `{name}` for `{asked}`"),
+                bound.var.span,
+            )
+            .with_label(format!("`{name}` is the {around}'s, not this function's"))
+            .with_help(help),
+        );
     }
 
     /// `where 'a: Iterable` or `From`: their arguments cannot be written

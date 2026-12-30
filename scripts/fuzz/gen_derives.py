@@ -272,14 +272,27 @@ class Program:
             parts = [a.read(inside) for a in self.attributes if inside or self.readable(a)]
             reads[inside] = "`${f.name} ${f.optional} ${[f.value]} " + " ".join(parts) + "`"
 
-        def walk(value):
+        def folds(line):
+            if not steady:
+                return f"(all, f) => all->Array.concat([{line}])"
+            last = random.choice(["all", "return all"])
+            return f"(mut all, f) => {{\n      all->Array.push({line})\n      {last}\n    }}"
+
+        def walk(value, head):
+            """The function that shows `value`, after the line `head`."""
+            nonlocal steady
             if random.random() < .5:
                 more = f",\n      ~optional=f => {reads[True]}" if self.optional else ""
-                return f"Fields.map({value},\n      f => {reads[False]}{more})"
-            more = (f",\n      ~optional=(all, f) => all->Array.concat([{reads[True]}])"
-                    if self.optional else "")
-            return (f"Fields.fold({value}, [],\n      (all, f) => all->Array.concat([{reads[False]}])"
-                    f"{more})")
+                return (f"[`{head}`]->Array.concat(Fields.map({value},\n      f => {reads[False]}"
+                        f"{more}))")
+            # A fold that changes what it was given leaves the start as it is.
+            steady = random.random() < .6
+            more = f",\n      ~optional={folds(reads[True])}" if self.optional else ""
+            start = random.choice(["start", "[]"])
+            return (f"{{\n    let start = [`{head}`]\n"
+                    f"    let all = Fields.fold({value}, {start},\n      {folds(reads[False])}{more})\n"
+                    f"    start->Array.concat(all{'->Array.slice(1, 99)' if start == 'start' else ''})\n  }}")
+        steady = False
         shared = [a.declared() for a in self.attributes] + [
             "  @attribute(Type)\n  let whole = (f: 'field => int): ('field => int) => f"]
         whole = "${[self.attrs.whole->Option.map(g => g(value))]}"
@@ -290,12 +303,12 @@ class Program:
             "let adder = (n: int) => (m: int) => n + m",
             "pub trait Look = { let look: self => array<string> }",
             "pub derive Look for record where 'field: Show = {", *shared,
-            f"  let look = value =>\n    [`{whole}`]->Array.concat({walk('value')})",
+            f"  let look = value => {walk('value', whole)}",
             "}",
             "pub derive Look for variant where 'field: Show = {", *shared,
             "  @attribute(Constructor)\n  let part = around",
-            "  let look = value => Constructors.match(value, c =>\n"
-            f"    [`{whole} ${{c.name}} ${{[c.attrs.part]}}`]->Array.concat({walk('c')}))",
+            "  let look = value => Constructors.match(value, c => "
+            f"{walk('c', whole + ' ${c.name} ${[c.attrs.part]}')})",
             "}", ""])
 
     def readable(self, attribute):

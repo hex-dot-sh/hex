@@ -464,9 +464,11 @@ impl Builder<'_, '_> {
             Type::Fun(params, ret) => (params.into_iter().map(|p| p.ty).collect(), *ret),
             _ => (Vec::new(), Type::Error),
         };
-        let patterns: Vec<&Pattern> = (function.params.iter())
+        let patterns: Vec<(&Pattern, bool)> = (function.params.iter())
             .filter_map(|p| match &p.kind {
-                ParamKind::Positional { pattern, .. } => Some(pattern),
+                ParamKind::Positional {
+                    pattern, mutable, ..
+                } => Some((pattern, *mutable)),
                 _ => None,
             })
             .collect();
@@ -475,12 +477,21 @@ impl Builder<'_, '_> {
         // `switch` reuses the variable a name already has (or-patterns).
         let outer_locals = self.locals.clone();
         let (acc_pattern, f_pattern) = match (acc, patterns.as_slice()) {
-            (Some(_), [acc, f]) => (Some(*acc), Some(*f)),
-            (None, [f]) => (None, Some(*f)),
+            (Some(_), [acc, (f, _)]) => (Some(*acc), Some(*f)),
+            (None, [(f, _)]) => (None, Some(*f)),
             _ => (None, None),
         };
-        if let (Some(pattern), Some(acc)) = (acc_pattern, acc) {
+        if let (Some((pattern, mutable)), Some(acc)) = (acc_pattern, acc) {
             let ty = param_tys.first().cloned().unwrap_or(Type::Error);
+            // `mut acc` changes in place, and the variable that it is may
+            // have another name, which keeps its value.
+            let acc = if mutable {
+                let own = self.var(self.vars[acc.0 as usize]);
+                self.push(Stmt::Assign(own, acc));
+                own
+            } else {
+                acc
+            };
             self.bind_pattern(pattern, acc, &ty);
         }
         let mut bound = None;

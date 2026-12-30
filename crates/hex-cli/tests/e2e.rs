@@ -35431,6 +35431,69 @@ derive Op for record where 'field: Show = {
 }
 
 #[test]
+fn a_fold_over_fields_leaves_its_start_alone() {
+    // `mut acc` was the start itself for the first field: a variable of the
+    // derive changed with it, to another value of the type that asks.
+    let run = run(
+        "foldstart",
+        r#"trait Names = { let names: (self, array<string>) => array<array<string>> }
+derive Names for record = {
+  let names = (value, start) => {
+    let out = Fields.fold(value, start, (mut acc, f) => {
+      acc->Array.push(f.name)
+      acc
+    })
+    let more = Fields.fold(value, start, (mut acc, f) => {
+      if f.index == 0 { return [f.name] }
+      acc->Array.push(`${f.index}`)
+      acc
+    })
+    [start, out, more]
+  }
+}
+trait Tell = { let tell: self => string }
+impl Tell for int = { let tell = n => `${n}` }
+impl Tell for string = { let tell = s => s }
+trait Walk = { let walk: (self, self) => array<string> }
+derive Walk for variant where 'field: Tell = {
+  let walk = (value, other) => {
+    let mut seen = []
+    let _ = Constructors.match(value, c =>
+      Fields.fold(c, value, (mut acc, f) => {
+        acc = other
+        seen->Array.push(Tell.tell(f.value))
+        acc
+      }))
+    seen
+  }
+}
+@deriving(Names)
+type user = {id: int, name: string, tags: array<string>}
+@deriving(Walk)
+type t = A(int, int) | B(string, string)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let base = ["base"]
+  Console.log(Names.names({id: 1, name: "a", tags: []}, base))
+  Console.log(base)
+  let (a, b) = (A(1, 2), B("one that is long enough", "another that is long enough"))
+  Console.log((Walk.walk(a, b), Walk.walk(b, a)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (run.stderr.as_str(), run.stdout.as_str()),
+        (
+            "",
+            "[[\"base\"], [\"base\", \"id\", \"name\", \"tags\"], [\"id\", \"1\", \"2\"]]\n\
+             [\"base\"]\n\
+             ([\"1\", \"2\"], [\"one that is long enough\", \"another that is long enough\"])\n"
+        )
+    );
+}
+
+#[test]
 fn a_type_may_be_taken_to_itself() {
     // `f` asks for `'a: Into<'a>`: the `'a` in the argument was asked for
     // the same again, without end, and `(int, int)` then had no `Into`, or

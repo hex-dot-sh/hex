@@ -999,6 +999,11 @@ impl Subst {
         self.vars[var.0 as usize].traits
     }
 
+    /// Whether what is asked of `var` gives it the built-in trait `t`.
+    pub fn has(&self, var: TyVar, t: Trait) -> bool {
+        first_missing(Traits::of(&[t]), self.traits(var)).is_none()
+    }
+
     /// Records that the annotation variable `var` implements the declared
     /// trait `t`, as its `where` says (T100).
     pub fn add_declared(&mut self, var: TyVar, t: DefId, args: Vec<Type>) {
@@ -1545,16 +1550,12 @@ impl Subst {
     }
 
     pub fn unify(&mut self, a: &Type, b: &Type) -> Result<(), Mismatch> {
-        let a = self.shallow(a);
-        let b = self.shallow(b);
+        let a = self.taken(a);
+        let b = self.taken(b);
         match (&a, &b) {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
-                if let Some((_, ty)) = self.taking.iter().find(|(v, _)| v == var) {
-                    let ty = ty.clone();
-                    return self.unify(&ty, other);
-                }
                 let level = self.vars[var.0 as usize].level;
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
@@ -1588,6 +1589,9 @@ impl Subst {
                 }
                 self.taking.truncate(taken);
                 self.keys = keys;
+                // What was asked may have found the variable in a type of an
+                // outer level, and `other` is that type's from now on.
+                let level = self.vars[var.0 as usize].level;
                 if answered > 0 && result.is_ok() && self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
@@ -1635,6 +1639,20 @@ impl Subst {
                 (None, None) => Err(Mismatch::Types),
             },
         }
+    }
+
+    /// [`Subst::shallow`], where a variable that is taking a type is that type
+    /// already ([`Subst::taking`]).
+    fn taken(&mut self, ty: &Type) -> Type {
+        let mut ty = self.shallow(ty);
+        while let Type::Var(var) = &ty {
+            let Some((_, taken)) = self.taking.iter().find(|(v, _)| v == var) else {
+                break;
+            };
+            let taken = taken.clone();
+            ty = self.shallow(&taken);
+        }
+        ty
     }
 
     /// [`Subst::unify`] of two arguments that are a `key`, or not.

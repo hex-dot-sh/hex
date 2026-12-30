@@ -6652,3 +6652,253 @@ error: the type of `Http.client(...)` is not known
   = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
 "#);
 }
+
+#[test]
+fn a_type_that_an_outer_variable_took_is_not_generic() {
+    // `same` asks for `'a: Conv<'a>`, which made what `last` keeps the type of
+    // `w`, through a variable on its way to it whose level was read before:
+    // `swap` stayed generic, and gave the `int` it kept as a `string`.
+    let program = |ty: fn(&str) -> String, same: &str| {
+        dump(&format!(
+            r#"trait Conv<'k> = {{ let conv: self => 'k }}
+impl Conv<{}> for int = {{ let conv = v => {same} }}
+impl Conv<{}> for string = {{ let conv = v => {same} }}
+let last = Shared.make(None)
+let same = v => Conv.conv(v) == {same}
+let swap = w => {{
+  let before = Shared.get(last)
+  last->Shared.update(_ => Some(Conv.conv(w)))
+  let _ = same(w)
+  before
+}}
+let one = swap(1)
+let other = swap("a")
+"#,
+            ty("int"),
+            ty("string")
+        ))
+    };
+    let itself = program(str::to_string, "v");
+    let inside = program(|of| format!("array<{of}>"), "[v]");
+    insta::assert_snapshot!([itself, inside].join("\n"), @r#"
+last: Shared.t<option<int>>
+same: 'a => bool where 'a: Eq, 'a: Conv
+swap: int => option<int>
+one: option<int>
+other: option<int>
+
+error: mismatched types
+  --> test.hex:13:18
+   |
+12 | let one = swap(1)
+   |           ---- this use gives `swap` the type `int => option<int>`
+13 | let other = swap("a")
+   |             ---- the parameter's type comes from here
+   |                  ^^^ expected `int`, found `string`
+
+last: Shared.t<option<array<int>>>
+same: 'a => bool where 'a: Eq, 'a: Conv
+swap: int => option<array<int>>
+one: option<array<int>>
+other: option<array<int>>
+
+error: mismatched types
+  --> test.hex:13:18
+   |
+12 | let one = swap(1)
+   |           ---- this use gives `swap` the type `int => option<array<int>>`
+13 | let other = swap("a")
+   |             ---- the parameter's type comes from here
+   |                  ^^^ expected `int`, found `string`
+"#);
+}
+
+#[test]
+fn a_variable_may_go_to_one_that_is_itself() {
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+let same = v => Conv.conv(v) == v
+let both = w => Conv.conv(w) == w && same(w)
+let nested = w => same(w) && both(w) && same(Conv.conv(w))
+"#), @r#"
+same: 'a => bool where 'a: Eq, 'a: Conv
+both: 'a => bool where 'a: Eq, 'a: Conv
+nested: 'a => bool where 'a: Eq, 'a: Conv
+"#);
+}
+
+#[test]
+fn the_type_of_an_attribute_is_known_where_it_is_written() {
+    // What `top` is was found below the derive: `hook` was read as a value
+    // and written as a function, and a `string` was called.
+    insta::assert_snapshot!(dump(r#"trait Zero = { let zero: () => self }
+impl Zero for int => string = { let zero = () => n => `rule ${n}` }
+let top = Zero.zero()
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let hook = top
+  let look = value => Fields.map(value, f => `${f.attrs.hook->Option.isSome}`)
+}
+let first: int => string = top
+@deriving(Look)
+type item = {@hook(3) size: int}
+"#), @r#"
+top: _
+first: int => string
+
+error: the type of the attribute `hook` is not known here
+ --> test.hex:7:7
+  |
+7 |   let hook = top
+  |       ^^^^ nothing before this says what it is
+  |
+  = help: write its type, as in `let hook: string = ...`
+"#);
+    // Known above it, or written on it.
+    insta::assert_snapshot!(dump(r#"trait Zero = { let zero: () => self }
+impl Zero for int => string = { let zero = () => n => `rule ${n}` }
+let top = Zero.zero()
+let first: int => string = top
+let later = Zero.zero()
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let hook = top
+  @attribute(Field)
+  let mark: int => string = later
+  let look = value => Fields.map(value, f => `${f.attrs.hook} ${f.attrs.mark}`)
+}
+@deriving(Look)
+type item = {@hook(3) @mark(4) size: int}
+"#), @r#"
+top: int => string
+first: int => string
+later: int => string
+"#);
+}
+
+#[test]
+fn a_where_in_an_impl_asks_for_no_more_than_the_impl() {
+    // A function in it asked more of the type of the `impl` or the derive,
+    // whose users were not told: two texts were added up as numbers.
+    insta::assert_snapshot!(dump(r#"trait Sum = { let sum: self => string }
+derive Sum for record where 'field: Show = {
+  let sum = value =>
+    Fields.map(value, f => {
+      let double = (x: 'field): 'field where 'field: Num => x + x
+      `${double(f.value)}`
+    })->Array.join(",")
+}
+@deriving(Sum)
+type item = {name: string, n: int}
+type box<'a> = {v: 'a}
+impl Sum for box<'a> = {
+  let sum = b => {
+    let shown = (y: 'a): string where 'a: Sum => Sum.sum(y)
+    shown(b.v)
+  }
+}
+"#), @r#"
+error: the `derive` around this does not ask `'field` for `Num`
+ --> test.hex:5:46
+  |
+5 |       let double = (x: 'field): 'field where 'field: Num => x + x
+  |                                              ^^^^^^ `'field` is the derive's, not this function's
+  |
+  = help: add `where 'field: Num` after the head of the derive
+
+error: the `impl` around this does not ask `'a` for `Sum`
+  --> test.hex:14:39
+   |
+14 |     let shown = (y: 'a): string where 'a: Sum => Sum.sum(y)
+   |                                       ^^ `'a` is the impl's, not this function's
+   |
+   = help: add `where 'a: Sum` after the type of the `impl`
+"#);
+    // What the `impl` asks for, and what comes with it, may be asked again.
+    insta::assert_snapshot!(dump(r#"type box<'a> = {v: 'a}
+trait Same = { let same: (self, self) => bool }
+trait Double = { let double: self => string }
+impl Same for box<'a> where 'a: Ord, 'a: Double = {
+  let same = (a, b) => {
+    let eq = (x: 'a, y: 'a): bool where 'a: Eq => x == y
+    let show = (x: 'a): string where 'a: Double => Double.double(x)
+    let other = (x: 'b): string where 'b: Show => `${x}`
+    eq(a.v, b.v) && show(a.v) == other(1)
+  }
+}
+"#), @"");
+}
+
+#[test]
+fn a_pattern_names_a_field_once() {
+    // The check that every value has a case took the last of the two, and the
+    // code the first.
+    insta::assert_snapshot!(dump(r#"type point = {a: int, b: int}
+let f = (p: point) => switch p {
+| {a: _, a: 1} => "one"
+}
+let g = ({b, b: again}: point) => b + again
+"#), @r#"
+f: point => string
+g: point => int
+
+error: field `a` is in this pattern twice
+ --> test.hex:3:10
+  |
+3 | | {a: _, a: 1} => "one"
+  |    - first named here
+  |          ^ named again here
+  |
+  = help: name `a` once: `a: pattern as name` both looks at the value and names it
+
+error: field `b` is in this pattern twice
+ --> test.hex:5:14
+  |
+5 | let g = ({b, b: again}: point) => b + again
+  |           - first named here
+  |              ^ named again here
+  |
+  = help: name `b` once: `b: pattern as name` both looks at the value and names it
+"#);
+}
+
+#[test]
+fn the_field_at_hand_is_no_variable() {
+    // `f.name` was read as what the field was, whatever `f` had become.
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<string> }
+derive Look for record = {
+  let look = value => {
+    let names = Fields.map(value, (mut f) => {
+      f = {...f, name: "changed"}
+      f.name
+    })
+    Fields.fold(value, names, (mut acc, f) => {
+      let mut other = f
+      other = {...other, name: "changed"}
+      acc->Array.push(other.name)
+      acc
+    })
+  }
+}
+derive Look for variant = {
+  let look = value => Constructors.match(value, (mut c) => [c.name])
+}
+"#), @r#"
+error: `f` cannot be `mut` in the function given to `Fields.map`
+ --> test.hex:4:40
+  |
+4 |     let names = Fields.map(value, (mut f) => {
+  |                                        ^ known while compiling, so it cannot change
+  |
+  = help: write `f` without `mut`, and change a variable of your own: `let mut other = f`
+
+error: `c` cannot be `mut` in the function given to `Constructors.match`
+  --> test.hex:17:54
+   |
+17 |   let look = value => Constructors.match(value, (mut c) => [c.name])
+   |                                                      ^ known while compiling, so it cannot change
+   |
+   = help: write `c` without `mut`, and change a variable of your own: `let mut other = c`
+"#);
+}

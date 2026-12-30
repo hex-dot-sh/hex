@@ -464,6 +464,7 @@ impl Checker<'_> {
                         }
                     }
                     self.type_vars.remove(&decl.field_type);
+                    self.attribute_is_known(id, name);
                     continue;
                 }
                 if !attribute {
@@ -521,6 +522,32 @@ impl Checker<'_> {
             );
         }
         self.derive = None;
+    }
+
+    /// Reports the attribute `id` of a derive when nothing says yet what it
+    /// is, as one that names a value whose type is found further down: it is
+    /// written and read in one way as a function, and in another as any other
+    /// value.
+    fn attribute_is_known(&mut self, id: Option<DefId>, name: &Name) {
+        let Some(scheme) = id.and_then(|id| self.out.def_types.get(&id)).cloned() else {
+            return;
+        };
+        let Type::Var(var) = self.subst.shallow(&scheme.ty) else {
+            return;
+        };
+        if scheme.vars.contains(&var) {
+            return;
+        }
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("the type of the attribute `{text}` is not known here"),
+                name.span,
+            )
+            .with_label("nothing before this says what it is")
+            .with_help(format!("write its type, as in `let {text}: string = ...`")),
+        );
+        self.subst.settle(var, Type::Error);
     }
 
     fn attribute_of_derive(&mut self, attribute: bool) {
@@ -739,13 +766,7 @@ impl Checker<'_> {
         let out = self.subst.fresh();
         let name = format!("Constructors.{}", intrinsic.name());
         let each = if let ExprKind::Function(lambda) = &function.kind {
-            let param = match lambda.params.first().map(|p| &p.kind) {
-                Some(ParamKind::Positional { pattern, .. }) => match &pattern.kind {
-                    PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
-                    _ => None,
-                },
-                _ => None,
-            };
+            let param = self.at_hand(lambda, &name);
             let constructor = match self.core_def("Constructors", Ns::Type, "constructor") {
                 Some(id) => Type::Con(TyCon::Named(id), Vec::new()),
                 None => Type::Error,
@@ -879,6 +900,36 @@ impl Checker<'_> {
         Some(Type::Error)
     }
 
+    /// The last parameter of the function `lambda` given to the intrinsic
+    /// `name`: the field or the constructor that it is unrolled for. That is
+    /// known while compiling, so it is no variable to give another value.
+    fn at_hand(&mut self, lambda: &Function, name: &str) -> Option<DefId> {
+        let (pattern, mutable) = lambda.params.iter().rev().find_map(|p| match &p.kind {
+            ParamKind::Positional {
+                pattern, mutable, ..
+            } => Some((pattern, *mutable)),
+            _ => None,
+        })?;
+        let PatternKind::Var(param) = &pattern.kind else {
+            return None;
+        };
+        if mutable {
+            let text = &param.text;
+            self.report(
+                Diagnostic::error(
+                    format!("`{text}` cannot be `mut` in the function given to `{name}`"),
+                    param.span,
+                )
+                .with_label("known while compiling, so it cannot change")
+                .with_help(format!(
+                    "write `{text}` without `mut`, and change a variable of your own: \
+                     `let mut other = {text}`"
+                )),
+            );
+        }
+        self.res.bindings.get(&param.span).copied()
+    }
+
     /// The function `function` given to an intrinsic, checked with a
     /// `'field` of its own; `out` is what it gives (the error type for
     /// `tryBuild`), and `sees` the fields it is given. Its `'field`, unless
@@ -951,16 +1002,7 @@ impl Checker<'_> {
         let expected = Type::Fun(params, Box::new(ret));
         let errors = self.out.diagnostics.len();
         let f = match &function.kind {
-            ExprKind::Function(lambda) => (lambda.params.iter())
-                .rev()
-                .find_map(|p| match &p.kind {
-                    ParamKind::Positional { pattern, .. } => Some(pattern),
-                    _ => None,
-                })
-                .and_then(|pattern| match &pattern.kind {
-                    PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
-                    _ => None,
-                }),
+            ExprKind::Function(lambda) => self.at_hand(lambda, name),
             _ => None,
         };
         self.derive_next = Some(Unroll::Field {
@@ -1782,7 +1824,11 @@ impl Checker<'_> {
             }
             // By its own type, which no file sees more of: an `opaque` alias
             // of a function is a value.
-            let called = matches!(self.subst.shallow(&scheme.ty), Type::Fun(..));
+            let own = self.subst.shallow(&scheme.ty);
+            if own == Type::Error {
+                continue;
+            }
+            let called = matches!(own, Type::Fun(..));
             let ty = substitute(&scheme.ty, &fresh);
             if let (Some(field_ty), Some(var)) = (&field_ty, self.derive_attr_vars.get(&attr.def)) {
                 let wanted = fresh.get(var).cloned().unwrap_or(Type::Var(*var));
