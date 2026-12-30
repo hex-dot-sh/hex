@@ -13370,8 +13370,17 @@ dijawab D377 (`0.1.0-pre.1`).
   2. `~onRefresh` di macOS datang dari Command-R dan menu View > Refresh
      (disetujui Damaera), karena di Mac orang tidak menarik daftar ke bawah.
      Semua daftar yang terlihat dan tidak sedang memuat mendapatnya.
-- **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel
-  dan muat ulang dibuat.
+- **`Share` dan `~onLayout`** (2026-12-30), tanpa API baru di `Ui`:
+  1. `Share.share` membuka menu bagikan milik macOS di tempat tombolnya
+     ditekan. Menutup menu atau surat berarti `DismissedAction`.
+  2. `~onLayout` memberi angka yang sama dengan web: dari tepi luar kotak di
+     sekitarnya, dibulatkan, tanpa `Transform`, dan hanya kalau berubah.
+  3. `Ui.NativeTest.share` menjawab menu itu dalam uji, tanpa membukanya.
+  4. Kesalahan yang diperbaiki: ukuran persen di dalam `scrollView` dihitung
+     dari panjang isinya, bukan dari yang terlihat.
+  5. Belum ada: `~isPagingEnabled` dan `~snapToInterval`.
+- **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel,
+  muat ulang, `Share` dan `~onLayout` dibuat.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
