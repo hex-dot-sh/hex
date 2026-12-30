@@ -88,6 +88,39 @@ pub(crate) fn keep_alive(stream: &TcpStream, on: bool, seconds: Option<i32>) {
     }
 }
 
+/// Whether something that was written to `stream` has not come to the other
+/// side yet, as far as the system tells.
+#[cfg(unix)]
+pub(crate) fn is_unsent(stream: &TcpStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut left: libc::c_int = 0;
+    #[cfg(target_os = "macos")]
+    let asked = {
+        let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: an int option of the socket of a live stream, into `left`.
+        unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NWRITE,
+                (&raw mut left).cast(),
+                &raw mut size,
+            )
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    // SAFETY: asks the socket of a live stream for an int, into `left`.
+    let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut left) };
+    asked == 0 && left > 0
+}
+
+/// Whether something that was written to `stream` has not come to the other
+/// side yet: Windows does not tell.
+#[cfg(windows)]
+pub(crate) fn is_unsent(_stream: &TcpStream) -> bool {
+    false
+}
+
 /// The soft limit of open descriptors.
 #[cfg(unix)]
 pub(crate) fn descriptor_limit() -> libc::rlim_t {
@@ -301,5 +334,32 @@ fn errno_clear() {
         #[cfg(not(target_os = "macos"))]
         let errno = libc::__errno_location();
         *errno = 0;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn a_stream_is_unsent_until_the_other_side_has_taken_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        taken.set_nonblocking(true).unwrap();
+        let mut stream = TcpStream::from_std(taken);
+        assert!(!is_unsent(&stream));
+        let mut sent = 0;
+        while let Ok(n) = stream.write(&[b'x'; 65536]) {
+            sent += n;
+        }
+        assert!(is_unsent(&stream), "{sent} bytes and all have come");
+        client.read_exact(&mut vec![0; sent]).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while is_unsent(&stream) {
+            assert!(std::time::Instant::now() < until, "some never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }

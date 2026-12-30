@@ -883,8 +883,19 @@ impl Conn {
     /// Reads what has come into `buf`, without waiting; gives whether there
     /// was something.
     fn fill_now(&mut self) -> bool {
-        // Before the read, which a spent budget would keep from its try.
-        may_go_on(None) != Wait::Cancelled && self.fill(Instant::now()).is_ok()
+        // Each try with a new budget, as a spent one ends a read that is not
+        // to wait. Over TLS a try may spend it on the record alone, and then
+        // the next one finds what was in it.
+        for _ in 0..2 {
+            if may_go_on(None) == Wait::Cancelled {
+                return false;
+            }
+            match self.fill(Instant::now()) {
+                Err(Stop::TimedOut) => {}
+                read => return read.is_ok(),
+            }
+        }
+        false
     }
 
     /// Whether something of a next request is here already.
@@ -1012,8 +1023,12 @@ fn connection(
     // scope that every connection shares (T456). Cancelling the server's
     // work cancels it too.
     let work = state.work.child();
+    // From one request to the next that has come: a server that stops would
+    // otherwise find no one busy in between, and end its grace time.
+    let mut busy = None;
     loop {
         if conn.buf.is_empty() {
+            busy = None;
             let deadline = if first {
                 first_deadline
             } else {
@@ -1053,7 +1068,7 @@ fn connection(
             }
             return;
         }
-        let _busy = Busy::new(state);
+        busy.get_or_insert_with(|| Busy::new(state));
         let head_deadline = is_first.then_some(first_deadline);
         let keep = work.run(|| request(&mut conn, state, limits, handler, head_deadline, &idle));
         match keep {
@@ -1428,6 +1443,62 @@ mod tests {
         }
         // The first was asked twice.
         assert_eq!(*answers.lock().unwrap(), [2, 1, 1]);
+    }
+
+    /// Over TLS the record is read first, and then what is in it. A budget
+    /// spent by the first ended the read, and a server that stopped lost the
+    /// request.
+    #[test]
+    fn what_has_come_over_tls_is_read_whatever_is_left_of_the_budget() {
+        use crate::tls::{client_config, handshake, server_config, Step};
+        const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
+        const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
+        const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let to = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(to).unwrap();
+            let (taken, _) = listener.accept().unwrap();
+            for stream in [&client, &taken] {
+                stream.set_nonblocking(true).unwrap();
+            }
+            let mut stream = TcpStream::from_std(taken);
+            let registration =
+                register(&mut stream, Interest::READABLE | Interest::WRITABLE).unwrap();
+            let config = Arc::new(server_config(KEY, CERT, "").unwrap());
+            let served = rustls::ServerConnection::new(config).unwrap();
+            let config = Arc::new(client_config(CA, Vec::new(), true).unwrap());
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let asks = rustls::ClientConnection::new(config, name).unwrap();
+            let (mut served, mut asks) = (served.into(), rustls::Connection::Client(asks));
+            loop {
+                let one = handshake(&mut asks, &client);
+                let other = handshake(&mut served, &stream);
+                if let (Step::Ready(_), Step::Ready(_)) = (one, other) {
+                    break;
+                }
+            }
+            let mut conn = Conn {
+                stream: Some(stream),
+                registration,
+                buf: Vec::new(),
+                tls: Some(Box::new(served)),
+            };
+            for left in [0, 200, 400, 700, 1000, 5000] {
+                asks.writer().write_all(b"GET").unwrap();
+                asks.write_tls(&mut client).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+                crate::task::charge(1 + crate::task::BUDGET);
+                assert!(crate::task::give_way());
+                crate::task::charge(crate::task::BUDGET - left);
+                assert!(conn.fill_now(), "with {left} left");
+                assert_eq!(conn.buf, b"GET");
+                conn.buf.clear();
+                assert!(!conn.fill_now());
+            }
+        })
+        .unwrap();
     }
 
     #[test]

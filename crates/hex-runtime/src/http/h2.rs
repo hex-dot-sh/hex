@@ -360,7 +360,8 @@ const CONNECTION_SPECIFIC: &[&str] = &[
 
 /// How long a connection that closes for a new one has to say so.
 const GOODBYE: Duration = Duration::from_millis(500);
-/// How long after an answer went out some of it may be on its way.
+/// How long after an answer went out some of it may be on its way, if the
+/// system does not say that some is ([`is_on_its_way`]).
 const ON_ITS_WAY: Duration = Duration::from_secs(5);
 /// How often a connection that closes looks whether it has waited enough for
 /// a client that says nothing.
@@ -581,7 +582,7 @@ pub(super) fn serve(
             Run::Cancelled if !matches!(closing, Closing::Stops(_)) => {
                 connection.graceful_shutdown();
                 closing = Closing::Stops(Instant::now());
-                if answered && rests.is_none_or(|since| since.elapsed() < ON_ITS_WAY) {
+                if answered && rests.is_none_or(|since| is_on_its_way(since, &stream)) {
                     busy.get_or_insert_with(|| super::Busy::new(state));
                 }
             }
@@ -589,7 +590,7 @@ pub(super) fn serve(
                 let Closing::Stops(from) = closing else {
                     continue;
                 };
-                let read = !answered || rests.is_some_and(|since| since.elapsed() >= ON_ITS_WAY);
+                let read = !answered || rests.is_some_and(|since| !is_on_its_way(since, &stream));
                 let long = from.elapsed();
                 if long >= limits.grace_time || (read && long >= super::SETTLES) {
                     break;
@@ -626,6 +627,13 @@ pub(super) fn serve(
     );
 }
 
+/// Whether some of the last answer may be on its way, which the connection had
+/// written at `since`: for a moment, and as long as the client's side has not
+/// taken all of it, as over a slow line.
+fn is_on_its_way(since: Instant, stream: &TcpStream) -> bool {
+    since.elapsed() < ON_ITS_WAY || crate::system::is_unsent(stream)
+}
+
 /// Closes a connection without a stream for a new one. GOAWAY names the last
 /// stream that was taken, so the client may send again one that is on its way.
 fn leave(
@@ -640,7 +648,7 @@ fn leave(
     let closed = std::future::poll_fn(|cx| connection.poll_closed(cx));
     let _ = block_on(closed, Some(Instant::now() + GOODBYE));
     drop(connection);
-    if idle_from.elapsed() < ON_ITS_WAY {
+    if is_on_its_way(idle_from, &stream) {
         linger(stream, registration, state, idle, false);
     }
 }
@@ -2015,18 +2023,29 @@ mod tests {
     fn a_stop_waits_until_the_answers_are_out() {
         // The server was done once its handlers were, and the program ended
         // with what was still on its way to a slow client.
-        const SIZE: usize = 12 << 20;
+        stop_while_a_client_reads(12 << 20, Duration::ZERO, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_stop_waits_for_what_the_system_still_sends() {
+        // Written more than five seconds ago, and taken to have come.
+        let (before, after) = (Duration::from_millis(5300), Duration::from_millis(2500));
+        stop_while_a_client_reads(400 << 10, before, after);
+    }
+
+    /// Stops a server `before` after its answer of `size` bytes was written, and
+    /// lets the client read only `after` that: it reads all of it.
+    fn stop_while_a_client_reads(size: usize, before: Duration, after: Duration) {
         let _lock = crate::object::test_lock();
         let asked = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
         let read = Arc::new(AtomicUsize::new(0));
-        let seen = (asked.clone(), done.clone(), read.clone());
+        let seen = (asked.clone(), read.clone());
         crate::sched::run(4, move || {
-            let (asked, done, read) = seen;
+            let (asked, read) = seen;
             let config = crate::tls::server_config(KEY, CERT, "").unwrap();
             let server = bind(0).unwrap().with_tls(&config);
             let (port, stop) = (server.port(), server.shutdown_handle());
-            let (came, ended, got) = (asked.clone(), done.clone(), read.clone());
+            let (came, got) = (asked.clone(), read.clone());
             crate::sched::spawn(move || {
                 let (stream, registration, tls) = tls_socket(port);
                 let io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
@@ -2044,11 +2063,9 @@ mod tests {
                     let _ = block_on(&mut connection, Some(soon));
                 }
                 // The handler is done, and this client reads nothing.
+                crate::reactor::sleep(before);
                 stop.shutdown();
-                crate::reactor::sleep(Duration::from_millis(500));
-                if ended.load(Ordering::Acquire) {
-                    return;
-                }
+                crate::reactor::sleep(after);
                 crate::sched::spawn(move || {
                     let _ = block_on(connection, None);
                 })
@@ -2070,16 +2087,15 @@ mod tests {
                 Response {
                     status: 200,
                     headers: Vec::new(),
-                    body: vec![b'x'; SIZE],
+                    body: vec![b'x'; size],
                 }
             });
             server.serve(Limits::default(), handler).unwrap();
-            done.store(true, Ordering::Release);
-            let whole = || read.load(Ordering::Acquire) == SIZE;
+            let whole = || read.load(Ordering::Acquire) == size;
             within(Duration::from_secs(5), whole);
         })
         .unwrap();
-        assert_eq!(read.load(Ordering::Acquire), SIZE);
+        assert_eq!(read.load(Ordering::Acquire), size);
     }
 
     #[test]
