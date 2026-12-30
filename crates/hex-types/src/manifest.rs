@@ -1378,8 +1378,8 @@ fn walk_deps(
                             *span,
                         )
                         .with_help(
-                            "add `[registry]` with `path` or `url`, or depend on a directory \
-                             with `{ path = \"../pkg\" }`",
+                            "write where the package is, `{ git = \"https://...\", tag = \"v1.0.0\" }` \
+                             or `{ path = \"../pkg\" }`, or add `[registry]` with `path` or `url`",
                         ),
                     );
                     continue;

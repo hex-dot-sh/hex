@@ -7,7 +7,7 @@ D314 menunjukkan bahwa ekstensi editor baru berguna penuh kalau `hex`
 bisa di-install. Cakupannya dijawab hari itu (D315): hanya v0.1, sesudah
 M7, tanpa binary pratinjau; repo dibuka di GitHub dan binary dibangun CI
 di sana; skrip install, Homebrew tap dan `hex upgrade`; registry statis
-di hex.sh yang hanya diisi dari repo ini. Yang belum dijawab ada di
+di hex.sh (dibatalkan 2026-12-30, D461). Yang belum dijawab ada di
 tabel "Keputusan" dan dikerjakan lebih dulu (REL0).
 
 Rencana ini terpisah dari milestone, seperti `docs/plan-docs.md` dan
@@ -77,11 +77,11 @@ apa pun.
 - `hex --version` menyebut versi, commit, tanggal dan target;
 - setiap arsip rilis dibangun CI dari tag, punya SHA-256, dan diperiksa
   skrip install dan `hex upgrade` sebelum dipasang;
-- `hex add aurelle` di paket tanpa `[registry]` mengambil dari registry
-  di hex.sh;
+- `hex add github.com/hex-dot-sh/htmx` memasang sebuah paket dari alamat
+  repo-nya (D461);
 - repo terbuka di GitHub dengan file lisensi, README untuk orang luar
   dan CI yang menjalankan test;
-- `hex.sh` menyajikan situs, `install.sh` dan registry; halaman
+- `hex.sh` menyajikan situs, `install.sh` dan daftar rilis; halaman
   `/install` menjelaskan cara memasang, memperbarui dan menghapus;
 - ekstensi editor (F7b M7) menemukan `hex` yang dipasang kedua saluran.
 
@@ -93,7 +93,7 @@ Seperti rencana lain: satu tugas kecil per kali, hanya test yang
 tersentuh yang dijalankan; `cargo test` penuh di akhir fase. Tugas yang
 menyentuh cara `hex` ditaut (REL2, REL3) memeriksa `bench/check.sh
 --stats-only` dan Linux arm64 `--quick`; cek Linux penuh di akhir F1.
-Perintah baru (`hex upgrade`) dan registry bawaan masuk spec dulu
+Perintah baru (`hex upgrade`) masuk spec dulu
 (overview, bagian tooling), baru kodenya.
 
 Yang keluar dari mesin ini tidak dikerjakan tugas mana pun tanpa
@@ -112,7 +112,7 @@ Sudah diputuskan:
 | D377 | Pratinjau pertama bernama `0.1.0-pre.1` (mengubah "tanpa pratinjau" di D315 (a), menurut D361 (f)); hak cipta "The Hex Authors" |
 | D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
 | D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
-| D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
+| D461 | Tidak ada registry di hex.sh; paket lewat alamat repo git-nya (mengubah D315 (d)) |
 | D311 | M7 sebelum v0.1 |
 | D314 | Ekstensi editor terbit begitu siap, tidak menunggu rilis ini |
 | D385 | M7 diterima sebelum ekstensi terbit; nama publisher VS Code (T439) dan pengajuan Zed, Neovim dan Helix (sisa T441) pindah ke sini, REL21 |
@@ -134,7 +134,6 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
 | Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
 | Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
-| Paket mana yang masuk registry, dan siapa pemilik sebuah nama sebelum ada registry publik | `aurelle` saja; nama lain belum bisa dipesan | REL15 |
 | Arti "0.1" bagi pemakai: apa yang boleh berubah di 0.1.x dan 0.2 | Ditulis di catatan rilis: belum stabil; 0.1.x hanya perbaikan | REL19 |
 | Alat cek lisensi dependency (`cargo deny` atau `cargo about`) sebagai alat CI | Satu alat, hanya di CI, bukan dependency crate | REL6 |
 
@@ -154,8 +153,7 @@ tag v0.1.0 di GitHub
             ├─ hex upgrade (REL12)        ──▶ mengganti ~/.hex/bin
             └─ Homebrew tap (REL13)       ──▶ prefix Homebrew
 
-hex.sh (REL17): situs (dist/), install.sh, releases/latest.json,
-                registry/ (REL15, REL16)
+hex.sh (REL17): situs (dist/), install.sh, releases/latest.json
 ```
 
 Susunan di dalam `~/.hex/bin` tetap seperti yang ditulis
@@ -472,38 +470,18 @@ dirinya; tidak ada jalur pencarian baru.
   - **Windows (2026-12-28, D407):** runtime-nya ikut di setiap arsip
     (+7,3 MB). Target Linux dan macOS belum.
 
-### F5. Registry statis (sesudah REL0; sejajar dengan F3 dan F4)
+### F5. Registry statis: tidak dikerjakan (D461)
 
-- [ ] **REL15: Registry bawaan.** Spec dulu (overview dan D72):
-  `hex.toml` tanpa `[registry]` memakai `https://hex.sh/registry/`;
-  `[registry]` sendiri tetap menang. Keputusan isi dan kepemilikan nama
-  ditulis di sini. `hex publish` tanpa `[registry]` berkata bahwa
-  registry hex.sh belum menerima paket dari luar, dan menyarankan
-  dependency git (D111) atau registry sendiri. Test: `hex add` dan
-  `hex build` terhadap registry lokal lewat variabel lingkungan; pesan
-  `hex publish` snapshot; paket dengan `[registry]` tidak berubah.
-- [ ] **REL16: Isi registry dari repo ini.** `scripts/registry.sh`
-  menjalankan `hex publish` untuk paket yang didaftar (awalnya
-  `aurelle`) ke folder yang ikut situs, dan menolak mengganti versi
-  yang sudah terbit dengan isi berbeda. `site/web` tetap memakai `path`
-  ke `site/aurelle`. Test: paket baru di folder kosong, `hex add
-  aurelle`, satu halaman yang memakai satu komponennya di-build dan
-  dijalankan; menerbitkan ulang versi yang sama dengan isi lain gagal
-  dengan pesan yang jelas.
-  - **Perhatian (2026-12-24):** arsip memuat waktu ubah dan pemilik tiap
-    file. Di satu checkout, menerbitkan ulang sekarang memberi checksum
-    yang sama (dulu tidak, kalau detiknya berbeda), tetapi checkout baru
-    memberi waktu baru, jadi isi yang sama tetap ditolak sebagai isi
-    berbeda. Kalau skrip ini jalan di CI, arsipnya harus dibuat tanpa
-    waktu dan pemilik lebih dulu.
+REL15 (registry bawaan) dan REL16 (isinya) dibatalkan Damaera, 2026-12-30:
+paket dipasang dengan alamat repo-nya, `hex add github.com/hex-dot-sh/htmx`.
 
-### F6. Situs (sesudah REL0, REL11 dan REL16)
+### F6. Situs (sesudah REL0 dan REL11)
 
 - [ ] **REL17: Host dan deploy** (DOC15). Vendor dicoba dengan `dist/`
   sungguhan: alamat tanpa `/` di akhir, `404.html` dengan status 404,
   kompresi `search.json`, dan tipe isi untuk `install.sh`. Skrip deploy
-  menyusun `dist/` situs, `install.sh`, `releases/latest.json` dan
-  `registry/`; menolak checkout kotor. Akun dan DNS oleh Damaera. Test:
+  menyusun `dist/` situs, `install.sh`, dan `releases/latest.json`;
+  menolak checkout kotor. Akun dan DNS oleh Damaera. Test:
   cek sesudah unggah membandingkan beberapa alamat dari host dengan
   `dist/`, termasuk alamat yang tidak ada dan `install.sh`; dijalankan
   dulu terhadap server lokal.
@@ -521,7 +499,7 @@ dirinya; tidak ada jalur pencarian baru.
   versi di `Cargo.toml` dan apa saja yang membacanya (`hex = "0.1"` di
   `hex.toml`, cek versi paket native), `CHANGELOG.md`, catatan rilis
   dengan arti "0.1", tag, menunggu CI, uji asap, menerbitkan draf,
-  deploy situs, tap, registry, lalu ekstensi editor yang menyebut versi
+  deploy situs, tap, lalu ekstensi editor yang menyebut versi
   minimum. Latihan penuh dengan tag latihan sampai rilis draf, yang
   lalu dihapus; tidak ada yang terbit. Selesai kalau latihan jalan dari
   awal sampai akhir tanpa langkah yang tidak tertulis.
@@ -530,7 +508,7 @@ dirinya; tidak ada jalur pencarian baru.
   penuh arm64 dan x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
   dan menyetujui perubahan tap. Sesudahnya uji asap dari alamat
   sungguhan di keempat platform: skrip install, `brew install`,
-  `hex upgrade --check`, `hex add aurelle`, dan ekstensi editor yang
+  `hex upgrade --check`, `hex add github.com/hex-dot-sh/htmx`, dan ekstensi editor yang
   menemukan `hex` (T437). CLAUDE.md, roadmap dan `/install` diperbarui.
 
 ## Urutan dan ketergantungan

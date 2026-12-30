@@ -150,7 +150,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex verify` | The spec page of each `Formal` model a package's tests check: rules and whether they hold, tables, diagrams and bounds; `--json` for programs to read; `--play` serves a page on localhost to click through each model with the real `step`; fails when a rule is broken (D267) |
 | `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |
 | `hex fmt` | One canonical formatter, no options |
-| `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository; `hex fetch` downloads them ahead, `hex update` moves branches |
+| `hex add` | Package manager with a lockfile: packages from a git repository (`hex add github.com/hex-dot-sh/htmx`), a folder, or a registry of your own; `hex fetch` downloads them ahead, `hex update` moves branches |
 | `hex publish` | Writes the package to a registry, with prebuilt native code for each target on request (`--native-targets`) |
 | `hex db` | Database migrations from the schemas written in code: `generate`, `migrate`, `push` |
 | `hex api` | From a package's route contracts: `openapi` writes the OpenAPI 3.1 document, `ts` a TypeScript client (D330) |

@@ -121,8 +121,8 @@ seperti `turso` dan `htmx`. M8 bukan lagi milestone Hex.
   D315): rilis pertama, sesudah M7 dan tanpa binary pratinjau (yang
   ditulis di M2 di atas tidak pernah terjadi). Repo dibuka di GitHub,
   binary macOS dan Linux dibangun CI di sana; dipasang dengan skrip
-  install, Homebrew tap atau `hex upgrade`; registry statis di hex.sh
-  yang hanya diisi dari repo ini; situs di-host (DOC15). Terpisah dari
+  install, Homebrew tap atau `hex upgrade`; paket lewat alamat
+  repo git, tanpa registry (D461); situs di-host (DOC15). Terpisah dari
   milestone, tugas berawalan `REL`; persiapannya tidak menunggu M7.
 - Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%
   baris, stdlib Hex 57% statement (2026-11-24). Belum milestone.

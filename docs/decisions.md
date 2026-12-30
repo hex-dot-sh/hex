@@ -14043,28 +14043,18 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D454–D459 dikosongkan untuk branch soundness.
 - **Status:** diputuskan dan dibuat; belum di `main`.
 
-## [2026-12-30] D461. Registry bawaan di hex.sh (REL15, REL16, mengubah D315 (d))
-- **Konteks:** D315 (d): registry statis di hex.sh, hanya diisi dari repo
-  ini, awalnya `aurelle`. Sesudah itu htmx (D387) dan Turso (D371) pindah ke
-  repo sendiri, dan hari ini hanya bisa dipakai lewat git.
-- **Yang tetap:** hanya Damaera yang menerbitkan, tidak ada akun dan tidak ada
-  unggahan dari luar. Paket orang lain lewat git (D111), `path`, atau
-  `[registry]` sendiri, yang tetap menang.
-- **Usulan teknis:**
-  1. Tanpa `[registry]`, compiler membaca `https://hex.sh/registry`.
-     `HEX_REGISTRY` menggantinya, untuk test dan cermin.
-  2. Berkasnya di bucket R2 yang sama dengan arsip rilis, dan `hex.sh/registry/*`
-     mengalihkan ke sana. Jadi menerbitkan paket tidak menerbitkan situs, dan
-     alamat di dalam compiler tidak berubah kalau tempatnya pindah.
-  3. `hex.lock` tetap mencatat SHA-256 setiap arsip. Arsip yang sudah terbit
-     tidak pernah diganti.
-  4. Arsip dibuat tanpa waktu ubah dan pemilik berkas, supaya checkout baru
-     memberi checksum yang sama.
-- **Pertanyaan 1, isi awal:** (a) `htmx` dan `turso`; (b) juga `aurelle`;
-  (c) hanya `aurelle`, seperti D315. **Usulan:** (a). Aurelle dibuat untuk
-  hex.sh, dan menerbitkannya berarti berjanji menjaga bentuknya.
-- **Pertanyaan 2, nama:** (a) nama tanpa pemilik (`htmx`) hanya untuk paket
-  dari tim Hex, dan paket orang lain nanti selalu `pemilik/nama`; (b) semua
-  pakai pemilik, juga milik kita (`hex-dot-sh/htmx`); (c) siapa cepat dia
-  dapat. **Usulan:** (a). Nama modul di kode sama untuk ketiganya.
-- **Status:** menunggu jawaban Damaera.
+## [2026-12-30] D461. Tidak ada registry di hex.sh; paket lewat alamat GitHub (REL15, REL16, mengubah D315 (d))
+- **Konteks:** D315 (d) merencanakan registry statis di hex.sh. Sesudah itu
+  htmx (D387) dan Turso (D371) pindah ke repo sendiri dan dipakai lewat git.
+- **Usulan waktu itu:** registry dengan `htmx` dan `turso`, berkasnya di R2.
+- **Keputusan (Damaera, 2026-12-30):** tidak ada registry dan tidak ada yang
+  di-host. Paket dipasang dengan alamat repo-nya: `hex add
+  github.com/hex-dot-sh/htmx`. REL15 dan REL16 tidak dikerjakan.
+- **Akibatnya:** nama paket tidak dimiliki siapa pun; alamat repo yang
+  membedakannya. `hex.lock` mencatat commit dan checksum isinya (D111).
+- **Yang tetap:** `[registry]` dengan `path` atau `url` milik sendiri, dan
+  `hex publish --registry` ke folder (D72).
+- **Dibuat:** `hex add https://github.com/...`, seperti disalin dari browser,
+  sama dengan bentuk pendeknya; dulu dijawab "no `[registry]`". `hex add htmx`
+  dijawab dengan alamat yang harus ditulis.
+- **Status:** diputuskan dan dibuat; belum di `main`.

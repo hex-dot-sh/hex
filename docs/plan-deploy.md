@@ -266,7 +266,7 @@ GitHub (push ke main)
 
 Tugas `REL` di bawah ini ada di `docs/plan-release.md` dan dicentang di
 sana. Yang ditunda tetap ditunda: Homebrew (REL13), `hex upgrade`
-(REL12), registry (REL15, REL16), notarisasi (REL10, kecuali `curl`
+(REL12), notarisasi (REL10, kecuali `curl`
 ternyata terkena Gatekeeper).
 
 - [ ] **DEP13: Binary yang bisa dipindah.** REL1 (`hex --version`

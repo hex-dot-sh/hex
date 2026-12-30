@@ -813,7 +813,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
-| `[registry]` | `path` or `url` | A registry other than the default |
+| `[registry]` | `path` or `url` | Where packages named by a version alone come from: a folder or a URL of your own. Hex has no registry of its own; packages are shared by the address of their git repository (D461) |
 | `[native]` | `crate` | Native code from Rust (below) |
 
 With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
@@ -850,10 +850,10 @@ slugify = "1.2"
 
 | Command | Does |
 | --- | --- |
-| `hex add slugify`, `hex add slugify@1.2` | Adds a package from the registry |
+| `hex add slugify`, `hex add slugify@1.2` | Adds a package from the `[registry]` of `hex.toml` |
 | `hex add --path ../utils` | Adds a folder |
 | `hex add --git <url> --tag v3.0.0 --dir v3` | Adds a commit of a git repository; `--rev` and `--branch` instead of `--tag`, and `--as`; without a ref, its highest version tag is taken |
-| `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken; `@<ref>` is a tag, then a branch, then a commit |
+| `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken; `@<ref>` is a tag, then a branch, then a commit. With `https://` in front, as a browser shows it, it is the same |
 | `hex update` | Moves the `branch` dependencies to their newest commits |
 | `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change |
 | `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` |

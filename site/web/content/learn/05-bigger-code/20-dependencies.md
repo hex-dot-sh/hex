@@ -115,11 +115,22 @@ tools = { git = "../tools", branch = "dev" }
 - `dir` names the package's folder, for a repository that holds several.
 - The repository is a URL or a folder on this machine.
 
-`hex add github.com/gofiber/fiber@v3.0.0` writes such a line. Without `@`, the highest version tag is taken.
+`hex add` writes such a line, from the address of the repository as you copy it from GitHub:
+
+```text
+$ hex add https://github.com/hex-dot-sh/htmx
+```
+
+```toml
+[dependencies]
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.2" }
+```
+
+`https://` may be left out. `@v0.0.1` at the end asks for that version; without it, the highest version tag is taken. To share a package of your own, push it to a public repository and give it a tag such as `v0.1.0`.
 
 ## A registry
 
-A registry holds published versions of packages. It is a folder or a URL, and `hex.toml` names it under `[registry]`. `hex add` then finds the newest version:
+Hex has no central registry. A company can keep one of its own: a folder or a URL that holds published versions of packages. `hex.toml` names it under `[registry]`. `hex add` then finds the newest version:
 
 ```text
 $ hex add slug

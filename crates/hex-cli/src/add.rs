@@ -27,12 +27,14 @@ Usage:
 
 Run it in a package directory. `hex add greet` adds the newest published
 release as a compatible requirement: `1.2` when that release is `1.2.3`.
-`hex add greet@2.3` adds the requirement you wrote. `hex add --path
+`hex add greet@2.3` adds the requirement you wrote. Both need a
+`[registry]` in `hex.toml`; Hex has none of its own. `hex add --path
 ../left` depends on that directory, under the name in its `hex.toml`.
 
 `hex add --git ../fiber --branch dev` reads a commit of a repository: a
 URL, or a folder on this machine. `hex add github.com/ana/hex-slugify@v1.2.0`
-is the short form for a host (the first part has a dot): `@<ref>` is
+is the short form for a host (the first part has a dot), and the address
+from a browser, with `https://`, is the same: `@<ref>` is
 looked up as a tag, then a branch, then a commit, and written as what it
 is. Without it, the highest tag like `v1.2.3` is used; a branch is never
 chosen on its own. `--dir` names the package's folder in a repository that
@@ -88,8 +90,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 Err(files) => return show(&files),
             };
             let registry = match &workspace {
-                Some(ws) => open_registry(&ws.root, ws.parsed.registry.as_ref()),
-                None => open_registry(Path::new("."), parsed.registry.as_ref()),
+                Some(ws) => open_registry(&ws.root, ws.parsed.registry.as_ref(), package),
+                None => open_registry(Path::new("."), parsed.registry.as_ref(), package),
             };
             let registry = match registry {
                 Ok(registry) => registry,
@@ -229,8 +231,10 @@ struct Added {
 }
 
 /// The first part of `spec`, before any `/` and `@`, has a dot: a host
-/// (D139 c). A package of the registry has none.
+/// (D139 c). A package of the registry has none. The address of a page, as a
+/// browser shows it, is the same with `https://` in front (D461).
 fn is_host_form(spec: &str) -> bool {
+    let spec = spec.strip_prefix("https://").unwrap_or(spec);
     let first = spec.split(['/', '@']).next().unwrap_or("");
     first.contains('.') && !first.starts_with('.') && spec.contains('/')
 }
@@ -336,13 +340,15 @@ fn parse_git_args(args: &[String]) -> Result<Request, String> {
                             `github.com/ana/hex-slugify@v1.2.0`"
                     .into());
             }
-            match spec.rsplit_once('@') {
-                Some((url, at)) if !at.is_empty() && !url.is_empty() => {
-                    (format!("https://{url}"), Some(at.to_string()))
+            let place = spec.strip_prefix("https://").unwrap_or(&spec);
+            let (place, at) = match place.rsplit_once('@') {
+                Some((place, at)) if !at.is_empty() && !place.is_empty() => {
+                    (place, Some(at.to_string()))
                 }
                 Some(_) => return Err(format!("`{spec}` is not `host/path` or `host/path@ref`")),
-                None => (format!("https://{spec}"), None),
-            }
+                None => (place, None),
+            };
+            (format!("https://{}", place.trim_end_matches('/')), at)
         }
         (None, None) => return Err("`--git` needs a URL or a folder".into()),
     };
@@ -536,11 +542,10 @@ fn split_lines(text: &str) -> Vec<String> {
 fn open_registry(
     dir: &Path,
     registry: Option<&hex_types::manifest::RegistryDecl>,
+    package: &str,
 ) -> Result<Registry, String> {
     let Some(registry) = registry else {
-        return Err(
-            "this package has no `[registry]`; add `path` or `url` before `hex add`".into(),
-        );
+        return Err(no_registry(package));
     };
     if let Some((path, _)) = &registry.path {
         let full = dir.join(path);
@@ -555,7 +560,25 @@ fn open_registry(
         }
         return Err(format!("`{url}` is not a registry URL"));
     }
-    Err("this package has no `[registry]`; add `path` or `url` before `hex add`".into())
+    Err(no_registry(package))
+}
+
+/// There is no registry but one that `hex.toml` names (D461): a package is
+/// found by the address of its repository.
+fn no_registry(package: &str) -> String {
+    let help = if package.contains(':') {
+        format!("give the URL of a repository with `--git`, as in `hex add --git {package}`")
+    } else {
+        let place = match package.split('/').count() {
+            2 => package.to_string(),
+            _ => format!("<owner>/{}", package.rsplit('/').next().unwrap_or(package)),
+        };
+        format!(
+            "a package is added by the address of its repository, as in \
+             `hex add github.com/{place}`"
+        )
+    };
+    format!("`{package}` does not say where the package is\n  = help: {help}")
 }
 
 fn show(files: &[ManifestFile]) -> ExitCode {
@@ -589,6 +612,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_address_from_a_browser_is_the_short_form() {
+        for (spec, at) in [
+            ("github.com/ana/slug", None),
+            ("https://github.com/ana/slug", None),
+            ("https://github.com/ana/slug/", None),
+            ("https://github.com/ana/slug@v1.2.0", Some("v1.2.0")),
+        ] {
+            let Ok(Request::Git(request)) = parse_args(&[spec.to_string()]) else {
+                panic!("{spec}");
+            };
+            assert_eq!(request.url, "https://github.com/ana/slug", "{spec}");
+            assert_eq!(request.at.as_deref(), at, "{spec}");
+        }
+    }
+
+    #[test]
+    fn a_name_without_a_registry_is_answered_with_an_address() {
+        let said = ["htmx", "ana/slug", "git@github.com:ana/slug.git"].map(no_registry);
+        insta::assert_snapshot!(said.join("\n"), @r"
+        `htmx` does not say where the package is
+          = help: a package is added by the address of its repository, as in `hex add github.com/<owner>/htmx`
+        `ana/slug` does not say where the package is
+          = help: a package is added by the address of its repository, as in `hex add github.com/ana/slug`
+        `git@github.com:ana/slug.git` does not say where the package is
+          = help: give the URL of a repository with `--git`, as in `hex add --git git@github.com:ana/slug.git`
+        ");
+    }
+
+    #[test]
     fn the_section_header_is_found_as_the_parser_reads_it() {
         for header in [
             "[dependencies] # deps",
@@ -615,6 +667,8 @@ mod tests {
     fn a_host_has_a_dot_and_a_package_does_not() {
         assert!(is_host_form("github.com/ana/hex-slugify"));
         assert!(is_host_form("github.com/ana/hex-slugify@v1.2.0"));
+        assert!(is_host_form("https://github.com/ana/hex-slugify"));
+        assert!(!is_host_form("git@github.com:ana/hex-slugify.git"));
         assert!(!is_host_form("acme/greet"));
         assert!(!is_host_form("acme/greet@1.2"));
         assert!(!is_host_form("greet"));
