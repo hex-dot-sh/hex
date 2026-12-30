@@ -36272,6 +36272,29 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn an_impl_is_chosen_by_what_is_known_of_its_argument() {
+    // Attack round 18: `From.from([])` says that it takes an array and no
+    // more, which leaves one `impl`. The type checker took that one, and the
+    // code that was made the first of all.
+    let program = r#"type err = {text: string}
+impl From<string> for err = { let from = s => {text: `string ${s}`} }
+impl From<option<int>> for err = { let from = o => {text: `option ${o}`} }
+impl From<array<int>> for err = { let from = xs => {text: `ints ${xs}`} }
+let empty = () => From.from([])
+let none = () => From.from(None)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: err = empty()
+  let b: err = none()
+  Console.log(`${a.text}, ${b.text}`)
+  Ok()
+}
+"#;
+    let run = run_with_env("partlyknown", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "ints [], option None\n");
+}
+
+#[test]
 fn code_in_the_file_of_a_type_sees_it_as_the_file_does() {
     // Attack round 17: `let _` at the top of a file took the `impl`s of the
     // `opaque` type, as code of another file does. And generic code in the

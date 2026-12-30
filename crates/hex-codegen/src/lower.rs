@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::check::{derives::AttrRecord, ImplRecord};
-use hex_types::types::{collect_vars, substitute};
+use hex_types::types::{collect_vars, overlap, substitute};
 use hex_types::{
     Checked, DeclBody, DefId, DefKind, Printer, Resolution, Scheme, TyCon, TyVar, Type, Undecided,
 };
@@ -1355,11 +1355,25 @@ impl<'a> Lowerer<'a> {
                     .map(|arg| (!open(arg, subst)).then(|| substitute(arg, subst)))
                     .collect();
                 let known: Vec<Option<&Type>> = known.iter().map(Option::as_ref).collect();
-                let mut fitting = self.impls_for(*trait_id, &ty, &known, file);
-                let Some((record, of)) = fitting.next() else {
+                let mut fitting: Vec<(&ImplRecord, Vec<Type>)> = (self
+                    .impls_for(*trait_id, &ty, &known, file))
+                .map(|(record, of)| {
+                    let given = record.args.iter().map(|a| substitute(a, &of));
+                    (record, given.collect())
+                })
+                .collect();
+                // An argument known in part, as the `array<'b>` of
+                // `From.from([])`, leaves out the `impl`s for another type.
+                let asked: Vec<Type> = args.iter().map(|arg| substitute(arg, subst)).collect();
+                let meets =
+                    |(_, given): &(&ImplRecord, Vec<Type>)| overlap(asked.iter().zip(given));
+                if fitting.iter().any(meets) {
+                    fitting.retain(meets);
+                }
+                let mut fitting = fitting.into_iter();
+                let Some((record, given)) = fitting.next() else {
                     continue;
                 };
-                let given: Vec<Type> = record.args.iter().map(|a| substitute(a, &of)).collect();
                 if fitting.all(|(other, _)| std::ptr::eq(other, record)) {
                     one = Some((args, given));
                     break;
