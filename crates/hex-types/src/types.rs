@@ -1901,6 +1901,16 @@ impl Subst {
         }
     }
 
+    /// Puts what has been found of the variables that `scheme` is not
+    /// generic in where it names them. The argument of a trait can be one:
+    /// what a function keeps in a top-level `Shared` is of one type.
+    pub fn resolve_scheme(&mut self, scheme: &mut Scheme) {
+        scheme.ty = self.resolve(&scheme.ty);
+        for (_, _, args) in &mut scheme.declared {
+            args.iter_mut().for_each(|arg| *arg = self.resolve(arg));
+        }
+    }
+
     /// A copy of the scheme's type with fresh variables, used at `span`.
     pub fn instantiate(&mut self, scheme: &Scheme, span: Span) -> Type {
         self.instantiate_at(scheme, Some(span))

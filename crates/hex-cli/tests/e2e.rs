@@ -35343,6 +35343,43 @@ derive Op for record where 'field: Show = {
 }
 
 #[test]
+fn what_a_trait_gives_may_be_kept_as_one_type() {
+    // `keep` takes every type that has a `Conv` to what `last` keeps, which
+    // its uses decide.
+    let code = r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for string = { let conv = s => String.length(s) }
+impl Conv<int> for bool = { let conv = b => if b { 1 } else { 0 } }
+impl Conv<array<string>> for int = { let conv = n => [`<${n}>`] }
+
+let last = Shared.make(None)
+
+let keep = x => {
+  let found = Conv.conv(x)
+  last->Shared.update(_ => Some(found))
+}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  keep("abc")
+  Console.log(Shared.get(last))
+  keep(OTHER)
+  Console.log(Shared.get(last))
+  Ok()
+}
+"#;
+    let dir = workdir("keptargument");
+    let file = dir.join("app.hex");
+    std::fs::write(&file, code.replace("OTHER", "true")).unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "Some(3)\nSome(1)\n");
+    std::fs::write(&file, code.replace("OTHER", "5")).unwrap();
+    let (_, stderr) = text(&hex_build_with(&dir, &file, &[]));
+    assert!(
+        stderr.contains("`int` implements `Conv<array<string>>`, and this needs `Conv<int>`")
+            && stderr.contains("(1 error)"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn what_an_option_in_a_generic_field_holds_may_lack_a_trait() {
     let dir = workdir("optionlacks");
     let file = dir.join("app.hex");

@@ -20,6 +20,8 @@ a build that fails and one that never ends are all found:
   params    functions of up to thirty parameters, on the stack when they do
             not fit in the registers (gen_params.py)
   generics  the same code at types of every shape (gen_generics.py)
+  derives   attributes read by a derive in another file, on fields of every
+            type, generic, optional and copied ones too (gen_derives.py)
 
 The other kinds know something else about their programs:
 
@@ -56,6 +58,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 import gen_calls
+import gen_derives
 import gen_escapes
 import gen_generics
 import gen_loops
@@ -229,6 +232,7 @@ KINDS = {
     "numbers": printing(gen_numbers.program, 12),
     "params": printing(gen_params.program, 6),
     "generics": printing(gen_generics.program, 4),
+    "derives": gen_derives.check,
     "switches": gen_switches.check,
     "escapes": gen_escapes.check,
     "calls": gen_calls.check,

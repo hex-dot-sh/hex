@@ -149,6 +149,28 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     }
 }
 
+#[test]
+fn a_kept_constant_of_one_side_of_a_test_is_no_mistake() {
+    // A release build keeps the `Error` that `f` gives and makes it in a
+    // function of its own, which knows nothing of the tests around it.
+    let text = r#"
+type err = Bad | Num(i16, f32)
+type err2 = Conv(err) | Plain
+impl From<err> for err2 = { let from = e => Conv(e) }
+let deep = (x: result<result<result<result<i64, err2>, err>, err2>, err>): result<result<result<result<i64, err2>, err>, err2>, err> => x
+let f = (): result<i64, err2> => {
+  (try (try (try deep(Error(Num(3i16, 0.5f32))))))
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${f()}`)
+  Ok()
+}
+"#;
+    for result in counted(text).expect("the program is right") {
+        assert_eq!(result.err(), None);
+    }
+}
+
 /// A way to damage a function at one statement: its name, and what it does
 /// to the list `stmts` at `at`: the variable whose count is then wrong, if
 /// it can do anything there.

@@ -230,6 +230,19 @@ pub fn recount(program: &Program) -> Vec<Problem> {
         .collect()
 }
 
+/// What a problem says of a read that finds another type.
+const OTHER_TYPE: &str = "is of another type than what is read";
+
+/// Whether the function `name` computes a kept constant ([`crate::once`]).
+/// The test that decides whether the constant is needed, as that of the
+/// `Error` in `try x`, is where the constant is used, not in the function:
+/// alone it may read an `Error` as if it were the `Ok`, but then nothing
+/// calls it.
+fn computes_once(name: &str) -> bool {
+    (name.rsplit_once(".once"))
+        .is_some_and(|(_, slot)| !slot.is_empty() && slot.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Calls `f` with each statement, nested ones too.
 fn each<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
     for stmt in stmts {
@@ -641,6 +654,9 @@ impl<'a> Context<'a> {
             check.whole(uncounted)
         };
         let message = result.err()?;
+        if message.ends_with(OTHER_TYPE) && computes_once(&function.name) {
+            return None;
+        }
         let at = match check.at {
             Some(stmt) => show_stmt(self.program, function, stmt),
             None => "the start".to_string(),
@@ -2330,7 +2346,7 @@ impl<'a> Check<'a, '_> {
         self.filled(object, x)?;
         if let (Some(tys), At::Slot(slot)) = (&object.shape, at) {
             if objects_at(tys).contains(&slot) != self.is_obj(v) {
-                return Err(format!("{} is of another type than what is read", name(v)));
+                return Err(format!("{} {OTHER_TYPE}", name(v)));
             }
         }
         if !self.is_obj(v) {

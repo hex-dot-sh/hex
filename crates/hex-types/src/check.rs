@@ -1010,9 +1010,9 @@ impl Checker<'_> {
             self.out.expr_types.insert(span, ty);
         }
         let defs: Vec<(DefId, Scheme)> = self.out.def_types.drain().collect();
-        for (id, scheme) in defs {
-            let ty = self.subst.resolve(&scheme.ty);
-            self.out.def_types.insert(id, Scheme { ty, ..scheme });
+        for (id, mut scheme) in defs {
+            self.subst.resolve_scheme(&mut scheme);
+            self.out.def_types.insert(id, scheme);
         }
         for record in self.out.derive_attrs.values_mut().flatten() {
             record.ty = self.subst.resolve(&record.ty);
@@ -1020,7 +1020,7 @@ impl Checker<'_> {
                 *ty = self.subst.resolve(ty);
             }
             for scheme in record.names.values_mut() {
-                scheme.ty = self.subst.resolve(&scheme.ty);
+                self.subst.resolve_scheme(scheme);
             }
         }
         self.out.var_names = self.subst.rigid_names().collect();
