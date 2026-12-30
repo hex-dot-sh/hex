@@ -15250,6 +15250,168 @@ head: 200 gzip |
 }
 
 #[test]
+fn an_impl_for_some_of_a_type_is_found() {
+    // `impl Show` for `box<box<'a>>` and for some `pair`s, where a function
+    // knows only `box<'a>` and `outer<'a, 'b>`: the compiler overflowed its
+    // stack on the first and stopped with an index out of bounds on the
+    // second. A type that holds many such ones is looked through once.
+    let run = run(
+        "implforsome",
+        r#"type box<'a> = Box('a)
+type pair<'a, 'b> = {l: 'a, r: 'b}
+type outer<'a, 'b> = {p: pair<'a, 'b>}
+type c0<'a> = {a: 'a}
+type c1<'a> = {a: c0<'a>, b: c0<'a>}
+type c2<'a> = {a: c1<'a>, b: c1<'a>, c: c1<'a>}
+type c3<'a> = {a: c2<'a>, b: c2<'a>, c: c2<'a>}
+type c4<'a> = {a: c3<'a>, b: c3<'a>, c: c3<'a>}
+type c5<'a> = {a: c4<'a>, b: c4<'a>, c: c4<'a>}
+
+impl Show for box<box<'a>> where 'a: Show = { let show = _ => "nested" }
+impl Show for pair<pair<string, 'b>, 'b> where 'b: Show = { let show = _ => "own" }
+impl Show for c0<int> = { let show = _ => "0" }
+impl Show for c1<string> = { let show = _ => "1" }
+impl Show for c2<string> = { let show = _ => "2" }
+impl Show for c3<string> = { let show = _ => "3" }
+impl Show for c4<string> = { let show = _ => "4" }
+impl Show for c5<string> = { let show = _ => "5" }
+
+let f = (x: 'a): string where 'a: Show => `${Box(x)}`
+let g = (x: 'a, y: 'b): string where 'a: Show, 'b: Show => {
+  let v: outer<'a, 'b> = {p: {l: x, r: y}}
+  `${v}`
+}
+let all = (x: option<c5<'a>>): string where 'a: Show => `${x}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(f(1))
+  Console.log(f(Box(1)))
+  Console.log(f(Box(Box(1))))
+  Console.log(g(1, 2))
+  Console.log(g({l: "a", r: true}, true))
+  Console.log(all((None: option<c5<int>>)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Box(1)\nnested\nnested\n{p: {l: 1, r: 2}}\n{p: own}\nNone\n"
+    );
+}
+
+#[test]
+fn an_impl_generic_in_its_traits_argument() {
+    // `impl From<array<'b>> for sole`: the `'b` that only the argument has
+    // is one of the `impl`'s variables too, so any array is converted. It
+    // was refused, or an error in the types that the checker had chosen.
+    let run = run(
+        "implargs",
+        r#"type sole = Sole(string, int)
+impl From<array<'b>> for sole = { let from = xs => Sole("array", Array.length(xs)) }
+
+type shown = Shown(string)
+impl From<option<'b>> for shown where 'b: Show = { let from = x => Shown(`${x}`) }
+
+let empty = (n: int): sole => {
+  let mut xs = []
+  if n > 100 { xs = [] }
+  From.from(xs)
+}
+let tried = (n: int): result<int, sole> => {
+  let r = if n > 0 { Error([]) } else { Ok(1) }
+  Ok(try r)
+}
+let ints = (x: result<int, array<int>>): result<int, sole> => Ok(try x)
+let texts = (x: array<string>): sole => From.from(x)
+let some = (x: result<int, option<float>>): result<int, shown> => Ok(try x)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(empty(1))
+  Console.log(tried(1))
+  Console.log(tried(0))
+  Console.log(ints(Error([1, 2])))
+  Console.log(texts(["a", "b", "c"]))
+  Console.log(some(Error(Some(1.5))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Sole(\"array\", 0)\nError(Sole(\"array\", 0))\nOk(1)\nError(Sole(\"array\", 2))\n\
+         Sole(\"array\", 3)\nError(Shown(\"Some(1.5)\"))\n"
+    );
+}
+
+#[test]
+fn an_opaque_alias_in_its_file_is_one_type() {
+    // `pair<'a, 'a>` is not for a `pair<id, string>` where `id` is an `int`:
+    // the two `impl`s are accepted, and the call was then said to be
+    // unclear. For `pair<id, int>` it is.
+    let run = run(
+        "opaqueimpl",
+        r#"type pair<'a, 'b> = {l: 'a, r: 'b}
+opaque type id = int
+trait Tag = { let tag: self => string }
+impl Tag for pair<'a, 'a> = { let tag = _ => "same" }
+impl Tag for pair<id, string> = { let tag = _ => "id and string" }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: id = 3
+  let q: pair<id, string> = {l: a, r: "x"}
+  Console.log(Tag.tag(q))
+  let w: pair<int, int> = {l: 1, r: 2}
+  Console.log(Tag.tag(w))
+  let v: pair<id, int> = {l: a, r: 2}
+  Console.log(Tag.tag(v))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "id and string\nsame\nsame\n");
+}
+
+#[test]
+fn both_sides_of_a_comparison_give_their_type() {
+    // A record, or a constructor inside another, on the left takes its type
+    // from the right as it does the other way round.
+    let run = run(
+        "comparisonsides",
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type align = Left | Center
+type text = Center | Right
+type loose = {a?: int, b?: int}
+
+let cells = (c: cell): (bool, bool) => (c == {x: 1, y: 2}, {x: 1, y: 2} == c)
+let options = (c: option<step>): (bool, bool) => (c == Some({x: 1, y: 2}), Some({x: 1, y: 2}) == c)
+let arrays = (c: array<align>): (bool, bool) => (c == [Center], [Center] == c)
+let tuples = (c: (int, text)): (bool, bool) => (c < (1, Right), (1, Right) > c)
+let none = (c: loose): (bool, bool) => (c == {}, {} == c)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(cells({x: 1, y: 2}))
+  Console.log(options(Some({x: 1, y: 2})))
+  Console.log(arrays([Center]))
+  Console.log(tuples((1, Center)))
+  Console.log(none({}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "(true, true)\n".repeat(5));
+}
+
+#[test]
 fn a_redirect_that_says_no_address() {
     // It is the answer, except where a redirect is refused: there it was
     // `Ok` with the 302, where `fetch` fails.

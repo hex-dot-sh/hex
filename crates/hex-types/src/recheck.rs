@@ -1198,6 +1198,7 @@ impl<'a> Recheck<'a> {
             Some(Conversion::Impl(at)) => self.checked.impls.get(*at).is_some_and(|record| {
                 let mut vars = Vec::new();
                 collect_vars(&record.for_type, &mut vars);
+                collect_vars(&record.args[0], &mut vars);
                 let mut map = Map::new();
                 self.is_stdlib(record.trait_def)
                     && self.res.def(record.trait_def).name == "From"

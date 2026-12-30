@@ -613,7 +613,15 @@ impl<'t> Meeting<'t> {
                     (pairs.into_iter()).all(|(x, y)| self.unify((a.0, x), (b.0, y)))
                 }) && self.unify((a.0, x), (b.0, y))
             }
-            (x, y) => a.0 == b.0 && (self.sees_through(x) || self.sees_through(y)),
+            // Two types for one variable, which are one where an `opaque`
+            // alias is seen through.
+            (x, y) => match (a.0 == b.0, self.body(x), self.body(y)) {
+                (false, ..) | (_, None, None) => false,
+                (_, Some(Some(x)), _) => self.unify((a.0, x), b),
+                (_, _, Some(Some(y))) => self.unify(a, (b.0, y)),
+                // One with parameters: [`Subst::unify`] has the answer.
+                _ => true,
+            },
         }
     }
 
@@ -652,8 +660,14 @@ impl<'t> Meeting<'t> {
         }
     }
 
-    fn sees_through(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Con(con, _) if self.transparent.is_some_and(|t| t.contains_key(con)))
+    /// What `ty`, an `opaque` alias that is seen through, stands for, when it
+    /// has no parameters.
+    fn body(&self, ty: &Type) -> Option<Option<&'t Type>> {
+        let Type::Con(con, _) = ty else {
+            return None;
+        };
+        let (params, body) = self.transparent?.get(con)?;
+        Some(params.is_empty().then_some(body))
     }
 }
 
@@ -675,6 +689,25 @@ fn covers<'t>(general: &Type, ty: &'t Type, map: &mut HashMap<TyVar, &'t Type>) 
         }
         _ => false,
     }
+}
+
+/// The most `impl`s of declared traits that ask for each other, as those
+/// for a type nested that deep do: twice as deep as code is made for
+/// ([`code_fits`]).
+const MOST_ASKING: usize = 128;
+
+/// What [`Subst::through_body`] is doing.
+#[derive(Clone, Default)]
+struct Look {
+    /// The types it has looked through.
+    looked: HashSet<(DefId, Vec<Type>, u8)>,
+    /// Whether it is looking, and what it has still to look at, the next
+    /// one last.
+    looking: bool,
+    to_look: Vec<(Type, Traits)>,
+    /// Whether it is for a guess ([`Subst::instantiate_impls`]), within
+    /// another that goes on with what this one has looked through.
+    guess: bool,
 }
 
 /// What [`Subst`] knows about one variable.
@@ -735,12 +768,12 @@ pub struct Subst {
     /// body holds one: the structural trait of such a type needs that
     /// `impl` for what it holds, so its body is looked through.
     pub conditional: HashMap<DefId, Held>,
-    /// The types [`Subst::through_body`] has looked through.
-    looked: HashSet<(DefId, Vec<Type>, u8)>,
-    /// Whether it is looking, and what it has still to look at, the next
-    /// one last.
-    looking: bool,
-    to_look: Vec<(Type, Traits)>,
+    look: Look,
+    /// What [`Subst::implied`] is finding out now.
+    implying: Vec<(Trait, Type, Vec<(Traits, Vec<DefId>)>)>,
+    /// How many `impl`s of declared traits [`Subst::require_declared`] is
+    /// in, each for what the one before asks.
+    asking: usize,
     /// While a [`Snapshot`] is open, each variable as it was before a
     /// change, to put back on [`Subst::rollback`].
     journal: Vec<(u32, VarInfo)>,
@@ -984,9 +1017,18 @@ impl Subst {
                     [head] => head.clone(),
                     _ => return Err(Mismatch::Ambiguous { ty, missing }),
                 };
+                // One `impl` that asks for what another gives, and so on
+                // without end, is for no type.
+                if self.asking == MOST_ASKING {
+                    return Err(Mismatch::Declared { ty, missing });
+                }
+                self.asking += 1;
                 let (instance, known) = self.instantiate_head(&head, origin);
-                self.unify(&instance, &ty)?;
-                self.unify_all(&known, args)
+                let result = self
+                    .unify(&instance, &ty)
+                    .and_then(|()| self.unify_all(&known, args));
+                self.asking -= 1;
+                result
             }
         }
     }
@@ -1169,9 +1211,22 @@ impl Subst {
                     });
                 }
                 let saved = self.snapshot();
+                // An answer of its own, all of it now: what is left to look
+                // at may have variables that are gone after the rollback.
+                let guess = Look {
+                    looked: self.look.looked.clone(),
+                    guess: true,
+                    ..Look::default()
+                };
+                let before = std::mem::replace(&mut self.look, guess);
                 let holds = self.structural(ty, Traits::of(&[t]), origin).is_ok()
-                    && some.iter().all(|scheme| self.implied(scheme, ty));
+                    && some.iter().all(|scheme| self.implied(t, scheme, ty));
+                let guess = std::mem::replace(&mut self.look, before);
                 if holds {
+                    // Not again for each type that holds one of them.
+                    if self.look.looking || self.look.guess {
+                        self.look.looked = guess.looked;
+                    }
                     self.commit(saved);
                     rest.remove(t);
                     continue;
@@ -1210,18 +1265,35 @@ impl Subst {
     /// what it asks for already, from what is known of the variables of
     /// `ty`. Where `box<'a>` needs `'a: Show`, `box<wrap<'b>>` needs what
     /// that asks of `wrap<'b>`: `'b: Show`, unless `wrap` has an `impl`.
-    fn implied(&mut self, scheme: &Scheme, ty: &Type) -> bool {
+    fn implied(&mut self, t: Trait, scheme: &Scheme, ty: &Type) -> bool {
         if scheme.bounds.is_empty() && scheme.declared.is_empty() {
             return true;
         }
         if !scheme.declared.is_empty() {
             return false;
         }
-        let saved = self.snapshot();
         // A variable of an annotation becomes any type too, at each use.
         let ty = self.resolve(ty);
         let mut vars = Vec::new();
         collect_vars(&ty, &mut vars);
+        // The `impl` for `box<box<'a>>` asks for a part of `box<'a>` what
+        // was asked of the whole: the same question about a smaller type,
+        // so what holds for each part holds for the whole.
+        let numbered: HashMap<TyVar, Type> = (vars.iter().enumerate())
+            .map(|(i, var)| (*var, Type::Var(TyVar(i as u32))))
+            .collect();
+        let known = (vars.iter())
+            .map(|var| {
+                let declared = self.declared(*var).iter().map(|(t, _)| *t).collect();
+                (self.traits(*var), declared)
+            })
+            .collect();
+        let question = (t, substitute(&ty, &numbered), known);
+        if self.implying.contains(&question) {
+            return true;
+        }
+        self.implying.push(question);
+        let saved = self.snapshot();
         let open: HashMap<TyVar, Type> = (vars.into_iter())
             .map(|var| {
                 let (traits, declared) = (self.traits(var), self.declared(var).to_vec());
@@ -1251,6 +1323,7 @@ impl Subst {
                 && vars.iter().map(|v| self.traits(*v)).eq(before)
         });
         self.rollback(saved);
+        self.implying.pop();
         // One that cannot be for `ty` after all asks for nothing.
         !fits || implied
     }
@@ -1314,32 +1387,35 @@ impl Subst {
         if !code_fits(&args) {
             return Ok(());
         }
-        if self.looked.len() >= MOST {
+        if self.look.looked.len() >= MOST {
             let ty = Type::Con(TyCon::Named(id), args);
             let missing = traits.iter().next().expect("asked for one");
             return Err(Mismatch::Trait { ty, missing });
         }
-        if !self.looked.insert((id, args, traits.0)) {
+        if !self.look.looked.insert((id, args, traits.0)) {
             return Ok(());
         }
         // One after the other and not inside each other: a type can hold
         // thousands, one in the next.
-        self.to_look
+        self.look
+            .to_look
             .extend(types.into_iter().rev().map(|ty| (ty, traits)));
-        if self.looking {
+        if self.look.looking {
             return Ok(());
         }
-        self.looking = true;
+        self.look.looking = true;
         let mut result = Ok(());
-        while let Some((ty, traits)) = self.to_look.pop() {
+        while let Some((ty, traits)) = self.look.to_look.pop() {
             result = self.satisfy(&ty, traits, origin);
             if result.is_err() {
                 break;
             }
         }
-        self.looking = false;
-        self.to_look.clear();
-        self.looked.clear();
+        self.look.looking = false;
+        self.look.to_look.clear();
+        if !self.look.guess {
+            self.look.looked.clear();
+        }
         result
     }
 

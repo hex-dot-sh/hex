@@ -2016,6 +2016,9 @@ impl Checker<'_> {
         // with their bounds (T100).
         let mut vars = Vec::new();
         collect_vars(&for_ty, &mut vars);
+        for arg in &trait_args {
+            collect_vars(arg, &mut vars);
+        }
         let scheme = Scheme {
             bounds: vars
                 .iter()
@@ -6109,6 +6112,40 @@ impl Checker<'_> {
         }
     }
 
+    /// The fields of the record type `id`, with whether each is optional.
+    fn record_fields(&self, id: &DefId) -> Vec<(String, bool)> {
+        match &self.out.types[id].body {
+            DeclBody::Record(fields) => (fields.iter())
+                .map(|f| (f.name.clone(), f.optional))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The record types of `owners` that a literal with the fields `given`
+    /// may be of, when nothing says which: one, unless it is ambiguous.
+    fn records_with(&self, owners: &[DefId], given: &[&Name], has_spread: bool) -> Vec<DefId> {
+        let has_all = |id: &&DefId| {
+            let declared = self.record_fields(id);
+            (given.iter()).all(|f| declared.iter().any(|(n, _)| *n == f.text))
+        };
+        let complete = |id: &&DefId| {
+            has_spread
+                || (self.record_fields(id).iter())
+                    .all(|(n, optional)| *optional || given.iter().any(|f| f.text == *n))
+        };
+        let candidates: Vec<DefId> = owners.iter().filter(has_all).copied().collect();
+        if candidates.len() < 2 {
+            return candidates;
+        }
+        let complete: Vec<DefId> = candidates.iter().filter(complete).copied().collect();
+        if complete.is_empty() {
+            self.nearest(&candidates)
+        } else {
+            self.nearest(&complete)
+        }
+    }
+
     /// The record type a literal without context builds: the one that has
     /// all its fields, preferring one that needs no other field, then the
     /// nearest one. With several, the literal needs an annotation (§7, D373,
@@ -6143,68 +6180,24 @@ impl Checker<'_> {
             self.report(diagnostic);
             return None;
         }
-        let names = |id: &DefId, checker: &Self| -> Vec<(String, bool)> {
-            match &checker.out.types[id].body {
-                DeclBody::Record(fields) => fields
-                    .iter()
-                    .map(|f| (f.name.clone(), f.optional))
-                    .collect(),
-                _ => Vec::new(),
-            }
-        };
-        let has_all = |id: &DefId, checker: &Self| {
-            let declared = names(id, checker);
-            given
-                .iter()
-                .all(|f| declared.iter().any(|(n, _)| *n == f.text))
-        };
-        let complete = |id: &DefId, checker: &Self| {
-            has_spread
-                || names(id, checker)
-                    .iter()
-                    .all(|(n, optional)| *optional || given.iter().any(|f| f.text == *n))
-        };
-        let with_all: Vec<DefId> = owners
-            .iter()
-            .copied()
-            .filter(|id| has_all(id, self))
-            .collect();
-        let candidates: Vec<DefId> = match with_all.as_slice() {
-            // No type has every field: take the one with the most, and let
-            // the field checks name the extra ones.
-            [] => {
-                let count = |id: &DefId| {
-                    let declared = names(id, self);
-                    given
-                        .iter()
-                        .filter(|f| declared.iter().any(|(n, _)| *n == f.text))
-                        .count()
-                };
-                let best = owners
-                    .iter()
-                    .min_by_key(|id| (std::cmp::Reverse(count(id)), self.distance(**id)))
-                    .copied();
-                return best;
-            }
-            [one] => return Some(*one),
-            several => several.to_vec(),
-        };
-        let complete: Vec<DefId> = candidates
-            .iter()
-            .copied()
-            .filter(|id| complete(id, self))
-            .collect();
-        if let [one] = complete.as_slice() {
-            return Some(*one);
-        }
-        let shown = if complete.is_empty() {
-            &candidates
-        } else {
-            &complete
-        };
-        let shown = self.nearest(shown);
+        let shown = self.records_with(&owners, given, has_spread);
         if let [one] = shown.as_slice() {
             return Some(*one);
+        }
+        if shown.is_empty() {
+            // No type has every field: take the one with the most, and let
+            // the field checks name the extra ones.
+            let count = |id: &DefId| {
+                let declared = self.record_fields(id);
+                given
+                    .iter()
+                    .filter(|f| declared.iter().any(|(n, _)| *n == f.text))
+                    .count()
+            };
+            return owners
+                .iter()
+                .min_by_key(|id| (std::cmp::Reverse(count(id)), self.distance(**id)))
+                .copied();
         }
         let names: Vec<String> = shown
             .iter()

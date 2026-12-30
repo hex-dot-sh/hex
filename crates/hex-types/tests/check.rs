@@ -3682,6 +3682,38 @@ error: cannot use `+` on `'field`
 }
 
 #[test]
+fn an_impl_that_asks_for_itself_without_end() {
+    // `box<'a>` has `Tag` only as `box<box<'b>>`, whose `'b` needs it, and
+    // `'a`, a `box<'b>`, needs it too: the compiler overflowed its stack.
+    insta::assert_snapshot!(dump(
+        "type box<'a> = Box('a)\n\
+         trait Tag = { let tag: self => string }\n\
+         impl Tag for int = { let tag = _ => \"int\" }\n\
+         impl Tag for box<box<'a>> where 'a: Tag = { let tag = _ => \"nested\" }\n\
+         let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`\n"
+    ), @r#"
+g: _ => string
+
+error: `box<'a>` does not implement `Tag`
+ --> test.hex:5:39
+  |
+5 | let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`
+  |                               ------- the parameter's type comes from here
+  |                                       ^^^^^^ this needs `box<'a>` to implement `Tag`
+  |
+  = help: write `impl Tag for box<'a> = { ... }` next to `Tag` or to the type
+
+error: cannot tell which type this is
+ --> test.hex:5:21
+  |
+5 | let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`
+  |                     ^^^ this needs a type that implements `Tag`, but nothing says which
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+"#);
+}
+
+#[test]
 fn what_walks_the_fields_is_called() {
     // As a value it passed the check, and the compiler then said that it
     // could not compile it yet.

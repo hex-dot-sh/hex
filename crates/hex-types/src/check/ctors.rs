@@ -181,22 +181,46 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `expr` is a bare constructor the resolver could not choose
-    /// alone: ambiguous or not visible. Its type is then better read from
-    /// the other side of a comparison first.
+    /// Whether the type of `expr` is better read from the other side of a
+    /// comparison first: it is a bare constructor the resolver could not
+    /// choose alone, ambiguous or not visible, or a record that may be of
+    /// several types, or holds one.
     pub(super) fn needs_type(&self, expr: &Expr) -> bool {
-        let path = match &expr.kind {
-            ExprKind::Constructor(path) => path,
-            ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Constructor(path) => path,
-                _ => return false,
-            },
-            _ => return false,
+        let chosen = |path: &Path| {
+            let span = path.last().span;
+            path.segments.len() > 1
+                || !(self.res.ctor_candidates.contains_key(&span)
+                    || self.res.ctor_unresolved.contains_key(&span))
         };
-        let span = path.last().span;
-        path.segments.len() == 1
-            && (self.res.ctor_candidates.contains_key(&span)
-                || self.res.ctor_unresolved.contains_key(&span))
+        match &expr.kind {
+            ExprKind::Constructor(path) => !chosen(path),
+            ExprKind::Call { callee, args } => match &callee.kind {
+                ExprKind::Constructor(path) => {
+                    !chosen(path)
+                        || args.iter().any(
+                            |a| matches!(&a.kind, hex_syntax::ast::ArgKind::Positional(e) if self.needs_type(e)),
+                        )
+                }
+                _ => false,
+            },
+            ExprKind::Record {
+                spread: None,
+                fields,
+            } => {
+                let Some(first) = fields.first() else {
+                    return false;
+                };
+                let given: Vec<&Name> = fields.iter().map(|f| &f.name).collect();
+                let owners = self.owners(&first.name.text, first.name.span);
+                self.records_with(&owners, &given, false).len() > 1
+            }
+            // `{}`, a record whose fields are all optional.
+            ExprKind::Block(stmts) => stmts.is_empty(),
+            ExprKind::Tuple(items) | ExprKind::Array(items) => {
+                items.iter().any(|item| self.needs_type(item))
+            }
+            _ => false,
+        }
     }
 
     /// The hint for an argument of a generic constructor, from what the
