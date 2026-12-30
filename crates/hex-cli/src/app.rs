@@ -301,6 +301,8 @@ fn info(decl: &AppDecl, program: &str, target: Target) -> String {
     );
     // Without this the app gets the small screen of an old phone.
     add("UILaunchScreen", "<dict/>".to_string());
+    // Else an iPhone with a screen of 120 Hz shows 60 frames a second.
+    add("CADisableMinimumFrameDurationOnPhone", yes());
     // A mouse is a mouse, and no finger.
     add("UIApplicationSupportsIndirectInputEvents", yes());
     let upright = ["UIInterfaceOrientationPortrait"];

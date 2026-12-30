@@ -13367,5 +13367,8 @@ dijawab D377 (`0.1.0-pre.1`).
   yang diminta Apple, dan `actool` milik Xcode membuat ukuran lainnya.
   Aplikasinya ditandatangani tanpa nama, cukup untuk simulator; tanda
   tangan untuk iPhone asli di langkah iOS 6.
-- **Status:** diputuskan. Butir 1, 2, dan bagian compiler dari butir 3
-  dibuat; mesin game di iOS dan butir 4 belum.
+- **Mesin game (2026-12-30):** paket `game` mulai lewat `#[start]`,
+  istirahat selama orang di aplikasi lain, dan `Game.quit` tidak melakukan
+  apa-apa di iOS.
+- **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Belum dilihat sebagai
+  aplikasi di layar, dan belum di iPhone asli.

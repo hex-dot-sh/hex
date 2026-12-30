@@ -358,7 +358,10 @@ Yang dipelajari:
 
 ### Rencana iOS
 
-Disetujui Damaera, 2026-12-30. Pilihan lain yang dipertimbangkan di D462:
+Disetujui Damaera, 2026-12-30. Pilihan lain yang dipertimbangkan di D462.
+Langkah 1 sampai 5 dibuat hari itu juga. Yang masih harus dilihat: `hills`
+sebagai aplikasi di simulator GitHub (`scripts/ios.sh --github` di paket),
+karena simulator di Mac Damaera tidak pernah selesai menyala.
 
 1. **Target** `aarch64-ios` dan `aarch64-ios-simulator`, minimal iOS 15.
    Hanya bisa dibangun di Mac dengan Xcode.
@@ -385,11 +388,15 @@ Disetujui Damaera, 2026-12-30. Pilihan lain yang dipertimbangkan di D462:
    gamepad:
 
    ```rescript
-   Game.layer([
+   Game.controls([
      Game.stick(~x=-120.0, ~y=-55.0),
      Game.button(Circle(14.0), ~onPress=Jump, ~x=125.0, ~y=-55.0),
    ])
    ```
+
+   Saat dibuat, `Game.layer` di usulan menjadi `Game.controls`: layer yang
+   hanya terlihat selama orang bermain dengan jari. Tanpa itu tongkatnya
+   juga muncul di komputer.
 
 | | Langkah | Di mana | Selesai kalau |
 | --- | --- | --- | --- |
