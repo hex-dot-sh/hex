@@ -36361,3 +36361,98 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
     assert_eq!((run.status, run.stdout.as_str()), (101, "2\n"));
     assert!(run.stderr.contains(":5:11"), "{}", run.stderr);
 }
+
+#[test]
+fn a_variable_taken_apart_and_then_set_in_a_branch_is_released_as_what_it_is() {
+    // Attack round 18: a variable whose constructor a `try` or a `switch` had
+    // found kept that constructor after a branch, a loop or a block set it to
+    // another: its fields were released as the old one's, and a small object's
+    // memory was used for a big one.
+    let program = r#"type t = Big(int, string, int, string) | Small(int)
+let show = (r: result<string, int>): string => switch r {
+| Ok(s) => s
+| Error(n) => `error ${n}`
+}
+let tried = (again: bool, n: int): result<string, int> => {
+  let mut r: result<string, int> = Ok(`the text number ${n}`)
+  let text = try r
+  if again {
+    r = Error(n)
+  }
+  Console.log(show(r))
+  Ok(text)
+}
+let looped = (n: int): result<string, int> => {
+  let mut r: result<string, int> = Ok(`the text number ${n}`)
+  let Ok(text) = r else {
+    return Ok("none")
+  }
+  for i in 1 to 3 {
+    if i > 1 { r = Error(n * i) }
+  }
+  Console.log(show(r))
+  Ok(text)
+}
+let refused = (n: int): result<int, string> =>
+  if n > 1 { Error(`step ${n} failed with a long text`) } else { Ok(n) }
+let filled = (n: int): result<int, string> => {
+  let mut last = refused(0)
+  let first = try last
+  if n > 1 {
+    last = refused(n)
+  }
+  switch last {
+  | Ok(k) => Ok(k + first)
+  | Error(_) => Ok(-1)
+  }
+}
+let sum = (x: t): int => switch x {
+| Big(a, b, c, d) => a + String.length(b) + c + String.length(d)
+| Small(a) => a
+}
+let make = (i: int, again: bool): t => {
+  let mut x = if i >= 0 { Big(i, `a long text of ${i}`, 3, "four") } else { Small(i) }
+  switch x {
+  | Big(a, _, _, _) => {
+      switch again {
+      | true if a > 0 => x = Small(a)
+      | _ => ()
+      }
+      let s = sum(x)
+      Big(s, `${s} is what is in this`, s, "s")
+    }
+  | Small(_) => Small(0)
+  }
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(show(tried(false, 4096)))
+  Console.log(show(tried(true, 4096)))
+  Console.log(show(looped(4096)))
+  Console.log(`${filled(1)} ${filled(2)}`)
+  let mut all: array<t> = []
+  for i in 101 to 300 {
+    all->Array.push(Small(i))
+    all->Array.push(make(i, i % 2 == 0))
+  }
+  let mut wrong = 0
+  for i in 101 to 300 {
+    let small = all->Array.unsafeGet(2 * (i - 101))
+    let big = all->Array.unsafeGet(2 * (i - 101) + 1)
+    let s = if i % 2 == 0 { i } else { i + 25 }
+    if sum(small) != i || sum(big) != 2 * s + 23 { wrong = wrong + 1 }
+  }
+  Console.log(`${wrong} wrong`)
+  Ok()
+}
+"#;
+    let run = run_with_env("setinabranch", program, &[], &[("HEX_LEAK_CHECK", "1")]);
+    let expected = "the text number 4096\nthe text number 4096\nerror 4096\n\
+                    the text number 4096\nerror 12288\nthe text number 4096\n\
+                    Ok(0) Ok(-1)\n0 wrong\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str()),
+        (0, expected),
+        "{}",
+        run.stderr
+    );
+}

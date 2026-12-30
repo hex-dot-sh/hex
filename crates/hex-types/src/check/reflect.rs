@@ -598,10 +598,20 @@ impl Checker<'_> {
             return Target::Itself;
         }
         // A table declared below, in the same file (D186).
-        let found = match self.type_items.get(&target).cloned() {
-            Some(found) => Some(found),
-            None => self.declare_later(target),
-        };
+        let declared = self.early.len();
+        let found = self.declared_or_later(target);
+        let read = self.target_shape(target, found, derive);
+        self.undeclare(declared);
+        read
+    }
+
+    /// [`Checker::target`] of the type `target`, as `found` declares it.
+    fn target_shape(
+        &mut self,
+        target: DefId,
+        found: Option<(TypeDef, Vec<Decorator>)>,
+        derive: Derive,
+    ) -> Target {
         let Some((def, decorators)) = found else {
             return Target::Other;
         };

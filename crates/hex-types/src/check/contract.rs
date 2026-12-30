@@ -93,6 +93,7 @@ impl Checker<'_> {
                 decl.params = vec![error_var];
             }
             let client = (names.iter()).find(|(_, role)| *role == "client");
+            let declared = self.early.len();
             if let Some(contract) = self.contract_of(item, def, id, span) {
                 let bodies = self.contract_handlers(&contract, id, &error);
                 self.set_body(handlers, DeclBody::Record(bodies));
@@ -103,6 +104,7 @@ impl Checker<'_> {
                 }
                 self.out.contracts.insert(handlers, contract);
             }
+            self.undeclare(declared);
         }
     }
 
@@ -186,10 +188,7 @@ impl Checker<'_> {
             .map(|n| n.text.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let found = match self.type_items.get(&routes).cloned() {
-            Some(found) => Some(found),
-            None => self.declare_later(routes),
-        };
+        let found = self.declared_or_later(routes);
         let derives_route = found.as_ref().is_some_and(|(_, decorators)| {
             (self.res.derives(decorators).iter()).any(|(_, d, _)| *d == Derive::Route)
         });

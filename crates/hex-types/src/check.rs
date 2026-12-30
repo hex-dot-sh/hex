@@ -67,6 +67,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::slice::from_ref;
 
 use hex_syntax::ast::*;
@@ -96,8 +97,8 @@ use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitud
 use crate::recheck::{self, Concrete};
 use crate::reflect::is_language_decorator;
 use crate::resolve::{
-    deriving_paths, is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution,
-    PRELUDE_FILE,
+    deriving_paths, is_deriving, is_namespaced, pattern_names, DefId, DefKind, Derive, Place,
+    Resolution, PRELUDE_FILE,
 };
 use crate::suggest::closest;
 use crate::types::{
@@ -459,6 +460,9 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         conditional_impls: 0,
         type_items: HashMap::new(),
         later_types: HashMap::new(),
+        early: Vec::new(),
+        derived_bodies: false,
+        named_early: Vec::new(),
         declared: HashMap::new(),
         near: RefCell::default(),
         open_values: HashMap::new(),
@@ -521,6 +525,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         }
     }
     checker.derive_requests(&seen_through);
+    checker.count_arguments();
     checker.kept_outside();
     checker.read_lambdas(module, &seen_through);
     checker.finish(&seen_through)
@@ -822,7 +827,16 @@ struct Checker<'a> {
     /// The type items of the lists of items being checked, by each of
     /// their types, so `@Query.Table.references(team)` reads a table
     /// declared below it in the same file, declaring it early (D186).
-    later_types: HashMap<DefId, (TypeItem, Vec<Decorator>)>,
+    later_types: HashMap<DefId, Rc<(TypeItem, Vec<Decorator>)>>,
+    /// The types declared early, in the order they were, until what reads
+    /// them has ([`Checker::undeclare`]).
+    early: Vec<DefId>,
+    /// Set when a derive gave a type its body, after the item was marked.
+    derived_bodies: bool,
+    /// Each type named before it is declared, as a trait names what a derive
+    /// below makes: how many arguments it was given, where, and in which
+    /// file ([`Checker::count_arguments`]).
+    named_early: Vec<(DefId, usize, Span, u32)>,
     /// What [`Checker::declarations`] reported, by the item it is about,
     /// for [`Checker::items`] to report in the order of the code.
     declared: HashMap<Declared, Vec<Diagnostic>>,
@@ -1110,13 +1124,32 @@ impl Checker<'_> {
         }
     }
 
+    /// Counts the arguments of each type that was named before it was
+    /// declared, as [`Checker::type_expr`] does for the others: a trait may
+    /// name a type that a derive makes, which is known only below it.
+    fn count_arguments(&mut self) {
+        for (id, given, span, file) in std::mem::take(&mut self.named_early) {
+            let Some(decl) = self.out.types.get(&id) else {
+                continue;
+            };
+            let (name, arity) = (decl.name.clone(), decl.params.len());
+            // What was read again below was counted there.
+            let told = |d: &Diagnostic| d.primary.span == span;
+            if given == arity || self.out.diagnostics.iter().any(told) {
+                continue;
+            }
+            self.file = file;
+            self.wrong_arity(&name, arity, given, span);
+        }
+    }
+
     /// A top-level value is made once, so its type holds no `'a` that an
     /// `impl`, a derive or a function declares: it would keep a value of one
     /// type for the uses at every other. A function finds that itself where
     /// it is used, as its `'a` is then not generic; the types of an `impl`
     /// and a derive are those of the trait.
     fn kept_outside(&mut self) {
-        if !self.out.diagnostics.is_empty() {
+        if self.errors() > 0 {
             // That may be why.
             return;
         }
@@ -1223,6 +1256,14 @@ impl Checker<'_> {
 
     fn report(&mut self, diagnostic: Diagnostic) {
         self.out.diagnostics.push(diagnostic);
+    }
+
+    /// How many errors were reported; a warning says nothing against the
+    /// types of a program.
+    fn errors(&self) -> usize {
+        (self.out.diagnostics.iter())
+            .filter(|d| d.severity == Severity::Error)
+            .count()
     }
 
     /// Prints types for a message, naming variables consistently.
@@ -1497,13 +1538,13 @@ impl Checker<'_> {
             if seen == Visibility::Private {
                 continue;
             }
+            let bound = match &item.kind {
+                ItemKind::Let(binding) => pattern_names(&binding.pattern),
+                _ => Vec::new(),
+            };
             let mut names: Vec<(&Name, Vec<Type>)> = Vec::new();
             match &item.kind {
-                ItemKind::Let(binding) => {
-                    if let PatternKind::Var(name) = &binding.pattern.kind {
-                        names.push((name, Vec::new()));
-                    }
-                }
+                ItemKind::Let(_) => names.extend(bound.iter().map(|name| (name, Vec::new()))),
                 ItemKind::LetRec(bindings) => {
                     names.extend(bindings.iter().map(|b| (&b.name, Vec::new())));
                 }
@@ -2086,6 +2127,9 @@ impl Checker<'_> {
                             continue;
                         };
                         self.type_derives(&view, type_item);
+                    }
+                    if self.derived_bodies {
+                        self.mark_types();
                     }
                     self.declared_with(Declared::Type(item.span), reported);
                 }
@@ -3359,12 +3403,12 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, &expected, origin);
             value = expected;
         }
-        let errors = self.out.diagnostics.len();
+        let errors = self.errors();
         self.pattern(&binding.pattern, &value);
         self.subst.leave();
         let ids = self.ids_in(&binding.pattern);
         self.let_names.extend(ids);
-        if self.out.diagnostics.len() == errors {
+        if self.errors() == errors {
             self.check_let_pattern(binding);
         }
         if let Some(else_block) = &binding.else_block {
@@ -4481,9 +4525,9 @@ impl Checker<'_> {
         let mut pattern_errors = false;
         let mut result: Option<(Type, Span)> = ok;
         for arm in arms {
-            let errors = self.out.diagnostics.len();
+            let errors = self.errors();
             self.pattern(&arm.pattern, value_ty);
-            pattern_errors |= self.out.diagnostics.len() != errors;
+            pattern_errors |= self.errors() != errors;
             if let Some(guard) = &arm.guard {
                 let ty = self.expr(guard);
                 let origin = Origin::new(guard.span, "a guard is a condition");
@@ -4580,6 +4624,12 @@ impl Checker<'_> {
         for (id, _) in &ids {
             self.declare_body(*id, None);
         }
+        self.mark_types();
+    }
+
+    /// Works out which traits the types declared so far lack.
+    fn mark_types(&mut self) {
+        self.derived_bodies = false;
         self.mark_incomparable();
         self.mark_no_eq();
         self.mark_lacks();
@@ -5058,7 +5108,20 @@ impl Checker<'_> {
     fn set_body(&mut self, id: DefId, body: DeclBody) {
         if let Some(decl) = self.out.types.get_mut(&id) {
             decl.body = body;
+            self.derived_bodies = true;
         }
+        self.unmark(id);
+    }
+
+    /// Forgets which traits the type `id` lacks, for [`Checker::mark_types`]
+    /// to work it out again: it was decided from another body.
+    fn unmark(&mut self, id: DefId) {
+        self.lacks_seen.remove(&id);
+        self.subst.lacks.remove(&id);
+        self.conditional_seen.remove(&id);
+        self.subst.conditional.remove(&id);
+        self.subst.incomparable.remove(&id);
+        self.subst.no_eq.remove(&id);
     }
 
     /// The aliases of a group in an order where each comes after the
@@ -6063,9 +6126,9 @@ impl Checker<'_> {
 
     /// The pattern of a `for` loop, matching each `element`, and its body.
     fn for_body(&mut self, pattern: &Pattern, element: Type, body: &Expr) -> Type {
-        let errors = self.out.diagnostics.len();
+        let errors = self.errors();
         self.pattern(pattern, &element);
-        if self.out.diagnostics.len() == errors {
+        if self.errors() == errors {
             let missing = self.refutable(pattern);
             if !missing.is_empty() {
                 let list = and_list(&missing);
@@ -6900,7 +6963,9 @@ impl Checker<'_> {
                 }
                 let Some(decl) = self.out.types.get(id) else {
                     // A built-in name without a declaration such as
-                    // `netError`, or a type whose declaration had an error.
+                    // `netError`, a type whose declaration had an error, or
+                    // one that a derive below makes.
+                    (self.named_early).push((*id, args.len(), ty.span, self.file));
                     return Type::Con(TyCon::Named(*id), args);
                 };
                 if args.is_empty()
@@ -7767,9 +7832,9 @@ impl Checker<'_> {
                         (None, Some(hint)) => hint,
                         (None, None) => self.subst.fresh(),
                     };
-                    let errors = self.out.diagnostics.len();
+                    let errors = self.errors();
                     self.pattern(pattern, &ty);
-                    if self.out.diagnostics.len() == errors {
+                    if self.errors() == errors {
                         self.check_param_pattern(pattern);
                     }
                     let ids = self.ids_in(pattern);
@@ -8070,7 +8135,7 @@ impl Checker<'_> {
                 ArgKind::Positional(value) => Some(value),
                 _ => None,
             }));
-            self.schema_call(span, dialect, &given);
+            self.schema_call(span, dialect, &given, partial.or(holes.first().copied()));
         }
         let first_value = first.as_ref().map(|(value, _)| *value);
         let mut piped = first;

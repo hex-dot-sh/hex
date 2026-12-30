@@ -791,7 +791,12 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         .copied()
         .filter(|p| cx.owns(p))
         .collect();
-    function.body = specialize(out, &Shapes::new(), &mut function.vars);
+    function.body = specialize(
+        out,
+        &Shapes::new(),
+        &mut function.vars,
+        &mut Sets::default(),
+    );
     take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
 }
@@ -839,6 +844,29 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
 /// The variables whose shape is known (T83): how their fields are stored.
 type Shapes = BTreeMap<VarId, Vec<Ty>>;
 
+/// When each variable was last set, as a pass goes through a function: after
+/// a branch or a block that sets `x`, `x` may hold an object of another
+/// constructor than the one a `switch` or a `try` found before it.
+#[derive(Default)]
+struct Sets {
+    now: usize,
+    last: BTreeMap<VarId, usize>,
+}
+
+impl Sets {
+    fn set(&mut self, x: VarId) {
+        self.now += 1;
+        self.last.insert(x, self.now);
+    }
+
+    /// Forgets the shapes of the variables set after `start`. It looks at the
+    /// shapes only, not at what is in the branch: an `else if` chain would be
+    /// looked at once for each of its levels.
+    fn forget_since(&self, start: usize, shapes: &mut Shapes) {
+        shapes.retain(|x, _| self.last.get(x).is_none_or(|at| *at <= start));
+    }
+}
+
 /// Adds `reset` for each object of known shape where it dies, when a
 /// constructor of fields stored the same way comes after it, and has that constructor
 /// build in its token (see the module). For a function that counts
@@ -874,7 +902,15 @@ pub fn reuse(function: &mut Function) {
         kept: &kept,
         parents: &parents,
     };
-    function.body = reuse_block(body, &flow, &Shapes::new(), None, &cx, &mut function.vars);
+    function.body = reuse_block(
+        body,
+        &flow,
+        &Shapes::new(),
+        None,
+        &cx,
+        &mut function.vars,
+        &mut Sets::default(),
+    );
 }
 
 /// What [`reuse_block`] knows of the whole function.
@@ -915,6 +951,7 @@ fn reuse_block(
     inside: Option<&Live>,
     cx: &Reuse,
     vars: &mut Vec<Ty>,
+    sets: &mut Sets,
 ) -> Vec<Stmt> {
     let before = &flow.before;
     let mut shapes = shapes.clone();
@@ -959,17 +996,19 @@ fn reuse_block(
                 let Inside::If { then: t, else_: e } = &flow.inside[i] else {
                     unreachable!("the flow of an `if` has its branches")
                 };
-                Stmt::If {
-                    cond,
-                    then: reuse_block(then, t, &shapes, inside, cx, vars),
-                    else_: reuse_block(else_, e, &shared, inside, cx, vars),
-                }
+                let start = sets.now;
+                let then = reuse_block(then, t, &shapes, inside, cx, vars, sets);
+                let else_ = reuse_block(else_, e, &shared, inside, cx, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                Stmt::If { cond, then, else_ }
             }
             Stmt::Block { label, body } => {
                 let Inside::Block(b) = &flow.inside[i] else {
                     unreachable!("the flow of a block has its body")
                 };
-                let body = reuse_block(body, b, &shapes, inside, cx, vars);
+                let start = sets.now;
+                let body = reuse_block(body, b, &shapes, inside, cx, vars, sets);
+                sets.forget_since(start, &mut shapes);
                 Stmt::Block { label, body }
             }
             Stmt::Loop {
@@ -997,8 +1036,8 @@ fn reuse_block(
                 // Only what the loop sets may be reset in it, and that has
                 // no shape yet at its start.
                 let none = Shapes::new();
-                let body = reuse_block(body, b, &none, Some(&set), cx, vars);
-                let step = reuse_block(step, st, &none, Some(&set), cx, vars);
+                let body = reuse_block(body, b, &none, Some(&set), cx, vars, sets);
+                let step = reuse_block(step, st, &none, Some(&set), cx, vars, sets);
                 shapes.retain(|x, _| !set.contains(x));
                 Stmt::Loop {
                     body,
@@ -1010,6 +1049,7 @@ fn reuse_block(
             stmt => {
                 if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
                     shapes.remove(x);
+                    sets.set(*x);
                 }
                 stmt
             }
@@ -1128,7 +1168,7 @@ fn build_anew(stmts: &mut [Stmt], tokens: &Live) {
 ///
 /// A `w = reset x` (T84) becomes the same, with `w = emptied x` in place
 /// of `free x`, and `w = no memory` after `dec x`.
-fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt> {
+fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>, sets: &mut Sets) -> Vec<Stmt> {
     let mut shapes = shapes.clone();
     let mut out: Vec<Stmt> = Vec::new();
     for stmt in stmts {
@@ -1156,11 +1196,13 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                 let shared = vec![Stmt::Dec(x), Stmt::Let(token, Value::NoReuse)];
                 release(&mut out, x, &objects, vars, unique, shared);
             }
-            Stmt::If { cond, then, else_ } => out.push(Stmt::If {
-                cond,
-                then: specialize(then, &shapes, vars),
-                else_: specialize(else_, &shapes, vars),
-            }),
+            Stmt::If { cond, then, else_ } => {
+                let start = sets.now;
+                let then = specialize(then, &shapes, vars, sets);
+                let else_ = specialize(else_, &shapes, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                out.push(Stmt::If { cond, then, else_ });
+            }
             Stmt::Loop {
                 body,
                 step,
@@ -1173,20 +1215,23 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                 each_block(&body, &mut |stmts| forget_set(stmts, &mut inner));
                 each_block(&step, &mut |stmts| forget_set(stmts, &mut inner));
                 out.push(Stmt::Loop {
-                    body: specialize(body, &inner, vars),
-                    step: specialize(step, &inner, vars),
+                    body: specialize(body, &inner, vars, sets),
+                    step: specialize(step, &inner, vars, sets),
                     held,
                     charge,
                 });
                 shapes = inner;
             }
-            Stmt::Block { label, body } => out.push(Stmt::Block {
-                label,
-                body: specialize(body, &shapes, vars),
-            }),
+            Stmt::Block { label, body } => {
+                let start = sets.now;
+                let body = specialize(body, &shapes, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                out.push(Stmt::Block { label, body });
+            }
             stmt => {
                 if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
                     shapes.remove(x);
+                    sets.set(*x);
                 }
                 out.push(stmt);
             }
@@ -2517,6 +2562,107 @@ mod tests {
           return v0
         }
         "#);
+    }
+
+    #[test]
+    fn a_shape_is_forgotten_after_a_branch_that_sets_the_variable() {
+        // Each of the three is set again where it may not be the last thing
+        // that happens to it: none is released, nor its memory used again, as
+        // the object it was before.
+        let (v, o) = (VarId, Ty::Obj);
+        let build = |x: u32| {
+            let value = Value::Construct {
+                tag: 0,
+                fields: vec![v(3)],
+                drop: None,
+                alloc: Alloc::Heap,
+            };
+            Stmt::Let(v(x), value)
+        };
+        let another = |x: u32| vec![Stmt::Assign(v(x), v(4))];
+        let body = vec![
+            Stmt::Shape(v(0), vec![o]),
+            Stmt::Shape(v(1), vec![o]),
+            Stmt::Shape(v(2), vec![o]),
+            Stmt::If {
+                cond: v(5),
+                then: another(0),
+                else_: Vec::new(),
+            },
+            Stmt::Block {
+                label: 0,
+                body: vec![Stmt::If {
+                    cond: v(5),
+                    then: vec![Stmt::Exit(0)],
+                    else_: another(1),
+                }],
+            },
+            Stmt::Let(v(6), Value::Runtime("log", vec![v(0)])),
+            Stmt::Let(v(7), Value::Runtime("log", vec![v(1)])),
+            Stmt::Let(v(8), Value::Runtime("log", vec![v(2)])),
+            build(9),
+            build(10),
+            Stmt::Let(v(11), Value::Runtime("log", vec![v(10)])),
+            Stmt::Return(v(9)),
+        ];
+        let u = Ty::Unit;
+        let vars = vec![o, o, o, o, o, Ty::Bool, u, u, u, o, o, u];
+        let mut f = function((0..6).map(v).collect(), vars, body);
+        reuse(&mut f);
+        insert(&mut f, &Modes::default());
+        let program = Program {
+            functions: vec![f],
+            ..Program::default()
+        };
+        insta::assert_snapshot!(program.to_string(), @r#"
+fn f(v0: obj, v1: obj, v2: obj, v3: obj, v4: obj, v5: bool) -> unit {
+  if v5 {
+    v13: bool = runtime hex_is_unique(v0)
+    if v13 {
+      dec v0.0
+      free v0
+    } else {
+      dec v0
+    }
+    inc v4
+    v0 = v4
+  }
+  b0: {
+    if v5 {
+      dec v4
+      exit b0
+    } else {
+      v14: bool = runtime hex_is_unique(v1)
+      if v14 {
+        dec v1.0
+        free v1
+      } else {
+        dec v1
+      }
+      v1 = v4
+    }
+  }
+  v6: unit = runtime log(v0)
+  dec v0
+  v7: unit = runtime log(v1)
+  dec v1
+  v8: unit = runtime log(v2)
+  v15: bool = runtime hex_is_unique(v2)
+  if v15 {
+    dec v2.0
+    v12: obj = emptied v2
+  } else {
+    dec v2
+    v12: obj = no memory
+  }
+  inc v3
+  v9: obj = construct #0(v3) in v12
+  v10: obj = construct #0(v3)
+  v11: unit = runtime log(v10)
+  dec v10
+  return v9
+}
+"#);
     }
 
     #[test]

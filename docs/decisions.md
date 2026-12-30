@@ -14406,3 +14406,23 @@ dijawab D377 (`0.1.0-pre.1`).
      test-nya diam-diam tidak jalan), dan memberi tahu kalau program test mati
      karena sinyal.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D471. Dua tipe Rust bernama sama, dan aturan yang jadi diperiksa
+- **Konteks:** temuan putaran kedelapan belas (type system dan pembuat kode)
+  yang aturannya belum tertulis, atau tertulis tetapi tidak diperiksa.
+  1. Macro Rust, atau satu file yang menjadi dua modul, membuat dua tipe
+     `#[opaque]` dengan nama dan teks yang sama tetapi arti berbeda. Hex
+     menganggapnya satu tipe, jadi Rust membaca angka sebagai teks.
+  2. `Sqlite.schema(_, [users, 1.5])`: tabelnya tidak diperiksa karena
+     namanya dikosongkan.
+  3. `pub let (a, b) = ...` mengeluarkan tipe privat tanpa error, padahal
+     `pub let a = ...` ditolak.
+- **Yang dibuat:**
+  1. Satu crate punya satu tipe untuk tiap nama; yang kedua adalah error saat
+     crate dibangun. `#[record]` dan `#[opaque]` dengan teks sama juga
+     dibedakan.
+  2. Nama dan tabel sebuah skema wajib ditulis, seperti yang sudah dikatakan
+     dokumentasinya; `_` dan `...` di sana adalah error.
+  3. Setiap nama di pola `pub let` diperiksa seperti nama biasa. Program yang
+     dulu diterima bisa ditolak; perbaikannya menandai tipenya `pub`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

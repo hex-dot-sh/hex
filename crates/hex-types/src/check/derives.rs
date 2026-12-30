@@ -1041,7 +1041,7 @@ impl Checker<'_> {
         }
         params.push(Param::positional(param));
         let expected = Type::Fun(params, Box::new(ret));
-        let errors = self.out.diagnostics.len();
+        let errors = self.errors();
         let f = match &function.kind {
             ExprKind::Function(lambda) => self.at_hand(lambda, name),
             _ => None,
@@ -1060,7 +1060,7 @@ impl Checker<'_> {
         };
         self.subst.leave();
         // An error inside may have kept it already; that one says why.
-        if self.subst.level_of(field) < level && self.out.diagnostics.len() == errors {
+        if self.subst.level_of(field) < level && self.errors() == errors {
             self.report(
                 Diagnostic::error("the type of a field leaves this function", function.span)
                     .with_label("a `'field` would be kept outside it")

@@ -5323,7 +5323,7 @@ fn is_function(binding: &Let) -> bool {
 }
 
 /// The names a pattern binds, in order.
-fn pattern_names(pattern: &Pattern) -> Vec<Name> {
+pub(crate) fn pattern_names(pattern: &Pattern) -> Vec<Name> {
     let mut names = Vec::new();
     collect_names(pattern, &mut names);
     names

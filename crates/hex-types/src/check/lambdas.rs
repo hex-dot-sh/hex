@@ -223,10 +223,10 @@ impl Checker<'_> {
             places: Vec::new(),
             scopes: Vec::new(),
         };
-        let before = self.out.diagnostics.len();
+        let before = self.errors();
         let node = self.node(expr, &mut build, reader);
         // What stands in the place of something refused is no query either.
-        let refused = self.out.diagnostics.len() > before;
+        let refused = self.errors() > before;
         let mut reports = Vec::new();
         let read = (reader.read(&node, &mut reports)).filter(|_| !refused);
         for report in reports.iter().filter(|_| !refused) {

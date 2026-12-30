@@ -520,8 +520,11 @@ impl RawType {
                 .collect()
         };
         match self {
-            RawType::Record { name, fields } | RawType::Opaque { name, fields } => {
-                format!("struct {name}{{{}}}", named(fields))
+            RawType::Record { name, fields } => {
+                format!("record struct {name}{{{}}}", named(fields))
+            }
+            RawType::Opaque { name, fields } => {
+                format!("opaque struct {name}{{{}}}", named(fields))
             }
             RawType::Variant { name, cases } => {
                 let cases = cases.iter().map(|case| match case {
@@ -532,7 +535,7 @@ impl RawType {
                     }
                     RawCase::Fields(case, fields) => format!("{case}{{{}}};", named(fields)),
                 });
-                format!("enum {name}{{{}}}", cases.collect::<String>())
+                format!("variant enum {name}{{{}}}", cases.collect::<String>())
             }
         }
     }
@@ -985,7 +988,7 @@ fn scan_exports(
         let types = parsed.params.iter().map(|ty| format!("{ty};"));
         let types: String = types.collect();
         exports.push(Export {
-            described: format!("fn {}({types})->{}", parsed.name, parsed.ret),
+            described: format!("export fn {}({types})->{}", parsed.name, parsed.ret),
             rust_name: parsed.name.clone(),
             hex_name,
             params,

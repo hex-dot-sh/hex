@@ -14,11 +14,12 @@ use quote::quote;
 /// [`digest`] of each type and function, as in `name=1f,2e`.
 const READ: &str = "HEX_NATIVE_READ";
 
-/// Checks that `hex build` read the item, when it is what builds the crate.
-pub fn check(item: &TokenStream) -> syn::Result<TokenStream> {
+/// Checks that `hex build` read the item as the attribute `kind` has it, when
+/// it is what builds the crate.
+pub fn check(item: &TokenStream, kind: &str) -> syn::Result<TokenStream> {
     let package = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
     if let Ok(read) = std::env::var(READ) {
-        check_in(&package, &read, item)?;
+        check_in(&package, &read, item, kind)?;
     }
     // Cargo expands the item again when the variable is another one.
     Ok(quote! {
@@ -26,7 +27,7 @@ pub fn check(item: &TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
-fn check_in(package: &str, read: &str, item: &TokenStream) -> syn::Result<()> {
+fn check_in(package: &str, read: &str, item: &TokenStream, kind: &str) -> syn::Result<()> {
     // The attribute may be that of a crate that this one depends on, whose
     // types are no part of an export.
     let Some(read) = read
@@ -42,7 +43,7 @@ fn check_in(package: &str, read: &str, item: &TokenStream) -> syn::Result<()> {
     let Some((name, text)) = described(&item) else {
         return Ok(());
     };
-    let digest = format!("{:x}", digest(&text));
+    let digest = format!("{:x}", digest(&format!("{kind} {text}")));
     if read.split(',').any(|one| one == digest) {
         return Ok(());
     }
@@ -127,14 +128,16 @@ mod tests {
         );
         let read = format!(
             "native=1,{:x},2",
-            digest("struct Point{x:i64;names:Vec<Option<String>>;}")
+            digest("record struct Point{x:i64;names:Vec<Option<String>>;}")
         );
-        assert!(check_in("native", &read, &point).is_ok());
-        assert!(check_in("other", &read, &point).is_ok());
-        let error = check_in("native", "native=1,2", &point).unwrap_err();
-        assert!(error
-            .to_string()
-            .starts_with("`hex build` did not read this"));
+        assert!(check_in("native", &read, &point, "record").is_ok());
+        assert!(check_in("other", &read, &point, "record").is_ok());
+        for (read, kind) in [("native=1,2", "record"), (&read, "opaque")] {
+            let error = check_in("native", read, &point, kind).unwrap_err();
+            assert!(error
+                .to_string()
+                .starts_with("`hex build` did not read this"));
+        }
         let shape = quote!(
             pub enum Shape {
                 Dot,
@@ -142,14 +145,14 @@ mod tests {
                 Box { w: f64 },
             }
         );
-        let text = "enum Shape{Dot;Line(i64;String;);Box{w:f64;};}";
-        assert!(check_in("a", &format!("a={:x}", digest(text)), &shape).is_ok());
+        let text = "variant enum Shape{Dot;Line(i64;String;);Box{w:f64;};}";
+        assert!(check_in("a", &format!("a={:x}", digest(text)), &shape, "variant").is_ok());
         let area = quote!(
             pub fn area(shape: &Shape, by: i64) -> Result<f64, String> {
                 todo!()
             }
         );
-        let text = "fn area(&Shape;i64;)->Result<f64,String>";
-        assert!(check_in("a", &format!("a={:x}", digest(text)), &area).is_ok());
+        let text = "export fn area(&Shape;i64;)->Result<f64,String>";
+        assert!(check_in("a", &format!("a={:x}", digest(text)), &area, "export").is_ok());
     }
 }

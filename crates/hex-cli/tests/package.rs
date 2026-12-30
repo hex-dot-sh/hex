@@ -6431,6 +6431,58 @@ pub fn give_up() -> i64 { std::process::abort() }
     assert_eq!(status, Some(1), "{stderr}");
     assert!(stderr.contains("`hex build` did not read"), "{stderr}");
 
+    // Attack round 18: a macro makes two types of one text, which mean two
+    // things, and a record outside `src` has the text of an opaque one in it.
+    let twice = r#"
+macro_rules! store {
+    ($name:ident, $item:ty) => {
+        pub mod $name {
+            type Item = $item;
+            #[hex_ffi::opaque]
+            pub struct Store { pub items: Vec<Item> }
+        }
+    };
+}
+store!(numbers, i64);
+store!(texts, String);
+mod make {
+    use crate::numbers::Store;
+    #[hex_ffi::export]
+    pub fn numbers_of(n: i64) -> Store { Store { items: vec![n] } }
+}
+mod read {
+    use crate::texts::Store;
+    #[hex_ffi::export]
+    pub fn text_length(store: &Store) -> i64 { store.items.concat().len() as i64 }
+}
+"#;
+    std::fs::write(app.join("native/src/lib.rs"), twice).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    let said = "symbol `hex_type_native_Store` is already defined";
+    assert!(stderr.contains(said), "{stderr}");
+    let other = r#"
+#[path = "../more/point.rs"]
+pub mod held;
+#[hex_ffi::record]
+pub struct Point { pub x: i64 }
+mod read {
+    use crate::held::Point;
+    #[hex_ffi::export]
+    pub fn look(p: &Point) -> i64 { p.x }
+}
+"#;
+    std::fs::create_dir_all(app.join("native/more")).unwrap();
+    std::fs::write(
+        app.join("native/more/point.rs"),
+        "#[hex_ffi::opaque]\npub struct Point { pub x: i64 }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("native/src/lib.rs"), other).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+
     // No crate is the runtime.
     write_native_crate(&app.join("native"), "hex-runtime", library);
     let (status, _, stderr) = hex(&["build"]);

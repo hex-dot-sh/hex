@@ -13,25 +13,26 @@ mod types;
 /// A struct Hex sees as a record. Fields are stored in the runtime's slots.
 #[proc_macro_attribute]
 pub fn record(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_record)
+    finish(attr, item, "record", types::expand_record)
 }
 
 /// An enum Hex sees as a variant. Cases are numbered in declaration order.
 #[proc_macro_attribute]
 pub fn variant(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_variant)
+    finish(attr, item, "variant", types::expand_variant)
 }
 
 /// A struct Hex cannot inspect. Its `Drop` runs when the last Hex holder
 /// is released.
 #[proc_macro_attribute]
 pub fn opaque(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_opaque)
+    finish(attr, item, "opaque", types::expand_opaque)
 }
 
 fn finish(
     attr: TokenStream,
     item: TokenStream,
+    kind: &str,
     expand: fn(proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream>,
 ) -> TokenStream {
     if !attr.is_empty() {
@@ -40,9 +41,42 @@ fn finish(
             .into();
     }
     let item = proc_macro2::TokenStream::from(item);
-    match read::check(&item).and_then(|read| Ok((read, expand(item)?))) {
-        Ok((read, tokens)) => quote!(#read #tokens).into(),
+    let once = declared_once(&item);
+    match read::check(&item, kind).and_then(|read| Ok((read, expand(item)?))) {
+        Ok((read, tokens)) => quote!(#read #once #tokens).into(),
         Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// A symbol of the library with the name of the type `item`, so that a crate
+/// has one type of each name: Rust refuses the second, as it does a second
+/// function of one name. A macro, or one file that is two modules, writes two
+/// types of one text, of which `hex build` sees one, and Rust would read one
+/// as the other.
+fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    let name = match syn::parse2::<syn::Item>(item.clone()) {
+        Ok(syn::Item::Struct(item)) => item.ident,
+        Ok(syn::Item::Enum(item)) => item.ident,
+        // What is wrong with it is said where it is expanded.
+        _ => return quote!(),
+    };
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    // The runtime's own types: `hex build` does not read them, the library
+    // in Hex says what each function gives.
+    if package == "hex-runtime-core" {
+        return quote!();
+    }
+    let symbol = format_ident!(
+        "hex_type_{}_{}",
+        package_ident(&package),
+        name.unraw(),
+        span = name.span()
+    );
+    quote! {
+        #[allow(non_upper_case_globals)]
+        #[doc(hidden)]
+        #[no_mangle]
+        pub static #symbol: u8 = 0;
     }
 }
 
@@ -64,7 +98,7 @@ pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
         package = "hex-runtime".to_string();
     }
     let item = proc_macro2::TokenStream::from(item);
-    let read = read::check(&item);
+    let read = read::check(&item, "export");
     match read.and_then(|read| Ok((read, expand_in(&package, attr.into(), item)?))) {
         Ok((read, tokens)) => quote!(#read #tokens).into(),
         Err(error) => error.to_compile_error().into(),

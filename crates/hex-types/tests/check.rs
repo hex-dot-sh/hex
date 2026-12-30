@@ -7602,3 +7602,280 @@ error: cannot use `==` on `f`
    = help: functions cannot be compared or hashed; compare their results instead
 "#);
 }
+
+#[test]
+fn a_warning_turns_no_check_off() {
+    // Attack round 18: with an unreachable case anywhere in the program,
+    // `keep` was let keep a value of an `'a`, and an `int` was read as a
+    // `string`.
+    let kept = r#"let keep = Shared.make(None)
+type box<'a> = {v: 'a}
+trait Keep = {
+  let put: self => unit
+}
+impl Keep for box<'a> = {
+  let put = b => { let _ = keep->Shared.update(_ => Some(b)) }
+}
+"#;
+    let warned = "let warned = (b: bool) => switch b { | true => 1 | false => 2 | _ => 3 }\n";
+    let told = |source: &str| {
+        let shown = dump(source);
+        let at = shown.find("error:").expect("an error");
+        shown[at..].to_string()
+    };
+    let alone = told(kept);
+    assert!(alone.starts_with("error: `keep` cannot keep a value of the type `'a`"));
+    assert_eq!(alone, told(&format!("{kept}{warned}")));
+    // Nor that of a `'field`.
+    let left = |inside: &str| {
+        format!(
+            r#"trait Tag = {{ let tag: self => string }}
+impl Tag for int = {{ let tag = n => `int ${{n}}` }}
+pub trait Last = {{ let last: self => string }}
+pub derive Last for record where 'field: Tag = {{
+  let last = value => {{
+    let mut seen = []
+    let all = Fields.map(value, f => {{
+      let n = {inside}
+      seen->Array.push(f.value)
+      switch seen[0] {{ | Some(v) => Tag.tag(v) | None => `none ${{n}}` }}
+    }})
+    all->Array.join(", ")
+  }}
+}}
+@deriving(Last)
+type user = {{id: int, name: int}}
+"#
+        )
+    };
+    for inside in ["1", "switch true { | true => 1 | false => 2 | _ => 3 }"] {
+        let shown = told(&left(inside));
+        let expected = "error: the type of a field leaves this function";
+        assert!(shown.starts_with(expected), "{shown}");
+    }
+}
+
+#[test]
+fn a_type_that_a_derive_reads_early_is_what_it_is_below() {
+    // Attack round 18: a table that another above it references, and the
+    // routes of a contract above them, were declared before what they name
+    // was: `color` had its `Eq` back in `b`, `key` stood for nothing, and a
+    // record could be `b` or `b`.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table) @name("alist")
+pub type a = {@primary id: int, @references(b) bId?: int}
+@noEq pub type color = Red | Green
+module Inner = {
+  pub type key = int
+}
+pub type key = Inner.key
+@deriving(Query.Table) @name("blist")
+pub type b = {@primary id: key, color: color, @references(a) aId: int}
+
+let same = (x: b, y: b) => x == y
+let less = (x: b, y: b) => x < y
+let hashed = (x: b) => hash(x)
+let color = () => {id: 1, color: Red, aId: 1}.color
+"#
+    ), @r#"
+same: (b, b) => bool
+less: (b, b) => bool
+hashed: b => int
+color: () => color
+
+error: cannot use `==` on `b`
+  --> test.hex:11:28
+   |
+11 | let same = (x: b, y: b) => x == y
+   |                            ^ `b` does not implement `Eq`
+   |                              -- `==` needs `Eq`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for b = { ... }` to compare it another way
+
+error: cannot use `<` on `b`
+  --> test.hex:12:28
+   |
+12 | let less = (x: b, y: b) => x < y
+   |                            ^ `b` does not implement `Ord`
+   |                              - `<` needs `Ord`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Ord for b = { ... }` to compare it another way
+
+error: `b` does not implement `Hash`
+  --> test.hex:13:29
+   |
+13 | let hashed = (x: b) => hash(x)
+   |                        ---- the parameter's type comes from here
+   |                             ^ expected a type that implements `Hash`, found `b`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Hash for b = { ... }` to compare it another way
+"#);
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Contract)
+@routes(routes)
+pub type t = {show: string}
+
+pub type key = int
+@deriving(Http.Route)
+pub type routes =
+  | @Http.Route.get("/x/:c") Show({c: key})
+
+let same = (a: handlers<string>, b: handlers<string>) => a == b
+let less = (a: handlers<string>, b: handlers<string>) => [a] < [b]
+let hashed = (a: handlers<string>) => hash(a)
+"#
+    ), @r#"
+same: (handlers<string>, handlers<string>) => bool
+less: (handlers<string>, handlers<string>) => bool
+hashed: handlers<string> => int
+
+error: cannot use `==` on `handlers<string>`
+  --> test.hex:10:58
+   |
+10 | let same = (a: handlers<string>, b: handlers<string>) => a == b
+   |                                                          ^ `handlers<string>` does not implement `Eq`
+   |                                                            -- `==` needs `Eq`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Eq for handlers<string> = { ... }` to compare it another way
+
+error: cannot use `<` on `array<handlers<string>>`
+  --> test.hex:11:58
+   |
+11 | let less = (a: handlers<string>, b: handlers<string>) => [a] < [b]
+   |                                                          ^^^ it contains `handlers<string>`, which does not implement `Ord`
+   |                                                              - `<` needs `Ord`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Ord for handlers<string> = { ... }` to compare it another way
+
+error: `handlers<string>` does not implement `Hash`
+  --> test.hex:12:44
+   |
+12 | let hashed = (a: handlers<string>) => hash(a)
+   |                                       ---- the parameter's type comes from here
+   |                                            ^ expected a type that implements `Hash`, found `handlers<string>`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Hash for handlers<string> = { ... }` to compare it another way
+"#);
+}
+
+#[test]
+fn a_type_named_before_a_derive_makes_it_has_its_arguments_counted() {
+    // Attack round 18: a trait is declared before the types are.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+pub type routes =
+  | @Http.Route.get("/x/:c") Show({c: int})
+
+@deriving(Http.Contract)
+@routes(routes)
+pub type t = {show: string}
+
+trait Serve = {
+  let serve: self => handlers
+  let twice: self => array<handlers<int, int>>
+  let right: self => handlers<int>
+}
+"#
+    ), @r#"
+error: `handlers` takes 1 type argument, but 0 were given
+  --> test.hex:10:22
+   |
+10 |   let serve: self => handlers
+   |                      ^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `handlers<'a>`
+
+error: `handlers` takes 1 type argument, but 2 were given
+  --> test.hex:11:28
+   |
+11 |   let twice: self => array<handlers<int, int>>
+   |                            ^^^^^^^^^^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `handlers<'a>`
+"#);
+}
+
+#[test]
+fn a_schema_leaves_nothing_out() {
+    // Attack round 18: the tables of `Sqlite.schema(_, [users, 1.5])` were
+    // not looked at.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+pub type user = {@primary id: int, name: string}
+pub let made = Sqlite.schema(_, [users, 1.5])
+pub let more = Postgres.schema("main", ...)
+pub let less = "main"->Sqlite.schema(_)
+"#
+    ), @r#"
+made: string => Query.schema<Sqlite.dialect>
+more: array<Query.query<unit>> => Query.schema<Postgres.dialect>
+less: Query.schema<Sqlite.dialect>
+
+error: a schema is made with its name and its tables
+ --> test.hex:4:30
+  |
+4 | pub let made = Sqlite.schema(_, [users, 1.5])
+  |                              ^ left out
+  |
+  = help: write both, as in `pub let schema = Sqlite.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: a schema is made with its name and its tables
+ --> test.hex:5:40
+  |
+5 | pub let more = Postgres.schema("main", ...)
+  |                                        ^^^ left out
+  |
+  = help: write both, as in `pub let schema = Postgres.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: a schema is made with its name and its tables
+ --> test.hex:6:38
+  |
+6 | pub let less = "main"->Sqlite.schema(_)
+  |                                      ^ left out
+  |
+  = help: write both, as in `pub let schema = Sqlite.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:6:16
+  |
+6 | pub let less = "main"->Sqlite.schema(_)
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |                        ------------- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+"#);
+}
+
+#[test]
+fn a_pattern_lets_no_private_type_out() {
+    // Attack round 18: only `pub let a = ...` was looked at.
+    insta::assert_snapshot!(dump(
+        r#"type secret = {k: int}
+type hidden = Hidden(int)
+pub let (a, b) = ({k: 1}, Hidden(2))
+pub let {k: c} = {k: 3}
+"#
+    ), @r#"
+error: `a` is `pub`, but its type names `secret`, which is private to this file
+ --> test.hex:3:10
+  |
+1 | type secret = {k: int}
+  |      ------ `secret` is declared here
+...
+3 | pub let (a, b) = ({k: 1}, Hidden(2))
+  |          ^ other packages would get a `secret` they cannot name
+  |
+  = help: mark `secret` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `a`
+
+error: `b` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:3:13
+  |
+2 | type hidden = Hidden(int)
+  |      ------ `hidden` is declared here
+3 | pub let (a, b) = ({k: 1}, Hidden(2))
+  |             ^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `b`
+"#);
+}

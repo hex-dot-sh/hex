@@ -12,10 +12,13 @@
 //!   name a literal and its tables written out, and a name used once in a
 //!   package ([`SchemaInfo`]).
 
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
-use super::Checker;
+use super::{named_in, Checker, CtorPayload, DeclBody};
 use crate::query::dialect::{self, Dialect};
 use crate::query::table::{Column, ColumnKind, Generated, Table};
 use crate::resolve::DefId;
@@ -170,41 +173,135 @@ struct Edge {
     span: Span,
 }
 
+/// Where `body` names a type.
+fn types_named(body: &TypeBody, out: &mut Vec<Span>) {
+    let entries = |entries: &[RecordEntry], out: &mut Vec<Span>| {
+        for entry in entries {
+            match entry {
+                RecordEntry::Field(field) => named_in(&field.ty, out),
+                RecordEntry::Spread(spread) => named_in(&spread.ty, out),
+            }
+        }
+    };
+    match body {
+        TypeBody::Alias(ty) => named_in(ty, out),
+        TypeBody::Record(fields) => entries(fields, out),
+        TypeBody::Variant(ctors) => {
+            for ctor in ctors {
+                match &ctor.payload {
+                    None => {}
+                    Some(Payload::Tuple(types)) => types.iter().for_each(|ty| named_in(ty, out)),
+                    Some(Payload::Record(fields)) => entries(fields, out),
+                }
+            }
+        }
+    }
+}
+
 impl Checker<'_> {
-    /// Remembers the type items of `items`, so a table above one of them
-    /// reads it (D186).
+    /// Remembers the type items of `items`, and of the modules in it, so a
+    /// table above one of them reads it (D186).
     pub(super) fn note_later_types(&mut self, items: &[Item]) {
         for item in items {
-            let ItemKind::Type(type_item) = &item.kind else {
-                continue;
+            let type_item = match &item.kind {
+                ItemKind::Type(type_item) => type_item,
+                ItemKind::Module { items, .. } => {
+                    self.note_later_types(items);
+                    continue;
+                }
+                _ => continue,
             };
-            if type_item.each(&item.decorators).all(|(_, d)| d.is_empty()) {
-                continue;
-            }
+            let entry = Rc::new((type_item.clone(), item.decorators.clone()));
             for def in &type_item.defs {
                 if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                    let entry = (type_item.clone(), item.decorators.clone());
-                    self.later_types.insert(id, entry);
+                    self.later_types.insert(id, entry.clone());
                 }
             }
         }
     }
 
-    /// The type `target`, declared below the item being checked, declared
-    /// now so a derive can read it; its own item declares it again, with
-    /// its reports (D186).
-    pub(super) fn declare_later(&mut self, target: DefId) -> Option<(TypeDef, Vec<Decorator>)> {
-        let (type_item, decorators) = self.later_types.get(&target).cloned()?;
-        let reported = self.out.diagnostics.len();
-        self.type_item(&type_item, &decorators);
-        self.out.diagnostics.truncate(reported);
-        for (def, decorators) in type_item.each(&decorators) {
-            if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                let entry = (def.clone(), decorators.to_vec());
-                self.type_items.insert(id, entry);
-            }
+    /// The type `target` with its decorators, for a derive to read: when it
+    /// is declared below the item being checked, it is declared now, with
+    /// the types it names, until [`Checker::undeclare`] (D186). Their own
+    /// items declare them for good, with their reports: what was worked out
+    /// here knows nothing of the types and the names between them.
+    pub(super) fn declared_or_later(&mut self, target: DefId) -> Option<(TypeDef, Vec<Decorator>)> {
+        if let Some(found) = self.type_items.get(&target) {
+            return Some(found.clone());
         }
-        self.type_items.get(&target).cloned()
+        let item = self.later_types.get(&target).cloned()?;
+        let reported = self.out.diagnostics.len();
+        self.declare_early(target);
+        self.out.diagnostics.truncate(reported);
+        let (type_item, decorators) = &*item;
+        let found = (type_item.each(decorators))
+            .find(|(def, _)| self.res.bindings.get(&def.name.span) == Some(&target))
+            .map(|(def, decorators)| (def.clone(), decorators.to_vec()));
+        found
+    }
+
+    /// Declares the item of `target` after those of the types it names, if
+    /// they are not declared yet.
+    fn declare_early(&mut self, target: DefId) {
+        // An item, and whether what it names was looked at.
+        let mut next = vec![(target, false)];
+        let mut begun = HashSet::new();
+        while let Some((id, ready)) = next.pop() {
+            if self.out.types.contains_key(&id) {
+                continue;
+            }
+            let Some(item) = self.later_types.get(&id).cloned() else {
+                continue;
+            };
+            let (type_item, decorators) = &*item;
+            if ready {
+                self.type_item(type_item, decorators);
+                for def in &type_item.defs {
+                    let Some(&id) = self.res.bindings.get(&def.name.span) else {
+                        continue;
+                    };
+                    self.early.push(id);
+                    if let Some(DeclBody::Variant(ctors)) =
+                        self.out.types.get(&id).map(|decl| &decl.body)
+                    {
+                        let records = (ctors.iter())
+                            .filter(|ctor| matches!(ctor.payload, CtorPayload::Record))
+                            .map(|ctor| ctor.id);
+                        self.early.extend(records);
+                    }
+                }
+                continue;
+            }
+            if !begun.insert(id) {
+                continue;
+            }
+            next.push((id, true));
+            let mut names = Vec::new();
+            for def in &type_item.defs {
+                types_named(&def.body, &mut names);
+            }
+            let named = (names.iter()).filter_map(|span| self.res.uses.get(span));
+            next.extend(named.map(|id| (*id, false)));
+        }
+    }
+
+    /// Takes back the types declared early after the first `kept`.
+    pub(super) fn undeclare(&mut self, kept: usize) {
+        for id in self.early.split_off(kept) {
+            let Some(decl) = self.out.types.remove(&id) else {
+                continue;
+            };
+            if let DeclBody::Record(fields) = &decl.body {
+                for field in fields {
+                    if let Some(owners) = self.fields.get_mut(&field.name) {
+                        owners.retain(|owner| *owner != id);
+                    }
+                }
+            }
+            self.inline_records.remove(&id);
+            self.subst.transparent.remove(&TyCon::Named(id));
+            self.unmark(id);
+        }
     }
 
     /// The cycles of references among the tables of `items`, each of which
@@ -355,7 +452,14 @@ impl Checker<'_> {
 
     /// Checks a call of `Postgres.schema` or `Sqlite.schema` at `span`,
     /// with its arguments, and records the schema (D140 point 6).
-    pub(super) fn schema_call(&mut self, span: Span, dialect: SchemaDialect, args: &[&Expr]) {
+    /// `left_out` is the first `_` or `...` among them.
+    pub(super) fn schema_call(
+        &mut self,
+        span: Span,
+        dialect: SchemaDialect,
+        args: &[&Expr],
+        left_out: Option<Span>,
+    ) {
         let function = match dialect {
             SchemaDialect::Postgres => "Postgres.schema",
             SchemaDialect::Sqlite => "Sqlite.schema",
@@ -376,6 +480,18 @@ impl Checker<'_> {
             return;
         }
         let [name_arg, tables_arg] = args else {
+            // Only here are the tables looked at one by one. A call that
+            // gives too few or too many is reported as any other.
+            if let Some(at) = left_out {
+                self.report(
+                    Diagnostic::error("a schema is made with its name and its tables", at)
+                        .with_label("left out")
+                        .with_help(format!(
+                            "write both, as in `{example}`: `hex db` reads them without running \
+                             the program"
+                        )),
+                );
+            }
             return;
         };
         let name = match &name_arg.kind {
