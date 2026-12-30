@@ -1,0 +1,6 @@
+// C and C++ that a crate builds with CMake, as SDL is, and with `cc`.
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Native.madeWithCmake(20i32))
+  Console.log(Native.madeWithCc(20i32))
+  Ok()
+}

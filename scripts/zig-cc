@@ -9,7 +9,11 @@
 # carry SQLite's 7 MB of it, whether or not it calls SQLite (T226, D147).
 # zig also makes `__DATE__`, which mimalloc writes in a message for Windows,
 # an error in an optimized build.
+#
+# As `zig-cxx` it is the compiler for C++.
 set -euo pipefail
+driver=cc
+[[ ${0##*/} != zig-cxx ]] || driver=c++
 args=()
 for arg in "$@"; do
     case "$arg" in
@@ -17,4 +21,4 @@ for arg in "$@"; do
         *) args+=("$arg") ;;
     esac
 done
-exec zig cc -target "${HEX_ZIG_TARGET:?set HEX_ZIG_TARGET, such as aarch64-linux-musl}" ${args[@]+"${args[@]}"} -g0 -Wno-date-time
+exec zig "$driver" -target "${HEX_ZIG_TARGET:?set HEX_ZIG_TARGET, such as aarch64-linux-musl}" ${args[@]+"${args[@]}"} -g0 -Wno-date-time

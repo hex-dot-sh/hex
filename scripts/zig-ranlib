@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# `zig ranlib`, which CMake calls after scripts/zig-ar: the host's `ranlib`
+# on macOS does not read objects of another system.
+exec zig ranlib "$@"

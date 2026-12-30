@@ -287,8 +287,8 @@ Dari `main`, di branch `game-native`.
    hitungan benchmark di CI harus tetap sama.
 3. **CMake untuk target Windows.** `hex build` sudah memberi crate compiler
    C dan `ar` dari `zig`, tetapi crate yang memakai CMake, seperti SDL3,
-   juga butuh berkas toolchain. Yang dipakai di uji di atas menjadi
-   dasarnya. Ini baru perlu di langkah Windows.
+   juga butuh berkas toolchain. Sudah dibuat (2026-12-30), juga untuk C++
+   dan untuk Linux.
 4. **Spec** untuk butir 1 dan 2, di reference bagian "Native code from Rust".
 
 **`bool` tidak dikerjakan di sini.** Branch `wasm` sudah punya, dan menulisnya
@@ -389,7 +389,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE4 | Suara dengan posisi musik, gamepad, teks | paket, macOS | selisih suara dan input diukur |
 | GE5 | Panen berirama, gambar kotak-kotak | repo game | langkah pertama spec game bisa dimainkan |
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
-| GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows |
+| GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (di Wine sudah, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite |
 | GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
@@ -498,6 +498,25 @@ ke fungsi lalu diubah sesudahnya (`rows = push(rows, x)`, lalu
 lama tidak ditahan untuk dipakai ulang kalau pemakaian terakhirnya
 menyerahkannya. Berlaku untuk semua program Hex, jadi baik juga masuk
 `main` tanpa menunggu engine.
+
+**GE6 dibuat 2026-12-30, belum dicoba di Windows sungguhan.** `hex build
+--target x86_64-windows` membangun game utuh dari macOS, tanpa setelan apa
+pun: crate yang memakai CMake atau C++ mendapat compiler dari `zig` dan
+berkas toolchain (juga untuk Linux). `examples/hills` menjadi satu `.exe`
+6,6 MB di build biasa, dengan gambar, suara dan peta di sebelahnya. Shader-nya
+ditulis satu kali dalam HLSL, lalu dijadikan DXIL untuk Direct3D 12, SPIR-V
+untuk Vulkan dan MSL untuk Metal; hasilnya disimpan di paket, jadi pemakai
+engine tidak butuh compiler shader.
+
+Diuji dengan `scripts/windows.sh` di paket: `.exe`-nya jalan di Wine di dalam
+Docker, dengan Direct3D 12 milik Proton dan dengan Vulkan, keduanya di GPU
+perangkat lunak. Gambarnya sama dengan yang di Mac (paling jauh selisih 2 dari
+255 per warna), dan jendela, layar penuh, simpanan dan `quit` jalan. Yang
+belum: Windows sungguhan, GPU sungguhan, suara yang terdengar, dan gamepad.
+Paket `game` belum ada di GitHub, jadi CI Windows-nya menunggu itu.
+
+Gambar yang dibandingkan itu juga menemukan tepi bergerigi pada huruf dan
+kotak yang diputar; sudah halus di semua sistem.
 
 **Target pertama macOS** (mesin kerja Damaera, umpan baliknya paling cepat),
 **lalu Windows** (sudah didukung `main`), **lalu iOS, Android, dan terakhir

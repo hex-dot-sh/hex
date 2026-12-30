@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# `zig rc`, the resource compiler that CMake calls for Windows as it calls
+# Microsoft's: what it writes is an object, which every linker takes. The file
+# it reads comes last, and may look like an option when it begins with `/`.
+set -euo pipefail
+exec zig rc /:output-format coff /:target "${HEX_ZIG_TARGET%%-*}" /:auto-includes gnu \
+    "${@:1:$#-1}" -- "${@: -1}"

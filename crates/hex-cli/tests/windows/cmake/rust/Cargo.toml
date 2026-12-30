@@ -1,0 +1,14 @@
+[package]
+name = "windows_cmake"
+version = "0.1.0"
+edition = "2021"
+
+# Built by `hex build`, not as part of the compiler's workspace.
+[workspace]
+
+[dependencies]
+hex-ffi = "0.0.1"
+
+[build-dependencies]
+cc = "1"
+cmake = "0.1"

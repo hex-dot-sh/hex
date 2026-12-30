@@ -13304,5 +13304,10 @@ dijawab D377 (`0.1.0-pre.1`).
   butir 5 menjadi bentuk seperti paket `Ui`: `update` dengan pesan, dan
   `view` yang mengembalikan pohon. Gaya Godot sempat dipilih, lalu diganti
   di hari yang sama. Rancangannya di `docs/plan-game.md`.
+- **C++ dan CMake untuk target lain (2026-12-30):** `hex build --target`
+  memberi crate `zig c++` dan berkas toolchain CMake, di samping `zig cc`
+  yang sudah ada, supaya SDL terbangun untuk Windows tanpa setelan. Berlaku
+  untuk Windows dan Linux; CMake tidak menemukan library milik komputer yang
+  membangun.
 - **Status:** diputuskan, belum selesai dibuat. Yang masih terbuka hanya
   usulan di butir 8.

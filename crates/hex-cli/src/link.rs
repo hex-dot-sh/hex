@@ -12,7 +12,7 @@
 //!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
 //!
 //! `[native]` crates built for another target compile their C code with
-//! `zig cc` too, through a wrapper this writes ([`cargo_for`]).
+//! `zig cc` too, through wrappers this writes ([`cargo_for`]).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -447,12 +447,17 @@ const ZIG_CC: &str = include_str!("../../../scripts/zig-cc");
 /// writes archives that leave the target's objects out.
 const ZIG_AR: &str = include_str!("../../../scripts/zig-ar");
 
+/// `zig ranlib` and `zig rc`, which CMake calls as well.
+const ZIG_RANLIB: &str = include_str!("../../../scripts/zig-ranlib");
+const ZIG_RC: &str = include_str!("../../../scripts/zig-rc");
+
 /// The `dlltool` that rustc calls for Windows.
 const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
 
 /// Sets up `cargo` to build a `[native]` crate for `target`: `--target`,
-/// and `zig cc` as the C compiler of a Linux target (D127). `dir` is where
-/// the wrapper script is written.
+/// and `zig cc` as the C compiler of a Linux target (D127), for C++ too and
+/// for a crate that is built with CMake (D418). `dir` is where the wrapper
+/// scripts are written, in the target directory of the crate.
 pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result<(), String> {
     if target.native {
         return Ok(());
@@ -463,10 +468,21 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
     }
     zig(target)?;
     std::fs::create_dir_all(dir).map_err(|e| crate::cli::io_text(&e))?;
+    let dir = &dir.canonicalize().map_err(|e| crate::cli::io_text(&e))?;
     let key = target.rust_triple().replace('-', "_");
-    for (name, text, var) in [("zig-cc", ZIG_CC, "CC"), ("zig-ar", ZIG_AR, "AR")] {
+    for (name, text, var) in [
+        ("zig-cc", ZIG_CC, "CC"),
+        ("zig-cxx", ZIG_CC, "CXX"),
+        ("zig-ar", ZIG_AR, "AR"),
+    ] {
         let wrapper = script(dir, name, text)?;
         cmd.env(format!("{var}_{key}"), &wrapper);
+    }
+    if target.os != Os::Macos {
+        script(dir, "zig-ranlib", ZIG_RANLIB)?;
+        script(dir, "zig-rc", ZIG_RC)?;
+        let file = script(dir, "cmake-toolchain", &cmake_toolchain(target, dir))?;
+        cmd.env(format!("CMAKE_TOOLCHAIN_FILE_{key}"), &file);
     }
     if target.os == Os::Windows {
         // rustc makes the import libraries of `raw-dylib` with a `dlltool`.
@@ -474,9 +490,6 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         // and call Direct3D, use `raw-dylib` too, rather than a library of
         // their own that the program's link would not find.
         let dlltool = script(dir, "zig-dlltool", ZIG_DLLTOOL)?;
-        let dlltool = dlltool
-            .canonicalize()
-            .map_err(|e| crate::cli::io_text(&e))?;
         let flags = [
             format!("-Cdlltool={}", dlltool.display()),
             "--cfg=windows_raw_dylib".to_string(),
@@ -488,6 +501,43 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
     }
     cmd.env("HEX_ZIG_TARGET", target.zig_triple());
     Ok(())
+}
+
+/// What CMake is told of `target`, for a crate that builds a library with it,
+/// as SDL is. The tools are those in `dir`. Of what is installed on this
+/// computer it finds the programs, but no header and no library: those are
+/// for another system. What other crates have built it does find, as that is
+/// in the target directory.
+fn cmake_toolchain(target: Target, dir: &Path) -> String {
+    let (system, processor) = match (target.os, target.arch) {
+        (Os::Windows, _) => ("Windows", "AMD64"),
+        (_, Arch::X86_64) => ("Linux", "x86_64"),
+        (_, Arch::Aarch64) => ("Linux", "aarch64"),
+    };
+    let tools = dir.display();
+    let root = dir.parent().unwrap_or(dir).display();
+    let mut text = format!(
+        "set(CMAKE_SYSTEM_NAME {system})\n\
+         set(CMAKE_SYSTEM_PROCESSOR {processor})\n\
+         set(CMAKE_FIND_ROOT_PATH \"{root}\")\n\
+         set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n"
+    );
+    for kind in ["LIBRARY", "INCLUDE", "PACKAGE"] {
+        text += &format!("set(CMAKE_FIND_ROOT_PATH_MODE_{kind} ONLY)\n");
+    }
+    for (what, tool) in [
+        ("C_COMPILER", "zig-cc"),
+        ("ASM_COMPILER", "zig-cc"),
+        ("CXX_COMPILER", "zig-cxx"),
+        ("AR", "zig-ar"),
+        ("RANLIB", "zig-ranlib"),
+        ("RC_COMPILER", "zig-rc"),
+    ] {
+        // Into the cache, where CMake looks for some of them only, over what
+        // the crate `cmake` has put there.
+        text += &format!("set(CMAKE_{what} \"{tools}/{tool}\" CACHE FILEPATH \"\" FORCE)\n");
+    }
+    text
 }
 
 /// Writes the program `text` as `name` in `dir`.
