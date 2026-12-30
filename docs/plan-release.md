@@ -281,6 +281,32 @@ dirinya; tidak ada jalur pencarian baru.
     lolos untuk arsip macOS arm64. Belum: Linux, dan snapshot pesan
     `cc` dan `zig`.
 
+### F1b. Build yang hemat disk (D464; sebelum REL19)
+
+- [ ] **REL22: Cache compile global.** Fungsi yang dikompilasi Cranelift
+  disimpan di `~/.hex/build/` (di bawah `HEX_CACHE` kalau diset), satu
+  entri per kunci, ditulis lewat file sementara dan rename; `target/cache/`
+  tinggal untuk stempel build dan program `--release`. Batas ukuran
+  (usulan 1 GB), yang paling lama tidak dipakai dibuang, dan
+  `hex cache clean` ikut menghapusnya; spec (overview, bantuan `hex build`
+  dan `hex cache`) diperbarui dulu. Test: dua salinan satu proyek di
+  folder berbeda, yang kedua tidak mengompilasi ulang fungsi apa pun
+  (`HEX_BUILD_STATS`); dua build bersamaan ke cache yang sama tanpa entri
+  hilang atau rusak; batas ukuran membuang yang paling lama; cache format
+  lama dianggap kosong. A/B waktu build di laptop, dan benchmark di CI
+  (`bench.yml`) karena menyentuh build.
+- [ ] **REL23: Runtime bersama untuk build debug.** Build tanpa
+  `--release` untuk mesin ini me-link `libhex_runtime-<versi>.dylib`
+  (`.so` di Linux) lewat rpath absolut; `--release` dan `--target` tetap
+  statis. Library-nya dibuat `crates/hex-runtime/archive`, ikut di arsip
+  rilis (REL4) dan dicek uji asap (REL5). Pesan yang jelas kalau library
+  tidak ditemukan saat binary dijalankan. Yang dicek: `hex run`,
+  `hex test`, `hex dev`, test e2e yang menyalin binary, paket native
+  (D74, D89), AddressSanitizer (D421), dan `HEX_LEAK_CHECK`. Ukuran binary
+  debug sebelum dan sesudah dicatat di sini, misalnya `examples/m7`
+  (`api` 78 MB, `client` 14 MB pada 2026-12-30). Sesudah REL22, karena
+  keduanya menyentuh `build.rs` dan `link.rs`.
+
 ### F2. Repo siap dibuka (sesudah REL0)
 
 - [ ] **REL6: Lisensi.** `LICENSE-MIT` dan `LICENSE-APACHE` dengan
@@ -527,7 +553,9 @@ F1 bisa mulai sekarang dan tidak bergantung pada jawaban apa pun; F1
 menyentuh build `hex-cli` dan `hex-codegen`, jadi tidak sejajar dengan
 tugas M6 yang mengubah file yang sama. F5 menyentuh `add.rs` dan spec.
 F2 dan F6 hanya menyentuh berkas baru, `scripts/` dan `site/web`.
-REL19 dan REL20 menunggu M7. REL21 menunggu repo dibuka, kecuali
+F1b (REL22, lalu REL23) menyentuh `build.rs` dan `link.rs`, jadi tidak
+sejajar dengan tugas lain di file itu; REL23 mengubah isi arsip (REL4)
+dan harus selesai sebelum REL19. REL19 dan REL20 menunggu M7. REL21 menunggu repo dibuka, kecuali
 terbit di Marketplace dan Open VSX, yang hanya menunggu nama publisher.
 
 ## Belum di rencana ini

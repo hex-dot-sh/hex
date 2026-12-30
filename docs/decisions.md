@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
-| D464 | diputuskan; belum dibuat | Damaera 2026-12-30: cache compile global di `~/.hex/build/`, dan runtime sebagai library bersama di build debug; `HEX_TARGET` tidak dibuat; kapan belum diputuskan |
+| D464 | diputuskan; belum dibuat | Damaera 2026-12-30: cache compile global di `~/.hex/build/`, dan runtime sebagai library bersama di build debug; `HEX_TARGET` tidak dibuat; sebelum v0.1 (REL22, REL23) |
 
 ---
 
@@ -13333,7 +13333,8 @@ dijawab D377 (`0.1.0-pre.1`).
     library-nya (pesan error yang jelas kalau hilang); test e2e yang
     menyalin binary; `hex test`, `hex run` dan `hex dev`; paket native
     (D74, D89) yang me-link Rust sendiri; dan AddressSanitizer (D421).
-- **Kapan:** belum diputuskan (sebelum atau sesudah rilis v0.1).
+- **Kapan (Damaera, 2026-12-30):** sebelum rilis v0.1, sebagai REL22
+  (cache global) dan REL23 (runtime bersama) di `docs/plan-release.md`.
 - **Nomor:** D462 dan D463 dipakai di worktree lain (diperiksa
   2026-12-30).
 - **Status:** diputuskan; belum dibuat.
