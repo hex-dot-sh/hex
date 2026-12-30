@@ -389,7 +389,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE4 | Suara dengan posisi musik, gamepad, teks | paket, macOS | selisih suara dan input diukur |
 | GE5 | Panen berirama, gambar kotak-kotak | repo game | langkah pertama spec game bisa dimainkan |
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
-| GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (di Wine sudah, 2026-12-30) |
+| GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (selesai, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
 | GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
@@ -499,7 +499,7 @@ lama tidak ditahan untuk dipakai ulang kalau pemakaian terakhirnya
 menyerahkannya. Berlaku untuk semua program Hex, jadi baik juga masuk
 `main` tanpa menunggu engine.
 
-**GE6 dibuat 2026-12-30, belum dicoba di Windows sungguhan.** `hex build
+**GE6 selesai 2026-12-30.** `hex build
 --target x86_64-windows` membangun game utuh dari macOS, tanpa setelan apa
 pun: crate yang memakai CMake atau C++ mendapat compiler dari `zig` dan
 berkas toolchain (juga untuk Linux). `examples/hills` menjadi satu `.exe`
@@ -511,9 +511,15 @@ engine tidak butuh compiler shader.
 Diuji dengan `scripts/windows.sh` di paket: `.exe`-nya jalan di Wine di dalam
 Docker, dengan Direct3D 12 milik Proton dan dengan Vulkan, keduanya di GPU
 perangkat lunak. Gambarnya sama dengan yang di Mac (paling jauh selisih 2 dari
-255 per warna), dan jendela, layar penuh, simpanan dan `quit` jalan. Yang
-belum: Windows sungguhan, GPU sungguhan, suara yang terdengar, dan gamepad.
-Paket `game` belum ada di GitHub, jadi CI Windows-nya menunggu itu.
+255 per warna), dan jendela, layar penuh, simpanan dan `quit` jalan.
+
+Paketnya ada di `hex-dot-sh/game`, privat (Damaera, 2026-12-30). Di sana
+`scripts/windows.sh --github` menjalankan `.exe` yang sama di Windows asli
+milik GitHub, biasa dan `--release`: semuanya lolos, dan di luar beberapa
+piksel di tepi benda gambarnya sama dengan di Mac. `.exe`-nya dibangun di
+Mac, karena CI belum bisa mendapat Hex dari branch ini. Mesin itu tidak
+punya GPU dan suara, jadi yang belum dicoba: GPU sungguhan, suara yang
+terdengar, dan gamepad.
 
 `--release` untuk Windows sempat gagal di compiler: panggilan ekor ke fungsi
 yang parameternya lebih banyak. Itu bug untuk semua program Hex, dan sudah
