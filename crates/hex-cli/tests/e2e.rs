@@ -15413,6 +15413,67 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_request_sent_before_the_server_stops_is_answered() {
+    // On connections kept alive, whose tasks wait for the next request as
+    // SIGTERM comes: the wait ended, and a request that was there already
+    // was lost with the connection.
+    use std::io::{Read, Write};
+    let served = Served::start(
+        "stopanswers",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  Console.log("listening")
+  try Http.serve(app, ~port)
+  Console.log("stopped")
+  Ok()
+}
+"#,
+    );
+    let request = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";
+    let mut clients: Vec<_> = (0..20)
+        .map(|_| {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            stream.write_all(request).unwrap();
+            let mut answer = [0; 1024];
+            let n = stream.read(&mut answer).unwrap();
+            assert!(answer[..n].ends_with(b"hi"));
+            stream
+        })
+        .collect();
+    let signal = |name: &str| {
+        let sent = Command::new("kill")
+            .arg(name)
+            .arg(served.child.id().to_string())
+            .status();
+        assert!(sent.unwrap().success());
+    };
+    // Stopped, so that all of it is there when it goes on.
+    signal("-STOP");
+    for stream in &mut clients {
+        stream.write_all(request).unwrap();
+    }
+    signal("-TERM");
+    signal("-CONT");
+    for stream in &mut clients {
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("connection: close"), "{answer}");
+        assert!(answer.ends_with("hi"), "{answer}");
+    }
+    let server = served.ended();
+    assert_eq!(server.stderr, "");
+    assert_eq!(
+        (server.status, &*server.stdout),
+        (0, "listening\nstopped\n")
+    );
+}
+
+#[test]
 fn a_redirect_that_says_no_address() {
     // It is the answer, except where a redirect is refused: there it was
     // `Ok` with the 302, where `fetch` fails.

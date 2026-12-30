@@ -133,6 +133,8 @@ pub(crate) struct Shared {
     stuck: AtomicUsize,
     look: Mutex<()>,
     look_now: Condvar,
+    /// Whether the system gives no thread, as a test has it.
+    no_threads: AtomicBool,
     /// Whether every spare is at work, in place of a worker in a long
     /// call: a task then waits before its call, in `waiting`, until one
     /// of those calls returns. Changed under the lock of `spares`.
@@ -403,13 +405,24 @@ impl Shared {
             // Before it runs: what it queues can be stolen at once.
             self.threads.store(index + 1, Ordering::SeqCst);
             let shared = self.clone();
-            let started = Builder::new()
-                .name(format!("hex-spare-{index}"))
-                .spawn(move || work(&shared, deque, index));
-            if started.is_err() {
+            let deque = Arc::new(Mutex::new(Some(deque)));
+            let given = deque.clone();
+            let take = |deque: &Mutex<Option<Worker<Queued>>>| {
+                (deque.lock().unwrap_or_else(|e| e.into_inner()).take()).expect("taken once")
+            };
+            let started = !self.no_threads.load(Ordering::Relaxed)
+                && Builder::new()
+                    .name(format!("hex-spare-{index}"))
+                    .spawn(move || work(&shared, take(&given), index))
+                    .is_ok();
+            if !started {
                 // No thread to be had: the worker goes on itself when it
-                // steps aside.
+                // steps aside, and the next call that lasts tries again.
                 spares.wanted += 1;
+                spares.unused.push((index, take(&deque)));
+                if self.full.swap(false, Ordering::SeqCst) {
+                    self.wake_waiting();
+                }
             }
         } else {
             self.spare_wanted.notify_one();
@@ -695,6 +708,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         stuck: AtomicUsize::new(0),
         look: Mutex::new(()),
         look_now: Condvar::new(),
+        no_threads: AtomicBool::new(false),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
     });
@@ -821,6 +835,38 @@ mod tests {
         })
         .unwrap();
         assert!(!slow_wake::went_on());
+    }
+
+    #[test]
+    fn a_spare_whose_thread_did_not_start_is_one_still() {
+        // Each time the system had no thread to give, a spare was gone for
+        // good, and after 16 of them no task ran while a call lasted.
+        run(1, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared = unsafe { &*scheduler().unwrap() };
+            let left = || shared.spares.lock().unwrap().unused.len();
+            // Whether another task ran while this one was in a call.
+            let runs_beside = || {
+                let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let theirs = ran.clone();
+                spawn(move || theirs.store(true, Ordering::SeqCst)).unwrap();
+                let seen = crate::blocking::blocking(move || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    ran.load(Ordering::SeqCst)
+                });
+                seen.unwrap()
+            };
+            shared.no_threads.store(true, Ordering::Relaxed);
+            for _ in 0..3 {
+                assert!(!runs_beside());
+                assert_eq!(left(), CALLS);
+                assert!(!shared.full.load(Ordering::SeqCst));
+            }
+            shared.no_threads.store(false, Ordering::Relaxed);
+            assert!(runs_beside());
+            assert_eq!(left(), CALLS - 1);
+        })
+        .unwrap();
     }
 
     #[test]

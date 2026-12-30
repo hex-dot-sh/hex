@@ -921,19 +921,16 @@ fn connection(
                 Instant::now() + limits.idle_time
             };
             let read = idle.wait(|| conn.fill(deadline));
-            // A shutdown closes a connection waiting here, silently.
-            if state.idle.is_cancelled() {
+            // A shutdown closes a connection waiting here, silently, and the
+            // limit of connections does too, unless a request came before the
+            // wait ended: the client must not lose it.
+            let asked = idle.asked();
+            let closes = asked || state.idle.is_cancelled();
+            if read.is_err() && !(closes && conn.fill_now()) {
                 return;
             }
-            if idle.asked() {
-                // The limit of connections does too, unless a request came
-                // before the wait ended: the client must not lose it.
-                if read.is_err() && !conn.fill_now() {
-                    return;
-                }
+            if asked {
                 idle.stay();
-            } else if read.is_err() {
-                return;
             }
         }
         let is_first = std::mem::take(&mut first);
