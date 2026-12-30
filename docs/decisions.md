@@ -13426,6 +13426,11 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Runtime:**
   - `Http.fetch` menyimpan paling banyak 256 koneksi menganggur per host,
     sebelumnya 16, seperti `maxFreeSockets` di agent Node.
+  - Koneksi HTTP/2 milik `Http.fetch` tidak dipakai lagi setelah 4 detik
+    menganggur, seperti HTTP/1.1, atau setelah satu permintaan di atasnya
+    tidak dijawab sampai batas waktunya. Sebelumnya dipakai selamanya. Mesin
+    yang ditidurkan (Fly) tidak tahu koneksinya sudah ditutup, dan setelah
+    bangun semua permintaan ke host itu gagal.
   - Menunggu soket dengan batas waktu yang sudah lewat langsung selesai,
     tanpa timer dan tanpa lewat reactor. Dipakai untuk membaca yang sudah
     tiba tanpa menunggu.

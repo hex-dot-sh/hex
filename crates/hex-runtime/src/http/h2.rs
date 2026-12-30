@@ -833,6 +833,8 @@ pub(crate) struct Client {
 struct Driver {
     connection: Option<h2::client::Connection<Io, Bytes>>,
     in_flight: usize,
+    /// When the last stream ended.
+    since: Instant,
     running: bool,
     /// The driving task's, to stop it when the last stream ends.
     waker: Option<std::task::Waker>,
@@ -853,6 +855,7 @@ impl Drop for Flight {
         let mut driver = lock(&self.0.driver);
         driver.in_flight -= 1;
         if driver.in_flight == 0 {
+            driver.since = Instant::now();
             if let Some(waker) = driver.waker.take() {
                 waker.wake();
             }
@@ -888,6 +891,7 @@ impl Client {
                 driver: Mutex::new(Driver {
                     connection: Some(connection),
                     in_flight: 0,
+                    since: Instant::now(),
                     running: false,
                     waker: None,
                 }),
@@ -909,9 +913,16 @@ impl Client {
         }
     }
 
-    /// Whether the connection ended, or refused a stream.
+    /// Whether the connection ended, refused a stream or left one without
+    /// an answer, or has been idle for as long as a kept connection of
+    /// HTTP/1.1 may be: nobody reads an idle one, so the server may have
+    /// closed it, and a machine that slept meanwhile is never told.
     pub(crate) fn is_dead(&self) -> bool {
-        self.dead.load(Ordering::Acquire)
+        if self.dead.load(Ordering::Acquire) {
+            return true;
+        }
+        let driver = lock(&self.driver);
+        driver.in_flight == 0 && driver.since.elapsed() >= super::client::IDLE_TIME
     }
 
     fn begin(self: &Arc<Self>) -> Flight {
@@ -1023,6 +1034,9 @@ impl Client {
                 return Err(Failed::Failed);
             }
             Run::TimedOut => {
+                // The next request goes to a new connection; this one may
+                // lead nowhere.
+                self.dead.store(true, Ordering::Release);
                 super::client::timed_out();
                 return Err(Failed::Failed);
             }
@@ -1344,6 +1358,35 @@ mod tests {
                 "{:?}",
                 started.elapsed()
             );
+        });
+    }
+
+    #[test]
+    fn a_connection_left_idle_or_unanswered_is_not_used_again() {
+        let handler: Handler = Arc::new(|_: Request| {
+            crate::reactor::sleep(Duration::from_millis(400));
+            Response {
+                status: 200,
+                headers: Vec::new(),
+                body: Vec::new(),
+            }
+        });
+        serve(handler, |port, _| {
+            let idle = connect(port);
+            assert!(!idle.is_dead());
+            lock(&idle.driver).since -= super::super::client::IDLE_TIME;
+            assert!(idle.is_dead());
+            // One with a stream in flight is not idle.
+            let flight = idle.begin();
+            assert!(!idle.is_dead());
+            drop(flight);
+            assert!(!idle.is_dead());
+
+            let unanswered = connect(port);
+            let mut hurried = ask(port, "GET", "/", b"");
+            hurried.deadline = Some(Instant::now() + Duration::from_millis(50));
+            assert!(unanswered.exchange(&hurried).is_err());
+            assert!(unanswered.is_dead());
         });
     }
 
