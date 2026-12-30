@@ -13395,6 +13395,45 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel,
   muat ulang, `Share` dan `~onLayout` dibuat.
 
+### iOS (usulan, 2026-12-30)
+
+- **Yang dicoba** (di folder sementara; Hex dan `Ui` tidak diubah), di
+  simulator iPhone 17e dengan iOS 26.5:
+  1. Program Hex dengan task, channel dan panic jalan di simulator, dengan
+     Cranelift dan LLVM. Yang diganti hanya nama platform di file objeknya
+     (`LC_BUILD_VERSION`), satu baris runtime (`TCP_KEEPALIVE` di `net.rs`),
+     dan penautnya (`clang` dengan SDK iOS).
+  2. Kode Swift `Ui`: dari 15 file, tiga lolos pemeriksaan tipe untuk iOS
+     tanpa diubah dan dua punya satu kesalahan. Seluruhnya 334 kesalahan,
+     hampir semuanya karena AppKit; 96 di `Window.swift`.
+  3. Belum terbukti: SwiftUI yang dijalankan dari Hex. Layarnya putih saat
+     Mac sangat berat, dan sesudah itu simulatornya macet, juga untuk
+     aplikasi tanpa Hex. Ini langkah pertama bagian 1.
+- **Usulan:**
+  1. **Target Hex baru** `aarch64-ios-simulator` dan `aarch64-ios`, hanya
+     dari macOS dengan Xcode, untuk iOS 17 ke atas.
+  2. **Satu kode Swift** untuk macOS dan iOS. Yang berbeda dipisah ke file
+     sendiri: jendela, papan ketik, gulir, gambar, berbagi, pilih file.
+  3. **Program yang sama**: `Ui.Native.run` seperti di macOS; `~window` tidak
+     dipakai di sana. `Ui.Platform.os()` menjawab `IOS`.
+  4. **`Ui.Bundle.ios(args, app)`** dengan isian yang sama dengan
+     `Ui.Bundle.macos`: membuat `.app`, memasangnya di simulator, dan
+     membukanya. iPhone sungguhan butuh tanda tangan Apple, jadi tidak
+     termasuk.
+  5. **Tepi layar:** isi program di dalam daerah aman (di bawah jam, di atas
+     garis bawah), dan warna latar elemen paling luar sampai ke tepi.
+  6. **Papan ketik** tidak menutupi field yang sedang diisi: layarnya
+     bergulir sendiri, seperti di Safari.
+  7. **`Ui.stack`**: geser dari tepi kiri untuk kembali, lewat `~onBack`.
+     Kepala layar tetap milik program, supaya sama dengan platform lain.
+  8. **Ukuran huruf** mengikuti pengaturan iPhone, seperti React Native.
+- **Urutan:** (1) target Hex, layar pertama, teks, kotak, tombol, dan
+  perbandingan kotak dengan Safari di simulator yang sama; (2) input dan
+  papan ketik, gulir, daftar, modal, jaringan, penyimpanan, sampai contoh
+  `mail` jalan; (3) form, gambar, gestur, berbagi, pilih file; (4) animasi
+  dan geser kembali; (5) `Ui.Bundle.ios`.
+- **Status:** menunggu persetujuan Damaera.
+
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
 - **Konteks:** di Cloudflare Workers, membuat memori WebAssembly memakan
