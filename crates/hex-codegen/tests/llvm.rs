@@ -308,7 +308,7 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
 #[test]
 fn a_tail_call_of_a_function_that_takes_more_compiles_for_windows() {
     // Four parameters go in registers there and the others on the stack,
-    // where LLVM cannot make more room for a tail call (D418). LLVM would
+    // where LLVM cannot make more room for a tail call (D461). LLVM would
     // end this process if it had to. The calls are of functions, and of
     // closures, and LLVM does not put one function into the other.
     let text = r#"

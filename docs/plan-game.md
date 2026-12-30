@@ -517,7 +517,7 @@ Paket `game` belum ada di GitHub, jadi CI Windows-nya menunggu itu.
 
 `--release` untuk Windows sempat gagal di compiler: panggilan ekor ke fungsi
 yang parameternya lebih banyak. Itu bug untuk semua program Hex, dan sudah
-diperbaiki di branch ini (D418); baik juga masuk `main` sebelum v0.1.0.
+diperbaiki di `main` (D461).
 Program uji Windows milik Hex juga dijalankan di Wine, biasa dan `--release`:
 hasilnya sama dengan di Mac, kecuali `native` dan `stacks`. Dua itu berhenti
 di Rosetta, juga versi lama yang di CI lolos di Windows asli, jadi keduanya

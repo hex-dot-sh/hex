@@ -125,7 +125,7 @@ impl Units {
     }
 
     /// These units with the room that the functions of `program` need for
-    /// their tail calls when it is for `os`: only Windows (D418).
+    /// their tail calls when it is for `os`: only Windows (D461).
     pub fn with_room(mut self, program: &Program, os: Os) -> Units {
         self.room = (os == Os::Windows).then(|| Room::of(program));
         self

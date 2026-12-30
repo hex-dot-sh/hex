@@ -1,5 +1,5 @@
 //! Room on the stack for tail calls in a `--release` program for Windows
-//! (D418).
+//! (D461).
 //!
 //! There four parameters go in registers and the others on the stack, in a
 //! place that the caller makes. A tail call puts those of its callee where

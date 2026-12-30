@@ -13309,15 +13309,28 @@ dijawab D377 (`0.1.0-pre.1`).
   yang sudah ada, supaya SDL terbangun untuk Windows tanpa setelan. Berlaku
   untuk Windows dan Linux; CMake tidak menemukan library milik komputer yang
   membangun.
-- **Panggilan ekor di Windows dengan `--release` (2026-12-30):** ditemukan
-  saat membangun game. Program Hex biasa pun bisa membuat compiler berhenti
-  dengan "Can't handle guaranteed tail call under win64 yet": fungsi yang
-  diakhiri panggilan ke fungsi dengan parameter lebih banyak, kalau lebih
-  dari empat, karena sisanya lewat stack dan LLVM tidak bisa meluaskan
-  tempatnya di Windows. Build biasa (Cranelift) tidak kena. Sekarang fungsi
-  pemanggil menerima parameter kosong secukupnya (`room.rs`), hanya di
-  Windows, jadi stack tetap tidak bertambah. Program ujinya
-  `crates/hex-cli/tests/windows/tails.hex`. `main` punya bug yang sama, dan
-  perbaikannya tidak bergantung pada engine.
+- **Panggilan ekor di Windows dengan `--release`:** ditemukan saat membangun
+  game, dan sudah diperbaiki di `main` (D461, 2026-12-30).
 - **Status:** diputuskan, belum selesai dibuat. Yang masih terbuka hanya
   usulan di butir 8.
+
+## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
+- **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
+  dengan "Can't handle guaranteed tail call under win64 yet", juga untuk
+  program biasa. Pemicunya fungsi yang diakhiri panggilan ke fungsi dengan
+  parameter lebih banyak, kalau lebih dari empat: sisanya lewat stack, dan
+  LLVM tidak bisa meluaskan tempatnya di Windows. Build biasa (Cranelift)
+  tidak kena.
+- **Opsi:** (a) panggilan seperti itu menjadi panggilan biasa, jadi rekursi
+  yang panjang bisa menghabiskan stack hanya di Windows; (b) fungsi
+  pemanggil menerima parameter kosong secukupnya, sehingga tempatnya sudah
+  ada.
+- **Keputusan (2026-12-30):** (b), di `crates/hex-codegen/src/room.rs`, dan
+  hanya untuk Windows. Fungsi yang dipakai sebagai nilai semuanya mendapat
+  tempat yang sama, karena pemanggilnya tidak tahu fungsi mana yang
+  dipanggil. Panggilan ekor yang dibuat LLVM sendiri, dan tidak muat,
+  menjadi panggilan biasa lagi.
+- **Test:** `crates/hex-cli/tests/windows/tails.hex`, yang dijalankan
+  `scripts/windows.sh`, dan test LLVM yang membangunnya untuk Windows.
+- **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
+- **Status:** diputuskan dan dibuat.

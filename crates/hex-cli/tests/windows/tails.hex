@@ -1,6 +1,6 @@
 // Calls at the end of a function never grow the stack, also when what is called
 // takes more than the function itself: on Windows all but four parameters go on
-// the stack (D418). What each function does besides keeps LLVM from putting one
+// the stack (D461). What each function does besides keeps LLVM from putting one
 // into the other.
 let rec few = (n: int, seen: array<string>): int =>
   if n == 0 {
