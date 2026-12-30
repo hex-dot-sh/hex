@@ -14351,3 +14351,28 @@ dijawab D377 (`0.1.0-pre.1`).
   2. `'a` di argumen atribut adalah `'a` milik tipenya. Di tipe yang menyalin
      field itu lewat `...range<int>`, `'a` adalah `int`.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D468. Tipe `opaque` yang ditanya di satu file dan ditemukan di file lain
+- **Konteks:** temuan putaran keenam belas (type system). Di filenya sendiri
+  sebuah tipe `opaque` yang menamai tipe lain adalah tipe itu juga, di file
+  lain tidak. Kalau modulnya meminta trait dari nilai yang tipenya belum
+  diketahui, lalu file lain (atau `try` ke tipe error fungsi) yang menemukan
+  tipenya, pemeriksa bertanya dengan satu aturan dan kode yang dibuat memakai
+  aturan lain: isi memori dibaca sebagai tipe yang salah.
+- **Yang dibuat:**
+  1. Tipe yang ditemukan file lain harus punya trait yang diminta, dan tipe
+     yang dinamainya juga (seperti D455). Kalau tidak, error di tempat
+     tipenya ditemukan: "this is a `t`, as another file says".
+  2. `'a` milik fungsi yang tipenya ditulis lewat alias (`box<'a>` di filenya
+     sendiri) memakai `impl` milik tipe `'a`, sama seperti `'a` biasa.
+  3. Variabel tipe bernama (`'n`) di dalam sebuah `let` milik `let` itu, di
+     mana pun pertama kali disebut.
+  4. File test sebuah modul melihat tipe `opaque`-nya seperti modulnya, juga
+     untuk operator: `+`, `==` dan `${}` adalah milik tipe yang dinamainya.
+  5. `@noShow` pada tipe seperti itu menyembunyikan isinya juga kalau tipe di
+     baliknya punya `impl Show`.
+  6. `try` ke `Error.t` menulis error `opaque` dengan `impl Show` miliknya di
+     setiap file, juga di file modulnya.
+  7. Kalau modul lain di program bernama sama, `self.moduleName` dan nama tipe
+     di skema OpenAPI dan TypeScript menyebut paketnya: `Utils.Kinds`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

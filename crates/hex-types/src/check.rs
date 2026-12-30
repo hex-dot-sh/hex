@@ -407,6 +407,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         type_vars: HashMap::new(),
         param_defs: HashMap::new(),
         copied_attribute: false,
+        lets: Vec::new(),
         named_vars: Vec::new(),
         generic: HashSet::new(),
         literals: HashMap::new(),
@@ -432,6 +433,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         flag_callees: HashSet::new(),
         rows_calls: Vec::new(),
         discards: Vec::new(),
+        left_open: Vec::new(),
+        asked_in: Vec::new(),
         rows_refs: Vec::new(),
         rows_callees: HashSet::new(),
         embed_refs: Vec::new(),
@@ -512,8 +515,10 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
     for ((id, items), transparent) in files.zip(transparent) {
         checker.file = id;
         checker.subst.transparent = transparent;
+        let made = checker.subst.made();
         checker.items(items);
         checker.exposed(items, Visibility::Public);
+        checker.left_open(made);
         if !checker.subst.transparent.is_empty() {
             seen_through.insert(id, checker.subst.transparent.clone());
         }
@@ -697,6 +702,9 @@ struct Checker<'a> {
     /// Whether what is checked is an attribute that a type spread copies,
     /// where an `'a` is what the spread gives the type it is written on.
     copied_attribute: bool,
+    /// The `let`s that the code at hand is in, from the outermost on: where
+    /// the (first) value of each is, and the level of its values.
+    lets: Vec<(Span, u32)>,
     /// The rigid variables that annotations inside values made, and where.
     named_vars: Vec<(TyVar, Span)>,
     /// Variables that a `let` generalized; they never get a type.
@@ -764,6 +772,11 @@ struct Checker<'a> {
     rows_callees: HashSet<Span>,
     /// The values thrown away whose type was not known yet, and their file.
     discards: Vec<(Type, Span, u32)>,
+    /// The variables that the files checked so far left open, and what is
+    /// asked of them in a file with `opaque` aliases, by that file: another
+    /// file may find that one is such an alias ([`Checker::asked_there`]).
+    left_open: Vec<TyVar>,
+    asked_in: Vec<(TyVar, Traits, u32)>,
     /// Every mention of `Fs.embedText` and `Fs.embedBytes` (with whether
     /// it is `embedBytes`), and the callees of their calls (T447).
     embed_refs: Vec<(Span, bool)>,
@@ -1016,6 +1029,7 @@ impl Checker<'_> {
             self.subst.transparent = aliases.get(&file).cloned().unwrap_or_default();
             self.discarded(&ty, span);
         }
+        self.asked_there(aliases);
         (self.file, self.subst.transparent) = here;
         self.check_embed_refs();
         self.check_in_place_refs();
@@ -1046,6 +1060,57 @@ impl Checker<'_> {
         self.out.var_names = self.subst.rigid_names().collect();
         self.out.generic = std::mem::take(&mut self.generic);
         self.out
+    }
+
+    /// Notes the variables that the current file leaves open: those it made
+    /// since there were `made`, and those open before it that still are.
+    fn left_open(&mut self, made: usize) {
+        let mut open = std::mem::take(&mut self.left_open);
+        open.retain(|var| self.subst.is_open(*var));
+        let own = self.subst.unbound_since(made);
+        open.extend(own.into_iter().filter(|var| !self.generic.contains(var)));
+        if !self.subst.transparent.is_empty() {
+            for var in &open {
+                let traits = self.subst.traits(*var);
+                if !traits.is_empty() {
+                    self.asked_in.push((*var, traits, self.file));
+                }
+            }
+        }
+        self.left_open = open;
+    }
+
+    /// Asks the types that a file left open, and another file found, for what
+    /// they are used as, as the first file sees them. In the file of an
+    /// `opaque` alias an operator on it is the one of what it stands for,
+    /// which the file that found the type cannot know.
+    fn asked_there(&mut self, aliases: &HashMap<u32, Transparent>) {
+        for (var, traits, file) in std::mem::take(&mut self.asked_in) {
+            self.file = file;
+            self.subst.transparent = aliases.get(&file).cloned().unwrap_or_default();
+            let ty = Type::Var(var);
+            let Some(span) = self.subst.origin(var) else {
+                continue;
+            };
+            let Err(mismatch) = self.subst.require(&ty, traits, span) else {
+                continue;
+            };
+            let [shown] = self.show(&[&ty]).try_into().expect("one");
+            let lacks = match mismatch {
+                Mismatch::Trait { ty, missing } => self.lacks(&ty, missing),
+                _ => format!("`{shown}` has not all that is asked of it here"),
+            };
+            self.report(
+                Diagnostic::error(lacks, span)
+                    .with_label(format!("this is a `{shown}`, as another file says"))
+                    .with_help(format!(
+                        "in the file of an `opaque` type an operator on it is the one of the type \
+                         it names; move this function to another file, or write the type here, \
+                         as in `(v: {shown})`, to see what is missing"
+                    )),
+            );
+            self.subst.poison(&ty);
+        }
     }
 
     /// A top-level value is made once, so its type holds no `'a` that an
@@ -3296,6 +3361,7 @@ impl Checker<'_> {
             }
         }
         self.subst.enter();
+        self.lets.push((binding.value.span, self.subst.level()));
         let expected = binding.annotation.as_ref().map(|a| (a, self.type_expr(a)));
         let mut value = match &expected {
             Some((_, ty)) => self.expr_hinted(&binding.value, ty),
@@ -3315,7 +3381,11 @@ impl Checker<'_> {
             self.check_let_pattern(binding);
         }
         if let Some(else_block) = &binding.else_block {
+            // What a `let` in it is generic in is made deeper than the
+            // variables that this one names.
+            self.subst.enter();
             self.expr(else_block);
+            self.subst.leave();
             if !self.diverges(else_block) {
                 self.report(
                     Diagnostic::error(
@@ -3330,6 +3400,7 @@ impl Checker<'_> {
                 );
             }
         }
+        self.lets.pop();
         if let PatternKind::Var(name) = &binding.pattern.kind {
             let test = self.res.bindings.get(&name.span);
             if test.is_some_and(|id| self.res.tests.contains(id)) {
@@ -3733,6 +3804,7 @@ impl Checker<'_> {
             }
         }
         self.subst.enter();
+        self.lets.push((bindings[0].value.span, self.subst.level()));
         let types: Vec<Type> = bindings
             .iter()
             .map(|binding| {
@@ -3756,6 +3828,7 @@ impl Checker<'_> {
             self.expect(&value, binding.value.span, expected, origin);
         }
         self.subst.leave();
+        self.lets.pop();
         let once = (bindings.iter().zip(&types)).find_map(|(b, ty)| {
             let changing = self.reads_changing(&b.value, ty);
             changing.or((!is_value(&b.value)).then_some(b.value.span))
@@ -5610,9 +5683,9 @@ impl Checker<'_> {
     ) {
         // First with the `opaque` types of this file as the types of their
         // own they are elsewhere: `try` does the same in every file.
-        let transparent = std::mem::take(&mut self.subst.transparent);
+        self.subst.apart = true;
         let exact = self.conversion(from, to, span);
-        self.subst.transparent = transparent;
+        self.subst.apart = false;
         if let Some(found) = exact.or_else(|| self.conversion(from, to, span)) {
             self.out.notes.conversions.insert(span, found);
             return;
@@ -5632,6 +5705,19 @@ impl Checker<'_> {
                 }
                 self.subst.rollback(saved);
             }
+        }
+        // One that nothing decides yet is `to`, unless `to` has not all that
+        // is asked of it: that is what is wrong.
+        if matches!(self.subst.shallow(from), Type::Var(var) if !self.subst.is_rigid(var)) {
+            let [shown] = self.show(&[to]).try_into().expect("one");
+            let origin = set_by.and_then(|(span, _)| {
+                Origin::new(
+                    span,
+                    format!("the function returns errors of type `{shown}`"),
+                )
+            });
+            self.expect(from, span, to, origin);
+            return;
         }
         let [from_shown, to_shown] = self.show(&[from, to]).try_into().expect("two");
         let help = match self.subst.shallow(to) {
@@ -6344,23 +6430,9 @@ impl Checker<'_> {
         (0..arity).map(|_| self.subst.fresh()).collect()
     }
 
-    /// Whether the current file sees inside the `opaque` types declared
-    /// in `file`: it is that file, or the test file of its module, which
-    /// sees its private items (§9, stdlib §7, D268).
+    /// [`Resolution::sees_inside`], for the current file.
     fn sees_inside(&self, file: u32) -> bool {
-        if file == self.file {
-            return true;
-        }
-        let tests = (self.res.file_names.get(self.file as usize))
-            .is_some_and(|name| crate::loader::is_test_file(name));
-        let module = |id: u32| self.res.files.iter().find(|f| f.id == id).map(|f| f.def);
-        // A test file that is the main file (the editor's) has no entry in
-        // `files`: `tested` is the module it tests.
-        let own = |id: u32| match id == 0 {
-            true => self.res.tested,
-            false => module(id),
-        };
-        tests && own(self.file).is_some_and(|tested| own(file) == Some(tested))
+        self.res.sees_inside(self.file, file)
     }
 
     /// `transparent`, the `opaque` aliases that each file sees through, where
@@ -6892,7 +6964,7 @@ impl Checker<'_> {
         }
         let level = self.rigid_level(id);
         if self.copied_attribute {
-            let var = self.subst.fresh();
+            let var = self.subst.fresh_at(level);
             self.type_vars.insert(id, var.clone());
             return var;
         }
@@ -6904,14 +6976,15 @@ impl Checker<'_> {
         var
     }
 
-    /// One of a local `let` is made inside it, so that the `let` is generic
-    /// in it (D220).
+    /// The level of the annotation variable `id`: that of the values of its
+    /// `let`, which is generic in it (D220). Not that of the code that names
+    /// it first, which may be in a `let` of its own, or in the function of a
+    /// field: a `let` around neither would take it for one of its own.
     fn rigid_level(&self, id: DefId) -> u32 {
-        if self.res.local_type_vars.contains(&id) {
-            self.subst.level()
-        } else {
-            ITEM_LEVEL
-        }
+        let owner = self.res.local_type_vars.get(&id);
+        (self.lets.iter().rev())
+            .find(|(value, _)| Some(value) == owner)
+            .map_or(ITEM_LEVEL, |(_, level)| *level)
     }
 
     fn wrong_arity(&mut self, name: &str, arity: usize, found: usize, span: Span) {

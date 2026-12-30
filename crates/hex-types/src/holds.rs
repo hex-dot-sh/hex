@@ -364,7 +364,7 @@ impl Proof<'_> {
         // In its own file an operator on an `opaque` alias is that of what
         // it stands for, and a function elsewhere runs the `impl`: both.
         if !subst.no_eq_type(ty) {
-            if let Some(body) = subst.unfold(ty) {
+            if let Some(body) = subst.stands_for(ty) {
                 return self.each(known, &[body], t);
             }
         }

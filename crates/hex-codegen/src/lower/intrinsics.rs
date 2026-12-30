@@ -1375,21 +1375,17 @@ impl Builder<'_, '_> {
             return self.unit();
         }
         // An operator of a built-in trait: as a call here would take it
-        // ([`Builder::seen`]), so other code has a closure of its own.
-        let variable = match self.cx.unfold(&self.cx.expr_type(expr.span)) {
-            Type::Fun(params, _) => {
-                matches!(params.first(), Some(p) if matches!(p.ty, Type::Var(_)))
-            }
-            _ => false,
+        // ([`Builder::as_written`]), so other code has a closure of its own.
+        let written = match self.cx.unfold(&self.cx.expr_type(expr.span)) {
+            Type::Fun(params, _) => params.into_iter().next().map(|p| p.ty),
+            _ => None,
         };
-        let outer = std::mem::replace(&mut self.variable, variable);
-        let seen = params.first().map(|p| self.seen(&p.ty));
-        self.variable = outer;
+        let seen = (written.as_ref()).map(|ty| self.as_written(ty, |s, ty| s.seen(ty)));
         let key = format!("intrinsic {} {used:?} {seen:?}", id.0);
         let code = match self.cx.wrappers.get(&key) {
             Some(code) => *code,
             None => {
-                let types: Vec<Type> = params.into_iter().map(|p| p.ty).collect();
+                let mut types: Vec<Type> = params.into_iter().map(|p| p.ty).collect();
                 let stored: Vec<Ty> = types.iter().map(|t| self.cx.ty(t, expr.span)).collect();
                 let ret_stored = self.cx.ty(&ret, expr.span);
                 let label = format!("{}.value", shown.trim_matches('`'));
@@ -1409,11 +1405,15 @@ impl Builder<'_, '_> {
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
                 inner.file = self.file;
-                inner.variable = variable;
                 let mut params = vec![inner.var(Ty::Obj)];
                 params.extend(stored.iter().map(|t| inner.var(*t)));
-                let lowered =
-                    inner.intrinsic((&module, &name), &params[1..], &types, &ret, expr.span);
+                let written = written.unwrap_or(Type::Error);
+                let lowered = inner.as_written(&written, |s, ty| {
+                    if let Some(first) = types.first_mut() {
+                        *first = ty.clone();
+                    }
+                    s.intrinsic((&module, &name), &params[1..], &types, &ret, expr.span)
+                });
                 match lowered {
                     Some(result) => {
                         inner.leave(Stmt::Return(result));

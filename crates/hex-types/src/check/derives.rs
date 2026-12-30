@@ -1906,7 +1906,11 @@ impl Checker<'_> {
             let outer = std::mem::take(&mut self.out.expr_types);
             let noted = std::mem::take(&mut self.out.notes);
             self.attr_names = Some(Vec::new());
+            // As deep as the value of a `let`: the type's own `'a` is of that
+            // level, and a `let` in an argument is not generic in it.
+            self.subst.enter();
             let ok = self.attribute_args(decorator, attr.span, &ty, called);
+            self.subst.leave();
             let names = self.attr_names.take().unwrap_or_default();
             let mut types = std::mem::replace(&mut self.out.expr_types, outer);
             let notes = std::mem::replace(&mut self.out.notes, noted);

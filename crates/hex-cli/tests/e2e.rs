@@ -36117,3 +36117,99 @@ pub let run = () => {
     assert_eq!(said.matches("error: unused `result`").count(), 1, "{said}");
     assert!(said.contains("Kept.hex:5:5"), "{said}");
 }
+
+#[test]
+fn a_type_variable_behind_an_alias_has_the_operators_of_its_type() {
+    // Attack round 16: `b + b` for a `box<'a>` is the `+` of `'a`, and was
+    // the one of `string` where `'a` is another `opaque` type of the file.
+    // And what `@noShow` hides was shown by the `impl` of the type behind.
+    let dir = workdir("variablebehind");
+    std::fs::write(
+        dir.join("Money.hex"),
+        r#"pub opaque type t = string
+impl Num for t = {
+  let add = (x, y) => `<${x}+${y}>`
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => `-${x}`
+}
+impl Eq for t = { let equal = (_, _) => true }
+impl Ord for t = { let compare = (_, _) => 0 }
+impl Hash for t = { let hash = _ => 7 }
+impl Show for t = { let show = x => `t:${x}` }
+pub let make = (s: string): t => s
+pub let text = (v: t): string => v
+pub opaque type box<'a> = 'a
+pub opaque type big<'a> = box<'a>
+@noShow
+pub opaque type dark<'a> = 'a
+pub type person = {name: string}
+impl Show for person = { let show = p => p.name }
+@noShow
+pub opaque type secret = person
+pub let box = (a: 'a): box<'a> => a
+pub let big = (a: 'a): big<'a> => a
+pub let dark = (a: 'a): dark<'a> => a
+pub let secret = (name: string): secret => {name: name}
+pub let twice = (b: box<'a>): 'a where 'a: Num => b + b
+pub let less = (b: big<'a>): 'a where 'a: Num => -(b + b)
+pub let alike = (a: box<'a>, b: big<'a>): (bool, bool, int, bool, string, bool)
+  where 'a: Ord, 'a: Hash, 'a: Show =>
+  (a == b, a < b, compare(a, b), hash(a) == hash(b), `${a} ${b}`, [a] == [b])
+pub let values = (a: big<'a>, b: big<'a>): (int, bool) where 'a: Ord, 'a: Hash => {
+  let c = compare
+  let h = hash
+  (c(a, b), h(a) == h(b))
+}
+pub let same = (a: t, b: t): (bool, int, string) => (a == b, compare(a, b), `${a}`)
+pub let hidden = (a: dark<'a>, b: secret): string where 'a: Show => `${a} ${[a]} ${b} ${[b]}`
+pub let failed = (r: result<int, 'e>): result<int, Error.t> where 'e: Show => Ok(try r)
+pub let own = (r: result<int, t>): result<int, Error.t> => Ok(try r)
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"type held = {at: Money.secret}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (a, b) = (Money.make("a"), Money.make("b"))
+  Console.log(Money.text(Money.twice(Money.box(a))))
+  Console.log(Money.text(Money.less(Money.big(a))))
+  Console.log(Money.twice(Money.box(21)))
+  Console.log(Money.alike(Money.box(a), Money.big(b)))
+  Console.log(Money.alike(Money.box(1.5), Money.big(2.5)))
+  Console.log(Money.values(Money.big(a), Money.big(b)))
+  Console.log(Money.values(Money.big("a"), Money.big("b")))
+  Console.log(Money.same(a, b))
+  let s = Money.secret("Ana")
+  Console.log(Money.hidden(Money.dark(a), s))
+  Console.log(`${Money.dark(a)} ${[Money.dark(a)]} ${s} ${[s]} ${Some({at: s})}`)
+  Console.log(s)
+  Console.log(Money.failed(Error(a)))
+  Console.log(Money.own(Error(a)))
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+<a+a>
+-<a+a>
+42
+(true, false, 0, true, "t:a t:b", true)
+(false, true, -1, false, "1.5 2.5", false)
+(0, true)
+(-1, false)
+(false, -1, "a")
+<hidden> [<hidden>] <hidden> [<hidden>]
+<hidden> [<hidden>] <hidden> [<hidden>] Some({at: <hidden>})
+<hidden>
+Error(t:a)
+Error(t:a)
+"#);
+}

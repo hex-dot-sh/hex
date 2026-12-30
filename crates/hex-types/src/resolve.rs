@@ -467,8 +467,9 @@ pub struct Resolution {
     /// `@deriving(Query.Table)`, which the checker gives their types.
     pub derived_names: HashMap<DefId, DerivedName>,
     /// The type variables first named in the annotations of a local
-    /// `let`, which are that `let`'s own and generic with it (D220).
-    pub local_type_vars: HashSet<DefId>,
+    /// `let`, which are that `let`'s own and generic with it (D220), each
+    /// with where the (first) value of the `let` is.
+    pub local_type_vars: HashMap<DefId, Span>,
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -963,6 +964,25 @@ impl Resolution {
         (loaded.and_then(|loaded| loaded.path.last()))
             .or_else(|| self.file_modules.get(file as usize))
             .map_or("", |module| module.rsplit('.').next().unwrap_or_default())
+    }
+
+    /// Whether `file` sees inside the `opaque` types declared in `other`: it
+    /// is that file, or the test file of its module, which sees its private
+    /// items (§9, stdlib §7, D268).
+    pub fn sees_inside(&self, file: u32, other: u32) -> bool {
+        if other == file {
+            return true;
+        }
+        let tests = (self.file_names.get(file as usize))
+            .is_some_and(|name| crate::loader::is_test_file(name));
+        let module = |id: u32| self.files.iter().find(|f| f.id == id).map(|f| f.def);
+        // A test file that is the main file (the editor's) has no entry in
+        // `files`: `tested` is the module it tests.
+        let own = |id: u32| match id == 0 {
+            true => self.tested,
+            false => module(id),
+        };
+        tests && own(file).is_some_and(|tested| own(other) == Some(tested))
     }
 
     /// Whether a file of the program other than `file` is the module `own`
@@ -4847,7 +4867,7 @@ impl<'a> Resolver<'a> {
     /// Resolves a local `let` (D220): a type variable its annotations name
     /// first is its own, and goes out of scope after it; one an enclosing
     /// annotation named is the enclosing one's.
-    fn local_type_vars(&mut self, resolve: impl FnOnce(&mut Self)) {
+    fn local_type_vars(&mut self, value: Span, resolve: impl FnOnce(&mut Self)) {
         let known = match &self.type_vars {
             TypeVars::Declared(vars) | TypeVars::Implicit(vars) => vars.len(),
         };
@@ -4856,7 +4876,7 @@ impl<'a> Resolver<'a> {
             let own: Vec<(String, DefId)> = vars.drain(known.min(vars.len())..).collect();
             self.res
                 .local_type_vars
-                .extend(own.into_iter().map(|(_, id)| id));
+                .extend(own.into_iter().map(|(_, id)| (id, value)));
         }
     }
 
@@ -4891,9 +4911,13 @@ impl<'a> Resolver<'a> {
         for stmt in stmts {
             match &stmt.kind {
                 StmtKind::Let(binding) => {
-                    self.local_type_vars(|r| r.let_binding(binding, false, None))
+                    let value = binding.value.span;
+                    self.local_type_vars(value, |r| r.let_binding(binding, false, None))
                 }
-                StmtKind::LetRec(bindings) => self.local_type_vars(|r| r.let_rec(bindings, false)),
+                StmtKind::LetRec(bindings) => {
+                    let value = bindings[0].value.span;
+                    self.local_type_vars(value, |r| r.let_rec(bindings, false))
+                }
                 StmtKind::Open(path) => self.open(path, false),
                 StmtKind::Expr(e) => self.expr(e),
             }

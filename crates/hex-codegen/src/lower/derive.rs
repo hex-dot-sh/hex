@@ -313,9 +313,10 @@ impl Builder<'_, '_> {
     /// Adds `value`, of the concrete type `ty`, to the buffer `buf` as Show
     /// writes it inside a structure (D6).
     pub(super) fn show_into(&mut self, value: VarId, ty: &Type, buf: VarId, at: Span) {
-        let hidden = self.cx.is_hidden(ty);
+        let hidden = self.hidden || self.cx.is_hidden(ty);
+        let hides = self.hides(ty);
         let ty = &self.seen(ty);
-        if self.operation(Derive::Show, ty, at).is_some() {
+        if !hides && self.operation(Derive::Show, ty, at).is_some() {
             let func = self.cx.derived(Derive::Show, ty, at);
             self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));
             return;

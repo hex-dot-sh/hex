@@ -772,6 +772,11 @@ pub struct Subst {
     /// and body: there, and only there, they match their representation
     /// (D29).
     pub transparent: Transparent,
+    /// Whether those are types of their own for now, as they are in every
+    /// other file: none is unified with what it stands for. What is asked of
+    /// one is asked of that too all the same, as an operator on it is that
+    /// type's ([`Subst::stands_for`]).
+    pub apart: bool,
     /// Declared types that hold a function somewhere in their body. Like a
     /// function they can be shown, but never compared or hashed (§8).
     pub incomparable: HashSet<DefId>,
@@ -814,9 +819,6 @@ pub struct Subst {
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
     /// in, each for what the one before asks.
     asking: usize,
-    /// The variables that [`Subst::unify`] is making a type, and that type,
-    /// while it asks the type for the traits of the variable.
-    taking: Vec<(TyVar, Type)>,
     /// How many times it is inside an `impl` that was taken for all of a
     /// type it is only for some of, and how many of these the outermost has
     /// led to.
@@ -878,8 +880,14 @@ impl Subst {
     }
 
     /// The representation of `ty` if it is an `opaque` alias that is
-    /// transparent here.
+    /// transparent here, and not a type of its own for now
+    /// ([`Subst::apart`]).
     pub(crate) fn unfold(&self, ty: &Type) -> Option<Type> {
+        (!self.apart).then(|| self.stands_for(ty))?
+    }
+
+    /// The representation of `ty` if it is an `opaque` alias of this file.
+    pub(crate) fn stands_for(&self, ty: &Type) -> Option<Type> {
         let Type::Con(con, args) = ty else {
             return None;
         };
@@ -890,6 +898,11 @@ impl Subst {
 
     pub fn fresh(&mut self) -> Type {
         self.new_var(self.level, None)
+    }
+
+    /// [`Subst::fresh`], as if made at `level`.
+    pub fn fresh_at(&mut self, level: u32) -> Type {
+        self.new_var(level, None)
     }
 
     /// A variable for `'name` in an annotation, generalized by the `let` at
@@ -1023,7 +1036,7 @@ impl Subst {
     /// found is any type.
     pub fn can_be_for(&self, head: &ImplHead, ty: &Type, args: &[Type]) -> bool {
         let mut meeting = Meeting {
-            transparent: Some(&self.transparent),
+            transparent: (!self.apart).then_some(&self.transparent),
             ..Meeting::default()
         };
         meeting.meet(&head.scheme.ty, ty)
@@ -1123,15 +1136,14 @@ impl Subst {
             let key = (self.hashed_by.get(&of)).is_some_and(|(_, keys)| keys.contains(&i));
             self.unify_at(key, x, y)
                 .map_err(|mismatch| match mismatch {
-                    Mismatch::Types => {
-                        let taking = self.taking.iter().cloned().collect();
-                        Mismatch::Args {
-                            ty: ty.clone(),
-                            of,
-                            known: known.to_vec(),
-                            args: args.iter().map(|a| substitute(a, &taking)).collect(),
-                        }
-                    }
+                    // As they are now: a variable that was to be `ty` is
+                    // `Error` after this.
+                    Mismatch::Types => Mismatch::Args {
+                        ty: ty.clone(),
+                        of,
+                        known: known.to_vec(),
+                        args: args.iter().map(|a| self.resolve(a)).collect(),
+                    },
                     mismatch => mismatch,
                 })?;
         }
@@ -1144,13 +1156,22 @@ impl Subst {
 
     /// The variables that are still unbound and not from annotations.
     pub fn unbound(&self) -> Vec<TyVar> {
-        (0..self.vars.len())
+        self.unbound_since(0)
+    }
+
+    /// The variables made since there were `made` that are still unbound and
+    /// not from annotations.
+    pub fn unbound_since(&self, made: usize) -> Vec<TyVar> {
+        (made..self.vars.len())
             .map(|i| TyVar(i as u32))
-            .filter(|var| {
-                let info = &self.vars[var.0 as usize];
-                info.binding.is_none() && info.rigid.is_none()
-            })
+            .filter(|var| self.is_open(*var))
             .collect()
+    }
+
+    /// Whether the type of `var` is still to be found.
+    pub fn is_open(&self, var: TyVar) -> bool {
+        let info = &self.vars[var.0 as usize];
+        info.binding.is_none() && info.rigid.is_none()
     }
 
     /// Makes `var`, which nothing decides, `ty`.
@@ -1219,8 +1240,8 @@ impl Subst {
             // `@noEq` stays on the named type even where an `opaque` alias
             // is transparent, so the representation's traits do not leak
             // back in (T102).
-            Type::Con(..) if self.unfold(&ty).is_some() && !self.no_eq_type(&ty) => {
-                let body = self.unfold(&ty).expect("checked");
+            Type::Con(..) if self.stands_for(&ty).is_some() && !self.no_eq_type(&ty) => {
+                let body = self.stands_for(&ty).expect("checked");
                 // An operator here is the representation's, and a function
                 // elsewhere runs the `impl`: both have to do.
                 self.through_impls(&ty, traits, origin)?;
@@ -1312,7 +1333,7 @@ impl Subst {
         // unless it stands for another type. Asked before the others, the
         // parts are known to have them.
         let mut others = Traits::default();
-        if self.unfold(ty).is_none() {
+        if self.stands_for(ty).is_none() {
             (traits.iter())
                 .filter(|t| t.structural() && self.builtin_impl(*t, &resolved).is_none())
                 .for_each(|t| others.insert(t));
@@ -1550,62 +1571,45 @@ impl Subst {
     }
 
     pub fn unify(&mut self, a: &Type, b: &Type) -> Result<(), Mismatch> {
-        let a = self.taken(a);
-        let b = self.taken(b);
+        let a = self.shallow(a);
+        let b = self.shallow(b);
         match (&a, &b) {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
+                // As a `box<'a>` is an `'a` in the file of `opaque type box<'a>
+                // = 'a`.
+                if !self.apart && self.represent(other) == Type::Var(*var) {
+                    return Ok(());
+                }
                 let level = self.vars[var.0 as usize].level;
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
-                // After an error the variable becomes `Error`, so the same
-                // mistake is not reported again at each use.
-                let mut result = Ok(());
+                let info = &self.vars[var.0 as usize];
+                let (traits, declared) = (info.traits, info.declared.clone());
+                let origin = info.origin;
+                // The variable is `other` before `other` is asked for what
+                // the variable must have. What is asked can come back to it:
+                // `Into.into(x) == x` asks for `'a: Into<'a>`, and one `impl
+                // Num` for `box<int>` makes the `'b` of `box<'b>` an `int`,
+                // which is what an `impl` of `'b` waited for. Bound after
+                // that, it could have become another type in the meantime.
+                self.var_mut(var.0 as usize).binding = Some(other.clone());
                 // What is asked of a key is not itself a key.
                 let keys = std::mem::take(&mut self.keys);
-                // A trait's arguments may hold the variable itself, which is
-                // `other` then too: with `Into<'k>`, `Into.into(x) == x` asks
-                // for `'a: Into<'a>`. What is asked of `other` may also ask
-                // more of the variable, or find a type for it: one `impl Num`
-                // for `box<int>` makes the `'b` of `box<'b>` an `int`, which
-                // is what an `impl` of `'b` waited for.
-                let (mut asked, mut answered) = (Traits::default(), 0);
-                let taken = self.taking.len();
-                let info = &self.vars[var.0 as usize];
-                let asks = !info.traits.is_empty() || !info.declared.is_empty();
-                if asks {
-                    self.taking.push((*var, other.clone()));
-                }
-                while asks && result.is_ok() {
-                    let info = &self.vars[var.0 as usize];
-                    let (traits, origin) = (info.traits.without(asked), info.origin);
-                    if !traits.is_empty() {
-                        asked = asked.union(traits);
-                        result = self.satisfy(other, traits, origin);
-                    } else if let Some((missing, args)) = info.declared.get(answered).cloned() {
-                        answered += 1;
+                let mut result = self.satisfy(other, traits, origin);
+                for (missing, args) in declared {
+                    if result.is_ok() {
                         result = self.require_declared(other, missing, &args, origin);
-                    } else {
-                        break;
                     }
                 }
-                self.taking.truncate(taken);
                 self.keys = keys;
-                // What was asked may have found the variable in a type of an
-                // outer level, and `other` is that type's from now on.
-                let level = self.vars[var.0 as usize].level;
-                if asks && result.is_ok() && self.occurs(*var, level, other) {
-                    return Err(Mismatch::Infinite);
+                // After an error the variable becomes `Error`, so the same
+                // mistake is not reported again at each use.
+                if result.is_err() {
+                    self.var_mut(var.0 as usize).binding = Some(Type::Error);
                 }
-                debug_assert!(self.vars[var.0 as usize].binding.is_none());
-                let ty = if result.is_ok() {
-                    other.clone()
-                } else {
-                    Type::Error
-                };
-                self.var_mut(var.0 as usize).binding = Some(ty);
                 result
             }
             (Type::Var(var), other) | (other, Type::Var(var)) => match self.unfold(other) {
@@ -1644,20 +1648,6 @@ impl Subst {
                 (None, None) => Err(Mismatch::Types),
             },
         }
-    }
-
-    /// [`Subst::shallow`], where a variable that is taking a type is that type
-    /// already ([`Subst::taking`]).
-    fn taken(&mut self, ty: &Type) -> Type {
-        let mut ty = self.shallow(ty);
-        while let Type::Var(var) = &ty {
-            let Some((_, taken)) = self.taking.iter().find(|(v, _)| v == var) else {
-                break;
-            };
-            let taken = taken.clone();
-            ty = self.shallow(&taken);
-        }
-        ty
     }
 
     /// [`Subst::unify`] of two arguments that are a `key`, or not.
@@ -1824,9 +1814,7 @@ impl Subst {
         match self.shallow(ty) {
             Type::Var(other) => {
                 self.lower(&Type::Var(other), level);
-                // One that is taking a type is that type already.
-                let taken = (self.taking.iter().find(|(v, _)| *v == other)).map(|(_, t)| t.clone());
-                other == var || taken.is_some_and(|taken| self.occurs(var, level, &taken))
+                other == var
             }
             Type::Con(_, args) => args.iter().any(|t| self.occurs(var, level, t)),
             Type::Tuple(elements) => elements.iter().any(|t| self.occurs(var, level, t)),

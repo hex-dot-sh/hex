@@ -1166,3 +1166,74 @@ fn the_stdlib_sees_no_record_of_the_program() {
          let mine = () => {kid: Some(\"a\"), key: \"b\"}\n";
     insta::assert_snapshot!(program(alone, &[]));
 }
+
+#[test]
+fn an_opaque_type_found_in_another_file_has_what_it_names_has() {
+    // Attack round 16: `kept` leaves the type of `v` open, and `main` finds
+    // that it is a `Money.t`, where only its `impl`s count. The operators in
+    // `Money` are those of what it names: `string` has no `+`, and a
+    // function no `==`; those of `int` are there.
+    let main = "let a = Money.twice(Money.make())\n\
+                let b = Money.same(Money.hook(), Money.hook())\n\
+                let c = Money.sum(Money.one())\n\
+                let d = Money.sorted(Money.hook())\n";
+    let nums = |to: &str| {
+        format!(
+            "impl Num for {to} = {{\n  let add = (x, _) => x\n  \
+             let subtract = (x, _) => x\n  let multiply = (x, _) => x\n  \
+             let divide = (x, _) => x\n  let remainder = (x, _) => x\n  \
+             let negate = x => x\n}}\n"
+        )
+    };
+    let money = format!(
+        "pub opaque type t = string\n{}\
+         pub let make = (): t => \"abc\"\n\
+         let kept = Shared.make([])\n\
+         pub let twice = v => {{\n  kept->Shared.update(_ => [v])\n  v + v\n}}\n\
+         pub opaque type hook = int => int\n\
+         impl Eq for hook = {{ let equal = (_, _) => true }}\n\
+         impl Ord for hook = {{ let compare = (_, _) => 0 }}\n\
+         pub let hook = (): hook => x => x\n\
+         let hooks = Shared.make([])\n\
+         pub let same = (a, b) => {{\n  hooks->Shared.update(_ => [a])\n  a == b\n}}\n\
+         let others = Shared.make([])\n\
+         pub let sorted = a => {{\n  others->Shared.update(_ => [a])\n  compare(a, a)\n}}\n\
+         pub opaque type cents = int\n{}\
+         pub let one = (): cents => 1\n\
+         let sums = Shared.make([])\n\
+         pub let sum = v => {{\n  sums->Shared.update(_ => [v])\n  v + v\n}}\n",
+        nums("t"),
+        nums("cents"),
+    );
+    insta::assert_snapshot!(program(main, &[("Money.hex", &money)]), @r#"
+loaded: [core/prelude.hex, core/Shared.hex, Money.hex]
+a: Money.t
+b: bool
+c: Money.cents
+d: int
+
+error: `string` does not implement `Num`
+  --> Money.hex:14:3
+   |
+14 |   v + v
+   |   ^ this is a `t`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: t)`, to see what is missing
+
+error: `int => int` does not implement `Eq`
+  --> Money.hex:23:3
+   |
+23 |   a == b
+   |   ^ this is a `hook`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: hook)`, to see what is missing
+
+error: `int => int` does not implement `Ord`
+  --> Money.hex:28:3
+   |
+28 |   compare(a, a)
+   |   ^^^^^^^ this is a `hook`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: hook)`, to see what is missing
+"#);
+}

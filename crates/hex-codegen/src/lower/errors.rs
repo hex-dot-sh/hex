@@ -251,7 +251,12 @@ impl Builder<'_, '_> {
         if self.cx.is_error_t(from) {
             return error;
         }
-        let Some(text) = self.show(error, from, at) else {
+        // `try` does the same in every file, and for an `'e` too: an
+        // `opaque` type is shown by its own `impl`.
+        let outer = std::mem::replace(&mut self.variable, true);
+        let text = self.show(error, from, at);
+        self.variable = outer;
+        let Some(text) = text else {
             return error;
         };
         let Some(make) = self.cx.error_function("make", at) else {

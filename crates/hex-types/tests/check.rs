@@ -6872,14 +6872,14 @@ error: mismatched types
    |
 18 |   [k, {v: w}]
    |    - the first element sets the element type
-   |       ^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<box<_>>`
+   |       ^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<box<int>>`
 
 error: mismatched types
   --> test.hex:23:15
    |
 23 |   let _ = [v, {a: w1, f: x => x}]
    |            - the first element sets the element type
-   |               ^^^^^^^^^^^^^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<_>`
+   |               ^^^^^^^^^^^^^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<pair<int>>`
 "#);
     // And one that would hold itself, by what two traits say of it.
     insta::assert_snapshot!(dump(r#"trait One<'k> = { let one: self => 'k }
@@ -7236,5 +7236,219 @@ error: `c` cannot be `mut` in the function given to `Constructors.match`
    |                                                      ^ known while compiling, so it cannot change
    |
    = help: write `c` without `mut`, and change a variable of your own: `let mut other = c`
+"#);
+}
+
+#[test]
+fn an_opaque_type_that_a_try_finds_has_what_it_names_has() {
+    // Attack round 16: `try` tries the error with the `opaque` types of the
+    // file as types of their own, and `Num` was then asked only of the
+    // `impl` of `money`. The operator is the one of `string` in this file.
+    insta::assert_snapshot!(dump(
+        r#"opaque type money = string
+impl Num for money = {
+  let add = (x, y) => `${x}${y}`
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => x
+}
+let twice = (e, fail): result<int, money> => {
+  let r = if fail { Error(e + e) } else { Ok(1) }
+  let n = try r
+  Ok(n)
+}
+opaque type cents = int
+impl Num for cents = {
+  let add = (x, y) => x + y
+  let subtract = (x, y) => x - y
+  let multiply = (x, y) => x * y
+  let divide = (x, y) => x / y
+  let remainder = (x, y) => x % y
+  let negate = x => -x
+}
+let sum = (e, fail): result<int, cents> => {
+  let r = if fail { Error(e + e) } else { Ok(1) }
+  let n = try r
+  Ok(n)
+}
+"#,
+    ), @r#"
+twice: (_, bool) => result<int, money>
+sum: (cents, bool) => result<int, cents>
+
+error: `string` does not implement `Num`
+  --> test.hex:12:11
+   |
+10 | let twice = (e, fail): result<int, money> => {
+   |                        ------------------ the function returns errors of type `money`
+...
+12 |   let n = try r
+   |           ^^^^^ this needs `string` to implement `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+"#);
+}
+
+#[test]
+fn a_named_variable_is_of_its_let_wherever_it_is_first_named() {
+    // Attack round 16: `'b` was as deep as the code that names it first, so
+    // a `let` around neither, `held`, was generic in the type of `z`.
+    insta::assert_snapshot!(dump(
+        r#"let f = (o: option<int>) => {
+  let Some(_) = if [(y: 'b) => y]->Array.length == 1 { o } else { None } else {
+    return (z: 'b, x) => {
+      let held = Some(z)
+      switch held { | Some(s) => s | None => x }
+    }
+  }
+  (_, x) => x
+}
+let used = () => f(None)(4096, "abc")
+let same = () => {
+  let pick = (x: 'b, y) => {
+    let kept = Some(x)
+    switch kept { | Some(s) => s | None => y }
+  }
+  (pick(1, 2), pick("a", "b"))
+}
+let other = (o: option<int>) => {
+  let Some(n) = o else {
+    let id = (x: 'b): 'b => x
+    return (id(1), id("a"))
+  }
+  (n, "")
+}
+"#,
+    ), @r#"
+f: option<int> => ('b, 'b) => 'b
+used: () => int
+same: () => (int, string)
+other: option<int> => (int, string)
+
+error: mismatched types
+  --> test.hex:10:32
+   |
+10 | let used = () => f(None)(4096, "abc")
+   |                  ------- the parameter's type comes from here
+   |                                ^^^^^ expected `int`, found `string`
+"#);
+    insta::assert_snapshot!(dump(
+        r#"trait Look = { let look: self => string }
+derive Look for record = {
+  let look = value => {
+    let run = (_: int) => {
+      Console.log(Fields.map(value, _ => [(y: 'b) => y]->Array.length))
+      (z: 'b, x) => {
+        let held = Some(z)
+        switch held { | Some(s) => s | None => x }
+      }
+    }
+    run(1)(4096, "abc")
+  }
+}
+@deriving(Look)
+type page = {item: int}
+"#,
+    ), @r#"
+error: mismatched types
+  --> test.hex:11:18
+   |
+11 |     run(1)(4096, "abc")
+   |     ------ the parameter's type comes from here
+   |                  ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+  --> test.hex:11:5
+   |
+11 |     run(1)(4096, "abc")
+   |     ^^^^^^^^^^^^^^^^^^^ expected `string`, found `int`
+"#);
+}
+
+#[test]
+fn a_copied_attribute_keeps_one_type_for_its_variable() {
+    // Attack round 16: in the copy, the `'a` of the attribute is a type to
+    // be found, and it too was as deep as its first use.
+    insta::assert_snapshot!(dump(
+        r#"trait Look = { let look: self => string }
+derive Look for record = {
+  @attribute(Field)
+  let tag = (f: ('field, 'field) => 'field): (('field, 'field) => 'field) => f
+  let look = _ => "record"
+}
+derive Look for variant = {
+  @attribute(Field)
+  let tag = (f: ('field, string) => string): (('field, string) => string) => f
+  let look = value => Constructors.match(value, c => Fields.map(c, f => switch f.attrs.tag {
+      | Some(g) => g(f.value, "abc")
+      | None => "-"
+    })->Array.join(","))
+}
+@deriving(Look)
+type page<'a> = {
+  @tag({
+    let _ = {
+      let _ = {
+        let first: option<'a> = None
+        1
+      }
+      1
+    }
+    (value, other) => {
+      let inner = (z: 'a, x) => {
+        let held = Some(z)
+        switch held { | Some(s) => s | None => x }
+      }
+      inner(value, other)
+    }
+  }) item: 'a,
+}
+@deriving(Look)
+type ints = Ints({...page<int>})
+"#,
+    ), @r#"
+error: mismatched types
+  --> test.hex:30:20
+   |
+30 |       inner(value, other)
+   |       ----- the parameter's type comes from here
+   |                    ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+  --> test.hex:30:7
+   |
+30 |       inner(value, other)
+   |       ^^^^^^^^^^^^^^^^^^^ expected `string`, found `int`
+"#);
+}
+
+#[test]
+fn an_alias_of_a_variable_is_that_variable_in_its_file() {
+    // Attack round 16: `wrap(x)` was "a type that contains itself".
+    insta::assert_snapshot!(dump(
+        r#"opaque type box<'a> = 'a
+opaque type maybe<'a> = option<'a>
+let wrap = (a: 'a): box<'a> => a
+let perhaps = (a: 'a): maybe<'a> => Some(a)
+let both = x => [x, wrap(x)]
+let other = x => [wrap(x), x]
+let bad = x => [x, perhaps(x)]
+"#,
+    ), @r#"
+wrap: 'a => box<'a>
+perhaps: 'a => maybe<'a>
+both: 'a => array<'a>
+other: 'a => array<box<'a>>
+bad: 'a => array<'a>
+
+error: this needs a type that contains itself
+ --> test.hex:7:20
+  |
+7 | let bad = x => [x, perhaps(x)]
+  |                    ^^^^^^^^^^ `maybe<'a>` would have to be `'a`
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself
 "#);
 }
