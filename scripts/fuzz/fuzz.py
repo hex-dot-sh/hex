@@ -41,6 +41,9 @@ The other kinds know something else about their programs:
   loose     programs written without care for their types, of which what the
             type checker refuses is taken out: the second type checker accepts
             the rest too, and both builds do the same with it (gen_loose.py)
+  elsewhere the same, for types that are asked for something in one place
+            and found in another: in another file, by a `try`, behind an
+            alias of a bare `'a`, in a copied attribute (gen_elsewhere.py)
   mutants   correct programs of this repository, changed at random: what the
             type checker accepts, the second type checker accepts too, and
             both builds do the same with it
@@ -66,6 +69,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 import gen_calls
 import gen_derives
+import gen_elsewhere
 import gen_escapes
 import gen_generics
 import gen_loops
@@ -252,6 +256,7 @@ KINDS = {
     "calls": gen_calls.check,
     "rebuilds": rebuilds.check,
     "loose": gen_loose.check,
+    "elsewhere": gen_elsewhere.check,
     "mutants": mutants,
 }
 
