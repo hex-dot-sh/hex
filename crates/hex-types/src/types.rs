@@ -1592,7 +1592,8 @@ impl Subst {
                 // What was asked may have found the variable in a type of an
                 // outer level, and `other` is that type's from now on.
                 let level = self.vars[var.0 as usize].level;
-                if answered > 0 && result.is_ok() && self.occurs(*var, level, other) {
+                let asking = answered > 0 || !asked.is_empty();
+                if asking && result.is_ok() && self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
                 let ty = if result.is_ok() {
