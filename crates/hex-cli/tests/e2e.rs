@@ -15304,6 +15304,46 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn an_impl_whose_where_names_a_trait_with_parameters() {
+    // The parameter of `Conv` in `where 'a: Conv` is decided at each use,
+    // as in a function; the `impl` could not be used at all.
+    let run = run(
+        "implwhereparams",
+        r#"trait Conv<'t> = { let conv: self => 't }
+type wrong = Wrong(string)
+type box<'a> = Box('a)
+impl Conv<int> for string = { let conv = s => String.length(s) }
+impl Conv<string> for int = { let conv = n => `<${n}>` }
+impl From<box<'a>> for wrong where 'a: Conv = {
+  let from = b => switch b { | Box(x) => {
+    let _ = Conv.conv(x)
+    Wrong("box") } }
+}
+impl Eq for box<'a> where 'a: Conv = {
+  let equal = (a, b) => switch (a, b) { | (Box(x), Box(y)) => {
+    let _ = [Conv.conv(x), Conv.conv(y)]
+    true } }
+}
+let t = (r: result<int, box<int>>): result<int, wrong> => Ok(try r)
+let u = (r: result<int, box<'c>>): result<int, wrong> where 'c: Conv => Ok(try r)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(t(Error(Box(1))))
+  Console.log(u(Error(Box("a"))))
+  Console.log(Box(1) == Box(2))
+  Console.log([Box("a")] == [Box("b")])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Error(Wrong(\"box\"))\nError(Wrong(\"box\"))\ntrue\ntrue\n"
+    );
+}
+
+#[test]
 fn an_impl_generic_in_its_traits_argument() {
     // `impl From<array<'b>> for sole`: the `'b` that only the argument has
     // is one of the `impl`'s variables too, so any array is converted. It

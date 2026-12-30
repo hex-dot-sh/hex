@@ -1103,7 +1103,7 @@ impl Checker<'_> {
             );
             return;
         }
-        let vars: Vec<TyVar> = (params.iter())
+        let mut vars: Vec<TyVar> = (params.iter())
             .filter_map(|p| match p {
                 Type::Var(v) => Some(*v),
                 _ => None,
@@ -1122,6 +1122,10 @@ impl Checker<'_> {
             if !traits.is_empty() {
                 bounds.push((var, traits));
             }
+        }
+        // The parameters of those traits are found at each use.
+        for (_, _, args) in &declared {
+            args.iter().for_each(|arg| collect_vars(arg, &mut vars));
         }
         let scheme = Scheme {
             vars,

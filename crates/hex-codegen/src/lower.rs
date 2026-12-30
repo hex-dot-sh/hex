@@ -125,6 +125,7 @@ fn lower_as(
         checked,
         attributes: Vec::new(),
         recheck: hex_types::recheck::enabled(),
+        concrete: hex_types::recheck::Concrete::new(res, checked),
         files,
         program: Program::default(),
         bodies: HashMap::new(),
@@ -372,6 +373,8 @@ struct Lowerer<'a> {
     /// Whether the types of each instance are checked again
     /// ([`hex_types::recheck`]).
     recheck: bool,
+    /// The traits of the types that code is made for, when they are.
+    concrete: hex_types::recheck::Concrete<'a>,
     /// The program's files, to find where a panic happens.
     files: Vec<&'a SourceFile>,
     program: Program,
@@ -555,6 +558,11 @@ impl<'a> Lowerer<'a> {
         }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
+        let unmet = (self.recheck).then(|| self.concrete.unmet(scheme, &subst));
+        if let Some(unmet) = unmet.flatten() {
+            let message = format!("`{name}` is used where {unmet}");
+            (self.diagnostics).push(hex_types::recheck::internal_error(message, at));
+        }
         if !args.is_empty() {
             let shown: Vec<String> = args.iter().map(|t| self.show(t)).collect();
             name = format!("{name}<{}>", shown.join(", "));
@@ -1039,7 +1047,9 @@ impl<'a> Lowerer<'a> {
                 if let Some(var) = record.self_var {
                     subst.insert(var, ty.clone());
                 }
-                let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+                let scheme = &checked.def_types[&operation];
+                self.bind_declared(scheme, &mut subst, None);
+                let concrete = substitute(&scheme.ty, &subst);
                 let func = self.operation_function(operation, subst, &concrete, at);
                 return Some((func, concrete));
             }
@@ -1189,6 +1199,12 @@ impl<'a> Lowerer<'a> {
         (at, file): (Span, Option<u32>),
     ) {
         self.bind_at(&scheme.ty, used, subst, at);
+        self.bind_declared(scheme, subst, file);
+    }
+
+    /// Adds to `subst` the types that only the arguments of a trait in the
+    /// `where` of `scheme` name.
+    fn bind_declared(&self, scheme: &Scheme, subst: &mut HashMap<TyVar, Type>, file: Option<u32>) {
         // One may decide the next.
         for _ in &scheme.declared {
             let open = |ty: &Type, subst: &HashMap<TyVar, Type>| {

@@ -33,6 +33,12 @@ const MOST: usize = 100_000;
 const LARGEST: usize = 10_000;
 const DEEPEST: usize = 64;
 
+/// Whether `ty`, or what it is given, is larger than any that code is made
+/// for.
+pub(super) fn too_large(ty: &Type) -> bool {
+    larger(ty, DEEPEST + 1, &mut (LARGEST + 1))
+}
+
 /// Whether `ty` has more than `left` parts, which is counted down, or is
 /// nested deeper than `deep`.
 fn larger(ty: &Type, deep: usize, left: &mut usize) -> bool {
@@ -50,19 +56,25 @@ fn larger(ty: &Type, deep: usize, left: &mut usize) -> bool {
 
 /// A trait a type needs and lacks.
 pub(super) struct Lacking {
-    ty: Type,
-    name: String,
+    pub(super) ty: Type,
+    pub(super) name: String,
 }
 
 /// The questions already asked for one type: a type that holds itself has
 /// a trait when everything else in it has.
-type Asked = HashSet<(Type, Trait)>;
+#[derive(Default)]
+pub(super) struct Asked {
+    built_in: HashSet<(Type, Trait)>,
+    /// And the declared traits, with their arguments: an `impl` with two
+    /// operations asks twice for the same of each type inside it.
+    pub(super) declared: HashSet<(Type, DefId, Vec<Type>)>,
+}
 
 impl Recheck<'_> {
     /// Checks that `ty`, which `what` at `span` works on, has the trait
     /// `t`.
     pub(super) fn needs(&mut self, what: &str, ty: &Type, t: Trait, span: Span) {
-        if let Err(lacking) = self.has(ty, t, &mut Asked::new()) {
+        if let Err(lacking) = self.has(ty, t, &mut Asked::default()) {
             self.report_lacking(what, ty, t.name(), &lacking, span);
         }
     }
@@ -120,13 +132,13 @@ impl Recheck<'_> {
             Type::Tuple(parts) => parts.iter().try_for_each(|part| self.has(part, t, asked)),
             Type::Con(TyCon::Named(id), _) => {
                 // The type itself, and what it is given.
-                if larger(ty, DEEPEST + 1, &mut (LARGEST + 1)) {
+                if too_large(ty) {
                     return Ok(());
                 }
-                if asked.len() >= MOST {
+                if asked.built_in.len() >= MOST {
                     return lacks();
                 }
-                if !asked.insert((ty.clone(), t)) {
+                if !asked.built_in.insert((ty.clone(), t)) {
                     return Ok(());
                 }
                 self.declared_has(*id, ty, t, asked)
@@ -277,12 +289,19 @@ impl Recheck<'_> {
                     (traits.iter()).try_for_each(|t| self.has(&ty, t, asked))?;
                 }
             }
+            // One that only the trait of a `where` has is any type.
+            let open: Vec<TyVar> = (scheme.vars.iter().copied())
+                .filter(|v| !of_head.contains_key(v))
+                .collect();
             for (var, t, args) in &scheme.declared {
                 if let Some(ty) = at(var) {
                     let args: Vec<Type> = (args.iter())
                         .map(|a| substitute(&substitute(a, &of_head), map))
                         .collect();
-                    self.has_trait(&ty, *t, &args, asked)?;
+                    match self.built_in(*t) {
+                        Some(t) => self.has(&ty, t, asked)?,
+                        None => self.implements(&ty, *t, &args, &open, asked)?,
+                    }
                 }
             }
         }
@@ -339,12 +358,13 @@ impl Recheck<'_> {
                         _ => None,
                     };
                     for t in &bounds {
-                        let Err(lacking) = r.has_trait(&whole, *t, &[], &mut Asked::new()) else {
+                        let Err(lacking) = r.has_trait(&whole, *t, &[], &mut Asked::default())
+                        else {
                             continue;
                         };
-                        let by_inner = inner
-                            .as_ref()
-                            .is_some_and(|ty| r.has_trait(ty, *t, &[], &mut Asked::new()).is_ok());
+                        let by_inner = inner.as_ref().is_some_and(|ty| {
+                            r.has_trait(ty, *t, &[], &mut Asked::default()).is_ok()
+                        });
                         if !by_inner {
                             let needed = r.res.def(*t).name.clone();
                             let what = format!("the derive of `{name}`");

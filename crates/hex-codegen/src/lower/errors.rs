@@ -226,10 +226,12 @@ impl Builder<'_, '_> {
                 if let Some(&tag) = self.cx.tags.get(&operation) {
                     return self.construct_fields(tag, vec![error]);
                 }
-                let Some(subst) = self.cx.head_at(record, to, &[Some(from)], self.file) else {
+                let Some(mut subst) = self.cx.head_at(record, to, &[Some(from)], self.file) else {
                     unreachable!("the type checker found the `impl` that fits");
                 };
-                let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+                let scheme = &checked.def_types[&operation];
+                self.cx.bind_declared(scheme, &mut subst, self.file);
+                let concrete = substitute(&scheme.ty, &subst);
                 let func = (self.cx).operation_function(operation, subst, &concrete, at);
                 self.let_(Ty::Obj, Value::Call(func, vec![error]))
             }

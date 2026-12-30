@@ -5537,3 +5537,471 @@ error: `try` cannot turn `array<string>` into `keyed`
    = help: add `@deriving(From)` to `keyed` with a constructor that wraps `array<string>`, or convert the error with `switch`
 "#);
 }
+
+#[test]
+fn an_impl_for_some_of_a_type_is_not_for_all_of_it() {
+    // `two<'x, 'y>` is not always a `two<int, 'i>`: the code of its `impl`
+    // may not run on another, nor without what its `where` asks for. Only a
+    // missing built-in trait was reported, and every other reason was taken
+    // for a yes.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, 'b)
+type box<'a> = Box('a)
+trait Tag = { let tag: self => string }
+impl Tag for int = { let tag = n => `${n}` }
+impl Hash for box<'a> where 'a: Tag = {
+  let hash = b => switch b { | Box(x) => String.length(Tag.tag(x)) }
+}
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `${hash(i)}` }
+}
+
+let shown = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+let nested = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let untagged = `${hash(Box("text"))}`
+let asked = (q: two<'x, 'y>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let known = (q: two<int, box<'y>>): string where 'y: Tag => `${q}`
+"#
+    ), @r#"
+shown: two<'x, 'y> => string where 'x: Show, 'y: Show
+nested: two<'x, box<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+untagged: string
+asked: two<'x, 'y> => string where 'x: Show, 'y: Hash, 'y: Show
+known: two<int, box<'y>> => string where 'y: Tag
+
+error: cannot use `${}` on `two<'x, 'y>`
+  --> test.hex:12:69
+   |
+12 | let shown = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+   |                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:13:85
+   |
+13 | let nested = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: `string` does not implement `Tag`
+  --> test.hex:14:24
+   |
+14 | let untagged = `${hash(Box("text"))}`
+   |                   ---- the parameter's type comes from here
+   |                        ^^^^^^^^^^^ this needs `string` to implement `Tag`
+   |
+   = help: write `impl Tag for string = { ... }` next to `Tag`
+"#);
+}
+
+#[test]
+fn an_impl_of_iterable_for_some_of_a_type() {
+    // `for` took the `impl` for `two<int, 'b>` for any `two`, and the
+    // elements for values of any type.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, array<'b>)
+trait Tag = { let tag: self => string }
+type tagged<'a> = Tagged(array<'a>)
+impl Iterable<'b> for two<int, 'b> = {
+  let toArray = q => switch q { | Two(_, xs) => xs }
+}
+impl Iterable<'a> for tagged<'a> where 'a: Tag = {
+  let toArray = q => switch q { | Tagged(xs) => xs }
+}
+
+let sum = (q: two<'x, 'y>): int => {
+  let mut n = 0
+  for x in q { n = n + x }
+  n
+}
+let right = (q: two<int, int>): int => {
+  let mut n = 0
+  for x in q { n = n + x }
+  n
+}
+let untagged = (q: tagged<'z>): int => {
+  let mut n = 0
+  for _ in q { n = n + 1 }
+  n
+}
+let texts = (q: tagged<string>): int => {
+  let mut n = 0
+  for _ in q { n = n + 1 }
+  n
+}
+"#
+    ), @r#"
+sum: two<'x, 'y> => int
+right: two<int, int> => int
+untagged: tagged<'z> => int
+texts: tagged<string> => int
+
+error: `for` cannot loop over this value
+  --> test.hex:13:12
+   |
+13 |   for x in q { n = n + x }
+   |            ^ this is `two<'x, 'y>`, and its `impl Iterable` is for only some of these types
+   |
+   = help: write the type that the `impl` is for, or an `impl` for all of them
+
+error: `for` cannot loop over this value
+  --> test.hex:23:12
+   |
+23 |   for _ in q { n = n + 1 }
+   |            ^ its `impl Iterable` needs `'z` to implement `Tag`
+   |
+   = help: add `where 'z: Tag` to the function's signature
+
+error: `for` cannot loop over this value
+  --> test.hex:28:12
+   |
+28 |   for _ in q { n = n + 1 }
+   |            ^ its `impl Iterable` needs `string` to implement `Tag`
+   |
+   = help: write `impl Tag for string = { ... }`
+"#);
+}
+
+#[test]
+fn what_one_impl_was_found_to_have_says_nothing_of_the_next() {
+    // The first `impl Show` asks for `Hash` of `w<'x>`, which has it, as
+    // `'x` has `Num`. The second asks for that of `w<'y>`, whose variables
+    // had the same numbers, so the answer of the first was given again.
+    insta::assert_snapshot!(dump(
+        r#"type cell<'a> = Cell('a)
+type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+type quad<'a, 'b, 'c, 'd> = Quad('a, 'b, 'c, 'd)
+
+impl Num for cell<'a> where 'a: Num = {
+  let add = (a, b) => switch (a, b) { | (Cell(x), Cell(y)) => Cell(x + y) }
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let _ = x + x
+    1 } }
+}
+impl Show for quad<cell<'f>, int, 'h, 'i> where 'h: Hash = {
+  let show = q => switch q { | Quad(_, _, h, _) => `one ${hash(h)}` }
+}
+impl Show for quad<int, cell<'f>, 'h, 'i> where 'i: Hash = {
+  let show = q => switch q { | Quad(_, _, _, i) => `two ${hash(i)}` }
+}
+let f = (q: quad<'x, 'y, w<'x>, w<'y>>): string where 'x: Show, 'x: Hash, 'x: Num, 'y: Show, 'y: Hash => `${q}`
+"#
+    ), @r#"
+f: quad<'x, 'y, w<'x>, w<'y>> => string where 'x: Hash, 'x: Show, 'x: Num, 'y: Hash, 'y: Show
+
+error: cannot use `${}` on `quad<'x, 'y, w<'x>, w<'y>>`
+  --> test.hex:25:109
+   |
+25 | let f = (q: quad<'x, 'y, w<'x>, w<'y>>): string where 'x: Show, 'x: Hash, 'x: Num, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                                             ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn an_eq_for_some_of_a_type_takes_the_order_of_those_alone() {
+    // `box<int>` has the structural `Ord`, also inside another type;
+    // `box<string>` has an `Eq` of its own and no `Ord`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type holds = {b: box<string>, n: int}
+type wrap<'a> = Wrap(box<'a>)
+type deep<'a> = Deep(wrap<'a>, int)
+impl Eq for box<string> = { let equal = (_, _) => true }
+let a = (x: holds, y: holds) => x < y
+let b = (x: wrap<string>, y: wrap<string>) => x < y
+let c = (x: wrap<'a>, y: wrap<'a>): bool where 'a: Ord => x < y
+let d = (x: deep<string>, y: deep<string>) => x < y
+let e = (x: deep<int>, y: deep<int>) => x < y
+let f = (x: deep<string>, y: deep<string>) => x == y
+let g = (x: array<(wrap<string>, int)>, y) => x < y
+let h = (x: deep<string>) => hash(x)
+let i = (m: Map.t<deep<string>, int>) => m->Map.size
+"#
+    ), @r#"
+a: (holds, holds) => bool
+b: (wrap<string>, wrap<string>) => bool
+c: (wrap<'a>, wrap<'a>) => bool where 'a: Ord
+d: (deep<string>, deep<string>) => bool
+e: (deep<int>, deep<int>) => bool
+f: (deep<string>, deep<string>) => bool
+g: (array<(wrap<string>, int)>, 'a) => bool
+h: deep<string> => int
+i: Map.t<deep<string>, int> => int
+
+error: cannot use `<` on `holds`
+ --> test.hex:6:33
+  |
+6 | let a = (x: holds, y: holds) => x < y
+  |                                 ^ `holds` does not implement `Ord`
+  |                                   - `<` needs `Ord`
+  |
+  = help: `holds` holds `box`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for box = { ... }`, or for `holds`
+
+error: cannot use `<` on `wrap<string>`
+ --> test.hex:7:47
+  |
+7 | let b = (x: wrap<string>, y: wrap<string>) => x < y
+  |                                               ^ it contains `box<string>`, which does not implement `Ord`
+  |                                                 - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `wrap<'a>`
+ --> test.hex:8:59
+  |
+8 | let c = (x: wrap<'a>, y: wrap<'a>): bool where 'a: Ord => x < y
+  |                                                           ^ it contains `box<'a>`, which does not implement `Ord`
+  |                                                             - `<` needs `Ord`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<'a> = { ... }` next to the type
+
+error: cannot use `<` on `deep<string>`
+ --> test.hex:9:47
+  |
+9 | let d = (x: deep<string>, y: deep<string>) => x < y
+  |                                               ^ it contains `box<string>`, which does not implement `Ord`
+  |                                                 - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `array<(wrap<string>, int)>`
+  --> test.hex:12:47
+   |
+12 | let g = (x: array<(wrap<string>, int)>, y) => x < y
+   |                                               ^ it contains `box<string>`, which does not implement `Ord`
+   |                                                 - `<` needs `Ord`
+   |
+   = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: `box<string>` does not implement `Hash`
+  --> test.hex:13:35
+   |
+13 | let h = (x: deep<string>) => hash(x)
+   |                              ---- the parameter's type comes from here
+   |                                   ^ this needs `box<string>` to implement `Hash`
+   |
+   = help: `box<string>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<string> = { ... }` next to the type
+"#);
+}
+
+#[test]
+fn what_holds_for_some_of_a_type_is_not_known_of_all() {
+    // `'y` was taken for a `p<'q>` with `'q: Num`, the only type the first
+    // `impl` is for, and then had `Hash`: a `p<string>` was added to itself.
+    // `p` has no `impl`, so `g` is right.
+    insta::assert_snapshot!(dump(
+        r#"type p<'q> = P('q)
+type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Hash for box<p<'q>> where 'q: Num = {
+  let hash = b => switch b { | Box(P(x)) => {
+    let _ = x + x
+    1 } }
+}
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `${hash(i)}` }
+}
+let f = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let g = (q: two<'x, p<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+"#
+    ), @r#"
+f: two<'x, box<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+g: two<'x, p<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:12:80
+   |
+12 | let f = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn a_trait_that_narrows_a_variable_says_nothing_of_all_types() {
+    // A `box` with a `Show` or `Hash` or `Tag` of its own for some types says
+    // nothing of what `'f` can be, unless there is only one.
+    insta::assert_snapshot!(dump(
+        r#"type p<'q> = P('q)
+type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Num for p<'q> = {
+  let add = (a, _) => a
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Show for box<p<'q>> where 'q: Num = { let show = _ => "box" }
+impl Show for two<box<'f>, int> where 'f: Num = {
+  let show = q => switch q { | Two(Box(x), _) => {
+    let _ = x + x
+    "sum" } }
+}
+let f = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+type case<'a> = Case('a)
+impl Eq for case<string> = { let equal = (_, _) => true }
+impl Show for two<case<'f>, string> where 'f: Num = { let show = _ => "sum" }
+let g = (q: two<'x, string>): string where 'x: Show, 'x: Hash => `${q}`
+trait Tag = { let tag: self => string }
+type tagged<'a> = Tagged('a)
+impl Tag for tagged<int> = { let tag = _ => "int" }
+impl Tag for tagged<string> = { let tag = _ => "string" }
+impl Show for two<tagged<'f>, bool> where 'f: Num = { let show = _ => "sum" }
+let h = (q: two<'x, bool>): string where 'x: Show, 'x: Tag => `${q}`
+type one<'a> = One('a)
+impl Tag for one<int> = { let tag = _ => "int" }
+impl Show for two<one<'f>, float> where 'f: Num = { let show = _ => "sum" }
+let right = (q: two<'x, float>): string where 'x: Show, 'x: Tag => `${q}`
+"#
+    ), @r#"
+f: two<'x, 'y> => string where 'x: Show, 'y: Show
+g: two<'x, string> => string where 'x: Hash, 'x: Show
+h: two<'x, bool> => string where 'x: Show, 'x: Tag
+right: two<'x, float> => string where 'x: Show, 'x: Tag
+
+error: cannot use `${}` on `two<'x, 'y>`
+  --> test.hex:18:65
+   |
+18 | let f = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+   |                                                                 ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, string>`
+  --> test.hex:22:69
+   |
+22 | let g = (q: two<'x, string>): string where 'x: Show, 'x: Hash => `${q}`
+   |                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, bool>`
+  --> test.hex:28:66
+   |
+28 | let h = (q: two<'x, bool>): string where 'x: Show, 'x: Tag => `${q}`
+   |                                                                  ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn the_type_of_a_closure_from_a_trial_that_was_undone() {
+    // The variable of the `impl`, made in the trial that finds what `xs` is,
+    // had the number of the next one made after it: `xs[0]` was a `string`.
+    insta::assert_snapshot!(dump(
+        r#"trait Give<'t> = { let give: self => 't }
+type sole = Sole
+impl Give<array<'b>> for sole = { let give = _ => [] }
+let use = (x, f) => f(Give.give(x))
+let id = x => x
+let shown = () => use(Sole, xs => {
+  let s = id("a")
+  let w = xs[0] ?? 5
+  `${s} ${w}`
+})
+let all = (): array<int> => use(Sole, xs => xs)
+"#
+    ), @r#"
+use: ('a, 'b => 'c) => 'c where 'a: Give
+id: 'a => 'a
+shown: () => string
+all: () => array<int>
+"#);
+}
+
+#[test]
+fn a_trait_whose_argument_holds_the_type_itself() {
+    // What the `impl` asked was asked of the variable after its traits were
+    // read, and lost: `sole` counted as a number. `h` did not end.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = { let conv: self => 't }
+type sole = Sole
+impl Conv<'b> for sole where 'b: Num = { let conv = _ => panic("never") }
+let twice = x => [x, Conv.conv(x)]
+let a = () => twice(Sole)
+type t<'a> = T('a)
+type box<'a> = Box('a)
+impl Conv<'b> for t<'b> = { let conv = x => switch x { | T(v) => v } }
+let g = x => [Box(x), Conv.conv(x)]
+let h = z => g(T(z))
+"#
+    ), @r#"
+twice: 'a => array<'a> where 'a: Conv
+a: () => array<_>
+g: 'a => array<box<'a>> where 'a: Conv
+h: box<'a> => array<box<'a>> where 'a: Conv
+
+error: `sole` does not implement `Num`
+ --> test.hex:5:21
+  |
+5 | let a = () => twice(Sole)
+  |               ----- the parameter's type comes from here
+  |                     ^^^^ expected a type that implements `Num`, found `sole`
+  |
+  = help: write `impl Num for sole = { ... }` next to the type to use `+`, `-`, `*`, `/`, `%` and unary `-` on it
+
+error: this needs a type that contains itself
+  --> test.hex:10:16
+   |
+10 | let h = z => g(T(z))
+   |                ^^^^ `t<box<'a>>` would have to be `'a`
+   |
+   = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn a_type_of_its_own_eq_for_some_types_in_another() {
+    // Only the holders of a `box<string>` have no order.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type wrap<'a> = Wrap(box<'a>)
+type numbers = {b: box<int>, n: int}
+type names = {b: box<string>, n: int, m: int}
+impl Eq for box<string> = { let equal = (_, _) => true }
+let a = Wrap(Box(1)) < Wrap(Box(2))
+let b = Wrap(Box("a")) < Wrap(Box("b"))
+let c = (x: numbers, y: numbers) => x < y
+let d = (x: names, y: names) => x < y
+"#
+    ), @r#"
+a: bool
+b: bool
+c: (numbers, numbers) => bool
+d: (names, names) => bool
+
+error: cannot use `<` on `wrap<string>`
+ --> test.hex:7:9
+  |
+7 | let b = Wrap(Box("a")) < Wrap(Box("b"))
+  |         ^^^^^^^^^^^^^^ it contains `box<string>`, which does not implement `Ord`
+  |                        - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `names`
+ --> test.hex:9:33
+  |
+9 | let d = (x: names, y: names) => x < y
+  |                                 ^ `names` does not implement `Ord`
+  |                                   - `<` needs `Ord`
+  |
+  = help: `names` holds `box`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for box = { ... }`, or for `names`
+"#);
+}

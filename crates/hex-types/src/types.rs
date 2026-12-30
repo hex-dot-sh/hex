@@ -673,7 +673,7 @@ impl<'t> Meeting<'t> {
 
 /// Whether `ty` is `general` with a type in place of each of its variables,
 /// the same one everywhere, which `map` gets.
-fn covers<'t>(general: &Type, ty: &'t Type, map: &mut HashMap<TyVar, &'t Type>) -> bool {
+pub fn covers<'t>(general: &Type, ty: &'t Type, map: &mut HashMap<TyVar, &'t Type>) -> bool {
     let mut all = |xs: &[Type], ys: &'t [Type]| {
         xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| covers(x, y, map))
     };
@@ -778,6 +778,16 @@ pub struct Subst {
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
     /// in, each for what the one before asks.
     asking: usize,
+    /// Counts the answers that do not hold for every type a variable can be:
+    /// an `impl` for some of a type was taken for all of it, or no answer was
+    /// found. Right where the variable is still to be found, and nothing that
+    /// [`Subst::implied`] may go by.
+    unsure: usize,
+    /// How many times it is inside an `impl` that was taken for all of a
+    /// type it is only for some of, and how many of these and of the
+    /// questions of [`Subst::implied`] the outermost has led to.
+    narrowing: usize,
+    steps: usize,
     /// While a [`Snapshot`] is open, each variable as it was before a
     /// change, to put back on [`Subst::rollback`].
     journal: Vec<(u32, VarInfo)>,
@@ -801,6 +811,19 @@ pub struct Snapshot {
     vars: usize,
     journal: usize,
     level: u32,
+}
+
+impl VarInfo {
+    fn new(level: u32, rigid: Option<String>) -> VarInfo {
+        VarInfo {
+            binding: None,
+            level,
+            rigid,
+            traits: Traits::default(),
+            origin: None,
+            declared: Vec::new(),
+        }
+    }
 }
 
 impl Subst {
@@ -868,8 +891,12 @@ impl Subst {
                 *slot = info;
             }
         }
-        self.vars.truncate(snapshot.vars);
+        // A number is not given twice: a type that comes out of a trial with
+        // a variable made in it does not name the next one that is made.
         self.level = snapshot.level;
+        for info in &mut self.vars[snapshot.vars..] {
+            *info = VarInfo::new(snapshot.level, None);
+        }
         self.close();
     }
 
@@ -888,14 +915,7 @@ impl Subst {
 
     fn new_var(&mut self, level: u32, rigid: Option<String>) -> Type {
         let var = TyVar(self.vars.len() as u32);
-        self.vars.push(VarInfo {
-            binding: None,
-            level,
-            rigid,
-            traits: Traits::default(),
-            origin: None,
-            declared: Vec::new(),
-        });
+        self.vars.push(VarInfo::new(level, rigid));
         Type::Var(var)
     }
 
@@ -1019,11 +1039,15 @@ impl Subst {
                 let head = match covering.as_slice() {
                     [] => return Err(Mismatch::Declared { ty, missing }),
                     [head] => head.clone(),
-                    _ => return Err(Mismatch::Ambiguous { ty, missing }),
+                    _ => {
+                        self.unsure += 1;
+                        return Err(Mismatch::Ambiguous { ty, missing });
+                    }
                 };
                 // One `impl` that asks for what another gives, and so on
                 // without end, is for no type.
                 if self.asking == MOST_ASKING {
+                    self.unsure += 1;
                     return Err(Mismatch::Declared { ty, missing });
                 }
                 self.asking += 1;
@@ -1076,6 +1100,21 @@ impl Subst {
         for var in vars {
             if !self.is_rigid(var) {
                 self.var_mut(var.0 as usize).binding = Some(Type::Error);
+            }
+        }
+    }
+
+    /// How many variables there are, for [`Subst::poison_since`].
+    pub fn made(&self) -> usize {
+        self.vars.len()
+    }
+
+    /// Binds the variables made since there were `made`, and still open, to
+    /// [`Type::Error`]: what made them failed, and was reported.
+    pub fn poison_since(&mut self, made: usize) {
+        for index in made..self.vars.len() {
+            if self.vars[index].binding.is_none() {
+                self.var_mut(index).binding = Some(Type::Error);
             }
         }
     }
@@ -1181,6 +1220,9 @@ impl Subst {
                 .into_iter()
                 .find(|t| rest.contains(*t))
             {
+                if self.for_some(Trait::Eq, &resolved).is_some() {
+                    self.unsure += 1;
+                }
                 return Err(Mismatch::Trait {
                     ty: ty.clone(),
                     missing,
@@ -1200,6 +1242,15 @@ impl Subst {
     ) -> Result<Traits, Mismatch> {
         let resolved = self.resolve(ty);
         let mut rest = traits;
+        // The traits without an `impl` are asked of the parts of `ty` anyway,
+        // unless it stands for another type. Asked before the others, the
+        // parts are known to have them.
+        let mut others = Traits::default();
+        if self.unfold(ty).is_none() {
+            (traits.iter())
+                .filter(|t| t.structural() && self.builtin_impl(*t, &resolved).is_none())
+                .for_each(|t| others.insert(t));
+        }
         for t in traits.iter() {
             let Some(scheme) = self.builtin_impl(t, &resolved) else {
                 continue;
@@ -1209,6 +1260,7 @@ impl Subst {
             // it too, when the `impl` asks for no more than that.
             if let Some(some) = self.for_some(t, &resolved) {
                 if self.unlike_eq(t, &resolved) {
+                    self.unsure += 1;
                     return Err(Mismatch::Trait {
                         ty: ty.clone(),
                         missing: t,
@@ -1223,7 +1275,8 @@ impl Subst {
                     ..Look::default()
                 };
                 let before = std::mem::replace(&mut self.look, guess);
-                let holds = self.structural(ty, Traits::of(&[t]), origin).is_ok()
+                let asked = others.union(Traits::of(&[t]));
+                let holds = self.structural(ty, asked, origin).is_ok()
                     && some.iter().all(|scheme| self.implied(t, scheme, ty));
                 let guess = std::mem::replace(&mut self.look, before);
                 if holds {
@@ -1236,12 +1289,35 @@ impl Subst {
                     continue;
                 }
                 self.rollback(saved);
+                self.unsure += 1;
+                if self.too_far() {
+                    return Err(Mismatch::Infinite);
+                }
+                self.narrowing += 1;
+                let fresh = self.fresh_map(&scheme, origin);
+                let narrowed = self.unify(&substitute(&scheme.ty, &fresh), ty);
+                self.narrowing -= 1;
+                narrowed?;
+            } else {
+                let fresh = self.fresh_map(&scheme, origin);
+                self.unify(&substitute(&scheme.ty, &fresh), ty)?;
             }
-            let fresh = self.fresh_map(&scheme, origin);
-            self.unify(&substitute(&scheme.ty, &fresh), ty)?;
             rest.remove(t);
         }
         Ok(rest)
+    }
+
+    /// Whether a search has gone on for longer than one that ends: an `impl`
+    /// for `pair<'a, pair<array<'a>, 'b>>` that asks the same of `'b` leads
+    /// from each type to a larger one.
+    fn too_far(&mut self) -> bool {
+        const DEEPEST: usize = 32;
+        const MOST: usize = 2_000;
+        let deep = self.implying.len() + self.narrowing;
+        self.steps = if deep == 0 { 0 } else { self.steps + 1 };
+        let far = deep >= DEEPEST || self.steps >= MOST;
+        self.unsure += usize::from(far);
+        far
     }
 
     /// The `impl`s of the built-in trait `t` that could be for `ty`, when
@@ -1296,7 +1372,11 @@ impl Subst {
         if self.implying.contains(&question) {
             return true;
         }
+        if self.too_far() {
+            return false;
+        }
         self.implying.push(question);
+        let unsure = self.unsure;
         let saved = self.snapshot();
         let open: HashMap<TyVar, Type> = (vars.into_iter())
             .map(|var| {
@@ -1322,14 +1402,21 @@ impl Subst {
             let known = self.resolve(&fresh[var]);
             let mut vars = Vec::new();
             collect_vars(&known, &mut vars);
-            let before: Vec<Traits> = vars.iter().map(|v| self.traits(*v)).collect();
+            let asked = |subst: &Self| {
+                (vars.iter())
+                    .map(|v| (subst.traits(*v), subst.declared(*v).len()))
+                    .collect::<Vec<_>>()
+            };
+            let before = asked(self);
+            // Nor may one become a type, or two of them one.
             self.satisfy(&known, *traits, None).is_ok()
-                && vars.iter().map(|v| self.traits(*v)).eq(before)
+                && asked(self) == before
+                && self.resolve(&known) == known
         });
         self.rollback(saved);
         self.implying.pop();
         // One that cannot be for `ty` after all asks for nothing.
-        !fits || implied
+        self.unsure == unsure && (!fits || implied)
     }
 
     /// The `impl` of the built-in trait `t` that covers `ty`, if any.
@@ -1392,6 +1479,7 @@ impl Subst {
             return Ok(());
         }
         if self.look.looked.len() >= MOST {
+            self.unsure += 1;
             let ty = Type::Con(TyCon::Named(id), args);
             let missing = traits.iter().next().expect("asked for one");
             return Err(Mismatch::Trait { ty, missing });
@@ -1460,19 +1548,34 @@ impl Subst {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
-                let info = &self.vars[var.0 as usize];
-                let (level, traits, origin) = (info.level, info.traits, info.origin);
-                let declared = info.declared.clone();
+                let level = self.vars[var.0 as usize].level;
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
                 // After an error the variable becomes `Error`, so the same
                 // mistake is not reported again at each use.
-                let mut result = self.satisfy(other, traits, origin);
-                for (missing, args) in declared {
-                    if result.is_ok() {
+                let mut result = Ok(());
+                // A trait's arguments may hold the variable itself: what is
+                // asked of `other` then asks more of the variable, or finds
+                // what it is.
+                let (mut asked, mut answered) = (Traits::default(), 0);
+                while result.is_ok() {
+                    let info = &self.vars[var.0 as usize];
+                    let (traits, origin) = (info.traits.without(asked), info.origin);
+                    if info.binding.is_some() {
+                        return self.unify(&Type::Var(*var), other);
+                    } else if !traits.is_empty() {
+                        asked = asked.union(traits);
+                        result = self.satisfy(other, traits, origin);
+                    } else if let Some((missing, args)) = info.declared.get(answered).cloned() {
+                        answered += 1;
                         result = self.require_declared(other, missing, &args, origin);
+                    } else {
+                        break;
                     }
+                }
+                if answered > 0 && result.is_ok() && self.occurs(*var, level, other) {
+                    return Err(Mismatch::Infinite);
                 }
                 let ty = if result.is_ok() {
                     other.clone()
@@ -1560,16 +1663,11 @@ impl Subst {
         }
     }
 
-    /// The scheme of a `let` whose value had type `ty`: every unbound
-    /// variable made inside the `let` becomes a parameter.
-    pub fn generalize(&mut self, ty: &Type) -> Scheme {
-        let ty = self.resolve(ty);
-        let mut vars = Vec::new();
-        collect_vars(&ty, &mut vars);
-        vars.retain(|var| self.vars[var.0 as usize].level > self.level);
-        // A trait's parameter that only a declared trait mentions, as `'a`
-        // in `size: self => int` of `trait Sized<'a>`, is a parameter too:
-        // the `impl` found for each use decides it (B7).
+    /// Adds to `vars` the parameters that only the declared traits of one of
+    /// them mention, as the `'a` of `size: self => int` in `trait
+    /// Sized<'a>`, where `new` says so: the `impl` found for each use
+    /// decides them (B7).
+    fn with_trait_params(&mut self, vars: &mut Vec<TyVar>, new: impl Fn(&VarInfo) -> bool) {
         let mut i = 0;
         while i < vars.len() {
             for (_, args) in self.declared(vars[i]).to_vec() {
@@ -1578,13 +1676,47 @@ impl Subst {
                     collect_vars(&self.resolve(arg), &mut more);
                 }
                 for var in more {
-                    if self.vars[var.0 as usize].level > self.level && !vars.contains(&var) {
+                    if new(&self.vars[var.0 as usize]) && !vars.contains(&var) {
                         vars.push(var);
                     }
                 }
             }
             i += 1;
         }
+    }
+
+    /// What an `impl` for `ty` with the trait arguments `args` is generic
+    /// in, with the bounds of its `where`.
+    pub fn impl_scheme(&mut self, ty: &Type, args: &[Type]) -> Scheme {
+        let mut vars = Vec::new();
+        collect_vars(ty, &mut vars);
+        args.iter().for_each(|arg| collect_vars(arg, &mut vars));
+        self.with_trait_params(&mut vars, |_| true);
+        Scheme {
+            bounds: (vars.iter())
+                .map(|v| (*v, self.traits(*v)))
+                .filter(|(_, traits)| !traits.is_empty())
+                .collect(),
+            declared: (vars.iter())
+                .flat_map(|v| {
+                    let declared = self.declared(*v).iter();
+                    declared.map(move |(t, args)| (*v, *t, args.clone()))
+                })
+                .collect(),
+            vars,
+            ty: ty.clone(),
+        }
+    }
+
+    /// The scheme of a `let` whose value had type `ty`: every unbound
+    /// variable made inside the `let` becomes a parameter.
+    pub fn generalize(&mut self, ty: &Type) -> Scheme {
+        let ty = self.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        vars.retain(|var| self.vars[var.0 as usize].level > self.level);
+        let level = self.level;
+        self.with_trait_params(&mut vars, |info| info.level > level);
         let bounds = vars
             .iter()
             .map(|var| (*var, self.traits(*var)))

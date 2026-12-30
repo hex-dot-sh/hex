@@ -21,6 +21,7 @@
 //! the SQL of a query; and what a derive of the compiler writes.
 
 mod arms;
+mod concrete;
 mod ties;
 mod traits;
 mod written;
@@ -37,7 +38,8 @@ use crate::types::{
     TyCon, TyVar, Type, TypeDecl,
 };
 use crate::{Checked, Conversion};
-use traits::{implied, Has, Lacking};
+pub use concrete::Concrete;
+use traits::{implied, too_large, Asked, Has, Lacking};
 
 /// How many problems are reported: one mistake shows in many places.
 const LIMIT: usize = 10;
@@ -71,22 +73,7 @@ pub fn compiler_bug(what: &str, message: impl Into<String>, span: Span) -> Diagn
 /// Checks the types `checked` has for `module` and the files it uses,
 /// giving an error for each place where they do not agree.
 pub fn recheck(module: &SourceModule, res: &Resolution, checked: &Checked) -> Vec<Diagnostic> {
-    let mut r = Recheck {
-        res,
-        checked,
-        file: 0,
-        quantified: Vec::new(),
-        around: Vec::new(),
-        implements: Vec::new(),
-        having: Vec::new(),
-        names: HashMap::new(),
-        wheres: Vec::new(),
-        called: HashSet::new(),
-        read: Vec::new(),
-        returns: Vec::new(),
-        attribute: None,
-        out: Vec::new(),
-    };
+    let mut r = Recheck::new(res, checked);
     for loaded in &res.files {
         r.file = loaded.id;
         r.items(&loaded.module.items);
@@ -140,6 +127,25 @@ struct Recheck<'a> {
 }
 
 impl<'a> Recheck<'a> {
+    fn new(res: &'a Resolution, checked: &'a Checked) -> Recheck<'a> {
+        Recheck {
+            res,
+            checked,
+            file: 0,
+            quantified: Vec::new(),
+            around: Vec::new(),
+            implements: Vec::new(),
+            having: Vec::new(),
+            names: HashMap::new(),
+            wheres: Vec::new(),
+            called: HashSet::new(),
+            read: Vec::new(),
+            returns: Vec::new(),
+            attribute: None,
+            out: Vec::new(),
+        }
+    }
+
     // Types.
 
     /// `ty` with the alias at its top expanded, if this file sees through
@@ -785,7 +791,7 @@ impl<'a> Recheck<'a> {
         t: DefId,
         args: &[Type],
         open: &[TyVar],
-        asked: &mut HashSet<(Type, Trait)>,
+        asked: &mut Asked,
     ) -> Result<(), Lacking> {
         let lacks = || Err(self.lacking(ty, t));
         if let Type::Var(var) = ty {
@@ -803,6 +809,9 @@ impl<'a> Recheck<'a> {
             } else {
                 lacks()
             };
+        }
+        if too_large(ty) || !(asked.declared).insert((ty.clone(), t, args.to_vec())) {
+            return Ok(());
         }
         let mut found = None;
         let mut by = |ty: &Type| {
@@ -860,7 +869,7 @@ impl<'a> Recheck<'a> {
                 continue;
             };
             let args: Vec<Type> = args.iter().map(|a| substitute(a, &map)).collect();
-            let asked = &mut HashSet::new();
+            let asked = &mut Asked::default();
             if let Err(lacking) = self.implements(ty, *t, &args, &open, asked) {
                 let shown = self.show(&args.iter().collect::<Vec<_>>());
                 let trait_name = &self.res.def(*t).name;
@@ -1194,7 +1203,7 @@ impl<'a> Recheck<'a> {
             // Any error that can be shown becomes an `Error.t`.
             Some(Conversion::Show) => {
                 matches!(to, Type::Con(TyCon::Named(id), _) if Some(*id) == self.res.error_type)
-                    && self.has(from, Trait::Show, &mut HashSet::new()).is_ok()
+                    && self.has(from, Trait::Show, &mut Asked::default()).is_ok()
             }
             Some(Conversion::Impl(at)) => self.checked.impls.get(*at).is_some_and(|record| {
                 let mut vars = Vec::new();
@@ -1205,7 +1214,7 @@ impl<'a> Recheck<'a> {
                     && self.res.def(record.trait_def).name == "From"
                     && self.fits(&record.for_type, &vars, to, &mut map)
                     && self.fits(&record.args[0], &vars, from, &mut map)
-                    && (self.conditions(record, &map, &mut HashSet::new())).is_ok()
+                    && (self.conditions(record, &map, &mut Asked::default())).is_ok()
             }),
             None => false,
         }
@@ -1224,7 +1233,7 @@ impl<'a> Recheck<'a> {
                 if self.res.def(record.trait_def).name == "Iterable"
                     && self.is_stdlib(record.trait_def)
                     && self.fits(&record.for_type, &vars, ty, &mut map)
-                    && self.conditions(record, &map, &mut HashSet::new()).is_ok()
+                    && self.conditions(record, &map, &mut Asked::default()).is_ok()
                 {
                     return record.args.first().map(|a| substitute(a, &map));
                 }
