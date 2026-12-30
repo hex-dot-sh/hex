@@ -39,6 +39,18 @@ pub(crate) fn os(code: i32) -> std::io::Error {
     std::io::Error::from_raw_os_error(code)
 }
 
+/// What `look` finds at a path. macOS answers `EINVAL` for a moment while
+/// another link takes the place of one on the way: it looks again then.
+pub(crate) fn past_links<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..if cfg!(target_os = "macos") { 100 } else { 0 } {
+        match look() {
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => std::thread::yield_now(),
+            found => return found,
+        }
+    }
+    look()
+}
+
 fn at(path: &Path) -> impl FnOnce(std::io::Error) -> Failed + '_ {
     move |e| (path.to_string_lossy().into_owned(), e)
 }
@@ -85,7 +97,7 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
     }
     on_disk(path, move |dir| {
         let mut entries = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(at(dir))? {
+        for entry in past_links(|| std::fs::read_dir(dir)).map_err(at(dir))? {
             let entry = entry.map_err(at(dir))?;
             let kind = entry.file_type().map_err(at(&entry.path()))?;
             entries.push(Entry {
@@ -150,7 +162,7 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
         });
     }
     on_disk(path, move |path| {
-        let meta = std::fs::metadata(path).map_err(at(path))?;
+        let meta = past_links(|| std::fs::metadata(path)).map_err(at(path))?;
         Ok(Stat::of(&meta))
     })
 }
@@ -170,7 +182,7 @@ pub fn fs_real_path(path: &str) -> Result<String, Failure> {
         });
     }
     on_disk(path, move |path| {
-        std::fs::canonicalize(path)
+        past_links(|| std::fs::canonicalize(path))
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(at(path))
     })
@@ -723,6 +735,44 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_another_replaces_leads_somewhere() {
+        // macOS fails for a moment, while the rename goes on: the file of a
+        // site was not found then, though it is there before and after.
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("hex-dir-swap-{}", std::process::id()));
+        let _ = remove_tree(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        symlink("one", root.join("link")).unwrap();
+        let link = root.join("link").to_string_lossy().into_owned();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for name in ["two", "one"].iter().cycle() {
+                    if done.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    symlink(name, root.join("next")).unwrap();
+                    std::fs::rename(root.join("next"), root.join("link")).unwrap();
+                }
+            });
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            let mut failed = None;
+            while failed.is_none() && std::time::Instant::now() < until {
+                failed = (fs_real_path(&link).err())
+                    .or_else(|| fs_stat(&link).err())
+                    .or_else(|| crate::file::file_open(&link, 5).err());
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(failed, None);
+        });
+        remove_tree(&root).unwrap();
+    }
+
     #[test]
     fn a_deep_tree_is_removed_with_few_folders_open() {
         let root = std::env::temp_dir().join(format!("hex-dir-deep-{}", std::process::id()));

@@ -40,7 +40,7 @@ struct Inner {
     /// A body read as it arrived (T215) has been read, by a form or whole.
     taken: bool,
     /// The temporary files of the request's form, removed once its answer
-    /// is written (D205).
+    /// is written, or its handler panicked or was cancelled (D205).
     temps: Vec<String>,
     /// The status a body refused by `formData` or `jsonAs` asks for: 413
     /// or 415, 0 when none (D206).
@@ -713,6 +713,10 @@ fn run(closure: &Shared, request: Request) -> Response {
     // once the answer is taken (T87, D65); the raw request is on the heap.
     let (finished, answer, method, target, later) = in_arena(|| {
         let finished = closure.run_with(raw.borrow().to_own());
+        // What a handler that did not end left of a form (D205).
+        for path in with(raw.held(), |inner| std::mem::take(&mut inner.temps)) {
+            let _ = std::fs::remove_file(path);
+        }
         let taken = with(raw.held(), |inner| {
             let later = inner.later.take();
             let answer = Response {

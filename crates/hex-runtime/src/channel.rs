@@ -357,8 +357,43 @@ pub unsafe extern "C" fn hex_channel_take_float(receiver: *mut Header) -> f64 {
     f64::from_bits(take(unsafe { channel(receiver) }).unwrap_or(0))
 }
 
+/// The next value of the channel of `receiver` if there is one for it now,
+/// never waiting: [`hex_channel_status`] is then 0, and 1 when there is
+/// none.
+///
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of objects.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_take_object(receiver: *mut Header) -> *mut Header {
+    // SAFETY: a live receiver.
+    match try_take(unsafe { channel(receiver) }) {
+        Some(word) => word as *mut Header,
+        None => (&raw const NOTHING).cast_mut(),
+    }
+}
+
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_take_word(receiver: *mut Header) -> i64 {
+    // SAFETY: a live receiver.
+    try_take(unsafe { channel(receiver) }).unwrap_or(0) as i64
+}
+
+/// # Safety
+///
+/// `receiver` must be a live receiver of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_try_take_float(receiver: *mut Header) -> f64 {
+    // SAFETY: a live receiver.
+    f64::from_bits(try_take(unsafe { channel(receiver) }).unwrap_or(0))
+}
+
 /// How the last take on this thread went: 0 for a value, 1 when the
-/// channel was closed and empty, 2 when the task was cancelled.
+/// channel was closed and empty (or only empty, for one that does not
+/// wait), 2 when the task was cancelled.
 #[no_mangle]
 pub extern "C" fn hex_channel_status() -> i64 {
     STATUS.with(Cell::get)
@@ -496,6 +531,15 @@ fn take(channel: &Channel) -> Option<u64> {
     }
 }
 
+/// The next value that is kept for no one, never waiting; [`STATUS`] tells
+/// whether there was one.
+fn try_take(channel: &Channel) -> Option<u64> {
+    let mut state = channel.lock();
+    let there = state.values() > 0;
+    set_status(if there { GOT } else { CLOSED });
+    there.then(|| state.pop()).flatten()
+}
+
 #[cfg(all(test, feature = "loom"))]
 #[path = "models/channel.rs"]
 mod models;
@@ -603,6 +647,41 @@ mod tests {
             hex_dec(hex_channel_receiver(tx));
             assert_eq!(hex_channel_try_send_word(tx, 1), TRY_CLOSED);
             hex_dec(tx);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_take_that_does_not_wait() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let tx = hex_channel_open(2, false);
+            let rx = hex_channel_receiver(tx);
+            assert_eq!(hex_channel_try_take_word(rx), 0);
+            assert_eq!(hex_channel_status(), CLOSED);
+            assert!(!hex_channel_send_word(tx, 7));
+            assert!(!hex_channel_send_float(tx, 1.5));
+            assert_eq!(hex_channel_try_take_word(rx), 7);
+            assert_eq!(hex_channel_status(), GOT);
+            assert_eq!(hex_channel_try_take_float(rx), 1.5);
+            assert_eq!(hex_channel_status(), GOT);
+            hex_channel_try_take_float(rx);
+            assert_eq!(hex_channel_status(), CLOSED);
+            hex_dec(tx);
+            hex_dec(rx);
+
+            let tx = hex_channel_open(1, true);
+            let rx = hex_channel_receiver(tx);
+            // Nothing to release when there is none.
+            hex_dec(hex_channel_try_take_object(rx));
+            assert_eq!(hex_channel_status(), CLOSED);
+            let text = crate::string::hex_string_new(b"a".as_ptr(), 1);
+            assert!(!hex_channel_send_object(tx, text));
+            hex_dec(tx);
+            hex_dec(hex_channel_try_take_object(rx));
+            assert_eq!(hex_channel_status(), GOT);
+            hex_dec(rx);
         }
         assert_eq!(live_objects(), live);
     }

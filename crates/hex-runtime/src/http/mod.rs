@@ -251,7 +251,9 @@ impl Stream for Chunks<'_> {
                 .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, value)| value.trim().parse().ok())
                 .filter(|_| !self.bodiless);
-            self.keep = self.keep && !self.stopping.load(Ordering::Acquire) && !self.idle.closes();
+            let stopping = self.stopping.load(Ordering::Acquire)
+                && (self.unread.is_some() || !self.conn.has_more());
+            self.keep = self.keep && !stopping && !self.idle.closes();
             match head_of(status, headers, self.keep, self.length) {
                 Some(head) => out.extend_from_slice(head.as_bytes()),
                 None => {
@@ -576,6 +578,8 @@ impl Server {
                 // client sees the connection close.
             }
         };
+        // Accepted, and without a place at the limit of connections.
+        let mut waiting = None;
         state.accept.run(|| loop {
             // Connections may come without a pause.
             if may_go_on(None) == Wait::Cancelled {
@@ -590,6 +594,8 @@ impl Server {
                     // for this one, and newer ones wait in the kernel's
                     // backlog.
                     let Some(slot) = crate::conns::place() else {
+                        // The server stops.
+                        waiting = Some(stream);
                         break;
                     };
                     start(stream, slot);
@@ -613,13 +619,21 @@ impl Server {
         });
         // Also when no signal stopped it, but its task was cancelled.
         self::Shutdown(state.clone()).shutdown();
+        state.websockets.say_goodbye();
+        let stopped = Instant::now();
+        let grace = stopped + limits.grace_time;
         // The connections the kernel has taken already, which would be reset
-        // with the listener: one whose request is here is answered.
+        // with the listener: one whose request is here is answered. At the
+        // limit of connections each waits for one that ends.
         for _ in 0..WAITING {
-            match self.listener.accept() {
-                Ok((stream, _)) => {
+            let next = match waiting.take() {
+                Some(stream) => Ok(stream),
+                None => self.listener.accept().map(|(stream, _)| stream),
+            };
+            match next {
+                Ok(stream) => {
                     let _ = stream.set_nodelay(true);
-                    let Some(slot) = crate::conns::place_now() else {
+                    let Some(slot) = crate::conns::place_until(grace) else {
                         break;
                     };
                     start(stream, slot);
@@ -631,7 +645,6 @@ impl Server {
         }
         drop(registration);
         drop(self.listener);
-        let stopped = Instant::now();
         loop {
             // A connection that was waiting has only been woken: it is busy
             // once its task has found a request that came before the stop,
@@ -646,6 +659,12 @@ impl Server {
             crate::reactor::sleep(Duration::from_millis(10));
         }
         state.work.cancel();
+        // What the grace time ended leaves nothing behind, as a file of a
+        // form that it was reading: the program may end with the server.
+        let cancelled = Instant::now();
+        while state.open.load(Ordering::Acquire) > 0 && cancelled.elapsed() < SETTLES {
+            crate::reactor::sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
 }
@@ -866,6 +885,11 @@ impl Conn {
     fn fill_now(&mut self) -> bool {
         // Before the read, which a spent budget would keep from its try.
         may_go_on(None) != Wait::Cancelled && self.fill(Instant::now()).is_ok()
+    }
+
+    /// Whether something of a next request is here already.
+    fn has_more(&mut self) -> bool {
+        !self.buf.is_empty() || self.fill_now()
     }
 
     /// Closes after an answer the client may still be sending to: stops
@@ -1165,10 +1189,11 @@ fn request(
     } else {
         (handler(request), true)
     };
-    // A shutdown that began while the handler ran closes the connection, and
-    // so may the limit of connections.
-    let keep =
-        head.keep_alive && drained && !state.stopping.load(Ordering::Acquire) && !idle.closes();
+    // A shutdown that began while the handler ran closes the connection once
+    // the requests that came with this one are answered, and so may the limit
+    // of connections.
+    let stopping = state.stopping.load(Ordering::Acquire) && !conn.has_more();
+    let keep = head.keep_alive && drained && !stopping && !idle.closes();
     let (bytes, body) = rendered(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
     conn.write_both(&bytes, body, deadline).map_err(|_| None)?;

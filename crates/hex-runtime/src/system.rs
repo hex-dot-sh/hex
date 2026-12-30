@@ -270,6 +270,27 @@ fn c_name(name: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
     std::ffi::CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
+/// The name of the interface `index`, or the number when it has none, which
+/// the system takes too.
+#[cfg(unix)]
+pub(crate) fn interface(index: u32) -> String {
+    let mut name = [0; libc::IF_NAMESIZE];
+    // SAFETY: room for the longest name and the NUL after it.
+    let found = unsafe { libc::if_indextoname(index, name.as_mut_ptr()) };
+    if found.is_null() {
+        return index.to_string();
+    }
+    // SAFETY: the system wrote a name that ends in NUL.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+    name.to_string_lossy().into_owned()
+}
+
+/// On Windows a zone is a number.
+#[cfg(not(unix))]
+pub(crate) fn interface(index: u32) -> String {
+    index.to_string()
+}
+
 /// Sets `errno` to 0: `readdir` gives a null at the end and for an error.
 #[cfg(unix)]
 fn errno_clear() {

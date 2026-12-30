@@ -195,10 +195,17 @@ pub fn place() -> Option<Slot> {
     open_below_limit().or_else(|| make_room(None, open_below_limit))
 }
 
-/// The place of a connection just accepted by an HTTP server that stops, which
-/// waits for none.
-pub fn place_now() -> Option<Slot> {
-    open_below_limit()
+/// The place of a connection just accepted by an HTTP server that stops:
+/// `None` when there is still none at `until`, or the waiting task was
+/// cancelled.
+pub fn place_until(until: Instant) -> Option<Slot> {
+    open_below_limit().or_else(|| {
+        make_room(Some(until), || match open_below_limit() {
+            Some(slot) => Some(Some(slot)),
+            None => (clock() >= until).then_some(None),
+        })
+        .flatten()
+    })
 }
 
 /// Waits for a connection to close, and asks one to, for an HTTP server that

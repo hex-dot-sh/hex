@@ -50,6 +50,8 @@ let status: () => int
 // Sends the value if there is room, never waiting: 0 when it went in, 1
 // when the channel was full, 2 when the receiver is released.
 let offer: (sender<'a>, 'a) => int
+// The next value, never waiting: `status()` is 1 when there is none.
+let poll: receiver<'a> => 'a
 // The unwinding a cancelled task does (T69).
 let stop: () => 'b
 
@@ -112,6 +114,13 @@ pub let receive = (rx: receiver<'a>): option<'a> => {
   | 1 => None
   | _ => stop()
   }
+}
+
+// The next value if there is one now: never waiting, also in a cancelled
+// task.
+pub(package) let tryReceive = (rx: receiver<'a>): option<'a> => {
+  let value = poll(rx)
+  if status() == 0 { Some(value) } else { None }
 }
 
 /**

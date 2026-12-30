@@ -78,7 +78,7 @@ pub fn hex_fs_read(path: &str) -> Own<Text> {
         Some(memory) => memory.read(path),
         None => {
             let path = path.to_string();
-            blocking_io(move || std::fs::read(path))
+            blocking_io(move || crate::dir::past_links(|| std::fs::read(&path)))
         }
     };
     // After the wait the task may be on another thread; the outcome is
@@ -123,7 +123,7 @@ pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
         Some(memory) => memory.read(path),
         None => {
             let path = path.to_string();
-            blocking_io(move || std::fs::read(path))
+            blocking_io(move || crate::dir::past_links(|| std::fs::read(&path)))
         }
     };
     read.map(Into::into).map_err(|e| failure(path, &e))

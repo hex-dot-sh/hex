@@ -331,8 +331,9 @@ struct Flags {
     /// close.
     close_sent: Option<Instant>,
     /// What the close frame says, set with `close_sent`, until someone
-    /// writes it: the task that closes, or the reader before it ends the
-    /// connection ([`Ws::close_with`]). No frame goes out after it.
+    /// writes it: the task that closes, the reader before it ends the
+    /// connection ([`Ws::close_with`]), or whoever has the gate then
+    /// ([`Ws::write_close`]). No frame goes out after it.
     close: Option<Vec<u8>>,
     /// No more frames go either way.
     ended: bool,
@@ -435,6 +436,21 @@ impl Ws {
     pub(crate) fn going_away(&self) {
         self.flags().going_away = true;
         self.wake_reader();
+    }
+
+    /// Closes with 1001 when no reader waits that would do it: the handler
+    /// does not take the messages that came, and the reader has a place for
+    /// no more. Then reads up to the client's close in its stead, so the
+    /// connection does not last as long as the handler. On a task.
+    fn say_goodbye(self: Arc<Self>) {
+        let waits = |ws: &Ws| ws.wake.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if !waits(&self) {
+            // Without memory for a task the client sees the connection end.
+            let _ = crate::sched::spawn(move || {
+                self.close(GOING_AWAY, b"");
+                self.read();
+            });
+        }
     }
 
     /// Ends the connection: no frame goes either way any more, and the
@@ -572,13 +588,16 @@ impl Ws {
             return;
         }
         let bytes = frame(opcode, payload);
-        let Some(_held) = self.gate.enter() else {
+        let Some(held) = self.gate.enter() else {
             return;
         };
         // The close may have gone out while this one waited.
         if !over() {
             self.write_frame(&bytes);
         }
+        drop(held);
+        // Of a task that came meanwhile, and was cancelled as it waited.
+        self.write_close();
     }
 
     /// Writes a frame, with the gate held.
@@ -605,6 +624,16 @@ impl Ws {
         }
         // The reader waits for the client's close from now on.
         self.wake_reader();
+        self.write_close();
+    }
+
+    /// Writes the close frame, if one waits for that. A task that is
+    /// cancelled does not wait for the gate, and then the one that has it
+    /// writes the frame, once it is through: each looks after it has left.
+    fn write_close(&self) {
+        if self.flags().close.is_none() {
+            return;
+        }
         let Some(_held) = self.gate.enter() else {
             return;
         };
@@ -613,7 +642,15 @@ impl Ws {
             flags.close.take().filter(|_| !flags.ended)
         };
         if let Some(payload) = close {
-            self.write_frame(&frame(CLOSE, &payload));
+            // Also by a cancelled task, whose write would not begin.
+            let bytes = frame(CLOSE, &payload);
+            let until = Instant::now() + CLOSE_WAIT;
+            if Cancel::default()
+                .run(|| self.write_all(&bytes, until))
+                .is_err()
+            {
+                self.end();
+            }
         }
     }
 
@@ -795,17 +832,20 @@ impl Open {
         }
     }
 
+    /// Tells each connection that the server stops. Not from a task: a signal
+    /// does it.
     pub(crate) fn going_away(&self) {
-        let open: Vec<Arc<Ws>> = self
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
-        for ws in open {
-            ws.going_away();
-        }
+        self.all().iter().for_each(|ws| ws.going_away());
+    }
+
+    /// Closes those that nobody closes yet, on a task ([`Ws::say_goodbye`]).
+    pub(crate) fn say_goodbye(&self) {
+        self.all().into_iter().for_each(Ws::say_goodbye);
+    }
+
+    fn all(&self) -> Vec<Arc<Ws>> {
+        let open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        open.iter().filter_map(Weak::upgrade).collect()
     }
 }
 

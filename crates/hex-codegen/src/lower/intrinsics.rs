@@ -1112,28 +1112,41 @@ impl Builder<'_, '_> {
                 };
                 self.let_(I64, Value::Runtime(symbol, vec![*sender, word]))
             }
-            (("Channel", "take"), [receiver]) => match self.shared_kind(stored) {
-                SharedKind::Object => self.let_(
-                    Ty::Obj,
-                    Value::Runtime("hex_channel_take_object", vec![*receiver]),
-                ),
-                SharedKind::Packed => self.take_packed(*receiver, stored),
-                SharedKind::Float => self.let_(
-                    Ty::F64,
-                    Value::Runtime("hex_channel_take_float", vec![*receiver]),
-                ),
-                SharedKind::Word => {
-                    let word = self.let_(
-                        I64,
-                        Value::Runtime("hex_channel_take_word", vec![*receiver]),
-                    );
-                    match stored {
-                        I64 => word,
-                        Ty::Unit => self.let_(Ty::Unit, Value::Const(Const::Unit)),
-                        _ => self.let_(stored, Value::IntToInt(word)),
+            (("Channel", name @ ("take" | "poll")), [receiver]) => {
+                let waits = name == "take";
+                match self.shared_kind(stored) {
+                    SharedKind::Object => {
+                        let symbol = if waits {
+                            "hex_channel_take_object"
+                        } else {
+                            "hex_channel_try_take_object"
+                        };
+                        self.let_(Ty::Obj, Value::Runtime(symbol, vec![*receiver]))
+                    }
+                    SharedKind::Packed => self.take_packed(*receiver, stored, waits),
+                    SharedKind::Float => {
+                        let symbol = if waits {
+                            "hex_channel_take_float"
+                        } else {
+                            "hex_channel_try_take_float"
+                        };
+                        self.let_(Ty::F64, Value::Runtime(symbol, vec![*receiver]))
+                    }
+                    SharedKind::Word => {
+                        let symbol = if waits {
+                            "hex_channel_take_word"
+                        } else {
+                            "hex_channel_try_take_word"
+                        };
+                        let word = self.let_(I64, Value::Runtime(symbol, vec![*receiver]));
+                        match stored {
+                            I64 => word,
+                            Ty::Unit => self.let_(Ty::Unit, Value::Const(Const::Unit)),
+                            _ => self.let_(stored, Value::IntToInt(word)),
+                        }
                     }
                 }
-            },
+            }
             (("Channel", "status"), []) => {
                 self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
             }
@@ -1556,11 +1569,13 @@ impl Builder<'_, '_> {
     /// The next value of a channel of packed ones, stored as `stored`. When
     /// there is none the runtime gives an object with no field to read, and
     /// this gives zero, which `Channel.receive` does not look at.
-    fn take_packed(&mut self, receiver: VarId, stored: Ty) -> VarId {
-        let object = self.let_(
-            Ty::Obj,
-            Value::Runtime("hex_channel_take_object", vec![receiver]),
-        );
+    fn take_packed(&mut self, receiver: VarId, stored: Ty, waits: bool) -> VarId {
+        let symbol = if waits {
+            "hex_channel_take_object"
+        } else {
+            "hex_channel_try_take_object"
+        };
+        let object = self.let_(Ty::Obj, Value::Runtime(symbol, vec![receiver]));
         let status = self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()));
         let got = self.let_(I64, Value::Const(Const::Int(0)));
         let cond = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, got));

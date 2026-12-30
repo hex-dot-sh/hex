@@ -127,9 +127,21 @@ pub(crate) fn record_wait(call: &str, wait: Wait, address: &str) {
     }
 }
 
+/// The address without its port, as Node writes it: with its interface when
+/// it is of one network only (`fe80::1%en0`), as nothing could be sent to it
+/// otherwise.
+pub(crate) fn host_of(addr: &SocketAddr) -> String {
+    match addr {
+        SocketAddr::V6(v6) if v6.scope_id() != 0 && v6.ip().is_unicast_link_local() => {
+            format!("{}%{}", v6.ip(), crate::system::interface(v6.scope_id()))
+        }
+        _ => addr.ip().to_string(),
+    }
+}
+
 /// How Node writes an address and port: `127.0.0.1:80`, `::1:80`.
 pub(crate) fn shown(addr: &SocketAddr) -> String {
-    format!("{}:{}", addr.ip(), addr.port())
+    format!("{}:{}", host_of(addr), addr.port())
 }
 
 /// No deadline.
@@ -339,7 +351,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
 /// The address `server` listens on, as text (`::` for every address).
 #[abi]
 pub fn hex_net_server_host(server: &Arc<Server>) -> Own<Text> {
-    text(&server.local.map(|a| a.ip().to_string()).unwrap_or_default())
+    text(&server.local.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The port `server` listens on.
@@ -790,7 +802,7 @@ pub fn hex_net_end(socket: &Arc<Socket>) {
 #[abi]
 pub fn hex_net_socket_host(socket: &Arc<Socket>, remote: bool) -> Own<Text> {
     let addr = if remote { socket.peer } else { socket.local };
-    text(&addr.map(|a| a.ip().to_string()).unwrap_or_default())
+    text(&addr.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The remote (`remote`) or local port of `socket`.
@@ -845,7 +857,7 @@ pub fn hex_dns_lookup(host: &str) -> Own<Array<Text>> {
     let mut found: Vec<String> = Vec::new();
     if let Some(addrs) = resolve(host, 0, None) {
         for addr in addrs {
-            let ip = addr.ip().to_string();
+            let ip = host_of(&addr);
             if !found.contains(&ip) {
                 found.push(ip);
             }
@@ -1052,7 +1064,7 @@ pub fn hex_dgram_receive(socket: &Arc<Datagram>) -> Own<Blob> {
 /// The address the last datagram came from, as text.
 #[abi]
 pub fn hex_dgram_sender_host() -> Own<Text> {
-    SENDER.with(|s| text(&s.borrow().map(|a| a.ip().to_string()).unwrap_or_default()))
+    SENDER.with(|s| text(&s.borrow().map(|a| host_of(&a)).unwrap_or_default()))
 }
 
 /// The family of the address the last datagram came from: 4 or 6.
@@ -1077,7 +1089,7 @@ pub fn hex_dgram_sender_port() -> i64 {
 #[abi]
 pub fn hex_dgram_host(socket: &Arc<Datagram>) -> Own<Text> {
     let local = socket.bound.get().and_then(|p| p.0.local_addr().ok());
-    text(&local.map(|a| a.ip().to_string()).unwrap_or_default())
+    text(&local.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The port `socket` is bound to; 0 when it is not.
@@ -1094,6 +1106,22 @@ mod models;
 #[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_of_one_network_says_which() {
+        let of = |ip: &str, scope| {
+            let ip = ip.parse().unwrap();
+            host_of(&std::net::SocketAddrV6::new(ip, 80, 0, scope).into())
+        };
+        assert_eq!(of("fe80::1", 0), "fe80::1");
+        assert_eq!(of("2001:db8::1", 1), "2001:db8::1");
+        // No interface has this number, and the system takes it as it is.
+        assert_eq!(of("fe80::1", 987_654), "fe80::1%987654");
+        // The first is the loopback one, `lo0` or `lo`, on Unix.
+        assert!(of("fe80::1", 1).starts_with("fe80::1%"));
+        #[cfg(unix)]
+        assert!(of("fe80::1", 1).starts_with("fe80::1%lo"));
+    }
 
     /// A connection still being opened when the grace time ends, such as a
     /// TLS handshake about to finish, calls the closure after the server

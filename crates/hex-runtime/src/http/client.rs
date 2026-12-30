@@ -117,6 +117,14 @@ pub(crate) fn too_large() {
     );
 }
 
+/// Records an answer with more than `most` informational ones before it.
+pub(crate) fn too_many_informational(most: usize) {
+    set_last(
+        INVALID_RESPONSE,
+        format!("the server sent more than {most} informational answers"),
+    );
+}
+
 /// How many connections are kept per scheme, host and port.
 pub(crate) const MAX_IDLE: usize = 16;
 /// How long a request waits for another task's first connection to the same
@@ -1007,13 +1015,7 @@ fn send(
         if (100..200).contains(&status) && status != 101 {
             informational += 1;
             if informational > limits.informational {
-                set_last(
-                    INVALID_RESPONSE,
-                    format!(
-                        "the server sent more than {} informational answers",
-                        limits.informational
-                    ),
-                );
+                too_many_informational(limits.informational);
                 return Err(Sent::Failed);
             }
             continue;
