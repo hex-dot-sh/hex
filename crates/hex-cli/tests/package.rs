@@ -3923,6 +3923,53 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   try db->Sql.executeMultiple("drop table users; drop table hits")
   db->Sql.close
   Console.log(code(db->Sql.execute("select 1", [])))
+
+  // What is no `:name`: in a text with escapes, over a second line too, in
+  // a comment inside another, in a dollar quote with any letters.
+  let db = try Postgres.connect(`${url}?application_name=hexclose&max=3`)
+  let named = (sql: string) =>
+    Console.log(db->Sql.execute(sql, [], ~named=[("id", Sql.Int(1))])->Result.map(rs => rs.rows))
+  named("select E'a\\'b :id' as a, e'\\\\' as b, :id::int as c")
+  named("select E'a\\'b'\n  -- :id '\n  '\\':id' as a, :id::int as b, 'c\\' as c, :id::int as d")
+  named("select /* a /* b */ :id */ $é$ :id $é$ as a, $$:id$$ as b, :id::int as c")
+  named("select 1 as a$b$, :id::int as \"c:id\", $b$ :id $b$ as d")
+
+  // A transaction ends once: the connection may be another's by then.
+  let (tx, finish) = try db.begin()
+  let _ = try tx->Sql.execute("select 1", [])
+  Console.log(code(finish(true)))
+  Console.log((code(finish(true)), code(finish(false)), code(tx->Sql.execute("select 1", []))))
+
+  // Closed: the idle connections at once, the others as they come back.
+  let watch = try Postgres.connect(url)
+  let left = (): int => {
+    let rs = watch->Sql.execute("select count(*) as n from pg_stat_activity where application_name = 'hexclose'", [])
+    switch rs->Result.map(rs => rs->Sql.get(0, "n")) {
+    | Ok(Some(Sql.Int(n))) => n
+    | _ => -1
+    }
+  }
+  let until = (n: int): bool => {
+    let mut tries = 0
+    while left() != n && tries < 500 {
+      Task.sleep(~ms=10)
+      tries = tries + 1
+    }
+    left() == n
+  }
+  Task.scope(s => {
+    for _ in 1 to 3 { s->Task.spawn(() => {
+      let _ = db->Sql.execute("select pg_sleep(0.2)", [])
+    }) }
+  })
+  Console.log(until(3))
+  let (tx, finish) = try db.begin()
+  db->Sql.close
+  Console.log(until(1))
+  Console.log((code(tx->Sql.execute("select 1", [])), code(db->Sql.execute("select 1", [])), code(finish(true))))
+  Console.log(until(0))
+  watch->Sql.close
+  Console.log(code(db.begin()->Result.map(_ => ())))
   Ok()
 }
 "##;
@@ -3954,6 +4001,17 @@ true
 connection
 28P01
 connection
+connection
+Ok([[Text(\"a'b :id\"), Text(\"\\\\\"), Int(1)]])
+Ok([[Text(\"a'b':id\"), Int(1), Text(\"c\\\\\"), Int(1)]])
+Ok([[Text(\" :id \"), Text(\":id\"), Int(1)]])
+Ok([[Int(1), Int(1), Text(\" :id \")]])
+ok
+(\"connection\", \"connection\", \"connection\")
+true
+true
+(\"ok\", \"connection\", \"ok\")
+true
 connection
 ";
 

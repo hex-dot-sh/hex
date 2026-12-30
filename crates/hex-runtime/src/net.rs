@@ -132,11 +132,18 @@ pub(crate) fn record_wait(call: &str, wait: Wait, address: &str) {
 /// otherwise.
 pub(crate) fn host_of(addr: &SocketAddr) -> String {
     match addr {
-        SocketAddr::V6(v6) if v6.scope_id() != 0 && v6.ip().is_unicast_link_local() => {
+        SocketAddr::V6(v6) if v6.scope_id() != 0 && of_one_network(v6.ip()) => {
             format!("{}%{}", v6.ip(), crate::system::interface(v6.scope_id()))
         }
         _ => addr.ip().to_string(),
     }
+}
+
+/// Whether `ip` says nothing without the network it is of: `fe80::1`, and
+/// the groups of one machine or one link, such as `ff02::1`.
+fn of_one_network(ip: &std::net::Ipv6Addr) -> bool {
+    let [first, ..] = ip.segments();
+    ip.is_unicast_link_local() || matches!(first & 0xff0f, 0xff01 | 0xff02)
 }
 
 /// How Node writes an address and port: `127.0.0.1:80`, `::1:80`.
@@ -1119,6 +1126,10 @@ mod tests {
         assert_eq!(of("fe80::1", 987_654), "fe80::1%987654");
         // The first is the loopback one, `lo0` or `lo`, on Unix.
         assert!(of("fe80::1", 1).starts_with("fe80::1%"));
+        // The groups of one machine and of one link, and one of any size.
+        assert!(of("ff01::1", 1).starts_with("ff01::1%"));
+        assert!(of("ff02::1", 1).starts_with("ff02::1%"));
+        assert_eq!(of("ff0e::1", 1), "ff0e::1");
         #[cfg(unix)]
         assert!(of("fe80::1", 1).starts_with("fe80::1%lo"));
     }

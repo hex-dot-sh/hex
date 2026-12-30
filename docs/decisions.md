@@ -14001,3 +14001,22 @@ dijawab D377 (`0.1.0-pre.1`).
   filenya sendiri. Lebih seragam dengan file lain, tetapi `impl Eq for name`
   yang ditulis `(a, b) => a == b` lalu memanggil dirinya sendiri tanpa akhir.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D454. Koneksi yang dikembalikan ke pool, `Sql.close` dan `connect_timeout`
+- **Konteks:** tiga hal di `Sql` dan `Postgres` yang tidak ditulis di dokumentasi.
+  1. `Sql.Pool.release` dua kali untuk satu koneksi menaruhnya dua kali di pool:
+     dua task memakai satu koneksi sekaligus, atau `release` menunggu selamanya.
+  2. `Sql.close` pada Postgres membiarkan koneksinya terbuka sampai nilainya
+     dibuang.
+  3. `connect_timeout` di URL hanya berlaku untuk sambungan TCP. Server yang
+     menerima sambungan lalu diam membuat `Postgres.connect` menunggu tanpa akhir.
+- **Yang dibuat:**
+  1. `release` yang kedua, dan `release` dari koneksi yang bukan milik pool itu,
+     adalah `panic` yang menyebut sebabnya.
+  2. `Sql.close` menutup koneksi yang menganggur saat itu juga, dan yang sedang
+     dipakai begitu kembali.
+  3. `connect_timeout` mencakup TLS dan masuk ke database juga.
+- **Pilihan lain untuk 1:** `release` kedua tidak berbuat apa-apa. Kesalahannya
+  jadi tidak terlihat, padahal bagian program yang satu lagi mungkin masih
+  memakai koneksinya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -19,6 +19,9 @@
 //! `Channel.trySend` (T193, D99) never parks: it tells
 //! whether the value went in, found no room, or found no receiver. What
 //! is left when both ends are gone is released.
+//!
+//! A channel can also lend its values, for `Sql.Pool`: it notes each that
+//! goes out and takes it back once ([`State::take_back`]).
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -46,6 +49,9 @@ struct State {
     /// Senders waiting for room, and the places kept for them.
     givers: Queue,
     places_kept: usize,
+    /// The words of the values lent and not back yet. Of an object only
+    /// which one it is: the channel holds no reference to it.
+    lent: Vec<u64>,
 }
 
 impl State {
@@ -73,6 +79,20 @@ impl State {
             self.takers.wake_all();
         }
         word
+    }
+
+    /// Ends the lending of `word`; whether it was lent. One that is another
+    /// object than all that are lent may be a changed copy, and counts for
+    /// the first of them. One that is here already is back already.
+    fn take_back(&mut self, word: u64) -> bool {
+        let lent = self.lent.iter().position(|w| *w == word);
+        let found = match lent {
+            None if self.lent.is_empty() || self.items.contains(&word) => return false,
+            None => 0,
+            Some(found) => found,
+        };
+        self.lent.remove(found);
+        true
     }
 
     /// Wakes the first receiver waiting, if there is a value for it.
@@ -198,6 +218,7 @@ pub extern "C" fn hex_channel_open(room: i64, objects: bool) -> *mut Header {
             values_kept: 0,
             givers: Queue::default(),
             places_kept: 0,
+            lent: Vec::new(),
         }),
         objects,
     });
@@ -357,17 +378,16 @@ pub unsafe extern "C" fn hex_channel_take_float(receiver: *mut Header) -> f64 {
     f64::from_bits(take(unsafe { channel(receiver) }).unwrap_or(0))
 }
 
-/// The next value of the channel of `receiver` if there is one for it now,
-/// never waiting: [`hex_channel_status`] is then 0, and 1 when there is
-/// none.
+/// Lends the next value of the channel of `receiver`, never waiting:
+/// [`hex_channel_status`] is then 0, and 1 when there is none.
 ///
 /// # Safety
 ///
 /// `receiver` must be a live receiver of a channel of objects.
 #[no_mangle]
-pub unsafe extern "C" fn hex_channel_try_take_object(receiver: *mut Header) -> *mut Header {
+pub unsafe extern "C" fn hex_channel_borrow_object(receiver: *mut Header) -> *mut Header {
     // SAFETY: a live receiver.
-    match try_take(unsafe { channel(receiver) }) {
+    match borrow(unsafe { channel(receiver) }) {
         Some(word) => word as *mut Header,
         None => (&raw const NOTHING).cast_mut(),
     }
@@ -377,18 +397,110 @@ pub unsafe extern "C" fn hex_channel_try_take_object(receiver: *mut Header) -> *
 ///
 /// `receiver` must be a live receiver of a channel of words.
 #[no_mangle]
-pub unsafe extern "C" fn hex_channel_try_take_word(receiver: *mut Header) -> i64 {
+pub unsafe extern "C" fn hex_channel_borrow_word(receiver: *mut Header) -> i64 {
     // SAFETY: a live receiver.
-    try_take(unsafe { channel(receiver) }).unwrap_or(0) as i64
+    borrow(unsafe { channel(receiver) }).unwrap_or(0) as i64
 }
 
 /// # Safety
 ///
 /// `receiver` must be a live receiver of a channel of `float`s.
 #[no_mangle]
-pub unsafe extern "C" fn hex_channel_try_take_float(receiver: *mut Header) -> f64 {
+pub unsafe extern "C" fn hex_channel_borrow_float(receiver: *mut Header) -> f64 {
     // SAFETY: a live receiver.
-    f64::from_bits(try_take(unsafe { channel(receiver) }).unwrap_or(0))
+    f64::from_bits(borrow(unsafe { channel(receiver) }).unwrap_or(0))
+}
+
+/// Notes that `value`, which was never in the channel, is lent, and gives
+/// it: as it goes into a channel, so that the same object comes back.
+///
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of objects, and `value` a
+/// live object whose reference the caller hands over.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_lend_object(
+    sender: *mut Header,
+    value: *mut Header,
+) -> *mut Header {
+    // SAFETY: a live sender, and a reference that the caller hands over.
+    unsafe {
+        let kept = crate::arena::out_of_arenas(value);
+        hex_dec(value);
+        hex_share(kept);
+        channel(sender).lock().lent.push(kept as u64);
+        kept
+    }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_lend_word(sender: *mut Header, value: i64) -> i64 {
+    // SAFETY: a live sender.
+    unsafe { channel(sender) }.lock().lent.push(value as u64);
+    value
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_lend_float(sender: *mut Header, value: f64) -> f64 {
+    // SAFETY: a live sender.
+    unsafe { channel(sender) }.lock().lent.push(value.to_bits());
+    value
+}
+
+/// Gives back a value that was lent, never waiting: it goes into the
+/// channel, or with `keep` false it only counts as back. `false` when it
+/// was not lent, or is back already; the channel is then as before. Takes
+/// over the caller's reference to `value`.
+///
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of objects, and `value` a
+/// live object whose reference the caller hands over.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_give_object(
+    sender: *mut Header,
+    keep: bool,
+    value: *mut Header,
+) -> bool {
+    // SAFETY: a live sender, and a reference that the caller hands over.
+    unsafe {
+        let kept = crate::arena::out_of_arenas(value);
+        hex_dec(value);
+        hex_share(kept);
+        give(channel(sender), kept as u64, keep)
+    }
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of words.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_give_word(
+    sender: *mut Header,
+    keep: bool,
+    value: i64,
+) -> bool {
+    // SAFETY: a live sender.
+    give(unsafe { channel(sender) }, value as u64, keep)
+}
+
+/// # Safety
+///
+/// `sender` must be a live sender of a channel of `float`s.
+#[no_mangle]
+pub unsafe extern "C" fn hex_channel_give_float(
+    sender: *mut Header,
+    keep: bool,
+    value: f64,
+) -> bool {
+    // SAFETY: a live sender.
+    give(unsafe { channel(sender) }, value.to_bits(), keep)
 }
 
 /// How the last take on this thread went: 0 for a value, 1 when the
@@ -531,13 +643,37 @@ fn take(channel: &Channel) -> Option<u64> {
     }
 }
 
-/// The next value that is kept for no one, never waiting; [`STATUS`] tells
-/// whether there was one.
-fn try_take(channel: &Channel) -> Option<u64> {
+/// The next value that is kept for no one, never waiting, and lent from now
+/// on; [`STATUS`] tells whether there was one.
+fn borrow(channel: &Channel) -> Option<u64> {
     let mut state = channel.lock();
     let there = state.values() > 0;
     set_status(if there { GOT } else { CLOSED });
-    there.then(|| state.pop()).flatten()
+    let word = there.then(|| state.pop()).flatten()?;
+    state.lent.push(word);
+    Some(word)
+}
+
+/// Puts `word`, which the caller hands over, back in the channel that lent
+/// it, or with `keep` false only ends the lending; whether it was lent. A
+/// value that does not go in is released.
+fn give(channel: &Channel, word: u64, keep: bool) -> bool {
+    let was_lent = {
+        let mut state = channel.lock();
+        let was_lent = state.take_back(word);
+        // There is room: as many as there are places are lent at most.
+        if was_lent && keep && state.places() > 0 {
+            state.put(word);
+            return true;
+        }
+        was_lent
+    };
+    if channel.objects {
+        // SAFETY: the reference the caller handed over, released with the
+        // state unlocked.
+        unsafe { hex_dec(word as *mut Header) };
+    }
+    was_lent
 }
 
 #[cfg(all(test, feature = "loom"))]
@@ -652,35 +788,52 @@ mod tests {
     }
 
     #[test]
-    fn a_take_that_does_not_wait() {
+    fn a_channel_that_lends() {
         let _lock = test_lock();
         let live = live_objects();
         unsafe {
             let tx = hex_channel_open(2, false);
             let rx = hex_channel_receiver(tx);
-            assert_eq!(hex_channel_try_take_word(rx), 0);
+            hex_channel_borrow_word(rx);
             assert_eq!(hex_channel_status(), CLOSED);
-            assert!(!hex_channel_send_word(tx, 7));
-            assert!(!hex_channel_send_float(tx, 1.5));
-            assert_eq!(hex_channel_try_take_word(rx), 7);
+            // Two of one number are two.
+            assert_eq!(hex_channel_lend_word(tx, 7), 7);
+            assert_eq!(hex_channel_lend_word(tx, 7), 7);
+            assert!(hex_channel_give_word(tx, true, 7));
+            assert!(hex_channel_give_word(tx, false, 7));
+            assert!(!hex_channel_give_word(tx, true, 7));
+            assert_eq!(hex_channel_borrow_word(rx), 7);
             assert_eq!(hex_channel_status(), GOT);
-            assert_eq!(hex_channel_try_take_float(rx), 1.5);
-            assert_eq!(hex_channel_status(), GOT);
-            hex_channel_try_take_float(rx);
-            assert_eq!(hex_channel_status(), CLOSED);
+            assert_eq!(hex_channel_lend_float(tx, 1.5), 1.5);
+            assert!(hex_channel_give_float(tx, true, 1.5));
+            assert_eq!(hex_channel_borrow_float(rx), 1.5);
             hex_dec(tx);
             hex_dec(rx);
 
-            let tx = hex_channel_open(1, true);
+            let text = |s: &str| crate::string::hex_string_new(s.as_ptr(), s.len() as u64);
+            let tx = hex_channel_open(3, true);
             let rx = hex_channel_receiver(tx);
             // Nothing to release when there is none.
-            hex_dec(hex_channel_try_take_object(rx));
+            hex_dec(hex_channel_borrow_object(rx));
             assert_eq!(hex_channel_status(), CLOSED);
-            let text = crate::string::hex_string_new(b"a".as_ptr(), 1);
-            assert!(!hex_channel_send_object(tx, text));
+            let a = hex_channel_lend_object(tx, text("a"));
+            let b = hex_channel_lend_object(tx, text("b"));
+            for word in [a, b] {
+                crate::object::hex_inc(word);
+            }
+            assert!(hex_channel_give_object(tx, true, a));
+            // `a` is back, though `b` is not.
+            crate::object::hex_inc(a);
+            assert!(!hex_channel_give_object(tx, true, a));
+            assert_eq!(hex_channel_borrow_object(rx), a);
+            // A changed copy counts for one that is lent.
+            assert!(hex_channel_give_object(tx, true, text("c")));
+            assert!(hex_channel_give_object(tx, false, b));
+            assert!(!hex_channel_give_object(tx, true, text("d")));
+            for word in [a, b, a] {
+                hex_dec(word);
+            }
             hex_dec(tx);
-            hex_dec(hex_channel_try_take_object(rx));
-            assert_eq!(hex_channel_status(), GOT);
             hex_dec(rx);
         }
         assert_eq!(live_objects(), live);

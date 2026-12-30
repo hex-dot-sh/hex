@@ -1112,14 +1112,14 @@ impl Builder<'_, '_> {
                 };
                 self.let_(I64, Value::Runtime(symbol, vec![*sender, word]))
             }
-            (("Channel", name @ ("take" | "poll")), [receiver]) => {
+            (("Channel", name @ ("take" | "borrowed")), [receiver]) => {
                 let waits = name == "take";
                 match self.shared_kind(stored) {
                     SharedKind::Object => {
                         let symbol = if waits {
                             "hex_channel_take_object"
                         } else {
-                            "hex_channel_try_take_object"
+                            "hex_channel_borrow_object"
                         };
                         self.let_(Ty::Obj, Value::Runtime(symbol, vec![*receiver]))
                     }
@@ -1128,7 +1128,7 @@ impl Builder<'_, '_> {
                         let symbol = if waits {
                             "hex_channel_take_float"
                         } else {
-                            "hex_channel_try_take_float"
+                            "hex_channel_borrow_float"
                         };
                         self.let_(Ty::F64, Value::Runtime(symbol, vec![*receiver]))
                     }
@@ -1136,7 +1136,7 @@ impl Builder<'_, '_> {
                         let symbol = if waits {
                             "hex_channel_take_word"
                         } else {
-                            "hex_channel_try_take_word"
+                            "hex_channel_borrow_word"
                         };
                         let word = self.let_(I64, Value::Runtime(symbol, vec![*receiver]));
                         match stored {
@@ -1146,6 +1146,41 @@ impl Builder<'_, '_> {
                         }
                     }
                 }
+            }
+            // A value lent, and taken back (`Sql.Pool`).
+            (("Channel", "lendTo"), [sender, value]) => {
+                let ty = self.cx.ty(&types[1], span);
+                let args = vec![*sender, *value];
+                match self.shared_kind(ty) {
+                    SharedKind::Object => {
+                        self.let_(ty, Value::Runtime("hex_channel_lend_object", args))
+                    }
+                    SharedKind::Float => {
+                        self.let_(ty, Value::Runtime("hex_channel_lend_float", args))
+                    }
+                    SharedKind::Word => {
+                        let word = self.as_word(*value, ty);
+                        let args = vec![*sender, word];
+                        self.let_(I64, Value::Runtime("hex_channel_lend_word", args));
+                        *value
+                    }
+                    // Another object each time it is packed: counted only.
+                    SharedKind::Packed => {
+                        let args = vec![*sender, self.packed(*value)];
+                        self.let_(Ty::Obj, Value::Runtime("hex_channel_lend_object", args));
+                        *value
+                    }
+                }
+            }
+            (("Channel", "back"), [sender, keep, value]) => {
+                let ty = self.cx.ty(&types[2], span);
+                let (symbol, word) = match self.shared_kind(ty) {
+                    SharedKind::Object => ("hex_channel_give_object", *value),
+                    SharedKind::Packed => ("hex_channel_give_object", self.packed(*value)),
+                    SharedKind::Float => ("hex_channel_give_float", *value),
+                    SharedKind::Word => ("hex_channel_give_word", self.as_word(*value, ty)),
+                };
+                self.let_(Ty::Bool, Value::Runtime(symbol, vec![*sender, *keep, word]))
             }
             (("Channel", "status"), []) => {
                 self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
@@ -1573,7 +1608,7 @@ impl Builder<'_, '_> {
         let symbol = if waits {
             "hex_channel_take_object"
         } else {
-            "hex_channel_try_take_object"
+            "hex_channel_borrow_object"
         };
         let object = self.let_(Ty::Obj, Value::Runtime(symbol, vec![receiver]));
         let status = self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()));

@@ -592,6 +592,9 @@ pub const TAKES_OVER: &[&str] = &[
 pub const TAKES_OVER_LAST: &[&str] = &[
     "hex_channel_send_object",
     "hex_channel_try_send_object",
+    // As a channel lends a value and takes it back.
+    "hex_channel_lend_object",
+    "hex_channel_give_object",
     // A value computed once, kept in its slot (T261).
     "hex_once_put",
 ];

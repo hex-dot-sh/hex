@@ -6214,10 +6214,12 @@ pub module Middleware = {
     let made = Time.now()
     (req: request, next: request => response): response => {
       let name = key(req)
-      let now = Duration.nanoseconds(Time.since(made)) / 1000000
       // The count of this key with this request (0 for a key the full
       // table cannot take), when its window ends, and what to log.
-      let (count, ends, full) = table->Shared.modify((mut t) => {
+      let (count, ends, now, full) = table->Shared.modify((mut t) => {
+        // Read with the table held: with an older time than the last one, a
+        // request would start a window that has ended again.
+        let now = Duration.nanoseconds(Time.since(made)) / 1000000
         // Before the start: only on another clock, of `Time.withFixed`.
         if now - t.start >= ms || now < t.start {
           t.start = if now < t.start { now } else { t.start + (now - t.start) / ms * ms }
@@ -6228,16 +6230,16 @@ pub module Middleware = {
         switch t.counts->Map.get(name) {
         | Some(n) => {
           t.counts->Map.set(name, n + 1)
-          (n + 1, ends, false)
+          (n + 1, ends, now, false)
         }
         | None if Map.size(t.counts) >= rateKeys => {
           let first = !t.warned
           t.warned = true
-          (0, ends, first)
+          (0, ends, now, first)
         }
         | None => {
           t.counts->Map.set(name, 1)
-          (1, ends, false)
+          (1, ends, now, false)
         }
         }
       })

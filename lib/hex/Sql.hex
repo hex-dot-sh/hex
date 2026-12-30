@@ -381,8 +381,9 @@ pub opaque type pool<'c> = {
   // has taken a place first, so no more than `max` are ever open.
   places: Channel.sender<unit>,
   freed: Channel.receiver<unit>,
-  // The open connections that no one holds. One is here before its place is
-  // given back, so whoever has a place then finds it.
+  // The open connections that no one holds; the channel knows which are out.
+  // One is here before its place is given back, so whoever has a place then
+  // finds it.
   idle: Channel.sender<'c>,
   unheld: Channel.receiver<'c>,
   connect: () => result<'c, sqlError>,
@@ -393,11 +394,11 @@ pub module Pool = {
   // `connect`, for code that is steady already.
   let take = (p: pool<'c>): result<'c, sqlError> => {
     let _ = p.freed->Channel.receive
-    switch p.unheld->Channel.tryReceive {
+    switch p.unheld->Channel.borrow {
     | Some(c) => Ok(c)
     | None =>
       switch Task.undoing(p.connect, () => p.places->Channel.send(())) {
-      | Ok(c) => Ok(c)
+      | Ok(c) => Ok(p.idle->Channel.lend(c))
       | Error(e) => {
         p.places->Channel.send(())
         Error(e)
@@ -405,6 +406,33 @@ pub module Pool = {
       }
     }
   }
+
+  // `release`, for code that is steady already. It never waits: there is
+  // room for what was taken.
+  let give = (p: pool<'c>, c: 'c, ~broken: bool): unit => {
+    if !(p.idle->Channel.giveBack(c, ~keep=!broken)) {
+      panic("Sql.Pool.release: this connection was given back already, or is not of this pool")
+    }
+    p.places->Channel.send(())
+  }
+
+  // Takes the open connections that no one holds out of the pool, and gives
+  // each to `close`.
+  pub(package) let drain = (p: pool<'c>, close: 'c => unit): unit =>
+    Task.steady(() => {
+      while p.freed->Channel.borrow != None {
+        let idle = p.unheld->Channel.borrow
+        switch idle {
+        | Some(c) => {
+          close(c)
+          let _ = p.idle->Channel.giveBack(c, ~keep=false)
+        }
+        | None => ()
+        }
+        let _ = p.places->Channel.giveBack((), ~keep=true)
+        if Option.isNone(idle) { break }
+      }
+    })
 
   /**
   `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
@@ -450,7 +478,7 @@ pub module Pool = {
     Task.steady(() => take(p))
 
   /**
-  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again.
+  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again. A connection is given back once: a second `release` of it panics.
 
   ## Examples
 
@@ -463,12 +491,12 @@ pub module Pool = {
   let held = Sql.Pool.connect(fresh)->Result.getOr("")
   Sql.Pool.release(fresh, held, ~broken=true)
   Sql.Pool.connect(fresh) == Ok("again")
+  Sql.Pool.release(fresh, "again")
+  Task.isolate(() => Sql.Pool.release(fresh, "again"))->Result.isError == true
   ```
   */
-  pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit => {
-    if !(broken->Option.getOr(false)) { p.idle->Channel.send(c) }
-    p.places->Channel.send(())
-  }
+  pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
+    Task.steady(() => give(p, c, ~broken=broken->Option.getOr(false)))
 
   /**
   `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, panicked or was cancelled is dropped; the next one is opened again.
@@ -491,15 +519,15 @@ pub module Pool = {
     let held = try take(p)
     let outcome = Task.undoing(
       () => f(held),
-      () => release(p, held, ~broken=true),
+      () => give(p, held, ~broken=true),
     )
     switch outcome {
     | Error(Connection(m)) => {
-      release(p, held, ~broken=true)
+      give(p, held, ~broken=true)
       Error(Connection(m))
     }
     | outcome => {
-      release(p, held)
+      give(p, held, ~broken=false)
       outcome
     }
     }

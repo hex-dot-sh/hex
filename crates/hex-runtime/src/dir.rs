@@ -170,8 +170,24 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
     })
 }
 
+/// Whether nothing can be at a path that gives `e`: it goes through a file,
+/// round and round through links, or is no path. Not so when the program has
+/// too many files open, or the disk fails.
+fn leads_nowhere(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    let endless = e.raw_os_error() == Some(libc::ELOOP);
+    #[cfg(not(unix))]
+    let endless = false;
+    let kinds = [
+        ErrorKind::NotADirectory,
+        ErrorKind::InvalidFilename,
+        ErrorKind::InvalidInput,
+    ];
+    endless || kinds.contains(&e.kind())
+}
+
 /// `path` with every symlink and `.` and `..` resolved, which must be
-/// there. Under `Fs.withMemory` there are no symlinks: the path as the
+/// there; one that leads nowhere is not found. Under `Fs.withMemory` there are no symlinks: the path as the
 /// memory file system names it.
 #[export]
 pub fn fs_real_path(path: &str) -> Result<String, Failure> {
@@ -187,6 +203,10 @@ pub fn fs_real_path(path: &str) -> Result<String, Failure> {
     on_disk(path, move |path| {
         past_links(|| std::fs::canonicalize(path))
             .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|e| match leads_nowhere(&e) {
+                true => ErrorKind::NotFound.into(),
+                false => e,
+            })
             .map_err(at(path))
     })
 }

@@ -9224,7 +9224,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at core/Channel.hex:73:5\n",
+                 at core/Channel.hex:77:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");
@@ -23623,6 +23623,189 @@ fn a_pool_takes_an_open_connection_first() {
         (
             "",
             "[1, 1, 1, 1] 1\n1 2 [2, 3, 4, 5, 6] 6\nError(Timeout) Ok(2) 6\n"
+        )
+    );
+}
+
+#[test]
+fn a_connection_goes_back_to_its_pool_once() {
+    // Given back twice, a connection was lent to two tasks at once, or the
+    // second `release` waited for good.
+    let run = run(
+        "poolonce",
+        r#"type conn = {id: int, mut uses: int}
+
+let refused = (f: () => unit): bool => Task.isolate(f)->Result.isError
+
+let count = (name: string, pool: Sql.pool<'c>, max: int): result<unit, Sql.sqlError> => {
+  let mut held = []
+  for _ in 1 to max { held->Array.push(try Sql.Pool.connect(pool)) }
+  let one = held->Array.unsafeGet(0)
+  pool->Sql.Pool.release(one)
+  // The others are out still.
+  let again = refused(() => pool->Sql.Pool.release(one))
+  for i in 1 to max - 1 { pool->Sql.Pool.release(held->Array.unsafeGet(i)) }
+  let after = refused(() => pool->Sql.Pool.release(one, ~broken=true))
+  // Each is there once.
+  for _ in 1 to max { let _ = try Sql.Pool.connect(pool) }
+  let more = Task.timeout(~ms=20, () => Sql.Pool.connect(pool)->Result.isOk)
+  Console.log(`${name}: ${again} ${after} ${more}`)
+  Ok()
+}
+
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let made = Shared.make(0)
+  let next = () => made->Shared.update(n => n + 1)
+  try count("records", Sql.Pool.make(~max=3, () => Ok({id: next(), uses: 0})), 3)
+  try count("numbers", Sql.Pool.make(~max=3, () => Ok(next())), 3)
+  try count("floats", Sql.Pool.make(~max=3, () => Ok(Int.toFloat(next()))), 3)
+
+  // One value for all of them is given back as often as it was lent.
+  let same = Sql.Pool.make(~max=2, () => Ok("connection"))
+  let a = try Sql.Pool.connect(same)
+  let b = try Sql.Pool.connect(same)
+  same->Sql.Pool.release(a)
+  same->Sql.Pool.release(b)
+  Console.log(refused(() => same->Sql.Pool.release(b)))
+
+  // A connection that its holder changed is that connection still.
+  let pool = Sql.Pool.make(~max=2, () => Ok({id: next(), uses: 0}))
+  let other = try Sql.Pool.connect(pool)
+  let mut mine = try Sql.Pool.connect(pool)
+  let before = mine
+  mine.uses = 1
+  pool->Sql.Pool.release(mine)
+  pool->Sql.Pool.release(other)
+  Console.log((mine.id == before.id, before.uses, refused(() => pool->Sql.Pool.release(other))))
+  // Inside `use` too, which gives it back itself.
+  Console.log(refused(() => {
+    let _ = pool->Sql.Pool.use(c => {
+      pool->Sql.Pool.release(c)
+      Ok()
+    })
+  }))
+  // Packed into an object each time: only counted.
+  let small = Sql.Pool.make(~max=2, () => Ok(1.5f32))
+  let c = try Sql.Pool.connect(small)
+  let d = try Sql.Pool.connect(small)
+  small->Sql.Pool.release(c)
+  small->Sql.Pool.release(d)
+  Console.log((c, refused(() => small->Sql.Pool.release(c)), Sql.Pool.connect(small)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "records: true true Error(Timeout)\n\
+             numbers: true true Error(Timeout)\n\
+             floats: true true Error(Timeout)\n\
+             true\n(true, 0, true)\ntrue\n(1.5, true, Ok(1.5))\n"
+        )
+    );
+}
+
+#[test]
+fn a_rate_limit_as_its_window_ends() {
+    // A request that read the time just before the window ended, and got
+    // the table after another had begun the next, emptied the counts.
+    let run = run(
+        "rateturn",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let start = Time.now()
+  let limit = Http.Middleware.rateLimit(~limit=100, ~window=Duration.seconds(1), ~key=_ => "k")
+  let app = Http.router()->Http.use(limit)->Http.get("/", _ => Ok(Http.text("hi")))
+  let since = () => Duration.toMilliseconds(Time.since(start))
+  let through = Shared.make([])
+  let _ = Log.collect(() => Task.scope(s => {
+    for _ in 1 to 32 {
+      s->Task.spawn(() => while since() < 2500 {
+        if Http.test(app, Http.Request.get("/")).status == 200 {
+          let at = since()
+          let _ = through->Shared.update(all => all->Array.concat([at]))
+        } else {
+          Task.sleep(~ms=1)
+        }
+      })
+    }
+  }))
+  let at = through->Shared.get
+  // Those near a window's start, before or after, are of that window.
+  let counts = [0, 1, 2]->Array.map(w => at->Array.filter(ms => (ms + 500) / 1000 == w)->Array.length)
+  Console.log(counts->Array.every(n => n <= 100) && counts->Array.at(0) == Some(100))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "true\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_static_folder_that_leads_nowhere() {
+    // Not there, as any other folder that is not: since a full table of
+    // files is told from that, every `GET` was a 500, the routes' too.
+    let dir = workdir("staticnowhere-dir");
+    std::fs::write(dir.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink("round", dir.join("round")).unwrap();
+    let run = run(
+        "staticnowhere",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let folders = ["none", "file", "file/public", "round", "round/public", "a\u{0}b", "n"->String.repeat(300)]
+  let seen = folders->Array.map(name => {
+    let app = Http.router()->Http.static(`${dir}/${name}`)->Http.get("/hi", _ => Ok(Http.text("hi")))
+    let status = (path: string): int => Http.test(app, Http.Request.get(path)).status
+    (status("/hi"), status("/x.js"))
+  })
+  Console.log(seen->Array.every(s => s == (200, 404)))
+  Console.log(seen->Array.length)
+  Ok()
+}
+"#,
+        &[&dir.display().to_string()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "true\n7\n"));
+}
+
+#[test]
+fn postgres_connects_as_its_url_says() {
+    // `connect_timeout` was only the time to open the socket, and a server
+    // that said nothing held the program for good. The brackets around an
+    // IPv6 address stayed in the name of the host.
+    let run = run(
+        "pgconnect",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let quiet = try Net.listen(~host="127.0.0.1", ~port=0)
+  let port = Net.Server.address(quiet).port
+  let started = Time.now()
+  let out = Task.timeout(~ms=20000, () =>
+    Postgres.connect(`postgres://u:p@127.0.0.1:${port}/d?connect_timeout=1`)->Result.map(_ => ())
+  )
+  Console.log(`${out}`->String.replace(`${port}`, "PORT"))
+  Console.log(Duration.toMilliseconds(Time.since(started)) >= 1000)
+  // It listens until here.
+  let _ = Net.Server.address(quiet)
+  switch Postgres.connect("postgres://u:p@[::1]:1/d") {
+  | Error(e) => Console.log(Sql.message(e)->String.startsWith("cannot connect to ::1:1: "))
+  | Ok(_) => ()
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "Ok(Error(cannot connect to 127.0.0.1:PORT: no answer within connect_timeout=1))\n\
+             true\ntrue\n"
         )
     );
 }
