@@ -88,10 +88,10 @@ pub(crate) fn keep_alive(stream: &TcpStream, on: bool, seconds: Option<i32>) {
     }
 }
 
-/// Whether something that was written to `stream` has not come to the other
+/// How many bytes that were written to `stream` have not come to the other
 /// side yet, as far as the system tells.
 #[cfg(unix)]
-pub(crate) fn is_unsent(stream: &TcpStream) -> bool {
+pub(crate) fn unsent(stream: &TcpStream) -> usize {
     use std::os::fd::AsRawFd;
     let mut left: libc::c_int = 0;
     #[cfg(target_os = "macos")]
@@ -111,14 +111,17 @@ pub(crate) fn is_unsent(stream: &TcpStream) -> bool {
     #[cfg(not(target_os = "macos"))]
     // SAFETY: asks the socket of a live stream for an int, into `left`.
     let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut left) };
-    asked == 0 && left > 0
+    match asked {
+        0 => usize::try_from(left).unwrap_or(0),
+        _ => 0,
+    }
 }
 
-/// Whether something that was written to `stream` has not come to the other
+/// How many bytes that were written to `stream` have not come to the other
 /// side yet: Windows does not tell.
 #[cfg(windows)]
-pub(crate) fn is_unsent(_stream: &TcpStream) -> bool {
-    false
+pub(crate) fn unsent(_stream: &TcpStream) -> usize {
+    0
 }
 
 /// The soft limit of open descriptors.
@@ -349,15 +352,15 @@ mod tests {
         let (taken, _) = listener.accept().unwrap();
         taken.set_nonblocking(true).unwrap();
         let mut stream = TcpStream::from_std(taken);
-        assert!(!is_unsent(&stream));
+        assert_eq!(unsent(&stream), 0);
         let mut sent = 0;
         while let Ok(n) = stream.write(&[b'x'; 65536]) {
             sent += n;
         }
-        assert!(is_unsent(&stream), "{sent} bytes and all have come");
+        assert!(unsent(&stream) > 0, "{sent} bytes and all have come");
         client.read_exact(&mut vec![0; sent]).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while is_unsent(&stream) {
+        while unsent(&stream) > 0 {
             assert!(std::time::Instant::now() < until, "some never came");
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

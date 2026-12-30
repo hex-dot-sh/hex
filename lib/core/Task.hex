@@ -56,6 +56,10 @@ let rethrow: () => 'a
 // unwinding for it.
 let panicked: () => bool
 let panicMessage: () => string
+// All that is printed of the panic, which goes on; and the panic that had
+// this message and this text again, for `rethrow`.
+let panicText: () => string
+let panicAgain: (string, string) => unit
 
 let value = (outcome: outcome<'a>): 'a =>
   switch outcome {
@@ -198,19 +202,22 @@ pub(package) let steady = (f: () => 'a): 'a => value(runSteady(() => Done(f())))
 // What `f` returns. When `f` panics, or its task is cancelled, `undo` runs
 // first, then the unwinding goes on: it gives back what the caller took
 // for `f`. A cancelled task goes on to run `undo`, which should not wait: a
-// wait stops it there. The caller runs in `steady`, or its task may stop
-// just before `f` or just after it, and in `undo`.
+// wait stops it there, but for a `Shared` that another task updates. The
+// caller runs in `steady`, or its task may stop just before `f` or just after
+// it, and in `undo`.
 @onTask(0)
 pub(package) let undoing = (f: () => 'a, undo: () => unit): 'a =>
   switch runCaught(() => Done(f())) {
   | Done(v) => v
-  | _ =>
+  | _ => {
     if panicked() {
+      let text = panicText()
       let message = panicMessage()
       undo()
-      panic(message)
+      panicAgain(message, text)
     } else {
       undo()
-      rethrow()
     }
+    rethrow()
+  }
   }

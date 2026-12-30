@@ -251,9 +251,10 @@ impl Stream for Chunks<'_> {
                 .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, value)| value.trim().parse().ok())
                 .filter(|_| !self.bodiless);
-            let stopping = self.stopping.load(Ordering::Acquire)
-                && (self.unread.is_some() || !self.conn.has_more());
-            self.keep = self.keep && !stopping && !self.idle.closes();
+            let (conn, unread) = (&mut *self.conn, self.unread.is_some());
+            let mut more = || !unread && conn.has_more();
+            let stopping = self.stopping.load(Ordering::Acquire) && !more();
+            self.keep = self.keep && !stopping && !self.idle.closes_unless(more);
             match head_of(status, headers, self.keep, self.length) {
                 Some(head) => out.extend_from_slice(head.as_bytes()),
                 None => {
@@ -907,8 +908,8 @@ impl Conn {
     /// writing, then reads and drops what still comes, so the close does not
     /// reset the connection and lose the answer: until the client is quiet
     /// for a moment, or for five seconds; a `patient` one until it is quiet
-    /// for five seconds, or for a minute. Once `work` is cancelled, only for
-    /// a moment.
+    /// for five seconds, or for a minute, and has all of the answer. Once
+    /// `work` is cancelled, only for a moment.
     fn close(mut self, work: &Cancel, patient: bool) {
         const MOMENT: Duration = Duration::from_millis(500);
         const LONG: Duration = Duration::from_secs(5);
@@ -926,8 +927,8 @@ impl Conn {
         }
         let _ = stream.shutdown(std::net::Shutdown::Write);
         work.run(|| match patient {
-            true => self.drain(LONG, Duration::from_secs(60)),
-            false => self.drain(MOMENT, LONG),
+            true => self.drain_until_sent(LONG, Duration::from_secs(60)),
+            false => _ = self.drain(MOMENT, LONG),
         });
         if work.is_cancelled() {
             self.drain(MOMENT, MOMENT);
@@ -935,15 +936,33 @@ impl Conn {
     }
 
     /// Reads and drops what comes, until nothing did for `quiet`, or for
-    /// `time`.
-    fn drain(&mut self, quiet: Duration, time: Duration) {
+    /// `time`; gives whether the client is there still.
+    fn drain(&mut self, quiet: Duration, time: Duration) -> bool {
         let end = Instant::now() + time;
         loop {
             self.buf.clear();
             let quiet = Instant::now() + quiet;
-            if self.fill(quiet.min(end)).is_err() {
+            if let Err(stop) = self.fill(quiet.min(end)) {
+                return matches!(stop, Stop::TimedOut);
+            }
+        }
+    }
+
+    /// [`Conn::drain`], and on while the client takes what it was sent,
+    /// however slowly: it may say nothing for long, as it gives back window
+    /// only now and then. One that takes nothing for `time` is given up.
+    fn drain_until_sent(&mut self, quiet: Duration, time: Duration) {
+        let mut open = self.drain(quiet, time);
+        let (mut left, mut since) = (usize::MAX, Instant::now());
+        while open {
+            let unsent = self.stream.as_ref().map_or(0, crate::system::unsent);
+            if unsent == 0 || unsent >= left && since.elapsed() >= time {
                 break;
             }
+            if unsent < left {
+                (left, since) = (unsent, Instant::now());
+            }
+            open = self.drain(quiet, quiet);
         }
     }
 }
@@ -1224,7 +1243,8 @@ fn request(
     // the requests that came with this one are answered, and so may the limit
     // of connections.
     let stopping = state.stopping.load(Ordering::Acquire) && !conn.has_more();
-    let keep = head.keep_alive && drained && !stopping && !idle.closes();
+    let closes = stopping || idle.closes_unless(|| conn.has_more());
+    let keep = head.keep_alive && drained && !closes;
     let (bytes, body) = rendered(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
     conn.write_both(&bytes, body, deadline).map_err(|_| None)?;
@@ -1497,6 +1517,69 @@ mod tests {
                 assert_eq!(conn.buf, b"GET");
                 conn.buf.clear();
                 assert!(!conn.fill_now());
+            }
+        })
+        .unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_connection_waits_for_a_client_that_still_reads() {
+        // It closed after five seconds without a word of the client, which a
+        // slow one needs to give back window: the rest of the answer was
+        // lost. Here the client reads some now and then, or nothing.
+        use std::io::{Read, Write};
+        let _lock = crate::object::test_lock();
+        const QUIET: Duration = Duration::from_millis(20);
+        const GIVEN_UP: Duration = Duration::from_millis(600);
+        crate::sched::run(1, || {
+            for reads in [true, false] {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let mut client =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (taken, _) = listener.accept().unwrap();
+                taken.set_nonblocking(true).unwrap();
+                let mut stream = TcpStream::from_std(taken);
+                let registration =
+                    register(&mut stream, Interest::READABLE | Interest::WRITABLE).unwrap();
+                // Until the other side has no more room either.
+                let (mut sent, mut before) = (0, 1);
+                while sent != before || crate::system::unsent(&stream) == 0 {
+                    before = sent;
+                    while let Ok(n) = stream.write(&[b'x'; 65536]) {
+                        sent += n;
+                    }
+                    std::thread::sleep(QUIET);
+                }
+                let mut conn = Conn {
+                    stream: Some(stream),
+                    registration,
+                    buf: Vec::new(),
+                    tls: None,
+                };
+                let reader = std::thread::spawn(move || {
+                    let mut got = 0;
+                    let mut part = vec![0; sent / 8 + 1];
+                    while reads && got < sent {
+                        std::thread::sleep(QUIET * 8);
+                        got += client.read(&mut part).unwrap();
+                    }
+                    (got, client)
+                });
+                let from = Instant::now();
+                conn.drain_until_sent(QUIET, GIVEN_UP);
+                let left = crate::system::unsent(conn.stream.as_ref().unwrap());
+                if reads {
+                    assert_eq!(left, 0, "of {sent}");
+                } else {
+                    assert!(
+                        left > 0 && from.elapsed() >= GIVEN_UP,
+                        "{left} of {sent}, {:?}",
+                        from.elapsed()
+                    );
+                }
+                let (got, _client) = reader.join().unwrap();
+                assert_eq!(got, if reads { sent } else { 0 });
             }
         })
         .unwrap();

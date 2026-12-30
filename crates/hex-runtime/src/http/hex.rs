@@ -434,21 +434,15 @@ fn read_whole(max: usize) -> (i64, Vec<u8>) {
 }
 
 /// Keeps `path`, a temporary file of the request's form, to be removed
-/// once its answer is written (D205), and gives it; or nothing when no
-/// server read the request, so that nothing would remove the file. With
-/// `path` "", gives the paths kept so far and forgets them.
+/// once its answer is written (D205); or gives `false` when no server read
+/// the request, so that nothing would remove the file.
 #[abi]
-pub fn hex_http_temps(raw: &Raw, path: &str) -> Own<Array<Text>> {
+pub fn hex_http_keeps_temp(raw: &Raw, path: &str) -> bool {
     with(raw, |inner| {
-        if path.is_empty() {
-            let temps = std::mem::take(&mut inner.temps);
-            texts(temps.iter().map(String::as_str))
-        } else if inner.made {
-            texts([])
-        } else {
+        if !inner.made {
             inner.temps.push(path.to_string());
-            texts([path])
         }
+        !inner.made
     })
 }
 
@@ -720,9 +714,15 @@ fn run(closure: &Shared, request: Request) -> Response {
     // once the answer is taken (T87, D65); the raw request is on the heap.
     let (finished, answer, method, target, later) = in_arena(|| {
         let finished = closure.run_with(raw.borrow().to_own());
-        // What a handler that did not end left of a form (D205).
-        for path in with(raw.held(), |inner| std::mem::take(&mut inner.temps)) {
-            let _ = std::fs::remove_file(path);
+        // The files of a form (D205): here, as a client that leaves cancels
+        // the handler wherever it is, also as it removed them.
+        let temps = with(raw.held(), |inner| std::mem::take(&mut inner.temps));
+        if !temps.is_empty() {
+            crate::blocking::blocking_always(move || {
+                for path in temps {
+                    let _ = std::fs::remove_file(path);
+                }
+            });
         }
         let taken = with(raw.held(), |inner| {
             let later = inner.later.take();

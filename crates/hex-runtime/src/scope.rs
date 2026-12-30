@@ -41,7 +41,7 @@ use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::sync::{statics, HashMap, Mutex, MutexGuard};
 use crate::task::{park, TaskHeader, Waker};
 use crate::unwind::{current_header, enter, take_failure, Entry};
-use crate::value::{self, Borrowed, Call, Own};
+use crate::value::{self, abi, Borrowed, Call, Own, Text};
 
 /// A constructor without fields of the stdlib's `outcome` type, never
 /// counted or freed.
@@ -684,8 +684,9 @@ pub unsafe extern "C" fn hex_task_isolate(closure: *mut Header, call: u64) -> *m
 
 /// [`hex_task_isolate`] for code that takes something of the program's,
 /// such as a place in a pool, and gives it back: when the task is cancelled
-/// it stops only where it waits. Elsewhere, a task whose budget runs out
-/// between the two would keep for good what it took. A closure that it runs
+/// it stops only where it waits, and not for a `Shared` that another task
+/// updates. Elsewhere, a task whose budget runs out between the two would
+/// keep for good what it took. A closure that it runs
 /// through [`hex_task_isolate`] stops as any other.
 ///
 /// # Safety
@@ -737,6 +738,25 @@ pub extern "C" fn hex_task_panic_message() -> *mut Header {
     let message = take_failure().map(|f| f.message).unwrap_or_default();
     // SAFETY: the bytes of a live string.
     unsafe { hex_string_new(message.as_ptr(), message.len() as u64) }
+}
+
+/// All that is printed of that panic, with where it happened, which stays the
+/// one the task unwinds for. For [`hex_task_panic_again`].
+#[abi]
+pub fn hex_task_panic_text() -> Own<Text> {
+    // SAFETY: the running task's header, whose failure is live while it is
+    // there.
+    let failure = unsafe { (*header()).failure.as_ref() };
+    value::text(failure.map_or("", |f| f.text.as_str()))
+}
+
+/// The task unwinds again for the panic that had this message and this text,
+/// once the stdlib has undone something (`Task.undoing`): it is reported
+/// where it happened, and not there.
+#[abi]
+pub fn hex_task_panic_again(message: &str, text: &str) {
+    let (message, text) = (message.to_string(), text.to_string());
+    fail_with(Failure { message, text });
 }
 
 /// Whether the running code was cancelled, for the stdlib to unwind after

@@ -307,7 +307,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "formPiece", "hex_http_form_piece"),
     ("Http", "formFailure", "hex_http_form_failure"),
     ("Http", "bodyLoad", "hex_http_body_load"),
-    ("Http", "temps", "hex_http_temps"),
+    ("Http", "keepsTemp", "hex_http_keeps_temp"),
     ("Http", "refusal", "hex_http_refusal"),
     ("Form", "lossy", "hex_http_lossy"),
     ("Http", "streamable", "hex_http_streamable"),
@@ -783,6 +783,13 @@ impl Builder<'_, '_> {
                 Ty::Obj,
                 Value::Runtime("hex_task_panic_message", Vec::new()),
             ),
+            (("Task", "panicText"), []) => {
+                self.let_(Ty::Obj, Value::Runtime("hex_task_panic_text", Vec::new()))
+            }
+            (("Task", "panicAgain"), [message, text]) => {
+                let args = vec![*message, *text];
+                self.let_(Ty::Unit, Value::Runtime("hex_task_panic_again", args))
+            }
             // `Shared` (T70): the cell keeps an object, or the bits of
             // anything else as one word.
             (("Shared", "make"), [value]) => {
@@ -1182,10 +1189,11 @@ impl Builder<'_, '_> {
             (("Channel", "status"), []) => {
                 self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
             }
-            // Whether the lock just asked for is the task's own (R21).
-            (("Shared", "reentered"), []) => {
-                self.let_(Ty::Bool, Value::Runtime("hex_shared_reentered", Vec::new()))
-            }
+            // Whether the lock a guard was made for is the task's own (R21).
+            (("Shared", "reentered"), [guard]) => self.let_(
+                Ty::Bool,
+                Value::Runtime("hex_shared_reentered", vec![*guard]),
+            ),
             // Whether the guard of `Shared.lock` holds the lock: not when the
             // task was cancelled or holds it already.
             (("Shared", "holds"), [guard]) => {

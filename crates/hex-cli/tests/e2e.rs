@@ -23906,6 +23906,183 @@ pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn a_cancelled_transaction_waits_for_a_shared_that_another_task_holds() {
+    // The end of a transaction runs in a task that is cancelled already. It
+    // stopped at an update that another task was in the middle of, and the
+    // pool lost the connection for good.
+    let run = run(
+        "undoshared",
+        r#"type dialect = Mine
+let rec driver = (log: Shared.t<int>, pool: Sql.pool<int>): Sql.t<dialect> => {
+  let empty: Sql.resultSet = {columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None}
+  {
+    dialect: "mine",
+    execute: (_, _, _) => Ok(empty),
+    executeMultiple: _ => Ok(),
+    begin: () => {
+      let conn = try pool->Sql.Pool.connect
+      let finish = (_commit: bool): result<unit, Sql.sqlError> => {
+        log->Shared.modify((mut n) => n = n + 1)
+        pool->Sql.Pool.release(conn)
+        Ok()
+      }
+      Ok((driver(log, pool), finish))
+    },
+    close: () => (),
+  }
+}
+
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let log = Shared.make(0)
+  let pool = Sql.Pool.make(~max=1, () => Ok(1))
+  let db = driver(log, pool)
+  let begun = Shared.make(false)
+  Task.scope(s => {
+    s->Task.spawn(() => {
+      while !Shared.get(begun) { Task.sleep(~ms=1) }
+      let _ = log->Shared.update(n => {
+        Task.sleep(~ms=300)
+        n + 10
+      })
+    })
+    s->Task.spawn(() => {
+      let late = Task.timeout(~ms=100, () =>
+        Sql.transaction(db, _ => {
+          let _ = begun->Shared.update(_ => true)
+          Task.sleep(~ms=60_000)
+          Ok()
+        }))
+      Console.log(late->Result.isError)
+    })
+  })
+  Console.log((Shared.get(log), Task.timeout(~ms=5_000, () => pool->Sql.Pool.connect)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        ("", "true\n(11, Ok(Ok(1)))\n")
+    );
+}
+
+#[test]
+fn a_panic_in_a_transaction_is_told_where_it_happened() {
+    // It was raised again once the transaction was rolled back, and told as a
+    // panic of `Task.hex`.
+    let run = run(
+        "panicintransaction",
+        r#"let work = (tx: Sql.t<Sqlite.dialect>): result<unit, Sql.sqlError> => {
+  let _ = try Sql.execute(tx, "insert into t values (1)", [])
+  let Some(n) = [1, 2]->Array.at(7) else { panic("nothing at 7") }
+  Console.log(n)
+  Ok()
+}
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try Sql.execute(db, "create table t (n int)", [])
+  Console.log(Task.isolate(() => Sql.transaction(db, work)))
+  Console.log((try Sql.execute(db, "select count(*) from t", [])).rows)
+  let _ = Sql.transaction(db, work)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stdout, run.status),
+        ("Error({message: \"nothing at 7\"})\n[[Int(0)]]\n", 101)
+    );
+    assert!(run.stderr.starts_with("panic: nothing at 7\n  at "));
+    let place = "panicintransaction.hex:3:44\n";
+    assert!(run.stderr.ends_with(place), "{}", run.stderr);
+}
+
+#[test]
+fn the_files_of_a_form_go_when_its_server_is_cancelled() {
+    // The first was removed, which stopped the task that was to remove the
+    // others: an upload whose client left kept them on the disk for good.
+    use std::io::Write;
+    let source = r#"let kept = (): int => {
+  let Ok(entries) = Fs.readDir(Env.get("TMPDIR")->Option.getOr(".")) else { return -1 }
+  entries->Array.filter(e => e.name->String.startsWith("hex-upload-"))->Array.length
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.post("/", req => {
+    let form = req->Http.Request.formData
+    Ok(Http.text(`${form->Result.isOk}`))
+  })
+  let ran = Task.isolate(() => Task.scope(s => {
+    s->Task.spawn(() => { let _ = Http.serve(app, ~port) })
+    s->Task.spawn(() => {
+      while kept() < 4 { Task.sleep(~ms=5) }
+      panic("four files")
+    })
+  }))
+  Console.log((ran, kept()))
+  Ok()
+}
+"#;
+    let temp = workdir("formfilesgo-temp");
+    let env = [("TMPDIR", temp.to_str().unwrap())];
+    let server = Served::start_with("formfilesgo", source, &env);
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    let mut body = Vec::new();
+    for i in 0..5 {
+        body.extend_from_slice(
+            format!(
+                "--b\r\ncontent-disposition: form-data; name=\"f\"; filename=\"{i}\"\r\n\r\n{}\r\n",
+                "x".repeat(100_000)
+            )
+            .as_bytes(),
+        );
+    }
+    // Its end never comes.
+    let head = "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 1000000\r\n\
+                content-type: multipart/form-data; boundary=b\r\n\r\n";
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&body).unwrap();
+    let run = server.ended();
+    drop(stream);
+    assert_eq!(
+        (&*run.stdout, run.status),
+        ("(Error({message: \"four files\"}), 0)\n", 0),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn an_update_inside_its_own_panics_in_its_own_task() {
+    // Whether the lock was the task's own was kept for the thread, and the
+    // task could move to another one before it asked: the panic was lost, and
+    // the task ended as if it were cancelled. A turn is 20,000 steps, so some
+    // of these end theirs in between.
+    let run = run(
+        "updateinupdate",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let caught = Shared.make(0)
+  Task.scope(s => for t in 1 to 10_000 {
+    s->Task.spawn(() => {
+      let cell = Shared.make([1])
+      let mut x = 0
+      for i in 1 to 19_900 + t % 100 { x = x + i }
+      let r = Task.isolate(() => cell->Shared.update(_ => cell->Shared.update(w => w)))
+      if Result.isError(r) && x > 0 { let _ = caught->Shared.update(n => n + 1) }
+    })
+  })
+  Console.log(Shared.get(caught))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "10000\n"));
+}
+
+#[test]
 fn a_rate_limit_as_its_window_ends() {
     // A request that read the time just before the window ended, and got
     // the table after another had begun the next, emptied the counts.
@@ -33867,6 +34044,59 @@ fn a_server_at_its_connection_limit_loses_no_request() {
         let run = server.stop();
         assert_eq!(run.status, 0, "{}", run.stderr);
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_connection_whose_place_is_wanted_answers_what_has_come() {
+    // At the limit, a connection was told to close with its next answer, and
+    // the requests that its client had sent already were dropped.
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let slow = _ => {
+    Task.sleep(~ms=20)
+    Ok(Http.text("ok"))
+  }
+  let parts = _ => {
+    Task.sleep(~ms=20)
+    let (tx, rx) = Channel.bounded(4)
+    Ok(Http.stream(rx, ~headers=[("content-length", "2")], ~feed=() => {
+      tx->Channel.send(Bytes.fromString("o"))
+      tx->Channel.send(Bytes.fromString("k"))
+    }))
+  }
+  let app = Http.router()->Http.get("/", slow)->Http.get("/parts", parts)
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    // One connection at a time.
+    let server = limited_server("queuedlimit", source, 64, &[]);
+    let connect = |requests: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let time = Some(Duration::from_secs(30));
+        stream.set_read_timeout(time).unwrap();
+        stream.write_all(requests.as_bytes()).unwrap();
+        stream
+    };
+    let read = |mut stream: std::net::TcpStream| {
+        let mut answers = Vec::new();
+        stream.read_to_end(&mut answers).unwrap();
+        String::from_utf8(answers).unwrap()
+    };
+    for path in ["/", "/parts"] {
+        let get = format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n");
+        let first = connect(&get.repeat(20));
+        std::thread::sleep(Duration::from_millis(100));
+        let second = connect(&get.replace("host: x", "host: x\r\nconnection: close"));
+        let answers = read(first);
+        assert_eq!(answers.matches("HTTP/1.1 200 OK").count(), 20, "{answers}");
+        assert_eq!(answers.matches("connection: close").count(), 1, "{answers}");
+        assert!(read(second).ends_with("\r\n\r\nok"));
+    }
+    let run = server.stop();
+    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 /// A server over TLS, whose certificates are in `HEX_TLS_DIR`.

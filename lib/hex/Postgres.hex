@@ -1314,8 +1314,16 @@ let ending = (t: tx, commit: bool): (result<unit, Sql.sqlError>, bool) =>
 let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
   // Closes the connections in the pool once `close` was called: then, and
   // as each that was in use comes back.
-  let settle = () =>
-    if shut->Shared.get { pool->Sql.Pool.drain(Connection.close) }
+  let settle = () => Task.steady(() => {
+    if shut->Shared.get {
+      let idle = pool->Sql.Pool.drain
+      // A cancelled task closes them all without a goodbye.
+      Task.undoing(
+        () => idle->Array.forEach(Connection.close),
+        () => idle->Array.forEach(conn => Wire.end(conn.stream)),
+      )
+    }
+  })
   // Ends the use of a connection that is of no more use. Closed, not only
   // dropped: a `tx` kept somewhere may hold it still.
   let drop = (conn: Connection.t): unit => {

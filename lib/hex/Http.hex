@@ -410,9 +410,9 @@ let formFailure: formReader => int
 // `text`, at most so many bytes: 0 done, 1 too large, 2 unreadable, 3
 // read by a form already.
 let bodyLoad: (raw, int) => int
-// The temporary files of a request: one more kept, or with "" all of
-// them, forgotten.
-let temps: (raw, string) => array<string>
+// Whether a temporary file is removed once the request is answered: not
+// for a request that no server read.
+let keepsTemp: (raw, string) => bool
 // The status a refused body asks for (413, 415), recorded; 0 reads it.
 let refusal: (raw, int) => int
 // Writing an answer as it is made (T129, D104).
@@ -1131,14 +1131,6 @@ let tempPath = (): string => {
   Path.join([dir, `hex-upload-${Bytes.toHex(Crypto.randomBytes(16))}`])
 }
 
-// Removes the temporary files of a request's form, once its answer is
-// written (D205).
-let removeTemps = (raw: raw): unit => {
-  for path in temps(raw, "") {
-    let _ = Fs.remove(path)
-  }
-}
-
 let unmapped = (r: router<'e>, req: request, e: 'e): response where 'e: Show =>
   switch r.onError {
   | Some(toResponse) => toResponse(e)
@@ -1647,7 +1639,6 @@ pub let serve = (
     } else {
       reply(raw, req, res, None, head)
     }
-    removeTemps(raw)
   }
   let status = switch tls {
   | Some(context) => serveTlsRaw(port, context, respond)
@@ -1682,7 +1673,6 @@ pub(package) let serveLocal = (
     }
     let res = handle(req)
     reply(raw, req, res, None, req.method == "HEAD")
-    removeTemps(raw)
   }
   let _ = serveLocalRaw(port, announce, respond)
 }
@@ -2489,7 +2479,7 @@ pub module Request = {
               let path = tempPath()
               // A request that no server read has its body in memory, and
               // its files stay there: no answer would end a temporary one.
-              if Array.length(temps(req.raw, path)) == 0 {
+              if !keepsTemp(req.raw, path) {
                 spills = false
                 continue
               }

@@ -90,8 +90,9 @@ fn Shared.update<int>(v0: borrowed obj, v1: obj) -> i64 {
   v4: bool = not v3
   if v4 {
     dec v1
+    on panic dec v2
+    v6: unit = call Shared.again(v2)
     dec v2
-    v6: unit = call Shared.again()
     unwind
   } else {
     v8: unit = ()
@@ -111,8 +112,9 @@ fn Shared.modify<state, bool>(v0: borrowed obj, v1: obj) -> bool {
   v4: bool = not v3
   if v4 {
     dec v1
+    on panic dec v2
+    v6: unit = call Shared.again(v2)
     dec v2
-    v6: unit = call Shared.again()
     unwind
   } else {
     v8: unit = ()
@@ -196,14 +198,14 @@ extern fn drop(bool, obj)(v0: obj, v1: u64) -> unit {
   return v2
 }
 
-fn Shared.again() -> unit {
-  v0: bool = runtime hex_shared_reentered()
-  if v0 {
-    v1: obj = str1
-    on panic dec v1
-    panic v1 at 70:5
+fn Shared.again(v0: borrowed obj) -> unit {
+  v1: bool = runtime hex_shared_reentered(v0)
+  if v1 {
+    v2: obj = str1
+    on panic dec v2
+    panic v2 at 70:5
   } else {
-    v4: unit = ()
-    return v4
+    v5: unit = ()
+    return v5
   }
 }

@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 
 use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, ALIGN, RELEASE};
 use crate::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use crate::sync::{locals, Mutex, MutexGuard};
+use crate::sync::{Mutex, MutexGuard};
 use crate::task::Waker;
 
 /// Set in [`Cell::state`] while an update holds the lock; the bits below
@@ -136,9 +136,17 @@ fn owner() -> u64 {
 struct Guard {
     header: Header,
     cell: *mut Cell,
-    /// Whether it holds the lock: not when a cancellation stopped the
-    /// wait for it.
-    held: bool,
+    lock: Lock,
+}
+
+/// What came of asking for a cell's lock.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lock {
+    Held,
+    /// The task was cancelled before it got the lock.
+    Cancelled,
+    /// The task holds the lock already, and would wait for itself for good.
+    Own,
 }
 
 impl Cell {
@@ -178,7 +186,7 @@ unsafe extern "C" fn drop_guard(object: *mut Header, mode: u64) {
     // SAFETY: the guard holds a reference to its cell.
     unsafe {
         let cell = (*guard).cell;
-        if (*guard).held {
+        if (*guard).lock == Lock::Held {
             unlock(&*cell);
         }
         hex_dec(cell.cast());
@@ -282,9 +290,10 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 /// holds it. Gives the guard, whose release releases the lock. It holds
 /// nothing ([`hex_shared_holds`]) when the task is cancelled, before or
 /// while it waits, and the stdlib then unwinds; or when the task holds
-/// the lock already, and the stdlib then panics (R21). Steady code
-/// ([`crate::scope::hex_task_steady`]) of a cancelled task gets a lock that
-/// is free: it is giving back what it took, and would stop halfway.
+/// the lock already ([`hex_shared_reentered`]), and the stdlib then panics
+/// (R21). Steady code ([`crate::scope::hex_task_steady`]) of a cancelled
+/// task gets the lock, and waits for it as any other: it is giving back
+/// what it took, and would stop halfway.
 ///
 /// # Safety
 ///
@@ -293,13 +302,13 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
     // SAFETY: a live cell.
     let cell = unsafe { self::cell(object) };
-    let mut held = acquire(cell);
-    if held && crate::scope::cancelled() && !crate::task::is_steady() {
+    let mut lock = acquire(cell);
+    if lock == Lock::Held && crate::scope::cancelled() && !crate::task::is_steady() {
         // Cancelled before `f` runs: it never does.
         release(cell);
-        held = false;
+        lock = Lock::Cancelled;
     }
-    if held {
+    if lock == Lock::Held {
         begin_update(cell);
     }
     // SAFETY: a guard's size and drop function; it keeps a reference to
@@ -309,7 +318,7 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
         let guard = alloc_heap(std::mem::size_of::<Guard>() as u64, Some(drop_guard));
         let g = guard.cast::<Guard>();
         (&raw mut (*g).cell).write(object.cast());
-        (&raw mut (*g).held).write(held);
+        (&raw mut (*g).lock).write(lock);
         guard
     }
 }
@@ -322,7 +331,20 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_holds(guard: *mut Header) -> bool {
     // SAFETY: a live guard.
-    unsafe { (*guard.cast::<Guard>()).held }
+    unsafe { (*guard.cast::<Guard>()).lock == Lock::Held }
+}
+
+/// Whether `guard` holds nothing because its task holds the cell's lock
+/// already: an `update` or `modify` inside its own. The guard says so, not
+/// the thread: the task may go on in another one before it asks.
+///
+/// # Safety
+///
+/// `guard` must be a live guard.
+#[no_mangle]
+pub unsafe extern "C" fn hex_shared_reentered(guard: *mut Header) -> bool {
+    // SAFETY: a live guard.
+    unsafe { (*guard.cast::<Guard>()).lock == Lock::Own }
 }
 
 /// Puts `value` in the cell of `guard`, which holds its lock; `value` is
@@ -429,9 +451,8 @@ fn change(cell: &Cell, op: impl Fn(i64) -> Option<i64>) -> i64 {
     old
 }
 
-/// Takes the cell's lock, parking while others hold it; gives `false` if
-/// the task was cancelled first.
-fn acquire(cell: &Cell) -> bool {
+/// Takes the cell's lock, parking while others hold it.
+fn acquire(cell: &Cell) -> Lock {
     let owner = owner();
     if cell
         .lock
@@ -439,14 +460,10 @@ fn acquire(cell: &Cell) -> bool {
         .is_ok()
     {
         cell.holder.store(owner, Ordering::Relaxed);
-        return true;
+        return Lock::Held;
     }
     if cell.holder.load(Ordering::Relaxed) == owner {
-        // This task holds the lock already: it would wait for itself for
-        // good. The stdlib asks `hex_shared_reentered` next, and panics
-        // (R21).
-        REENTERED.with(|flag| flag.set(true));
-        return false;
+        return Lock::Own;
     }
     // The holder runs elsewhere and is likely done in a moment; with one
     // worker it is not running at all.
@@ -460,7 +477,7 @@ fn acquire(cell: &Cell) -> bool {
             for _ in 0..SPINS {
                 crate::sync::spin_loop();
                 if take_free(cell, owner) {
-                    return true;
+                    return Lock::Held;
                 }
             }
         }
@@ -482,7 +499,7 @@ fn acquire(cell: &Cell) -> bool {
                 ) {
                     Ok(_) => {
                         cell.holder.store(owner, Ordering::Relaxed);
-                        return true;
+                        return Lock::Held;
                     }
                     Err(now) => word = now,
                 }
@@ -502,12 +519,18 @@ fn acquire(cell: &Cell) -> bool {
             waiter
         };
         let woken = || waiter.turn.load(Ordering::Acquire) != WAITING;
-        let ready = if waiter.waker.is_some() {
-            crate::scope::park_until(woken)
-        } else {
+        let ready = if waiter.waker.is_none() {
             // Not a task of a scheduler: nothing can wake it.
             wait_until(woken);
             true
+        } else if crate::task::is_steady() {
+            // Cancelled or not, it waits for its turn.
+            while !woken() {
+                crate::task::park();
+            }
+            true
+        } else {
+            crate::scope::park_until(woken)
         };
         // The task that releases the lock wakes this one with the queue
         // locked: taking it here waits for that, so this task cannot end
@@ -515,10 +538,10 @@ fn acquire(cell: &Cell) -> bool {
         let queue = cell.queue();
         if !ready {
             give_up(cell, queue, &waiter);
-            return false;
+            return Lock::Cancelled;
         }
         match waiter.turn.load(Ordering::Acquire) {
-            HANDED => return true,
+            HANDED => return Lock::Held,
             _ => again = true,
         }
     }
@@ -571,20 +594,6 @@ fn take_free(cell: &Cell, owner: u64) -> bool {
         cell.holder.store(owner, Ordering::Relaxed);
     }
     taken
-}
-
-locals! {
-    /// Set by an `acquire` that found its own task holding the lock, until
-    /// the stdlib asks.
-    static REENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether the `hex_shared_lock` this thread just made was refused
-/// because its task already holds the cell's lock: an `update` or `modify`
-/// inside its own. Asked once, right after the lock.
-#[no_mangle]
-pub extern "C" fn hex_shared_reentered() -> bool {
-    REENTERED.with(|flag| flag.replace(false))
 }
 
 /// Marks the cell as updating and waits for the additions in progress.
@@ -698,7 +707,7 @@ mod tests {
                 (Duration::ZERO, FREED, 0, 0),
                 (FAIR * 2, HANDED, LOCKED, 42),
             ] {
-                assert!(acquire(cell));
+                assert_eq!(acquire(cell), Lock::Held);
                 let waiter = Arc::new(Waiter {
                     turn: AtomicU8::new(WAITING),
                     waker: None,
@@ -734,7 +743,7 @@ mod tests {
             let shared = hex_shared_make_word(0);
             let cell = self::cell(shared);
             for handed in [false, true] {
-                assert!(acquire(cell));
+                assert_eq!(acquire(cell), Lock::Held);
                 // Far from `FAIR` either way, however slow this test runs.
                 let now = Instant::now();
                 let since = if handed {

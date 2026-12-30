@@ -14310,3 +14310,29 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Dibuat:** seperti usulan, dengan test di `crates/hex-cli/tests/scripts.rs`.
   `parse_dependency` di `manifest.rs` membaca `hex.toml` milik dependency.
 - **Status:** diputuskan dan dibuat; belum di `main`.
+
+## [2026-12-30] D466. Batas waktu server untuk klien lambat, dan tugas yang dibatalkan di tengah `Shared`, transaksi, dan form
+- **Konteks:** temuan putaran kedua belas (stdlib dan runtime) yang aturannya
+  tidak ditulis di spec.
+  1. Server yang penuh menutup koneksi yang menunggu permintaan berikutnya,
+     juga kalau permintaannya sudah terkirim: 5 dari 20 yang terjawab.
+  2. Jawaban HTTP/2 untuk klien yang membaca pelan terpotong lima detik
+     sesudah kata terakhir klien.
+  3. Transaksi Postgres yang dibatalkan saat menunggu `Shared` milik tugas
+     lain meninggalkan koneksinya di pool dengan transaksi terbuka.
+  4. `Shared.update` di dalam `update`-nya sendiri kadang dikira tugas lain,
+     jadi tugasnya menunggu dirinya sendiri.
+  5. Panic di dalam transaksi dilaporkan dengan tempat di `Task.hex`.
+  6. File sementara sebuah form tertinggal kalau servernya dibatalkan.
+- **Yang dibuat:**
+  1. Permintaan yang sudah terkirim dijawab dulu, paling lama 5 detik; klien
+     yang tidak berhenti mengirim tetap ditutup.
+  2. Koneksi ditutup kalau semuanya sudah diambil, atau kalau klien tidak
+     mengambil apa pun selama satu menit.
+  3. Kode stdlib yang membereskan sesuatu (`Task.steady`) tetap menunggu
+     `Shared` itu, bukan berhenti di sana.
+  4. Kunci sebuah `Shared` menyebut tugas pemegangnya, jadi `update` di dalam
+     `update`-nya sendiri selalu panic yang jelas.
+  5. Panic itu dilaporkan di tempat aslinya.
+  6. Server menghapusnya sendiri, juga saat dibatalkan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

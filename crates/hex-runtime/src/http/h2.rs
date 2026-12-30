@@ -633,7 +633,7 @@ pub(super) fn serve(
 /// written at `since`: for a moment, and as long as the client's side has not
 /// taken all of it, as over a slow line.
 fn is_on_its_way(since: Instant, stream: &TcpStream) -> bool {
-    since.elapsed() < ON_ITS_WAY || crate::system::is_unsent(stream)
+    since.elapsed() < ON_ITS_WAY || crate::system::unsent(stream) > 0
 }
 
 /// Closes a connection without a stream for a new one. GOAWAY names the last

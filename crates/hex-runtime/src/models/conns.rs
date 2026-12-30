@@ -165,6 +165,34 @@ fn a_connection_answers_as_a_server_wants_its_place() {
     });
 }
 
+/// A client that sent its next requests already has them answered first, for
+/// a while, as a server waits for the place.
+#[test]
+fn a_connection_with_more_requests_closes_after_them() {
+    model(2, || {
+        let reactor = running();
+        let connection = idle(open(), Cancel::default());
+        let busy = open();
+        connection.end();
+        run(|| {
+            spawn(move || {
+                // One that a server waits for is asked at every answer.
+                if connection.closes_unless(|| true) {
+                    panic!("closed before its time");
+                }
+                clock::advance(QUEUED);
+                if !connection.closes_unless(|| true) {
+                    assert!(waits_in_vain(&connection));
+                }
+            });
+            assert!(place().is_some());
+        });
+        nobody_waits();
+        drop(busy);
+        drop(reactor);
+    });
+}
+
 /// The next answer closes its connection, but takes its time: the server asks
 /// one that turns idle meanwhile.
 #[test]

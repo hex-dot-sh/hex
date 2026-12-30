@@ -97,6 +97,10 @@ const LEAVING: u64 = u64::MAX;
 /// Also how long a server waits for one that closes after its answer.
 const PATIENCE: Duration = Duration::from_millis(500);
 
+/// How long a connection whose place is wanted goes on answering requests
+/// that its client had sent already.
+const QUEUED: Duration = Duration::from_secs(5);
+
 fn epoch() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     *EPOCH.get_or_init(clock)
@@ -371,6 +375,9 @@ pub struct Idle {
     /// `None` once it lingers without one.
     slot: Cell<Option<Slot>>,
     last: Cell<bool>,
+    /// Since when its place is wanted while requests that had come were
+    /// answered.
+    wanted: Cell<Option<Instant>>,
     /// Ends the server's wait for one that closes after its answer.
     late: Cell<Option<crate::reactor::Alarm>>,
 }
@@ -391,6 +398,7 @@ pub fn idle(mut slot: Slot, cancel: Cancel) -> Idle {
         state,
         slot: Cell::new(Some(slot)),
         last: Cell::new(false),
+        wanted: Cell::new(None),
         late: Cell::new(None),
     }
 }
@@ -464,6 +472,23 @@ impl Idle {
     /// Whether the connection was told to close after an answer.
     pub fn is_last(&self) -> bool {
         self.last.get()
+    }
+
+    /// [`Idle::closes`] for a connection whose client may have sent the next
+    /// requests already, which `more` says: those are answered first. A
+    /// client that never stops sending is told in the end ([`QUEUED`]).
+    pub fn closes_unless(&self, more: impl FnOnce() -> bool) -> bool {
+        // Mostly no server waits, and then there is nothing to look for.
+        if !self.last.get() && WANTED.load(Ordering::Relaxed) == 0 {
+            self.wanted.set(None);
+            return false;
+        }
+        let since = self.wanted.get().unwrap_or_else(clock);
+        self.wanted.set(Some(since));
+        if clock() - since < QUEUED && more() {
+            return false;
+        }
+        self.closes()
     }
 
     /// Whether the connection is to close after the answer it is about to

@@ -416,23 +416,24 @@ pub module Pool = {
     p.places->Channel.send(())
   }
 
-  // Takes the open connections that no one holds out of the pool, and gives
-  // each to `close`.
-  pub(package) let drain = (p: pool<'c>, close: 'c => unit): unit =>
-    Task.steady(() => {
-      while p.freed->Channel.borrow != None {
-        let idle = p.unheld->Channel.borrow
-        switch idle {
-        | Some(c) => {
-          close(c)
-          let _ = p.idle->Channel.giveBack(c, ~keep=false)
-        }
-        | None => ()
-        }
-        let _ = p.places->Channel.giveBack((), ~keep=true)
-        if Option.isNone(idle) { break }
+  // Takes the open connections that no one holds out of the pool, for the
+  // caller to close. It waits for nothing, so a cancelled task ends it too.
+  pub(package) let drain = (p: pool<'c>): array<'c> => Task.steady(() => {
+    let mut taken = []
+    while p.freed->Channel.borrow != None {
+      let idle = p.unheld->Channel.borrow
+      switch idle {
+      | Some(c) => {
+        let _ = p.idle->Channel.giveBack(c, ~keep=false)
+        taken->Array.push(c)
       }
-    })
+      | None => ()
+      }
+      let _ = p.places->Channel.giveBack((), ~keep=true)
+      if Option.isNone(idle) { break }
+    }
+    taken
+  })
 
   /**
   `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
