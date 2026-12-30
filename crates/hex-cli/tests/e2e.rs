@@ -23951,6 +23951,25 @@ fn queries_read_what_they_write_themselves() {
 }
 
 #[test]
+fn queries_compare_a_uuid_as_its_text() {
+    // `query_cases/uuids.hex` on SQLite, which stores a UUID as text. On
+    // PostgreSQL (`postgres_and_sqlite_read_what_a_query_writes`) a string
+    // that is no UUID was an error of the database, and one in capitals was
+    // equal (D448).
+    let dir = workdir("queryuuids");
+    std::fs::write(dir.join("uuids.hex"), include_str!("query_cases/uuids.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Uuids.differences(db, Uuids.sqliteTables) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "216 conditions on a UUID\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn queries_write_limited_rows() {
     // T240 (D182 (b)): the rows of `query_cases/limited.hex` on SQLite:
     // `update` and `delete` after `sortBy`, `take` and `skip`, written by

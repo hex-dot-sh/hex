@@ -32,7 +32,7 @@ people->Query.sortBy(p => p.name == me, Query.Desc)->Query.count
 
 people->Query.sortBy(p => p.name == me, Query.Desc)->Query.take(n)->Query.count
   params:   me, n
-  Postgres: select count(*) from (select 1 from "people" order by "name" = $1::text desc limit greatest($2::bigint, 0)) as "q"
-  inside:   select (select count(*) from (select 1 from "people" order by "name" = $<1>::text desc limit greatest($<2>::bigint, 0)) as "q") as "value", 0 as "#order"
-  SQLite:   select count(*) from (select 1 from "people" order by "name" = ?1 desc limit max(?2, 0)) as "q"
-  inside:   select (select count(*) from (select 1 from "people" order by "name" = ?<1> desc limit max(?<2>, 0)) as "q") as "value", 0 as "#order"
+  Postgres: select count(*) from (select 1 from "people" order by ("name" = $1::text) desc limit greatest($2::bigint, 0)) as "q"
+  inside:   select (select count(*) from (select 1 from "people" order by ("name" = $<1>::text) desc limit greatest($<2>::bigint, 0)) as "q") as "value", 0 as "#order"
+  SQLite:   select count(*) from (select 1 from "people" order by ("name" = ?1) + 0 desc limit max(?2, 0)) as "q"
+  inside:   select (select count(*) from (select 1 from "people" order by ("name" = ?<1>) + 0 desc limit max(?<2>, 0)) as "q") as "value", 0 as "#order"

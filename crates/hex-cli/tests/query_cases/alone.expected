@@ -6,3 +6,6 @@
 [1]
 ["B"]
 ["B"]
+[{id: 1, half: 0.5, ended: None, stage: Some(1), hidden: false}]
+[{id: 1, half: 0.5, ended: None, stage: Some(1), hidden: false}]
+[3, 2, 1] Some(3) [3, 2, 1] [1, 3, 2]

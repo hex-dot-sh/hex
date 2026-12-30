@@ -514,6 +514,32 @@ alter table "__hex_new_t" rename to "t";
 }
 
 #[test]
+fn a_date_that_is_a_key_changes_with_what_references_it() {
+    // A key and what references it lose their microseconds one after the
+    // other. In between Postgres found no key for the rows that had some, so
+    // the migration to `timestamptz(3)` failed.
+    let program = schema(&[
+        ("ev", "", "@primary at: Date.t, name: string"),
+        ("note", "", "@primary id: int, @references(r_ev) ev: Date.t"),
+        ("other", "", "@primary id: int, at: Date.t"),
+    ]);
+    let mut old = snapshot(&program, &Postgres);
+    for column in old.tables.iter_mut().flat_map(|t| &mut t.columns) {
+        if column.ty == "timestamptz(3)" {
+            column.ty = "timestamptz".to_string();
+        }
+    }
+    let diff = migrate::diff(&old, &snapshot(&program, &Postgres), &Renames::default());
+    insta::assert_snapshot!(migrate::write(&Postgres, &diff), @r#"
+alter table "note" drop constraint "note_ev_fkey";
+alter table "ev" alter column "at" type timestamptz(3) using date_trunc('milliseconds', "at")::timestamptz(3);
+alter table "note" alter column "ev" type timestamptz(3) using date_trunc('milliseconds', "ev")::timestamptz(3);
+alter table "other" alter column "at" type timestamptz(3) using date_trunc('milliseconds', "at")::timestamptz(3);
+alter table "note" add constraint "note_ev_fkey" foreign key ("ev") references "ev" ("at");
+"#);
+}
+
+#[test]
 fn a_counter_goes_on_after_the_rows_that_are_there() {
     // `@autoIncrement` on a filled table: Postgres starts to count at 1.
     // The names are quoted in SQL and again in the text that names them.

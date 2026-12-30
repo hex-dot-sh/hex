@@ -12,7 +12,7 @@ orders
     user: users->Query.find(u => u.id == o.userId),
   })
   params:   userId
-  Postgres: select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = $1::uuid order by "orders"."created_at" desc limit 20
+  Postgres: select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end order by "orders"."created_at" desc limit 20
   SQLite:   select "orders"."id", "orders"."total", "j1"."id", "j1"."id", "j1"."email", "j1"."name", "j1"."status", "j1"."manager_id" from "orders" inner join "users" as "j1" on "j1"."id" = "orders"."user_id" where "orders"."user_id" = ?1 order by "orders"."created_at" desc limit 20
 
 orders->Query.map(o => (o.id, coupons->Query.find(c => Some(c.id) == o.couponId)))

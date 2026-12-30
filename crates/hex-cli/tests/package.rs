@@ -4175,7 +4175,8 @@ fn postgres_and_sqlite_write_the_same_limited_rows() {
 fn postgres_and_sqlite_read_what_a_query_writes() {
     // `query_cases/alone.hex` by one program on PostgreSQL and on SQLite,
     // the same lines, which `queries_read_what_they_write_themselves` in
-    // `e2e.rs` checks on SQLite alone. Then what only PostgreSQL has: a
+    // `e2e.rs` checks on SQLite alone, and the conditions on a UUID of
+    // `query_cases/uuids.hex`. Then what only PostgreSQL has: a
     // `bytea` written with `bytea_output = 'escape'`, and a time further
     // than a `Date.t` goes. It runs when `HEX_TEST_POSTGRES` is the URL of a
     // server, as `scripts/postgres.sh` sets it.
@@ -4199,6 +4200,7 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
     Console.log(`SQLite: ${b}`)
   }
   for line in a { Console.log(line) }
+  for line in try Uuids.differences(pg, Uuids.postgresTables) { Console.log(line) }
   try pg->Sql.executeMultiple("drop table if exists bodies; create table bodies (id bigint primary key, raw bytea not null, at timestamptz(3) not null)")
   let raw = Bytes.fromString("\\x41 \u{0}\u{1f}~é")
   let _ = try pg->Query.run(Query.insert(bodies, {id: 1, raw, at: Date.fromTime(0)}))
@@ -4220,6 +4222,7 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
         &[
             ("src/main.hex", main),
             ("src/alone.hex", include_str!("query_cases/alone.hex")),
+            ("src/uuids.hex", include_str!("query_cases/uuids.hex")),
         ],
     );
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
@@ -4245,7 +4248,7 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
         format!(
-            "{}Ok([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
+            "{}216 conditions on a UUID\nOk([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
              further than a date goes)\n",
             include_str!("query_cases/alone.expected")
         )

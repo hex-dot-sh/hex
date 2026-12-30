@@ -78,5 +78,5 @@ people->Query.map(p => p)
 
 people->Query.filter(p => p.id == who.id && p.nick == who.nick)
   params:   who.id, who.nick
-  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("id" = $1::uuid) and ("nick" is not distinct from $2::text)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) and ("nick" is not distinct from $2::text)
   SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ("id" = ?1) and ("nick" is ?2)

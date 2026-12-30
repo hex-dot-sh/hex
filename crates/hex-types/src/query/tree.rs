@@ -280,6 +280,8 @@ pub struct Order {
     pub nullable: bool,
     /// Whether it is a string, sorted by bytes.
     pub bytes: bool,
+    /// Whether it is a `bool`.
+    pub truth: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -331,7 +333,7 @@ pub enum Expr {
     AtLeastZero(Box<Expr>),
     /// A UUID as text, for the functions of strings.
     UuidText(Box<Expr>),
-    /// Text as a UUID: a string of a query value compared with a UUID key
+    /// Text as a UUID, NULL when it is none: a string compared with a UUID key
     /// (T181).
     AsUuid(Box<Expr>),
     /// `value in (select ...)`, or `(a, b) in (select ...)`: the rows an

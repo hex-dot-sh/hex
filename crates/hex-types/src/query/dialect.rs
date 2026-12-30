@@ -121,9 +121,21 @@ pub trait Dialect {
         value.to_string()
     }
 
-    /// Text as a UUID (T181).
+    /// Text as a UUID, NULL when it is none (T181).
     fn as_uuid(&self, value: &str) -> String {
         value.to_string()
+    }
+
+    /// Whether the text `value` is a UUID as [`Dialect::uuid_text`] writes
+    /// it, or `None` where a UUID is stored as that text and any other
+    /// compares with it.
+    fn is_uuid(&self, _value: &str) -> Option<String> {
+        None
+    }
+
+    /// The `bool` `written` as a key of `order by`.
+    fn truth_order(&self, written: &str) -> String {
+        written.to_string()
     }
 
     /// Whether the select `inner` has a row, as a select of one `bool`.
@@ -250,7 +262,13 @@ impl Dialect for Postgres {
     }
 
     fn as_uuid(&self, value: &str) -> String {
-        format!("{value}::uuid")
+        let is = self.is_uuid(value).unwrap_or_default();
+        format!("case when {is} then {value}::uuid end")
+    }
+
+    fn is_uuid(&self, value: &str) -> Option<String> {
+        let uuid = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+        Some(format!("{value} ~ '{uuid}'"))
     }
 
     fn uuid_text(&self, value: &str) -> String {
@@ -306,6 +324,12 @@ impl Dialect for Sqlite {
     fn same_name(&self, a: &str, b: &str) -> bool {
         // Also between quotes, for the letters of ASCII.
         a.eq_ignore_ascii_case(b)
+    }
+
+    fn truth_order(&self, written: &str) -> String {
+        // SQLite works out `1 is null` and `0 and x` as it reads them, and
+        // takes a number in `order by` for the place of a column.
+        format!("{written} + 0")
     }
 
     fn column_type(&self, column: &Column) -> String {

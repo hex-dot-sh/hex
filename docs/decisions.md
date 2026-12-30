@@ -13893,3 +13893,20 @@ dijawab D377 (`0.1.0-pre.1`).
   situ. Tanpa tipe yang diharapkan, record dicari dari fieldnya seperti dulu.
 - **Pilihan lain:** tetap menolak, dan meminta `let x: step = {...}` lebih dulu.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D448. UUID di query dibandingkan sebagai teksnya
+- **Konteks:** kolom `@uuid` adalah `string` di Hex dan `uuid` di Postgres. Di
+  Postgres `u.id == teks` menjadi `Error` kalau `teks` bukan UUID, misalnya dari
+  alamat `/users/abc`, dan UUID berhuruf besar dianggap sama. Di SQLite dan di
+  array string itu tidak sama dengan UUID mana pun.
+- **Yang dibuat:** string dari program diperiksa dulu di SQL
+  (`case when $1 ~ '^[0-9a-f]{8}-...$' then $1::uuid end`). Kuncinya tetap
+  dibandingkan sebagai `uuid`, jadi indeksnya tetap dipakai. Kolom teks yang
+  dibandingkan dengan kolom UUID, di luar `Query.find`, memakai teks dari UUID
+  itu. `Query.insert` dan `Query.update` dengan string yang bukan UUID tetap
+  `Error`, karena tidak ada yang bisa disimpan.
+- **Akibatnya:** SQL untuk Postgres lebih panjang di setiap pencarian lewat
+  UUID. Lama satu pencarian tidak berubah di atas derau pengukuran.
+- **Pilihan lain:** tetap `Error` (program harus memeriksa sendiri), atau tipe
+  `Uuid` sendiri (fitur baru, di luar v0.1).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

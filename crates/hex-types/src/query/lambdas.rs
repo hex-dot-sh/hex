@@ -240,6 +240,7 @@ impl Cx<'_> {
                 desc: false,
                 nullable: false,
                 bytes: false,
+                truth: false,
             }],
             limit: None,
             offset: None,
@@ -401,12 +402,12 @@ impl Cx<'_> {
             alias: alias.clone(),
             column: key,
         };
-        let (on_key, on_other) = same_type(&present, &kind, &other, &ok);
-        // A string of a query value is text, also when it holds a UUID.
-        let on_other = match (&kind.base, &ok.base, on_other) {
-            (Base::Uuid, Base::String, e @ Expr::Param(..)) => e,
-            (Base::Uuid, Base::String, e) => Expr::AsUuid(Box::new(e)),
-            (_, _, e) => e,
+        let (on_key, on_other) = match (&kind.base, &ok.base, &other) {
+            // The key as it is, so that its index finds the row.
+            (Base::Uuid, Base::String, e) if !matches!(e, Expr::Param(..)) => {
+                (present.clone(), Expr::AsUuid(Box::new(other.clone())))
+            }
+            _ => same_type(&present, &kind, &other, &ok),
         };
         let joining = self.joining.as_mut().ok_or(Failed)?;
         joining.joins.push(Join {
@@ -1346,14 +1347,39 @@ struct Scope<'n> {
     body: &'n Node,
 }
 
-/// `a` and `b`, a parameter given the type of the other side where they
-/// differ only as a string and a UUID.
+/// `a` and `b`, which are compared, as one type where they differ only as a
+/// string and a UUID.
 fn same_type(a: &Expr, ak: &Kind, b: &Expr, bk: &Kind) -> (Expr, Expr) {
-    let retype = |e: &Expr, other: &Kind| match (e, &other.base) {
-        (Expr::Param(i, Base::String), Base::Uuid) => Expr::Param(*i, Base::Uuid),
-        _ => e.clone(),
-    };
-    (retype(a, bk), retype(b, ak))
+    match (&ak.base, &bk.base) {
+        (Base::Uuid, Base::String) => uuid_and_text(a, b),
+        (Base::String, Base::Uuid) => {
+            let (b, a) = uuid_and_text(b, a);
+            (a, b)
+        }
+        _ => (a.clone(), b.clone()),
+    }
+}
+
+/// A UUID is a `string` to the program, equal to the text it is written as
+/// and to no other: as a UUID, `text` would be an error when it is none,
+/// and its capitals would not count. A parameter says at run time which it
+/// is, and `super::sql` writes the comparison for both.
+fn uuid_and_text(uuid: &Expr, text: &Expr) -> (Expr, Expr) {
+    match text {
+        Expr::Param(i, Base::String) => (uuid.clone(), Expr::Param(*i, Base::Uuid)),
+        Expr::Null => (uuid.clone(), Expr::Null),
+        Expr::Literal(Literal::String(s)) if is_uuid(s) => (uuid.clone(), text.clone()),
+        _ => (Expr::UuidText(Box::new(uuid.clone())), text.clone()),
+    }
+}
+
+/// Whether `text` is a UUID as a database writes it.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && (text.bytes().enumerate()).all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => matches!(c, b'0'..=b'9' | b'a'..=b'f'),
+        })
 }
 
 fn bool_kind() -> Kind {
@@ -1493,6 +1519,7 @@ fn order_by(expr: Expr, kind: &Kind, desc: bool) -> Order {
         desc,
         nullable: kind.nullable,
         bytes: kind.base == Base::String,
+        truth: kind.base == Base::Bool,
     }
 }
 

@@ -1,0 +1,103 @@
+// A UUID is a string to the program, so each condition on one finds the rows
+// that `Array.filter` finds with the same lambda, for a string that is a UUID,
+// one in capitals, one that is none, and a column that holds any text.
+// `differences` gives the conditions that do not, and how many there were, on
+// SQLite (`e2e.rs`) and on PostgreSQL (`package.rs`, through
+// `scripts/postgres.sh`), which has a type for UUIDs.
+
+@deriving(Query.Table)
+@name("uuid_all")
+type user = {@primary @uuid id: string, @uuid boss?: string, by: string, nick?: string}
+
+pub let postgresTables =
+  "drop table if exists uuid_all; create table uuid_all (id uuid primary key, boss uuid, by text collate \"C\" not null, nick text collate \"C\")"
+
+pub let sqliteTables =
+  "create table uuid_all (id text primary key, boss text, by text not null, nick text)"
+
+let one = "0ab00000-0000-4000-8000-000000000001"
+let two = "0ab00000-0000-4000-8000-000000000002"
+let six = "6ab00000-0000-4000-8000-000000000006"
+let rows: array<user> = [
+  {id: one, by: one, boss: two, nick: two},
+  {id: two, by: "nobody"},
+  {id: six, by: String.toUpperCase(six), boss: six, nick: "x"},
+]
+
+let ids = (users: array<user>): string =>
+  users->Array.map(u => u.id->String.unsafeSlice(35, 36))->Array.join("")
+
+pub let differences = (db: Sql.t<'d>, tables: string): result<array<string>, Sql.sqlError> => {
+  try db->Sql.executeMultiple(tables)
+  for r in rows {
+    let _ = try db->Query.run(Query.insert(uuid_all, {id: r.id, boss: ?r.boss, by: r.by, nick: ?r.nick}))
+  }
+  // A `boss` left out is a new UUID.
+  try db->Sql.executeMultiple("update uuid_all set boss = null where by = 'nobody'")
+  let count = Shared.make(0)
+  let wrong = Shared.make([])
+  let both = (name: string, f: user => bool, q: Query.query<user>): unit => {
+    let want = ids(rows->Array.filter(f))
+    let got = switch db->Query.all(q->Query.sortBy(u => u.id, Query.Asc)) {
+    | Ok(users) => ids(users)
+    | Error(e) => Sql.message(e)
+    }
+    let _ = count->Shared.update(n => n + 1)
+    if want != got { let _ = wrong->Shared.update(all => Array.concat(all, [`${name}: ${want}, not ${got}`])) }
+  }
+  for text in [one, two, six, String.toUpperCase(six), "", "0ab", "abc", "z", "7", `${one} `, `{${one}}`, `${one}\n`, "0ab00000000040008000000000000001"] {
+    let n = text->String.replaceAll("\n", "\\n")
+    both(`== ${n}`, u => u.id == text, uuid_all->Query.filter(u => u.id == text))
+    both(`!= ${n}`, u => u.id != text, uuid_all->Query.filter(u => u.id != text))
+    both(`not == ${n}`, u => !(u.id == text), uuid_all->Query.filter(u => !(u.id == text)))
+    both(`not != ${n}`, u => !(u.id != text), uuid_all->Query.filter(u => !(u.id != text)))
+    both(`< ${n}`, u => u.id < text, uuid_all->Query.filter(u => u.id < text))
+    both(`<= ${n}`, u => u.id <= text, uuid_all->Query.filter(u => u.id <= text))
+    both(`${n} < `, u => text < u.id, uuid_all->Query.filter(u => text < u.id))
+    both(`${n} >= `, u => text >= u.id, uuid_all->Query.filter(u => text >= u.id))
+    both(`${n} == or`, u => text == u.id || u.by == "nobody", uuid_all->Query.filter(u => text == u.id || u.by == "nobody"))
+    both(`${n} != and`, u => text != u.id && u.by != "nobody", uuid_all->Query.filter(u => text != u.id && u.by != "nobody"))
+    let some = Some(text)
+    both(`boss == Some ${n}`, u => u.boss == some, uuid_all->Query.filter(u => u.boss == some))
+    both(`boss != Some ${n}`, u => u.boss != some, uuid_all->Query.filter(u => u.boss != some))
+    both(`boss == Some( ${n})`, u => u.boss == Some(text), uuid_all->Query.filter(u => u.boss == Some(text)))
+    both(`boss != Some( ${n})`, u => u.boss != Some(text), uuid_all->Query.filter(u => u.boss != Some(text)))
+    both(`nick == Some( ${n})`, u => u.nick == Some(text), uuid_all->Query.filter(u => u.nick == Some(text)))
+  }
+  let none: option<string> = None
+  both("boss == none", u => u.boss == none, uuid_all->Query.filter(u => u.boss == none))
+  both("boss != none", u => u.boss != none, uuid_all->Query.filter(u => u.boss != none))
+  both("boss == None", u => u.boss == None, uuid_all->Query.filter(u => u.boss == None))
+  both("boss != None", u => u.boss != None, uuid_all->Query.filter(u => u.boss != None))
+  both("id == by", u => u.id == u.by, uuid_all->Query.filter(u => u.id == u.by))
+  both("id != by", u => u.id != u.by, uuid_all->Query.filter(u => u.id != u.by))
+  both("id < by", u => u.id < u.by, uuid_all->Query.filter(u => u.id < u.by))
+  both("by < id", u => u.by < u.id, uuid_all->Query.filter(u => u.by < u.id))
+  both("boss == nick", u => u.boss == u.nick, uuid_all->Query.filter(u => u.boss == u.nick))
+  both("boss != nick", u => u.boss != u.nick, uuid_all->Query.filter(u => u.boss != u.nick))
+  both("boss == Some(id)", u => u.boss == Some(u.id), uuid_all->Query.filter(u => u.boss == Some(u.id)))
+  both("nick == boss", u => u.nick == u.boss, uuid_all->Query.filter(u => u.nick == u.boss))
+  both("nick == Some(id)", u => u.nick == Some(u.id), uuid_all->Query.filter(u => u.nick == Some(u.id)))
+  both("lit", u => u.id == "0ab00000-0000-4000-8000-000000000001", uuid_all->Query.filter(u => u.id == "0ab00000-0000-4000-8000-000000000001"))
+  both("lit <", u => u.id < "0ab00000-0000-4000-8000-000000000002", uuid_all->Query.filter(u => u.id < "0ab00000-0000-4000-8000-000000000002"))
+  both("lit no", u => u.id < "6", uuid_all->Query.filter(u => u.id < "6"))
+  both("lit cap", u => u.id == "0AB00000-0000-4000-8000-000000000001", uuid_all->Query.filter(u => u.id == "0AB00000-0000-4000-8000-000000000001"))
+  // A row looked up by its key, with text that may be no UUID.
+  for text in [one, "nobody", String.toUpperCase(six)] {
+    let found = try db->Query.all(uuid_all->Query.map(u => (u.by, uuid_all->Query.find(o => o.id == text))))
+    let _ = count->Shared.update(n => n + 1)
+    for (by, other) in found {
+      if other->Option.isSome != (text == one) {
+        let _ = wrong->Shared.update(all => Array.concat(all, [`find ${text} from ${by}: ${other}`]))
+      }
+    }
+  }
+  let found = try db->Query.all(uuid_all->Query.map(u => (u.by, uuid_all->Query.find(o => o.id == u.by))))
+  let _ = count->Shared.update(n => n + 1)
+  for (by, other) in found {
+    if other->Option.isSome != (by == one) {
+      let _ = wrong->Shared.update(all => Array.concat(all, [`find by ${by}: ${other}`]))
+    }
+  }
+  Ok(Array.concat(wrong->Shared.get, [`${count->Shared.get} conditions on a UUID`]))
+}

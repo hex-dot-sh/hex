@@ -497,6 +497,13 @@ fn base_type(ty: &str) -> &str {
     }
 }
 
+/// Whether a column that goes from the type `old` to `new` has the values it
+/// had, so that one that references it and has not changed yet still finds
+/// them. A date may lose its microseconds.
+fn same_values(old: &str, new: &str) -> bool {
+    base_type(old) == base_type(new) && (old, new) != DATES
+}
+
 /// The value of the column `c`, quoted already, of the Postgres type `old`
 /// as one of `new`. Between some types Postgres has no cast, and refuses
 /// the statement also when the table is empty: those go through their
@@ -711,7 +718,7 @@ impl Diff {
             .and_then(|t| t.column(&r.column))
             .filter(|c| c.primary);
         match (before, after) {
-            (Some(a), Some(b)) => base_type(&a.ty) == base_type(&b.ty),
+            (Some(a), Some(b)) => same_values(&a.ty, &b.ty),
             _ => false,
         }
     }
@@ -751,7 +758,7 @@ fn loose_references(diff: &Diff) -> Loose {
             let key = diff.renames.reference(&diff.old, r);
             let goes = !diff.key_stays(&key)
                 || after.is_some_and(|a| {
-                    a.references.as_ref() != Some(&key) || base_type(&a.ty) != base_type(&c.ty)
+                    a.references.as_ref() != Some(&key) || !same_values(&c.ty, &a.ty)
                 });
             // A table takes a reference to itself with it.
             if goes && (now.is_some() || r.table != t.name) {

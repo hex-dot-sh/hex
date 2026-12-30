@@ -222,7 +222,9 @@ impl<'d> Writer<'d> {
     fn alone(&self, expr: &Expr, kind: &Kind, inner: bool) -> Out {
         let mut written = self.expr(expr)?;
         let untyped = matches!(expr, Expr::Null | Expr::Literal(Literal::String(_)));
-        if number(expr).is_some() || (inner && untyped) {
+        // The function that reads a date needs its type too.
+        let typed = inner || kind.base == Base::Date;
+        if number(expr).is_some() || (typed && untyped) {
             written = self.d.typed(&written, &kind.base);
         }
         let text = kind.base == Base::String || matches!(expr, Expr::UuidText(_));
@@ -260,7 +262,7 @@ impl<'d> Writer<'d> {
                     if join.inner { "inner" } else { "left" },
                     self.d.quote(&join.table),
                     self.d.quote(&join.alias),
-                    self.expr(&join.on)?
+                    self.condition(&join.on)?
                 ));
             }
             sql.push_str(&self.filters(&select.filters)?);
@@ -294,6 +296,8 @@ impl<'d> Writer<'d> {
                     let from = self.d.quote(select.from.name());
                     format!("{from}.{}", self.d.quote(name))
                 }
+                Expr::Column(_) | Expr::Joined { .. } => self.expr(&o.expr)?,
+                expr if o.truth => self.d.truth_order(&self.operand(expr)?),
                 expr => self.expr(expr)?,
             };
             if o.bytes {
@@ -323,12 +327,36 @@ impl<'d> Writer<'d> {
         let mut parts = Vec::new();
         for f in filters {
             parts.push(if filters.len() > 1 {
-                self.operand(f)?
+                self.condition_operand(f)?
             } else {
-                self.expr(f)?
+                self.condition(f)?
             });
         }
         Ok(format!(" where {}", parts.join(" and ")))
+    }
+
+    /// `expr` as the condition that chooses rows, where NULL chooses as few
+    /// as false does.
+    fn condition(&self, expr: &Expr) -> Out {
+        match expr {
+            Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), a, b) => Ok(format!(
+                "{} {} {}",
+                self.condition_operand(a)?,
+                written(*op),
+                self.condition_operand(b)?
+            )),
+            _ => match self.with_uuid(expr, true)? {
+                Some(written) => Ok(written),
+                None => self.expr(expr),
+            },
+        }
+    }
+
+    fn condition_operand(&self, expr: &Expr) -> Out {
+        match expr {
+            Expr::Binary(..) => Ok(format!("({})", self.condition(expr)?)),
+            _ => self.operand(expr),
+        }
     }
 
     /// A column the program reads, as the dialect gives a value of `kind`.
@@ -412,7 +440,61 @@ impl<'d> Writer<'d> {
         })
     }
 
+    /// The comparison `expr` of a UUID with a parameter of the program, any
+    /// string, where the database has a type for UUIDs. As a UUID the
+    /// parameter is NULL when it is none, which finds a row by its index;
+    /// the rest of the condition is what the comparison is then, unless
+    /// NULL is as good as false there (`choosing`).
+    fn with_uuid(&self, expr: &Expr, choosing: bool) -> Result<Option<String>, Unsupported> {
+        let (Expr::Binary(_, a, b) | Expr::Same { a, b, .. }) = expr else {
+            return Ok(None);
+        };
+        let (n, uuid, first) = match (&**a, &**b) {
+            (Expr::Param(n, Base::Uuid), uuid) => (n, uuid, false),
+            (uuid, Expr::Param(n, Base::Uuid)) => (n, uuid, true),
+            _ => return Ok(None),
+        };
+        let text = self.expr(&Expr::Param(*n, Base::String))?;
+        let Some(is) = self.d.is_uuid(&text) else {
+            return Ok(None);
+        };
+        let uuid = self.operand(uuid)?;
+        let of_text = self.d.as_uuid(&text);
+        let pair = |uuid: &str, op: &str, text: &str| match first {
+            true => format!("{uuid} {op} {text}"),
+            false => format!("{text} {op} {uuid}"),
+        };
+        Ok(Some(match expr {
+            Expr::Binary(BinaryOp::Eq, ..) if choosing => pair(&uuid, "=", &of_text),
+            Expr::Binary(BinaryOp::Eq, ..) => {
+                format!("{} and {is}", pair(&uuid, "=", &of_text))
+            }
+            Expr::Binary(BinaryOp::Ne, ..) => {
+                format!("{} or not ({is})", pair(&uuid, "<>", &of_text))
+            }
+            Expr::Binary(op, ..) => {
+                let as_text = self.d.bytes_order(&self.d.uuid_text(&uuid));
+                format!(
+                    "({is} and {}) or (not ({is}) and {})",
+                    pair(&uuid, written(*op), &of_text),
+                    pair(&as_text, written(*op), &text)
+                )
+            }
+            Expr::Same { negated: false, .. } => format!(
+                "{} and ({text} is null or {is})",
+                self.d.same(&uuid, &of_text, false)
+            ),
+            _ => format!(
+                "{} or ({text} is not null and not ({is}))",
+                self.d.same(&uuid, &of_text, true)
+            ),
+        }))
+    }
+
     fn expr(&self, expr: &Expr) -> Out {
+        if let Some(written) = self.with_uuid(expr, false)? {
+            return Ok(written);
+        }
         Ok(match expr {
             Expr::Column(name) => match &*self.source.borrow() {
                 Some(source) => format!("{}.{}", self.d.quote(source), self.d.quote(name)),
@@ -434,21 +516,7 @@ impl<'d> Writer<'d> {
             Expr::Unary(UnaryOp::Not, value) => format!("not {}", self.operand(value)?),
             Expr::Unary(UnaryOp::Neg, value) => format!("-{}", self.operand(value)?),
             Expr::Binary(op, a, b) => {
-                let op = match op {
-                    BinaryOp::Add => "+",
-                    BinaryOp::Sub => "-",
-                    BinaryOp::Mul => "*",
-                    BinaryOp::Div => "/",
-                    BinaryOp::Rem => "%",
-                    BinaryOp::Eq => "=",
-                    BinaryOp::Ne => "<>",
-                    BinaryOp::Lt => "<",
-                    BinaryOp::Le => "<=",
-                    BinaryOp::Gt => ">",
-                    BinaryOp::Ge => ">=",
-                    BinaryOp::And => "and",
-                    BinaryOp::Or => "or",
-                };
+                let op = written(*op);
                 let mut left = self.operand(a)?;
                 if let (Some(base), Some(_)) = (number(a), number(b)) {
                     left = self.d.typed(&self.expr(a)?, &base);
@@ -520,6 +588,24 @@ impl<'d> Writer<'d> {
                 format!("{value} in ({})", inner?)
             }
         })
+    }
+}
+
+fn written(op: BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Rem => "%",
+        BinaryOp::Eq => "=",
+        BinaryOp::Ne => "<>",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
+        BinaryOp::And => "and",
+        BinaryOp::Or => "or",
     }
 }
 

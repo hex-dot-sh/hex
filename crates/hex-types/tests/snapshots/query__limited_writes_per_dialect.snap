@@ -10,8 +10,8 @@ users->Query.sortBy(u => u.joined, Query.Asc)->Query.take(100)->Query.delete
 
 posts->Query.filter(p => p.author == by)->Query.sortBy(p => p.title, Query.Desc)->Query.skip(n)->Query.delete
   params:   by, n
-  Postgres: delete from "posts" where "id" in (select "id" from "posts" where "author" = $1::uuid order by "title" collate "C" desc offset greatest($2::bigint, 0)) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
-  run:      delete from "posts" where "id" in (select "id" from "posts" where "author" = $1::uuid order by "title" collate "C" desc offset greatest($2::bigint, 0))
+  Postgres: delete from "posts" where "id" in (select "id" from "posts" where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end order by "title" collate "C" desc offset greatest($2::bigint, 0)) returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      delete from "posts" where "id" in (select "id" from "posts" where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end order by "title" collate "C" desc offset greatest($2::bigint, 0))
   SQLite:   delete from "posts" where "id" in (select "id" from "posts" where "author" = ?1 order by "title" desc limit -1 offset max(?2, 0)) returning "id", "author", "title", "likes", "seen_at"
   run:      delete from "posts" where "id" in (select "id" from "posts" where "author" = ?1 order by "title" desc limit -1 offset max(?2, 0))
 
