@@ -429,6 +429,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         flag_refs: Vec::new(),
         flag_callees: HashSet::new(),
         rows_calls: Vec::new(),
+        discards: Vec::new(),
         rows_refs: Vec::new(),
         rows_callees: HashSet::new(),
         embed_refs: Vec::new(),
@@ -752,6 +753,8 @@ struct Checker<'a> {
     /// Calls of `Sql.rows`, uses of it, and the callees of the calls, as
     /// for `Flag.parse` (T132).
     rows_calls: Vec<Span>,
+    /// The values thrown away whose type was not known yet.
+    discards: Vec<(Type, Span)>,
     rows_refs: Vec<Span>,
     rows_callees: HashSet<Span>,
     /// Every mention of `Fs.embedText` and `Fs.embedBytes` (with whether
@@ -1000,6 +1003,9 @@ impl Checker<'_> {
         self.check_client_calls();
         self.check_serving_refs();
         self.check_rows_calls();
+        for (ty, span) in std::mem::take(&mut self.discards) {
+            self.discarded(&ty, span);
+        }
         self.check_embed_refs();
         self.check_in_place_refs();
         self.explain_opens();
@@ -5646,7 +5652,11 @@ impl Checker<'_> {
     /// A value thrown away in statement position must not be a `result`,
     /// whose error would be lost (D11).
     fn discarded(&mut self, ty: &Type, span: Span) {
-        if let Type::Con(TyCon::Result, _) = self.subst.shallow(ty) {
+        let ty = self.subst.represent(ty);
+        if let Type::Var(_) = ty {
+            self.discards.push((ty.clone(), span));
+        }
+        if let Type::Con(TyCon::Result, _) = ty {
             self.report(
                 Diagnostic::error("unused `result`", span)
                     .with_label("this `result` is thrown away, with any error in it")
@@ -6107,7 +6117,7 @@ impl Checker<'_> {
         let Some(ty) = self.out.expr_types.get(&value.span).cloned() else {
             return false;
         };
-        let Type::Con(TyCon::Named(id), _) = self.subst.shallow(&ty) else {
+        let Type::Con(TyCon::Named(id), _) = self.subst.represent(&ty) else {
             return false;
         };
         let Some(TypeDecl {

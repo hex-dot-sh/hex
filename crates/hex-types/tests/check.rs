@@ -6886,6 +6886,104 @@ error: a derive cannot ask for `Conv`, which has a type parameter
 }
 
 #[test]
+fn a_file_sees_the_rules_of_what_its_opaque_type_stands_for() {
+    // In its own file an `opaque` type is also the type it names: the fields
+    // of a record that are not `mut`, and a `result` that must be used, also
+    // one found to be a `result` only further down.
+    insta::assert_snapshot!(dump(r#"type point = {x: int, xs: array<int>, mut y: int}
+opaque type own = point
+let change = (mut p: own) => {
+  p.x = 5
+  p.xs->Array.push(7)
+  p.y = 6
+  p
+}
+opaque type outcome = result<int, string>
+let make = (): outcome => Error("lost")
+let run = () => {
+  make()
+  let _ = make()
+}
+let twice = k => {
+  k()
+  let r: result<int, string> = k()
+  r
+}
+let any = k => {
+  k()
+  1
+}
+"#), @r#"
+change: own => own
+make: () => outcome
+run: () => unit
+twice: (() => result<int, string>) => result<int, string>
+any: (() => 'a) => int
+
+error: cannot change field `x`, which is not `mut`
+ --> test.hex:4:5
+  |
+1 | type point = {x: int, xs: array<int>, mut y: int}
+  |               - declared here without `mut`
+...
+4 |   p.x = 5
+  |     ^ not a `mut` field
+  |
+  = help: declare it as `mut x` in `point`, or build a new record: `{...p, x: ...}`
+
+error: cannot change field `xs`, which is not `mut`
+ --> test.hex:5:5
+  |
+1 | type point = {x: int, xs: array<int>, mut y: int}
+  |                       -- declared here without `mut`
+...
+5 |   p.xs->Array.push(7)
+  |     ^^ not a `mut` field
+  |
+  = help: declare it as `mut xs` in `point`, or build a new record: `{...p, xs: ...}`
+
+error: unused `result`
+  --> test.hex:12:3
+   |
+12 |   make()
+   |   ^^^^^^ this `result` is thrown away, with any error in it
+   |
+   = help: handle it with `try` or `switch`, or write `let _ = ...` to drop it
+
+error: unused `result`
+  --> test.hex:16:3
+   |
+16 |   k()
+   |   ^^^ this `result` is thrown away, with any error in it
+   |
+   = help: handle it with `try` or `switch`, or write `let _ = ...` to drop it
+"#);
+}
+
+#[test]
+fn an_attribute_is_read_where_the_field_is_unrolled() {
+    // The message was that `field` has no field `attrs`.
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<bool> }
+derive Look for record = {
+  @attribute(Field)
+  let hide = ()
+  let look = value => Fields.map(value, f => {
+    let hidden = () => f.attrs.hide != None
+    hidden()
+  })
+}
+"#), @r#"
+error: `f.attrs` cannot be read in another function
+ --> test.hex:6:24
+  |
+6 |     let hidden = () => f.attrs.hide != None
+  |                        ^^^^^^^^^^^^ this function is not unrolled for each field
+  |
+  = help: read it outside, as in `let hide = f.attrs.hide`, and use that
+"#);
+}
+
+#[test]
 fn the_field_at_hand_is_no_variable() {
     // `f.name` was read as what the field was, whatever `f` had become.
     insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<string> }

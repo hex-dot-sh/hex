@@ -89,3 +89,19 @@ error: an array cannot be translated to SQL
    |                                ^^^^^^^ the database cannot run this
    |
    = help: call it on the rows `Query.all` returns, after the query has run
+
+error: an `option` in an `option` cannot be translated to SQL
+  --> test.hex:32:32
+   |
+32 | let l = people->Query.map(p => Some(p.nick))
+   |                                ^^^^^^^^^^^^ `Some(None)` and `None` would both be NULL
+   |
+   = help: give the `option` itself, without the `Some`
+
+error: an `option` in an `option` cannot be translated to SQL
+  --> test.hex:33:58
+   |
+33 | let m: Query.query<row> = people->Query.map(p => {id: 1, name: p.nick, other: p.nick})
+   |                                                          ^^^^^^^^^^^^ `Some(None)` and `None` would both be NULL
+   |
+   = help: give the `option` itself, without the `Some`

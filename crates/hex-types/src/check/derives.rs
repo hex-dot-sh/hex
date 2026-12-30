@@ -2168,6 +2168,7 @@ impl Checker<'_> {
             };
             let id = *self.res.uses.get(&path.last().span)?;
             let mut found = None;
+            let mut within = false;
             for scope in self.derive_scopes.iter().rev() {
                 match scope {
                     Some(Unroll::Field { param, var, sees }) if *param == Some(id) => {
@@ -2179,14 +2180,29 @@ impl Checker<'_> {
                         break;
                     }
                     Some(_) => {}
-                    None => break,
+                    None => within = true,
                 }
             }
             let Some((place, field)) = found else {
-                // Not the parameter of a function given to an intrinsic,
-                // or used in another function: the field lookup says so.
+                // Not the parameter of a function given to an intrinsic:
+                // the field lookup says so.
                 return None;
             };
+            if within {
+                let text = path.last().text.clone();
+                self.report(
+                    Diagnostic::error(
+                        format!("`{text}.attrs` cannot be read in another function"),
+                        span,
+                    )
+                    .with_label("this function is not unrolled for each field")
+                    .with_help(format!(
+                        "read it outside, as in `let {0} = {text}.attrs.{0}`, and use that",
+                        name.text
+                    )),
+                );
+                return Some(Type::Error);
+            }
             (Some(id), place, field)
         };
         let own = self.res.user_derives.get(&state.key).cloned()?;

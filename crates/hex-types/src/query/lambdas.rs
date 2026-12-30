@@ -966,6 +966,14 @@ impl Cx<'_> {
             NodeKind::Literal(literal) => self.literal(node, literal),
             NodeKind::Constructor { name, args } if name == "Some" && args.len() == 1 => {
                 match self.value(scope, &args[0])? {
+                    Row::Leaf(_, kind) if kind.nullable => Err(self.report(
+                        Report::new(
+                            node.id,
+                            "an `option` in an `option` cannot be translated to SQL",
+                            "`Some(None)` and `None` would both be NULL",
+                        )
+                        .help("give the `option` itself, without the `Some`"),
+                    )),
                     Row::Leaf(expr, kind) => Ok(Row::Leaf(
                         expr,
                         Kind {

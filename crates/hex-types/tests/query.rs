@@ -334,6 +334,9 @@ let h = people->Query.count->Query.take(1)
 let i = (p: person) => people->Query.filter(x => x.id == p.id)->Query.map(x => p)
 let j = Query.filter
 let k = people->Query.map(p => [p.age])
+type row = {id: int, name?: option<string>, other: option<string>}
+let l = people->Query.map(p => Some(p.nick))
+let m: Query.query<row> = people->Query.map(p => {id: 1, name: p.nick, other: p.nick})
 "#
     );
     insta::assert_snapshot!(errors(&program));

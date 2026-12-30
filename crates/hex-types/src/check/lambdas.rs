@@ -741,6 +741,22 @@ impl Checker<'_> {
                             self.node(&var, build, reader)
                         }
                     };
+                    // An optional field holds its value in a `Some`, which
+                    // counts where that value is an `option` too.
+                    let held = matches!(field_ty, Type::Con(TyCon::Option, _));
+                    let node = if *optional && !field.optional && held {
+                        let id = NodeId(build.places.len() as u32);
+                        build.places.push(field.span);
+                        let ty = Type::Con(TyCon::Option, vec![field_ty.clone()]);
+                        let kind = NodeKind::Constructor {
+                            name: "Some".to_string(),
+                            args: vec![node],
+                        };
+                        let ty = self.type_shape(&ty);
+                        Node { id, ty, kind }
+                    } else {
+                        node
+                    };
                     out.push((name.clone(), node));
                 }
                 None => {
