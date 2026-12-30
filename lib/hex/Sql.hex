@@ -377,8 +377,14 @@ Connections shared by tasks, at most `max` open at once: for a driver
 that opens connections of its own, such as `Postgres`.
 */
 pub opaque type pool<'c> = {
-  slots: Channel.sender<option<'c>>,
-  free: Channel.receiver<option<'c>>,
+  // A place for each connection that may be open. Who holds a connection
+  // has taken a place first, so no more than `max` are ever open.
+  places: Channel.sender<unit>,
+  freed: Channel.receiver<unit>,
+  // The open connections that no one holds. One is here before its place is
+  // given back, so whoever has a place then finds it.
+  idle: Channel.sender<'c>,
+  unheld: Channel.receiver<'c>,
   connect: () => result<'c, sqlError>,
 }
 
@@ -386,18 +392,14 @@ pub opaque type pool<'c> = {
 pub module Pool = {
   // `connect`, for code that is steady already.
   let take = (p: pool<'c>): result<'c, sqlError> => {
-    let mut slot = None
-    for s in p.free {
-      slot = Some(s)
-      break
-    }
-    switch slot {
-    | Some(Some(c)) => Ok(c)
-    | _ =>
-      switch Task.undoing(p.connect, () => p.slots->Channel.send(None)) {
+    let _ = p.freed->Channel.receive
+    switch p.unheld->Channel.tryReceive {
+    | Some(c) => Ok(c)
+    | None =>
+      switch Task.undoing(p.connect, () => p.places->Channel.send(())) {
       | Ok(c) => Ok(c)
       | Error(e) => {
-        p.slots->Channel.send(None)
+        p.places->Channel.send(())
         Error(e)
       }
       }
@@ -425,10 +427,11 @@ pub module Pool = {
     }
     // As many as could be open: a host has fewer ports, and a larger `max`,
     // as for no limit, would only fill the memory.
-    let places = Math.min(max, 100_000)
-    let (slots, free) = Channel.bounded(places)
-    for _ in 1 to places { slots->Channel.send(None) }
-    {slots, free, connect}
+    let most = Math.min(max, 100_000)
+    let (places, freed) = Channel.bounded(most)
+    for _ in 1 to most { places->Channel.send(()) }
+    let (idle, unheld) = Channel.bounded(most)
+    {places, freed, idle, unheld, connect}
   }
 
   /**
@@ -462,12 +465,10 @@ pub module Pool = {
   Sql.Pool.connect(fresh) == Ok("again")
   ```
   */
-  pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
-    if broken->Option.getOr(false) {
-      p.slots->Channel.send(None)
-    } else {
-      p.slots->Channel.send(Some(c))
-    }
+  pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit => {
+    if !(broken->Option.getOr(false)) { p.idle->Channel.send(c) }
+    p.places->Channel.send(())
+  }
 
   /**
   `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, panicked or was cancelled is dropped; the next one is opened again.

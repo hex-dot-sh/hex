@@ -2053,6 +2053,33 @@ pub let main = (_args: array<string>): result<unit, Error.t> => Ok()
 }
 
 #[test]
+fn hex_verify_of_a_file_named_beyond_ascii() {
+    // The first byte of the name was cut from the rest to be raised: that
+    // stopped the page. And an error of two lines broke the row of its table.
+    let tests = r#"let verifyCounter = () =>
+  Formal.verify(
+    ~init=0,
+    ~actions=[1],
+    ~step=(s: int, a) => if s + a > 1 { Error("too many:\nat most 1") } else { Ok(s + a) },
+    ~status=s => `S${s}`,
+  )
+"#;
+    let dir = package(
+        "formal-name",
+        &[("src/main.hex", MAIN), ("src/église.test.hex", tests)],
+    );
+    let run = hex_verify(&dir, &[]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    for line in [
+        "# église: verifyCounter",
+        "| S1 | rejected: too many: at most 1 |",
+    ] {
+        assert!(run.stdout.contains(line), "no `{line}` in {}", run.stdout);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn hex_verify_html_writes_a_broken_model_and_an_unavailable_check() {
     let dir = package(
         "formal-html-lock",

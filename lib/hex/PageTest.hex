@@ -2362,9 +2362,26 @@ let jsonString = (cs: array<int>, i: int): string => {
     if c == 92 {
       let e = codeAt(cs, j + 1)
       if e == 117 {
-        let digits = textOfCodes(cs->Array.slice(j + 2, j + 6))
-        out->Array.push(Int.parse(digits, ~radix=16)->Option.getOr(65533))
-        j = j + 6
+        let unit = (at: int): option<int> =>
+          if codeAt(cs, at) == 92 && codeAt(cs, at + 1) == 117 {
+            Int.parse(textOfCodes(cs->Array.slice(at + 2, at + 6)), ~radix=16)
+          } else {
+            None
+          }
+        // A character past U+FFFF is written as two halves.
+        switch (unit(j), unit(j + 6)) {
+        | (Some(high), Some(low))
+          if high >= 0xd800 && high < 0xdc00 && low >= 0xdc00 && low < 0xe000 => {
+          out->Array.push(0x10000 + (high - 0xd800) * 1024 + low - 0xdc00)
+          j = j + 12
+        }
+        | (n, _) => {
+          // Half of one alone is no character: `U+FFFD`, as a browser sends it.
+          let n = n->Option.getOr(65533)
+          out->Array.push(if n >= 0xd800 && n < 0xe000 { 65533 } else { n })
+          j = j + 6
+        }
+        }
       } else {
         out->Array.push(
           switch e {

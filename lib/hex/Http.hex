@@ -5674,7 +5674,13 @@ let staticAnswerIn = (
   }
   // All that is said and sent from here on is of the file that is open:
   // another may take its place at the path meanwhile.
-  let (served, file) = switch Fs.openRegular(real) {
+  let (opened, encoding, suffix) = switch Fs.openRegular(real) {
+  | Error(Fs.Other(why)) => (Error(Fs.Other(why)), encoding, suffix)
+  // The compressed one is gone since the look above.
+  | Error(_) if encoding != None => (Fs.openRegular(original), None, "")
+  | opened => (opened, encoding, suffix)
+  }
+  let (served, file) = switch opened {
   | Ok(opened) => opened
   | Error(Fs.Other(why)) => return Broken(why)
   | Error(_) => return NotThere
@@ -5775,7 +5781,8 @@ let staticAnswer = (
       }
     }
     | Error(Fs.NotFound(_)) => return None
-    // macOS cannot read a link for a moment as another takes its place.
+    // As when the program has too many files open.
+    | Error(Fs.Other(why)) => broken = Some(why)
     | Error(_) => ()
     }
   }
@@ -5922,8 +5929,9 @@ let sentToken = (req: request, header: string, field: string): option<string> =>
   }
 
 // The keys a `rateLimit` counts in one window (D238 (d)), and the table
-// that counts them: the start of the window, the count of each key, and
-// whether the table filling up was logged in this window.
+// that counts them: the start of the window, in milliseconds since the
+// middleware was made, the count of each key, and whether the table filling
+// up was logged in this window.
 let rateKeys = 100000
 type rateTable = {mut start: int, mut counts: Map.t<string, int>, mut warned: bool}
 
@@ -6200,15 +6208,19 @@ pub module Middleware = {
     if ms < 1000 {
       panic("Http.Middleware.rateLimit: ~window is shorter than a second; give one of a second or more")
     }
-    let table = Shared.make({start: Date.now(), counts: Map.make(), warned: false})
+    let table = Shared.make({start: 0, counts: Map.make(), warned: false})
+    // Not the time of day, which may be set back, and a key would then be
+    // refused until the old time comes again.
+    let made = Time.now()
     (req: request, next: request => response): response => {
       let name = key(req)
-      let now = Date.now()
+      let now = Duration.nanoseconds(Time.since(made)) / 1000000
       // The count of this key with this request (0 for a key the full
       // table cannot take), when its window ends, and what to log.
       let (count, ends, full) = table->Shared.modify((mut t) => {
-        if now - t.start >= ms {
-          t.start = t.start + (now - t.start) / ms * ms
+        // Before the start: only on another clock, of `Time.withFixed`.
+        if now - t.start >= ms || now < t.start {
+          t.start = if now < t.start { now } else { t.start + (now - t.start) / ms * ms }
           t.counts = Map.make()
           t.warned = false
         }
