@@ -1,18 +1,26 @@
 //! Snapshot tests for lowering to the IR (T35).
 
 use hex_codegen::lower;
-use hex_syntax::{parse, SourceFile};
+use hex_syntax::{parse, SourceFile, Span};
+use hex_types::check::Checked;
+use hex_types::types::{TyCon, Type};
 use hex_types::{check, resolve_program, NoFiles};
 
 /// The IR of a program, or its errors.
 fn ir(text: &str) -> String {
+    ir_of(text, |_| {})
+}
+
+/// [`ir`], with what the type checker found changed by `change`.
+fn ir_of(text: &str, change: impl FnOnce(&mut Checked)) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &mut res);
+    let mut checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
+    change(&mut checked);
     match lower(&file, &parsed.module, &res, &checked) {
         Ok(program) => program.to_string(),
         Err(diagnostics) => diagnostics
@@ -38,6 +46,25 @@ fn instances_and_reference_counts() {
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let hi = id(\"hi\")\n  twice(hi)\n  let _ = pick(\"a\", \"b\")\n  \
          let n = id(42)\n  let o = Some(\"x\")\n  Ok()\n}\n"));
+}
+
+#[test]
+fn arithmetic_on_what_is_not_a_number() {
+    // The type checker refuses it; if it did not, no code is made that adds
+    // two addresses, in any build (D468).
+    let text = "let double = (n: int) => n + n\nlet less = (n: int) => -n\n\
+        pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+        let _ = double(less(1))\n  Ok()\n}\n";
+    for sum in ["n + n", "-n"] {
+        let start = text.find(sum).unwrap() as u32;
+        let at = Span::new(start, start + sum.len() as u32);
+        let said = ir_of(text, |checked| {
+            let found = checked.expr_types.insert(at, Type::con(TyCon::String));
+            assert!(found.is_some(), "`{sum}` is no expression");
+        });
+        let wanted = "arithmetic on what is not a number: `string`";
+        assert!(said.contains(wanted), "{said}");
+    }
 }
 
 #[test]

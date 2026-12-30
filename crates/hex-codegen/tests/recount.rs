@@ -263,7 +263,17 @@ fn changes(stmts: &[Stmt], v: VarId) -> bool {
 const DAMAGES: &[Damage] = &[
     ("drops an inc", |_, stmts, at| again(stmts, at, false, inc)),
     ("doubles an inc", |_, stmts, at| again(stmts, at, true, inc)),
-    ("drops a dec", |_, stmts, at| again(stmts, at, false, dec)),
+    ("drops a dec", |_, stmts, at| {
+        // What is kept where the code cannot go on is no leak: the branch
+        // of a `switch` for a value that no case is for.
+        let ends = stmts[at..]
+            .iter()
+            .find(|stmt| !matches!(stmt, Stmt::Dec(_)));
+        if matches!(ends, Some(Stmt::Unreachable)) {
+            return None;
+        }
+        again(stmts, at, false, dec)
+    }),
     ("doubles a dec", |_, stmts, at| again(stmts, at, true, dec)),
     ("drops a dec of a place", |_, stmts, at| {
         again(stmts, at, false, dec_place)

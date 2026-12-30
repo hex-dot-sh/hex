@@ -14375,4 +14375,6 @@ dijawab D377 (`0.1.0-pre.1`).
      setiap file, juga di file modulnya.
   7. Kalau modul lain di program bernama sama, `self.moduleName` dan nama tipe
      di skema OpenAPI dan TypeScript menyebut paketnya: `Utils.Kinds`.
+  8. Hitungan pada nilai yang bukan angka tidak pernah menjadi kode: compiler
+     berhenti dengan "internal error", juga di build milik pengguna.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

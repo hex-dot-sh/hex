@@ -2602,6 +2602,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if let Some(func) = own {
                     return self.let_(ty, Value::Call(func, vec![value]));
                 }
+                self.only_numbers(ty, &[value], &self.type_at(expr.span), expr.span);
                 let at = self.cx.loc(expr.span);
                 self.let_(ty, Value::Neg(value, at))
             }
@@ -2643,6 +2644,21 @@ impl<'a, 'b> Builder<'a, 'b> {
             then,
             else_,
         });
+    }
+
+    /// Whether arithmetic that gives a `ty` has numbers to work with. The
+    /// type checker saw to it; if it did not, as for a type that another
+    /// file found (D468), this stops with an error instead of adding two
+    /// addresses. It is asked in every build, as it costs nothing.
+    pub(super) fn only_numbers(&mut self, ty: Ty, values: &[VarId], typed: &Type, at: Span) {
+        let number = matches!(ty, Ty::Int { .. } | Ty::F32 | Ty::F64);
+        let alike = values.iter().all(|v| self.vars[v.0 as usize] == ty);
+        if (number && alike) || self.dead || !self.cx.diagnostics.is_empty() {
+            return;
+        }
+        let shown = self.cx.show(typed);
+        let message = format!("arithmetic on what is not a number: `{shown}`");
+        (self.cx.diagnostics).push(hex_types::recheck::internal_error(message, at));
     }
 
     /// Arithmetic and comparisons; `&&` and `||` come with control flow.
@@ -2762,6 +2778,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         match (arith, cmp) {
             (Some(op), _) => {
                 let ty = self.ty_at(expr.span);
+                self.only_numbers(ty, &[a, b], &self.type_at(expr.span), op_span);
                 let at = self.cx.loc(op_span);
                 self.let_(ty, Value::Arith(op, a, b, at))
             }

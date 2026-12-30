@@ -635,10 +635,12 @@ impl Builder<'_, '_> {
                     "divide" => ArithOp::Div,
                     _ => ArithOp::Rem,
                 };
+                self.only_numbers(stored, &[*a, *b], &types[0], span);
                 let at = self.cx.loc(span);
                 self.let_(stored, Value::Arith(op, *a, *b, at))
             }
             (("", "negate"), [value]) => {
+                self.only_numbers(stored, &[*value], &types[0], span);
                 let at = self.cx.loc(span);
                 self.let_(stored, Value::Neg(*value, at))
             }
