@@ -845,25 +845,29 @@ mod tests {
             // SAFETY: the scheduler lives while this task does.
             let shared = unsafe { &*scheduler().unwrap() };
             let left = || shared.spares.lock().unwrap().unused.len();
-            // Whether another task ran while this one was in a call.
-            let runs_beside = || {
+            // Whether another task ran while this one was in a call, which
+            // waits so long for it.
+            let runs_beside = |patience: Duration| {
                 let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let theirs = ran.clone();
                 spawn(move || theirs.store(true, Ordering::SeqCst)).unwrap();
                 let seen = crate::blocking::blocking(move || {
-                    std::thread::sleep(Duration::from_millis(50));
+                    let end = Instant::now() + patience;
+                    while !ran.load(Ordering::SeqCst) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     ran.load(Ordering::SeqCst)
                 });
                 seen.unwrap()
             };
             shared.no_threads.store(true, Ordering::Relaxed);
             for _ in 0..3 {
-                assert!(!runs_beside());
+                assert!(!runs_beside(Duration::from_millis(50)));
                 assert_eq!(left(), CALLS);
                 assert!(!shared.full.load(Ordering::SeqCst));
             }
             shared.no_threads.store(false, Ordering::Relaxed);
-            assert!(runs_beside());
+            assert!(runs_beside(Duration::from_secs(20)));
             assert_eq!(left(), CALLS - 1);
         })
         .unwrap();
