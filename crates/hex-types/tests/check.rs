@@ -5497,3 +5497,43 @@ error: `() => int` does not implement `Eq`
    = help: functions cannot be compared or hashed; compare their results instead
 "#);
 }
+
+#[test]
+fn a_where_bounds_a_variable_of_the_traits_argument() {
+    // The `'b` of `impl From<array<'b>> for keyed` is a variable of the
+    // `impl` as well, and what its `where` asks is asked where it is used.
+    insta::assert_snapshot!(dump(
+        r#"trait Key = { let key: self => string }
+impl Key for int = { let key = n => `${n}` }
+
+type keyed = Keyed(string)
+impl From<array<'b>> for keyed where 'b: Key = {
+  let from = xs => Keyed(xs->Array.map(Key.key)->Array.join(","))
+}
+impl From<option<'b>> for keyed where 'c: Key = { let from = _ => Keyed("") }
+
+let ints = (r: result<int, array<int>>): result<int, keyed> => Ok(try r)
+let texts = (r: result<int, array<string>>): result<int, keyed> => Ok(try r)
+"#
+    ), @r#"
+ints: result<int, array<int>> => result<int, keyed>
+texts: result<int, array<string>> => result<int, keyed>
+
+error: `'c` is not a variable of this `impl`
+ --> test.hex:8:39
+  |
+8 | impl From<option<'b>> for keyed where 'c: Key = { let from = _ => Keyed("") }
+  |                                       ^^ not in the type after `for`, nor in the trait's arguments
+  |
+  = help: bound a variable that the `impl` has, or remove `'c` from `where`
+
+error: `try` cannot turn `array<string>` into `keyed`
+  --> test.hex:11:71
+   |
+11 | let texts = (r: result<int, array<string>>): result<int, keyed> => Ok(try r)
+   |                                              ------------------ the function returns errors of type `keyed`
+   |                                                                       ^^^^^ the error here is `array<string>`
+   |
+   = help: add `@deriving(From)` to `keyed` with a constructor that wraps `array<string>`, or convert the error with `switch`
+"#);
+}

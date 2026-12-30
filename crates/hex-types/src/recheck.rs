@@ -814,18 +814,19 @@ impl<'a> Recheck<'a> {
                     return false;
                 }
                 let mut decided = Map::new();
+                let mut all = map.clone();
                 let fits = (args.iter().zip(&record.args)).all(|(wanted, given)| {
                     // A variable of the `impl` that only its trait's
-                    // arguments have is any type.
+                    // arguments have is any type with what its `where` asks.
                     let given = substitute(given, &map);
                     let mut rest = Vec::new();
                     collect_vars(&given, &mut rest);
                     rest.retain(|v| !self.quantified.contains(v));
                     self.fits(wanted, open, &given, &mut decided)
-                        || self.fits(&given, &rest, wanted, &mut Map::new())
+                        || self.fits(&given, &rest, wanted, &mut all)
                 });
                 if fits {
-                    found = Some(self.conditions(record, &map, asked));
+                    found = Some(self.conditions(record, &all, asked));
                 }
                 fits
             })

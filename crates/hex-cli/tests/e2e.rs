@@ -15289,7 +15289,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(f(Box(Box(1))))
   Console.log(g(1, 2))
   Console.log(g({l: "a", r: true}, true))
-  Console.log(all((None: option<c5<int>>)))
+  let none: option<c5<int>> = None
+  Console.log(all(none))
   Ok()
 }
 "#,

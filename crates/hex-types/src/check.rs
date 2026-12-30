@@ -1997,7 +1997,7 @@ impl Checker<'_> {
             return;
         }
         self.type_vars.insert(info.self_type, for_ty.clone());
-        self.impl_bounds(for_type, bounds);
+        self.impl_bounds(trait_ref, for_type, bounds);
         let args: Vec<Type> = trait_ref.args.iter().map(|a| self.type_expr(a)).collect();
         let Some(sig) = self.out.traits.get(&trait_id).cloned() else {
             return;
@@ -2188,11 +2188,14 @@ impl Checker<'_> {
         self.out.impls[index].members = members;
     }
 
-    /// The `where` of an `impl` (D71): built-in traits on variables of its
-    /// type.
-    fn impl_bounds(&mut self, for_type: &TypeExpr, bounds: &[Bound]) {
+    /// The `where` of an `impl` (D71): traits on variables of its type or
+    /// of its trait's arguments.
+    fn impl_bounds(&mut self, trait_ref: &TraitRef, for_type: &TypeExpr, bounds: &[Bound]) {
         let mut vars = Vec::new();
         type_vars_in(for_type, &mut vars);
+        for arg in &trait_ref.args {
+            type_vars_in(arg, &mut vars);
+        }
         for bound in bounds {
             let var = &bound.var.text;
             let used = vars
@@ -2201,12 +2204,12 @@ impl Checker<'_> {
             if !used {
                 self.report(
                     Diagnostic::error(
-                        format!("`{var}` is not a variable of the `impl`'s type"),
+                        format!("`{var}` is not a variable of this `impl`"),
                         bound.var.span,
                     )
-                    .with_label("not in the type after `for`")
+                    .with_label("not in the type after `for`, nor in the trait's arguments")
                     .with_help(format!(
-                        "bound a variable of the type, or remove `{var}` from `where`"
+                        "bound a variable that the `impl` has, or remove `{var}` from `where`"
                     )),
                 );
                 continue;
