@@ -77,8 +77,8 @@ pub(crate) const CANCELLED: i64 = 3;
 
 /// The `sec-websocket-accept` for a client's `sec-websocket-key`.
 pub fn accept_key(key: &str) -> String {
-    let digest = ring::digest::digest(
-        &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+    let digest = aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY,
         format!("{key}{GUID}").as_bytes(),
     );
     crate::codec::to_base64(digest.as_ref(), false, false)

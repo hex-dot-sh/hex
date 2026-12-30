@@ -13266,3 +13266,31 @@ dijawab D377 (`0.1.0-pre.1`).
   `box` the type `Shared.t<array<int>>`", di file mana pun.
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
+
+## [2026-12-30] D465. Pertukaran kunci TLS pasca-kuantum (mengubah D83 dan D85)
+- **Konteks:** Damaera meminta Hex aman dari komputer kuantum. TLS di atas
+  `ring` hanya punya kurva klasik, jadi trafik yang direkam sekarang bisa
+  dibuka nanti. AES-256-GCM, SHA-256 dan HMAC tidak perlu diganti.
+- **Opsi:**
+  - (a) `rustls` dengan `aws-lc-rs`, yang punya X25519MLKEM768; `Crypto`
+    ikut pindah, dan `ring` keluar.
+  - (b) `ring` tetap, dan ML-KEM dari crate Rust murni lewat
+    `SupportedKxGroup` buatan sendiri. Binary lebih kecil, tetapi bagian
+    hibridanya menjadi kode kripto yang kita rawat sendiri.
+- **Dibuat:** (a). `Http`, `Tls` dan klien `https://` menawarkan
+  X25519MLKEM768 lebih dulu; pihak yang belum punya mendapat kurva klasik.
+  API dan program Hex tidak berubah.
+- **Belum:** tanda tangan pasca-kuantum (ML-DSA) di sertifikat, `Crypto` dan
+  `Jwt`; Ed25519, P-256 dan RSA tetap klasik. TLS 1.2 dan pihak tanpa
+  ML-KEM juga tetap klasik, jadi Hex tidak disebut "quantum-safe" tanpa
+  keterangan.
+- **Hasil (2026-12-30):** ke `pq.cloudflareresearch.com`, `Http.fetch`
+  mendapat `kex=X25519MLKEM768` di macOS arm64, Linux arm64 dan x86-64;
+  sebelumnya `X25519`. Handshake lokal, median: 676 µs menjadi 681 µs.
+  Hello world macOS 0,91 MB menjadi 1,54 MB, karena linker tidak membuang
+  assembly `aws-lc`; klien HTTPS macOS 4,07 MB menjadi 5,55 MB. Di Linux
+  arm64 hello world sekitar 0,85 MB menjadi 1,07 MB dan klien HTTPS 3,28 MB
+  menjadi 4,94 MB (pembandingnya build `game-engine`, jadi kira-kira).
+  Windows baru dicek sampai linking.
+- **Nomor:** D412 sampai D464 dipakai branch lain.
+- **Status:** dibuat di branch `post-quantum-tls`; belum digabung.

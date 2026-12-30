@@ -695,7 +695,7 @@ pub fn shrink(
 /// The file name of a corpus file: 16 hex digits of the SHA-256 of its
 /// text, as Go names them.
 pub fn corpus_name(text: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes());
     digest.as_ref()[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
