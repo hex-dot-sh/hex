@@ -586,7 +586,7 @@ impl Builder<'_, '_> {
         let mut stored = vec![U64];
         stored.extend(captured.iter().map(|(_, ty, _)| *ty));
         let slots = slots(&stored);
-        inner.shape(env, &stored);
+        inner.shape(env, 0, &stored);
         let mut held = Vec::new();
         for (i, (id, ty, shared)) in captured.iter().enumerate() {
             let var = inner.field(env, slots[i + 1], *ty);

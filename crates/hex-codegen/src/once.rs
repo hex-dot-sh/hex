@@ -611,7 +611,7 @@ fn quiet(value: &Value) -> bool {
 
 fn drop_gone(stmts: &mut Vec<Stmt>, gone: &HashSet<VarId>) {
     stmts.retain(|stmt| match stmt {
-        Stmt::Let(v, _) | Stmt::StoreElement(v, ..) | Stmt::Shape(v, _) => !gone.contains(v),
+        Stmt::Let(v, _) | Stmt::StoreElement(v, ..) | Stmt::Shape(v, ..) => !gone.contains(v),
         _ => true,
     });
     for stmt in stmts {

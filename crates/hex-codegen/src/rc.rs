@@ -1015,11 +1015,11 @@ fn reuse_block(
         }
         let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
         result.push(match stmt {
-            Stmt::Shape(x, fields) => {
+            Stmt::Shape(x, tag, fields) => {
                 if vars[x.0 as usize] == Ty::Obj && !cx.kept.contains(&x) {
                     shapes.insert(x, fields.clone());
                 }
-                Stmt::Shape(x, fields)
+                Stmt::Shape(x, tag, fields)
             }
             Stmt::If { cond, then, else_ } => {
                 // Where copy-on-write found an object shared, it is not
@@ -1214,9 +1214,9 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>, sets: &mut 
     let mut out: Vec<Stmt> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Shape(x, fields) => {
+            Stmt::Shape(x, tag, fields) => {
                 if sets.told {
-                    out.push(Stmt::Shape(x, fields.clone()));
+                    out.push(Stmt::Shape(x, tag, fields.clone()));
                 }
                 shapes.insert(x, fields);
             }
@@ -2491,7 +2491,7 @@ mod tests {
             &[o, b],
             &[o, i, o, o],
             vec![
-                Stmt::Shape(v(0), vec![o, i]),
+                Stmt::Shape(v(0), None, vec![o, i]),
                 Stmt::Let(v(2), Value::Field(v(0), 0)),
                 Stmt::Let(v(3), Value::Field(v(0), 1)),
                 Stmt::If {
@@ -2511,7 +2511,7 @@ mod tests {
             &[o, o, o],
             vec![
                 Stmt::Let(v(1), Value::Field(v(0), 0)),
-                Stmt::Shape(v(1), vec![o]),
+                Stmt::Shape(v(1), None, vec![o]),
                 Stmt::Let(v(2), Value::Field(v(1), 0)),
                 Stmt::Let(v(3), construct(vec![v(2)])),
                 Stmt::Return(v(3)),
@@ -2525,7 +2525,7 @@ mod tests {
                 Stmt::Loop {
                     body: vec![
                         Stmt::Let(v(0), Value::Call(FuncId(3), Vec::new())),
-                        Stmt::Shape(v(0), vec![i]),
+                        Stmt::Shape(v(0), None, vec![i]),
                         Stmt::Let(v(1), Value::Field(v(0), 0)),
                         Stmt::Let(v(2), construct(vec![v(1)])),
                         Stmt::Let(v(3), Value::Runtime("log", vec![v(2)])),
@@ -2625,9 +2625,9 @@ mod tests {
         };
         let another = |x: u32| vec![Stmt::Assign(v(x), v(4))];
         let body = vec![
-            Stmt::Shape(v(0), vec![o]),
-            Stmt::Shape(v(1), vec![o]),
-            Stmt::Shape(v(2), vec![o]),
+            Stmt::Shape(v(0), None, vec![o]),
+            Stmt::Shape(v(1), None, vec![o]),
+            Stmt::Shape(v(2), None, vec![o]),
             Stmt::If {
                 cond: v(5),
                 then: another(0),
@@ -2717,12 +2717,12 @@ fn f(v0: obj, v1: obj, v2: obj, v3: obj, v4: obj, v5: bool) -> unit {
         // the usual way for its shape; `z` is set again in the loop, so
         // its shape is forgotten there.
         let (v, o) = (VarId, Ty::Obj);
-        let pair = || Stmt::Shape(v(0), vec![o, o]);
+        let pair = || Stmt::Shape(v(0), None, vec![o, o]);
         let body = vec![
             pair(),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Runtime("log", vec![v(1)])),
-            Stmt::Shape(v(3), vec![o]),
+            Stmt::Shape(v(3), None, vec![o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(
                 v(5),
@@ -2734,7 +2734,7 @@ fn f(v0: obj, v1: obj, v2: obj, v3: obj, v4: obj, v5: bool) -> unit {
                 },
             ),
             Stmt::Let(v(6), Value::Runtime("log", vec![v(3)])),
-            Stmt::Shape(v(7), Vec::new()),
+            Stmt::Shape(v(7), None, Vec::new()),
             Stmt::Loop {
                 body: vec![
                     Stmt::Let(v(8), Value::Runtime("log", vec![v(7)])),
@@ -2803,10 +2803,10 @@ fn f(v0: obj, v1: obj, v2: obj, v3: obj, v4: obj, v5: bool) -> unit {
         // with `field`; only `v4` is moved.
         let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
         let body = vec![
-            Stmt::Shape(v(0), vec![o]),
+            Stmt::Shape(v(0), None, vec![o]),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Borrow(FuncId(0), vec![v(0)])),
-            Stmt::Shape(v(3), vec![o, o]),
+            Stmt::Shape(v(3), None, vec![o, o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(v(5), Value::Field(v(3), 1)),
             Stmt::Assign(v(6), v(5)),

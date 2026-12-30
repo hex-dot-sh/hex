@@ -324,7 +324,7 @@ impl Writer<'_> {
                 self.byte(19);
                 self.vars(vars);
             }
-            Stmt::Shape(var, tys) => {
+            Stmt::Shape(var, _, tys) => {
                 self.byte(20);
                 self.var(*var);
                 self.tys(tys);

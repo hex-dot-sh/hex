@@ -236,7 +236,7 @@ impl Flow<'_> {
     /// A statement with no statements in it.
     fn plain(&mut self, stmt: &Stmt, dirty: &mut Dirty) {
         reads(stmt, &mut |v| self.read(v, dirty));
-        if let Stmt::Shape(v, _) = stmt {
+        if let Stmt::Shape(v, ..) = stmt {
             // What it tells of the object holds for the copy's object.
             self.read(*v, dirty);
         }

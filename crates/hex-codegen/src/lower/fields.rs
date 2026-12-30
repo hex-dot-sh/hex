@@ -410,7 +410,7 @@ impl Builder<'_, '_> {
                 let zero = s.let_(I32, Value::Const(Const::Int(0)));
                 let ok = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, found, zero));
                 let (failed, _) = s.nested(|s| {
-                    s.shape(outcome, &[error_storage]);
+                    s.shape(outcome, 1, &[error_storage]);
                     let slot = (error_storage != Ty::Unit).then_some(0);
                     let error = s.field(outcome, slot, error_storage);
                     let error = s.construct_fields(1, vec![error]);
@@ -423,7 +423,7 @@ impl Builder<'_, '_> {
                     else_: failed,
                 });
                 let stored = s.cx.ty(&field.stored, expr.span);
-                s.shape(outcome, &[stored]);
+                s.shape(outcome, 0, &[stored]);
                 parts.push(s.field(outcome, (stored != Ty::Unit).then_some(0), stored));
             }
             let record = s.construct_fields(tag, parts);

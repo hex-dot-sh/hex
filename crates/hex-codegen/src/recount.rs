@@ -1327,8 +1327,8 @@ impl<'a> Check<'a, '_> {
                 list = Some(vars);
                 continue;
             }
-            if let Stmt::Shape(v, tys) = stmt {
-                self.told(&mut state, *v, tys)?;
+            if let Stmt::Shape(v, tag, tys) = stmt {
+                self.told(&mut state, *v, *tag, tys)?;
                 continue;
             }
             let list = list.take().unwrap_or_default();
@@ -2033,15 +2033,31 @@ impl<'a> Check<'a, '_> {
         Ok(())
     }
 
-    /// `shape v tys`: how the lowering says the object is stored, which it
-    /// read off its type and its constructor.
-    fn told(&mut self, state: &mut State, v: VarId, tys: &[Ty]) -> Result<(), Wrong> {
+    /// `shape v #tag: tys`: how the lowering says the object is stored,
+    /// which it read off its type and its constructor.
+    fn told(
+        &mut self,
+        state: &mut State,
+        v: VarId,
+        tag: Option<u32>,
+        tys: &[Ty],
+    ) -> Result<(), Wrong> {
         let Some(object) = (state.names.get(&v)).and_then(|id| state.objects.get_mut(id)) else {
             // It was released before anything asked.
             return Ok(());
         };
-        // After the last test of a `switch` it is a constructor that no test
-        // named: this says which, if it was seen before.
+        if let Some(tag) = tag {
+            let one = Tags::one(i128::from(tag));
+            let few = object.tag.few().is_some_and(|few| !few.is_empty());
+            if few && !object.tag.meets(&one) {
+                return Err(format!("{} is not built as #{tag} here", name(v)));
+            }
+            // The last constructor of a `switch` has no test, and this says
+            // which it is. If a `switch` around this one asked for it
+            // already, no value comes here: then none is left.
+            object.tag = object.tag.and(&one);
+        }
+        // Of two constructors stored alike, one that was seen before.
         let seen = (object.layouts.iter().flatten())
             .find(|(tags, known)| known == tys && tags.meets(&object.tag));
         if let Some((tags, _)) = seen.filter(|_| object.tag.but) {
@@ -3386,8 +3402,42 @@ mod tests {
             said(&[O], &[], &[Ty::Bool], told)
         };
         insta::assert_snapshot!(given(Vec::new()), @"free v0: nothing says how v0 is stored");
-        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), vec![O])]), @"free v0: v0 is stored in another way");
-        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), vec![I])]), @"fine");
+        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), None, vec![O])]), @"free v0: v0 is stored in another way");
+        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), None, vec![I])]), @"fine");
+        // A `switch` inside another on the same value: `v0` is not #0 any
+        // more, and then not #1. The `then` of the inner one says `inner`,
+        // and its last arm, which no value reaches, is of #0 again.
+        let twice = |inner: u32| {
+            let is = |tag: u32, at: u32| {
+                vec![
+                    set(at, Value::Tag(V(0))),
+                    set(at + 1, Value::Const(Const::Int(i128::from(tag)))),
+                    set(at + 2, Value::Compare(CmpOp::Eq, V(at), V(at + 1))),
+                ]
+            };
+            let told = |tag: u32, fields: &[Ty], unique: u32| {
+                let mut out = vec![Stmt::Shape(V(0), Some(tag), fields.to_vec())];
+                out.extend(free(0, unique, fields));
+                out
+            };
+            let mut second = vec![Stmt::Shape(V(0), Some(1), vec![O])];
+            second.extend(is(1, 4));
+            second.push(Stmt::If {
+                cond: V(6),
+                then: told(inner, if inner == 1 { &[O] } else { &[I] }, 7),
+                else_: told(0, &[I], 8),
+            });
+            let mut body = is(0, 1);
+            body.push(Stmt::If {
+                cond: V(3),
+                then: told(0, &[I], 9),
+                else_: second,
+            });
+            let vars = [I, I, Ty::Bool, I, I, Ty::Bool, Ty::Bool, Ty::Bool, Ty::Bool];
+            said(&[O], &[], &vars, body)
+        };
+        insta::assert_snapshot!(twice(1), @"fine");
+        insta::assert_snapshot!(twice(0), @"shape v0 #0: i64: v0 is not built as #0 here");
         // Without fields it is no object in memory.
         let none = Value::Construct {
             tag: 2,

@@ -291,8 +291,10 @@ pub enum Stmt {
     /// was built by a constructor whose fields are stored as these types,
     /// `unit` left out (T83). [`crate::rc`] uses it to release the object
     /// without its drop function, and to build an object stored the same
-    /// way in its memory (T84), then drops it; it does nothing.
-    Shape(VarId, Vec<Ty>),
+    /// way in its memory (T84), then drops it; it does nothing. The number
+    /// is the tag of that constructor, `None` where it may be more than
+    /// one; only [`crate::recount`] reads it.
+    Shape(VarId, Option<u32>, Vec<Ty>),
     /// Frees the object in the variable without running its drop
     /// function: the variable held its only reference, and its fields
     /// were released or taken over already (T83). The types are how its
@@ -842,9 +844,10 @@ fn block(
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::Results(vars) => line = format!("results {}", list(vars)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
-            Stmt::Shape(v, fields) => {
+            Stmt::Shape(v, tag, fields) => {
                 let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
-                line = format!("shape {}: {}", var(v), fields.join(", "))
+                let tag = tag.map_or(String::new(), |tag| format!(" #{tag}"));
+                line = format!("shape {}{tag}: {}", var(v), fields.join(", "))
             }
             Stmt::Free(v, _) => line = format!("free {}", var(v)),
             Stmt::Cover(index) => line = format!("cover {index}"),

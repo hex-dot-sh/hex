@@ -1075,7 +1075,7 @@ pub fn resolve(module: &SourceModule) -> Resolution {
     resolver.res.file_modules.push(String::new());
     resolver.prelude();
     resolver.items(&module.items, true);
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves the program whose main file is `root`, loading the files of
@@ -1142,7 +1142,7 @@ pub fn resolve_program_at(
     }
     resolver.items(&module.items, true);
     resolver.loading_prelude = false;
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves every module in `modules` without its tests, and every module
@@ -1166,7 +1166,7 @@ pub fn resolve_modules(
     for module in stdlib::names() {
         resolver.stdlib_module(module, at);
     }
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves the modules at `modules` for `hex test`, each with its tests
@@ -1229,7 +1229,7 @@ pub fn resolve_tests_with(
     }
     // A test opens a database through the package's drivers, as the
     // program does.
-    resolver.res
+    resolver.done()
 }
 
 /// Whether `name` names a test: `test`, then nothing or an uppercase
@@ -1478,6 +1478,21 @@ struct Resolver<'a> {
     /// attribute of a derive written in Hex (T458); any other decorator
     /// with one is an error.
     labeled_ok: HashSet<Span>,
+    /// The short attributes that no derive had when their type was read:
+    /// the block that has them may be declared below it, or in a file read
+    /// later ([`Resolver::done`]).
+    late_attributes: Vec<LateAttribute>,
+}
+
+/// A short attribute, as `@key`, whose derive is not known yet.
+struct LateAttribute {
+    /// The names in `@deriving(...)` of its type, and what each names.
+    derives: Vec<(DefId, Span)>,
+    name: Name,
+    /// The whole attribute.
+    span: Span,
+    /// Whether it is in the file being analyzed.
+    root: bool,
 }
 
 /// What `self` names in a type.
@@ -1533,6 +1548,7 @@ impl<'a> Resolver<'a> {
         };
         Resolver {
             labeled_ok: HashSet::new(),
+            late_attributes: Vec::new(),
             res,
             scopes: Vec::new(),
             type_vars: TypeVars::Implicit(Vec::new()),
@@ -3858,11 +3874,41 @@ impl<'a> Resolver<'a> {
                 if self.file == 0 {
                     self.res.short_attributes.insert(name.span, id);
                 }
+            } else if owners.is_empty() {
+                self.late_attributes.push(LateAttribute {
+                    derives: (deriving_paths(&item.decorators))
+                        .filter_map(|path| {
+                            Some((*self.res.derive_uses.get(&path.span)?, path.span))
+                        })
+                        .collect(),
+                    name: name.clone(),
+                    span: decorator.span,
+                    root: self.file == 0,
+                });
             }
             if user && !builtin {
                 self.attribute_args(decorator);
             }
         }
+    }
+
+    /// What was resolved, once every file is read: the derives written in
+    /// Hex are all known then, so each short attribute that had no owner
+    /// where its type is gets the one the checker will find.
+    fn done(mut self) -> Resolution {
+        for late in std::mem::take(&mut self.late_attributes) {
+            let derives: Vec<_> = (late.derives.iter())
+                .filter_map(|(id, at)| Some((*id, self.res.derive_of(*id)?, *at)))
+                .collect();
+            let owners = self.res.short_owners(&derives, &late.name.text);
+            if let [(id, _, _)] = owners[..] {
+                self.res.attribute_uses.insert(late.span, id);
+                if late.root {
+                    self.res.short_attributes.insert(late.name.span, id);
+                }
+            }
+        }
+        self.res
     }
 
     /// The arguments of an attribute of a derive written in Hex, which is

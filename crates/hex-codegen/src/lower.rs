@@ -1689,7 +1689,7 @@ struct Builder<'a, 'b> {
 }
 
 /// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
-type Shape = (VarId, Vec<Ty>);
+type Shape = (VarId, Option<u32>, Vec<Ty>);
 
 /// A place to assign or change in place: the variable at its root, and the
 /// steps from it, as [`Builder::place`] finds them.
@@ -2044,29 +2044,29 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
-    /// The field at `slot` of an object, or `()` for a `unit` field, which
-    /// takes no room.
-    /// Tells [`crate::rc`] that the object in `var` holds fields stored as
-    /// `storage` from here on (T83), so it can be released without its
-    /// drop function.
-    pub(super) fn shape(&mut self, var: VarId, storage: &[Ty]) {
+    /// Tells [`crate::rc`] that the object in `var` was built with the tag
+    /// `tag` and holds fields stored as `storage` from here on (T83), so it
+    /// can be released without its drop function.
+    pub(super) fn shape(&mut self, var: VarId, tag: u32, storage: &[Ty]) {
         let fields = storage.iter().copied().filter(|t| *t != Ty::Unit);
-        self.tell_shape((var, fields.collect()));
+        self.tell_shape((var, Some(tag), fields.collect()));
     }
 
     /// Tells the shape of an object (see [`Stmt::Shape`]).
     fn tell_shape(&mut self, shape: Shape) {
         self.shapes.push(shape.clone());
-        let (var, fields) = shape;
-        self.push(Stmt::Shape(var, fields));
+        let (var, tag, fields) = shape;
+        self.push(Stmt::Shape(var, tag, fields));
     }
 
-    /// The storage of the fields of the record type `ty`.
-    fn record_storage(&mut self, ty: &Type, at: Span) -> Option<Vec<Ty>> {
-        let (_, fields) = self.cx.record(ty)?;
-        Some(fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect())
+    /// The tag of the record type `ty`, and the storage of its fields.
+    fn record_storage(&mut self, ty: &Type, at: Span) -> Option<(u32, Vec<Ty>)> {
+        let (tag, fields) = self.cx.record(ty)?;
+        Some((tag, fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect()))
     }
 
+    /// The field at `slot` of an object, or `()` for a `unit` field, which
+    /// takes no room.
     fn field(&mut self, object: VarId, slot: Option<u32>, storage: Ty) -> VarId {
         match slot {
             Some(slot) => self.let_(storage, Value::Field(object, slot)),
@@ -2325,8 +2325,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 let object = self.expr(value);
                 let ty = self.type_at(value.span);
-                if let Some(storage) = self.record_storage(&ty, name.span) {
-                    self.shape(object, &storage);
+                if let Some((tag, storage)) = self.record_storage(&ty, name.span) {
+                    self.shape(object, tag, &storage);
                 }
                 match self.field_of(&ty, &name.text, name.span) {
                     Some((slot, storage, _)) => self.field(object, slot, storage),
@@ -2369,7 +2369,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             .collect();
         let slots = slots(&storage);
         if let Some(base) = base {
-            self.shape(base, &storage);
+            self.shape(base, tag, &storage);
         }
         let mut parts = Vec::new();
         for (i, decl) in declared.iter().enumerate() {
@@ -3428,7 +3428,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.push(Stmt::Assign(value, option));
             return value;
         }
-        self.shape(option, &[stored]);
+        self.shape(option, 1, &[stored]);
         self.field(option, (stored != Ty::Unit).then_some(0), stored)
     }
 

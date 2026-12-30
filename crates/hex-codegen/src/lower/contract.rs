@@ -363,7 +363,7 @@ impl Builder<'_, '_> {
     fn client_call_body(&mut self, entry: &ContractEntry, routes: &Type, at: Span) {
         let env = VarId(0);
         let stored = [U64, Ty::Obj];
-        self.shape(env, &stored);
+        self.shape(env, 0, &stored);
         let base = self.field(env, slots(&stored)[1], Ty::Obj);
         let route = if entry.params {
             VarId(1)
@@ -615,14 +615,14 @@ impl Builder<'_, '_> {
                     let refused = s.int_const_i32(1);
                     let bad = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, read_tag, refused));
                     s.contract_when(bad, |s| {
-                        s.shape(read, &[Ty::Obj]);
+                        s.shape(read, 1, &[Ty::Obj]);
                         let answer_res = s.field(read, Some(0), Ty::Obj);
                         let ok = s.construct_fields(0, vec![answer_res]);
                         let some = s.some_of(answer, ok, at);
                         s.leave(Stmt::Return(some));
                     });
                     let body_ty = s.cx.ty(body, at);
-                    s.shape(read, &[body_ty]);
+                    s.shape(read, 0, &[body_ty]);
                     let value = s.field(read, (body_ty != Ty::Unit).then_some(0), body_ty);
                     args.push(value);
                 }

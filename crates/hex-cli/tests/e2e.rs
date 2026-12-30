@@ -1244,6 +1244,98 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn the_values_of_a_query_are_computed_in_the_order_they_are_written() {
+    // Attack round 20: they were in the order of the columns, and those of
+    // a query it is built on came last.
+    let source = r#"@deriving(Query.Table) @name("rows")
+pub type row = {@primary id: int, a: int, b: int}
+type triple = {x: int, y: int, id: int}
+
+let count = Shared.make(0)
+let next = (): int => count->Shared.update(n => n + 1)
+let from = (word: string, id: int): Query.query<row> => {
+  Console.log(word)
+  rows->Query.filter(p => p.id >= id)
+}
+let say = (word: string, n: int): int => {
+  Console.log(word)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try db->Sql.execute("create table rows (id integer primary key, a integer not null, b integer not null)", [])
+  let _ = try db->Query.run(rows->Query.insert({b: next(), a: next(), id: 7}))
+  Console.log(try db->Query.all(rows))
+  let q = rows->Query.map((p): triple => {y: next(), x: next(), id: p.id})
+  Console.log(try db->Query.all(q))
+  let change = rows->Query.filter(p => p.id == 7)->Query.update(p => {...p, b: next(), a: next()})
+  let _ = try db->Query.run(change)
+  Console.log(try db->Query.all(rows))
+  let q = from("from", 0)->Query.filter(p => p.a > say("filter", 1))->Query.take(say("take", 5))
+  Console.log(try db->Query.all(q))
+  Ok()
+}
+"#;
+    let ran = run("query_in_order", source, &[]);
+    let said = "[{id: 7, a: 2, b: 1}]\n[{x: 4, y: 3, id: 7}]\n[{id: 7, a: 6, b: 5}]\n\
+                from\nfilter\ntake\n[{id: 7, a: 6, b: 5}]\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
+}
+
+#[test]
+fn a_short_attribute_finds_a_derive_written_below_its_type() {
+    // Attack round 20: names are read from top to bottom, and `@hide` had no
+    // derive yet where the type is. It was dropped without a word.
+    let source = r#"trait Redact = { let redact: self => array<string> }
+
+@deriving(Redact)
+type login = {user: string, @hide password: string}
+@deriving(Redact)
+type token = Bearer({@hide text: string, days: int}) | @hidden Basic(string)
+
+derive Redact for record where 'field: Show = {
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Fields.map(value, f => switch f.attrs.hide {
+    | Some(_) => "***"
+    | None => `${f.value}`
+  })
+}
+derive Redact for variant where 'field: Show = {
+  @attribute(Constructor)
+  let hidden = ()
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Constructors.match(value, c => switch c.attrs.hidden {
+    | Some(_) => ["hidden"]
+    | None => Fields.map(c, f => switch f.attrs.hide {
+      | Some(_) => "***"
+      | None => `${f.value}`
+    })
+  })
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let login: login = {user: "ana", password: "secret"}
+  Console.log(Redact.redact(login))
+  Console.log(Redact.redact(Bearer({text: "abc", days: 3})))
+  Console.log(Redact.redact(Basic("abc")))
+  Ok()
+}
+"#;
+    let ran = run("short_attribute_above", source, &[]);
+    let said = "[\"ana\", \"***\"]\n[\"***\", \"3\"]\n[\"hidden\"]\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
+}
+
+#[test]
 fn a_short_attribute_that_a_spread_copies_keeps_its_derive() {
     // Attack round 19: `@maxLength` was looked up again among the derives of
     // the type that copies the field. With two that have one it was lost,

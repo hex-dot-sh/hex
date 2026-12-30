@@ -92,7 +92,7 @@ impl Lowerer<'_> {
             b.cx.stdlib_instance("Flag", "reportMain", &Type::Error, Span::empty(0));
         let (report, _) = b.nested(|s| {
             let stored = s.cx.ty(&error_type, Span::empty(0));
-            s.shape(result, &[stored]);
+            s.shape(result, 1, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let Some(text) = s.show(error, &error_type, Span::empty(0)) else {
                 return;
@@ -153,13 +153,13 @@ impl Builder<'_, '_> {
         let tag = self.let_(I32, Value::Tag(tried));
         let zero = self.let_(I32, Value::Const(Const::Int(0)));
         let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
-        let payload = |s: &mut Self, ty: &Type| {
+        let payload = |s: &mut Self, tag: u32, ty: &Type| {
             let stored = s.cx.ty(ty, value.span);
-            s.shape(tried, &[stored]);
+            s.shape(tried, tag, &[stored]);
             s.field(tried, (stored != Ty::Unit).then_some(0), stored)
         };
         let (then, _) = self.nested(|s| {
-            let value = payload(s, &ok_type);
+            let value = payload(s, 0, &ok_type);
             if tail {
                 s.return_(value);
             } else {
@@ -167,7 +167,7 @@ impl Builder<'_, '_> {
             }
         });
         let (else_, _) = self.nested(|s| {
-            let error = payload(s, &error_type);
+            let error = payload(s, 1, &error_type);
             s.arms(error, &error_type, arms, (!tail).then_some(result));
         });
         self.push(Stmt::If {
@@ -195,7 +195,7 @@ impl Builder<'_, '_> {
         let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
         let (failed, _) = self.nested(|s| {
             let stored = s.cx.ty(&from, value.span);
-            s.shape(result, &[stored]);
+            s.shape(result, 1, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let converted = s.convert_error(error, &from, &to, expr.span);
             let returned = s.construct_fields(1, vec![converted]);
@@ -207,7 +207,7 @@ impl Builder<'_, '_> {
             else_: failed,
         });
         let stored = self.cx.ty(&ok_type, expr.span);
-        self.shape(result, &[stored]);
+        self.shape(result, 0, &[stored]);
         self.field(result, (stored != Ty::Unit).then_some(0), stored)
     }
 

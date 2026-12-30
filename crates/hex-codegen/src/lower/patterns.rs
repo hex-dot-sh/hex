@@ -95,9 +95,9 @@ struct Product<'p> {
     names: Vec<&'p str>,
     /// Each part's slot, storage and type.
     parts: Vec<(Option<u32>, Ty, Type)>,
-    /// How every field is stored, for releasing the value without its drop
-    /// function.
-    full: Option<Vec<Ty>>,
+    /// The tag, and how every field is stored, for releasing the value
+    /// without its drop function.
+    full: Option<(u32, Vec<Ty>)>,
 }
 
 impl<'p> Product<'p> {
@@ -125,6 +125,7 @@ impl<'p> Product<'p> {
 
 /// What a constructor holds.
 struct Payload {
+    tag: u32,
     /// It is the inline record of the constructor.
     inline: bool,
     slots: Vec<Option<u32>>,
@@ -528,7 +529,13 @@ impl Builder<'_, '_> {
         let shapes = &mut exits.shapes[case];
         *shapes = Some(match shapes.take() {
             None => known,
-            Some(before) => before.into_iter().filter(|s| known.contains(s)).collect(),
+            Some(before) => (before.into_iter())
+                .filter_map(|(var, tag, tys)| {
+                    let same = known.iter().find(|k| k.0 == var && k.2 == tys)?;
+                    // Two constructors stored alike.
+                    Some((var, tag.filter(|_| same.1 == tag), tys))
+                })
+                .collect(),
         });
         let label = exits.labels[case];
         match exits.cases[case].guard {
@@ -581,7 +588,10 @@ impl Builder<'_, '_> {
                 .collect(),
         };
         let full = match &ty {
-            Type::Tuple(types) => Some(types.iter().map(|t| self.cx.ty(t, occ_span())).collect()),
+            Type::Tuple(types) => {
+                let storage = types.iter().map(|t| self.cx.ty(t, occ_span()));
+                Some((0, storage.collect()))
+            }
             _ => self.record_storage(&ty, occ_span()),
         };
         Product { names, parts, full }
@@ -590,8 +600,8 @@ impl Builder<'_, '_> {
     /// The value of the part `i` of `occ`.
     fn product_part(&mut self, product: &Product, occ: &Occ, i: usize) -> Occ {
         let (slot, storage, ty) = product.parts[i].clone();
-        if let Some(full) = &product.full {
-            self.shape(occ.var, full);
+        if let Some((tag, full)) = &product.full {
+            self.shape(occ.var, *tag, full);
         }
         Occ {
             var: self.field(occ.var, slot, storage),
@@ -755,6 +765,7 @@ impl Builder<'_, '_> {
         let types = self.payload_types(ctor, &occ.ty);
         let storage: Vec<Ty> = types.iter().map(|t| self.cx.ty(t, occ_span())).collect();
         Payload {
+            tag: self.cx.tags.get(&ctor).copied().unwrap_or(0),
             inline: self.cx.checked.types.contains_key(&ctor),
             slots: slots(&storage),
             types,
@@ -771,7 +782,7 @@ impl Builder<'_, '_> {
         } else if self.cx.bare_none(&occ.ty, occ_span()).is_some() {
             self.payload_of(occ.var, &occ.ty, payload.storage[i], occ_span())
         } else {
-            self.shape(occ.var, &payload.storage);
+            self.shape(occ.var, payload.tag, &payload.storage);
             self.field(occ.var, payload.slots[i], payload.storage[i])
         };
         Occ {

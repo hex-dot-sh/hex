@@ -404,7 +404,7 @@ impl Builder<'_, '_> {
         let mut inner = Builder::new(self.cx, name, self.subst.clone());
         inner.file = self.file;
         let env = inner.var(Ty::Obj);
-        inner.shape(env, &stored);
+        inner.shape(env, 0, &stored);
         let mut fields = captured
             .iter()
             .enumerate()

@@ -202,24 +202,33 @@ impl Builder<'_, '_> {
     /// computed once, also when several of its fields are parameters.
     pub(super) fn built_query(&mut self, expr: &Expr, used: &QueryUse) -> VarId {
         let ret = self.type_at(expr.span);
+        // In the order they are written (§2), which need not be that of the
+        // columns: the query this one is built on, then each parameter.
+        let mut source = None;
+        if let Some(span) = used.source {
+            let Some(query) = find(expr, span) else {
+                self.cx.unsupported("this query", "T181", span);
+                return self.unit();
+            };
+            source = Some((span, self.expr(&query)));
+        }
+        let mut written: Vec<Span> = used.params.iter().map(|(span, _)| *span).collect();
+        written.sort_by_key(|span| (span.start, span.end));
+        written.dedup();
+        let mut computed: HashMap<Span, (VarId, Type)> = HashMap::new();
+        for span in written {
+            let Some(param) = find(expr, span) else {
+                self.cx.unsupported("this parameter", "T180", span);
+                return self.unit();
+            };
+            let value = self.expr(&param);
+            computed.insert(span, (value, self.type_at(span)));
+        }
         let mut values = Vec::new();
         // Those that a column may not hold.
         let mut dates = Vec::new();
-        let mut computed: HashMap<Span, (VarId, Type)> = HashMap::new();
         for (span, path) in &used.params {
-            let (mut value, mut ty) = match computed.get(span) {
-                Some(done) => done.clone(),
-                None => {
-                    let Some(param) = find(expr, *span) else {
-                        self.cx.unsupported("this parameter", "T180", *span);
-                        return self.unit();
-                    };
-                    let ty = self.type_at(*span);
-                    let value = self.expr(&param);
-                    computed.insert(*span, (value, ty.clone()));
-                    (value, ty)
-                }
-            };
+            let (mut value, mut ty) = computed[span].clone();
             for name in path {
                 let Some((_, fields)) = self.cx.record(&ty) else {
                     self.cx.unsupported("this parameter", "T182", *span);
@@ -249,7 +258,7 @@ impl Builder<'_, '_> {
             return self.unit();
         };
         let frame_t = fields[2].ty.clone();
-        let mut frames = match used.source {
+        let mut frames = match source {
             None => {
                 let frame = match self.cx.unfold(&frame_t) {
                     Type::Con(TyCon::Array, items) => items[0].clone(),
@@ -259,12 +268,7 @@ impl Builder<'_, '_> {
             }
             // Built on a query value (T181): its number and parameters
             // are the first frame, before its own.
-            Some(span) => {
-                let Some(source) = find(expr, span) else {
-                    self.cx.unsupported("this query", "T181", span);
-                    return self.unit();
-                };
-                let value = self.expr(&source);
+            Some((span, value)) => {
                 let ty = self.type_at(span);
                 let Some((_, inner)) = self.cx.record(&ty) else {
                     self.cx.unsupported("this query", "T181", span);

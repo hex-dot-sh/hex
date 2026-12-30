@@ -949,7 +949,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
         | Stmt::DecField(v, _)
         | Stmt::Return(v)
         | Stmt::Panic(v, _)
-        | Stmt::Shape(v, _)
+        | Stmt::Shape(v, ..)
         | Stmt::Free(v, _)
         | Stmt::SetGlobal(_, v)
         | Stmt::If { cond: v, .. } => set(v),
@@ -1197,7 +1197,7 @@ fn unbox(body: &mut Vec<Stmt>, params: &[VarId], vars: &mut Vec<Ty>) {
                 Stmt::Store(object, slot, value) if cells.contains_key(object) => {
                     stmt = Stmt::Assign(cells[object][*slot as usize], *value);
                 }
-                Stmt::Shape(v, _) if cells.contains_key(v) => continue,
+                Stmt::Shape(v, ..) if cells.contains_key(v) => continue,
                 Stmt::If { then, else_, .. } => {
                     rewrite(then, cells, same);
                     rewrite(else_, cells, same);
@@ -1242,7 +1242,7 @@ fn sweep(body: &mut Vec<Stmt>, params: &[VarId], vars: usize, gone: &HashSet<Var
         let before = stmts.len();
         stmts.retain(|stmt| match stmt {
             // What is known of a variable that no longer is one.
-            Stmt::Shape(v, _) => read[v.0 as usize] || set[v.0 as usize],
+            Stmt::Shape(v, ..) => read[v.0 as usize] || set[v.0 as usize],
             stmt => !unread(stmt, read),
         });
         let mut removed = stmts.len() != before;
