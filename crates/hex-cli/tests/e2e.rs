@@ -20208,18 +20208,22 @@ let receive = (rx: Channel.receiver<unit>) => {
 // A pool of at most 2 connections for 10 tasks; a connection that fails
 // with `Connection` is dropped. The order does not hang on timing: the
 // first use waits until a second one runs beside it, and breaks; the
-// second waits until the broken connection is given back, so the eight
-// uses still waiting open one in its place.
+// second keeps its connection until one of the eight uses still waiting
+// has opened one in the place of the broken one.
 let poolCheck = () => {
   let opened = Shared.make(0)
   let busy = Shared.make(0)
   let most = Shared.make(0)
   let turns = Shared.make(0)
   let (beside, secondIn) = Channel.bounded(1)
-  let (gaveBack, brokenBack) = Channel.bounded(1)
-  let p = Sql.Pool.make(~max=2, () => Ok(opened->Shared.update(n => n + 1)))
+  let (third, thirdIn) = Channel.bounded(1)
+  let p = Sql.Pool.make(~max=2, () => {
+    let n = opened->Shared.update(n => n + 1)
+    if n == 3 { third->Channel.send(()) }
+    Ok(n)
+  })
   let results = Array.fromInitializer(10, i => i)->Task.map(_ => {
-    let r = p->Sql.Pool.use(conn => {
+    p->Sql.Pool.use(conn => {
       let turn = turns->Shared.update(n => n + 1)
       let now = busy->Shared.update(n => n + 1)
       let _ = most->Shared.update(m => if now > m { now } else { m })
@@ -20227,16 +20231,11 @@ let poolCheck = () => {
         receive(secondIn)
       } else if turn == 2 {
         beside->Channel.send(())
-        receive(brokenBack)
+        receive(thirdIn)
       }
       let _ = busy->Shared.update(n => n - 1)
       if turn == 1 { Error(Sql.Connection(`connection ${conn} broke`)) } else { Ok(conn) }
     })
-    switch r {
-    | Error(Sql.Connection(_)) => gaveBack->Channel.send(())
-    | _ => ()
-    }
-    r
   })
   Console.log(`opened ${opened->Shared.get}, at most ${most->Shared.get} at once`)
   let broken = results->Array.filter(r => switch r { | Error(Sql.Connection(_)) => true | _ => false })

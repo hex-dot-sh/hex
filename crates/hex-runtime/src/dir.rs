@@ -42,13 +42,16 @@ pub(crate) fn os(code: i32) -> std::io::Error {
 /// What `look` finds at a path. macOS answers `EINVAL` for a moment while
 /// another link takes the place of one on the way: it looks again then.
 pub(crate) fn past_links<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
-    for _ in 0..if cfg!(target_os = "macos") { 100 } else { 0 } {
+    let mut again = if cfg!(target_os = "macos") { 100 } else { 0 };
+    loop {
         match look() {
-            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => std::thread::yield_now(),
+            Err(e) if again > 0 && e.raw_os_error() == Some(libc::EINVAL) => {
+                again -= 1;
+                std::thread::yield_now();
+            }
             found => return found,
         }
     }
-    look()
 }
 
 fn at(path: &Path) -> impl FnOnce(std::io::Error) -> Failed + '_ {
