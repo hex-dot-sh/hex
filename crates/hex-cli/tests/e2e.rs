@@ -23322,6 +23322,199 @@ pub let kid = (): string => {
 }
 
 #[test]
+fn limits_of_a_database_that_no_program_reaches() {
+    // A pool made a place for each connection it could ever open, which with
+    // the largest number filled the memory, and a timeout of more seconds
+    // than a duration holds panicked.
+    let run = run(
+        "poollimits",
+        r#"pub let main = (_args: array<string>): result<unit, string> => {
+  let pool = Sql.Pool.make(~max=9_223_372_036_854_775_807, () => Ok(1))
+  Console.log(`${Sql.Pool.connect(pool)}`)
+  for seconds in ["x", "9999999999", "99999999999999999999"] {
+    let url = `postgres://postgres@127.0.0.1:1/x?connect_timeout=${seconds}`
+    Console.log(`${Postgres.connect(url)->Result.map(_ => ())}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(1)
+Error(connect_timeout=x is not a number of seconds)
+Error(connect_timeout=9999999999 is not a number of seconds)
+Error(connect_timeout=99999999999999999999 is not a number of seconds)
+"#);
+}
+
+#[test]
+fn a_key_that_is_not_for_checking_a_token() {
+    // `use` said so, and `key_ops`, the other way to say it, was not read.
+    let run = run(
+        "jwtkeyops",
+        r##"pub let main = (_args: array<string>): result<unit, string> => {
+  for more in [
+    "", `,"use":"sig"`, `,"use":"enc"`, `,"key_ops":["verify"]`, `,"key_ops":["sign","verify"]`,
+    `,"key_ops":["encrypt","wrapKey"]`, `,"key_ops":[]`, `,"key_ops":"verify"`, `,"use":"enc","key_ops":["verify"]`,
+  ] {
+    let text = `{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"a","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"${more}}]}`
+    let count = Jwt.parseKeySet(text)->Result.map(keys => Json.print(Jwt.keySetToJson(keys))->String.split("Ed25519")->Array.length - 1)
+    Console.log(`${count} ${more}`)
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(1) 
+Ok(1) ,"use":"sig"
+Ok(0) ,"use":"enc"
+Ok(1) ,"key_ops":["verify"]
+Ok(1) ,"key_ops":["sign","verify"]
+Ok(0) ,"key_ops":["encrypt","wrapKey"]
+Ok(0) ,"key_ops":[]
+Ok(0) ,"key_ops":"verify"
+Ok(0) ,"use":"enc","key_ops":["verify"]
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn static_files_of_a_folder_that_is_swapped() {
+    // The folder is a link, moved to a new version by a rename: a request
+    // that had looked up the old one was answered with 404, though the file
+    // is in both.
+    let dir = workdir("staticswap");
+    for version in ["one", "two"] {
+        std::fs::create_dir_all(dir.join(version)).unwrap();
+        std::fs::write(dir.join(version).join("x.txt"), version).unwrap();
+    }
+    std::os::unix::fs::symlink("one", dir.join("site")).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let swaps = std::thread::spawn({
+        let (dir, done) = (dir.clone(), done.clone());
+        move || {
+            for version in ["two", "one"].iter().cycle() {
+                if done.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                std::os::unix::fs::symlink(version, dir.join("next")).unwrap();
+                std::fs::rename(dir.join("next"), dir.join("site")).unwrap();
+                std::thread::sleep(Duration::from_micros(400));
+            }
+        }
+    });
+    let run = run(
+        "staticswapped",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let app: Http.router<string> = Http.router()->Http.static(args->Array.unsafeGet(0))
+  let mut counts = Map.make()
+  for _ in 1 to 4000 {
+    let status = Http.test(app, Http.Request.get("/x.txt")).status
+    counts->Map.set(status, counts->Map.get(status)->Option.getOr(0) + 1)
+  }
+  Console.log(`${counts}`)
+  Ok()
+}
+"#,
+        &[dir.join("site").to_str().unwrap()],
+    );
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    swaps.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        ("", "Map.fromEntries([(200, 4000)])\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_static_file_that_cannot_be_opened() {
+    // With no descriptor left, the file was passed over and the answer was
+    // a 404, which a browser or a proxy may keep, and nothing was logged.
+    let dir = workdir("staticopen");
+    std::fs::write(
+        dir.join("staticopen.hex"),
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let app: Http.router<string> = Http.router()->Http.static(dir)
+  let status = () => Http.test(app, Http.Request.get("/x.txt")).status
+  Console.log(`${status()}`)
+  let mut files = []
+  while true {
+    switch Fs.openFile(Path.join([dir, "x.txt"])) {
+    | Ok(f) => files->Array.push(f)
+    | Error(_) => break
+    }
+  }
+  Console.log(`${status()} ${Http.test(app, Http.Request.get("/y.txt")).status}`)
+  // They are closed after this, their last use.
+  Console.log(`${Array.length(files) > 10}`)
+  Console.log(`${status()}`)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("x.txt"), "x").unwrap();
+    let built = hex_build_with(&dir, Path::new("staticopen.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -n 64; exec \"$0\" \"$1\""])
+        .args([dir.join("staticopen"), site])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stdout, "200\n500 404\ntrue\n200\n", "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("file not served"), "{stderr}");
+}
+
+#[test]
+fn a_pool_goes_round() {
+    // D451: a job that uses the pool again and again was always quicker
+    // than the tasks that waited for it, so they had their connection when
+    // the job was done.
+    let run = run(
+        "poolround",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let pool = Sql.Pool.make(~max=1, () => Ok("connection"))
+  let uses = Shared.make(0)
+  let latest = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => for _ in 1 to 500 {
+      let _ = Sql.Pool.use(pool, _ => {
+        Task.sleep(~ms=1)
+        Ok()
+      })
+      let _ = Shared.update(uses, n => n + 1)
+    })
+    for _ in 1 to 3 {
+      s->Task.spawn(() => {
+        Task.sleep(~ms=20)
+        let _ = Sql.Pool.use(pool, _ => Ok())
+        let _ = Shared.update(latest, n => Math.max(n, Shared.get(uses)))
+      })
+    }
+  })
+  Console.log(`${Shared.get(uses)} ${Shared.get(latest) < 250}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "500 true\n"));
+}
+
+#[test]
 fn jwt_like_node() {
     // D370 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
     // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
@@ -23761,6 +23954,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     ->Http.Cookie.set("theme", "two", ~path="/admin", ~domain="A.example")
     ->Http.Cookie.set("theme", "three", ~path="/admin")
     ->Http.Cookie.set("theme", "four", ~path="/admin", ~domain="a.example")
+    // The name of the cookie is no attribute of it.
+    ->Http.Cookie.set("Path", "five")
+    ->Http.Cookie.set("Path", "six")
+    ->Http.Cookie.set("Domain", "seven")
+    ->Http.Cookie.set("Domain", "eight")
   for (name, value) in Http.Headers.entries(res.headers) {
     if name == "set-cookie" { Console.log(value) }
   }
@@ -23784,12 +23982,14 @@ bytes=9223372036854775808-9223372036854775808: 416
 theme=one; Path=/Admin; HttpOnly; SameSite=Lax
 theme=three; Path=/admin; HttpOnly; SameSite=Lax
 theme=four; Domain=a.example; Path=/admin; HttpOnly; SameSite=Lax
+Path=six; Path=/; HttpOnly; SameSite=Lax
+Domain=eight; Path=/; HttpOnly; SameSite=Lax
 "#);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn prerender_on_a_disk_that_ignores_case() {
+fn prerender_on_a_disk_that_has_one_file_for_two_names() {
     // `/about` and `/About` are one file there: the last page stood in both
     // places, and the answer was `Ok`.
     let dir = workdir("prerender_case_out");
@@ -23800,6 +24000,12 @@ fn prerender_on_a_disk_that_ignores_case() {
   let app = Http.router()->Http.get("/about", page("small"))->Http.get("/About", page("BIG"))
   let outDir = args->Array.at(0)->Option.getOr("")
   Console.log(switch Http.prerender(app, ~paths=["/about", "/About"], ~outDir) {
+  | Error(Http.SameFile({path, other, file: _})) => `${path} is ${other}`
+  | other => `${other}`
+  })
+  // The two spellings of `é` are one name there too.
+  let names = Http.router()->Http.get("/:name", req => Ok(Http.text(Http.param(req, "name"))))
+  Console.log(switch Http.prerender(names, ~paths=["/caf%C3%A9", "/cafe%CC%81"], ~outDir) {
   | Error(Http.SameFile({path, other, file: _})) => `${path} is ${other}`
   | other => `${other}`
   })
@@ -23816,6 +24022,7 @@ fn prerender_on_a_disk_that_ignores_case() {
     assert_eq!(run.stderr, "");
     insta::assert_snapshot!(run.stdout, @r#"
 /About is /about
+/cafe%CC%81 is /caf%C3%A9
 Ok() ["dist/About/index.html", "dist/about/index.html"]
 "#);
 }

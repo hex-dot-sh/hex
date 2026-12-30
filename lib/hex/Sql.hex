@@ -423,8 +423,11 @@ pub module Pool = {
     if max < 1 {
       panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
     }
-    let (slots, free) = Channel.bounded(max)
-    for _ in 1 to max { slots->Channel.send(None) }
+    // As many as could be open: a host has fewer ports, and a larger `max`,
+    // as for no limit, would only fill the memory.
+    let places = Math.min(max, 100_000)
+    let (slots, free) = Channel.bounded(places)
+    for _ in 1 to places { slots->Channel.send(None) }
     {slots, free, connect}
   }
 

@@ -528,9 +528,10 @@ module Config = {
     let connectTimeout = switch param("connect_timeout") {
     | Some(text) =>
       switch Int.parse(text) {
-      | Some(n) if n > 0 => Some(Duration.seconds(n))
-      | Some(_) => None
-      | None =>
+      | Some(n) if n <= 0 => None
+      // As libpq, whose number is of 32 bits.
+      | Some(n) if n <= 2_147_483_647 => Some(Duration.seconds(n))
+      | _ =>
         return Error(`connect_timeout=${text} is not a number of seconds`)
       }
     | None => None

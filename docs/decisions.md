@@ -13912,3 +13912,58 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Pilihan lain:** tetap `Error` (program harus memeriksa sendiri), atau tipe
   `Uuid` sendiri (fitur baru, di luar v0.1).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D449. Pemeriksa kedua di compiler yang dipakai pengguna
+- **Konteks:** pemeriksa kedua (`recheck.rs`, `recount.rs`, `spot.rs`) memeriksa
+  hasil pemeriksa tipe dan pembuat kode dengan cara lain. Sekarang ia hanya
+  menyala di build debug compiler, jadi di semua test dan di fuzzer, dan mati di
+  compiler yang dipasang pengguna (`HEX_RECHECK=1` menyalakannya). Di putaran
+  ke-8 pencarian celah, sepuluh program lolos pemeriksa tipe padahal salah: enam
+  crash, satu membaca alamat sebagai angka, dan tiga memakai trait yang tidak
+  ada. Pemeriksa kedua menolak sembilan di antaranya dengan "internal error"
+  (yang kesepuluh juga, sejak pemeriksaan `where` di tipe konkret ditambahkan).
+- **Biayanya**, dengan `hex` release di laptop: `examples/m7` (`api`) 0,23 menjadi
+  0,25 detik (CPU +9 %), `site/web` 0,51 menjadi 0,69 detik (CPU +18 %), dan
+  `api --release` 0,29 menjadi 0,31 detik (CPU +7 %).
+- **Opsi:** (a) menyala untuk semua, dan `HEX_RECHECK=0` mematikannya; (b)
+  menyala hanya untuk `hex build --release`; (c) tetap seperti sekarang.
+- **Usulan:** (a), paling tidak sampai Hex sudah lama dipakai. Celah di pemeriksa
+  tipe lalu menjadi pesan yang bisa dilaporkan, bukan data yang rusak.
+- **Status:** terbuka, menunggu Damaera; belum dibuat.
+
+## [2026-12-30] D450. Modul yang bernama sama dengan trait bawaan
+- **Konteks:** `Hash.hex` di paket sendiri tidak pernah terpakai: `Hash.hash(...)`
+  dan `open Hash` selalu berarti trait bawaan `Hash`, tanpa pesan apa pun. Spec
+  (bagian 9) mengatakan modul paket sendiri menutupi yang bawaan, tetapi hanya
+  menyebut modul, bukan trait.
+- **Yang dibuat:** memakai nama itu adalah error yang menyebut filenya dan
+  menyarankan nama lain. Trait bawaan tetap terlihat di setiap file. Berlaku
+  juga untuk dependency dan nama di `[modules]`.
+- **Pilihan lain:** modul paket sendiri menutupi trait itu. Lalu `Hash.hash`
+  berarti modulnya, sedangkan `where 'x: Hash` di file yang sama tetap berarti
+  trait-nya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D451. Giliran di `Channel`, pool database dan antrean runtime
+- **Konteks:** task yang menunggu nilai dari `Channel` dibangunkan, lalu mencoba
+  lagi. Task lain yang sedang berjalan bisa mengambil nilainya lebih dulu, dan
+  yang disalip kembali ke ujung antrean. Pekerjaan yang memakai `Sql.Pool` terus
+  menerus karena itu selalu menang: dengan `max=1`, sebuah permintaan menunggu
+  5,9 dari 6 detik selama pekerjaan itu mengirim 6.000 query.
+- **Yang dibuat:** aturan `Shared` (D321) berlaku juga di sini. Yang disalip
+  kembali ke kepala antrean, dan yang sudah menunggu 1 ms langsung diberi
+  nilainya. Sama untuk pengirim yang menunggu tempat dan untuk antrean di dalam
+  runtime (`gate.rs`). Jam hanya dibaca kalau ada yang disalip.
+- **Biayanya:** bolak-balik lewat `Channel` dan pool dengan 10 koneksi tidak
+  berubah. Pool dengan satu koneksi yang dipakai 8 task tanpa pekerjaan apa pun
+  di dalamnya 25 % lebih lama, karena gilirannya sekarang berpindah.
+- **Pilihan lain:** selalu berurutan ketat; lebih lambat setiap kali ada antrean.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D452. `Http.static` dan file yang tidak bisa dibuka
+- **Konteks:** kalau program kehabisan descriptor, file yang ada dijawab 404,
+  yang boleh disimpan browser dan proxy, tanpa baris di log.
+- **Yang dibuat:** jawabannya 500 dengan baris log `file not served` yang
+  menyebut alasannya. File yang tidak boleh dibaca (`PermissionDenied`) tetap
+  dianggap tidak ada, seperti sebelumnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

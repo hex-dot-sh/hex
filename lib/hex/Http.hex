@@ -2627,7 +2627,8 @@ pub module Request = {
   @deriving(Json)
   type note = {count: int, note?: string}
 
-  let app = Http.router()->Http.post("/n", req => {
+  let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  let app = Http.router(~onError=answer)->Http.post("/n", req => {
     let n: note = try req->Http.Request.formAs
     Ok(Http.text(`${n.count} ${n.note}`))
   })
@@ -4219,8 +4220,9 @@ pub module Cookie = {
     | Some(i) => parts->Array.unsafeGet(0)->String.unsafeSlice(0, i)
     | None => parts->Array.unsafeGet(0)
     }
+    // The first part is the cookie itself, whatever its name.
     let attribute = (label: string): string =>
-      parts->Array.find(p => p->String.startsWith(label))->Option.getOr("")
+      parts->Array.slice(1, Array.length(parts))->Array.find(p => p->String.startsWith(label))->Option.getOr("")
     // A path is compared as it is written, a domain is not.
     `${name}\n${String.toLowerCase(attribute("Domain="))}\n${attribute("Path=")}`
   }
@@ -5633,22 +5635,25 @@ let staticType = (path: string): string => {
   if text { `${mime}; charset=utf-8` } else { mime }
 }
 
-// The answer of `Http.static` for `req`, where `rest` is its path under the prefix.
-let staticAnswer = (
-  dir: string,
+// What there is to answer at a path. `Broken`: the file is there, but
+// could not be opened or read, for the reason given.
+type staticFound = Answered(response) | NotThere | Broken(string)
+
+// The answer of `Http.static` for `req`, for the file that `segments` names
+// in the folder `root`, a real path.
+let staticAnswerIn = (
+  root: string,
+  segments: array<string>,
   cacheControl: string,
-  rest: string,
   req: request,
-): option<response> => {
-  let Some(segments) = staticSegments(rest) else { return None }
-  let Ok(root) = Fs.realPath(dir) else { return None }
-  let base = Path.join(Array.concat([dir], segments))
+): staticFound => {
+  let base = Path.join(Array.concat([root], segments))
   // A folder is its `index.html`.
   let path = switch Fs.stat(base) {
   | Ok(info) if info.isDir => Path.join([base, "index.html"])
   | _ => base
   }
-  let Some((original, changed)) = staticFile(root, path) else { return None }
+  let Some((original, changed)) = staticFile(root, path) else { return NotThere }
   // The file compressed beforehand, when it is as new as the file (D222).
   let variant = (suffix: string): option<string> =>
     switch staticFile(root, `${path}.${suffix}`) {
@@ -5669,7 +5674,11 @@ let staticAnswer = (
   }
   // All that is said and sent from here on is of the file that is open:
   // another may take its place at the path meanwhile.
-  let Ok((served, file)) = Fs.openRegular(real) else { return None }
+  let (served, file) = switch Fs.openRegular(real) {
+  | Ok(opened) => opened
+  | Error(Fs.Other(why)) => return Broken(why)
+  | Error(_) => return NotThere
+  }
   let size = file.size
   let tag = `"${Int.toString(size, ~radix=16)}-${Int.toString(file.modified, ~radix=16)}${suffix}"`
   let modified = httpDate(file.modified)
@@ -5687,7 +5696,7 @@ let staticAnswer = (
     | None => false
     }
   }
-  if unchanged { return Some(staticAnswerOf(304, shared, Bytes.alloc(0))) }
+  if unchanged { return Answered(staticAnswerOf(304, shared, Bytes.alloc(0))) }
   let mut headers = Array.concat(
     [("content-type", staticType(path)), ("accept-ranges", "bytes")],
     shared,
@@ -5713,7 +5722,7 @@ let staticAnswer = (
   | _ => WholeFile
   }
   switch asked {
-  | Unsatisfiable => Some(staticAnswerOf(
+  | Unsatisfiable => Answered(staticAnswerOf(
     416,
     [("content-range", `bytes */${size}`), ("accept-ranges", "bytes")],
     Bytes.alloc(0),
@@ -5729,16 +5738,50 @@ let staticAnswer = (
     headers->Array.push(("content-length", `${count}`))
     // A `HEAD` is answered from the head alone, however large the file.
     if size > staticWhole || req.method == "HEAD" {
-      Some(staticStream(served, first, count, status, headers))
+      Answered(staticStream(served, first, count, status, headers))
     } else {
       switch File.read(served, size) {
       | Ok(data) if Bytes.length(data) == size =>
-        Some(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
-      | _ => None
+        Answered(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
+      | Error(Fs.Other(why)) => Broken(why)
+      | _ => Broken(`${real}: changed while it was read`)
       }
     }
   }
   }
+}
+
+// The answer of `Http.static` for `req`, where `rest` is its path under the
+// prefix. `dir` may be a link that is moved to a new version of the site as
+// the old one is removed: the file is in the new one then.
+let staticAnswer = (
+  dir: string,
+  cacheControl: string,
+  rest: string,
+  req: request,
+): option<response> => {
+  let Some(segments) = staticSegments(rest) else { return None }
+  let mut last = ""
+  let mut broken = None
+  for _ in 0 to 3 {
+    switch Fs.realPath(dir) {
+    | Ok(root) if root == last && broken == None => return None
+    | Ok(root) => {
+      last = root
+      switch staticAnswerIn(root, segments, cacheControl, req) {
+      | Answered(answer) => return Some(answer)
+      | NotThere => broken = None
+      | Broken(why) => broken = Some(why)
+      }
+    }
+    | Error(Fs.NotFound(_)) => return None
+    // macOS cannot read a link for a moment as another takes its place.
+    | Error(_) => ()
+    }
+  }
+  let Some(why) = broken else { return None }
+  Log.error("file not served", ~fields=[("method", req.method), ("path", req.path), ("error", why)])
+  Some(text("internal server error", ~status=500))
 }
 
 /**
@@ -5748,7 +5791,7 @@ An answer has `Content-Type` from `Mime.fromPath` (`charset=utf-8` for text, `ap
 
 A file `app.js.br` or `app.js.gz` beside `app.js`, as new as it, is sent as it is, with `Content-Encoding`, when `Accept-Encoding` takes it (brotli first on a tie); `Vary: Accept-Encoding` is on every answer for a file that has one. Other files are not compressed here: `Http.serve(app, ~compress=true)` does it for text of 1 KB or more, not for a range.
 
-A path is never served when a segment of it starts with a dot (`.git`, `..`, also written `%2e%2e`), holds a `/`, `\` or NUL (`%2f`), or is empty, or when the file, with its symlinks resolved, is outside `dir`. These get no 403: the request goes on, and a 404 is what a router gives. A `dir` that is not there serves nothing. The copy of `htmx.js` is no part of this (D191): put the file you use in `dir`. A second folder with the same `~prefix` panics, and so does a prefix that does not start with `/`. Inside `Fs.withMemory`, the files are those in memory, and their time of change is 0.
+A path is never served when a segment of it starts with a dot (`.git`, `..`, also written `%2e%2e`), holds a `/`, `\` or NUL (`%2f`), or is empty, or when the file, with its symlinks resolved, is outside `dir`. These get no 403: the request goes on, and a 404 is what a router gives. A `dir` that is not there serves nothing. A file that is there but cannot be opened, as when the program has too many files open, is a plain 500, with a line in the log that says why. The copy of `htmx.js` is no part of this (D191): put the file you use in `dir`. A second folder with the same `~prefix` panics, and so does a prefix that does not start with `/`. Inside `Fs.withMemory`, the files are those in memory, and their time of change is 0.
 
 ## Examples
 
@@ -6350,9 +6393,10 @@ pub let prerender = (
   ~notFound: option<string>=?,
 ): result<unit, prerenderError> where 'e: Show => {
   let mut written = Map.make()
-  // The last file by its name in lower case: a disk may ignore the case,
-  // so `/about` and `/About` are one file there, and two elsewhere.
-  let mut similar = Map.make()
+  // The path of each file as the disk names it: one that ignores the case,
+  // or how a letter with an accent is spelled, has one file for `/about` and
+  // `/About`, and another has two.
+  let mut named = Map.make()
   let put = (path: string, file: string, res: response): result<unit, prerenderError> => {
     let folder = Path.dirname(file)
     switch Fs.mkdir(folder, ~recursive=true) {
@@ -6372,14 +6416,12 @@ pub let prerender = (
     }
     let res = test(app, made("GET", path, "", None))
     if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
-    let earlier = similar->Map.get(String.toLowerCase(file))
-    let before = earlier->Option.map(((_, at)) => Fs.readBytes(at))
-    try put(path, file, res)
-    switch earlier {
-    | Some((other, at)) if before != Some(Fs.readBytes(at)) =>
-      return Error(SameFile({path, other, file}))
-    | _ => similar->Map.set(String.toLowerCase(file), (path, file))
+    switch named->Map.get(Fs.realPath(file)->Result.getOr("")) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => ()
     }
+    try put(path, file, res)
+    named->Map.set(Fs.realPath(file)->Result.getOr(file), path)
   }
   // The answer for paths no route takes (D239), asked of the same router
   // with no files and no routes, so that only `Http.notFound` answers it.
@@ -6400,14 +6442,11 @@ pub let prerender = (
     let bare = {...app, routes: [], typed: [], statics: []}
     let res = test(bare, made("GET", path, "", None))
     if res.status != 404 { return Error(NotFoundStatus({file: name, status: res.status})) }
-    let earlier = similar->Map.get(String.toLowerCase(file))
-    let before = earlier->Option.map(((_, at)) => Fs.readBytes(at))
-    try put(path, file, res)
-    switch earlier {
-    | Some((other, at)) if before != Some(Fs.readBytes(at)) =>
-      return Error(SameFile({path, other, file}))
-    | _ => ()
+    switch named->Map.get(Fs.realPath(file)->Result.getOr("")) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => ()
     }
+    try put(path, file, res)
   }
   }
   Ok()

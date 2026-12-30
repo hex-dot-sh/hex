@@ -385,7 +385,18 @@ let keyOf = (jwk: members): option<verifyingKey> => {
   | None => true
   | Some(json) => textOf(json) == Some("sig")
   }
-  if !forSigning { return None }
+  // `key_ops` says it by operation, and then has to name this one.
+  let forVerifying = switch jwk->Map.get("key_ops") {
+  | None => true
+  | Some(json) => {
+    let many: result<array<string>, Json.decodeError> = Json.fromJson(json)
+    switch many {
+    | Ok(operations) => operations->Array.includes("verify")
+    | Error(_) => false
+    }
+  }
+  }
+  if !forSigning || !forVerifying { return None }
   switch (textIn(jwk, "kty"), textIn(jwk, "crv")) {
   | (Some("EC"), Some("P-256")) if isAlgorithm("ES256") => {
     let Some(x) = bytesIn(jwk, "x") else { return None }

@@ -188,7 +188,9 @@ fn deflate(z: &mut Compress, mut input: &[u8], flush: FlushCompress, out: &mut V
         let done = match flush {
             FlushCompress::Finish => status == Status::StreamEnd,
             FlushCompress::None => input.is_empty(),
-            _ => input.is_empty() && room_left,
+            // The end of a flush, an empty block. Without it the call gave
+            // only a block that was full, and left the flush out.
+            _ => input.is_empty() && room_left && out.ends_with(&[0, 0, 0xff, 0xff]),
         };
         if done || read == 0 && wrote == 0 && room_left {
             return;
@@ -761,6 +763,37 @@ mod tests {
             let got: Vec<u8> = decompress_write(&d, &tail, 1).unwrap().into();
             seen.extend(got);
             assert_eq!(seen, b"<html><body>hello</body></html>", "{format}");
+        }
+    }
+
+    #[test]
+    fn a_flush_leaves_nothing_behind_at_any_length() {
+        // Where a buffer of the compressor was full as the input ended, the
+        // flush gave what waited in it, and not the rest.
+        let mut x = 1u32;
+        let mut noise = |bits: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            match bits {
+                8 => x as u8,
+                _ => b"0123456789abcdef"[x as usize % 16],
+            }
+        };
+        let bytes: Vec<u8> = (0..60_000).map(|_| noise(8)).collect();
+        let hex: Vec<u8> = (0..73_400).map(|_| noise(4)).collect();
+        for (data, level, from) in [(&bytes, 1, 58_600), (&hex, 6, 72_900)] {
+            for length in (from..data.len()).step_by(37) {
+                let c = compress_new(DEFLATE_RAW, level);
+                let mut out: Vec<u8> = Vec::new();
+                for part in [&data[..100], &data[100..length]] {
+                    let part: Vec<u8> = compress_write(&c, part, MODE_FLUSH).unwrap().into();
+                    out.extend(part);
+                }
+                let d = decompress_new(DEFLATE_RAW, -1);
+                let back: Vec<u8> = decompress_write(&d, &out, 0).unwrap().into();
+                assert!(back == data[..length], "level {level}, {length} bytes");
+            }
         }
     }
 
