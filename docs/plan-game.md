@@ -183,21 +183,24 @@ Satu langkah punya 16,7 ms.
 
 ### Isi engine (diajukan)
 
-Yang sudah ada di paket: `sprite`, `animation`, `tiles`, `rect`, `label`,
-`button`, `layer`, `camera`, `bounds`, `background`, `body`, `wall`, `area`,
-`group`, `music`, `sound` dan `listener`. Sisanya usulan nama.
+Bagian 2D sudah ada semua di paket (2026-12-30): `sprite`, `animation`,
+`tiles`, `rect`, `circle`, `line`, `particles`, `label`, `button`, `layer`,
+`camera`, `bounds`, `background`, `body`, `wall`, `area`, `group`, `music`,
+`sound`, `listener`, `every` dan `after`. Kolom 3D masih usulan nama.
 
 | | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
-| Tampilan | `sprite`, `animation`, `tiles`, `label`, `shape`, `particles` | `model`, `mesh`, `sprite3d`, `particles3d` |
+| Tampilan | `sprite`, `animation`, `tiles`, `label`, `rect`, `circle`, `line`, `particles` | `model`, `mesh`, `sprite3d`, `particles3d` |
 | Kamera | `camera`: ikut node, zoom, batas, guncang | `camera3d`: sudut pandang, arah |
 | Cahaya | tidak ada | `sun`, `lamp`, `spot`, `sky` |
 | Tabrakan | `body`, `wall`, `area` | bentuk 3D untuk ketiganya |
 | Layar | `layer`: tetap di layar, untuk skor dan menu | sama |
 | Suara | `sound`, `music`, `listener` | arah hadap telinga |
 
-Bukan bagian dari `view`: `Tween`, `Timer`, `Save`, `Random`, `Online` dan
-`Play` (dulu `GameTest`). Menu dan tombol lengkap, shader buatan pemakai, tulang yang
+Bukan bagian dari `view`: angka acak (`random`, `randomInt`, `pick`,
+`shuffle`), `save` dan `load`, `Online`, dan `Play` untuk test (dulu
+`GameTest`). `Tween` menjadi `glide` dan `Timer` menjadi `every` dan `after`,
+keduanya di dalam `view`. Menu dan tombol lengkap, shader buatan pemakai, tulang yang
 dicampur dan editor tidak masuk rencana awal.
 
 ### Jaringan (diajukan)
@@ -452,11 +455,22 @@ adalah tombol kiri), teks yang turun baris di `~width`, `bounds` dan
 `~height` pindah dari `run` ke `make`. Di macOS arm64 dengan mesin sibuk,
 satu langkah dengan 2.000 kotak 0,35 ms, 2.000 animasi yang diputar 0,8 ms,
 dan peta 500 kali 500 tile 1,1 ms; 6,2 juta pixel peta tidak punya celah
-antar-tile. Sisa GE5b: `shape`, `particles`, `Tween`, `Timer`, `Random` dan
-`Save`. Belum ada: tombol yang dipilih dengan gamepad, roda mouse, beberapa
-jari sekaligus, dan gambar selain PNG.
+antar-tile.
 
-Pekerjaan itu menemukan celah kecepatan di compiler: record yang diserahkan
+**Sisa GE5b dibuat 2026-12-30:** `rect` dengan sudut bulat dan garis tepi,
+`circle`, `line`, `particles` dan `burst`, `glide` dengan tujuh pilihan gerak
+(`EaseOut`, `Bounce` dan lainnya), `every` dan `after`, angka acak yang sama
+di setiap test, `save` dan `load` lewat `@deriving(Json)`, dan pesan
+`~onStart` di `make`. Simpanan ditulis utuh atau tidak sama sekali, dan yang
+tidak bisa dibaca versi baru disisihkan, bukan ditimpa. Contohnya
+`examples/stars`, tanpa satu pun file gambar. Di macOS arm64 satu langkah
+dengan 2.000 lingkaran yang bergerak halus 0,7 ms, dan 9.000 partikel per
+detik 0,02 ms; contohnya memakai 7% CPU di jendela sungguhan.
+
+Dengan itu GE5b selesai menurut daftarnya. Belum ada: tombol yang dipilih
+dengan gamepad, roda mouse, beberapa jari sekaligus, dan gambar selain PNG.
+
+Pekerjaan pada gambar menemukan celah kecepatan di compiler: record yang diserahkan
 ke fungsi lalu diubah sesudahnya (`rows = push(rows, x)`, lalu
 `rows.count = n`) menyalin semua isi array-nya di setiap putaran, sehingga
 2.000 kotak butuh 22 ms. Diperbaiki di `rc.rs` branch ini: memori record
