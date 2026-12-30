@@ -435,7 +435,8 @@ impl<'d> Writer<'d> {
                 func: Func::Lower, ..
             } => written,
             Expr::Literal(Literal::Int(n)) if *n >= 0 => written,
-            Expr::Literal(Literal::Float(x)) if *x >= 0.0 => written,
+            // Not `-0.0`, which has its sign and is no less than 0.0.
+            Expr::Literal(Literal::Float(x)) if !x.is_sign_negative() => written,
             Expr::Literal(Literal::String(_) | Literal::Bool(_)) => written,
             _ => format!("({written})"),
         })

@@ -475,6 +475,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         derive_selves: HashMap::new(),
         derive_fields: HashSet::new(),
         impl_vars: Vec::new(),
+        attribute_vars: Vec::new(),
         derive_optional: HashMap::new(),
         derive_requests: Vec::new(),
         derive_scopes: Vec::new(),
@@ -788,7 +789,7 @@ struct Checker<'a> {
     /// calls: a function value gets no place to change.
     /// With whether it changes an argument in place, or gives back what
     /// its closure changes.
-    in_place_refs: Vec<(Span, String, bool)>,
+    in_place_refs: Vec<(Span, String, String)>,
     in_place_callees: HashSet<Span>,
     /// The uses of a value from `open` that the file defines itself below
     /// them, each with the code an error about it may be in: the name, or
@@ -866,6 +867,8 @@ struct Checker<'a> {
     derive_fields: HashSet<TyVar>,
     /// The type variables of the `impl` whose operations are checked now.
     impl_vars: Vec<TyVar>,
+    /// The `'a` of the type whose attributes are checked.
+    attribute_vars: Vec<TyVar>,
     /// For each derive block, by its trait's span: whether some intrinsic
     /// takes optional fields whole, and whether some takes them through
     /// `~optional`.
@@ -1549,6 +1552,16 @@ impl Checker<'_> {
                     names.extend(bindings.iter().map(|b| (&b.name, Vec::new())));
                 }
                 ItemKind::LetDecl { name, .. } => names.push((name, Vec::new())),
+                ItemKind::Trait { members, .. } => {
+                    names.extend(members.iter().filter_map(|member| match &member.kind {
+                        ItemKind::LetDecl { name, .. } => Some((name, Vec::new())),
+                        ItemKind::Let(binding) => match &binding.pattern.kind {
+                            PatternKind::Var(name) => Some((name, Vec::new())),
+                            _ => None,
+                        },
+                        _ => None,
+                    }));
+                }
                 ItemKind::Type(type_item) if !type_item.opaque => {
                     names.extend(type_item.defs.iter().map(|def| (&def.name, Vec::new())));
                 }
@@ -1754,8 +1767,14 @@ impl Checker<'_> {
 
     /// Where to ask that the type parameter `name` has `trait_name`.
     fn where_help(&self, name: &str, trait_name: &str) -> String {
+        if !self.attribute_vars.is_empty() {
+            return format!(
+                "a type asks nothing of its `{name}`, so an attribute on it cannot need \
+                 `{trait_name}` of it: write the attribute on a type that says what `{name}` is"
+            );
+        }
         let place = match &self.derive {
-            Some(derive) if derive.attribute => {
+            Some(derive) if derive.attribute.is_some() => {
                 return format!(
                     "add `where {name}: {trait_name}` to the attribute itself, after the type it \
                      returns, as in `(x: {name}): int where {name}: {trait_name} => ...`: the \
@@ -6951,7 +6970,11 @@ impl Checker<'_> {
                 let def = self.res.def(*id);
                 // `self` in a trait or an `impl` (T98, T99).
                 if def.kind == DefKind::TypeVar {
-                    return self.rigid(*id);
+                    let id = *id;
+                    if self.self_of_an_attribute(id, ty.span) {
+                        return Type::Error;
+                    }
+                    return self.rigid(id);
                 }
                 if let Some((con, arity)) = TyCon::builtin(&def.name).filter(|_| def.span.is_none())
                 {
@@ -7161,7 +7184,26 @@ impl Checker<'_> {
                         .map(|name| name.text.as_str())
                         .collect();
                     let name = names.join(".");
-                    self.in_place_refs.push((expr.span, name, changes));
+                    let help = if changes {
+                        format!(
+                            "it changes the variable it is given, which a value does not have: \
+                             write the call where it is needed, as in `xs->{name}(...)`"
+                        )
+                    } else {
+                        format!(
+                            "it takes back what its closure changes, so the closure is written \
+                             at the call, as in `s->{name}((mut v) => ...)`"
+                        )
+                    };
+                    self.in_place_refs.push((expr.span, name, help));
+                }
+                if let Some(dialect) = self.schema_function(expr) {
+                    let name = dialect.function().to_string();
+                    let help = format!(
+                        "write the call as the value of a `let` at the top of a module, where \
+                         `hex db` reads its tables: `pub let schema = {name}(\"main\", [users])`"
+                    );
+                    self.in_place_refs.push((expr.span, name, help));
                 }
                 self.note_open_use(callee_name(expr), expr.span);
                 self.name(path)
@@ -8048,6 +8090,17 @@ impl Checker<'_> {
             "derive"
         } else if self.impl_vars.contains(&var) {
             "impl"
+        } else if self.attribute_vars.contains(&var) {
+            let name = &bound.var.text;
+            let help = self.where_help(name, asked);
+            return self.report(
+                Diagnostic::error(
+                    format!("nothing says that the `{name}` of this type has `{asked}`"),
+                    bound.var.span,
+                )
+                .with_label(format!("`{name}` is the type's, not this function's"))
+                .with_help(help),
+            );
         } else {
             return;
         };
@@ -8130,6 +8183,7 @@ impl Checker<'_> {
         // `Postgres.schema("name", [users, orders])` (D140 point 6).
         let schema = self.schema_function(callee);
         if let Some(dialect) = schema {
+            self.in_place_callees.insert(callee.span);
             let mut given: Vec<&Expr> = first.as_ref().map(|(e, _)| *e).into_iter().collect();
             given.extend(args.iter().filter_map(|a| match &a.kind {
                 ArgKind::Positional(value) => Some(value),
@@ -8810,21 +8864,10 @@ impl Checker<'_> {
     /// with is a value, not the variable to change; and a closure given to
     /// `let f = Shared.modify` could not give its changes back.
     fn check_in_place_refs(&mut self) {
-        for (span, name, changes) in std::mem::take(&mut self.in_place_refs) {
+        for (span, name, help) in std::mem::take(&mut self.in_place_refs) {
             if self.in_place_callees.contains(&span) {
                 continue;
             }
-            let help = if changes {
-                format!(
-                    "it changes the variable it is given, which a value does not have: write \
-                     the call where it is needed, as in `xs->{name}(...)`"
-                )
-            } else {
-                format!(
-                    "it takes back what its closure changes, so the closure is written at the \
-                     call, as in `s->{name}((mut v) => ...)`"
-                )
-            };
             self.report(
                 Diagnostic::error(format!("`{name}` must be called directly"), span)
                     .with_label("used here as a value")

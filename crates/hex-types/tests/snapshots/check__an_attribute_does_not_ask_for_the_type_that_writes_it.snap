@@ -1,0 +1,68 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Zero = {let zero: () => self}\ntrait Swap = {let swap: self => array<string>}\nderive Swap for record where 'field: Zero, 'field: Show = {\n  @attribute(Type)\n  let top = (word: string): string => word\n  @attribute(Field)\n  let list = () => Fields.list(f => f.name)\n  @attribute(Field)\n  let build = (word: string): string => {\n    let made = Fields.build(f => Zero.zero())\n    `${word} ${Fields.map(made, f => `${f.value}`)->Array.join(\"+\")}`\n  }\n  @attribute(Field)\n  let inside = (word: string): (() => string) => () => `${word} ${self.name} ${self.arguments}`\n  @attribute(Field)\n  let other = (word: string): string => self.attrs.top ?? word\n  @attribute(Field)\n  let named = (word: string): string => {\n    let keep = (x: self) => word\n    word\n  }\n  let swap = value => Fields.map(value, f => f.attrs.build ?? \"none\")\n}\nderive Swap for variant where 'field: Zero = {\n  @attribute(Constructor)\n  let all = Constructors.list(c => c.name)\n  let swap = value => Constructors.match(value, c => c.attrs.all ?? [])\n}\n\"#)"
+---
+
+error: the attribute `list` cannot use `Fields.list`
+ --> test.hex:7:20
+  |
+7 |   let list = () => Fields.list(f => f.name)
+  |                    ^^^^^^^^^^^ an attribute is the same for every type that writes it
+  |
+  = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `build` cannot use `Fields.build`
+  --> test.hex:10:16
+   |
+10 |     let made = Fields.build(f => Zero.zero())
+   |                ^^^^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `build` cannot use `Fields.map`
+  --> test.hex:11:16
+   |
+11 |     `${word} ${Fields.map(made, f => `${f.value}`)->Array.join("+")}`
+   |                ^^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `inside` cannot use `self.name`
+  --> test.hex:14:67
+   |
+14 |   let inside = (word: string): (() => string) => () => `${word} ${self.name} ${self.arguments}`
+   |                                                                   ^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `inside` cannot use `self.arguments`
+  --> test.hex:14:80
+   |
+14 |   let inside = (word: string): (() => string) => () => `${word} ${self.name} ${self.arguments}`
+   |                                                                                ^^^^^^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `other` cannot use `self.attrs.top`
+  --> test.hex:16:41
+   |
+16 |   let other = (word: string): string => self.attrs.top ?? word
+   |                                         ^^^^^^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments
+
+error: the attribute `named` cannot use `self`
+  --> test.hex:19:20
+   |
+19 |     let keep = (x: self) => word
+   |                    ^^^^ an attribute is the same for every type that writes it
+   |
+   = help: write `'field`: in an attribute on a type it is the type itself, as in `(f: 'field => bool)`
+
+error: the attribute `all` cannot use `Constructors.list`
+  --> test.hex:26:13
+   |
+26 |   let all = Constructors.list(c => c.name)
+   |             ^^^^^^^^^^^^^^^^^ an attribute is the same for every type that writes it
+   |
+   = help: use it in an operation of the derive, which is made for one type; an attribute has only its arguments

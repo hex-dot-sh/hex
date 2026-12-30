@@ -179,9 +179,8 @@ pub(super) struct DeriveState {
     bounds: Vec<DefId>,
     /// The span of its trait, which keys it in `user_derives`.
     key: Span,
-    /// Whether what is checked now is one of its attributes, whose `'field`
-    /// is its own.
-    pub(super) attribute: bool,
+    /// The attribute of it that is checked now, whose `'field` is its own.
+    pub(super) attribute: Option<String>,
 }
 
 /// A type that asks for a derive written in Hex, by `@deriving` at `span`.
@@ -401,7 +400,7 @@ impl Checker<'_> {
             field_def: decl.field_type,
             bounds: decl.bounds.clone(),
             key: derive.trait_ref.span,
-            attribute: false,
+            attribute: None,
         });
         let mut defined: Vec<DefId> = Vec::new();
         for item in &derive.items {
@@ -434,36 +433,16 @@ impl Checker<'_> {
                     // Generic in its own `'field`, which a use makes the
                     // field's type (T409).
                     self.type_vars.remove(&decl.field_type);
-                    self.attribute_of_derive(true);
+                    self.attribute_of_derive(Some(&name.text));
                     self.let_binding(binding);
-                    self.attribute_of_derive(false);
+                    self.attribute_of_derive(None);
                     let id = self.res.bindings.get(&name.span).copied();
-                    let ty = id
-                        .and_then(|id| self.out.def_types.get(&id))
-                        .map(|s| s.ty.clone());
-                    let mut vars = Vec::new();
-                    if let Some(ty) = ty {
-                        collect_vars(&self.subst.resolve(&ty), &mut vars);
-                    }
-                    if vars.contains(&self_var) {
-                        self.report(
-                            Diagnostic::error(
-                                format!("the attribute `{}` cannot use `self`", name.text),
-                                name.span,
-                            )
-                            .with_label("its type names the type that asks for the derive")
-                            .with_help(
-                                "write `'field`: in an attribute on a type it is the type itself, \
-                                 as in `(f: 'field => bool)`",
-                            ),
-                        );
-                        self.type_vars.remove(&decl.field_type);
-                        continue;
-                    }
                     if let (Some(id), Some(Type::Var(var))) =
                         (id, self.type_vars.get(&decl.field_type))
                     {
                         let var = *var;
+                        self.attribute_is_made_once(id, name, &binding.value, var);
+                        self.attribute_shows_its_field(id, name, &decl, var);
                         self.derive_attr_vars.insert(id, var);
                         // A `where 'field: Size` of an attribute that its
                         // signature does not show is kept in its scheme, so
@@ -569,10 +548,107 @@ impl Checker<'_> {
         self.subst.settle(var, Type::Error);
     }
 
-    fn attribute_of_derive(&mut self, attribute: bool) {
-        if let Some(derive) = &mut self.derive {
-            derive.attribute = attribute;
+    /// Reports the attribute `id` of a derive when its `value` is computed,
+    /// and not a function or a constant, and has the attribute's own
+    /// `'field` in its type: it would be made again for each field that
+    /// reads it, and what one of them puts in it would be lost.
+    fn attribute_is_made_once(&mut self, id: DefId, name: &Name, value: &Expr, field: TyVar) {
+        let Some(ty) = self.out.def_types.get(&id).map(|scheme| scheme.ty.clone()) else {
+            return;
+        };
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(&ty), &mut vars);
+        if super::is_value(value) || !vars.contains(&field) {
+            return;
         }
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("the attribute `{text}` cannot be generic in `'field`"),
+                name.span,
+            )
+            .with_label("it is computed, so it has one type")
+            .with_help(format!(
+                "make it a function, as in `let {text} = () => ...`, or write a concrete type"
+            )),
+        );
+    }
+
+    /// Reports the attribute `id` of `decl` when it goes on a constructor
+    /// and names the attribute's own `'field` in its body alone: there is no
+    /// field, and no argument either, that says what it is.
+    fn attribute_shows_its_field(
+        &mut self,
+        id: DefId,
+        name: &Name,
+        decl: &DeriveDecl,
+        field: TyVar,
+    ) {
+        let on_a_constructor = (decl.attributes.iter())
+            .any(|a| a.def == id && a.places.contains(&AttrPlace::Constructor));
+        let Some(ty) = self.out.def_types.get(&id).map(|scheme| scheme.ty.clone()) else {
+            return;
+        };
+        let mut vars = Vec::new();
+        collect_vars(&self.subst.resolve(&ty), &mut vars);
+        if !on_a_constructor || vars.contains(&field) {
+            return;
+        }
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!("nothing says what the `'field` of the attribute `{text}` is"),
+                name.span,
+            )
+            .with_label("it goes on a constructor, which is no field")
+            .with_help("name another type variable in it, as `'a`, or write a concrete type"),
+        );
+    }
+
+    fn attribute_of_derive(&mut self, attribute: Option<&str>) {
+        if let Some(derive) = &mut self.derive {
+            derive.attribute = attribute.map(str::to_string);
+        }
+    }
+
+    /// Reports `what` at `span` if that is in an attribute of a derive, and
+    /// asks for the type the derive runs on: an attribute is made once, for
+    /// all types that write it, so there is none. Whether it did.
+    fn asks_in_attribute(&mut self, what: &str, span: Span) -> bool {
+        let Some(name) = self.derive.as_ref().and_then(|d| d.attribute.clone()) else {
+            return false;
+        };
+        self.report(
+            Diagnostic::error(format!("the attribute `{name}` cannot use `{what}`"), span)
+                .with_label("an attribute is the same for every type that writes it")
+                .with_help(
+                    "use it in an operation of the derive, which is made for one type; an \
+                     attribute has only its arguments",
+                ),
+        );
+        true
+    }
+
+    /// Whether `id` is the `self` of the derive around, in an attribute of
+    /// it; reported at `span` then.
+    pub(super) fn self_of_an_attribute(&mut self, id: DefId, span: Span) -> bool {
+        let Some(state) = &self.derive else {
+            return false;
+        };
+        let Some(name) = (state.attribute.clone())
+            .filter(|_| self.derive_selves.get(&id) == Some(&state.self_var))
+        else {
+            return false;
+        };
+        self.report(
+            Diagnostic::error(format!("the attribute `{name}` cannot use `self`"), span)
+                .with_label("an attribute is the same for every type that writes it")
+                .with_help(
+                    "write `'field`: in an attribute on a type it is the type itself, \
+                     as in `(f: 'field => bool)`",
+                ),
+        );
+        true
     }
 
     /// `Fields.map(...)` and the other intrinsics, at `span` (D329).
@@ -638,6 +714,10 @@ impl Checker<'_> {
             }
             return Type::Error;
         };
+        if self.asks_in_attribute(&name, callee.span) {
+            // Its functions name fields that are none here.
+            return Type::Error;
+        }
         if intrinsic.on_constructors() && !variant {
             self.report(
                 Diagnostic::error(
@@ -902,11 +982,15 @@ impl Checker<'_> {
         if !crate::resolve::is_self(value) {
             return None;
         }
-        if ["name", "moduleName", "arguments"].contains(&name.text.as_str()) {
-            self.out.derive_names.insert(span, state.self_var);
+        let text = &name.text;
+        if ["name", "moduleName", "arguments"].contains(&text.as_str()) {
+            let of = state.self_var;
+            if self.asks_in_attribute(&format!("self.{text}"), span) {
+                return Some(Type::Error);
+            }
+            self.out.derive_names.insert(span, of);
             return Some(Type::Con(TyCon::String, Vec::new()));
         }
-        let text = &name.text;
         self.report(
             Diagnostic::error(format!("`self` has no `{text}`"), name.span)
                 .with_label("not a property of the type")
@@ -953,7 +1037,7 @@ impl Checker<'_> {
     /// outside every function given to an intrinsic of `Fields`: no field
     /// would ever say which type it is.
     pub(super) fn no_field_at_hand(&self, id: DefId) -> bool {
-        (self.derive.as_ref()).is_some_and(|d| d.field_def == id && !d.attribute)
+        (self.derive.as_ref()).is_some_and(|d| d.field_def == id && d.attribute.is_none())
             && !self.type_vars.contains_key(&id)
     }
 
@@ -1762,6 +1846,7 @@ impl Checker<'_> {
         // `'a` of the type that has the attribute: what the spread gives it.
         self.type_vars.clear();
         self.copied_attribute = copied;
+        self.attribute_vars.clone_from(&params);
         for (param, var) in type_decl.params.iter().zip(&params) {
             if let Some(id) = self.param_defs.get(param) {
                 self.type_vars.insert(*id, Type::Var(*var));
@@ -1950,6 +2035,7 @@ impl Checker<'_> {
         }
         self.type_vars.clear();
         self.copied_attribute = false;
+        self.attribute_vars.clear();
     }
 
     /// Checks the arguments of the attribute written as `decorator`, whose
@@ -2205,6 +2291,9 @@ impl Checker<'_> {
         };
         // Who reads: `self`, or the `f` or `c` of an unrolled function.
         let (of, place, field) = if crate::resolve::is_self(base) {
+            if self.asks_in_attribute(&format!("self.attrs.{}", name.text), span) {
+                return Some(Type::Error);
+            }
             (None, AttrPlace::Type, None)
         } else {
             let ExprKind::Var(path) = &base.kind else {

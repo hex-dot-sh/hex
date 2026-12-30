@@ -61,9 +61,9 @@ fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
         _ => return quote!(),
     };
     let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
-    // The runtime's own types: `hex build` does not read them, the library
-    // in Hex says what each function gives.
-    if package == "hex-runtime-core" {
+    // `hex build` reads no other crate's types: for the runtime's own the
+    // library in Hex says what each function gives.
+    if !read::builds() {
         return quote!();
     }
     let symbol = format_ident!(
@@ -85,21 +85,24 @@ fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
 /// The Hex name is lower camel case: `resize_image` becomes `resizeImage`.
 /// The symbol is `hex_export_<crate>_resizeImage`, where `<crate>` is the
 /// Cargo package name with every character that is not a letter or digit
-/// replaced by `_`. A `String` and arrays are copied, and a `&str` is
+/// replaced by `_`; only the crate that `hex build` builds has it, and not
+/// one that it depends on. A `String` and arrays are copied, and a `&str` is
 /// lent. The caller keeps the argument objects and owns the returned
 /// object.
 #[proc_macro_attribute]
 pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    let mut symbols = read::builds();
     // The runtime's code is the package `hex-runtime-core`, wrapped by
     // `hex-runtime` into the archive (T459); the compiler calls its exports
     // by the name of the archive's package.
     if package == "hex-runtime-core" {
         package = "hex-runtime".to_string();
+        symbols = true;
     }
     let item = proc_macro2::TokenStream::from(item);
     let read = read::check(&item, "export");
-    match read.and_then(|read| Ok((read, expand_in(&package, attr.into(), item)?))) {
+    match read.and_then(|read| Ok((read, expand_in(&package, symbols, attr.into(), item)?))) {
         Ok((read, tokens)) => quote!(#read #tokens).into(),
         Err(error) => error.to_compile_error().into(),
     }
@@ -141,8 +144,12 @@ fn package_ident(package: &str) -> String {
         .collect()
 }
 
+/// The function `item` with its C entry, which is a symbol of the library
+/// with `symbols`: the linker takes the first one of a name, also that of
+/// another version of the crate, for which Hex would have another type.
 fn expand_in(
     package: &str,
+    symbols: bool,
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> syn::Result<proc_macro2::TokenStream> {
@@ -311,13 +318,18 @@ fn expand_in(
             }
         }
     };
+    let symbol = if symbols {
+        quote!(#[no_mangle])
+    } else {
+        quote!(#[allow(dead_code)])
+    };
     let entry = quote! {
         /// # Safety
         ///
         /// Object arguments are live Hex values and stay owned by the caller.
         /// The caller owns the returned object.
         #[allow(non_snake_case)]
-        #[no_mangle]
+        #symbol
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
             #(#checks)*
             #body
@@ -659,7 +671,7 @@ mod tests {
             syn::parse_str(attr).unwrap()
         };
         let item = syn::parse_str(item).unwrap();
-        match expand_in("native", attr, item) {
+        match expand_in("native", true, attr, item) {
             Ok(tokens) => Ok(pretty(tokens)),
             Err(error) => Err(error.to_string()),
         }

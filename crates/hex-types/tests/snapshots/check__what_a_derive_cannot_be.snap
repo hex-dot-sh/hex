@@ -12,9 +12,9 @@ error: a derive cannot implement `Conv`, which has a type parameter
   = help: write an `impl` for each type, as in `impl Conv<string> for user`, or a trait with no type parameter
 
 error: the attribute `rule` cannot use `self`
- --> test.hex:8:7
+ --> test.hex:8:18
   |
 8 |   let rule = (f: self => bool) => f
-  |       ^^^^ its type names the type that asks for the derive
+  |                  ^^^^ an attribute is the same for every type that writes it
   |
   = help: write `'field`: in an attribute on a type it is the type itself, as in `(f: 'field => bool)`

@@ -14426,3 +14426,34 @@ dijawab D377 (`0.1.0-pre.1`).
   3. Setiap nama di pola `pub let` diperiksa seperti nama biasa. Program yang
      dulu diterima bisa ditolak; perbaikannya menandai tipenya `pub`.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D472. Atribut tidak bertanya tentang tipenya, dan crate Rust bernama sama di dalam dependency
+- **Konteks:** temuan putaran kesembilan belas (type system dan pembuat
+  kode) yang aturannya belum tertulis, atau tertulis tetapi tidak diperiksa.
+  1. Fungsi sebuah atribut (`@attribute(Field)`) memakai `Fields.list`,
+     `Fields.build` atau `self`. Atribut dibuat sekali untuk semua tipe, jadi
+     tidak ada tipe yang bisa dijawab: program crash.
+  2. `where 'a: Eq` di argumen atribut, dengan `'a` milik tipenya, tidak
+     ditagih ke siapa pun: tipe `@noEq` dibandingkan juga.
+  3. Atribut yang dihitung (misalnya `Shared.make([])`) dan generik di
+     `'field` dibuat ulang tiap kali dibaca, jadi isinya hilang.
+  4. `let mk = Sqlite.schema` melewati aturan "skema ditulis langsung", lalu
+     `hex db` tidak melihat tabelnya.
+  5. `pub trait` boleh menyebut tipe privat, padahal `pub let` ditolak.
+  6. Crate Rust yang menjadi dependency boleh bernama sama dengan crate
+     native program ini. Fungsi atau tipenya bisa terambil sebagai milik
+     crate yang dibaca Hex: angka dibaca sebagai teks, lalu crash.
+- **Yang dibuat:**
+  1. `self` dan intrinsic `Fields`/`Constructors` di dalam atribut adalah
+     error, dengan saran memindahkannya ke operasi derive.
+  2. `where` seperti itu adalah error di tempatnya.
+  3. Atribut yang dihitung punya satu tipe; yang generik di `'field` ditolak
+     dengan saran menjadikannya fungsi. `'field` di badan atribut untuk
+     `Constructor` juga ditolak kalau tidak terlihat di tipenya.
+  4. `Postgres.schema` dan `Sqlite.schema` hanya bisa dipanggil langsung.
+  5. Operasi `pub trait` diperiksa seperti `pub let`. Program yang dulu
+     diterima bisa ditolak; perbaikannya menandai tipenya `pub`.
+  6. Hanya crate yang dibaca `hex build` yang mendapat simbol C dan nama tipe
+     yang dikenal Hex. `cargo build` biasa tidak membuat simbol
+     `hex_export_...` lagi.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

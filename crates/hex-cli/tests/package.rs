@@ -2824,6 +2824,120 @@ fn two_native_crates_do_not_have_one_name() {
 }
 
 #[test]
+fn another_crate_of_a_native_crates_name_is_not_taken_for_it() {
+    // Attack round 19: a crate that a native crate depends on may have the
+    // name of it, or of the native crate of a dependency. Its functions and
+    // types were taken for that crate's own, and with other types in them
+    // that crashed.
+    runtime();
+    let root = TempDir::new("native-names-inside");
+    let app = root.path().join("app");
+    let store = "#[hex_ffi::opaque]\npub struct Store {\n    pub items: Vec<Item>,\n}\n";
+    let hex = |dir: &Path| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        (
+            built.status.success(),
+            String::from_utf8_lossy(&built.stderr).into_owned(),
+        )
+    };
+    let depend = |dir: &Path, line: &str| {
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), manifest + line).unwrap();
+    };
+
+    // `size` of 0.1 is linked first, and takes an array.
+    write_native_crate(
+        &root.path().join("old"),
+        "texts-native",
+        "#[hex_ffi::export]\npub fn size(words: Vec<String>) -> i64 {\n    \
+         words.concat().len() as i64\n}\n",
+    );
+    write_native_crate(
+        &app.join("native"),
+        "app-native",
+        "#[hex_ffi::export]\npub fn twice(text: String) -> i64 {\n    \
+         2 * texts_native::size(vec![text])\n}\n",
+    );
+    depend(
+        &app.join("native"),
+        "texts-native = { path = \"../../old\" }\n",
+    );
+    write_native_crate(
+        &root.path().join("texts/native"),
+        "texts-native",
+        "#[hex_ffi::export]\npub fn size(n: i64) -> i64 { n + 1 }\n",
+    );
+    write_pkg(
+        &root.path().join("texts"),
+        "texts",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Texts.hex",
+            "pub let size = (n: i64): i64 => Native.size(n)\n",
+        )],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ntexts = { path = \"../texts\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program("  Console.log((Native.twice(\"a text\"), Texts.size(4096i64)))"),
+        )],
+    );
+    let (built, stderr) = hex(&app);
+    assert!(built, "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "(12, 4097)\n");
+
+    // A `Store` of texts, by the crate's own package name.
+    let one = root.path().join("one");
+    write_native_crate(
+        &one.join("dep"),
+        "nat",
+        &format!("pub type Item = String;\n{store}"),
+    );
+    let manifest = one.join("dep/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replace("0.1.0", "0.2.0") + "\n[lib]\nname = \"dep\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    write_native_crate(
+        &one.join("native"),
+        "nat",
+        &format!(
+            "pub type Item = i64;\n{store}\
+             mod make {{\n    use super::Store;\n    #[hex_ffi::export]\n    \
+             pub fn numbers_of(n: i64) -> Store {{ Store {{ items: vec![n, n] }} }}\n}}\n\
+             mod read {{\n    use dep::Store;\n    #[hex_ffi::export]\n    \
+             pub fn text_length(store: &Store) -> i64 {{ store.items.concat().len() as i64 }}\n}}\n"
+        ),
+    );
+    depend(
+        &one.join("native"),
+        "dep = { package = \"nat\", path = \"../dep\", version = \"0.2.0\" }\n",
+    );
+    write_pkg(
+        &one,
+        "one",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program("  Console.log(Native.textLength(Native.numbersOf(4096i64)))"),
+        )],
+    );
+    let (built, stderr) = hex(&one);
+    assert!(!built);
+    assert!(
+        stderr.contains("a name in this type stands for another type here"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
     // R28: a crate that is itself the native crate of a package, used as a
     // Cargo dependency, makes a staticlib too, and cargo reports it first.

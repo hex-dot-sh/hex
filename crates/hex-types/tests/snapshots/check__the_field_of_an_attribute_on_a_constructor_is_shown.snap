@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(&program(\"Constructor\", inside))"
+---
+
+error: nothing says what the `'field` of the attribute `hook` is
+ --> test.hex:4:7
+  |
+4 |   let hook = (w: string): string => {
+  |       ^^^^ it goes on a constructor, which is no field
+  |
+  = help: name another type variable in it, as `'a`, or write a concrete type

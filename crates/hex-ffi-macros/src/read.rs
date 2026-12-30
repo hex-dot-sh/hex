@@ -6,20 +6,42 @@
 //! outside `src`, may have the name of one that it read, and then Hex would
 //! give Rust one for the other. So it says which ones it read, and any other
 //! does not build.
+//!
+//! A crate that this one depends on may have native types and functions too,
+//! and even the package name of this one, or of the native crate of another
+//! package of the program. Hex reads nothing of it, so its functions get no
+//! symbol that the linker could take for the one of a crate Hex does read,
+//! and its types are not taken for that crate's own ([`builds`]).
 
 use proc_macro2::TokenStream;
 use quote::quote;
 
-/// Names the package that `hex build` builds, and what it read there: the
-/// [`digest`] of each type and function, as in `name=1f,2e`.
+/// Names the folder of the crate that `hex build` builds, and what it read
+/// there: the [`digest`] of each type and function, as in `1f,2e=/a/native`.
 const READ: &str = "HEX_NATIVE_READ";
+
+/// What `hex build` read of the crate that Rust is at, when that is the one
+/// it builds, and not one that it depends on.
+fn read_here() -> Option<String> {
+    let read = std::env::var(READ).ok()?;
+    let here = std::env::var("CARGO_MANIFEST_DIR").ok()?;
+    let (read, folder) = read.split_once('=')?;
+    let whole = std::fs::canonicalize(&here).unwrap_or_else(|_| here.into());
+    (whole == std::path::Path::new(folder)).then(|| read.to_string())
+}
+
+/// Whether the crate that Rust is at is the one that `hex build` builds.
+pub fn builds() -> bool {
+    read_here().is_some()
+}
 
 /// Checks that `hex build` read the item as the attribute `kind` has it, when
 /// it is what builds the crate.
 pub fn check(item: &TokenStream, kind: &str) -> syn::Result<TokenStream> {
-    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
-    if let Ok(read) = std::env::var(READ) {
-        check_in(&package, &read, item, kind)?;
+    // The attribute may be that of a crate that this one depends on, whose
+    // types are no part of an export.
+    if let Some(read) = read_here() {
+        check_in(&read, item, kind)?;
     }
     // Cargo expands the item again when the variable is another one.
     Ok(quote! {
@@ -27,15 +49,7 @@ pub fn check(item: &TokenStream, kind: &str) -> syn::Result<TokenStream> {
     })
 }
 
-fn check_in(package: &str, read: &str, item: &TokenStream, kind: &str) -> syn::Result<()> {
-    // The attribute may be that of a crate that this one depends on, whose
-    // types are no part of an export.
-    let Some(read) = read
-        .strip_prefix(package)
-        .and_then(|rest| rest.strip_prefix('='))
-    else {
-        return Ok(());
-    };
+fn check_in(read: &str, item: &TokenStream, kind: &str) -> syn::Result<()> {
     // What is wrong with the item itself is said where it is expanded.
     let Ok(item) = syn::parse2::<syn::Item>(item.clone()) else {
         return Ok(());
@@ -127,13 +141,12 @@ mod tests {
             }
         );
         let read = format!(
-            "native=1,{:x},2",
+            "1,{:x},2",
             digest("record struct Point{x:i64;names:Vec<Option<String>>;}")
         );
-        assert!(check_in("native", &read, &point, "record").is_ok());
-        assert!(check_in("other", &read, &point, "record").is_ok());
-        for (read, kind) in [("native=1,2", "record"), (&read, "opaque")] {
-            let error = check_in("native", read, &point, kind).unwrap_err();
+        assert!(check_in(&read, &point, "record").is_ok());
+        for (read, kind) in [("1,2", "record"), (&read, "opaque")] {
+            let error = check_in(read, &point, kind).unwrap_err();
             assert!(error
                 .to_string()
                 .starts_with("`hex build` did not read this"));
@@ -146,13 +159,13 @@ mod tests {
             }
         );
         let text = "variant enum Shape{Dot;Line(i64;String;);Box{w:f64;};}";
-        assert!(check_in("a", &format!("a={:x}", digest(text)), &shape, "variant").is_ok());
+        assert!(check_in(&format!("{:x}", digest(text)), &shape, "variant").is_ok());
         let area = quote!(
             pub fn area(shape: &Shape, by: i64) -> Result<f64, String> {
                 todo!()
             }
         );
         let text = "export fn area(&Shape;i64;)->Result<f64,String>";
-        assert!(check_in("a", &format!("a={:x}", digest(text)), &area, "export").is_ok());
+        assert!(check_in(&format!("{:x}", digest(text)), &area, "export").is_ok());
     }
 }

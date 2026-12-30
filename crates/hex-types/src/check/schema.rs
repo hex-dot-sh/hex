@@ -32,6 +32,14 @@ pub enum SchemaDialect {
 }
 
 impl SchemaDialect {
+    /// The function that makes a schema of it.
+    pub(super) fn function(self) -> &'static str {
+        match self {
+            SchemaDialect::Postgres => "Postgres.schema",
+            SchemaDialect::Sqlite => "Sqlite.schema",
+        }
+    }
+
     /// As messages and `snapshot.json` name it.
     pub fn name(self) -> &'static str {
         match self {
@@ -460,10 +468,7 @@ impl Checker<'_> {
         args: &[&Expr],
         left_out: Option<Span>,
     ) {
-        let function = match dialect {
-            SchemaDialect::Postgres => "Postgres.schema",
-            SchemaDialect::Sqlite => "Sqlite.schema",
-        };
+        let function = dialect.function();
         let example = format!("pub let schema = {function}(\"main\", [users, orders])");
         if self.top_let != Some(span) {
             self.report(

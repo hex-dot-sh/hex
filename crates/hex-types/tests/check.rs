@@ -4897,6 +4897,155 @@ derive Chk for record = {
 }
 
 #[test]
+fn an_attribute_does_not_ask_for_the_type_that_writes_it() {
+    // It is made once for all of them. `Fields.list` gave `()` for an array,
+    // `Fields.build` a record that is none, and the names were "".
+    insta::assert_snapshot!(dump(
+        r#"trait Zero = {let zero: () => self}
+trait Swap = {let swap: self => array<string>}
+derive Swap for record where 'field: Zero, 'field: Show = {
+  @attribute(Type)
+  let top = (word: string): string => word
+  @attribute(Field)
+  let list = () => Fields.list(f => f.name)
+  @attribute(Field)
+  let build = (word: string): string => {
+    let made = Fields.build(f => Zero.zero())
+    `${word} ${Fields.map(made, f => `${f.value}`)->Array.join("+")}`
+  }
+  @attribute(Field)
+  let inside = (word: string): (() => string) => () => `${word} ${self.name} ${self.arguments}`
+  @attribute(Field)
+  let other = (word: string): string => self.attrs.top ?? word
+  @attribute(Field)
+  let named = (word: string): string => {
+    let keep = (x: self) => word
+    word
+  }
+  let swap = value => Fields.map(value, f => f.attrs.build ?? "none")
+}
+derive Swap for variant where 'field: Zero = {
+  @attribute(Constructor)
+  let all = Constructors.list(c => c.name)
+  let swap = value => Constructors.match(value, c => c.attrs.all ?? [])
+}
+"#
+    ));
+}
+
+#[test]
+fn an_attribute_asks_no_trait_of_what_the_type_is_used_with() {
+    // Nobody was asked whether `'a` has it: `Swap.swap({n: secret})` compared
+    // what `@noEq` says is not compared, and functions.
+    let program = |attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for record = {{
+  @attribute(Field)
+  let hook = (f: 'field => string): ('field => string) => f
+  let swap = value => Fields.map(value, f => switch f.attrs.hook {{
+  | Some(h) => h(f.value)
+  | None => "none"
+  }})
+}}
+@deriving(Swap)
+type t<'a> = {{{attribute} n: 'a}}
+"#
+        )
+    };
+    insta::assert_snapshot!(dump(&program("@hook((x: 'a) where 'a: Eq => `${x == x}`)")));
+    insta::assert_snapshot!(dump(&program("@hook((x: 'a) => `${x == x}`)")));
+    let fine = dump(&program("@hook((x: 'a) => \"a\")"));
+    assert!(!fine.contains("error"), "{fine}");
+}
+
+#[test]
+fn a_computed_attribute_has_one_type() {
+    // The `Shared` was made again at each read, so what a field put in it
+    // was lost.
+    let program = |attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for record where 'field: Show = {{
+  @attribute(Field)
+  {attribute}
+  let swap = value => Fields.map(value, f => if Option.isSome(f.attrs.seen) {{ "yes" }} else {{ "no" }})
+}}
+@deriving(Swap)
+type t = {{@seen n: int, m: string}}
+"#
+        )
+    };
+    insta::assert_snapshot!(dump(&program(
+        "let seen = {\n    let all: Shared.t<array<'field>> = Shared.make([])\n    all\n  }"
+    )));
+    for fine in [
+        "let seen: array<'field> = []",
+        "let seen = Shared.make([1])",
+        "let seen = (): Shared.t<array<'field>> => Shared.make([])",
+    ] {
+        let said = dump(&program(fine));
+        assert!(!said.contains("error"), "{fine}: {said}");
+    }
+}
+
+#[test]
+fn the_field_of_an_attribute_on_a_constructor_is_shown() {
+    let program = |places: &str, attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for variant where 'field: Show = {{
+  @attribute({places})
+  {attribute}
+  let swap = value => Constructors.match(value, c => [if Option.isSome(c.attrs.hook) {{ "yes" }} else {{ "no" }}])
+}}
+@deriving(Swap)
+type t = @hook("a") Aa(int) | Bb
+"#
+        )
+    };
+    let inside =
+        "let hook = (w: string): string => {\n    let z = (x: 'field): string => \"a\"\n    w\n  }";
+    insta::assert_snapshot!(dump(&program("Constructor", inside)));
+    for (places, fine) in [
+        ("Constructor", "let hook = (x: 'field): string => \"a\""),
+        ("Constructor", &*inside.replace("'field", "'a")),
+        ("Constructor, Type", "let hook = (x: string): string => x"),
+    ] {
+        let said = dump(&program(places, fine));
+        assert!(!said.contains("error"), "{fine}: {said}");
+    }
+}
+
+#[test]
+fn a_public_trait_names_no_private_type() {
+    insta::assert_snapshot!(dump(
+        r#"type hidden = {a: int}
+pub trait Tr = {
+  let op: self => hidden
+  let fine: self => int
+}
+trait Own = { let op: self => hidden }
+pub(package) trait Mid = { let other: hidden => self }
+"#
+    ));
+}
+
+#[test]
+fn a_schema_is_no_value_of_a_function() {
+    // `hex db` reads the tables where the call is written, and saw none.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+type user = {@primary id: int}
+let make = Sqlite.schema
+let twice = [Postgres.schema]
+pub let schema = Sqlite.schema("main", [users])
+"#
+    ));
+}
+
+#[test]
 fn a_type_that_holds_one_with_an_impl_for_some_needs_what_that_needs() {
     // Each was accepted, and crashed: `==`, `Map`, `${}` and a derive ran
     // the `impl` of `box` on a string, as if it were a number.

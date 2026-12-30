@@ -1010,6 +1010,19 @@ let d = people->Query.sortBy(_ => (1, 2), Query.Asc)
 }
 
 #[test]
+fn a_minus_before_minus_zero_is_no_comment() {
+    // `--0.0` was one, which swallowed the rest of the line.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type row = {id: string, z: float}
+let a = people->Query.map((p): row => {id: p.id, z: -0.0})->Query.map(r => (r.id, -r.z))
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
 fn text_with_nul_is_no_part_of_the_sql() {
     // SQLite ends a statement there, and its `length` and `substr` a text.
     let program = format!(

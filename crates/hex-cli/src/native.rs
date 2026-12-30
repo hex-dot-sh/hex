@@ -109,12 +109,15 @@ impl NativeCrate {
             ));
         }
         let scanned = scan_crate(&dir)?;
+        let whole = dir
+            .canonicalize()
+            .map_err(|e| format!("cannot read `{}`: {}", dir.display(), cli::io_text(&e)))?;
         Ok(Some(NativeCrate {
             dir,
             manifest,
             symbol: symbol.clone(),
             bindings: bindings(&symbol, &scanned),
-            read: format!("{name}={}", scanned.read.join(",")),
+            read: format!("{}={}", scanned.read.join(","), whole.display()),
             source: scanned.source,
         }))
     }
