@@ -13254,7 +13254,24 @@ dijawab D377 (`0.1.0-pre.1`).
   papan ketik sungguhan (juga huruf Jepang), VoiceOver, Mac Intel, macOS 14,
   menu `select` dan jendela pilih file yang sungguhan, `pinch` dengan
   trackpad, warna kontrol di jendela yang aktif.
+- **Kontrol form sama di semua platform** (disetujui Damaera, dibuat
+  2026-12-30): `Ui` sendiri yang menggambar kotak centang, radio, `toggle`
+  dan kotak `select`, di web dengan CSS dan di macOS dengan SwiftUI.
+  Mengganti butir 1 bagian 3.
+  1. Di web elemennya tetap `<input>` dan `<select>` asli. Menu `select`
+     yang terbuka dan jendela pilih file tetap milik sistem.
+  2. `Accent` mewarnai semua yang menyala, juga di dalamnya, sekarang juga
+     di macOS. `~trackColor` milik `toggle` menjadi pilihan; tanpa itu
+     dipakai `Accent`.
+  3. Teks bawaan di macOS hitam (putih di mode gelap) dan teks petunjuk
+     55% di semua platform.
+  4. Kotaknya sama dengan Chrome sampai 0,83 poin untuk 240 dari 240
+     elemen. `test/looks.mjs` memotret macOS, Chrome, Firefox dan WebKit.
+     Chrome Android dilihat di emulator; Safari iOS belum, simulatornya
+     tidak selesai menyala.
+  5. `app.wasm` contoh `mail` bertambah 844 byte, menjadi 269.772.
 - **Status:** bentuk disetujui; bagian 1–3 dibuat, bagian 4 dan 5 belum.
+  Sesudah kontrol form: font milik aplikasi, lalu animasi.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
