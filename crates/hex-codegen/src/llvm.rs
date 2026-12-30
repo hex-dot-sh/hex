@@ -52,7 +52,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionTy
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
-    PointerValue, ValueKind,
+    LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -65,6 +65,7 @@ use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
     TableId, Ty, Value, VarId,
 };
+use crate::room::{places, Room};
 use crate::target::{Arch, Os, Target as HexTarget};
 use crate::units::{plain_name, Limits, Units};
 
@@ -119,7 +120,8 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
     let context = Context::create();
     let cpu = Cpu::of(goal);
-    let (gen, machine) = module(&context, program, name, &cpu, &Units::whole(program), 0)?;
+    let units = Units::whole(program).with_room(program, goal.os);
+    let (gen, machine) = module(&context, program, name, &cpu, &units, 0)?;
     compile(&gen, &machine)
 }
 
@@ -136,7 +138,7 @@ pub fn objects_for(
     threads: usize,
     limits: Limits,
 ) -> Result<Vec<Vec<u8>>> {
-    let units = Units::of(program, limits);
+    let units = Units::of(program, limits).with_room(program, goal.os);
     // Here, before the threads: LLVM's list of targets has no lock.
     let cpu = Cpu::of(goal);
     let count = units.units.len();
@@ -250,6 +252,9 @@ fn unit_object(
 /// Optimizes the module and compiles it to an object file.
 fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
     optimize(gen, machine)?;
+    if gen.os == Os::Windows {
+        gen.undo_large_tails();
+    }
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
         .map_err(|e| e.to_string())?;
@@ -439,13 +444,21 @@ impl<'ctx> Gen<'ctx> {
     /// tail call is listed in `llvm.compiler.used`, a use that is not a
     /// call, so the pass leaves it as it is; it stays internal.
     /// One that other units call keeps its type anyway.
+    ///
+    /// The same pass takes the parameters away that a function does not
+    /// read, and with them the room for its tail calls ([`crate::room`]).
     fn keep_tail_returns(&mut self, program: &Program, units: &Units, unit: usize) {
         let ptr = self.context.ptr_type(AddressSpace::default());
         let kept: Vec<_> = (units.units[unit].owned.iter())
             .filter(|&&i| {
                 let f = &program.functions[i];
-                let split = f.conv == Conv::Hex && !f.parts.is_empty();
-                split && !units.shared[i] && tail_calls(&f.body)
+                if f.conv != Conv::Hex || units.shared[i] {
+                    return false;
+                }
+                let split = !f.parts.is_empty() && tail_calls(&f.body, false);
+                let has_room = (units.room.as_ref())
+                    .is_some_and(|room| Room::is_on_stack(room.for_function(i)));
+                split || has_room && tail_calls(&f.body, true)
             })
             .filter_map(|&i| self.functions[i])
             .map(|f| f.as_global_value().as_pointer_value())
@@ -461,6 +474,37 @@ impl<'ctx> Gen<'ctx> {
         used.set_linkage(Linkage::Appending);
         used.set_section(Some("llvm.metadata"));
         used.set_initializer(&ptr.const_array(&kept));
+    }
+
+    /// Of the calls that LLVM itself found at the end of a function on
+    /// Windows, those of one that takes more on the stack than the function
+    /// does are calls like any other again: there is no room for them
+    /// ([`crate::room`]). Those that must be tail calls have it.
+    fn undo_large_tails(&self) {
+        let places_of = |types: &mut dyn Iterator<Item = BasicTypeEnum>| -> usize {
+            types.map(|t| if is_128_bits(t) { 2 } else { 1 }).sum()
+        };
+        let functions = self.module.get_functions();
+        for function in functions.filter(|f| f.get_call_conventions() == TAILCC) {
+            let room = places_of(&mut function.get_param_iter().map(|p| p.get_type()));
+            for block in function.get_basic_blocks() {
+                for instruction in block.get_instructions() {
+                    let Ok(call) = CallSiteValue::try_from(instruction) else {
+                        continue;
+                    };
+                    if call.get_tail_call_kind() != LLVMTailCallKind::LLVMTailCallKindTail {
+                        continue;
+                    }
+                    let mut types = (0..call.count_arguments())
+                        .filter_map(|i| instruction.get_operand(i)?.value())
+                        .map(|value| value.get_type());
+                    let need = places_of(&mut types);
+                    if Room::is_on_stack(need) && need > room {
+                        call.set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNone);
+                    }
+                }
+            }
+        }
     }
 
     fn ptr(&self) -> inkwell::types::PointerType<'ctx> {
@@ -609,7 +653,11 @@ impl<'ctx> Gen<'ctx> {
             .iter()
             .map(|p| function.vars[p.0 as usize])
             .collect();
-        let fn_type = self.fn_type_parts(&params, function.ret, &function.parts);
+        let mut taken = params.clone();
+        if let Some(room) = units.room.as_ref().filter(|_| function.conv == Conv::Hex) {
+            fill(&mut taken, room.for_function(index));
+        }
+        let fn_type = self.fn_type_parts(&taken, function.ret, &function.parts);
         let name = &units.symbols[index];
         let value = self.module.add_function(name, fn_type, Some(linkage));
         value.as_global_value().set_alignment(FUNCTION_ALIGN);
@@ -1447,7 +1495,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         let f = self.gen.runtime("hex_raise", &[], Ty::Unit);
         // A plain call: this function released what it holds already.
         let call = self.builder.build_call(f, &[], "").map_err(err)?;
-        call.set_tail_call_kind(inkwell::values::LLVMTailCallKind::LLVMTailCallKindNoTail);
+        call.set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
         self.builder.build_unreachable().map_err(err)?;
         Ok(())
     }
@@ -1469,6 +1517,14 @@ impl<'ctx> Emit<'_, 'ctx> {
         callee: Callee<'ctx>,
         args: &[BasicValueEnum<'ctx>],
     ) -> Result<CallSiteValue<'ctx>> {
+        // What only makes room is not set ([`crate::room`]).
+        let takes = match &callee {
+            Callee::Direct(f) => f.get_type().count_param_types(),
+            Callee::Indirect(t, _) => t.count_param_types(),
+        };
+        let mut args = args.to_vec();
+        args.resize(takes as usize, self.gen.i64().get_undef().into());
+        let args = &args[..];
         if self.held.is_empty() {
             let args: Vec<BasicMetadataValueEnum> = args.iter().map(|v| (*v).into()).collect();
             let call = match callee {
@@ -1655,9 +1711,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                         _ => None,
                     };
                     if let Some(call) = tail {
-                        call.set_tail_call_kind(
-                            inkwell::values::LLVMTailCallKind::LLVMTailCallKindMustTail,
-                        );
+                        call.set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindMustTail);
                         match basic(call.try_as_basic_value()) {
                             Some(result) => self.builder.build_return(Some(&result)),
                             None => self.builder.build_return(None),
@@ -1705,6 +1759,10 @@ impl<'ctx> Emit<'_, 'ctx> {
     ) -> Result<CallSiteValue<'ctx>> {
         let mut params = vec![Ty::Obj];
         params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
+        if let Some(room) = &self.units.room {
+            let taken = places(params.iter().copied());
+            fill(&mut params, room.for_value(taken));
+        }
         let fn_type = self.gen.fn_type(&params, ret);
         let closure = self.get_ptr(closure)?;
         let code = self
@@ -2909,14 +2967,29 @@ fn is_128_bits(ty: BasicTypeEnum) -> bool {
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a
-/// tail call.
-fn tail_calls(stmts: &[Stmt]) -> bool {
+/// tail call: of a function, or with `of_values` of a closure too.
+fn tail_calls(stmts: &[Stmt], of_values: bool) -> bool {
     let mut found = false;
     crate::rc::each_block(stmts, &mut |block| {
         found |= (0..block.len()).any(|i| {
-            matches!(block[i], Stmt::Let(_, Value::Call(..) | Value::Borrow(..)))
-                && crate::ir::tail_return(block, i).is_some()
+            let is_call = match block[i] {
+                Stmt::Let(_, Value::Call(..) | Value::Borrow(..)) => true,
+                Stmt::Let(_, Value::CallClosure(..)) => of_values,
+                _ => false,
+            };
+            is_call && crate::ir::tail_return(block, i).is_some()
         });
     });
     found
+}
+
+/// Adds parameters to `params` that only make room, up to `room` places
+/// ([`crate::room`]).
+fn fill(params: &mut Vec<Ty>, room: usize) {
+    let taken = places(params.iter().copied());
+    let word = Ty::Int {
+        bits: 64,
+        signed: false,
+    };
+    params.extend((taken..room).map(|_| word));
 }
