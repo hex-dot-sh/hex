@@ -25,7 +25,7 @@ pub mod stdlib;
 pub mod suggest;
 pub mod types;
 
-pub use check::{check, check_main, main_at, Checked, Conversion};
+pub use check::{check, check_main, main_at, pairs, Checked, Conversion, Notes, Undecided};
 pub use complete::{complete, signature_help, Completion, ModuleName, SignatureHelp};
 pub use ide::{
     analyze, definition, document_symbols, file_symbols, hover, inlay_hints, references,

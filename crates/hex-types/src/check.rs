@@ -174,10 +174,6 @@ pub struct Checked {
     /// Each `impl` of a declared trait, in the order checked (T99), with
     /// those a derive of the reflection layer gives.
     pub impls: Vec<ImplRecord>,
-    /// How each `try` turns the error of its value into the one its
-    /// function returns, by the span of the `try`: what an `opaque` alias
-    /// stands for does not say which conversion was meant.
-    pub conversions: HashMap<Span, Conversion>,
     /// What a derive of the reflection layer computed for a type (D150
     /// tier 2), by the type and the function of the trait's module that
     /// gives it to the program, as `routeTable` (T172).
@@ -220,10 +216,6 @@ pub struct Checked {
     /// `f.attrs.min`, `c.attrs.x` and `self.attrs.x` in derive blocks, by
     /// span (T409).
     pub derive_attr_reads: HashMap<Span, derives::AttrRead>,
-    /// The `{}` that are records, by span: where a record whose fields are
-    /// all optional is expected, `{}` is that record, every field `None`
-    /// (D331 (1), T429). Elsewhere `{}` is an empty block.
-    pub empty_records: HashSet<Span>,
     /// The constructors the checker chose from the expected type, by the
     /// span of the name, where the resolver chose another or none (D331
     /// (2)); [`check`] writes them into `Resolution::uses`.
@@ -235,12 +227,70 @@ pub struct Checked {
     /// The calls of `Fs.embedText` and `Fs.embedBytes`, whose files `hex
     /// build` reads into them (D326, D346, T447).
     pub embeds: Vec<Embed>,
+    pub notes: Notes,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// What the types of an expression decided about it, which the code
+/// generator could not tell from the types alone. The arguments of an
+/// attribute that a type spread copies have types of their own in each type
+/// (D28), and so notes of their own ([`derives::AttrRecord::notes`]).
+#[derive(Clone, Debug, Default)]
+pub struct Notes {
+    /// How each `try` turns the error of its value into the one its
+    /// function returns, by the span of the `try`: what an `opaque` alias
+    /// stands for does not say which conversion was meant.
+    pub conversions: HashMap<Span, Conversion>,
+    /// The `{}` that are records, by span: where a record whose fields are
+    /// all optional is expected, `{}` is that record, every field `None`
+    /// (D331 (1), T429). Elsewhere `{}` is an empty block.
+    pub empty_records: HashSet<Span>,
     /// What each type variable of a generic `let` that takes its value
     /// apart is where no use of a name decides it, by the span of the
     /// value: the `'a` of `let (none, n) = (None, 1)`. The value is made
     /// again at the types of each use of `none`, and once for `n`.
     pub taken_apart: HashMap<Span, Vec<(TyVar, Type)>>,
-    pub diagnostics: Vec<Diagnostic>,
+    /// The type variables of the other functions of its `let rec ... and`
+    /// that a function's own type does not name, so that no use of it
+    /// decides them: the `'a` of `walk` for the `count` that calls
+    /// `walk([], n)`.
+    pub group_vars: HashMap<DefId, Vec<(TyVar, Undecided)>>,
+}
+
+impl Notes {
+    fn extend(&mut self, other: &Notes) {
+        let Notes {
+            conversions,
+            empty_records,
+            taken_apart,
+            group_vars,
+        } = other.clone();
+        self.conversions.extend(conversions);
+        self.empty_records.extend(empty_records);
+        self.taken_apart.extend(taken_apart);
+        self.group_vars.extend(group_vars);
+    }
+}
+
+/// What a type variable is that nothing decides (D21.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undecided {
+    Unit,
+    /// It has a trait that `unit` lacks: `a type that implements \`Num\``.
+    Needs(String),
+}
+
+/// The parts of `value` that the parts of `pattern` take, where both are
+/// written as tuples: `(a, b)` and `(x => x, 1)`.
+pub fn pairs<'e>(pattern: &'e Pattern, value: &'e Expr) -> Vec<(&'e Pattern, &'e Expr)> {
+    match (&pattern.kind, &value.kind) {
+        (PatternKind::Tuple(parts), ExprKind::Tuple(values)) if parts.len() == values.len() => {
+            (parts.iter().zip(values))
+                .flat_map(|(part, value)| pairs(part, value))
+                .collect()
+        }
+        _ => vec![(pattern, value)],
+    }
 }
 
 /// What `try` does with an error before it returns it (§11, D16).
@@ -462,7 +512,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
             seen_through.insert(id, checker.subst.transparent.clone());
         }
     }
-    checker.derive_requests();
+    checker.derive_requests(&seen_through);
     checker.read_lambdas(module, seen_through);
     checker.finish()
 }
@@ -990,20 +1040,9 @@ impl Checker<'_> {
             if self.generic.contains(&var) {
                 continue;
             }
-            let traits = self.subst.traits(var);
-            let needs: Vec<Trait> = traits
-                .minimal()
-                .filter(|t| !UNIT_TRAITS.contains(t))
-                .collect();
-            // A declared trait: no type is a default (T100).
-            let declared = self.subst.declared(var).first().map(|(t, _)| *t);
-            let first = match (needs.first(), declared) {
-                (_, Some(t)) => Err(t),
-                (Some(t), None) => Ok(*t),
-                (None, None) => {
-                    self.subst.settle(var, Type::unit());
-                    continue;
-                }
+            let Some(needs) = self.lacks_default(var) else {
+                self.subst.settle(var, Type::unit());
+                continue;
             };
             self.subst.settle(var, Type::Error);
             let Some(span) = self.subst.origin(var).or(named.get(&var).copied()) else {
@@ -1012,11 +1051,6 @@ impl Checker<'_> {
             if !reported.insert(span) {
                 continue;
             }
-            let needs = match first {
-                Ok(Trait::Integer) => "an integer type".to_string(),
-                Ok(t) => format!("a type that implements `{}`", t.name()),
-                Err(t) => format!("a type that implements `{}`", self.res.trait_label(t)),
-            };
             self.report(
                 Diagnostic::error("cannot tell which type this is", span)
                     .with_label(format!("this needs {needs}, but nothing says which"))
@@ -3184,6 +3218,7 @@ impl Checker<'_> {
             && is_value(&binding.value)
             && changing.is_none()
         {
+            self.keep_traits(binding);
             self.generalize(&names);
             for name in &names {
                 let id = self.res.bindings.get(name);
@@ -3209,7 +3244,10 @@ impl Checker<'_> {
                         false => (*var, Type::unit()),
                     })
                     .collect();
-                self.out.taken_apart.insert(binding.value.span, defaults);
+                self.out
+                    .notes
+                    .taken_apart
+                    .insert(binding.value.span, defaults);
             }
         } else {
             // First, while its own variables are told by level.
@@ -3219,6 +3257,24 @@ impl Checker<'_> {
             });
             self.not_generic(&value, binding.annotation.as_ref(), &binding.value, once);
             self.subst.keep_mono(&value);
+        }
+    }
+
+    /// Keeps the variables with a declared trait at one type each where
+    /// `binding` takes a value apart, as in `let {f, n} = {f: x => Tag.tag(x),
+    /// n: 1}`: what no name decides of a generic value is `unit`
+    /// ([`Notes::taken_apart`]), which need not have the trait.
+    fn keep_traits(&mut self, binding: &Let) {
+        for (pattern, value) in pairs(&binding.pattern, &binding.value) {
+            if matches!(pattern.kind, PatternKind::Var(_)) {
+                continue;
+            }
+            let Some(ty) = self.out.expr_types.get(&value.span).cloned() else {
+                continue;
+            };
+            for (var, _, _) in self.subst.generalize(&ty).declared {
+                self.subst.keep_mono(&Type::Var(var));
+            }
         }
     }
 
@@ -3569,6 +3625,7 @@ impl Checker<'_> {
         let Some(once) = once else {
             let names: Vec<Span> = bindings.iter().map(|b| b.name.span).collect();
             self.generalize(&names);
+            self.group_vars(&names);
             return;
         };
         for (binding, ty) in bindings.iter().zip(&types) {
@@ -3576,6 +3633,55 @@ impl Checker<'_> {
             self.not_generic(ty, annotation, &binding.value, once);
         }
         types.iter().for_each(|ty| self.subst.keep_mono(ty));
+    }
+
+    /// Notes for each function of a group, by their `names`, the variables
+    /// that only the types of the others have ([`Notes::group_vars`]).
+    fn group_vars(&mut self, names: &[Span]) {
+        let ids: Vec<DefId> = (names.iter())
+            .filter_map(|name| self.res.bindings.get(name).copied())
+            .collect();
+        let vars = |id: &DefId| self.out.def_types.get(id).map_or(&[][..], |s| &s.vars);
+        let all: BTreeSet<TyVar> = ids.iter().flat_map(vars).copied().collect();
+        let others: Vec<(DefId, Vec<TyVar>)> = (ids.iter())
+            .map(|id| {
+                (
+                    *id,
+                    all.iter()
+                        .filter(|v| !vars(id).contains(v))
+                        .copied()
+                        .collect(),
+                )
+            })
+            .collect();
+        for (id, others) in others {
+            if others.is_empty() {
+                continue;
+            }
+            let undecided = |var: TyVar| match self.lacks_default(var) {
+                None => Undecided::Unit,
+                Some(needs) => Undecided::Needs(needs),
+            };
+            let others = others
+                .into_iter()
+                .map(|var| (var, undecided(var)))
+                .collect();
+            self.out.notes.group_vars.insert(id, others);
+        }
+    }
+
+    /// What `var` needs to be, when `unit` is not that (D21.9).
+    fn lacks_default(&self, var: TyVar) -> Option<String> {
+        // A declared trait: no type is a default (T100).
+        if let Some((t, _)) = self.subst.declared(var).first() {
+            let name = self.res.trait_label(*t);
+            return Some(format!("a type that implements `{name}`"));
+        }
+        let mut needs = (self.subst.traits(var).minimal()).filter(|t| !UNIT_TRAITS.contains(t));
+        needs.next().map(|t| match t {
+            Trait::Integer => "an integer type".to_string(),
+            t => format!("a type that implements `{}`", t.name()),
+        })
     }
 
     /// The type of `function` as its annotations give it, for the calls in
@@ -5265,7 +5371,7 @@ impl Checker<'_> {
                 // `result` with this error type.
                 let result = Type::Con(TyCon::Result, vec![ok_ret, err.clone()]);
                 self.expect(&result, span, &ret, None);
-                self.out.conversions.insert(span, Conversion::Same);
+                self.out.notes.conversions.insert(span, Conversion::Same);
                 return ok;
             }
             other => {
@@ -5355,7 +5461,7 @@ impl Checker<'_> {
         let exact = self.conversion(from, to, span);
         self.subst.transparent = transparent;
         if let Some(found) = exact.or_else(|| self.conversion(from, to, span)) {
-            self.out.conversions.insert(span, found);
+            self.out.notes.conversions.insert(span, found);
             return;
         }
         if let Type::Con(TyCon::Named(id), _) = self.subst.shallow(to) {
@@ -5368,7 +5474,7 @@ impl Checker<'_> {
                     .is_ok()
                 {
                     self.subst.commit(saved);
-                    self.out.conversions.insert(span, Conversion::Show);
+                    self.out.notes.conversions.insert(span, Conversion::Show);
                     return;
                 }
                 self.subst.rollback(saved);
@@ -6776,7 +6882,7 @@ impl Checker<'_> {
             ExprKind::Block(stmts) => {
                 if stmts.is_empty() {
                     if self.all_optional_record(hint.as_ref()) {
-                        self.out.empty_records.insert(expr.span);
+                        self.out.notes.empty_records.insert(expr.span);
                         return self.record(expr.span, None, &[], hint);
                     }
                     self.empty_blocks.insert(expr.span);

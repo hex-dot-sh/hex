@@ -18,7 +18,9 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::check::{derives::AttrRecord, ImplRecord};
 use hex_types::types::{collect_vars, substitute};
-use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type};
+use hex_types::{
+    Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type, Undecided,
+};
 
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
@@ -598,9 +600,69 @@ impl<'a> Lowerer<'a> {
             borrowed: Vec::new(),
             boxes: Vec::new(),
         });
+        let mut subst = subst;
+        let body = self.bodies[&id].0.body.span;
         self.instances.insert(key, func);
+        if !self.group_vars(id, body, &mut subst, at) {
+            return func;
+        }
         self.queue.push_back((func, id, subst, omitted));
         func
+    }
+
+    /// Adds to `subst` what the variables of the other functions of the
+    /// `let rec ... and` of `id` are in it, where nothing decides them
+    /// ([`hex_types::Notes::group_vars`]); `body` is its code, and `at`
+    /// uses it. Gives `false`, with an error,
+    /// when one of them has to be known.
+    fn group_vars(
+        &mut self,
+        id: DefId,
+        body: Span,
+        subst: &mut HashMap<TyVar, Type>,
+        at: Span,
+    ) -> bool {
+        let notes = (self.attributes.iter().rev())
+            .find(|record| record.names.contains_key(&id))
+            .map_or(&self.checked.notes, |record| &record.notes);
+        for (var, is) in notes.group_vars.get(&id).into_iter().flatten() {
+            if subst.contains_key(var) {
+                continue;
+            }
+            match is {
+                Undecided::Unit => drop(subst.insert(*var, Type::unit())),
+                Undecided::Needs(needs) => {
+                    let Some(used) = self.first_of(*var, body) else {
+                        continue;
+                    };
+                    let name = self.res.def(id).name.clone();
+                    self.diagnostics.push(
+                        Diagnostic::error("cannot tell which type this is", used)
+                            .with_label(format!("this needs {needs}, but nothing says which"))
+                            .with_secondary(at, format!("`{name}` is used here"))
+                            .with_help(
+                                "add a type annotation, such as `(a: int)` or `let x: float = ...`",
+                            ),
+                    );
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The first code of `body` with `var` in its type.
+    fn first_of(&self, var: TyVar, body: Span) -> Option<Span> {
+        let within = |span: &Span| body.start <= span.start && span.end <= body.end;
+        let mentions = |ty: &Type| {
+            let mut vars = Vec::new();
+            collect_vars(ty, &mut vars);
+            vars.contains(&var)
+        };
+        (self.checked.expr_types.iter())
+            .filter(|(span, ty)| within(span) && mentions(ty))
+            .map(|(span, _)| *span)
+            .min_by_key(|span| (span.start, span.end))
     }
 
     fn add(&mut self, function: Function) -> FuncId {
@@ -777,6 +839,13 @@ impl<'a> Lowerer<'a> {
             .or_else(|| self.checked.expr_types.get(&span))
             .cloned()
             .unwrap_or(Type::Error)
+    }
+
+    /// What the checker noted of the expression at `span`.
+    fn notes(&self, span: Span) -> &'a hex_types::Notes {
+        (self.attributes.iter().rev())
+            .find(|record| record.types.contains_key(&span))
+            .map_or(&self.checked.notes, |record| &record.notes)
     }
 
     /// The type the checker found for the local name `id`.
@@ -1976,7 +2045,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             // `{}` where a record whose fields are all optional is expected
             // (D331 (1)).
             ExprKind::Block(stmts)
-                if self.cx.checked.empty_records.contains(&expr.span)
+                if self.cx.notes(expr.span).empty_records.contains(&expr.span)
                     && self.cx.record(&self.type_at(expr.span)).is_some() =>
             {
                 debug_assert!(stmts.is_empty());
@@ -3000,13 +3069,15 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     fn let_binding(&mut self, binding: &Let) {
         let generic = self.cx.generic_names(binding);
-        if let Some(others) = self.cx.checked.taken_apart.get(&binding.value.span) {
+        if let Some(others) =
+            (self.cx.notes(binding.value.span).taken_apart).get(&binding.value.span)
+        {
             // `let (none, n) = (None, 1)`: `n` is made here, and `none` at
             // each use, at the types of that use.
             let mut subst = self.subst.clone();
             subst.extend(others.iter().cloned());
             let outer = std::mem::replace(&mut self.subst, subst);
-            for (pattern, value) in values::pairs(&binding.pattern, &binding.value) {
+            for (pattern, value) in hex_types::pairs(&binding.pattern, &binding.value) {
                 let one_type = values::names(pattern).into_iter().any(|name| {
                     let id = self.cx.res.bindings.get(&name.span);
                     id.is_some_and(|id| !self.generic(*id))

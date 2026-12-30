@@ -13,7 +13,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use hex_syntax::ast::{Expr, ExprKind, Let, Name, Pattern, PatternKind};
+use hex_syntax::ast::{Let, Name, Pattern, PatternKind};
+use hex_types::pairs;
 use hex_types::resolve::DefId;
 
 use super::closures::{Lazy, PartOf};
@@ -51,25 +52,12 @@ pub(super) fn names(pattern: &Pattern) -> Vec<&Name> {
     }
 }
 
-/// The parts of `value` that the parts of `pattern` take, where both are
-/// written as tuples: `(a, b)` and `(x => x, 1)`.
-pub(super) fn pairs<'e>(pattern: &'e Pattern, value: &'e Expr) -> Vec<(&'e Pattern, &'e Expr)> {
-    match (&pattern.kind, &value.kind) {
-        (PatternKind::Tuple(parts), ExprKind::Tuple(values)) if parts.len() == values.len() => {
-            (parts.iter().zip(values))
-                .flat_map(|(part, value)| pairs(part, value))
-                .collect()
-        }
-        _ => vec![(pattern, value)],
-    }
-}
-
 impl Lowerer<'_> {
     /// The names of `binding` with a generic type, which are lowered at
     /// each use.
     pub(super) fn generic_names(&self, binding: &Let) -> Vec<(DefId, Lazy)> {
         let mut found = Vec::new();
-        let others = self.checked.taken_apart.get(&binding.value.span);
+        let others = (self.notes(binding.value.span).taken_apart).get(&binding.value.span);
         for (pattern, value) in pairs(&binding.pattern, &binding.value) {
             let ids: Vec<DefId> = names(pattern)
                 .into_iter()

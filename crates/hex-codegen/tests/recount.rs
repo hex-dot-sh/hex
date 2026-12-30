@@ -39,10 +39,15 @@ fn counted(text: &str) -> Option<[Result<Program, String>; 2]> {
         let errors: Vec<String> = errors.iter().map(|d| d.render(&file)).collect();
         format!("{text}\n{}", errors.join("\n"))
     };
-    Some([
+    let made = [
         lower(&file, &parsed.module, &res, &checked).map_err(show),
         lower_release(&file, &parsed.module, &res, &checked).map_err(show),
-    ])
+    ];
+    // An error of the program that is found only where the code is made.
+    let open = |made: &Result<Program, String>| {
+        (made.as_ref()).is_err_and(|e| e.contains("error: cannot tell which type this is"))
+    };
+    (!made.iter().any(open)).then_some(made)
 }
 
 /// Runs `work` on each of `items` on `threads` threads, with stacks deep

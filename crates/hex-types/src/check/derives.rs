@@ -13,13 +13,13 @@ use std::collections::HashMap;
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
-use super::{Checker, ImplRecord, ITEM_LEVEL};
+use super::{Checker, ImplRecord, Notes, ITEM_LEVEL};
 use crate::reflect::is_language_decorator;
 use crate::resolve::{AttrPlace, Ns, Place};
 use crate::resolve::{Derive, DeriveDecl};
 use crate::types::{
     collect_vars, substitute, CtorPayload, DeclBody, ImplHead, JsonField, Mismatch, Param, Scheme,
-    Traits, TyCon, TyVar, Type, TypeDecl,
+    Traits, Transparent, TyCon, TyVar, Type, TypeDecl,
 };
 use crate::DefId;
 
@@ -227,6 +227,8 @@ pub struct AttrRecord {
     /// written, and a `string` where `...page<string>` is.
     pub types: HashMap<Span, Type>,
     pub names: HashMap<DefId, Scheme>,
+    /// What those types decided.
+    pub notes: Notes,
 }
 
 /// `f.attrs.x` and the others in a derive block (T409).
@@ -1239,9 +1241,12 @@ impl Checker<'_> {
     /// derive written in Hex has what the derive's `where` asks, as the
     /// type the derive's functions see it: an optional field whole, as an
     /// `option`, and through `~optional` as what it holds (D335).
-    pub(super) fn derive_requests(&mut self) {
+    pub(super) fn derive_requests(&mut self, aliases: &HashMap<u32, Transparent>) {
         let requests = std::mem::take(&mut self.derive_requests);
         for request in requests {
+            // As in the file of the type, which has the attributes.
+            self.file = self.res.def(request.type_def).file;
+            self.subst.transparent = aliases.get(&self.file).cloned().unwrap_or_default();
             let Some(decl) = self.res.user_derives.get(&request.key).cloned() else {
                 continue;
             };
@@ -1734,10 +1739,13 @@ impl Checker<'_> {
             }
             // The types of the arguments are kept for this use alone.
             let outer = std::mem::take(&mut self.out.expr_types);
+            let noted = std::mem::take(&mut self.out.notes);
             self.attr_names = Some(Vec::new());
             let ok = self.attribute_args(decorator, attr.span, &ty);
             let names = self.attr_names.take().unwrap_or_default();
             let types = std::mem::replace(&mut self.out.expr_types, outer);
+            let notes = std::mem::replace(&mut self.out.notes, noted);
+            self.out.notes.extend(&notes);
             self.out
                 .expr_types
                 .extend(types.iter().map(|(span, ty)| (*span, ty.clone())));
@@ -1765,6 +1773,7 @@ impl Checker<'_> {
                     params: params.clone(),
                     types,
                     names,
+                    notes,
                 });
         }
     }

@@ -38,7 +38,7 @@ use crate::types::{
     collect_vars, covers, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme,
     Trait, TyCon, TyVar, Type, TypeDecl,
 };
-use crate::{Checked, Conversion};
+use crate::{Checked, Conversion, Notes};
 pub use concrete::Concrete;
 use traits::{implied, too_large, Asked, Has, Lacking};
 
@@ -322,6 +322,11 @@ impl<'a> Recheck<'a> {
             Some(record) => record.types.get(&span),
             None => self.checked.expr_types.get(&span),
         }
+    }
+
+    /// What the checker noted of the code here.
+    fn notes(&self) -> &'a Notes {
+        (self.attribute).map_or(&self.checked.notes, |record| &record.notes)
     }
 
     /// The variables free in the type of `id`: those it is not generic in.
@@ -1029,7 +1034,7 @@ impl<'a> Recheck<'a> {
                 }
             }
             ExprKind::Block(stmts) => {
-                if stmts.is_empty() && self.checked.empty_records.contains(&span) {
+                if stmts.is_empty() && self.notes().empty_records.contains(&span) {
                     self.record(&known, None, &[], span);
                 } else if let Some(found) = self.block(stmts) {
                     whole(self, &found);
@@ -1249,7 +1254,7 @@ impl<'a> Recheck<'a> {
     /// Whether the `try` at `span` turns an error `from` into `to` (D16),
     /// the way the checker chose.
     fn converts(&self, from: &Type, to: &Type, span: Span) -> bool {
-        match self.checked.conversions.get(&span) {
+        match self.notes().conversions.get(&span) {
             Some(Conversion::Same) => self.same(from, to),
             // Any error that can be shown becomes an `Error.t`.
             Some(Conversion::Show) => {

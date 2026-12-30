@@ -1369,7 +1369,18 @@ impl Builder<'_, '_> {
             );
             return self.unit();
         }
-        let key = format!("intrinsic {} {used:?}", id.0);
+        // An operator of a built-in trait: as a call here would take it
+        // ([`Builder::seen`]), so other code has a closure of its own.
+        let variable = match self.cx.unfold(&self.cx.expr_type(expr.span)) {
+            Type::Fun(params, _) => {
+                matches!(params.first(), Some(p) if matches!(p.ty, Type::Var(_)))
+            }
+            _ => false,
+        };
+        let outer = std::mem::replace(&mut self.variable, variable);
+        let seen = params.first().map(|p| self.seen(&p.ty));
+        self.variable = outer;
+        let key = format!("intrinsic {} {used:?} {seen:?}", id.0);
         let code = match self.cx.wrappers.get(&key) {
             Some(code) => *code,
             None => {
@@ -1393,6 +1404,7 @@ impl Builder<'_, '_> {
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
                 inner.file = self.file;
+                inner.variable = variable;
                 let mut params = vec![inner.var(Ty::Obj)];
                 params.extend(stored.iter().map(|t| inner.var(*t)));
                 let lowered =

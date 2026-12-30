@@ -257,6 +257,9 @@ impl Walker<'_> {
 
     fn items(&mut self, items: &[Item]) {
         for item in items {
+            for arg in item.attribute_args() {
+                self.expr(arg, KEPT);
+            }
             match &item.kind {
                 ItemKind::Let(binding) => self.let_binding(binding),
                 ItemKind::LetRec(bindings) => self.let_rec(bindings),

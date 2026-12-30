@@ -190,6 +190,46 @@ pub struct TypeItem {
 }
 
 impl Item {
+    /// The arguments of the attributes on a `type` item, on its types, their
+    /// constructors and their fields: code that runs where a derive reads
+    /// them. Empty for other items.
+    pub fn attribute_args(&self) -> Vec<&Expr> {
+        fn of_fields<'a>(entries: &'a [RecordEntry], found: &mut Vec<&'a Decorator>) {
+            for entry in entries {
+                if let RecordEntry::Field(field) = entry {
+                    found.extend(&field.decorators);
+                }
+            }
+        }
+        let ItemKind::Type(type_item) = &self.kind else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for (def, decorators) in type_item.each(&self.decorators) {
+            found.extend(decorators);
+            match &def.body {
+                TypeBody::Record(entries) => of_fields(entries, &mut found),
+                TypeBody::Variant(constructors) => {
+                    for constructor in constructors {
+                        found.extend(&constructor.decorators);
+                        if let Some(Payload::Record(entries)) = &constructor.payload {
+                            of_fields(entries, &mut found);
+                        }
+                    }
+                }
+                TypeBody::Alias(_) => {}
+            }
+        }
+        (found.into_iter())
+            .flat_map(|d| {
+                d.args
+                    .iter()
+                    .flatten()
+                    .chain(d.labeled.iter().map(|a| &a.value))
+            })
+            .collect()
+    }
+
     /// The types of a `type` item one by one, each as an item of its own
     /// with its own decorators (R25, D368): a `type rec a = ... and @d b =
     /// ...` gives `a` with the item's decorators and `b` with `@d`. One

@@ -34666,3 +34666,352 @@ fn http_test_leaves_no_file_of_a_form() {
          a panic beside it true: 0 left\n"
     );
 }
+
+#[test]
+fn an_operator_as_a_value_is_that_of_its_own_file() {
+    // `compare` as a value was made once for a type, as the first file that
+    // had one sees it: a program sorted by the order of `int` where another
+    // file, or a generic function, had to use the type's own, and the
+    // compiler stopped at an alias of a function. A generic value was made as
+    // the file that uses it sees it.
+    let dir = workdir("own_operators");
+    std::fs::write(
+        dir.join("money.hex"),
+        r#"pub opaque type t = int
+impl Ord for t = { let compare = (a, b) => compare(b, a) }
+impl Hash for t = { let hash = _ => 7 }
+impl Show for t = { let show = _ => "money" }
+pub let make = (n: int): t => n
+pub let raw = (xs: array<t>): array<int> => Array.map(xs, x => x + 0)
+pub let inside = (xs: array<t>): array<t> => Array.toSorted(xs, compare)
+pub let sorted = (xs: array<'a>): array<'a> where 'a: Ord => Array.toSorted(xs, compare)
+pub let hashes = (xs: array<'a>): array<int> where 'a: Hash => Array.map(xs, hash)
+pub let say = (xs: array<'a>): unit where 'a: Show => Array.forEach(xs, Console.log)
+pub let sayInside = (xs: array<t>): unit => Array.forEach(xs, Console.log)
+pub let order: ((t, t) => int, option<'a>) = (compare, None)
+pub let before: ((t, t) => bool, option<'a>) = ((a, b) => a < b, None)
+
+pub opaque type step = int => int
+impl Eq for step = { let equal = (a, b) => a(1) == b(1) }
+impl Ord for step = { let compare = (a, b) => compare(a(1), b(1)) }
+impl Hash for step = { let hash = a => hash(a(1)) }
+pub let step = (n: int): step => x => x + n
+pub let at = (f: step) => f(1)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("orders.hex"),
+        r#"pub let sorted = (xs: array<Money.t>): array<Money.t> => Array.toSorted(xs, compare)
+pub let sameHashes = (xs: array<Money.t>): bool => Array.map(xs, hash) == Array.map(xs, x => hash(x))
+pub let say = (xs: array<Money.t>): unit => Array.forEach(xs, Console.log)
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let xs = [Money.make(1), Money.make(3), Money.make(2)]
+  Console.log(`inside ${Money.inside(xs)->Money.raw}`)
+  Console.log(`orders ${Orders.sorted(xs)->Money.raw} ${Orders.sameHashes(xs)}`)
+  Console.log(`generic ${Money.sorted(xs)->Money.raw} ${Money.hashes(xs) == Array.map(xs, hash)}`)
+  Money.sayInside([Money.make(5)])
+  Orders.say([Money.make(5)])
+  Money.say([Money.make(5)])
+  let (order, _) = Money.order
+  let (before, _) = Money.before
+  let (one, two) = (Money.make(1), Money.make(2))
+  Console.log((order(one, two), before(one, two), compare(one, two), one < two))
+  let steps = [Money.step(5), Money.step(3), Money.step(4)]
+  Console.log(Money.sorted(steps)->Array.map(Money.at))
+  Console.log(Money.hashes(steps) == [hash(6), hash(4), hash(5)]->Array.map(hash))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "inside [1, 2, 3]\norders [3, 2, 1] true\ngeneric [3, 2, 1] true\n5\nmoney\nmoney\n\
+         (-1, true, 1, false)\n[4, 5, 6]\ntrue\n"
+    );
+}
+
+#[test]
+fn an_attribute_is_checked_in_the_file_of_its_type() {
+    // Only in the main file did it take what the alias of its field stands
+    // for: "expected `Shop.cents`, found `int`".
+    let dir = workdir("attribute_file");
+    std::fs::write(
+        dir.join("shop.hex"),
+        r#"pub opaque type cents = int
+@deriving(Validate)
+pub type item = {@min(5) price: cents, @min(1) @max(3) left: option<cents>}
+pub let make = (price: int, left: int): item => {price, left: Some(left)}
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let bad = (i: Shop.item) => Validate.check(i)->Result.mapError(es => es->Array.map(e => e.path))
+  Console.log(bad(Shop.make(2, 4))->Result.map(_ => ()))
+  Console.log(bad(Shop.make(5, 3))->Result.isOk)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "Error([\"$.price\", \"$.left\"])\ntrue\n");
+}
+
+#[test]
+fn a_function_of_a_group_need_not_name_the_types_of_the_others() {
+    // The compiler stopped at the `[]`: only the type of `walk` has its `'a`.
+    let run = run(
+        "grouptypes",
+        r#"trait Size = { let size: self => int }
+impl Size for string = { let size = s => String.length(s) }
+impl Size for bool = { let size = _ => 1 }
+let rec count = (n: int): int => if n <= 0 { 0 } else { walk([], n - 1) + 1 }
+and walk = (seen, n: int): int => {
+  let all = seen->Array.concat(seen)
+  Console.log(`${all}`)
+  Array.length(seen) + count(n) + n
+}
+let rec total = (xs, n: int): int => {
+  let mut sum = small(n)
+  for x in xs { sum = sum + Size.size(x) }
+  sum
+}
+and small = (n: int): int => n * 10
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(count(2))
+  Console.log(walk(["a"], 1) + walk([2], 0))
+  Console.log(total(["ab"], 1) + total([true], 2) + small(3))
+  let rec down = (n: int): int => if n <= 0 { 0 } else { near(None, n - 1) + 1 }
+  and near = (last, n: int): int => {
+    Console.log(last)
+    down(n) + n
+  }
+  Console.log(down(2))
+  Console.log(near(Some("b"), 1) + near(Some(1.5), 0))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[]\n[]\n3\n[\"a\", \"a\"]\n[]\n[2, 2]\n4\n63\n\
+         None\nNone\n3\nSome(\"b\")\nNone\nSome(1.5)\n2\n"
+    );
+
+    // Nothing says a type that has the trait.
+    let dir = workdir("groupunknown");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"let rec count = (n: int): int => if n <= 0 { 0 } else { sum([], n - 1) }
+and sum = (xs, n: int): int => {
+  let twice = xs->Array.map(x => x + x)
+  Array.length(twice) + count(n)
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(count(2))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert_eq!(
+        stderr.replace(dir.to_str().unwrap(), "."),
+        r#"error: cannot tell which type this is
+ --> ./app.hex:1:57
+  |
+1 | let rec count = (n: int): int => if n <= 0 { 0 } else { sum([], n - 1) }
+  |                                                         ^^^ this needs a type that implements `Num`, but nothing says which
+...
+7 |   Console.log(count(2))
+  |               ----- `count` is used here
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+
+hex: could not build `./app.hex` (1 error)
+"#
+    );
+}
+
+#[test]
+fn a_function_with_a_trait_is_taken_out_of_a_record() {
+    // The compiler stopped at `x`: the record was made for `unit` too, which
+    // has no `Tag`. It has one type now, that of its first use.
+    let run = run(
+        "tagparts",
+        r#"trait Tag<'k> = { let tag: self => 'k }
+impl Tag<int> for string = { let tag = s => String.length(s) }
+impl Tag<string> for int = { let tag = n => `<${n}>` }
+type two<'f, 'n> = {f: 'f, n: 'n}
+let {f, n} = {f: x => Tag.tag(x), n: 1}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(f("abc") + n)
+  // The parts of a tuple are values of their own, which stay generic.
+  let (g, {f: h, n: none}) = (x => Tag.tag(x), {f: x => Tag.tag(x), n: None})
+  Console.log((g("a"), g(1), h(2), none == Some(1), none == Some("a")))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "4\n(1, \"<1>\", \"<2>\", false, false)\n");
+}
+
+#[test]
+fn each_copy_of_an_attribute_is_compiled_as_it_was_checked() {
+    // A type spread copies attributes, whose arguments are checked for each
+    // type. How a `try` converts its error was noted once for all of them:
+    // the `int` in a `code` was read as the `string` in a `text`, and the
+    // program crashed. So it was with `{}` and generic values taken apart.
+    let run = run(
+        "copiednotes",
+        r#"type code = Code(int)
+type text = Text(string)
+impl From<code> for text = { let from = (Code(n)) => Text(`code ${n}`) }
+type all = {a?: int, b?: int}
+type two<'f, 'n> = {f: 'f, n: 'n}
+
+trait First = { let first: self => string }
+derive First for record = {
+  @attribute(Field)
+  let pick = (f: result<int, code> => result<int, text>): (result<int, code> => result<int, text>) => f
+  @attribute(Field)
+  let make = (f: int => all): (int => all) => f
+  @attribute(Field)
+  let of = (f: 'field => int): ('field => int) => f
+  let first = value =>
+    Fields.map(value, f => {
+      let picked = switch f.attrs.pick { | Some(g) => `${g(Error(Code(4096)))}` | None => "-" }
+      let made = switch f.attrs.make { | Some(g) => `${g(1)}` | None => "-" }
+      let given = switch f.attrs.of { | Some(g) => `${g(f.value)}` | None => "-" }
+      `${picked} ${made} ${given}`
+    })->Array.join(", ")
+}
+trait Second = { let second: self => string }
+derive Second for record = {
+  @attribute(Field)
+  let pick = (f: result<int, text> => result<int, text>): (result<int, text> => result<int, text>) => f
+  @attribute(Field)
+  let make = (f: int => unit): (int => unit) => f
+  @attribute(Field)
+  let of = (f: 'field => int): ('field => int) => f
+  let second = value =>
+    Fields.map(value, f => {
+      let picked = switch f.attrs.pick { | Some(g) => `${g(Error(Text("its own")))}` | None => "-" }
+      let made = switch f.attrs.make { | Some(g) => `${g(1)}` | None => "-" }
+      let given = switch f.attrs.of { | Some(g) => `${g(f.value)}` | None => "-" }
+      `${picked} ${made} ${given}`
+    })->Array.join(", ")
+}
+
+@deriving(First)
+type page<'a> = {
+  @pick(x => Ok(1 + try x)) @make(_ => {}) @of(x => {
+    let rec count = (n: int): int => if n <= 0 { 0 } else { walk([], n - 1) + 1 }
+    and walk = (seen, n: int): int => Array.length(seen->Array.concat(seen)) + count(n) + n
+    let {f: same, n: none} = {f: y => y, n: None}
+    let more = if same(none) == Some("a") || none == Some(2) { 100 } else { 0 }
+    count(2) + walk([same(x)], 1) + more
+  })
+  item: 'a,
+}
+@deriving(Second)
+type copy = {...page<string>, left: bool}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let y: copy = {item: "a", left: true}
+  let x: page<float> = {item: 1.5}
+  Console.log(Second.second(y))
+  Console.log(First.first(x))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Error(Text(\"its own\")) () 7, - - -\n\
+         Error(Text(\"code 4096\")) {a: None, b: None} 7\n"
+    );
+}
+
+#[test]
+fn a_closure_in_an_attribute_changes_what_is_around_it() {
+    // Nothing looked for closures in the arguments of an attribute: one got a
+    // copy of the variable, so this rule never failed.
+    let run = run(
+        "attributechange",
+        r#"@deriving(Validate)
+@with(o => {
+  let mut total = 0
+  o.amounts->Array.forEach(x => { total = total + x })
+  if total <= 100 { Ok() } else { Error(`${total} in all`) }
+})
+type order = {amounts: array<int>}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let say = (order: order) =>
+    Console.log(Validate.check(order)->Result.mapError(es => es->Array.map(e => e.message)))
+  say({amounts: [90, 90]})
+  say({amounts: [90, 10]})
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Error([\"180 in all\"])\nOk({amounts: [90, 10]})\n"
+    );
+
+    // One that is kept, or runs on another task, is refused as elsewhere.
+    let dir = workdir("attributekept");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"@deriving(Validate)
+type order = {
+  @with(n => {
+    let mut left = n
+    let _ = Task.both(() => left = left - 1, () => 2)
+    if left > 0 { Ok() } else { Error("none left") }
+  }) amount: int,
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Validate.check({amount: 1}))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert!(
+        stderr.contains("error: `Task.both` runs this closure on another task")
+            && stderr.contains("so it cannot change `left` here"),
+        "{stderr}"
+    );
+}

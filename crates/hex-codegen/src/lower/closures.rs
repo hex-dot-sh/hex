@@ -258,7 +258,9 @@ impl Lowerer<'_> {
         let values = (self.values.iter()).flat_map(|(binding, _)| {
             std::iter::once(&binding.value).chain(binding.else_block.as_deref())
         });
-        for expr in functions.chain(values) {
+        let attributes = (self.checked.derive_attrs.values().flatten())
+            .flat_map(|record| (record.args.iter()).chain(record.labeled.iter().map(|(_, e)| e)));
+        for expr in functions.chain(values).chain(attributes) {
             walk(expr, &mut |node| {
                 if let Node::Expr(
                     closure @ Expr {
@@ -770,6 +772,67 @@ impl Builder<'_, '_> {
         true
     }
 
+    /// The value of the generic binding `id`, made here with the types of its
+    /// use at `expr`, in the file `user`.
+    fn lazy_value(&mut self, expr: &Expr, id: DefId, lazy: &Lazy, user: Option<u32>) -> VarId {
+        let mut subst = self.subst.clone();
+        let used = self.type_at(expr.span);
+        if let Some(scheme) = self.cx.local_type(id) {
+            // Inside another one of itself, as in the `zero` of
+            // `page<page<int>>`, its variables are other types here.
+            scheme.vars.iter().for_each(|v| drop(subst.remove(v)));
+            let at = (expr.span, user);
+            self.cx.bind_scheme(scheme, &used, &mut subst, at);
+        }
+        let mut uses = Vec::new();
+        self.captures_of(lazy, &mut uses, &mut HashSet::new());
+        if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
+            let name = self.cx.res.def(*id).name.clone();
+            self.cx.unsupported(
+                &format!("a generic local function that uses `let mut` variable `{name}`"),
+                "a later milestone",
+                expr.span,
+            );
+            return self.unit();
+        }
+        if !matches!(lazy.value.kind, ExprKind::Function(_)) && !self.begins(id, &used, expr) {
+            return self.unit();
+        }
+        if let Some(part_of) = &lazy.part_of {
+            let PartOf { pattern, others } = &**part_of;
+            for (var, ty) in others {
+                subst.entry(*var).or_insert_with(|| ty.clone());
+            }
+            let outer = std::mem::replace(&mut self.subst, subst);
+            let locals = self.locals.clone();
+            let made = self.expr(&lazy.value);
+            self.bind_value(pattern, &lazy.value, made, false);
+            let value = self.locals.get(&id).copied();
+            self.locals = locals;
+            self.subst = outer;
+            self.cx.making.pop();
+            return value.unwrap_or_else(|| self.unit());
+        }
+        if let Some(at) = lazy.group.iter().position(|(other, _)| *other == id) {
+            let body = lazy.value.span;
+            if !self.cx.group_vars(id, body, &mut subst, expr.span) {
+                return self.unit();
+            }
+            return match members(&lazy.group) {
+                Some(group) => self.closures(&group, subst)[at],
+                None => self.unit(),
+            };
+        }
+        if let ExprKind::Function(function) = &lazy.value.kind {
+            return self.closure(lazy.value.span, function, lazy.itself, subst);
+        }
+        let outer = std::mem::replace(&mut self.subst, subst);
+        let value = self.expr(&lazy.value);
+        self.subst = outer;
+        self.cx.making.pop();
+        value
+    }
+
     /// The value of the variable or function `id`, used at `expr`.
     pub(super) fn value_of(&mut self, expr: &Expr, id: DefId) -> VarId {
         let id = self.through_trait(id, expr.span);
@@ -784,58 +847,12 @@ impl Builder<'_, '_> {
             };
         }
         if let Some(lazy) = self.lazy.get(&id).cloned() {
-            // A local generic binding: lowered here with this use's types.
-            let mut subst = self.subst.clone();
-            let used = self.type_at(expr.span);
-            if let Some(scheme) = self.cx.local_type(id) {
-                // Inside another one of itself, as in the `zero` of
-                // `page<page<int>>`, its variables are other types here.
-                scheme.vars.iter().for_each(|v| drop(subst.remove(v)));
-                let at = (expr.span, self.file);
-                self.cx.bind_scheme(scheme, &used, &mut subst, at);
-            }
-            let mut uses = Vec::new();
-            self.captures_of(&lazy, &mut uses, &mut HashSet::new());
-            if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
-                let name = self.cx.res.def(*id).name.clone();
-                self.cx.unsupported(
-                    &format!("a generic local function that uses `let mut` variable `{name}`"),
-                    "a later milestone",
-                    expr.span,
-                );
-                return self.unit();
-            }
-            if !matches!(lazy.value.kind, ExprKind::Function(_)) && !self.begins(id, &used, expr) {
-                return self.unit();
-            }
-            if let Some(part_of) = &lazy.part_of {
-                let PartOf { pattern, others } = &**part_of;
-                for (var, ty) in others {
-                    subst.entry(*var).or_insert_with(|| ty.clone());
-                }
-                let outer = std::mem::replace(&mut self.subst, subst);
-                let locals = self.locals.clone();
-                let made = self.expr(&lazy.value);
-                self.bind_value(pattern, &lazy.value, made, false);
-                let value = self.locals.get(&id).copied();
-                self.locals = locals;
-                self.subst = outer;
-                self.cx.making.pop();
-                return value.unwrap_or_else(|| self.unit());
-            }
-            if let Some(at) = lazy.group.iter().position(|(other, _)| *other == id) {
-                return match members(&lazy.group) {
-                    Some(group) => self.closures(&group, subst)[at],
-                    None => self.unit(),
-                };
-            }
-            if let ExprKind::Function(function) = &lazy.value.kind {
-                return self.closure(lazy.value.span, function, lazy.itself, subst);
-            }
-            let outer = std::mem::replace(&mut self.subst, subst);
-            let value = self.expr(&lazy.value);
-            self.subst = outer;
-            self.cx.making.pop();
+            // Its code is that of its own file, which may see through other
+            // `opaque` aliases than this one ([`Builder::seen`]).
+            let written = Some(self.cx.res.def(id).file);
+            let user = std::mem::replace(&mut self.file, written);
+            let value = self.lazy_value(expr, id, &lazy, user);
+            self.file = user;
             return value;
         }
         if let Some(&global) = self.cx.globals.get(&id) {

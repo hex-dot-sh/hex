@@ -215,7 +215,7 @@ impl Builder<'_, '_> {
     /// type checker chose for the `try` at `at`.
     fn convert_error(&mut self, error: VarId, from: &Type, to: &Type, at: Span) -> VarId {
         let checked = self.cx.checked;
-        match checked.conversions.get(&at) {
+        match self.cx.notes(at).conversions.get(&at) {
             Some(Conversion::Same) => error,
             Some(Conversion::Show) => self.as_error_value(error, from, at),
             // An `impl From<from> for to` (§11, T101).
