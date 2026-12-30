@@ -13270,8 +13270,34 @@ dijawab D377 (`0.1.0-pre.1`).
      Chrome Android dilihat di emulator; Safari iOS belum, simulatornya
      tidak selesai menyala.
   5. `app.wasm` contoh `mail` bertambah 844 byte, menjadi 269.772.
+- **Font milik aplikasi** (bentuk disetujui Damaera, dibuat 2026-12-30):
+  modul `Ui.Font`. `Font.make([Font.family(nama, [Font.file(berkas)])],
+  ~default)` diberikan ke `Web.page(~fonts, ~fontsUrl="/fonts")` dan
+  `Native.run(~fonts, ~fontsFolder="fonts")`.
+  1. `~default` berlaku untuk semua teks, kolom isian dan label.
+     `FontFamily(System)` tetap font sistem. Tanpa `~fonts` tidak ada yang
+     berubah.
+  2. Berkas tanpa `~weight` memuat semua ketebalan; dengan `~weight` hanya
+     satu, dan yang terdekat dipilih dengan aturan CSS. Font tanpa italic
+     dimiringkan. Huruf tebal yang tidak ada berkasnya tidak dibuat-buat.
+  3. Web: `@font-face` dengan `font-display: swap`, dan `preload` untuk
+     berkas font bawaan. macOS membaca WOFF2 yang sama sebelum jendela
+     dibuka, dan panik dengan nama berkasnya kalau tidak ada.
+  4. Folder di macOS relatif ke tempat program dijalankan, karena Hex
+     belum bisa memasukkan berkas ke program. `.app` (bagian 5) memakai
+     folder `Resources`.
+  5. Contoh `mail` membawa Inter 4.1 (OFL, 352 KB) dengan lisensinya.
+  6. Dengan Inter, kotak di macOS sama dengan Chrome sampai 1,38 poin untuk
+     240 elemen (SwiftUI membulatkan lebar teks ke setengah poin). Yang
+     tidak dibandingkan: lebar kolom isian tanpa ukuran, yang aturannya
+     berbeda di tiap browser.
+  7. Daftar font ditulis sebagai fungsi (`let fonts = () => ...`): nilai di
+     tingkat atas file selalu ikut ke `app.wasm`. Dengan fungsi, contoh
+     `mail` bertambah 568 byte, menjadi 270.340.
+  8. Belum dicek: WOFF2 di Android native.
 - **Status:** bentuk disetujui; bagian 1–3 dibuat, bagian 4 dan 5 belum.
-  Sesudah kontrol form: font milik aplikasi, lalu animasi.
+  Kontrol form dan font milik aplikasi dibuat; berikutnya `<head>` halaman,
+  lalu animasi (bagian 4).
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
