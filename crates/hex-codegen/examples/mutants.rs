@@ -255,13 +255,15 @@ fn verdict(text: &str) -> Verdict {
     match lower(&file, &parsed.module, &res, &checked) {
         Ok(_) => Verdict::Accepted,
         // What only the lowering sees: the order that values are computed
-        // in, types that grow, and the record that a call of a generic
-        // function passes on.
+        // in, types that grow, the record that a call of a generic function
+        // passes on, and what an `option` in a field of type `'a` holds,
+        // which a derive needs a trait of.
         Err(errors)
             if (errors.iter()).all(|e| {
                 e.message.ends_with("is read before it is computed")
                     || e.message.contains("types that grow without end")
                     || e.message.contains("needs a record with `@deriving(")
+                    || e.message == "a type here lacks a trait that it needs"
             }) =>
         {
             Verdict::Refused
