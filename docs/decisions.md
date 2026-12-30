@@ -13363,7 +13363,15 @@ dijawab D377 (`0.1.0-pre.1`).
   2. Teks yang datang sebelum server menutup tetap sampai sebelum `Lost`,
      dan yang sudah dikirim tetap berangkat saat program berhenti
      mendengarkan.
-- **Status:** bentuk disetujui; kelima bagian dan koneksi dibuat.
+- **Judul yang menempel dan muat ulang** (2026-12-30), tanpa API baru:
+  1. `~stickyHeaderIndices` dan judul `sectionList` menempel seperti di
+     web, juga judul yang tempatnya jauh di atas baris yang digambar.
+     `scrollToLocation` berhenti di bawah judulnya.
+  2. `~onRefresh` di macOS datang dari Command-R dan menu View > Refresh
+     (disetujui Damaera), karena di Mac orang tidak menarik daftar ke bawah.
+     Semua daftar yang terlihat dan tidak sedang memuat mendapatnya.
+- **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel
+  dan muat ulang dibuat.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
