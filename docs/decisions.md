@@ -210,6 +210,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D464 | diputuskan; belum dibuat | Damaera 2026-12-30: cache compile global di `~/.hex/build/`, dan runtime sebagai library bersama di build debug; `HEX_TARGET` tidak dibuat; kapan belum diputuskan |
 
 ---
 
@@ -13287,3 +13288,52 @@ dijawab D377 (`0.1.0-pre.1`).
   `scripts/windows.sh`, dan test LLVM yang membangunnya untuk Windows.
 - **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-30] D464. Cache compile global, dan runtime sebagai library bersama di build debug
+- **Konteks:** di monorepo dan di beberapa worktree, `hex build` menulis
+  semuanya per proyek. Diukur 2026-12-30 di `examples/m7`:
+  - Cache compile (`target/cache/`) kecil, sekitar 1–2 MB, tetapi tidak
+    dibagi antar-worktree atau antar-proyek. Kuncinya sudah tidak
+    bergantung pada lokasi (D69, D406: IR fungsi, ISA, versi `hex`); yang
+    menghalangi hanya bentuknya, satu file per binary yang ditulis ulang
+    utuh, sehingga dua penulis saling menghapus isi.
+  - Binary debug besar karena runtime ikut di-link statis ke setiap
+    binary: `api` 78 MB (71 MB tanpa info debug, 49 MB tanpa simbol,
+    sekitar 28 MB kode mesin), `client` 14 MB. Program Hex-nya sendiri
+    kecil.
+  - Paket dependency sudah global di `~/.hex/cache` (`HEX_CACHE`).
+- **Opsi:**
+  1. Cache compile global di `~/.hex/build/`, satu entri per kunci.
+  2. Build debug me-link runtime sebagai library bersama, bukan statis.
+  3. `HEX_TARGET` untuk memindahkan `target/` (hanya memindahkan, tidak
+     menghemat).
+- **Keputusan (Damaera, 2026-12-30):** 1 dan 2. Opsi 3 tidak dibuat.
+- **Rancangan 1, cache compile global:**
+  - Fungsi yang dikompilasi disimpan di `~/.hex/build/` (atau di bawah
+    `HEX_CACHE` kalau diset), satu entri per kunci, ditulis lewat file
+    sementara dan rename. Beberapa build bersamaan, dari worktree atau
+    proyek mana pun, tidak saling menghapus.
+  - Ukurannya dibatasi, misalnya 1 GB. Entri yang paling lama tidak
+    dipakai dibuang. `hex cache clean` ikut menghapusnya.
+  - `target/cache/` tetap untuk stempel build (`fresh.rs`) dan untuk
+    program `--release`.
+  - Format cache lama dianggap kosong sekali.
+- **Rancangan 2, runtime bersama di build debug:**
+  - Build tanpa `--release` untuk mesin ini me-link
+    `libhex_runtime-<versi>.dylib` (`.so` di Linux), yang dikirim bersama
+    `hex` di sebelah `libhex_runtime.a`. Binary-nya menunjuk library itu
+    lewat rpath absolut.
+  - Nama library memuat versi `hex`, jadi binary debug lama tidak
+    memakai runtime versi lain. Versi lama tetap ada sampai `hex`-nya
+    dihapus; build berikutnya memakai yang baru, karena stempelnya sudah
+    memuat versi.
+  - `--release` dan `--target` tetap statis: satu file yang bisa dikirim
+    ke mana saja.
+  - Yang perlu dicek: binary debug tidak bisa dipindah ke mesin lain tanpa
+    library-nya (pesan error yang jelas kalau hilang); test e2e yang
+    menyalin binary; `hex test`, `hex run` dan `hex dev`; paket native
+    (D74, D89) yang me-link Rust sendiri; dan AddressSanitizer (D421).
+- **Kapan:** belum diputuskan (sebelum atau sesudah rilis v0.1).
+- **Nomor:** D462 dan D463 dipakai di worktree lain (diperiksa
+  2026-12-30).
+- **Status:** diputuskan; belum dibuat.
