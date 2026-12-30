@@ -270,7 +270,7 @@ class Program:
         reads = {}
         for inside in (False, True):
             parts = [a.read(inside) for a in self.attributes if inside or self.readable(a)]
-            reads[inside] = "`${f.name} ${f.optional} ${[f.value]} " + " ".join(parts) + "`"
+            reads[inside] = "`${f.name} ${f.optional} ${[f.value]} " + " ".join(parts or ["."]) + "`"
 
         def folds(line):
             if not steady:
@@ -328,7 +328,7 @@ class Program:
                 continue
             mark = field.attributes.get(a.name)
             parts.append(a.shows(mark[1], shown, inside) if mark else "[None]")
-        return " ".join(parts)
+        return " ".join(parts if len(parts) > 3 else [*parts, "."])
 
     def shown(self, name, generic, constructor, fields):
         """The code that shows a value, and what it prints."""

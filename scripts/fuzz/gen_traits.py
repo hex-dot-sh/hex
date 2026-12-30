@@ -612,6 +612,13 @@ class Expression:
         found = self.p.needs(trait, t)
         if found is None:
             return False
+        if t[0] != "var" and trait in self.p.traits:
+            # An impl for `option<int>` only: what the option holds has to be
+            # known where the trait is asked for.
+            impl, _ = self.p.find(trait, t)
+            if len(set(impl.pattern[1:])) < len(impl.pattern[1:]) or any(
+                    arg[0] != "var" for arg in impl.pattern[1:]):
+                self.f.written = True
         self.f.bounds |= found
         return True
 
@@ -681,15 +688,17 @@ class Expression:
             return f"money({n})", n_does
         parts = [self.make(arg, scope, deep) for arg in args]
         texts, does = [text for text, _ in parts], [d for _, d in parts]
+        # What is not in the value is worked out too, as Hex does.
+        all_of = lambda pick: lambda env, types: pick([d(env, types) for d in does])
         first = lambda *ds: lambda env, types: tuple(d(env, types) for d in ds)
         if name == "option":
             return random.choice([
-                (f"Some({texts[0]})", lambda env, types: (1, does[0](env, types))),
-                (f"noneOf({texts[0]})", lambda env, types: (0,))])
+                (f"Some({texts[0]})", all_of(lambda xs: (1, xs[0]))),
+                (f"noneOf({texts[0]})", all_of(lambda _: (0,)))])
         if name == "array":
             return random.choice([(f"[{texts[0]}]", first(does[0])),
                                   (f"[{texts[0]}, {texts[0]}]", first(does[0], does[0])),
-                                  (f"emptyOf({texts[0]})", first())])
+                                  (f"emptyOf({texts[0]})", all_of(lambda _: ()))])
         if name == "tuple":
             return f"({', '.join(texts)})", first(*does)
         if name == "box":
@@ -697,12 +706,12 @@ class Expression:
             return f"boxOf({texts[0]}, {n})", first(does[0], n_does)
         if name == "tree":
             return random.choice([
-                (f"leafOf({texts[0]})", lambda env, types: (0,)),
-                (f"nodeOf({texts[0]})", lambda env, types: (1, (0,), does[0](env, types), (0,)))])
+                (f"leafOf({texts[0]})", all_of(lambda _: (0,))),
+                (f"nodeOf({texts[0]})", all_of(lambda xs: (1, (0,), xs[0], (0,))))])
         way = random.randrange(2 if name == "result" else 3)
         makes = {"result": ["okOf", "errorOf"], "either": ["oneOf", "twoOf", "bothOf"]}[name][way]
-        return (f"{makes}({', '.join(texts)})", lambda env, types: (
-            way, *([d(env, types) for d in does] if way == 2 else [does[way](env, types)])))
+        return f"{makes}({', '.join(texts)})", all_of(
+            lambda xs: (way, *(xs if way == 2 else [xs[way]])))
 
     def number(self, scope, deep):
         return self.make(("int",), scope, deep) if deep > 0 else (
@@ -817,7 +826,11 @@ class Expression:
         take = [f"({g}({a})[0] ?? {a})", f"({g}({a}) ?? {a})",
                 f"{{ let (y, _) = {g}({a})\ny }}"][way]
         self.has("Eq", other)
-        return (f"{{\nlet {g} = {x} => {body}\nlet _ = {g}({b}) == {g}({b})\n{take}\n}}", a_does)
+
+        def does(env, types):
+            b_does(env, types)
+            return a_does(env, types)
+        return f"{{\nlet {g} = {x} => {body}\nlet _ = {g}({b}) == {g}({b})\n{take}\n}}", does
 
     def taken(self, t, scope, deep):
         """What an option, an array or a variant in scope holds."""

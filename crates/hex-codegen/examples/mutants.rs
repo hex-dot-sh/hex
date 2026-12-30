@@ -264,6 +264,7 @@ fn verdict(text: &str) -> Verdict {
                     || e.message.contains("types that grow without end")
                     || e.message.contains("needs a record with `@deriving(")
                     || e.message == "a type here lacks a trait that it needs"
+                    || e.message == "cannot tell which type this is"
             }) =>
         {
             Verdict::Refused
