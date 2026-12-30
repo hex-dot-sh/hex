@@ -24,6 +24,8 @@ a build that fails and one that never ends are all found:
   generics  the same code at types of every shape (gen_generics.py)
   traits    traits, impls with a `where` or for some types only, and generic
             functions in three files (gen_traits.py)
+  sets      variables that a `switch`, a `try` or a `let ... else` takes apart,
+            and a branch or a loop sets to another constructor (gen_sets.py)
   derives   attributes read by a derive in another file, on fields of every
             type, generic, optional and copied ones too (gen_derives.py)
 
@@ -76,6 +78,7 @@ import gen_loops
 import gen_loose
 import gen_numbers
 import gen_params
+import gen_sets
 import gen_switches
 import gen_tails
 import gen_traits
@@ -252,6 +255,7 @@ KINDS = {
     "params": printing(gen_params.program, 6),
     "tails": printing(gen_tails.program, 4),
     "generics": printing(gen_generics.program, 4),
+    "sets": printing(gen_sets.program, 5),
     "traits": gen_traits.check,
     "derives": gen_derives.check,
     "switches": gen_switches.check,
