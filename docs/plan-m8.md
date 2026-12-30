@@ -53,7 +53,7 @@ Sumber:
   yang masih terbuka.
 - **Harga sebagai paket:** paket native dari git dibangun dari sumber,
   jadi pemakainya butuh Rust, sampai ada binary jadi untuk paket (D89).
-- **Belum dijawab:** T317 meminta `hex run` dan `hex dev` mengenal `App`;
+- **Belum dijawab:** T317 meminta `hex dev` mengenal `App`;
   T305a meminta tipe `role` yang sama dengan `PageTest`; dan T319 butuh
   target iOS atau Android di compiler, yang tidak bisa ditulis paket.
 - **Waktu:** paling cepat sesudah v0.1, dan sesudah rencana ini disetujui.
@@ -474,8 +474,9 @@ Desktop digambar sendiri (D172): satu renderer untuk macOS dan Linux.
 - [ ] **T316: Aksesibilitas.** Pohon aksesibilitas dari `Ui` (`role`,
   nama, fokus) lewat `accesskit` (kalau D174 memilihnya). Test: pohon
   aksesibilitas untuk contoh yang sama dengan T308.
-- [ ] **T317: Penutup desktop.** `hex run` membuka jendela untuk program
-  `App`, `hex dev` memuat ulang saat file berubah, dan Linux `--quick`
+- [ ] **T317: Penutup desktop.** `hex dev` membuka jendela untuk program
+  `App` dan memuat ulang saat file berubah (`hex run` hanya untuk
+  `[scripts]`, D463), dan Linux `--quick`
   dengan layar virtual. Pustaka UI hanya ditautkan untuk program yang
   memakai `Ui`: test membandingkan ukuran `hello` sebelum dan sesudah, dan
   bench ukuran menjaga batas dari D174. Test pengguna (T305a) mendapat

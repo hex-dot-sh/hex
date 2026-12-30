@@ -1,0 +1,68 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "all(&[&[\"run\"], &[\"run\", \"bundel\"], &[\"run\", \"deploy\"],\n&[\"run\", \"bundle\", \"--sign\"], &[\"run\", \"--sign\"], &[\"run\", \"bundle\", \"now\"],\n&[\"run\", \"main.hex\"], &[\"run\", \"--\", \"x\"], &[\"run\", \"-p\", \"web\", \"bundle\"],],\ndir.path(), dir.path())"
+---
+$ hex run
+status 0
+-- stdout
+bundle  true
+serve   true
+-- stderr
+
+$ hex run bundel
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `bundel`
+  = help: did you mean `bundle`?
+
+$ hex run deploy
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `deploy`
+  = help: the scripts are `bundle`, `serve`
+
+$ hex run bundle --sign
+status 2
+-- stdout
+-- stderr
+hex run: `--sign` is not an option of `hex run`
+  = help: put arguments of the script after `--`: `hex run bundle -- --sign`
+
+$ hex run --sign
+status 2
+-- stdout
+-- stderr
+hex run: `--sign` is not an option of `hex run`
+  = help: put arguments of the script after `--`: `hex run <script> -- --sign`
+
+$ hex run bundle now
+status 2
+-- stdout
+-- stderr
+hex run: unexpected argument `now`
+  = help: put arguments of the script after `--`: `hex run bundle -- now`
+
+$ hex run main.hex
+status 2
+-- stdout
+-- stderr
+hex run: `main.hex` is a file, and `hex run` runs the scripts of `hex.toml`
+  = help: `hex dev main.hex` runs a program, and `hex build main.hex` makes its binary
+
+$ hex run -- x
+status 2
+-- stdout
+-- stderr
+hex run: name the script before `--`, as in `hex run bundle -- --release`
+usage: hex run [-p <member>] [<script>] [-- script arguments...]
+run `hex run --help` for more
+
+$ hex run -p web bundle
+status 2
+-- stdout
+-- stderr
+hex run: `-p` names a member of a workspace, and this folder is in none
+usage: hex run [-p <member>] [<script>] [-- script arguments...]
+run `hex run --help` for more

@@ -1,0 +1,28 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "all(&[&[\"run\"], &[\"run\", \"postinstall\"], &[\"build\"], &[\"fetch\"]], &app,\ndir.path())"
+---
+$ hex run
+status 0
+-- stdout
+build  touch ran
+-- stderr
+
+$ hex run postinstall
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `postinstall`
+  = help: the only script is `build`
+
+$ hex build
+status 1
+-- stdout
+-- stderr
+hex: package `app` has no `src/main.hex`; add it, with `pub let main`
+
+$ hex fetch
+status 0
+-- stdout
+nothing to fetch
+-- stderr

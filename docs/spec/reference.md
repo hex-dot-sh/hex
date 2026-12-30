@@ -808,6 +808,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
+| `[scripts]` | `name = "command"` | Commands that `hex run` runs by name (below) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate` | Native code from Rust (below) |
 
@@ -852,6 +853,28 @@ slugify = "1.2"
 | `hex update` | Moves the `branch` dependencies to their newest commits |
 | `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change |
 | `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` |
+
+### Scripts
+
+`[scripts]` gives names to the commands a project needs, and `hex run` runs them (D463).
+
+```toml
+[scripts]
+bundle = "cd bundle && hex build && ./bundle"
+```
+
+| Command | Does |
+| --- | --- |
+| `hex run bundle` | Runs the script `bundle` |
+| `hex run bundle -- --sign "My Name"` | The same, with these arguments added to the end of the command, each as one word |
+| `hex run -p desktop bundle` | Runs the script of a member of the workspace |
+| `hex run` | Lists the scripts, in the root of a workspace also those of the members |
+
+- **A script** is one string, a command line for `/bin/sh`, so it is written for a POSIX shell and not for the shell a person uses. Its name has letters, digits, `-` and `_`. A longer one goes in a file of its own that the script calls.
+- **Where it runs:** in the folder of the `hex.toml` that has it, which is the folder `hex run` is called in, or the member's with `-p`. The root of a workspace may have scripts, with or without `[package]`; there `hex run` runs the root's script once, not one for each member, and a member does not inherit the scripts of the root.
+- **What it gets:** the environment of `hex run`, with the folder of the running `hex` first in `PATH`, so `hex` in a script is the same `hex`. The command is printed to stderr first.
+- **How it ends:** the shell takes the place of `hex`, so the exit status and the signals are the script's own. A name that is no script exits with status 1.
+- **Nothing runs a script by itself.** Only `hex run` with its name does: there are no hooks before or after a command, such as `postinstall`, and a script named `build` does not change `hex build`. The scripts of a dependency are never run, listed or read.
 
 ### Native code from Rust
 

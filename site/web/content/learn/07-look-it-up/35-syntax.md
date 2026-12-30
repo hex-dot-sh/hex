@@ -322,6 +322,7 @@ Lessons: [Traits](/learn/traits), [Built-in traits](/learn/built-in-traits).
 | `[workspace.dependencies]` | a line for each package | a version written once for all members |
 | `[modules]` | `Name = "hex/path"` | another name for a built-in module |
 | `[build]` | `tzdata = true` | puts the time zones into the binary |
+| `[scripts]` | `name = "command"` | commands for `hex run` |
 | `[registry]` | `path` or `url` | where packages come from |
 | `[native]` | `crate` | code in Rust |
 

@@ -72,7 +72,7 @@ pub(crate) fn package_of(path: &Path) -> Option<(PathBuf, String)> {
 pub(crate) fn package_name(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("hex.toml")).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    hex_types::manifest::parse(text)
+    hex_types::manifest::parse_dependency(text)
         .ok()
         .map(|parsed| parsed.name)
 }
