@@ -336,6 +336,8 @@ pub enum Expr {
     /// Text as a UUID, NULL when it is none: a string compared with a UUID key
     /// (T181).
     AsUuid(Box<Expr>),
+    /// Text that a UUID column is set to, an error when it is none.
+    ToUuid(Box<Expr>),
     /// `value in (select ...)`, or `(a, b) in (select ...)`: the rows an
     /// `update` or a `delete` after `sortBy`, `take` or `skip` writes, by
     /// their key (T240, T241). The select's row is a leaf for each of
@@ -369,6 +371,7 @@ impl Expr {
             | Expr::AtLeastZero(value)
             | Expr::UuidText(value)
             | Expr::AsUuid(value)
+            | Expr::ToUuid(value)
             | Expr::Rank { value, .. } => value.each_param(f),
             Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => {
                 a.each_param(f);

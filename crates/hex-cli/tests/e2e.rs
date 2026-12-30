@@ -24229,7 +24229,7 @@ fn queries_compare_a_uuid_as_its_text() {
            for line in try Uuids.differences(db, Uuids.sqliteTables) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
-    assert_eq!(build_and_run(&dir, "app.hex"), "216 conditions on a UUID\n");
+    assert_eq!(build_and_run(&dir, "app.hex"), "270 conditions on a UUID\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

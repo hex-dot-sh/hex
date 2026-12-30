@@ -403,8 +403,11 @@ impl Cx<'_> {
             column: key,
         };
         let (on_key, on_other) = match (&kind.base, &ok.base, &other) {
-            // The key as it is, so that its index finds the row.
-            (Base::Uuid, Base::String, e) if !matches!(e, Expr::Param(..)) => {
+            // The key as it is, so that its index finds the row. What a
+            // literal is, is known now.
+            (Base::Uuid, Base::String, e)
+                if !matches!(e, Expr::Param(..) | Expr::Literal(_) | Expr::Null) =>
+            {
                 (present.clone(), Expr::AsUuid(Box::new(other.clone())))
             }
             _ => same_type(&present, &kind, &other, &ok),
@@ -822,7 +825,7 @@ impl Cx<'_> {
         };
         let mut sets = Vec::new();
         for (column, (_, value)) in table.columns.iter().zip(fields) {
-            let Row::Leaf(expr, _) = value else {
+            let Row::Leaf(expr, kind) = value else {
                 return Err(self.unsupported(&lambda.body, "a record here"));
             };
             if expr == Expr::Column(column.name.clone()) {
@@ -842,9 +845,13 @@ impl Cx<'_> {
                     )),
                 ));
             }
-            // A string from outside set to a UUID column is a UUID.
+            // A string set to a UUID column is a UUID.
             let expr = match (expr, &column.kind) {
                 (Expr::Param(i, Base::String), ColumnKind::Uuid) => Expr::Param(i, Base::Uuid),
+                (expr @ (Expr::Literal(_) | Expr::Null), _) => expr,
+                (expr, ColumnKind::Uuid) if kind.base == Base::String => {
+                    Expr::ToUuid(Box::new(expr))
+                }
                 (expr, _) => expr,
             };
             sets.push((column.name.clone(), expr));
@@ -1332,6 +1339,7 @@ fn mentions(expr: &Expr, alias: &str) -> bool {
         | Expr::AtLeastZero(e)
         | Expr::UuidText(e)
         | Expr::AsUuid(e)
+        | Expr::ToUuid(e)
         | Expr::Rank { value: e, .. } => mentions(e, alias),
         Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => mentions(a, alias) || mentions(b, alias),
         Expr::Func { args, .. } => args.iter().any(|a| mentions(a, alias)),

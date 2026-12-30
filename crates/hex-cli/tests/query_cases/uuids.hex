@@ -62,6 +62,10 @@ pub let differences = (db: Sql.t<'d>, tables: string): result<array<string>, Sql
     both(`boss != Some ${n}`, u => u.boss != some, uuid_all->Query.filter(u => u.boss != some))
     both(`boss == Some( ${n})`, u => u.boss == Some(text), uuid_all->Query.filter(u => u.boss == Some(text)))
     both(`boss != Some( ${n})`, u => u.boss != Some(text), uuid_all->Query.filter(u => u.boss != Some(text)))
+    both(`boss < Some ${n}`, u => u.boss < some, uuid_all->Query.filter(u => u.boss < some))
+    both(`boss >= Some ${n}`, u => u.boss >= some, uuid_all->Query.filter(u => u.boss >= some))
+    both(`Some(id) <= Some ${n}`, u => Some(u.id) <= some, uuid_all->Query.filter(u => Some(u.id) <= some))
+    both(`Some ${n} < Some(id)`, u => some < Some(u.id), uuid_all->Query.filter(u => some < Some(u.id)))
     both(`nick == Some( ${n})`, u => u.nick == Some(text), uuid_all->Query.filter(u => u.nick == Some(text)))
   }
   let none: option<string> = None
@@ -92,12 +96,29 @@ pub let differences = (db: Sql.t<'d>, tables: string): result<array<string>, Sql
       }
     }
   }
+  // The same with text the compiler sees, which is no UUID.
+  let literal = try db->Query.all(uuid_all->Query.map(u => (u.by, uuid_all->Query.find(o => o.id == "nobody"))))
+  let _ = count->Shared.update(n => n + 1)
+  for (by, other) in literal {
+    if other->Option.isSome {
+      let _ = wrong->Shared.update(all => Array.concat(all, [`find a literal from ${by}: ${other}`]))
+    }
+  }
   let found = try db->Query.all(uuid_all->Query.map(u => (u.by, uuid_all->Query.find(o => o.id == u.by))))
   let _ = count->Shared.update(n => n + 1)
   for (by, other) in found {
     if other->Option.isSome != (by == one) {
       let _ = wrong->Shared.update(all => Array.concat(all, [`find by ${by}: ${other}`]))
     }
+  }
+  // A UUID column set to a column that holds any text, here a UUID.
+  let moved = uuid_all->Query.filter(u => u.by == one)->Query.update(u => {...u, id: u.by, boss: ?u.nick})
+  let _ = count->Shared.update(n => n + 1)
+  switch db->Query.all(moved) {
+  | Ok([{id, boss: Some(boss), by: _, nick: _}]) if id == one && boss == two => ()
+  | other => {
+    let _ = wrong->Shared.update(all => Array.concat(all, [`set to a column: ${other}`]))
+  }
   }
   Ok(Array.concat(wrong->Shared.get, [`${count->Shared.get} conditions on a UUID`]))
 }

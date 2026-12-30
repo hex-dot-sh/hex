@@ -126,6 +126,11 @@ pub trait Dialect {
         value.to_string()
     }
 
+    /// Text as a UUID, an error when it is none.
+    fn to_uuid(&self, value: &str) -> String {
+        value.to_string()
+    }
+
     /// Whether the text `value` is a UUID as [`Dialect::uuid_text`] writes
     /// it, or `None` where a UUID is stored as that text and any other
     /// compares with it.
@@ -264,6 +269,10 @@ impl Dialect for Postgres {
     fn as_uuid(&self, value: &str) -> String {
         let is = self.is_uuid(value).unwrap_or_default();
         format!("case when {is} then {value}::uuid end")
+    }
+
+    fn to_uuid(&self, value: &str) -> String {
+        format!("{value}::uuid")
     }
 
     fn is_uuid(&self, value: &str) -> Option<String> {

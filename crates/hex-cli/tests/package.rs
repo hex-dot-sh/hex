@@ -4248,7 +4248,7 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
         format!(
-            "{}216 conditions on a UUID\nOk([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
+            "{}270 conditions on a UUID\nOk([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
              further than a date goes)\n",
             include_str!("query_cases/alone.expected")
         )

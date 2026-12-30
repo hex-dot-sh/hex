@@ -430,6 +430,7 @@ impl<'d> Writer<'d> {
             | Expr::AtLeastZero(_)
             | Expr::UuidText(_)
             | Expr::AsUuid(_)
+            | Expr::ToUuid(_)
             | Expr::Func {
                 func: Func::Lower, ..
             } => written,
@@ -528,11 +529,19 @@ impl<'d> Writer<'d> {
             Expr::Same { negated, a, b } => {
                 self.d.same(&self.operand(a)?, &self.operand(b)?, *negated)
             }
-            Expr::IsNull { negated, value } => format!(
-                "{} is {}null",
-                self.operand(value)?,
-                if *negated { "not " } else { "" }
-            ),
+            Expr::IsNull { negated, value } => {
+                let value = match &**value {
+                    // Any string of the program: one that is no UUID is not
+                    // NULL either ([`Writer::with_uuid`]).
+                    Expr::Param(n, Base::Uuid) => &Expr::Param(*n, Base::String),
+                    value => value,
+                };
+                format!(
+                    "{} is {}null",
+                    self.operand(value)?,
+                    if *negated { "not " } else { "" }
+                )
+            }
             Expr::Func { func, args, at } => {
                 let mut written = Vec::new();
                 let mut literals = Vec::new();
@@ -571,6 +580,7 @@ impl<'d> Writer<'d> {
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
             Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
+            Expr::ToUuid(value) => self.d.to_uuid(&self.operand(value)?),
             Expr::In { values, select } => {
                 let written = (values.iter())
                     .map(|v| self.operand(v))
