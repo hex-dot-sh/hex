@@ -13354,7 +13354,16 @@ dijawab D377 (`0.1.0-pre.1`).
   5. Contoh `examples/mail/bundle` menjadi `Mail.app`, 11 MB.
   6. Belum dicek: notarisasi sungguhan (belum ada akun Apple Developer),
      Mac lain, dan Mac Intel.
-- **Status:** bentuk disetujui; kelima bagian dibuat.
+- **Koneksi** (2026-12-30), tanpa API baru dan tanpa mengubah Hex:
+  `Listen.socket`, `WebSocket.send` dan `Listen.events` di macOS, dengan
+  `URLSession`.
+  1. Yang putus disambung lagi sendiri: 0,5 detik, lalu dua kali lipat
+     sampai 30 detik, dan langsung saat jaringan kembali. `events` memakai
+     `retry` dari server dan mengirim `Last-Event-ID`.
+  2. Teks yang datang sebelum server menutup tetap sampai sebelum `Lost`,
+     dan yang sudah dikirim tetap berangkat saat program berhenti
+     mendengarkan.
+- **Status:** bentuk disetujui; kelima bagian dan koneksi dibuat.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
