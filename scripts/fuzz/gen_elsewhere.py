@@ -5,7 +5,9 @@ gives a type, and functions that add, compare, show and keep values of types
 they do not know. `program.hex` calls them, and so finds what the types are;
 or a `try` finds it, or an alias that stands for a bare `'a`. Type variables
 are named deep inside a function and used again outside that place, also in
-the attributes of a derive that a type spread copies.
+the attributes of a derive that a type spread copies. Values of two types are
+the keys of maps and sets that are put in one array: each must still find its
+own key.
 
 As in `gen_loose.py`, what the type checker refuses is taken out until it
 accepts the rest, and then both builds must agree, and nothing may crash or
@@ -39,6 +41,18 @@ THERE = (
     "pub opaque type wrap<'a> = 'a\n"
     "pub opaque type twin<'a> = wrap<'a>\n"
     "pub opaque type list<'a> = array<'a>\n"
+    # Hashes that see what an alias hides: its `Show`, its own `impl`, and
+    # which of two types it is.
+    "pub opaque type own<'a> = 'a\n"
+    "impl Eq for own<'a> where 'a: Eq = { let equal = (a, b) => [a] == [b] }\n"
+    "impl Hash for own<'a> where 'a: Show = { let hash = x => { let y: 'a = x\nhash(`own${[y]}`) } }\n"
+    "pub type pair<'a> = {v: 'a}\n"
+    "impl Eq for pair<string> = { let equal = (_, _) => true }\n"
+    "impl Hash for pair<string> = { let hash = _ => 5 }\n"
+    "pub type said<'a> = {it: 'a}\n"
+    "impl Hash for said<'a> where 'a: Show = { let hash = x => hash(`${[x.it]}`) }\n"
+    "@noShow pub opaque type mute = string\n"
+    "@noEq pub opaque type never = string\n"
     "@noShow pub opaque type dark<'a> = 'a\n"
     "impl Conv<int> for string = { let conv = s => s->String.length }\n"
     "impl Conv<string> for int = { let conv = n => `${n}` }\n"
@@ -50,6 +64,11 @@ THERE = (
     "pub let hook = (n: int): hook => x => x + n\n"
     "pub let cents = (n: int): cents => n\n"
     "pub let plain = (n: int): plain => `p${n}`\n"
+    "pub let mute = (n: int): mute => `m${n}`\n"
+    "pub let never = (n: int): never => `n${n}`\n"
+    "pub let own = (x: 'a): own<'a> => x\n"
+    "pub let pair = (x: 'a): pair<'a> => {v: x}\n"
+    "pub let said = (x: 'a): said<'a> => {it: x}\n"
     "pub let wrap = (x: 'a): wrap<'a> => x\n"
     "pub let twin = (x: 'a): twin<'a> => x\n"
     "pub let dark = (x: 'a): dark<'a> => x\n"
@@ -59,7 +78,7 @@ THERE = (
 )
 # The types with a value that a function here can name, as `There.hex` does.
 NAMED = {"tag": "tag(1)", "hook": "hook(1)", "cents": "cents(1)", "plain": "plain(1)",
-         "string": '"s"', "int": "2"}
+         "mute": "mute(1)", "never": "never(1)", "string": '"s"', "int": "2"}
 
 
 class Maker:
@@ -123,7 +142,7 @@ class Maker:
         """One line of a function, and the names it gives."""
         a, b, k = self.one(*names), self.one(*names), self.fresh()
         kind = self.one("asks", "asks", "asks", "keeps", "keeps", "reads", "alike", "wraps", "wraps",
-                        "says", "local", "named", "tried", "value")
+                        "says", "local", "named", "tried", "value", "keyed", "keyed")
         if kind == "asks":
             asked = self.one(f"{a} + {b}", f"{a} + {a}", f"-{a}", f"{a} == {b}", f"{a} < {b}",
                              f"compare({a}, {b})", f"hash({a}) == hash({b})", f"`${{{a}}} ${{[{b}]}}`",
@@ -150,6 +169,8 @@ class Maker:
             made = self.one(f"wrap({a})", f"twin({a})", f"bare({a})", f"dark({a})", f"light({a})",
                             f"list({a})", f"Conv.conv({a})", f"Some({a})")
             return [f"let {k} = {made}"], [k]
+        if kind == "keyed":
+            return [self.keyed(a, b, k)], [k]
         if kind == "says":
             type_ = self.one(*NAMED)
             return [f"let {k}: {type_} = {a}"], [k]
@@ -171,6 +192,30 @@ class Maker:
         # A hash is another number in each process.
         op, given = self.one(("compare", f"{a}, {b}"), ("hash", f"{a}) == hash({b}"))
         return [f"let {op}{k} = {op}", f"let {k} = {op}{k}({given})"], [k]
+
+    def keyed(self, a, b, k):
+        """Two maps or sets in one array, each asked for the key it holds."""
+        around = self.one("%s", "said(%s)", "said(%s)", "pair(%s)", "[%s]", "Some(%s)")
+        # Of one type here, or of two that differ only in an alias.
+        if self.often(0.3):
+            type_ = self.one("mute", "plain", "tag", "never")
+            x, y = '"s"', f"{{ let y: {type_} = \"s\"\ny }}"
+        else:
+            x, y = self.one(("%s", "own(%s)"), ("%s", "own(%s)"), ("%s", "wrap(%s)"), ("%s", "%s"),
+                            ("wrap(%s)", "twin(%s)"), ("own(%s)", "wrap(%s)"))
+            x, y = x % a, y % (a if self.often(0.7) else b)
+        x, y = around % x, around % y
+        if self.often(0.5):
+            x, y = y, x
+        one, has = self.one(
+            ("Set.fromArray([%s])", "Set.has(m, %s)"),
+            ("Map.fromEntries([(%s, 1)])", "Map.has(m, %s)"),
+            ("{ let mut s = Set.make()\ns->Set.add(%s)\ns }", "Set.has(m, %s)"),
+        )
+        found = "true" if self.often(0.5) else f"{{ let e = {k}m == {k}m\ne }}"
+        return (f"let {k}m = [{one % x}, {one % y}]\n"
+                f"let {k} = if {k}m->Array.every(m => {has % x} || {has % y}) {{ {found} }} "
+                f"else {{ panic(\"wrong: a key was lost\") }}")
 
     def function(self, there, name, inside):
         names = [self.fresh("p") for _ in range(self.one(1, 1, 2, 2, 3))]
@@ -201,11 +246,13 @@ class Maker:
 
     def value(self, prefix, depth=1):
         """An argument for a function that takes any type."""
-        plain = [f"{prefix}{NAMED[t]}" for t in ("tag", "tag", "cents", "cents", "hook", "plain")]
+        plain = [f"{prefix}{NAMED[t]}" for t in (
+            "tag", "tag", "cents", "cents", "hook", "plain", "mute", "never")]
         choices = plain * 2 + ["3", '"a"', "1.5"]
         if depth > 0:
             inner = self.value(prefix, depth - 1)
-            choices += [f"{prefix}{w}({inner})" for w in ("wrap", "wrap", "twin", "twin", "dark", "list")]
+            choices += [f"{prefix}{w}({inner})" for w in (
+                "wrap", "wrap", "twin", "twin", "dark", "list", "own")]
             choices += [f"Some({inner})", f"[{inner}]"]
         return self.rng.choice(choices)
 

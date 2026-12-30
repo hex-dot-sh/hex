@@ -214,6 +214,9 @@ class Trial:
                 return [f"{build}: the program exited with {code}:\n{tail(err)}"]
             if code == 0 and err:
                 return [f"{build}: the program wrote to stderr:\n{tail(err)}"]
+            # What a program says that sees for itself that something is wrong.
+            if "panic: wrong: " in err:
+                return [f"{build}: {tail(err)}"]
             runs.append((code, out, err))
         if runs[0] != runs[1]:
             return [f"the release build does something else: {runs[0]!r:.600}\n{runs[1]!r:.600}"]

@@ -95,7 +95,9 @@ def shown(t, x):
 def inside(t, x):
     name, *args = t
     if name == "string":
-        return f'"{x}"'
+        # A text shown before, with its quotes, may be in it.
+        escaped = x.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
     if name == "bool":
         return str(x).lower()
     if name == "money":
