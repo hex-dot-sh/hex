@@ -519,9 +519,8 @@ Paket `game` belum ada di GitHub, jadi CI Windows-nya menunggu itu.
 yang parameternya lebih banyak. Itu bug untuk semua program Hex, dan sudah
 diperbaiki di `main` (D461).
 Program uji Windows milik Hex juga dijalankan di Wine, biasa dan `--release`:
-hasilnya sama dengan di Mac, kecuali `native` dan `stacks`. Dua itu berhenti
-di Rosetta, juga versi lama yang di CI lolos di Windows asli, jadi keduanya
-(dan `server` serta `window`) menunggu CI berikutnya.
+hasilnya sama dengan di Mac, kecuali `native` dan `stacks`, yang berhenti di
+Rosetta. Di Windows asli semuanya lolos, juga dua itu (CI `main`, 2026-12-30).
 
 Gambar yang dibandingkan itu juga menemukan tepi bergerigi pada huruf dan
 kotak yang diputar; sudah halus di semua sistem.
