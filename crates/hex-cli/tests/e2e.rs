@@ -32843,3 +32843,84 @@ true
 Error(Plain(2)) Error(Boxed(Box(1))) Error(Mixed({a: 1, b: "x"})) Error(Same({a: 1, b: 2}))
 "#);
 }
+
+/// Builds `source` as a server named `name` and runs it under
+/// `ulimit -n <descriptors>`, once it listens.
+#[cfg(unix)]
+fn limited_server(name: &str, source: &str, descriptors: u32, env: &[(&str, &str)]) -> Served {
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("ulimit -n {descriptors} && exec ./{name} {port}"))
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .envs(env.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    Served::wait(child, port, dir)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_server_at_its_connection_limit_loses_no_request() {
+    // D120: a server at its limit closed the connection that was idle
+    // longest before any other wanted its place, and dropped the request it
+    // had just read: a third of 300 clients at once got no answer, and
+    // nobody did with a limit of one connection. Here the clients come while
+    // the server is stopped, so it finds them all with their requests in,
+    // and they keep their connections, so others must close.
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    // Limits of 36 connections and of one.
+    for (name, descriptors, clients) in [("fulllimit", 100, 100), ("onelimit", 64, 12)] {
+        let server = limited_server(name, source, descriptors, &[]);
+        let pid = server.child.id().to_string();
+        let signal = |signal: &str| {
+            let sent = Command::new("kill").args([signal, &pid]).status().unwrap();
+            assert!(sent.success());
+        };
+        signal("-STOP");
+        let mut streams: Vec<_> = (0..clients)
+            .map(|_| {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+                let time = Some(Duration::from_secs(30));
+                stream.set_read_timeout(time).unwrap();
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+                    .unwrap();
+                stream
+            })
+            .collect();
+        signal("-CONT");
+        let mut lost = 0;
+        for stream in &mut streams {
+            let mut answer = Vec::new();
+            while !answer.ends_with(b"\r\n\r\nok") {
+                let mut part = [0; 1024];
+                match stream.read(&mut part) {
+                    Ok(n) if n > 0 => answer.extend_from_slice(&part[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    _ => break,
+                }
+            }
+            lost += u32::from(!answer.ends_with(b"\r\n\r\nok"));
+        }
+        assert_eq!(lost, 0, "of {clients} requests, with {descriptors}");
+        drop(streams);
+        let run = server.stop();
+        assert_eq!(run.status, 0, "{}", run.stderr);
+    }
+}

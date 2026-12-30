@@ -527,7 +527,7 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         }
         // At the limit of connections, new ones wait in the kernel's
         // backlog (D120, R10).
-        if !crate::conns::wait_for_room(false) {
+        if !crate::conns::wait_for_room() {
             break;
         }
         match accept_one(&inner.turn, listener, registration) {

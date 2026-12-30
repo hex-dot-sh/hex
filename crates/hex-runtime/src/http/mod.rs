@@ -170,6 +170,8 @@ struct Chunks<'a> {
     /// Whether the server is shutting down, which closes the connection
     /// after this answer, as of when its head is written.
     stopping: &'a AtomicBool,
+    /// Whether the limit of connections does, as of then.
+    idle: &'a crate::conns::Idle,
     /// The server's WebSockets, for one this request makes.
     websockets: &'a Arc<websocket::Open>,
     /// The connection became a WebSocket.
@@ -249,7 +251,7 @@ impl Stream for Chunks<'_> {
                 .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, value)| value.trim().parse().ok())
                 .filter(|_| !self.bodiless);
-            self.keep = self.keep && !self.stopping.load(Ordering::Acquire);
+            self.keep = self.keep && !self.stopping.load(Ordering::Acquire) && !self.idle.closes();
             match head_of(status, headers, self.keep, self.length) {
                 Some(head) => out.extend_from_slice(head.as_bytes()),
                 None => {
@@ -561,22 +563,21 @@ impl Server {
             if may_go_on(None) == Wait::Cancelled {
                 break;
             }
-            // At the limit of connections (D120, R10): the longest idle one
-            // closes, and new ones wait in the kernel's backlog.
-            if !crate::conns::wait_for_room(true) {
-                break;
-            }
             let accepted = self.listener.accept();
             charge_io(0);
             match accepted {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
+                    // At the limit of connections (D120, R10) another closes
+                    // for this one, and newer ones wait in the kernel's
+                    // backlog.
+                    let Some(slot) = crate::conns::place() else {
+                        break;
+                    };
                     let (state, limits, handler) = (state.clone(), limits.clone(), handler.clone());
                     let tls = self.tls.clone();
-                    let slot = crate::conns::open();
-                    let idle = crate::conns::idle(state.idle.child());
+                    let idle = crate::conns::idle(slot, state.idle.child());
                     let spawned = crate::sched::spawn(move || {
-                        let _slot = slot;
                         connection(stream, tls, &state, &limits, &handler, idle);
                     });
                     if spawned.is_err() {
@@ -595,8 +596,7 @@ impl Server {
                 // Out of descriptors: an idle connection closes, or one
                 // closes on its own, or a second passes (R10).
                 Err(_) => {
-                    crate::conns::evict_idlest();
-                    if !crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                    if !crate::conns::descriptor(Duration::from_secs(1)) {
                         break;
                     }
                 }
@@ -826,6 +826,13 @@ impl Conn {
         self.write_all(&body[(sent - head.len()).min(body.len())..], deadline)
     }
 
+    /// Reads what has come into `buf`, without waiting; gives whether there
+    /// was something.
+    fn fill_now(&mut self) -> bool {
+        // Before the read, which a spent budget would keep from its try.
+        may_go_on(None) != Wait::Cancelled && self.fill(Instant::now()).is_ok()
+    }
+
     /// Closes after an answer the client may still be sending to: stops
     /// writing, then reads and drops what still comes, so the close does not
     /// reset the connection and lose the answer: until the client is quiet
@@ -913,12 +920,19 @@ fn connection(
             } else {
                 Instant::now() + limits.idle_time
             };
-            // A shutdown, or the limit of connections, closes a connection
-            // waiting here, silently.
-            if idle.wait(|| conn.fill(deadline)).is_err()
-                || state.idle.is_cancelled()
-                || idle.evicted()
-            {
+            let read = idle.wait(|| conn.fill(deadline));
+            // A shutdown closes a connection waiting here, silently.
+            if state.idle.is_cancelled() {
+                return;
+            }
+            if idle.asked() {
+                // The limit of connections does too, unless a request came
+                // before the wait ended: the client must not lose it.
+                if read.is_err() && !conn.fill_now() {
+                    return;
+                }
+                idle.stay();
+            } else if read.is_err() {
                 return;
             }
         }
@@ -944,15 +958,19 @@ fn connection(
         }
         let _busy = Busy::new(state);
         let head_deadline = is_first.then_some(first_deadline);
-        let keep = work.run(|| request(&mut conn, state, limits, handler, head_deadline));
+        let keep = work.run(|| request(&mut conn, state, limits, handler, head_deadline, &idle));
         match keep {
             Ok(true) => {}
-            Ok(false) => return conn.close(),
+            Ok(false) => {
+                idle.lingers();
+                return conn.close();
+            }
             Err(Some(reject)) => {
                 let answer = Response::text(reject.0, reject.1);
                 let bytes = render(&answer, false, false);
                 let deadline = Instant::now() + limits.write_time;
                 if work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
+                    idle.lingers();
                     conn.close();
                 }
                 return;
@@ -971,6 +989,7 @@ fn request(
     limits: &Limits,
     handler: &Handler,
     head_deadline: Option<Instant>,
+    idle: &crate::conns::Idle,
 ) -> Result<bool, Option<(u16, &'static str)>> {
     let refuse = |reject: Reject| {
         Some(match reject {
@@ -1062,6 +1081,7 @@ fn request(
             upgraded: false,
             write_time: limits.write_time,
             head_only,
+            idle,
             keep: head.keep_alive,
             started: false,
             bodiless: false,
@@ -1088,8 +1108,10 @@ fn request(
     } else {
         (handler(request), true)
     };
-    // A shutdown that began while the handler ran closes the connection.
-    let keep = head.keep_alive && drained && !state.stopping.load(Ordering::Acquire);
+    // A shutdown that began while the handler ran closes the connection, and
+    // so may the limit of connections.
+    let keep =
+        head.keep_alive && drained && !state.stopping.load(Ordering::Acquire) && !idle.closes();
     let (bytes, body) = rendered(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
     conn.write_both(&bytes, body, deadline).map_err(|_| None)?;
