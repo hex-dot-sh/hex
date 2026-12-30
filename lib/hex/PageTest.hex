@@ -1338,11 +1338,12 @@ let httpDate = (text: string): option<int> => {
   let mut month: option<int> = None
   let mut year: option<int> = None
   for part in parts {
-    let named = if String.length(part) >= 3 {
-      let first = part->String.unsafeSlice(0, 3)->String.toLowerCase
+    let named = switch part->String.slice(0, 3) {
+    | Some(first) => {
+      let first = first->String.toLowerCase
       months->Array.findIndex(m => m == first)
-    } else {
-      None
+    }
+    | None => None
     }
     if clock == None && clockAt(part) != None {
       clock = clockAt(part)
@@ -1419,8 +1420,9 @@ let setFrom = (jar: array<cookie>, header: string, target: string): array<cookie
     | None => (part->String.toLowerCase, "")
     }
     if key == "path" && rest->String.startsWith("/") { path = rest }
-    if key == "max-age" { maxAge = maxAgeOf(rest) }
-    if key == "expires" { expires = httpDate(rest) }
+    // One that cannot be read says nothing, so an earlier one stays.
+    if key == "max-age" { maxAge = maxAgeOf(rest)->Option.orElse(maxAge) }
+    if key == "expires" { expires = httpDate(rest)->Option.orElse(expires) }
   }
   let now = nowMs()
   let until = switch maxAge {

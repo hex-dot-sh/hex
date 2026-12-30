@@ -1280,8 +1280,8 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
 
 /// The program that runs SQL on a database for `hex db`: the drivers of
 /// `hex/postgres` and `hex/sqlite`, with no SQL client of hex's own. A job
-/// is sections split by a line `--hex:next`, each `run` (statements in
-/// one transaction), `rows` (a select whose rows it prints, a line `row`
+/// is a line that none of its sections holds, and the sections, split by that
+/// line: each is `run` (statements in one transaction), `rows` (a select whose rows it prints, a line `row`
 /// and the values split by tabs) or `rows?` (one that may fail). It prints
 /// `done` after each, and stops at the first `error`.
 const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by hex: it runs the
@@ -1400,7 +1400,10 @@ pub let main = (_args: array<string>): result<unit, string> => {
   | Error(e) => Console.log(`error\t${Sql.message(e)}`)
   | Ok(db) => {
     let mut failed = false
-    for part in job->String.split("\n--hex:next\n") {
+    let lines = job->String.split("\n")
+    let next = lines->Array.at(0)->Option.getOr("")
+    let sections = lines->Array.slice(1, lines->Array.length)->Array.join("\n")
+    for part in sections->String.split(`\n${next}\n`) {
       if !failed {
         switch section(db, part) {
         | Ok() => Console.log("done")
@@ -1527,7 +1530,12 @@ impl Runner {
             }
         };
         let job_path = temp.path().join("job.sql");
-        if let Err(e) = std::fs::write(&job_path, job.join("\n--hex:next\n")) {
+        let mut next = "--hex:next".to_string();
+        while job.iter().any(|section| section.contains(&next)) {
+            next.push('+');
+        }
+        let job = format!("{next}\n{}", job.join(&format!("\n{next}\n")));
+        if let Err(e) = std::fs::write(&job_path, job) {
             return fail(format!("cannot write the job: {}", cli::io_text(&e)));
         }
         let binary = std::fs::canonicalize(&self.binary).unwrap_or(self.binary.clone());

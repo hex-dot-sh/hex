@@ -166,6 +166,9 @@ pub(super) struct DeriveState {
     bounds: Vec<DefId>,
     /// The span of its trait, which keys it in `user_derives`.
     key: Span,
+    /// Whether what is checked now is one of its attributes, whose `'field`
+    /// is its own.
+    pub(super) attribute: bool,
 }
 
 /// A type that asks for a derive written in Hex, by `@deriving` at `span`.
@@ -347,6 +350,7 @@ impl Checker<'_> {
             field_def: decl.field_type,
             bounds: decl.bounds.clone(),
             key: derive.trait_ref.span,
+            attribute: false,
         });
         let mut defined: Vec<DefId> = Vec::new();
         for item in &derive.items {
@@ -379,7 +383,9 @@ impl Checker<'_> {
                     // Generic in its own `'field`, which a use makes the
                     // field's type (T409).
                     self.type_vars.remove(&decl.field_type);
+                    self.attribute_of_derive(true);
                     self.let_binding(binding);
+                    self.attribute_of_derive(false);
                     let id = self.res.bindings.get(&name.span).copied();
                     let ty = id
                         .and_then(|id| self.out.def_types.get(&id))
@@ -483,6 +489,12 @@ impl Checker<'_> {
             );
         }
         self.derive = None;
+    }
+
+    fn attribute_of_derive(&mut self, attribute: bool) {
+        if let Some(derive) = &mut self.derive {
+            derive.attribute = attribute;
+        }
     }
 
     /// `Fields.map(...)` and the other intrinsics, at `span` (D329).

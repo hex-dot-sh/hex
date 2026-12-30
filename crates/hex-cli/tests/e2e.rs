@@ -31977,7 +31977,8 @@ let testCookies = () => {
     "Max-Age=", "Max-Age=\"0\"", "Expires=Thu, 01 Jan 2099 00:00:00 GMT",
     "Expires=Thu, 01-Jan-2099 00:00:00 GMT", "Expires=Thu Jan  1 0:0:0 2099",
     "Expires=never", "Expires=Thu, 32 Jan 1970 00:00:00 GMT", "Expires=Fri, 30 Feb 1990 00:00:00 GMT",
-    "Expires=Thu, 01 Jan 1970 24:00:00 GMT", "Expires=01 Jan 1970",
+    "Expires=Thu, 01 Jan 1970 24:00:00 GMT", "Expires=01 Jan 1970", "Expires=abé", "Expires=01 é",
+    "Expires=Thu, 01 Jan 2099 00:00:00 GMT; Expires=never",
   ] {
     Test.equal((attributes, kept(attributes)), (attributes, true))
   }
@@ -31986,6 +31987,8 @@ let testCookies = () => {
     "Expires=Thu, 01 Jan 1970 00:00:00 GMT", "Expires=Thu, 01-Jan-1970 00:00:00 GMT",
     "Expires=Thu, 01-Jan-70 00:00:00 GMT", "Expires=Thu Jan  1 00:00:00 1970",
     "Expires=thursday 1 january 1970 0:0:0", "Expires=Thu, 01 Jan 2099 00:00:00 GMT; Max-Age=0",
+    "Max-Age=0; Max-Age=", "Max-Age=0; Max-Age=soon", "Expires=1 jané 1970 0:0:0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Expires=abé",
   ] {
     Test.equal((attributes, kept(attributes)), (attributes, false))
   }

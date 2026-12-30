@@ -3647,6 +3647,41 @@ fn derive_code_is_checked_once() {
 }
 
 #[test]
+fn an_attribute_asks_for_its_own_traits() {
+    // The help said to write the `where` where it was.
+    insta::assert_snapshot!(dump(
+        "pub trait Size = {\n  let size: self => int\n}\n\
+         pub derive Size for record where 'field: Size = {\n\
+         \x20 @attribute(Field)\n\
+         \x20 let weigh = (x: 'field) => Size.size(x)\n\
+         \x20 @attribute(Field)\n\
+         \x20 let twice = (x: 'field) => x + x\n\
+         \x20 @attribute(Field)\n\
+         \x20 let right = (x: 'field): int where 'field: Size => Size.size(x)\n\
+         \x20 let size = value => Fields.fold(value, 0, (n, f) => n + Size.size(f.value))\n\
+         }\n"
+    ), @r#"
+error: `'field` might not implement `Size`
+ --> test.hex:6:40
+  |
+6 |   let weigh = (x: 'field) => Size.size(x)
+  |                              --------- the parameter's type comes from here
+  |                                        ^ expected a type that implements `Size`, found `'field`
+  |
+  = help: add `where 'field: Size` to the attribute itself, after the type it returns, as in `(x: 'field): int where 'field: Size => ...`: the `where` of the derive is not the attribute's
+
+error: cannot use `+` on `'field`
+ --> test.hex:8:30
+  |
+8 |   let twice = (x: 'field) => x + x
+  |                              ^ `'field` might not implement `Num`
+  |                                - `+` needs `Num`
+  |
+  = help: add `where 'field: Num` to the attribute itself, after the type it returns, as in `(x: 'field): int where 'field: Num => ...`: the `where` of the derive is not the attribute's
+"#);
+}
+
+#[test]
 fn what_walks_the_fields_is_called() {
     // As a value it passed the check, and the compiler then said that it
     // could not compile it yet.

@@ -219,9 +219,11 @@ let rec flatten = (
 }
 
 /**
-`stringify(toml)` writes a table as a TOML document, keys in the order of
-the table. The root must be a table (`NotATable` otherwise), and a table
-may not have one key twice (`DuplicateKey`). `parse` reads back what
+`stringify(toml)` writes a table as a TOML document. The keys of a table
+keep their order, except that those with a table, or an array of tables,
+follow the others: in TOML what stands after a `[name]` line is in that
+table. The root must be a table (`NotATable` otherwise), and a table may
+not have one key twice (`DuplicateKey`). `parse` reads back the values that
 `stringify` writes. Shown, a table is that document and any other value is
 the text after `=`. A value that cannot be written shows as empty, and one
 nested more than 500 levels deep panics.

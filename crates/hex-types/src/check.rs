@@ -1059,14 +1059,7 @@ impl Checker<'_> {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
                 }
                 let help = if rigid {
-                    let place = if self.derive.is_some() {
-                        "after the head of the derive"
-                    } else if self.in_impl {
-                        "after the type of the `impl`"
-                    } else {
-                        "to the function's signature"
-                    };
-                    format!("add `where {name}: {trait_name}` {place}")
+                    self.where_help(&name, &trait_name)
                 } else if derive.is_some()
                     && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
                     && self.own_type(&ty)
@@ -1425,18 +1418,28 @@ impl Checker<'_> {
         matches!(self.subst.shallow(ty), Type::Var(var) if self.subst.is_rigid(var))
     }
 
+    /// Where to ask that the type parameter `name` has `trait_name`.
+    fn where_help(&self, name: &str, trait_name: &str) -> String {
+        let place = match &self.derive {
+            Some(derive) if derive.attribute => {
+                return format!(
+                    "add `where {name}: {trait_name}` to the attribute itself, after the type it \
+                     returns, as in `(x: {name}): int where {name}: {trait_name} => ...`: the \
+                     `where` of the derive is not the attribute's"
+                );
+            }
+            Some(_) => "after the head of the derive",
+            None if self.in_impl => "after the type of the `impl`",
+            None => "to the function's signature",
+        };
+        format!("add `where {name}: {trait_name}` {place}")
+    }
+
     /// How to fix `ty` lacking `missing`, used by the operator `op`.
     fn trait_help(&mut self, ty: &Type, missing: Trait, op: Option<BinaryOp>) -> String {
         if self.is_rigid(ty) && missing != Trait::Integer {
             let [name] = self.show(&[ty]).try_into().expect("one");
-            let place = if self.derive.is_some() {
-                "after the head of the derive"
-            } else if self.in_impl {
-                "after the type of the `impl`"
-            } else {
-                "to the function's signature"
-            };
-            return format!("add `where {name}: {}` {place}", missing.name());
+            return self.where_help(&name, missing.name());
         }
         let ty = self.subst.shallow(ty);
         if let Some(help) = self.impl_help(&ty, missing) {

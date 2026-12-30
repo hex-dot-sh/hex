@@ -882,6 +882,8 @@ fn a_migration_ends_as_a_person_left_it() {
     for (at, end) in [
         "update t set x = x + 1",
         "update t set x = x + 1;\n/* from 1 now",
+        // The line that parts the files on their way to the database.
+        "\n--hex:next\nupdate t set x = x + 1;\n--hex:next+\n",
     ]
     .iter()
     .enumerate()
