@@ -14148,7 +14148,13 @@ dijawab D377 (`0.1.0-pre.1`).
      sedang dibuka, juga sesudah `f` diberi nilai lain.
   4. `{a: _, a: 1}` di sebuah pola: pemeriksa kelengkapan memakai yang satu,
      kode yang dibuat memakai yang lain.
-- **Yang dibuat:** keempatnya error yang jelas.
+  5. `derive All for record where 'field: Conv`, dengan `Conv<'k>` yang punya
+     parameter: setiap field ditolak, dengan saran menulis `impl` yang sudah
+     ada.
+  6. Jawaban sebuah kontrak HTTP yang tipenya `opaque` dan isinya `result`:
+     yang dikirim isinya (dengan 422 untuk `Error`), bukan `Json.Codec`
+     miliknya, jadi yang disembunyikan modulnya ikut terkirim.
+- **Yang dibuat:** yang pertama sampai kelima error yang jelas.
   1. `where` di fungsi di dalamnya hanya boleh meminta yang sudah diminta
      `impl` atau derive-nya. Di fungsi biasa tidak berubah: permintaannya
      menjadi permintaan fungsi luarnya.
@@ -14157,6 +14163,10 @@ dijawab D377 (`0.1.0-pre.1`).
   3. Field dan constructor yang sedang dibuka tidak bisa `mut`; akumulator
      `Fields.fold` tetap bisa. Sarannya `let mut other = f`.
   4. Satu field sekali saja di sebuah pola, sama dengan di record.
+  5. `where` sebuah derive hanya menyebut trait tanpa parameter, sama dengan
+     trait yang diturunkannya.
+  6. Tipe `opaque` adalah tipenya sendiri di kontrak: dikirim dengan 200 lewat
+     `Json.Codec`-nya, dan `Http.Schema`-nya yang masuk dokumen.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
 ## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)

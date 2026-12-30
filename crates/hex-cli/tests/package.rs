@@ -2877,7 +2877,9 @@ fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
 fn a_native_crate_of_another_rust_links() {
     // D379: the runtime is built by one Rust and the crate by another, as
     // for whoever installs `hex`. `ld` refused their two
-    // `rust_eh_personality`. A panic of the crate is still caught.
+    // `rust_eh_personality`. A panic of the crate is still caught. Each Rust
+    // has its own allocator too: the runtime grew and freed the buffer of
+    // `Bytes` with the wrong one, which lost what it held.
     let Some(other) = another_rust() else {
         eprintln!("skipped: `rustup` has no second version of Rust");
         return;
@@ -2888,9 +2890,10 @@ fn a_native_crate_of_another_rust_links() {
     write_native_crate(
         &app.join("native"),
         "native",
-        "use hex_ffi::export;\n\n\
+        "use hex_ffi::{export, Bytes};\n\n\
          #[export]\npub fn boom() -> i64 { panic!(\"boom\") }\n\n\
-         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n",
+         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n\n\
+         #[export]\npub fn filled(n: i64) -> Bytes { vec![97u8; n as usize].into() }\n",
     );
     write_pkg(
         &app,
@@ -2900,7 +2903,15 @@ fn a_native_crate_of_another_rust_links() {
             "src/main.hex",
             &program(
                 "  Console.log(Native.ping())\n  \
-                 Console.log(Task.isolate(() => Native.boom())->Result.isError)",
+                 Console.log(Task.isolate(() => Native.boom())->Result.isError)\n  \
+                 let mut wrong = 0\n  \
+                 for n in 1 to 200 {\n    \
+                 let mut grown = Native.filled(I64.fromInt(n * 7))\n    \
+                 for i in 0 to 40 { grown->Bytes.push(98) }\n    \
+                 let whole = Bytes.fromString(`${String.repeat(\"a\", n * 7)}${String.repeat(\"b\", 41)}`)\n    \
+                 if grown != whole { wrong = wrong + 1 }\n  \
+                 }\n  \
+                 Console.log(wrong)",
             ),
         )],
     );
@@ -2919,7 +2930,7 @@ fn a_native_crate_of_another_rust_links() {
         String::from_utf8_lossy(&built.stderr)
     );
     let ran = Command::new(app.join("app")).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n0\n");
 }
 
 #[test]

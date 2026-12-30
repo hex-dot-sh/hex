@@ -294,6 +294,11 @@ impl Checker<'_> {
         self.res.modules.get(&loaded.def)?.get(ns, name)
     }
 
+    /// Whether the trait has type parameters, as `From<'e>` has.
+    fn takes_a_type(&self, trait_def: DefId) -> bool {
+        (self.res.traits.get(&trait_def)).is_some_and(|info| !info.params.is_empty())
+    }
+
     /// The `self` of the derive block whose `self` is `self_def`.
     fn derive_self(&mut self, self_def: DefId) -> TyVar {
         if let Some(var) = self.derive_selves.get(&self_def) {
@@ -364,6 +369,20 @@ impl Checker<'_> {
                 )),
             );
             return;
+        }
+        for bound in &derive.bounds {
+            let asked = self.res.uses.get(&bound.trait_name.last().span).copied();
+            if asked.is_some_and(|t| self.takes_a_type(t)) {
+                let name = bound.trait_name.last().text.clone();
+                self.report(
+                    Diagnostic::error(
+                        format!("a derive cannot ask for `{name}`, which has a type parameter"),
+                        bound.trait_name.last().span,
+                    )
+                    .with_label("nothing says which type it takes")
+                    .with_help("ask the fields for a trait with no type parameter"),
+                );
+            }
         }
         let self_var = self.derive_self(decl.self_type);
         self.type_vars.insert(decl.self_type, Type::Var(self_var));
@@ -1441,6 +1460,10 @@ impl Checker<'_> {
                 }
                 for ty in seen {
                     for &t in &decl.bounds {
+                        if self.takes_a_type(t) {
+                            // Reported where the derive asks for it.
+                            continue;
+                        }
                         // The type that lacks it: the field's, or one
                         // inside it, as `member` in `Map.t<member, int>`,
                         // whose `impl` asks it of its types inside.

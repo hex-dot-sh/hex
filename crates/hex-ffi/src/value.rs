@@ -60,7 +60,12 @@ extern "C" {
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
-    fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header;
+    fn hex_bytes_take(
+        ptr: *mut u8,
+        len: u64,
+        cap: u64,
+        free: unsafe extern "C" fn(*mut u8, u64),
+    ) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
@@ -574,6 +579,12 @@ impl HexValue for String {
     }
 }
 
+/// Frees the allocation of a [`Bytes`] that Hex took over, in the crate that
+/// made it: the runtime may have another allocator.
+unsafe extern "C" fn free_vec(ptr: *mut u8, cap: u64) {
+    drop(unsafe { Vec::from_raw_parts(ptr, 0, cap as usize) });
+}
+
 impl HexValue for Bytes {
     type Abi = *mut Header;
     const SHAPE: u64 = shape("Bytes", &[]);
@@ -593,7 +604,7 @@ impl HexValue for Bytes {
         let len = data.len() as u64;
         let cap = data.capacity() as u64;
         std::mem::forget(data);
-        unsafe { hex_bytes_adopt(ptr, len, cap) }
+        unsafe { hex_bytes_take(ptr, len, cap, free_vec) }
     }
 
     unsafe fn read_elem(ptr: *const u8) -> Self {

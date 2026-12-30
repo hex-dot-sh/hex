@@ -9926,6 +9926,64 @@ fn hex_test(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
     without_times(hex_test_raw(name, files, args))
 }
 
+#[test]
+fn a_failed_equal_keeps_what_a_type_hides() {
+    // The text of a string was written for every type that stands for one,
+    // whatever `Show` or `@noShow` its module gave it.
+    let run = hex_test(
+        "equal-hidden",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/Kinds.hex",
+                r#"@noShow
+pub opaque type secret = string
+pub let secret = (s: string): secret => s
+pub opaque type name = string
+impl Show for name = { let show = _ => "a name" }
+pub let name = (s: string): name => s
+pub opaque type plain = string
+pub let plain = (s: string): plain => s
+@noShow
+pub opaque type letter = char
+pub let letter = (c: char): letter => c
+"#,
+            ),
+            (
+                "src/Use.test.hex",
+                r#"let testSecret = () => Test.equal(Kinds.secret("hush"), Kinds.secret("other"))
+let testName = () => Test.equal(Kinds.name("ana"), Kinds.name("bob"))
+let testPlain = () => Test.equal(Kinds.plain("ana"), Kinds.plain("bob"))
+let testLetter = () => Test.equal(Kinds.letter('a'), Kinds.letter('b'))
+"#,
+            ),
+        ],
+        &[],
+    );
+    insta::assert_snapshot!(run.stdout, @r#"
+    --- FAIL: testSecret
+        src/Use.test.hex:1:24: Test.equal
+          got:  <hidden>
+          want: <hidden>
+    --- FAIL: testName
+        src/Use.test.hex:2:22: Test.equal
+          got:  a name
+          want: a name
+    --- FAIL: testPlain
+        src/Use.test.hex:3:23: Test.equal
+          got:  "ana"
+          want: "bob"
+    --- FAIL: testLetter
+        src/Use.test.hex:4:24: Test.equal
+          got:  <hidden>
+          want: <hidden>
+    FAIL  equal-hidden  4 of 4 tests failed  <t>
+    "#);
+}
+
 /// `run`, with the time of each package line written `<t>`.
 fn without_times(mut run: Run) -> Run {
     run.stdout = run
@@ -29376,6 +29434,94 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
          handled: 200 {\"id\":3,\"name\":\"Ana\"}\n\
          handled: 422 \"TitleEmpty\"\n\
          handled: 200 home\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn an_opaque_answer_of_a_contract_is_a_type_of_its_own() {
+    // An `opaque` type that stands for a `result` has its own `Json.Codec`
+    // and `Http.Schema`. The contract sent what it stands for instead, with
+    // what the module hides, and 422 for its `Error`.
+    let dir = workdir("contract-opaque");
+    for (name, source) in [
+        (
+            "Kinds.hex",
+            r#"@deriving(Json, Http.Schema)
+pub type note = {id: int, secret: string}
+pub opaque type outcome = result<note, string>
+pub let good = (n: int): outcome => Ok({id: n, secret: "hush"})
+pub let bad = (): outcome => Error("inside")
+impl Json.Codec for outcome = {
+  let toJson = o => switch o {
+    | Ok(n) => Json.string(`note ${n.id}`)
+    | Error(_) => Json.string("bad")
+  }
+  let fromJson = json => Ok(if Json.print(json) == "\"bad\"" { bad() } else { good(9) })
+}
+impl Http.Schema for outcome = {
+  let schema = _ => {
+    let text: Type.t<string> = Type.make()
+    Http.Schema.schema(text)
+  }
+}
+"#,
+        ),
+        (
+            "Api.hex",
+            r#"@deriving(Http.Route)
+pub type route =
+  | @Http.Route.get("/a") A
+  | @Http.Route.get("/b") B
+
+@deriving(Http.Contract)
+@routes(route)
+pub type t = {a: Kinds.outcome, b: result<Kinds.outcome, string>}
+"#,
+        ),
+        (
+            "main.hex",
+            r#"let app = (answer: Kinds.outcome) => {
+  let handlers: Api.handlers<string> = {a: _ => Ok(answer), b: _ => Ok(Ok(answer))}
+  Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.contract(handlers)
+}
+
+let show = (answer: Kinds.outcome, path: string) => {
+  let res = Http.test(app(answer), Http.Request.get(path))
+  Console.log(`${path}: ${res.status} ${res->Http.Response.text}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(Kinds.good(3), "/a")
+  show(Kinds.bad(), "/a")
+  show(Kinds.good(3), "/b")
+  let api: Type.t<Api.t> = Type.make()
+  let document = Http.Contract.openapi(api, ~title="t", ~version="1")
+  Console.log(String.includes(document, "secret"))
+  let sent = Http.test(app(Kinds.bad()), Http.Request.get("/a"))
+  let routes = [("http://localhost/a", sent), ("http://localhost/b", sent)]
+  let ((), _) = Http.withMock(routes, () => {
+    let client: Api.client = Http.client("http://localhost")
+    Console.log(client.a()->Result.map(answer => Json.print(Json.toJson(answer))))
+    Console.log(client.b()->Result.map(r => r->Result.map(a => Json.print(Json.toJson(a)))))
+  })
+  Ok()
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    let run = run_file(&dir, &dir.join("main.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "/a: 200 \"note 3\"\n\
+         /a: 200 \"bad\"\n\
+         /b: 200 \"note 3\"\n\
+         false\n\
+         Ok(\"\\\"bad\\\"\")\n\
+         Ok(Ok(\"\\\"bad\\\"\"))\n"
     );
     assert_eq!(run.status, 0);
 }

@@ -6864,6 +6864,28 @@ error: field `b` is in this pattern twice
 }
 
 #[test]
+fn a_derive_asks_its_fields_for_no_trait_with_a_parameter() {
+    // Each field was refused, with advice to write an `impl` it had.
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for int = { let conv = n => n + 1 }
+trait All = { let all: self => int }
+derive All for record where 'field: Conv = {
+  let all = v => Array.length(Fields.map(v, f => Conv.conv(f.value)))
+}
+@deriving(All)
+type t = {a: int}
+"#), @r#"
+error: a derive cannot ask for `Conv`, which has a type parameter
+ --> test.hex:4:37
+  |
+4 | derive All for record where 'field: Conv = {
+  |                                     ^^^^ nothing says which type it takes
+  |
+  = help: ask the fields for a trait with no type parameter
+"#);
+}
+
+#[test]
 fn the_field_at_hand_is_no_variable() {
     // `f.name` was read as what the field was, whatever `f` had become.
     insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<string> }

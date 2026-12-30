@@ -1,8 +1,8 @@
 //! `Bytes`: an immutable buffer, distinct from `array<u8>` (stdlib §3, D90).
 //!
 //! Layout: the [`Header`], the length and the capacity as `u64`s, the
-//! address of the first byte, the owner, and which allocator the buffer
-//! came from. The bytes live in a buffer of their own. An owner has no
+//! address of the first byte, the owner, and what frees the buffer when it
+//! is not Hex's. The bytes live in a buffer of their own. An owner has no
 //! owner pointer; a slice (`Bytes.slice`) keeps that owner alive and
 //! points into its buffer, so taking a slice allocates only the small
 //! slice object. The payload size of a new buffer is added to the `bytes`
@@ -11,8 +11,11 @@
 //! nothing else refers to it ([`hex_bytes_is_unique`]).
 //!
 //! A buffer Hex allocated comes from mimalloc, like an array's. One
-//! adopted from `hex_ffi::Bytes` is the `Vec`'s own allocation and is
-//! freed with it, so the bytes are not copied across the bridge.
+//! adopted from `hex_ffi::Bytes` is the allocation of a `Vec` of the crate,
+//! so the bytes are not copied across the bridge. Only the crate can free
+//! it: it may be built by another rustc than this runtime, or have a
+//! `#[global_allocator]`, and then its allocator is another one. A buffer
+//! that grows becomes Hex's own.
 
 use crate::object::{hex_alloc, hex_dec, hex_inc, Header, HEADER_SIZE};
 
@@ -23,13 +26,13 @@ const CAP: usize = HEADER_SIZE + 8;
 /// Where the address of the first byte is.
 pub const DATA: usize = HEADER_SIZE + 16;
 const OWNER: usize = HEADER_SIZE + 24;
-const KIND: usize = HEADER_SIZE + 32;
+const FREE: usize = HEADER_SIZE + 32;
 const OBJECT_SIZE: usize = HEADER_SIZE + 40;
 
-/// Allocated with mimalloc ([`crate::alloc::buffer`]).
-const MIMALLOC: u32 = 0;
-/// The allocation of a `Vec<u8>` the bridge handed over (D90).
-const SYSTEM: u32 = 1;
+/// What frees the allocation of a `Vec<u8>` that the bridge handed over
+/// (D90), at its address and with its capacity. `None` for a buffer of
+/// [`crate::alloc::buffer`].
+pub type Free = Option<unsafe extern "C" fn(*mut u8, u64)>;
 
 unsafe fn field<T>(object: *const Header, offset: usize) -> *mut T {
     (object as *mut u8).add(offset) as *mut T
@@ -56,8 +59,14 @@ unsafe fn owner(object: *const Header) -> *mut Header {
     field::<*mut Header>(object, OWNER).read()
 }
 
-unsafe fn kind(object: *const Header) -> u32 {
-    field::<u32>(object, KIND).read()
+/// Frees the buffer that `object` owns.
+unsafe fn free_data(object: *const Header) {
+    let ptr = data(object);
+    match field::<Free>(object, FREE).read() {
+        Some(free) if cap(object) > 0 => free(ptr, cap(object)),
+        None if !ptr.is_null() => crate::alloc::free_buffer(ptr),
+        _ => {}
+    }
 }
 
 /// The bytes of `object`, which the caller keeps alive.
@@ -87,7 +96,7 @@ pub(crate) unsafe fn owning(len: u64, cap: u64) -> *mut Header {
     field::<u64>(object, LEN).write(len);
     field::<u64>(object, CAP).write(cap);
     field::<*mut u8>(object, DATA).write(crate::alloc::buffer(cap as usize));
-    field::<u32>(object, KIND).write(MIMALLOC);
+    field::<Free>(object, FREE).write(None);
     count_payload(cap);
     object
 }
@@ -109,20 +118,26 @@ pub unsafe extern "C" fn hex_bytes_new(bytes: *const u8, len: u64) -> *mut Heade
 
 /// A new buffer that takes over the allocation of a `Vec<u8>`: `ptr`,
 /// `len` and `cap` are that `Vec`'s, and the caller has forgotten it.
-/// Nothing is copied (D90). An empty `Vec` has `cap` 0.
+/// Nothing is copied (D90). An empty `Vec` has `cap` 0. `free` gets `ptr` and
+/// `cap` once the buffer is of no more use, on whatever thread that is.
 ///
 /// # Safety
 ///
 /// When `cap` is not 0, `ptr` must be the allocation of a `Vec<u8>` of
-/// that capacity, with `len` elements in use, and it must not be freed
-/// again by the caller.
+/// that capacity, with `len` elements in use, which `free` frees, and it must
+/// not be freed again by the caller.
 #[no_mangle]
-pub unsafe extern "C" fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header {
+pub unsafe extern "C" fn hex_bytes_take(
+    ptr: *mut u8,
+    len: u64,
+    cap: u64,
+    free: unsafe extern "C" fn(*mut u8, u64),
+) -> *mut Header {
     let object = hex_alloc(OBJECT_SIZE as u64, Some(hex_drop_bytes));
     field::<u64>(object, LEN).write(len);
     field::<u64>(object, CAP).write(cap);
     field::<*mut u8>(object, DATA).write(ptr);
-    field::<u32>(object, KIND).write(SYSTEM);
+    field::<Free>(object, FREE).write(Some(free));
     object
 }
 
@@ -175,7 +190,7 @@ pub unsafe extern "C" fn hex_bytes_slice(
     };
     hex_inc(parent);
     field::<*mut Header>(slice, OWNER).write(parent);
-    field::<u32>(slice, KIND).write(MIMALLOC);
+    field::<Free>(slice, FREE).write(None);
     slice
 }
 
@@ -392,31 +407,15 @@ unsafe fn reserve(object: *mut Header, extra: u64) {
         .filter(|size| *size <= isize::MAX as u64)
         .unwrap_or(want)
         .max(8);
-    if kind(object) == SYSTEM {
-        let mut owned = if cap(object) == 0 {
-            Vec::new()
-        } else {
-            Vec::from_raw_parts(data(object), count as usize, cap(object) as usize)
-        };
-        owned.reserve((want - count) as usize);
-        let ptr = owned.as_mut_ptr();
-        let new_cap = owned.capacity() as u64;
-        std::mem::forget(owned);
-        field::<*mut u8>(object, DATA).write(ptr);
-        field::<u64>(object, CAP).write(new_cap);
-        return;
-    }
     let fresh = crate::alloc::buffer(want as usize);
     count_payload(want);
     if count > 0 {
         std::ptr::copy_nonoverlapping(data(object), fresh, count as usize);
     }
-    let old = data(object);
-    if !old.is_null() {
-        crate::alloc::free_buffer(old);
-    }
+    free_data(object);
     field::<*mut u8>(object, DATA).write(fresh);
     field::<u64>(object, CAP).write(want);
+    field::<Free>(object, FREE).write(None);
 }
 
 /// Whether two buffers have the same bytes.
@@ -446,22 +445,7 @@ unsafe fn release(object: *mut Header) {
         hex_dec(parent);
         return;
     }
-    let ptr = data(object);
-    let capacity = cap(object);
-    if kind(object) == SYSTEM {
-        if capacity == 0 {
-            return;
-        }
-        drop(Vec::from_raw_parts(
-            ptr,
-            len(object) as usize,
-            capacity as usize,
-        ));
-        return;
-    }
-    if !ptr.is_null() {
-        crate::alloc::free_buffer(ptr);
-    }
+    free_data(object);
 }
 
 /// Gives a copy out of an arena its own buffer. The original keeps the
@@ -476,7 +460,7 @@ unsafe fn own_buffer(object: *mut Header) {
     field::<*mut u8>(object, DATA).write(fresh);
     field::<u64>(object, CAP).write(count);
     field::<*mut Header>(object, OWNER).write(std::ptr::null_mut());
-    field::<u32>(object, KIND).write(MIMALLOC);
+    field::<Free>(object, FREE).write(None);
 }
 
 /// The drop function of a `bytes` value.
@@ -560,21 +544,54 @@ mod tests {
     }
 
     #[test]
-    fn adopt_keeps_the_allocation() {
+    fn a_buffer_of_rust_is_freed_by_who_made_it() {
+        // The allocation of a `Vec` of a crate was resized and freed here:
+        // built by another rustc, or with an allocator of its own, the bytes
+        // were lost, and never freed.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static FREED: AtomicU64 = AtomicU64::new(0);
+        unsafe extern "C" fn free(ptr: *mut u8, cap: u64) {
+            drop(Vec::from_raw_parts(ptr, 0, cap as usize));
+            FREED.fetch_add(cap, Ordering::Relaxed);
+        }
+        let take = |bytes: &[u8]| {
+            let mut data = bytes.to_vec();
+            let (ptr, len, cap) = (data.as_mut_ptr(), data.len(), data.capacity());
+            std::mem::forget(data);
+            let object = unsafe { hex_bytes_take(ptr, len as u64, cap as u64, free) };
+            (object, ptr, cap as u64)
+        };
         let _lock = test_lock();
         let live = live_objects();
-        let mut data = vec![9u8, 8, 7];
-        let ptr = data.as_mut_ptr();
-        let (len, cap) = (data.len() as u64, data.capacity() as u64);
-        std::mem::forget(data);
         unsafe {
-            let object = hex_bytes_adopt(ptr, len, cap);
+            let (object, ptr, cap) = take(&[9, 8, 7]);
             assert_eq!(bytes(object).as_ptr(), ptr);
             assert_eq!(bytes(object), &[9, 8, 7]);
             let slice = hex_bytes_slice(object, 1, 3);
             assert_eq!(super::data(slice), ptr.add(1));
-            hex_dec(slice);
             hex_dec(object);
+            assert_eq!(bytes(slice), &[8, 7]);
+            assert_eq!(FREED.load(Ordering::Relaxed), 0);
+            hex_dec(slice);
+            assert_eq!(FREED.swap(0, Ordering::Relaxed), cap);
+            // One that grows is Hex's own from then on.
+            let (object, _, cap) = take(&[6; 40]);
+            hex_bytes_push(object, 5);
+            assert_eq!(FREED.swap(0, Ordering::Relaxed), cap);
+            assert_eq!(bytes(object)[..40], [6; 40]);
+            assert_eq!(bytes(object)[40..], [5]);
+            for n in 0..100 {
+                hex_bytes_push(object, n);
+            }
+            hex_dec(object);
+            // An empty `Vec` has no allocation.
+            let (object, ..) = take(&[]);
+            hex_dec(object);
+            let (object, ..) = take(&[]);
+            hex_bytes_push(object, 1);
+            assert_eq!(bytes(object), [1]);
+            hex_dec(object);
+            assert_eq!(FREED.load(Ordering::Relaxed), 0);
         }
         assert_eq!(live_objects(), live);
     }

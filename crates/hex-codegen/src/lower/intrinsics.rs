@@ -956,15 +956,12 @@ impl Builder<'_, '_> {
                 args.push(at);
                 self.let_(stored, Value::Call(func, args))
             }
+            // As a part of a larger value shows, so that a string is seen
+            // to be one, by its own `Show` or `<hidden>` if its type is so.
             (("Test", "shown"), [value]) => match self.cx.unfold(&types[0]) {
                 Type::Con(TyCon::String | TyCon::Char, _) => {
                     let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
-                    let symbol = if self.cx.ty(&types[0], span) == Ty::Obj {
-                        "hex_buf_string"
-                    } else {
-                        "hex_buf_char"
-                    };
-                    self.let_(Ty::Unit, Value::Runtime(symbol, vec![buf, *value]));
+                    self.show_into(*value, &types[0], buf, span);
                     self.let_(Ty::Obj, Value::Runtime("hex_buf_finish", vec![buf]))
                 }
                 _ => self.show(*value, &types[0], span)?,
