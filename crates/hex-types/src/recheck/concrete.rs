@@ -12,13 +12,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::traits::Asked;
 use super::Recheck;
 use crate::resolve::{DefId, Resolution};
-use crate::types::{collect_vars, substitute, DeclBody, Scheme, TyVar, Type};
+use crate::types::{collect_vars, substitute, DeclBody, Scheme, Trait, TyVar, Type};
 use crate::Checked;
 
 /// Which traits the types have that a program makes code for.
 pub struct Concrete<'a> {
     recheck: Recheck<'a>,
-    /// What was found to hold: a type, a trait and the trait's arguments.
+    /// What was found to hold: a type and a built-in trait, or a declared
+    /// one with its arguments.
+    built_in: HashSet<(Type, Trait)>,
     met: HashSet<(Type, DefId, Vec<Type>)>,
 }
 
@@ -26,8 +28,24 @@ impl<'a> Concrete<'a> {
     pub fn new(res: &'a Resolution, checked: &'a Checked) -> Concrete<'a> {
         Concrete {
             recheck: Recheck::new(res, checked),
+            built_in: HashSet::new(),
             met: HashSet::new(),
         }
+    }
+
+    /// Why `ty` does not have the built-in trait `t`, in words, or `None`
+    /// when it has.
+    pub fn without(&mut self, ty: &Type, t: Trait) -> Option<String> {
+        // An unknown type is in no value: a part that chooses nothing.
+        if !known(ty) || self.built_in.contains(&(ty.clone(), t)) {
+            return None;
+        }
+        let has = |r: &Recheck<'_>| r.has(ty, t, &mut Asked::default());
+        if let Some(lacking) = self.lacks(has) {
+            return Some(self.told(ty, t.name(), &lacking));
+        }
+        self.built_in.insert((ty.clone(), t));
+        None
     }
 
     /// What `scheme` asks of its variables that the types `map` has for
@@ -40,13 +58,8 @@ impl<'a> Concrete<'a> {
             .flat_map(|(var, traits)| traits.minimal().map(move |t| (var, t)))
             .filter_map(|(var, t)| Some((map.get(var)?, t)));
         for (ty, t) in built_in {
-            // An unknown type is in no value: a part that chooses nothing.
-            if !known(ty) {
-                continue;
-            }
-            let has = |r: &Recheck<'_>| r.has(ty, t, &mut Asked::default());
-            if let Some(lacking) = self.lacks(has) {
-                return Some(self.told(ty, t.name(), &lacking));
+            if let Some(told) = self.without(ty, t) {
+                return Some(told);
             }
         }
         for (var, t, args) in &scheme.declared {

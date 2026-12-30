@@ -13929,7 +13929,11 @@ dijawab D377 (`0.1.0-pre.1`).
   menyala hanya untuk `hex build --release`; (c) tetap seperti sekarang.
 - **Usulan:** (a), paling tidak sampai Hex sudah lama dipakai. Celah di pemeriksa
   tipe lalu menjadi pesan yang bisa dilaporkan, bukan data yang rusak.
-- **Status:** terbuka, menunggu Damaera; belum dibuat.
+- **Keputusan (Damaera, 2026-12-30):** (c). Pemeriksa kedua tetap alat untuk
+  mengembangkan Hex: menyala di build debug compiler, di test dan di fuzzer, dan
+  mati di compiler pengguna. Yang jalan di semua build hanya pemeriksaan trait
+  di tipe konkret (D453).
+- **Status:** selesai, tidak ada yang perlu dibuat.
 
 ## [2026-12-30] D450. Modul yang bernama sama dengan trait bawaan
 - **Konteks:** `Hash.hex` di paket sendiri tidak pernah terpakai: `Hash.hash(...)`
@@ -13966,4 +13970,34 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Yang dibuat:** jawabannya 500 dengan baris log `file not served` yang
   menyebut alasannya. File yang tidak boleh dibaca (`PermissionDenied`) tetap
   dianggap tidak ada, seperti sebelumnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D453. Trait yang diminta di tipe konkret, dan alias `opaque` di filenya sendiri
+- **Konteks:** di putaran ke-9 pencarian celah, lima program lolos pemeriksa
+  tipe lalu crash. Empat memakai `impl` yang hanya berlaku untuk sebagian tipe
+  (`impl Show for two<int, 'i> where 'i: Hash`) pada tipe yang tidak
+  memenuhinya; satu memakai `for` atas alias `opaque` yang punya `Iterable`
+  sendiri, di filenya sendiri.
+- **Yang dibuat:**
+  1. Bagian pemeriksa tipe yang memutuskan "apakah tipe ini pasti punya trait
+     itu" ditulis ulang sebagai pembuktian tersendiri (`holds.rs`): yang tidak
+     terbukti ditolak. Pencariannya dibatasi, jadi compiler selalu selesai.
+     Program buatan yang butuh lebih dari 10.000 langkah ditolak walau benar.
+  2. Di semua build, juga compiler pengguna, setiap fungsi generik diperiksa
+     sekali lagi di tipe konkretnya saat dibuat menjadi kode mesin. Kalau trait
+     yang dipakai tidak ada, hasilnya error, bukan program yang crash.
+     Bagian lain dari pemeriksa kedua tetap mati di sana (D449).
+  3. Error dari `main` dan dari sebuah test, dan baris `a == b` di contoh
+     dokumentasi, sekarang meminta `Show`.
+  4. Alias `opaque` di filenya sendiri: operator, `${}`, `compare` dan `hash`
+     memakai milik tipe yang diwakilinya, untuk semua tipe (dulu untuk `string`
+     begitu, untuk tuple tidak). `impl` milik alias dipakai kalau nilainya ada
+     di dalam tipe lain, dan oleh `for`. Alias dengan `Eq` sendiri butuh `Ord`
+     dan `Hash` sendiri juga di sana, seperti di file lain.
+  5. Di file itu pula, `Map.t<string, int>` bukan lagi `Map.t<name, int>` kalau
+     `name` punya `Eq` atau `Hash` sendiri. Dulu cocok, dan tidak ada kunci yang
+     bisa ditemukan.
+- **Pilihan lain untuk 4:** `impl` milik alias dipakai juga oleh operator di
+  filenya sendiri. Lebih seragam dengan file lain, tetapi `impl Eq for name`
+  yang ditulis `(a, b) => a == b` lalu memanggil dirinya sendiri tanpa akhir.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

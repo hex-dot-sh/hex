@@ -42,8 +42,7 @@ impl Builder<'_, '_> {
             other => other,
         };
         let Some(specs) = self.flag_specs(&record) else {
-            self.cx
-                .unsupported("`Flag.parse` for this type", "T140", span);
+            // Said where the program calls it ([`Lowerer::derived_record`]).
             return self.unit();
         };
         let Some(start) = self.cx.stdlib_instance("Flag", "specs", &Type::Error, span) else {

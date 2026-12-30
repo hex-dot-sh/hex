@@ -2853,6 +2853,17 @@ fn programs_need_main() {
     insta::assert_snapshot!(main_errors(
         "let run = (_args: array<string>) => Ok()\npub let main = run\n"
     ));
+    // The program shows the error, which not every type can be: `box<unit>`
+    // for the second, whose `main` is generic.
+    let boxes =
+        "type box<'a> = Box('a)\nimpl Show for box<'a> where 'a: Num = { let show = _ => `box` }\n";
+    for error in ["string", "'e"] {
+        insta::assert_snapshot!(main_errors(&format!(
+            "{boxes}pub let main = (_: array<string>): result<unit, box<{error}>> => Ok()\n"
+        )));
+    }
+    let main = "pub let main = (_: array<string>): result<unit, box<int>> => Error(Box(1))";
+    assert_eq!(main_errors(&format!("{boxes}{main}\n")), "");
     assert_eq!(
         main_errors(
             "type e = Bad\npub let main = (_args: array<string>): result<unit, e> => Error(Bad)\n"
@@ -5002,7 +5013,8 @@ let loop = x => {
 fn an_opaque_alias_has_what_its_impls_say_in_its_own_file() {
     // The traits of what it stands for were enough there, and the `impl`
     // ran on a string: it crashed. They are needed too: an operator there is
-    // that of what it stands for, so `+` on an array is still refused.
+    // that of what it stands for, so `+` on an array is still refused. With
+    // its own `Eq` it is ordered only by its own `Ord`, as elsewhere.
     let types = r#"opaque type t<'a> = array<'a>
 let list = (a: t<'a>): array<'a> => a
 let make = (v: 'a): t<'a> => [v]
@@ -5025,16 +5037,100 @@ impl Num for t<'a> where 'a: Num = {
         r#"{types}let same = make("x") == make("y")
 let shown = `${{[make("x")]}}`
 let sum = make(1) + make(2)
+let sorted = make(1) < make(2)
 "#
     )));
     let right = dump(&format!(
         r#"{types}let same = make(1) == make(2)
 let shown = `${{[make(1)]}}`
-let sorted = make(1) < make(2)
 let lists = list(make("x")) == ["x"]
 "#
     ));
     assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_map_is_not_one_of_an_alias_with_its_own_hash() {
+    // In the alias's file they fit each other, and the map kept its keys by
+    // the `Hash` of the string: none was found by that of `name`.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+opaque type id = string
+let named = (s: string): name => s
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let ages: Map.t<name, int> = Map.fromEntries([("Ann", 30)])
+let names: option<Set.t<name>> = Some(Set.fromArray(["Ann"]))
+let pairs: Map.t<(name, int), int> = Map.fromEntries([(("Ann", 1), 30)])
+"#
+    )), @r#"
+named: string => name
+ages: Map.t<name, int>
+names: option<Set.t<name>>
+pairs: Map.t<(name, int), int>
+
+error: mismatched types
+ --> test.hex:6:30
+  |
+6 | let ages: Map.t<name, int> = Map.fromEntries([("Ann", 30)])
+  |           ---------------- expected because of this annotation
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<name, int>`, found `Map.t<string, int>`
+
+error: mismatched types
+ --> test.hex:7:34
+  |
+7 | let names: option<Set.t<name>> = Some(Set.fromArray(["Ann"]))
+  |            ------------------- expected because of this annotation
+  |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `option<Set.t<name>>`, found `option<Set.t<string>>`
+
+error: mismatched types
+ --> test.hex:8:38
+  |
+8 | let pairs: Map.t<(name, int), int> = Map.fromEntries([(("Ann", 1), 30)])
+  |            ----------------------- expected because of this annotation
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<(name, int), int>`, found `Map.t<(string, int), int>`
+"#);
+    let right = dump(&format!(
+        r#"{types}let ages: Map.t<name, int> = Map.fromEntries([(named("Ann"), 30)])
+let ids: Map.t<id, name> = Map.fromEntries([("a", "Ann")])
+let all: array<name> = ["Ann"]
+let found = Map.get(ages, "ANN")
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn an_impl_for_what_a_type_holds_is_named() {
+    // `impl Eq` is for some pairs only, and the error for an array of pairs
+    // did not say which trait it is.
+    insta::assert_snapshot!(dump(
+        r#"type pair<'a, 'b> = {l: 'a, r: 'b}
+impl Eq for pair<'b, pair<array<'b>, 'a>> where 'a: Eq = { let equal = (_, _) => true }
+let one = (q: pair<'y, 'x>): bool where 'x: Eq, 'y: Eq => q == q
+let many = (q: array<pair<'y, 'x>>): bool where 'x: Eq, 'y: Eq => q == q
+"#
+    ), @r#"
+one: pair<'y, 'x> => bool where 'y: Eq, 'x: Eq
+many: array<pair<'y, 'x>> => bool where 'y: Eq, 'x: Eq
+
+error: cannot use `==` on `pair<'y, 'x>`
+ --> test.hex:3:59
+  |
+3 | let one = (q: pair<'y, 'x>): bool where 'x: Eq, 'y: Eq => q == q
+  |                                                           ^ an `impl` of `Eq` is for only some of the types that this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `==` on `array<pair<'y, 'x>>`
+ --> test.hex:4:67
+  |
+4 | let many = (q: array<pair<'y, 'x>>): bool where 'x: Eq, 'y: Eq => q == q
+  |                                                                   ^ an `impl` of `Eq` is for only some of the types that one in this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
 }
 
 #[test]
@@ -6003,5 +6099,268 @@ error: cannot use `<` on `names`
   |                                   - `<` needs `Ord`
   |
   = help: `names` holds `box`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for box = { ... }`, or for `names`
+"#);
+}
+
+#[test]
+fn a_look_that_failed_says_nothing_of_the_next() {
+    // What the `impl` for `two<w<string>, _>` asks was looked for in
+    // `w<string>` and not found, and then counted as found: `w<string>` has no
+    // `Hash`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+type two<'a, 'b> = Two('a, 'b)
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+
+impl Show for two<w<string>, 'i> where 'i: Eq = {
+  let show = _ => "first"
+}
+
+impl Show for two<int, 'i> where 'i: Hash, 'i: Show = {
+  let show = q => switch q { | Two(_, i) => `two ${hash(i)}` }
+}
+
+let f = (q: two<'x, w<string>>): string where 'x: Show, 'x: Hash => `${q}`
+"#
+    ), @r#"
+f: two<'x, w<string>> => string where 'x: Hash, 'x: Show
+
+error: cannot use `${}` on `two<'x, w<string>>`
+  --> test.hex:19:72
+   |
+19 | let f = (q: two<'x, w<string>>): string where 'x: Show, 'x: Hash => `${q}`
+   |                                                                        ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn the_arguments_of_a_declared_trait_are_not_known() {
+    // `'x: Conv` says nothing of `'y`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+trait Conv<'t> = { let conv: self => 't }
+impl Conv<string> for int = { let conv = n => `n${n}` }
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `two ${hash(i)}` }
+}
+
+let f = (q: two<'x, box<'y>>): string where 'x: Conv, 'x: Show, 'y: Show => `${q}`
+"#
+    ), @r#"
+f: two<'x, box<'y>> => string where 'x: Show, 'y: Show, 'x: Conv
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:16:80
+   |
+16 | let f = (q: two<'x, box<'y>>): string where 'x: Conv, 'x: Show, 'y: Show => `${q}`
+   |                                                                                ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn a_type_with_an_impl_need_not_have_it_from_its_parts() {
+    // `'y: Hash` is `p<box<string>>` too, and `box<string>` has no `Hash`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type p<'q> = P('q)
+type cell<'a> = Cell('a)
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+impl Hash for p<box<string>> = {
+  let hash = _ => 1
+}
+impl Hash for cell<p<'f>> where 'f: Hash = {
+  let hash = c => switch c { | Cell(P(x)) => hash(x) }
+}
+
+let f = (q: cell<'y>): int where 'y: Hash => hash(q)
+"#
+    ), @r#"
+f: cell<'y> => int where 'y: Hash
+
+error: mismatched types
+  --> test.hex:17:51
+   |
+17 | let f = (q: cell<'y>): int where 'y: Hash => hash(q)
+   |                                              ---- the parameter's type comes from here
+   |                                                   ^ expected `_`, found `cell<'y>`
+   |
+   = help: `'y` stands for any type the caller chooses, so the code cannot assume it is `p<'a>`; write `p<'a>` instead of `'y` if only `p<'a>` is meant
+"#);
+}
+
+#[test]
+fn an_impl_for_a_type_that_holds_itself_ends() {
+    // Each `x` that the `impl` is for holds another one.
+    insta::assert_snapshot!(dump(
+        r#"trait Tag = { let tag: self => string }
+type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+impl Show for box<(w<'g>, 'i)> where 'i: Hash = {
+  let show = _ => "s"
+}
+let g = x => `${W(Box(x))}`
+"#
+    ), @r#"
+g: 'a => string where 'a: Show
+
+error: cannot use `${}` on `w<'a>`
+ --> test.hex:7:17
+  |
+7 | let g = x => `${W(Box(x))}`
+  |                 ^^^^^^^^^ an `impl` of `Show` is for only some of the types that one in this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn what_a_where_says_is_enough_for_each_impl() {
+    // Three cases for each of six variables, and an `impl` that asks for a
+    // declared trait that the `where` has.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, 'b)
+impl Show for two<int, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `int ${a}, ${b}` }
+}
+impl Show for two<string, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `string ${a}, ${b}` }
+}
+impl Show for two<bool, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `bool ${a}, ${b}` }
+}
+let f = (q: two<'x5, two<'x4, two<'x3, two<'x2, two<'x1, two<'x0, 'y>>>>>>): string
+where 'x0: Show, 'x1: Show, 'x2: Show, 'x3: Show, 'x4: Show, 'x5: Show, 'y: Show => `${q}`
+trait Tag = { let tag: self => string }
+type both<'a, 'b> = Both('a, 'b)
+
+impl Tag for string = { let tag = s => s }
+
+impl Show for both<int, 'i> where 'i: Tag = {
+  let show = q => switch q { | Both(_, i) => `two ${Tag.tag(i)}` }
+}
+
+let g = (q: both<'x, 'y>): string where 'x: Show, 'y: Show, 'y: Tag => `${q}`
+"#
+    ), @r#"
+f: two<'x5, two<'x4, two<'x3, two<'x2, two<'x1, two<'x0, 'y>>>>>> => string where 'x5: Show, 'x4: Show, 'x3: Show, 'x2: Show, 'x1: Show, 'x0: Show, 'y: Show
+g: both<'x, 'y> => string where 'x: Show, 'y: Show, 'y: Tag
+"#);
+}
+
+#[test]
+fn a_local_function_asks_for_a_trait_with_parameters() {
+    // `'t` was a type of the item around it.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = { let conv: self => 't }
+impl Conv<string> for int = { let conv = n => `n${n}` }
+impl Conv<int> for string = { let conv = s => String.length(s) }
+
+let top = (x: 'b) where 'b: Conv => Conv.conv(x)
+
+let outer = (n: int): string => {
+  let g = (x: 'b) where 'b: Conv => Conv.conv(x)
+  let a: string = g(n)
+  a
+}
+"#
+    ), @r#"
+top: 'b => 't where 'b: Conv
+outer: int => string
+"#);
+}
+
+#[test]
+fn an_impl_is_for_a_type_that_holds_a_function() {
+    // `w` has its `Hash` whatever it is given, and so in `holdsW`. `holdsV`
+    // has none, as `v` holds a function.
+    insta::assert_snapshot!(dump(
+        r#"type w<'a> = W('a)
+impl Hash for w<'a> = { let hash = _ => 1 }
+type holdsW = HoldsW(w<int => int>)
+let a = (x: holdsW) => hash(x)
+type v<'a> = V('a)
+type holdsV = {v: v<int => int>}
+let b = (x: holdsV) => hash(x)
+"#
+    ), @r#"
+a: holdsW => int
+b: holdsV => int
+
+error: `holdsV` does not implement `Hash`
+ --> test.hex:7:29
+  |
+7 | let b = (x: holdsV) => hash(x)
+  |                        ---- the parameter's type comes from here
+  |                             ^ expected a type that implements `Hash`, found `holdsV`
+  |
+  = help: `holdsV` holds a function, which cannot be compared or hashed; write `impl Hash for holdsV = { ... }` to compare it another way
+"#);
+}
+
+#[test]
+fn an_alias_with_its_own_eq_is_no_key_in_its_own_file() {
+    // The two names are equal and were two keys of a map (D78).
+    insta::assert_snapshot!(dump(
+        r#"opaque type name = (string, int)
+impl Eq for name = {
+  let equal = ((a, _), (b, _)) => String.toLowerCase(a) == String.toLowerCase(b)
+}
+let ann: name = ("Ann", 1)
+let low: name = ("ann", 2)
+let keys = () => {
+  let mut ages: Map.t<name, int> = Map.make()
+  ages->Map.set(ann, 30)
+  ages
+}
+let less = ann < low
+let equal = ann == low
+"#
+    ), @r#"
+ann: name
+low: name
+keys: () => Map.t<name, int>
+less: bool
+equal: bool
+
+error: `name` does not implement `Hash`
+ --> test.hex:9:3
+  |
+9 |   ages->Map.set(ann, 30)
+  |   ^^^^ this needs `name` to implement `Hash`
+  |         ------- the parameter's type comes from here
+  |
+  = help: `name` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for name = { ... }` next to the type
+
+error: cannot use `<` on `name`
+  --> test.hex:12:12
+   |
+12 | let less = ann < low
+   |            ^^^ `name` does not implement `Ord`
+   |                - `<` needs `Ord`
+   |
+   = help: `name` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for name = { ... }` next to the type
 "#);
 }

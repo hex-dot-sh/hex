@@ -321,7 +321,7 @@ fn first_missing(wanted: Traits, has: Traits) -> Option<Trait> {
 }
 
 /// The traits a built-in or declared type has, not counting its arguments.
-fn con_traits(con: TyCon) -> Traits {
+pub(crate) fn con_traits(con: TyCon) -> Traits {
     use Trait::*;
     use TyCon::*;
     match con {
@@ -736,10 +736,6 @@ struct VarInfo {
 /// `opaque` aliases, with their parameters and body.
 type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
 
-/// Whether a type has a built-in trait, with the traits that each of its
-/// variables has, built in and declared.
-type Question = (Trait, Type, Vec<(Traits, Vec<DefId>)>);
-
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
 #[derive(Clone, Default)]
@@ -772,20 +768,19 @@ pub struct Subst {
     /// body holds one: the structural trait of such a type needs that
     /// `impl` for what it holds, so its body is looked through.
     pub conditional: HashMap<DefId, Held>,
+    /// The types whose values are laid out by the `Hash` and `Eq` of their
+    /// first argument, `Map.t` and `Set.t`: a map of an `opaque` alias with
+    /// its own is none of what the alias stands for, in its file either.
+    pub hashed: HashSet<DefId>,
+    /// How many of those [`Subst::unify`] is in the first argument of.
+    keys: usize,
     look: Look,
-    /// What [`Subst::implied`] is finding out now.
-    implying: Vec<Question>,
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
     /// in, each for what the one before asks.
     asking: usize,
-    /// Counts the answers that do not hold for every type a variable can be:
-    /// an `impl` for some of a type was taken for all of it, or no answer was
-    /// found. Right where the variable is still to be found, and nothing that
-    /// [`Subst::implied`] may go by.
-    unsure: usize,
     /// How many times it is inside an `impl` that was taken for all of a
-    /// type it is only for some of, and how many of these and of the
-    /// questions of [`Subst::implied`] the outermost has led to.
+    /// type it is only for some of, and how many of these the outermost has
+    /// led to.
     narrowing: usize,
     steps: usize,
     /// While a [`Snapshot`] is open, each variable as it was before a
@@ -839,13 +834,13 @@ impl Subst {
 
     /// Whether `ty` is a named type whose Eq, Ord and Hash were removed
     /// by `@noEq`, directly or because it holds such a type (T102).
-    fn no_eq_type(&self, ty: &Type) -> bool {
+    pub(crate) fn no_eq_type(&self, ty: &Type) -> bool {
         matches!(ty, Type::Con(TyCon::Named(id), _) if self.no_eq.contains(id))
     }
 
     /// The representation of `ty` if it is an `opaque` alias that is
     /// transparent here.
-    fn unfold(&self, ty: &Type) -> Option<Type> {
+    pub(crate) fn unfold(&self, ty: &Type) -> Option<Type> {
         let Type::Con(con, args) = ty else {
             return None;
         };
@@ -1039,15 +1034,11 @@ impl Subst {
                 let head = match covering.as_slice() {
                     [] => return Err(Mismatch::Declared { ty, missing }),
                     [head] => head.clone(),
-                    _ => {
-                        self.unsure += 1;
-                        return Err(Mismatch::Ambiguous { ty, missing });
-                    }
+                    _ => return Err(Mismatch::Ambiguous { ty, missing }),
                 };
                 // One `impl` that asks for what another gives, and so on
                 // without end, is for no type.
                 if self.asking == MOST_ASKING {
-                    self.unsure += 1;
                     return Err(Mismatch::Declared { ty, missing });
                 }
                 self.asking += 1;
@@ -1154,7 +1145,7 @@ impl Subst {
                 let body = self.unfold(&ty).expect("checked");
                 // An operator here is the representation's, and a function
                 // elsewhere runs the `impl`: both have to do.
-                self.instantiate_impls(&ty, traits, origin)?;
+                self.through_impls(&ty, traits, origin)?;
                 return self.satisfy(&body, traits, origin);
             }
             Type::Con(TyCon::Named(_), _) if !self.builtin_impls.is_empty() => {
@@ -1220,9 +1211,6 @@ impl Subst {
                 .into_iter()
                 .find(|t| rest.contains(*t))
             {
-                if self.for_some(Trait::Eq, &resolved).is_some() {
-                    self.unsure += 1;
-                }
                 return Err(Mismatch::Trait {
                     ty: ty.clone(),
                     missing,
@@ -1258,45 +1246,30 @@ impl Subst {
             // One for `box<int>` says nothing yet of `box<'a>`, with an `'a`
             // still to be found: what the structural trait asks for does for
             // it too, when the `impl` asks for no more than that.
-            if let Some(some) = self.for_some(t, &resolved) {
+            if self.for_some(t, &resolved) {
                 if self.unlike_eq(t, &resolved) {
-                    self.unsure += 1;
                     return Err(Mismatch::Trait {
                         ty: ty.clone(),
                         missing: t,
                     });
                 }
-                let saved = self.snapshot();
-                // An answer of its own, all of it now: what is left to look
-                // at may have variables that are gone after the rollback.
-                let guess = Look {
-                    looked: self.look.looked.clone(),
-                    guess: true,
-                    ..Look::default()
-                };
-                let before = std::mem::replace(&mut self.look, guess);
-                let asked = others.union(Traits::of(&[t]));
-                let holds = self.structural(ty, asked, origin).is_ok()
-                    && some.iter().all(|scheme| self.implied(t, scheme, ty));
-                let guess = std::mem::replace(&mut self.look, before);
-                if holds {
-                    // Not again for each type that holds one of them.
-                    if self.look.looking || self.look.guess {
-                        self.look.looked = guess.looked;
-                    }
-                    self.commit(saved);
+                if self.holds(ty, t) || self.holds_when_asked(ty, others, t, origin) {
                     rest.remove(t);
                     continue;
                 }
-                self.rollback(saved);
-                self.unsure += 1;
                 if self.too_far() {
                     return Err(Mismatch::Infinite);
                 }
+                // The error for one without end names the type as it was.
+                let saved = self.snapshot();
                 self.narrowing += 1;
                 let fresh = self.fresh_map(&scheme, origin);
                 let narrowed = self.unify(&substitute(&scheme.ty, &fresh), ty);
                 self.narrowing -= 1;
+                match narrowed {
+                    Err(Mismatch::Infinite) => self.rollback(saved),
+                    _ => self.commit(saved),
+                }
                 narrowed?;
             } else {
                 let fresh = self.fresh_map(&scheme, origin);
@@ -1307,116 +1280,68 @@ impl Subst {
         Ok(rest)
     }
 
-    /// Whether a search has gone on for longer than one that ends: an `impl`
-    /// for `pair<'a, pair<array<'a>, 'b>>` that asks the same of `'b` leads
-    /// from each type to a larger one.
-    fn too_far(&mut self) -> bool {
-        const DEEPEST: usize = 32;
-        const MOST: usize = 2_000;
-        let deep = self.implying.len() + self.narrowing;
-        self.steps = if deep == 0 { 0 } else { self.steps + 1 };
-        let far = deep >= DEEPEST || self.steps >= MOST;
-        self.unsure += usize::from(far);
-        far
+    /// Whether each type that `ty` can be has the built-in trait `t` once
+    /// `t` and `others` are asked of its variables, which they then are.
+    fn holds_when_asked(
+        &mut self,
+        ty: &Type,
+        others: Traits,
+        t: Trait,
+        origin: Option<Span>,
+    ) -> bool {
+        let saved = self.snapshot();
+        // An answer of its own, all of it now: what is left to look at may
+        // have variables that are gone after the rollback.
+        let guess = Look {
+            looked: self.look.looked.clone(),
+            guess: true,
+            ..Look::default()
+        };
+        let before = std::mem::replace(&mut self.look, guess);
+        let asked = others.union(Traits::of(&[t]));
+        let holds = self.structural(ty, asked, origin).is_ok() && self.holds(ty, t);
+        let guess = std::mem::replace(&mut self.look, before);
+        if !holds {
+            self.rollback(saved);
+            return false;
+        }
+        // Not again for each type that holds one of them.
+        if self.look.looking || self.look.guess {
+            self.look.looked = guess.looked;
+        }
+        self.commit(saved);
+        true
     }
 
-    /// The `impl`s of the built-in trait `t` that could be for `ty`, when
-    /// each is only for some of what `ty` can still be.
-    fn for_some(&self, t: Trait, ty: &Type) -> Option<Vec<Scheme>> {
-        (self.builtin_impls.iter())
-            .filter(|(of, scheme)| *of == t && overlap([(&scheme.ty, ty)]))
-            .map(|(_, scheme)| {
-                (!covers(&scheme.ty, ty, &mut HashMap::new())).then(|| scheme.clone())
-            })
-            .collect()
+    /// Whether types are narrowed to those that an `impl` is for without
+    /// end: one for `box<(w<'a>, 'b)>` makes a larger type of `'a`, for which
+    /// the same is asked again.
+    fn too_far(&mut self) -> bool {
+        const DEEPEST: usize = 32;
+        const MOST: usize = 200;
+        if self.narrowing == 0 && !self.look.looking && !self.look.guess {
+            self.steps = 0;
+        }
+        self.steps += 1;
+        self.narrowing >= DEEPEST || self.steps >= MOST
+    }
+
+    /// Whether the `impl`s of the built-in trait `t` that could be for `ty`
+    /// are each only for some of what `ty` can still be.
+    fn for_some(&self, t: Trait, ty: &Type) -> bool {
+        !(self.builtin_impls.iter()).any(|(of, scheme)| {
+            *of == t && overlap([(&scheme.ty, ty)]) && covers(&scheme.ty, ty, &mut HashMap::new())
+        })
     }
 
     /// Whether `ty` can become a type with an `Eq` of its own and no `t`,
     /// `Ord` or `Hash`, of its own: the structural one is not for it (§8).
-    fn unlike_eq(&self, t: Trait, ty: &Type) -> bool {
+    pub(crate) fn unlike_eq(&self, t: Trait, ty: &Type) -> bool {
         let of = |t: Trait| (self.builtin_impls.iter()).filter(move |(of, _)| *of == t);
         matches!(t, Trait::Ord | Trait::Hash)
             && (of(Trait::Eq))
                 .filter(|(_, eq)| overlap([(&eq.ty, ty)]))
                 .any(|(_, eq)| !of(t).any(|(_, own)| covers(&own.ty, &eq.ty, &mut HashMap::new())))
-    }
-
-    /// Whether the types for which `scheme`, an `impl`, is for `ty` have
-    /// what it asks for already, from what is known of the variables of
-    /// `ty`. Where `box<'a>` needs `'a: Show`, `box<wrap<'b>>` needs what
-    /// that asks of `wrap<'b>`: `'b: Show`, unless `wrap` has an `impl`.
-    fn implied(&mut self, t: Trait, scheme: &Scheme, ty: &Type) -> bool {
-        if scheme.bounds.is_empty() && scheme.declared.is_empty() {
-            return true;
-        }
-        if !scheme.declared.is_empty() {
-            return false;
-        }
-        // A variable of an annotation becomes any type too, at each use.
-        let ty = self.resolve(ty);
-        let mut vars = Vec::new();
-        collect_vars(&ty, &mut vars);
-        // The `impl` for `box<box<'a>>` asks for a part of `box<'a>` what
-        // was asked of the whole: the same question about a smaller type,
-        // so what holds for each part holds for the whole.
-        let numbered: HashMap<TyVar, Type> = (vars.iter().enumerate())
-            .map(|(i, var)| (*var, Type::Var(TyVar(i as u32))))
-            .collect();
-        let known = (vars.iter())
-            .map(|var| {
-                let declared = self.declared(*var).iter().map(|(t, _)| *t).collect();
-                (self.traits(*var), declared)
-            })
-            .collect();
-        let question = (t, substitute(&ty, &numbered), known);
-        if self.implying.contains(&question) {
-            return true;
-        }
-        if self.too_far() {
-            return false;
-        }
-        self.implying.push(question);
-        let unsure = self.unsure;
-        let saved = self.snapshot();
-        let open: HashMap<TyVar, Type> = (vars.into_iter())
-            .map(|var| {
-                let (traits, declared) = (self.traits(var), self.declared(var).to_vec());
-                let new = self.fresh();
-                if let Type::Var(new) = new {
-                    let info = self.var_mut(new.0 as usize);
-                    (info.traits, info.declared) = (traits, declared);
-                }
-                (var, new)
-            })
-            .collect();
-        let ty = &substitute(&ty, &open);
-        let bare = Scheme {
-            bounds: Vec::new(),
-            ..scheme.clone()
-        };
-        let fresh = self.fresh_map(&bare, None);
-        let fits = self.unify(&substitute(&scheme.ty, &fresh), ty).is_ok();
-        let implied = scheme.bounds.iter().all(|(var, traits)| {
-            // What the variable stands for has them, with nothing asked
-            // anew of a variable in it.
-            let known = self.resolve(&fresh[var]);
-            let mut vars = Vec::new();
-            collect_vars(&known, &mut vars);
-            let asked = |subst: &Self| {
-                (vars.iter())
-                    .map(|v| (subst.traits(*v), subst.declared(*v).len()))
-                    .collect::<Vec<_>>()
-            };
-            let before = asked(self);
-            // Nor may one become a type, or two of them one.
-            self.satisfy(&known, *traits, None).is_ok()
-                && asked(self) == before
-                && self.resolve(&known) == known
-        });
-        self.rollback(saved);
-        self.implying.pop();
-        // One that cannot be for `ty` after all asks for nothing.
-        self.unsure == unsure && (!fits || implied)
     }
 
     /// The `impl` of the built-in trait `t` that covers `ty`, if any.
@@ -1479,7 +1404,6 @@ impl Subst {
             return Ok(());
         }
         if self.look.looked.len() >= MOST {
-            self.unsure += 1;
             let ty = Type::Con(TyCon::Named(id), args);
             let missing = traits.iter().next().expect("asked for one");
             return Err(Mismatch::Trait { ty, missing });
@@ -1496,6 +1420,7 @@ impl Subst {
             return Ok(());
         }
         self.look.looking = true;
+        let saved = self.snapshot();
         let mut result = Ok(());
         while let Some((ty, traits)) = self.look.to_look.pop() {
             result = self.satisfy(&ty, traits, origin);
@@ -1507,6 +1432,11 @@ impl Subst {
         self.look.to_look.clear();
         if !self.look.guess {
             self.look.looked.clear();
+        }
+        // The error for a type without end names it as it was.
+        match result {
+            Err(Mismatch::Infinite) => self.rollback(saved),
+            _ => self.commit(saved),
         }
         result
     }
@@ -1592,8 +1522,13 @@ impl Subst {
             (Type::Con(c1, args1), Type::Con(c2, args2))
                 if c1 == c2 && args1.len() == args2.len() =>
             {
-                for (x, y) in args1.iter().zip(args2) {
-                    self.unify(x, y)?;
+                let hashed = matches!(c1, TyCon::Named(id) if self.hashed.contains(id));
+                for (i, (x, y)) in args1.iter().zip(args2).enumerate() {
+                    let key = usize::from(hashed && i == 0);
+                    self.keys += key;
+                    let fits = self.unify(x, y);
+                    self.keys -= key;
+                    fits?;
                 }
                 Ok(())
             }
@@ -1609,12 +1544,22 @@ impl Subst {
                 }
                 self.unify(r1, r2)
             }
+            _ if self.keys > 0 && (self.own_hash(&a) || self.own_hash(&b)) => Err(Mismatch::Types),
             _ => match (self.unfold(&a), self.unfold(&b)) {
                 (Some(a), _) => self.unify(&a, &b),
                 (None, Some(b)) => self.unify(&a, &b),
                 (None, None) => Err(Mismatch::Types),
             },
         }
+    }
+
+    /// Whether `ty` is an `opaque` alias of this file that is not hashed or
+    /// not compared as what it stands for.
+    fn own_hash(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Con(con, _) if self.transparent.contains_key(con))
+            && [Trait::Eq, Trait::Hash]
+                .into_iter()
+                .any(|t| self.builtin_impl(t, ty).is_some())
     }
 
     /// Whether `var` occurs in `ty`. Also lowers the level of every

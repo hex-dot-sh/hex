@@ -92,7 +92,7 @@ pub use schema::{SchemaDialect, SchemaInfo};
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
 use crate::literal::{check_float, check_int, float_key, int_domain, int_magnitude};
-use crate::recheck;
+use crate::recheck::{self, Concrete};
 use crate::reflect::is_language_decorator;
 use crate::resolve::{
     deriving_paths, is_deriving, is_namespaced, DefId, DefKind, Derive, Place, Resolution,
@@ -420,6 +420,9 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         in_place: false,
         index_reads: HashSet::new(),
     };
+    checker.subst.hashed = (["Map", "Set"].into_iter())
+        .filter_map(|module| checker.core_def(module, crate::resolve::Ns::Type, "t"))
+        .collect();
     checker.prelude();
     // Each file after the files it uses (D14).
     let files = (res.files.iter())
@@ -506,6 +509,24 @@ pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) ->
                 )),
         );
     }
+    let error = main_at(scheme).and_then(|at| match &scheme.ty {
+        Type::Fun(_, ret) => match substitute(ret, &at) {
+            Type::Con(TyCon::Result, args) => args.into_iter().nth(1),
+            _ => None,
+        },
+        _ => None,
+    });
+    let lacking = error.and_then(|ty| Concrete::new(res, checked).without(&ty, Trait::Show));
+    if let Some(lacking) = lacking {
+        out.push(
+            Diagnostic::error("the error of `main` cannot be shown", name.span)
+                .with_label(lacking)
+                .with_help(
+                    "a program whose `main` returns `Error(e)` writes `${e}` before it ends: write \
+                     an `impl Show` for the type, or use another error type, such as `Error.t`",
+                ),
+        );
+    }
     if out.is_empty() && !matches!(value.kind, ExprKind::Function(_)) {
         out.push(
             Diagnostic::error("`main` is not written as a function", value.span)
@@ -518,7 +539,7 @@ pub fn check_main(module: &SourceModule, res: &Resolution, checked: &Checked) ->
 
 /// The types the runtime calls `main` at, for each type variable of its
 /// scheme: `main` takes an `array<string>` and returns a `result<unit, 'e>`,
-/// where any error type will do, as every type implements Show. What
+/// where any error type will do that implements Show ([`check_main`]). What
 /// nothing decides, as the error of a `main` that ends in `Ok()`, is
 /// `unit`. `None` when `main` has another type.
 pub fn main_at(scheme: &Scheme) -> Option<HashMap<TyVar, Type>> {
@@ -1661,15 +1682,22 @@ impl Checker<'_> {
                     .with_help(help)
             }
             _ => {
-                let name = (traits.iter())
-                    .find(|t| {
-                        let resolved = self.subst.resolve(ty);
-                        self.subst.builtin_impl(*t, &resolved).is_some()
-                    })
-                    .map_or("trait", Trait::name);
+                let resolved = self.subst.resolve(ty);
+                let of_this =
+                    (traits.iter()).find(|t| self.subst.builtin_impl(*t, &resolved).is_some());
+                let (what, name) = match of_this {
+                    Some(name) => ("this", Some(name)),
+                    // A type that this one holds, whose `impl` is of the
+                    // trait asked for when that is only one.
+                    None => (
+                        "one in this",
+                        traits.iter().next().filter(|_| traits.iter().count() == 1),
+                    ),
+                };
+                let of = name.map_or(String::new(), |t| format!(" of `{}`", t.name()));
                 error
                     .with_label(format!(
-                        "an `impl` of `{name}` is for only some of the types that this can be"
+                        "an `impl`{of} is for only some of the types that {what} can be"
                     ))
                     .with_help(
                         "add what the `where` of that `impl` asks for to the function's `where`, \
@@ -2285,7 +2313,7 @@ impl Checker<'_> {
                     self.not_in_where(&name, bound.trait_name.span);
                     continue;
                 }
-                let args = self.bound_args(trait_id);
+                let args = self.bound_args(trait_id, ITEM_LEVEL);
                 self.subst.add_declared(var, trait_id, args);
             }
         }
@@ -2293,7 +2321,7 @@ impl Checker<'_> {
 
     /// The trait arguments of `where 'a: Trait`, which `where` cannot
     /// write: an annotation variable for each parameter of the trait.
-    fn bound_args(&mut self, trait_id: DefId) -> Vec<Type> {
+    fn bound_args(&mut self, trait_id: DefId, level: u32) -> Vec<Type> {
         let params = self
             .res
             .traits
@@ -2304,7 +2332,7 @@ impl Checker<'_> {
             .iter()
             .map(|p| {
                 let name = self.res.def(*p).name.clone();
-                self.subst.fresh_rigid(&name, ITEM_LEVEL)
+                self.subst.fresh_rigid(&name, level)
             })
             .collect()
     }
@@ -3130,6 +3158,18 @@ impl Checker<'_> {
                         let error = Type::Con(TyCon::Named(error), Vec::new());
                         self.expect(&error, binding.value.span, &args[1], None);
                     }
+                    // The runner shows the error.
+                    if !matches!(self.subst.shallow(&args[1]), Type::Var(_)) {
+                        let span = name.span;
+                        self.require(
+                            &args[1],
+                            Traits::of(&[Trait::Show]),
+                            span,
+                            "${}",
+                            span,
+                            None,
+                        );
+                    }
                     self.subst.unify(&args[0], &Type::unit()).is_ok()
                 }
                 Type::Var(_) => self.subst.unify(&ret, &Type::unit()).is_ok(),
@@ -3730,7 +3770,7 @@ impl Checker<'_> {
     /// `{name, age: 18}`: the listed fields only. The type comes from the
     /// value, or else from the fields, as for record literals (§7).
     fn record_pattern(&mut self, span: Span, fields: &[FieldPattern], ty: &Type) {
-        let found = match self.subst.shallow(ty) {
+        let found = match self.subst.represent(ty) {
             Type::Con(TyCon::Named(id), args) if self.is_record(id) => Some((id, args)),
             Type::Var(var) if !self.subst.is_rigid(var) => {
                 let names: Vec<&Name> = fields.iter().map(|f| &f.name).collect();
@@ -4329,20 +4369,7 @@ impl Checker<'_> {
             .collect();
         let mut lacks: HashMap<DefId, Traits> = std::mem::take(&mut self.subst.lacks);
         for id in &fresh {
-            let decl = &self.out.types[id];
-            let direct = match &decl.body {
-                DeclBody::Alias(ty) => holds_function(ty, &HashSet::new()),
-                DeclBody::Record(fields) => fields
-                    .iter()
-                    .any(|field| holds_function(&field.ty, &HashSet::new())),
-                DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
-                    CtorPayload::Tuple(types) => {
-                        types.iter().any(|ty| holds_function(ty, &HashSet::new()))
-                    }
-                    _ => false,
-                }),
-            };
-            if direct || decl.no_eq {
+            if self.out.types[id].no_eq {
                 lacks.insert(*id, all);
             }
         }
@@ -5146,7 +5173,7 @@ impl Checker<'_> {
             Ok(parts) => parts,
             Err(ty) => return ty,
         };
-        let target = match self.subst.shallow(&ret) {
+        let target = match self.subst.represent(&ret) {
             Type::Error => return ok,
             Type::Con(TyCon::Result, args) => args[1].clone(),
             Type::Var(var) if !self.subst.is_rigid(var) => {
@@ -5194,7 +5221,7 @@ impl Checker<'_> {
         let err = self.subst.fresh();
         let result = Type::Con(TyCon::Result, vec![ok.clone(), err.clone()]);
         let span = value.span;
-        match self.subst.shallow(ty) {
+        match self.subst.represent(ty) {
             Type::Error => return Err(Type::Error),
             Type::Con(TyCon::Option, args) => {
                 self.report(
@@ -5495,21 +5522,25 @@ impl Checker<'_> {
             }
             ForIter::Each(items) => {
                 let ty = self.expr(items);
-                // `for x in rx` receives until the channel ends (§12).
-                let shallow = self.subst.shallow(&ty);
-                if self.stdlib_type(&shallow) == Some(("Channel", "receiver")) {
-                    if let Type::Con(_, args) = shallow {
-                        return self.for_body(pattern, args[0].clone(), body);
+                // A type of the program with an `impl Iterable` (T101). An
+                // `opaque` alias without one is its representation in its
+                // own file, so `for x in map` works for `opaque type t =
+                // array<...>`.
+                let mut seen = self.subst.shallow(&ty);
+                loop {
+                    if let Some(element) = self.iterable(&seen, items.span) {
+                        return self.for_body(pattern, element, body);
+                    }
+                    match self.subst.unfold(&seen) {
+                        Some(body) => seen = self.subst.shallow(&body),
+                        None => break,
                     }
                 }
-                // A type of the program with an `impl Iterable` (T101).
-                if let Some(element) = self.iterable(&ty, items.span) {
-                    return self.for_body(pattern, element, body);
-                }
-                // An `opaque` alias is its representation in its own file,
-                // so `for x in map` works for `opaque type t = array<...>`.
-                match self.subst.represent(&ty) {
+                // `for x in rx` receives until the channel ends (§12).
+                let receiver = self.stdlib_type(&seen) == Some(("Channel", "receiver"));
+                match seen {
                     Type::Error => Type::Error,
+                    Type::Con(_, args) if receiver => args[0].clone(),
                     Type::Con(TyCon::Array, args) => args[0].clone(),
                     Type::Var(var) if !self.subst.is_rigid(var) => {
                         let element = self.subst.fresh();
@@ -6317,7 +6348,7 @@ impl Checker<'_> {
             return found;
         }
         let text = &name.text;
-        let (id, args) = match self.subst.shallow(ty) {
+        let (id, args) = match self.subst.represent(ty) {
             Type::Error => return Type::Error,
             Type::Con(TyCon::Named(id), args)
                 if matches!(
@@ -6503,16 +6534,20 @@ impl Checker<'_> {
         if let Some(var) = self.type_vars.get(&id) {
             return var.clone();
         }
-        // One of a local `let` is made inside it, so that the `let` is
-        // generic in it (D220).
-        let level = if self.res.local_type_vars.contains(&id) {
-            self.subst.level()
-        } else {
-            ITEM_LEVEL
-        };
+        let level = self.rigid_level(id);
         let var = self.subst.fresh_rigid(&self.res.def(id).name, level);
         self.type_vars.insert(id, var.clone());
         var
+    }
+
+    /// One of a local `let` is made inside it, so that the `let` is generic
+    /// in it (D220).
+    fn rigid_level(&self, id: DefId) -> u32 {
+        if self.res.local_type_vars.contains(&id) {
+            self.subst.level()
+        } else {
+            ITEM_LEVEL
+        }
     }
 
     fn wrong_arity(&mut self, name: &str, arity: usize, found: usize, span: Span) {
@@ -7152,19 +7187,46 @@ impl Checker<'_> {
                     Type::unit()
                 }
                 StmtKind::Open(_) => Type::unit(),
-                StmtKind::Expr(e) => match &hint {
-                    Some(hint) if i == last => self.expr_hinted(e, hint),
-                    _ => {
-                        let ty = self.expr(e);
-                        if i != last {
-                            self.discarded(&ty, e.span);
-                        }
-                        ty
+                StmtKind::Expr(e) => {
+                    let ty = match &hint {
+                        Some(hint) if i == last => self.expr_hinted(e, hint),
+                        _ => self.expr(e),
+                    };
+                    self.doc_line(e);
+                    if i != last {
+                        self.discarded(&ty, e.span);
                     }
-                },
+                    ty
+                }
             };
         }
         ty
+    }
+
+    /// A line `a == b` of an example in a doc comment shows both when they
+    /// differ (stdlib §7).
+    fn doc_line(&mut self, line: &Expr) {
+        let ExprKind::Binary {
+            op: BinaryOp::Eq,
+            lhs,
+            ..
+        } = &line.kind
+        else {
+            return;
+        };
+        if !self.res.doc_lines.contains(&line.span) {
+            return;
+        }
+        if let Some(ty) = self.out.expr_types.get(&lhs.span).cloned() {
+            self.require(
+                &ty,
+                Traits::of(&[Trait::Show]),
+                lhs.span,
+                "${}",
+                lhs.span,
+                None,
+            );
+        }
     }
 
     /// `if` with `else`: both branches have one type. Without `else`, the
@@ -7456,8 +7518,9 @@ impl Checker<'_> {
                 (self.res.uses.get(&path.last().span).copied()).filter(|id| !self.is_prelude(*id));
             if let Some(trait_id) = declared {
                 if let Some(id) = self.res.uses.get(&bound.var.span) {
+                    let level = self.rigid_level(*id);
                     if let Type::Var(var) = self.rigid(*id) {
-                        let args = self.bound_args(trait_id);
+                        let args = self.bound_args(trait_id, level);
                         self.subst.add_declared(var, trait_id, args);
                     }
                 }
@@ -8369,7 +8432,7 @@ impl Checker<'_> {
     fn coalesce(&mut self, op_span: Span, lhs: &Expr, rhs: &Expr, hint: Option<Type>) -> Type {
         let lhs_hint = hint.map(|t| Type::Con(TyCon::Option, vec![t]));
         let lhs_ty = self.maybe_hinted(lhs, lhs_hint.as_ref());
-        let inner = match self.subst.shallow(&lhs_ty) {
+        let inner = match self.subst.represent(&lhs_ty) {
             Type::Con(TyCon::Option, args) => args[0].clone(),
             Type::Var(_) => {
                 let inner = self.subst.fresh();

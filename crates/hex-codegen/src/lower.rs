@@ -558,10 +558,23 @@ impl<'a> Lowerer<'a> {
         }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
-        let unmet = (self.recheck).then(|| self.concrete.unmet(scheme, &subst));
-        if let Some(unmet) = unmet.flatten() {
+        // In every build, so that no mistake of the checker about a type
+        // that is still open becomes code that takes one type for another.
+        if let Some(unmet) = self.concrete.unmet(scheme, &subst) {
             let message = format!("`{name}` is used where {unmet}");
-            (self.diagnostics).push(hex_types::recheck::internal_error(message, at));
+            self.diagnostics.push(match self.recheck {
+                true => hex_types::recheck::internal_error(message, at),
+                false => Diagnostic::error("a type here lacks a trait that it needs", at)
+                    .with_label(message)
+                    .with_help("write an `impl` for the type, or ask for the trait in the `where`"),
+            });
+        }
+        if name == "Flag.parse" && self.in_stdlib_module(id, "Flag") {
+            let record = args.first().unwrap_or(&Type::Error);
+            let derived = |id| self.checked.flags.contains(id);
+            if !matches!(record, Type::Con(TyCon::Named(id), _) if derived(id)) {
+                self.derived_record("Flag.parse", "Flag", record, at);
+            }
         }
         if !args.is_empty() {
             let shown: Vec<String> = args.iter().map(|t| self.show(t)).collect();
@@ -1347,6 +1360,32 @@ impl<'a> Lowerer<'a> {
         Printer::new(&type_name).print(ty)
     }
 
+    /// Says that `what`, called in a generic function, got a type that is no
+    /// record with `@deriving(derive)`. The type checker says it of a call
+    /// where the type is written or follows from the code around it.
+    fn derived_record(&mut self, what: &str, derive: &str, ty: &Type, at: Span) {
+        let unit = Type::Con(TyCon::Unit, Vec::new());
+        let (label, help) = match ty {
+            // What nothing decides is `unit` here.
+            Type::Con(..) | Type::Tuple(_) | Type::Fun(..) if *ty != unit => (
+                format!("the function around it is called with `{}`", self.show(ty)),
+                format!("call it with a record that has `@deriving({derive})`"),
+            ),
+            _ => (
+                "a call of the function around it does not say which record".to_string(),
+                "write the type of the parameter that says which record it is".to_string(),
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!("{what} needs a record with `@deriving({derive})`"),
+                at,
+            )
+            .with_label(label)
+            .with_help(help),
+        );
+    }
+
     fn unsupported(&mut self, what: &str, task: &str, at: Span) {
         self.diagnostics.push(
             Diagnostic::error(format!("{what} cannot be compiled yet"), at)
@@ -1534,25 +1573,17 @@ impl<'a, 'b> Builder<'a, 'b> {
         copy
     }
 
-    /// The operation `member` of the `impl` of `trait_name` for `ty`, as
-    /// [`Lowerer::builtin_operation`] finds it, except in the file of an
-    /// `opaque` alias, which sees its representation (D29) as the type
-    /// checker does: there `+` on the type is the representation's. A
-    /// record or a variant has no other type behind it, and code that says
-    /// `'a` does not see what the type is made of ([`Builder::written_at`]).
-    fn own_operation(
-        &mut self,
-        trait_name: &str,
-        member: &str,
-        ty: &Type,
-        at: Span,
-    ) -> Option<(FuncId, Type)> {
-        let checked = self.cx.checked;
+    /// `ty` as an operator in this code takes it. In the file of an
+    /// `opaque` alias that is its representation (D29), as the type checker
+    /// has it: there `+` on the type is the representation's. A record or a
+    /// variant has no other type behind it, and code that says `'a` does
+    /// not see what the type is made of ([`Builder::written_at`]).
+    fn seen(&self, ty: &Type) -> Type {
         let mut ty = ty.clone();
         while let (Type::Con(TyCon::Named(id), args), Some(file), false) =
             (&ty, self.file, self.variable)
         {
-            let Some(decl) = checked.types.get(id) else {
+            let Some(decl) = self.cx.checked.types.get(id) else {
                 break;
             };
             let DeclBody::Alias(target) = &decl.body else {
@@ -1563,6 +1594,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             ty = substitute(target, &decl.args_map(args));
         }
+        ty
+    }
+
+    /// The operation `member` of the `impl` of `trait_name` for `ty`, as
+    /// [`Lowerer::builtin_operation`] finds it for the type that this code
+    /// sees ([`Builder::seen`]).
+    fn own_operation(
+        &mut self,
+        trait_name: &str,
+        member: &str,
+        ty: &Type,
+        at: Span,
+    ) -> Option<(FuncId, Type)> {
+        let ty = self.seen(ty);
         self.cx.builtin_operation(trait_name, member, &ty, at)
     }
 
@@ -2726,6 +2771,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
             return Some(Part::Text(text));
         }
+        let ty = &self.seen(ty);
         if let Some(text) = self.collection_text(value, ty, span, false) {
             return Some(Part::Text(text));
         }

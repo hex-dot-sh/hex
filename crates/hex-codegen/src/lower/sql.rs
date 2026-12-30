@@ -158,10 +158,15 @@ impl Builder<'_, '_> {
             },
             _ => return None,
         };
-        let Type::Con(TyCon::Named(id), _) = &row else {
-            return None;
+        let known = |id| self.cx.checked.sql.contains_key(id);
+        let id = match &row {
+            Type::Con(TyCon::Named(id), _) if known(id) => *id,
+            _ => {
+                self.cx.derived_record("Sql.rows", "Sql", &row, at);
+                return Some(self.unit());
+            }
         };
-        let reader = self.cx.sql_function(*id, false, at);
+        let reader = self.cx.sql_function(id, false, at);
         let read = self.closure_of(reader, &[Ty::Obj, Ty::Obj]);
         let (_, error) = self.cx.sql_types();
         let concrete = fun(

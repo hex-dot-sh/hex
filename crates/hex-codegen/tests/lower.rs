@@ -867,6 +867,58 @@ fn a_generic_value_is_not_made_of_itself() {
 }
 
 #[test]
+fn a_generic_function_that_reads_a_record_is_called_with_one() {
+    // A function without types passes the record it is given on to
+    // `Flag.parse` or `Sql.rows`, for which the compiler writes code from
+    // the record. A call that says no record, or one that derives nothing,
+    // was told that this "cannot be compiled yet".
+    let flags = |call: &str| {
+        let program = r#"@deriving(Flag)
+type options = {port: int}
+type plain = {port: int}
+
+let read = (args, defaults): unit =>
+  switch defaults {
+  | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  | None => ()
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let full: options = {port: 1}
+  let bare: plain = {port: 1}
+  read(args, CALL)
+  Ok()
+}
+"#;
+        ir(&program.replace("CALL", call))
+    };
+    let rows = |call: &str| {
+        let program = r#"type plain = {port: int}
+
+let same = (rs, row): bool => rs->Sql.rows == Ok([row])
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let bare: plain = {port: 1}
+  let rs: Sql.resultSet = {columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None}
+  Console.log(same(rs, CALL))
+  Ok()
+}
+"#;
+        ir(&program.replace("CALL", call))
+    };
+    let right = flags("Some(full)");
+    assert!(right.contains("Flag.parse<options>"), "{right}");
+    let errors = [
+        flags("None"),
+        flags("Some(bare)"),
+        flags("Some(3)"),
+        rows("bare"),
+        rows("panic(\"no row\")"),
+    ];
+    insta::assert_snapshot!(errors.join("\n"));
+}
+
+#[test]
 fn code_that_never_runs_has_no_blocks_and_no_closures() {
     // The code after a `panic` or a `return`, as deep as it goes, is left
     // out, and what stands for the value has the type that is expected.

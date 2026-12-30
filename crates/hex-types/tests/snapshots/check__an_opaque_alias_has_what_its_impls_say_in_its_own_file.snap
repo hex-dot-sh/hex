@@ -1,12 +1,13 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(&format!(r#\"{types}let same = make(\"x\") == make(\"y\")\nlet shown = `${{[make(\"x\")]}}`\nlet sum = make(1) + make(2)\n\"#))"
+expression: "dump(&format!(r#\"{types}let same = make(\"x\") == make(\"y\")\nlet shown = `${{[make(\"x\")]}}`\nlet sum = make(1) + make(2)\nlet sorted = make(1) < make(2)\n\"#))"
 ---
 list: t<'a> => array<'a>
 make: 'a => t<'a>
 same: bool
 shown: string
 sum: t<int>
+sorted: bool
 
 error: cannot use `==` on `t<string>`
   --> test.hex:18:12
@@ -33,3 +34,12 @@ error: cannot use `+` on `t<int>`
    |                   - `+` needs `Num`
    |
    = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+
+error: cannot use `<` on `t<int>`
+  --> test.hex:21:14
+   |
+21 | let sorted = make(1) < make(2)
+   |              ^^^^^^^ `t<int>` does not implement `Ord`
+   |                      - `<` needs `Ord`
+   |
+   = help: `t<int>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for t<int> = { ... }` next to the type

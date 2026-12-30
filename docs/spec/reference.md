@@ -588,6 +588,8 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 | `pub` | Any package that depends on this one |
 | `pub opaque type` | Type name exported; constructors and fields stay private |
 
+In its own file an `opaque` type that names another type (`id` above) is also that type: `let n: id = 5` and `n + 1` work there, and an operator, `${}`, `compare` or `hash` on such a value is the one of the type it names, whatever `impl` the alias has. Its own `impl`s count there where the value is inside another type (`[a] == [b]`, a key of a `Map`) and in a `for` over it, as they do everywhere in other files. An alias with its own `Eq` or `Hash` does not fit the type it names as the key of a `Map` or `Set`: a `Map.t<string, int>` is no `Map.t<name, int>` then, as its keys are where the `Hash` of `string` put them (D453).
+
 The test file of a module (`Geometry.test.hex`, Standard library, section 7) sees inside its module's `opaque` types as the module does: it reads and builds their fields and builds and matches their constructors; every other file, including another module's test file, does not.
 
 A derive that builds values opens an `opaque` type all the same (D267 (ae)): `@deriving(Json)` on a `pub opaque type` lets every module that can name the type build its values through the derived functions, with whatever fields the JSON holds, past the module's own functions and what they check (`Json.Codec.fromJson` gives a `Money.t` of `-5` cents when `Money.make` refuses one). `opaque` hides the representation from other code, not from what its module derives, so a type whose functions guard what its values may hold derives no trait that builds them, and is stored through functions of its module.

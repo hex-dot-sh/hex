@@ -254,7 +254,7 @@ struct Seen {
 
 impl Checker<'_> {
     /// The definition `name` of the core module `module`.
-    fn core_def(&self, module: &str, ns: Ns, name: &str) -> Option<DefId> {
+    pub(super) fn core_def(&self, module: &str, ns: Ns, name: &str) -> Option<DefId> {
         let loaded = self.res.files.iter().find(|f| {
             self.res.stdlib_files.contains(&f.id)
                 && self.res.file_modules.get(f.id as usize).map(String::as_str) == Some(module)
@@ -335,7 +335,7 @@ impl Checker<'_> {
         }
         let self_var = self.derive_self(decl.self_type);
         self.type_vars.insert(decl.self_type, Type::Var(self_var));
-        let args = self.bound_args(trait_def);
+        let args = self.bound_args(trait_def, ITEM_LEVEL);
         match self.builtin_trait(trait_def) {
             Some(t) => self.subst.add_bound(self_var, t),
             None => self.subst.add_declared(self_var, trait_def, args.clone()),
@@ -879,7 +879,7 @@ impl Checker<'_> {
             match self.builtin_trait(t) {
                 Some(builtin) => self.subst.add_bound(field, builtin),
                 None => {
-                    let args = self.bound_args(t);
+                    let args = self.bound_args(t, ITEM_LEVEL);
                     self.subst.add_declared(field, t, args);
                 }
             }
@@ -1116,7 +1116,7 @@ impl Checker<'_> {
             for &t in &decl.bounds {
                 match self.builtin_trait(t) {
                     Some(builtin) => traits.insert(builtin),
-                    None => declared.push((var, t, self.bound_args(t))),
+                    None => declared.push((var, t, self.bound_args(t, ITEM_LEVEL))),
                 }
             }
             if !traits.is_empty() {
@@ -1133,7 +1133,7 @@ impl Checker<'_> {
             declared,
             ty: for_type.clone(),
         };
-        let args = self.bound_args(trait_def);
+        let args = self.bound_args(trait_def, ITEM_LEVEL);
         match self.builtin_trait(trait_def) {
             Some(t) => self.subst.builtin_impls.push((t, scheme)),
             None => self.subst.impls.push(ImplHead {
@@ -1318,7 +1318,7 @@ impl Checker<'_> {
                         match self.builtin_trait(t) {
                             Some(builtin) => self.subst.add_bound(var, builtin),
                             None => {
-                                let args = self.bound_args(t);
+                                let args = self.bound_args(t, ITEM_LEVEL);
                                 self.subst.add_declared(var, t, args);
                             }
                         }
@@ -1361,7 +1361,7 @@ impl Checker<'_> {
                                 self.subst.require(&ty, Traits::of(&[builtin]), field.span)
                             }
                             None => {
-                                let args = self.bound_args(t);
+                                let args = self.bound_args(t, ITEM_LEVEL);
                                 self.subst.require_declared(&ty, t, &args, None)
                             }
                         };

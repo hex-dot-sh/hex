@@ -247,6 +247,7 @@ impl Lowerer<'_> {
 impl Builder<'_, '_> {
     /// Whether `a` equals `b`, two values of the concrete type `ty`.
     pub(super) fn equal(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        let ty = &self.seen(ty);
         if let Some(result) = self.impl_call(Derive::Eq, &[a, b], ty, at) {
             return result;
         }
@@ -268,6 +269,7 @@ impl Builder<'_, '_> {
     /// -1, 0 or 1 as `a` sorts before, with or after `b`, two values of the
     /// concrete type `ty` (D12).
     pub(super) fn ordering(&mut self, a: VarId, b: VarId, ty: &Type, at: Span) -> VarId {
+        let ty = &self.seen(ty);
         if let Some(result) = self.impl_call(Derive::Compare, &[a, b], ty, at) {
             return result;
         }
@@ -311,13 +313,15 @@ impl Builder<'_, '_> {
     /// Adds `value`, of the concrete type `ty`, to the buffer `buf` as Show
     /// writes it inside a structure (D6).
     pub(super) fn show_into(&mut self, value: VarId, ty: &Type, buf: VarId, at: Span) {
+        let hidden = self.cx.is_hidden(ty);
+        let ty = &self.seen(ty);
         if self.operation(Derive::Show, ty, at).is_some() {
             let func = self.cx.derived(Derive::Show, ty, at);
             self.let_(Ty::Unit, Value::Borrow(func, vec![value, buf]));
             return;
         }
         // `@noShow`, including a field or payload of another type (T102).
-        if self.cx.is_hidden(ty) {
+        if hidden {
             return self.text(buf, "<hidden>");
         }
         if let Some(shown) = self.collection_text(value, ty, at, true) {
@@ -605,7 +609,11 @@ impl Builder<'_, '_> {
             let (parts, inline) = self.ctor_parts(ctor, ty);
             let last = i == ctors.len() - 1;
             let stored: Vec<Ty> = parts.iter().map(|p| self.cx.ty(&p.ty, at)).collect();
-            if kind != Derive::Show && stored.iter().all(|t| *t == Ty::Unit) {
+            // An alias of `unit` can have an `impl` of its own.
+            let plain = parts
+                .iter()
+                .all(|p| self.operation(kind, &p.ty, at).is_none());
+            if kind != Derive::Show && plain && stored.iter().all(|t| *t == Ty::Unit) {
                 // Nothing to compare once the tags are the same.
                 continue;
             }
@@ -617,7 +625,9 @@ impl Builder<'_, '_> {
                     match (&parts[..], inline) {
                         ([], _) => s.text(b, &name),
                         // `Ok()` for a `()` payload (D21.10).
-                        ([_], false) if stored[0] == Ty::Unit => s.text(b, &format!("{name}()")),
+                        ([_], false) if plain && stored[0] == Ty::Unit => {
+                            s.text(b, &format!("{name}()"))
+                        }
                         (_, true) => s.show_parts(a, b, &parts, &format!("{name}({{"), "})", at),
                         (_, false) => s.show_parts(a, b, &parts, &format!("{name}("), ")", at),
                     }
@@ -773,6 +783,7 @@ impl Builder<'_, '_> {
     /// negative. Equal values, including NaN and `0.0` with `-0.0`, hash
     /// the same.
     pub(super) fn hash_value(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        let ty = &self.seen(ty);
         if self.operation(Derive::Hash, ty, at).is_some() {
             let func = self.cx.derived(Derive::Hash, ty, at);
             return self.let_(I64, Value::Borrow(func, vec![value]));

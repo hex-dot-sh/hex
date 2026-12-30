@@ -26,7 +26,7 @@
 use hex_syntax::ast::{ExprKind, Item, TypeDef, TypeItem};
 use hex_syntax::{Diagnostic, Span};
 
-use super::Checker;
+use super::{Checker, ITEM_LEVEL};
 use crate::resolve::{DefId, Derive};
 use crate::suggest::closest;
 use crate::types::{CtorPayload, DeclBody, FieldType, Param, TyCon, Type};
@@ -428,7 +428,7 @@ impl Checker<'_> {
     /// `Http.Schema`).
     fn lacks_codec(&mut self, codec: DefId, ty: &Type) -> bool {
         let snapshot = self.subst.snapshot();
-        let args = self.bound_args(codec);
+        let args = self.bound_args(codec, ITEM_LEVEL);
         let lacks = self.subst.require_declared(ty, codec, &args, None).is_err();
         self.subst.rollback(snapshot);
         lacks

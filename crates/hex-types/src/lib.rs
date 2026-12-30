@@ -9,6 +9,7 @@ mod escape;
 pub mod examples;
 mod exhaustive;
 pub mod git;
+mod holds;
 pub mod ide;
 mod literal;
 pub mod loader;

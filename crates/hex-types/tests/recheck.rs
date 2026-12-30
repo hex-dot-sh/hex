@@ -674,3 +674,22 @@ let put = Query.insert(users, _)
     let untied = (reports.iter()).filter(|d| d.primary.message.contains("nothing ties"));
     assert_eq!(untied.count(), 3, "{reports:?}");
 }
+
+#[test]
+fn an_iterable_for_the_type_itself_goes_first() {
+    // An `opaque` alias is what it stands for here, so the first `impl` that
+    // fits may be for the other: the element was an `int` for this look.
+    let program = Program::new(
+        r#"type box<'a> = Box('a)
+opaque type t = string
+impl Iterable<int> for box<t> = { let toArray = _ => [1, 2] }
+impl Iterable<string> for box<string> = { let toArray = _ => ["one"] }
+let each = (b: box<string>): int => {
+  let mut n = 0
+  for i in b { n = n + String.length(i) }
+  n
+}
+"#,
+    );
+    assert_eq!(program.reports(), "");
+}

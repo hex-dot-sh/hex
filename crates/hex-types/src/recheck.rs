@@ -32,10 +32,11 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 use crate::check::derives::{AttrOwner, AttrRead, AttrRecord, DeriveCall, Intrinsic};
+use crate::check::ImplRecord;
 use crate::resolve::{DefId, Resolution};
 use crate::types::{
-    collect_vars, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme, Trait,
-    TyCon, TyVar, Type, TypeDecl,
+    collect_vars, covers, pair_params, positional, substitute, DeclBody, Param, Printer, Scheme,
+    Trait, TyCon, TyVar, Type, TypeDecl,
 };
 use crate::{Checked, Conversion};
 pub use concrete::Concrete;
@@ -1226,22 +1227,29 @@ impl<'a> Recheck<'a> {
             if self.is_core(*id, "Channel", "receiver") {
                 return args.first().cloned();
             }
-            for record in &self.checked.impls {
+            let iterable = || {
+                (self.checked.impls.iter()).filter(|record| {
+                    self.res.def(record.trait_def).name == "Iterable"
+                        && self.is_stdlib(record.trait_def)
+                })
+            };
+            // One for the type itself goes before one for what an `opaque`
+            // alias in it stands for.
+            let exact = |r: &&ImplRecord| covers(&r.for_type, ty, &mut HashMap::new());
+            for record in iterable().filter(exact).chain(iterable()) {
                 let mut vars = Vec::new();
                 collect_vars(&record.for_type, &mut vars);
                 let mut map = Map::new();
-                if self.res.def(record.trait_def).name == "Iterable"
-                    && self.is_stdlib(record.trait_def)
-                    && self.fits(&record.for_type, &vars, ty, &mut map)
+                if self.fits(&record.for_type, &vars, ty, &mut map)
                     && self.conditions(record, &map, &mut Asked::default()).is_ok()
                 {
                     return record.args.first().map(|a| substitute(a, &map));
                 }
             }
         }
-        match self.seen(ty) {
+        match ty {
             Type::Con(TyCon::Array, args) => args.first().cloned(),
-            _ => None,
+            _ => self.element(&self.unfold(ty)?),
         }
     }
 
