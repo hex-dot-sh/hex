@@ -452,7 +452,9 @@ pub unsafe extern "C" fn hex_crypto_rsa_verify(
     };
     unsafe {
         key.verify(
-            &signature::RSA_PKCS1_2048_8192_SHA256,
+            // `Crypto.Rsa` decides how short a key may be: 1024 bits only
+            // for `legacyPublicKey`.
+            &signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
             content(data),
             content(sig),
         )
@@ -642,6 +644,36 @@ mod tests {
             let sig = hex_crypto_sign(seed, other);
             assert!(!hex_crypto_verify(public, empty, sig));
             for object in [seed, public, empty, other, sig] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn rsa_verifies_a_key_of_1024_bits() {
+        // D470: DKIM (RFC 6376) still has them. OpenSSL signed "hello".
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let hello = of(b"hello");
+            let other = of(b"hallo");
+            let n = of(&unhex(
+                "cbc89b05fc778979923d4863544e20b7bd934361391c208a1e86a1cb84346d7a\
+                 0f15bbe1771aae8a3aad438f018d987174ef6c94eae7eb5f6bd1a58b7c43803b\
+                 9781e05ec664f5f80ca841230cfbb23dc9f9ec27d4d3a3572791c817122cece3\
+                 56ce881c37a51a0f8a73c64e1a1680f501c024f69c0e3d1f7f8ee62ba2c8333b",
+            ));
+            let e = of(&[1, 0, 1]);
+            let sig = of(&unhex(
+                "38f2e9944e312b6d44e270601b58700cf56f54c951010e59fdef438784ef216c\
+                 1f7da764ceb1b43bea09c7cc898f661f274da7bb193ecb1f2e3b460b9ceefd15\
+                 7542f9342f441f92abd5ddafbfe1371e87a7f65e76f9787fa879235b5035a81a\
+                 446e4a1fa83ade647613899aafcbdc646f56b3e3f06472301da59abec59120ec",
+            ));
+            assert!(hex_crypto_rsa_verify(n, e, hello, sig));
+            assert!(!hex_crypto_rsa_verify(n, e, other, sig));
+            for object in [hello, other, n, e, sig] {
                 hex_dec(object);
             }
         }

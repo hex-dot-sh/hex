@@ -13452,6 +13452,136 @@ true
     assert_eq!(run.status, 0);
 }
 
+#[test]
+fn dns_asks_the_name_servers_it_is_given() {
+    // D470: `Dns.resolve4` and the others against a name server in the same
+    // program, over UDP and, when it says the answer was cut, TCP. The first
+    // server given is not there, so each question goes to the second one.
+    // Nothing leaves this machine.
+    let run = run(
+        "dnsresolve",
+        r#"let hex = (s: string): bytes => Bytes.fromHex(s)->Result.getOr(Bytes.alloc(0))
+
+let bytesOf = (all: array<int>): bytes => {
+  let mut b = Bytes.alloc(0)
+  for n in all { b->Bytes.push(n) }
+  b
+}
+
+let record = (data: string): bytes => {
+  let bytes = hex(data)
+  Bytes.concat([hex("c00c000000010000003c00"), bytesOf([Bytes.length(bytes)]), bytes])
+}
+
+// The answer to `asked`: what its name starts with says how to answer.
+let answer = (asked: bytes, stream: bool): bytes => {
+  let mut end = 12
+  while Bytes.unsafeGet(asked, end) != 0 { end = end + 1 + Bytes.unsafeGet(asked, end) }
+  let kind = Bytes.unsafeGet(asked, end + 2)
+  let first = Bytes.slice(asked, 13, 13 + Bytes.unsafeGet(asked, 12))->Bytes.toString->Result.getOr("")
+  let rows = switch kind {
+  | 1 => ["01020304", "05060708"]
+  | 28 => ["20010db8000000000000000000000001"]
+  | 15 => ["000a026d78c00c", "0014036d7832c00c"]
+  | 16 => ["04763d6162026364", "0178"]
+  | _ => ["04686f7374047465737400"]
+  }
+  let (code, count) = switch first {
+  | "none" => (3, 0)
+  | "empty" => (0, 0)
+  | "broken" => (2, 0)
+  | "big" if !stream => (0, 0)
+  | _ => (0, Array.length(rows))
+  }
+  let flags = if first == "big" && !stream { 0x87 } else { 0x85 }
+  let mut out = Bytes.concat([
+    Bytes.slice(asked, 0, 2),
+    bytesOf([flags, 0x80 + code, 0, 1, 0, count, 0, 0, 0, 0]),
+    Bytes.slice(asked, 12, end + 5),
+  ])
+  for i in 0 to count - 1 {
+    let mut row = record(rows->Array.unsafeGet(i))
+    row->Bytes.writeUInt8(3, kind)
+    out->Bytes.append(row)
+  }
+  out
+}
+
+let shown = (r: result<'a, Net.netError>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `${v}`
+  | Error(e) => Net.message(e)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let tcp = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = tcp->Net.Server.address.port
+  let udp = Dgram.createSocket(Dgram.Udp4)
+  try udp->Dgram.bind(~port, ~address="127.0.0.1")
+  let absent = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address.port
+  let servers = [`127.0.0.1:${absent}`, `127.0.0.1:${port}`]
+  let _ = Task.scope(s => {
+    s->Task.spawn(() => {
+      while true {
+        switch udp->Dgram.receive {
+        | Ok((asked, from)) => {
+          let _ = udp->Dgram.send(answer(asked, false), ~port=from.port, ~address=from.address)
+          if Bytes.slice(asked, 13, 17) == Bytes.fromString("last") { break }
+        }
+        | Error(_) => break
+        }
+      }
+    })
+    s->Task.spawn(() =>
+      switch tcp->Net.Server.accept {
+      | Ok(conn) => {
+        let asked = conn->Net.Socket.read->Result.getOr(None)->Option.getOr(Bytes.alloc(0))
+        let said = answer(Bytes.slice(asked, 2, Bytes.length(asked)), true)
+        let mut size = Bytes.alloc(2)
+        size->Bytes.writeUInt16BE(0, Bytes.length(said))
+        let _ = conn->Net.Socket.write(Bytes.concat([size, said]))
+      }
+      | Error(_) => ()
+      })
+    Console.log(Dns.resolve4("a.test", ~servers)->shown)
+    Console.log(Dns.resolve6("a.test.", ~servers)->shown)
+    Console.log(Dns.resolveMx("a.test", ~servers)->shown)
+    Console.log(Dns.resolveTxt("a.test", ~servers)->shown)
+    Console.log(Dns.reverse("192.0.2.1", ~servers)->shown)
+    Console.log(Dns.resolve4("big.test", ~servers)->shown)
+    Console.log(Dns.resolve4("none.test", ~servers)->shown)
+    Console.log(Dns.resolveTxt("empty.test", ~servers)->shown)
+    Console.log(Dns.resolveMx("broken.test", ~servers=[`127.0.0.1:${port}`])->shown)
+    Console.log(Dns.resolve4("a b.test", ~servers)->shown)
+    Console.log(Dns.resolve4("last.test", ~servers)->shown)
+  })
+  Console.log(Dns.getServers()->Array.length > 0)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+[\"1.2.3.4\", \"5.6.7.8\"]
+[\"2001:db8::1\"]
+[{exchange: \"mx.a.test\", priority: 10}, {exchange: \"mx2.a.test\", priority: 20}]
+[[\"v=ab\", \"cd\"], [\"x\"]]
+[\"host.test\"]
+[\"1.2.3.4\", \"5.6.7.8\"]
+queryA ENOTFOUND none.test
+queryTxt ENODATA empty.test
+queryMx ESERVFAIL broken.test
+queryA EBADNAME a b.test
+[\"1.2.3.4\", \"5.6.7.8\"]
+true
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
 /// The port in the `read ETIMEDOUT` line, which the test cannot know.
 fn port_of(stdout: &str) -> String {
     stdout
@@ -13998,6 +14128,76 @@ fn tls_server(name: &str, cert: &str, ca: Option<&str>) -> Served {
         env.push(("HEX_TLS_CA", ca));
     }
     Served::start_with(name, TLS_SERVER, &env)
+}
+
+#[test]
+fn tls_accept_turns_an_open_connection_into_tls() {
+    // D470: the server's side of STARTTLS. Both ends talk in plain text
+    // first, then one runs `Tls.accept` and the other `Tls.connect` on the
+    // same connection, and both see the same protocol and cipher.
+    let run = run(
+        "tlsaccept",
+        r#"let greet = (server: Net.server, context: Tls.context): result<string, Error.t> => {
+  let plain = try server->Net.Server.accept
+  let _ = try plain->Net.Socket.read
+  try plain->Net.Socket.write(Bytes.fromString("go ahead"))
+  let s = try Tls.accept(~socket=plain, ~context)
+  let heard = (try s->Tls.Socket.read)->Option.getOr(Bytes.alloc(0))
+  try s->Tls.Socket.write(heard)
+  s->Tls.Socket.end
+  let c = s->Tls.Socket.getCipher
+  Ok(`${c.name} ${c.standardName} ${c.version} ${s->Tls.Socket.getProtocol}`)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.at(0)->Option.getOr(".")
+  let file = (name: string): result<string, Error.t> => Fs.readText(`${dir}/${name}`)->Error.context(name)
+  let context = try Tls.createSecureContext(~key=try file("server-key.pem"), ~cert=try file("server.pem"))
+  let ca = try file("ca.pem")
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = server->Net.Server.address.port
+  let client = (): result<string, Error.t> => {
+    let plain = try Net.connect(~host="127.0.0.1", ~port)
+    try plain->Net.Socket.write(Bytes.fromString("STARTTLS"))
+    let _ = try plain->Net.Socket.read
+    let s = try Tls.connect(~host="localhost", ~port, ~socket=plain, ~ca)
+    try s->Tls.Socket.write(Bytes.fromString("secret"))
+    let heard = (try s->Tls.Socket.read)->Option.getOr(Bytes.alloc(0))
+    let c = s->Tls.Socket.getCipher
+    Ok(`${try heard->Bytes.toString} ${c.name} ${c.version}`)
+  }
+  let (theirs, ours) = Task.both(() => greet(server, context), client)
+  Console.log(try theirs)
+  Console.log(try ours)
+  // A client that does not speak TLS.
+  let (refused, _) = Task.both(
+    (): result<Tls.socket, Error.t> => {
+      let plain = try server->Net.Server.accept
+      Ok(try Tls.accept(~socket=plain, ~context))
+    },
+    (): result<unit, Error.t> => {
+      let plain = try Net.connect(~host="127.0.0.1", ~port)
+      try plain->Net.Socket.write(Bytes.fromString("EHLO there, no TLS here"))
+      let _ = plain->Net.Socket.read
+      Ok()
+    },
+  )
+  Console.log(refused->Result.isError)
+  Ok()
+}
+"#,
+        &[&tls_dir()],
+    );
+    assert_eq!(run.stderr, "", "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+TLS_AES_256_GCM_SHA384 TLS_AES_256_GCM_SHA384 TLSv1.3 TLSv1.3
+secret TLS_AES_256_GCM_SHA384 TLSv1.3
+true
+"
+    );
+    assert_eq!(run.status, 0);
 }
 
 #[test]

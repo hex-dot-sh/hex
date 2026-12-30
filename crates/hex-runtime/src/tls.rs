@@ -846,6 +846,99 @@ pub unsafe extern "C" fn hex_tls_serve(
     })
 }
 
+/// `Tls.accept`: the server's side of TLS over the open `Net` socket
+/// `socket`, after its handshake, within the socket's timeout; empty with
+/// the failure recorded otherwise.
+///
+/// # Safety
+///
+/// `socket` must be a live `Net` socket and `context` a live context.
+#[no_mangle]
+pub unsafe extern "C" fn hex_tls_accept(
+    socket: *const Header,
+    context: *const Header,
+) -> *mut Header {
+    let conn = match rustls::ServerConnection::new(config_of(context)) {
+        Ok(c) => Connection::Server(c),
+        Err(e) => {
+            set_last(HANDSHAKE, e.to_string());
+            return empty_tls();
+        }
+    };
+    let tls = TlsSocket {
+        net: inner_of::<Socket>(socket),
+        conn: Some(Mutex::new(conn)),
+    };
+    match drive(&tls, "accept", tls.net.deadline(), |conn, stream| {
+        handshake(conn, stream)
+    }) {
+        Step::Ready(_) => {
+            crate::net::ok();
+            handle(Arc::new(tls), drop_tls)
+        }
+        _ => empty_tls(),
+    }
+}
+
+/// What the handshake of `socket` chose, as Node names it: 0 the protocol
+/// (`TLSv1.3`), 1 the cipher as OpenSSL names it and 2 as the standard
+/// does. Empty without a connection.
+///
+/// # Safety
+///
+/// `socket` must be a live TLS socket.
+#[no_mangle]
+pub unsafe extern "C" fn hex_tls_chosen(socket: *const Header, field: i64) -> *mut Header {
+    let tls = inner_of::<TlsSocket>(socket);
+    let (version, suite) = tls.lock().map_or((None, None), |c| {
+        (c.protocol_version(), c.negotiated_cipher_suite())
+    });
+    let value = match field {
+        0 => match version {
+            Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
+            Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
+            _ => "",
+        },
+        _ => suite.map_or("", |s| cipher_names(s.suite())[field as usize - 1]),
+    };
+    text(value)
+}
+
+/// The names of `suite`: OpenSSL's and the standard's.
+fn cipher_names(suite: rustls::CipherSuite) -> [&'static str; 2] {
+    use rustls::CipherSuite as C;
+    match suite {
+        C::TLS13_AES_128_GCM_SHA256 => ["TLS_AES_128_GCM_SHA256"; 2],
+        C::TLS13_AES_256_GCM_SHA384 => ["TLS_AES_256_GCM_SHA384"; 2],
+        C::TLS13_CHACHA20_POLY1305_SHA256 => ["TLS_CHACHA20_POLY1305_SHA256"; 2],
+        C::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => [
+            "ECDHE-ECDSA-AES128-GCM-SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        ],
+        C::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => [
+            "ECDHE-ECDSA-AES256-GCM-SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        ],
+        C::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => [
+            "ECDHE-ECDSA-CHACHA20-POLY1305",
+            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        ],
+        C::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => [
+            "ECDHE-RSA-AES128-GCM-SHA256",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        ],
+        C::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => [
+            "ECDHE-RSA-AES256-GCM-SHA384",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        ],
+        C::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => [
+            "ECDHE-RSA-CHACHA20-POLY1305",
+            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        ],
+        _ => [""; 2],
+    }
+}
+
 /// Just enough of X.509 (RFC 5280) for `getPeerCertificate`.
 mod x509 {
     /// One DER element: its tag and its contents.

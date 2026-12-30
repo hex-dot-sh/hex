@@ -1,10 +1,14 @@
-// Dns: name lookup like Node's `dns.lookup` (stdlib §5, D94), through the
-// system's resolver, as a blocking call, so `/etc/hosts` and the
-// system's settings apply.
+// Dns: name lookup like Node's `dns` (stdlib §5, D94, D470).
+// `Dns.lookup` goes through the system's resolver, as a blocking call, so
+// `/etc/hosts` and the system's settings apply. `Dns.resolve4` and the
+// others ask the name servers themselves, over `Dgram` and, for an answer
+// that does not fit a datagram, `Net`.
 
 /***
-Name lookup, as Node's `dns.lookup`, through the system's resolver, so
-`/etc/hosts` and the system's settings apply.
+Name lookup, as Node's `dns`. `lookup` goes through the system's resolver, so
+`/etc/hosts` and the system's settings apply. `resolve4`, `resolve6`,
+`resolveMx`, `resolveTxt` and `reverse` ask a name server for the records of a
+name.
 
 ## Examples
 
@@ -80,4 +84,545 @@ pub let lookup = (host: string): result<lookupAddress, Net.netError> => {
   | Some(a) => Ok(a)
   | None => Error(Net.NotFound(`getaddrinfo ENOTFOUND ${host}`))
   }
+}
+
+/** A mail server of a domain (`Dns.resolveMx`); the lowest `priority` is tried first. */
+pub type mxRecord = {exchange: string, priority: int}
+
+// The numbers of the record types asked for (RFC 1035, RFC 3596).
+let typeA = 1
+let typePtr = 12
+let typeMx = 15
+let typeTxt = 16
+let typeAaaa = 28
+
+// How often every name server is asked before giving up, as c-ares does for
+// Node, and how long the first answer may take. Each round waits twice as
+// long as the one before it.
+let rounds = 4
+let firstWait = 2000
+
+// The largest answer a name server may send in one datagram.
+let datagramSize = 1232
+
+/**
+`getServers()` returns the addresses of the name servers in `/etc/resolv.conf`, as Node's `dns.getServers()`, or `127.0.0.1` when it names none.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("/etc/resolv.conf", "search lan\nnameserver 192.0.2.1\n")])
+let (servers, _) = Fs.withMemory(files, () => Dns.getServers())
+servers == ["192.0.2.1"]
+let (none, _) = Fs.withMemory(Map.make(), () => Dns.getServers())
+none == ["127.0.0.1"]
+```
+*/
+pub let getServers = (): array<string> => {
+  let text = Fs.readText("/etc/resolv.conf")->Result.getOr("")
+  let mut servers = []
+  for line in text->String.split("\n") {
+    let words =
+      line
+      ->String.replaceAll("\t", " ")
+      ->String.split(" ")
+      ->Array.filter(w => w != "")
+    switch (words->Array.at(0), words->Array.at(1)) {
+    | (Some("nameserver"), Some(address)) => servers->Array.push(address)
+    | _ => ()
+    }
+  }
+  if Array.length(servers) == 0 { ["127.0.0.1"] } else { servers }
+}
+
+// The address and port of a server written as Node's `setServers` takes it:
+// `192.0.2.1`, `192.0.2.1:53`, `2001:db8::1` or `[2001:db8::1]:53`.
+let serverAddress = (server: string): (string, int) => {
+  let port = (text: string): int => Int.parse(text)->Option.getOr(53)
+  if server->String.startsWith("[") {
+    let parts = server->String.replaceAll("[", "")->String.split("]")
+    let after = parts->Array.at(1) ?? ""
+    (parts->Array.at(0) ?? "", port(after->String.replaceAll(":", "")))
+  } else {
+    switch server->String.split(":") {
+    | [host, number] => (host, port(number))
+    | _ => (server, 53)
+    }
+  }
+}
+
+// `name` without the dot that may end a full name.
+let withoutDot = (name: string): string =>
+  if name->String.endsWith(".") {
+    name->String.slice(0, String.length(name) - 1) ?? name
+  } else {
+    name
+  }
+
+// Whether Node asks for a name with the byte `c`: a letter, a digit, or
+// one of `*-/_`.
+let isNameByte = (c: int): bool =>
+  c >= 48 && c <= 57
+    || c >= 65 && c <= 90
+    || c >= 97 && c <= 122
+    || c == 42
+    || c == 45
+    || c == 47
+    || c == 95
+
+// The question for the records of `kind` of `name`, or `None` when `name`
+// cannot be asked for. The EDNS record at the end allows an answer of
+// `datagramSize` bytes in one datagram (RFC 6891).
+let question = (id: int, name: string, kind: int): option<bytes> => {
+  let mut out = Bytes.withCapacity(String.length(name) + 32)
+  let u16 = (n: int): bytes => {
+    let mut b = Bytes.alloc(2)
+    b->Bytes.writeUInt16BE(0, n)
+    b
+  }
+  out->Bytes.append(u16(id))
+  // A query that asks the server to do the whole lookup.
+  for n in [256, 1, 0, 0, 1] { out->Bytes.append(u16(n)) }
+  let start = Bytes.length(out)
+  let whole = withoutDot(name)
+  if whole != "" {
+    for label in whole->String.split(".") {
+      let text = Bytes.fromString(label)
+      let length = Bytes.length(text)
+      if length == 0 || length > 63 { return None }
+      for i in 0 to length - 1 {
+        if !isNameByte(Bytes.unsafeGet(text, i)) { return None }
+      }
+      out->Bytes.push(length)
+      out->Bytes.append(text)
+    }
+  }
+  out->Bytes.push(0)
+  if Bytes.length(out) - start > 255 { return None }
+  for n in [kind, 1] { out->Bytes.append(u16(n)) }
+  out->Bytes.push(0)
+  for n in [41, datagramSize, 0, 0, 0] { out->Bytes.append(u16(n)) }
+  Some(out)
+}
+
+// The name at `start` of `msg` and where the bytes after it begin, or
+// `None` when it is malformed. A name may end in a pointer to an earlier
+// one (RFC 1035, 4.1.4).
+let nameAt = (msg: bytes, start: int): option<(string, int)> => {
+  let mut labels = []
+  let mut at = start
+  let mut after = -1
+  let mut jumps = 0
+  while true {
+    let length = msg->Bytes.get(at) ?? return None
+    if length == 0 {
+      if after < 0 { after = at + 1 }
+      return Some((labels->Array.join("."), after))
+    }
+    if length >= 192 {
+      let low = msg->Bytes.get(at + 1) ?? return None
+      if after < 0 { after = at + 2 }
+      jumps = jumps + 1
+      if jumps > 64 { return None }
+      at = (length - 192) * 256 + low
+    } else if length > 63 || at + 1 + length > Bytes.length(msg) {
+      return None
+    } else {
+      let label = msg->Bytes.slice(at + 1, at + 1 + length)
+      labels
+      ->Array.push(
+        label->Bytes.toString(~encoding=Bytes.Latin1)->Result.getOr(""),
+      )
+      at = at + 1 + length
+    }
+  }
+  None
+}
+
+// What a name server said: the data of the records asked for, as the
+// message and where each one starts and ends in it.
+type answer =
+  | Records(bytes, array<(int, int)>)
+  /** The answer did not fit the datagram. */
+  | Truncated
+  /** The server could not answer: ask another one. */
+  | Refusal(string)
+  /** The answer is final, and an error. */
+  | Failure(string)
+
+// Reads the answer `msg` to a question for `kind`; `None` when it is not
+// the answer to that question or cannot be read.
+let readAnswer = (
+  msg: bytes,
+  asked: bytes,
+  name: string,
+  kind: int,
+): option<answer> => {
+  let id = msg->Bytes.readUInt16BE(0) ?? return None
+  let flags = msg->Bytes.readUInt16BE(2) ?? return None
+  if Some(id) != asked->Bytes.readUInt16BE(0) || flags < 32768 { return None }
+  let code = flags % 16
+  let questions = msg->Bytes.readUInt16BE(4) ?? return None
+  let answers = msg->Bytes.readUInt16BE(6) ?? return None
+  let mut at = 12
+  if questions == 1 {
+    let (theirs, after) = nameAt(msg, at) ?? return None
+    let whole = withoutDot(name)
+    if theirs->String.toLowerCase != whole->String.toLowerCase { return None }
+    if msg->Bytes.readUInt16BE(after) != Some(kind) { return None }
+    at = after + 4
+  } else if code == 0 || questions > 1 {
+    return None
+  }
+  if flags / 512 % 2 == 1 { return Some(Truncated) }
+  switch code {
+  | 0 => ()
+  | 1 => return Some(Failure("EFORMERR"))
+  | 2 => return Some(Refusal("ESERVFAIL"))
+  | 3 => return Some(Failure("ENOTFOUND"))
+  | 4 => return Some(Refusal("ENOTIMP"))
+  | 5 => return Some(Refusal("EREFUSED"))
+  | _ => return Some(Failure("EBADRESP"))
+  }
+  let mut found = []
+  for _ in 1 to answers {
+    let (_, after) = nameAt(msg, at) ?? return None
+    let itsKind = msg->Bytes.readUInt16BE(after) ?? return None
+    let size = msg->Bytes.readUInt16BE(after + 8) ?? return None
+    let start = after + 10
+    if start + size > Bytes.length(msg) { return None }
+    // An alias (CNAME) comes before the records of the name it stands for.
+    if itsKind == kind { found->Array.push((start, start + size)) }
+    at = start + size
+  }
+  Some(
+    if Array.length(found) == 0 {
+      Failure("ENODATA")
+    } else {
+      Records(msg, found)
+    },
+  )
+}
+
+// Asks one server over UDP: the first answer to this question, however many
+// other datagrams come before it.
+let askDatagram = (
+  asked: bytes,
+  host: string,
+  port: int,
+  name: string,
+  kind: int,
+): option<answer> => {
+  let kindOfSocket = if host->String.includes(":") {
+    Dgram.Udp6
+  } else {
+    Dgram.Udp4
+  }
+  let socket = Dgram.createSocket(kindOfSocket)
+  switch socket->Dgram.send(asked, ~port, ~address=host) {
+  | Ok() => ()
+  | Error(_) => return None
+  }
+  while true {
+    switch socket->Dgram.receive {
+    | Ok((msg, from)) =>
+      if from.port == port {
+        switch readAnswer(msg, asked, name, kind) {
+        | Some(a) => return Some(a)
+        | None => ()
+        }
+      }
+    | Error(_) => return None
+    }
+  }
+  None
+}
+
+// Asks one server over TCP, where the message has its length in front.
+let askStream = (
+  asked: bytes,
+  host: string,
+  port: int,
+  name: string,
+  kind: int,
+): option<answer> => {
+  let socket = switch Net.connect(~host, ~port) {
+  | Ok(s) => s
+  | Error(_) => return None
+  }
+  let mut framed = Bytes.alloc(2)
+  framed->Bytes.writeUInt16BE(0, Bytes.length(asked))
+  framed->Bytes.append(asked)
+  switch socket->Net.Socket.write(framed) {
+  | Ok() => ()
+  | Error(_) => return None
+  }
+  let mut got = Bytes.alloc(0)
+  while true {
+    switch socket->Net.Socket.read {
+    | Ok(Some(part)) => got->Bytes.append(part)
+    | _ => return None
+    }
+    switch got->Bytes.readUInt16BE(0) {
+    | Some(size) =>
+      if Bytes.length(got) >= size + 2 {
+        return readAnswer(got->Bytes.slice(2, size + 2), asked, name, kind)
+      }
+    | None => ()
+    }
+  }
+  None
+}
+
+// An error with Node's message, such as `queryTxt ENOTFOUND example.com`.
+let failed = (call: string, code: string, name: string): Net.netError => {
+  let message = `${call} ${code} ${name}`
+  switch code {
+  | "ENOTFOUND" => Net.NotFound(message)
+  | "ETIMEOUT" => Net.TimedOut(message)
+  | _ => Net.Other(message)
+  }
+}
+
+// The records of `kind` of `name`: the message they are in, and where.
+let query = (
+  call: string,
+  name: string,
+  kind: int,
+  servers: option<array<string>>,
+  shown: string,
+): result<(bytes, array<(int, int)>), Net.netError> => {
+  let id = Crypto.randomBytes(2)->Bytes.readUInt16BE(0)->Option.getOr(0)
+  let asked = switch question(id, name, kind) {
+  | Some(q) => q
+  | None => return Error(failed(call, "EBADNAME", shown))
+  }
+  let addresses = switch servers {
+  | Some(given) => given
+  | None => getServers()
+  }->Array.map(serverAddress)
+  let mut last = "ETIMEOUT"
+  let mut wait = firstWait
+  for _ in 1 to rounds {
+    for (host, port) in addresses {
+      let answered = Task.timeout(~ms=wait, () =>
+        switch askDatagram(asked, host, port, name, kind) {
+        | Some(Truncated) => askStream(asked, host, port, name, kind)
+        | other => other
+        })
+      switch answered {
+      | Ok(Some(Records(msg, found))) => return Ok((msg, found))
+      | Ok(Some(Failure(code))) => return Error(failed(call, code, shown))
+      | Ok(Some(Refusal(code))) => last = code
+      | Ok(Some(Truncated)) => last = "EBADRESP"
+      | Ok(None) => last = "ECONNREFUSED"
+      | Error(_) => last = "ETIMEOUT"
+      }
+    }
+    wait = wait * 2
+  }
+  Error(failed(call, last, shown))
+}
+
+// The IPv4 address in the 4 bytes at `at`.
+let address4 = (msg: bytes, at: int): string =>
+  [0, 1, 2, 3]
+  ->Array.map(i => Int.toString(msg->Bytes.get(at + i)->Option.getOr(0)))
+  ->Array.join(".")
+
+// The IPv6 address in the 16 bytes at `at`, in its short form: the longest
+// run of zero groups, the first of equal ones, is `::` (RFC 5952).
+let address6 = (msg: bytes, at: int): string => {
+  let groups = [0, 1, 2, 3, 4, 5, 6, 7]
+  ->Array.map(i => msg->Bytes.readUInt16BE(at + i * 2)->Option.getOr(0))
+  let mut best = (-1, 1)
+  let mut start = -1
+  for i in 0 to 8 {
+    if i < 8 && groups->Array.at(i) == Some(0) {
+      if start < 0 { start = i }
+    } else {
+      let (_, longest) = best
+      if start >= 0 && i - start > longest { best = (start, i - start) }
+      start = -1
+    }
+  }
+  let text = (from: int, to_: int): string =>
+    groups
+    ->Array.slice(from, to_)
+    ->Array.map(g => Int.toString(g, ~radix=16))
+    ->Array.join(":")
+  let (from, length) = best
+  if from < 0 {
+    text(0, 8)
+  } else {
+    `${text(0, from)}::${text(from + length, 8)}`
+  }
+}
+
+/**
+`resolve4(name, ~servers=?)` returns the IPv4 addresses of `name` (its A records), as Node's `dns.resolve4`. It asks `servers`, each an address with an optional port such as `192.0.2.1:53`, or the ones of `getServers()`. A name with no such record is an error with the code `ENODATA`, and a name that does not exist one with `ENOTFOUND`.
+
+## Examples
+
+```hex ignore
+let addresses = Dns.resolve4("example.com")
+```
+*/
+pub let resolve4 = (
+  name: string,
+  ~servers: option<array<string>>=?,
+): result<array<string>, Net.netError> => {
+  let (msg, found) = try query("queryA", name, typeA, servers, name)
+  Ok(found->Array.map(((start, _)) => address4(msg, start)))
+}
+
+/**
+`resolve6(name, ~servers=?)` returns the IPv6 addresses of `name` (its AAAA records), as Node's `dns.resolve6`.
+
+## Examples
+
+```hex ignore
+let addresses = Dns.resolve6("example.com")
+```
+*/
+pub let resolve6 = (
+  name: string,
+  ~servers: option<array<string>>=?,
+): result<array<string>, Net.netError> => {
+  let (msg, found) = try query("queryAaaa", name, typeAaaa, servers, name)
+  Ok(found->Array.map(((start, _)) => address6(msg, start)))
+}
+
+/**
+`resolveMx(name, ~servers=?)` returns the mail servers of `name` (its MX records) in the order of the answer, as Node's `dns.resolveMx`.
+
+## Examples
+
+```hex ignore
+let servers = Dns.resolveMx("example.com")
+```
+*/
+pub let resolveMx = (
+  name: string,
+  ~servers: option<array<string>>=?,
+): result<array<mxRecord>, Net.netError> => {
+  let (msg, found) = try query("queryMx", name, typeMx, servers, name)
+  Ok(found->Array.filterMap(((start, _)) => {
+    let priority = msg->Bytes.readUInt16BE(start) ?? return None
+    let (exchange, _) = nameAt(msg, start + 2) ?? return None
+    Some({exchange, priority})
+  }))
+}
+
+/**
+`resolveTxt(name, ~servers=?)` returns the TXT records of `name`, each as the pieces it was stored in, as Node's `dns.resolveTxt`. Join the pieces of a record to read it.
+
+## Examples
+
+```hex ignore
+let records = Dns.resolveTxt("example.com")
+```
+*/
+pub let resolveTxt = (
+  name: string,
+  ~servers: option<array<string>>=?,
+): result<array<array<string>>, Net.netError> => {
+  let (msg, found) = try query("queryTxt", name, typeTxt, servers, name)
+  Ok(found->Array.map(((start, end)) => {
+    let mut pieces = []
+    let mut at = start
+    while at < end {
+      let length = msg->Bytes.get(at)->Option.getOr(0)
+      let stop = Math.min(at + 1 + length, end)
+      pieces
+      ->Array.push(
+        msg
+        ->Bytes.slice(at + 1, stop)
+        ->Bytes.toString(~encoding=Bytes.Latin1)
+        ->Result.getOr(""),
+      )
+      at = stop
+    }
+    pieces
+  }))
+}
+
+// The name whose PTR records are the names of `ip`, or `None` when `ip` is
+// no address.
+let reverseName = (ip: string): option<string> =>
+  if ip->String.includes(":") {
+    let halves = ip->String.split("::")
+    let groups = (half: option<string>): array<string> =>
+      half->Option.getOr("")->String.split(":")->Array.filter(g => g != "")
+    let front = groups(halves->Array.at(0))
+    let back = groups(halves->Array.at(1))
+    let missing = 8 - Array.length(front) - Array.length(back)
+    let fits = if Array.length(halves) == 2 {
+      missing > 0
+    } else {
+      missing == 0
+    }
+    if !fits { return None }
+    let mut all = front
+    for _ in 1 to missing { all->Array.push("0") }
+    for g in back { all->Array.push(g) }
+    let mut digits = []
+    for g in all {
+      if String.length(g) > 4 { return None }
+      for d in g
+      ->String.padStart(4, "0")
+      ->String.toLowerCase
+      ->String.split("") {
+        if !"0123456789abcdef"->String.includes(d) { return None }
+        digits->Array.push(d)
+      }
+    }
+    Some(`${digits->Array.toReversed->Array.join(".")}.ip6.arpa`)
+  } else {
+    let parts = ip->String.split(".")
+    let valid =
+      Array.length(parts) == 4
+        && parts->Array.every(p =>
+          switch Int.parse(p) {
+          | Some(n) => n >= 0 && n <= 255
+          | None => false
+          })
+    if valid {
+      Some(`${parts->Array.toReversed->Array.join(".")}.in-addr.arpa`)
+    } else {
+      None
+    }
+  }
+
+/**
+`reverse(ip, ~servers=?)` returns the names of the address `ip` (its PTR records), as Node's `dns.reverse`, except that it does not read `/etc/hosts`. An address without a name, and any failure to find it, is an error with the code `ENOTFOUND`.
+
+## Examples
+
+```hex
+switch Dns.reverse("not an address") {
+| Error(e) => Net.code(e) == "EINVAL"
+| Ok(_) => false
+}
+```
+*/
+pub let reverse = (
+  ip: string,
+  ~servers: option<array<string>>=?,
+): result<array<string>, Net.netError> => {
+  let call = "getHostByAddr"
+  let name = switch reverseName(ip) {
+  | Some(n) => n
+  | None => return Error(failed(call, "EINVAL", ip))
+  }
+  // Whatever the name servers say, Node then looks in `/etc/hosts` and ends
+  // with "not found".
+  let (msg, found) = switch query(call, name, typePtr, servers, ip) {
+  | Ok(answer) => answer
+  | Error(_) => return Error(failed(call, "ENOTFOUND", ip))
+  }
+  Ok(found->Array.filterMap(((start, _)) => {
+    let (host, _) = nameAt(msg, start) ?? return None
+    Some(host)
+  }))
 }

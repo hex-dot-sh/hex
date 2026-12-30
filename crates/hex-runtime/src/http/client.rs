@@ -104,8 +104,10 @@ pub(crate) fn too_large() {
     );
 }
 
-/// How many connections are kept per scheme, host and port.
-pub(crate) const MAX_IDLE: usize = 16;
+/// How many connections are kept per scheme, host and port, as Node's agent
+/// (`maxFreeSockets`): fewer than a server has requests at the same time,
+/// and it keeps opening and closing them.
+pub(crate) const MAX_IDLE: usize = 256;
 /// How long a kept connection waits for a request, as Node's agent.
 pub(crate) const IDLE_TIME: Duration = Duration::from_secs(4);
 /// The longest head an answer may have.

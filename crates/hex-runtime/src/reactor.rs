@@ -422,6 +422,20 @@ impl Registration {
     }
 
     fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
+        if deadline <= Instant::now() {
+            // The time is up: no timer, and no trip through the reactor.
+            let mut ready = lock(&self.ready);
+            let flag = if read {
+                &mut ready.readable
+            } else {
+                &mut ready.writable
+            };
+            return if std::mem::take(flag) {
+                Wait::Ready
+            } else {
+                Wait::TimedOut
+            };
+        }
         let timed_out = Arc::new(AtomicBool::new(false));
         let alarm = {
             let (timed_out, ready) = (timed_out.clone(), self.ready.clone());

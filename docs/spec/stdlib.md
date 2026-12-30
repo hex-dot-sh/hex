@@ -176,10 +176,10 @@ pub let main = _ => {
 | Module | Path | Contents | Error type |
 | --- | --- | --- | --- |
 | `Net` | `hex/net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `Net.netError` |
-| `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `Net.netError` |
+| `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver; `Dns.resolve4`, `resolve6`, `resolveMx`, `resolveTxt` and `reverse` ask the name servers of `Dns.getServers()`, or those of `~servers`, over UDP and TCP, with Node's error codes (D470) | `Net.netError` |
 | `Dgram` | `hex/dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `Net.netError` |
-| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling (a request with `connection: close` sends it and gets a connection of its own, as in Node) and redirects; server with router, typed routes, route contracts with a typed client, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
-| `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `Tls.tlsError` |
+| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling (at most 256 idle connections per host, as Node's agent; a request with `connection: close` sends it and gets a connection of its own, as in Node) and redirects; server with router, typed routes, route contracts with a typed client, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
+| `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading; `Tls.accept(~socket, ~context)` turns a connection a server already talks on into TLS, for STARTTLS, and `Tls.Socket.getProtocol` and `getCipher` say what was agreed (D470) | `Tls.tlsError` |
 | `Url` | `hex/url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `Url.urlError` |
 | `Mime` | `hex/mime` | Content types by file name: `Mime.fromPath(path)` gives `option<string>` by the last extension (`text/html`, no parameters; `None` when the small built-in table, about 40 web, image, font, archive, audio and video types, lacks it), `Mime.extension(mime)` the first extension without its dot; pure (D224) | Nothing |
 | `Html` | `hex/html` | Elements as plain functions, text (escaped) and raw; renders straight into a response | Nothing |
@@ -575,7 +575,7 @@ let read: result<session, Jwt.jwtError> =
 - **Key sets:** `Jwt.parseKeySet(text)` reads a JWKS, leaving out the keys it cannot use, as RFC 7517 asks, and `Jwt.keySetToJson(keys)` writes one. `Jwt` fetches nothing: a program gets the text with `Http.fetch` and decides how long to keep it.
 - **Errors** are `Malformed`, `UnknownKey`, `WrongAlgorithm`, `BadSignature`, `Expired`, `NotYetValid`, `WrongIssuer`, `WrongAudience` and `InvalidClaims`.
 
-Below it, `Crypto.P256` has `keyPair`, `sign` (r and s, 64 bytes), `verify`, `verifyDer` (the DER form, as passkeys send it), and `publicKey` and `privateKey` with their `Bytes` (an uncompressed point of 65 bytes, and PKCS#8). `Crypto.Rsa` has `publicKey(~n, ~e)`, for 2048 to 8192 bits, `publicKeyParts` and `verify`, PKCS#1 v1.5 with SHA-256; it makes no keys and no signatures.
+Below it, `Crypto.P256` has `keyPair`, `sign` (r and s, 64 bytes), `verify`, `verifyDer` (the DER form, as passkeys send it), and `publicKey` and `privateKey` with their `Bytes` (an uncompressed point of 65 bytes, and PKCS#8). `Crypto.Rsa` has `publicKey(~n, ~e)`, for 2048 to 8192 bits, `legacyPublicKey`, the same from 1024 bits for protocols that still have such keys, as DKIM (D470), `publicKeyParts` and `verify`, PKCS#1 v1.5 with SHA-256; it makes no keys and no signatures.
 
 ### Databases
 
