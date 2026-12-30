@@ -1,4 +1,4 @@
-//! The `hex` command: new, init, build, dev, test, verify, prof, db, fmt, and
+//! The `hex` command: new, init, build, dev, run, test, verify, prof, db, fmt, and
 //! `lsp`
 //! for editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
@@ -29,6 +29,7 @@ mod new;
 mod package;
 mod prof;
 mod publish;
+mod run;
 mod test;
 mod verify;
 mod version;
@@ -46,6 +47,8 @@ Usage:
   hex build [-p <member>] [--release] [--target t] [<file.hex>]
                                      Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
+  hex run [-p <member>] [<script>] [-- args...]
+                                     Run a script of hex.toml, or list them
   hex test [-p <member>] [-v] [-run <pattern>]
                                      Run the package's tests
   hex verify [--json | --html <dir>] [<Module>...]
@@ -119,6 +122,7 @@ fn run(args: &[String]) -> ExitCode {
         Some(dev::guard::COMMAND) => {
             dev::guard::run().unwrap_or_else(|| unknown(dev::guard::COMMAND))
         }
+        Some("run") => run::run(&args[1..]),
         Some("test") => test::run(&args[1..]),
         Some("verify") => verify::run(&args[1..]),
         Some("prof") => prof::run(&args[1..]),
@@ -137,6 +141,7 @@ fn run(args: &[String]) -> ExitCode {
             Some("add") => cli::help(add::HELP),
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
+            Some("run") => cli::help(run::HELP),
             Some("test") => cli::help(test::HELP),
             Some("verify") => cli::help(verify::HELP),
             Some("prof") => cli::help(prof::HELP),

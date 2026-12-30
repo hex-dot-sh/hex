@@ -1,0 +1,34 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "format!(\"{no_manifest}\\n==\\n{no_scripts}\")"
+---
+$ hex run
+status 2
+-- stdout
+-- stderr
+hex run: run it in a directory with `hex.toml`
+usage: hex run [-p <member>] [<script>] [-- script arguments...]
+run `hex run --help` for more
+
+$ hex run bundle
+status 2
+-- stdout
+-- stderr
+hex run: run it in a directory with `hex.toml`
+usage: hex run [-p <member>] [<script>] [-- script arguments...]
+run `hex run --help` for more
+
+==
+$ hex run
+status 0
+-- stdout
+-- stderr
+hex run: there are no scripts here
+  = help: write one in `hex.toml`: `[scripts]`, then `bundle = "./bundle.sh"` on the next line
+
+$ hex run bundle
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `bundle`
+  = help: write it in `hex.toml`: `[scripts]`, then `bundle = "..."`

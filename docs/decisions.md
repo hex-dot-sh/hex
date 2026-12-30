@@ -13372,3 +13372,120 @@ dijawab D377 (`0.1.0-pre.1`).
   apa-apa di iOS.
 - **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Belum dilihat sebagai
   aplikasi di layar, dan belum di iPhone asli.
+
+## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
+- **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,
+  seperti `scripts` di `package.json`. Fitur ini di luar spec: `hex.toml`
+  menolak `[scripts]` dengan "unknown section", dan `hex run` tidak ada.
+
+  ```toml
+  [scripts]
+  bundle = "cd bundle && hex build && ./bundle"
+  ```
+
+  ```
+  $ hex run bundle
+  ```
+- **Fakta (dicoba 2026-12-30 dengan `hex` 0.0.1 yang terpasang; parsernya
+  sama di `main`):** dependency yang `hex.toml`-nya punya `[scripts]`
+  menggagalkan build pemakainya. Jadi kalau v0.1.0 tidak mengenal bagian itu,
+  paket yang memakainya nanti tidak bisa dipakai siapa pun di v0.1.0.
+- **Pertanyaan 1, arti `hex run`:**
+  - (a) `hex run <nama>` hanya untuk script. Tanpa nama: daftar script.
+  - (b) seperti (a), dan `hex run main.hex` atau `hex run` tanpa nama
+    menjalankan program, seperti `go run` dan `cargo run`.
+  - (c) nama lain untuk script, misalnya `hex task <nama>`, supaya `hex run`
+    bisa berarti "jalankan program".
+  - **Usulan:** (a). `hex run main.hex` dijawab error yang menyebut `hex dev`
+    dan `hex build`, dan nama script tidak boleh memuat titik, jadi bentuk
+    itu masih bisa diberi arti nanti. Yang tertutup hanya `hex run` tanpa
+    nama sebagai "jalankan program"; draf paket `Ui` (T317 di
+    `docs/plan-m8.md`) memakainya dengan arti itu dan perlu disesuaikan.
+- **Pertanyaan 2, shell:**
+  - (a) `/bin/sh -c`, seperti npm di macOS dan Linux.
+  - (b) shell kecil buatan sendiri di dalam `hex`, sama di semua sistem,
+    seperti Deno dan Bun. Butuh dependency atau banyak kode.
+  - (c) tanpa shell: array program dan argumennya. Contoh di atas, dengan
+    `cd` dan `&&`, tidak bisa ditulis.
+  - **Usulan:** (a). `$SHELL` pengguna tidak dipakai, supaya script sama
+    untuk semua orang. Di Linux `sh` sering `dash`, jadi yang ditulis harus
+    POSIX, bukan khusus bash.
+  - **Windows:** ditunda bersama toolchain Windows (D113). Pilihannya waktu
+    itu `cmd` seperti npm (`./bundle` tidak jalan di sana) atau baris
+    tersendiri per sistem. Sekarang nilai script hanya string; bentuk lain
+    adalah error, jadi bisa ditambah nanti.
+- **Pertanyaan 3, kapan:**
+  - (a) lengkap di v0.1.0.
+  - (b) v0.1.0 hanya menerima bagian `[scripts]` tanpa memakainya, dan
+    `hex run` menyusul.
+  - (c) semuanya sesudah v0.1.0.
+  - **Usulan:** (a), tetapi tidak menahan rilis: kalau belum selesai saat
+    v0.1.0 siap, paling sedikit (b) ikut. (c) ditolak karena fakta di atas.
+- **Usulan rincian:**
+  1. **Nama:** huruf ASCII, angka, `-` dan `_`, diawali huruf atau angka.
+     Nilainya string satu baris yang tidak kosong; yang panjang ditulis di
+     file `.sh` atau program Hex. Nama ganda adalah error.
+  2. **Argumen tambahan** sesudah `--`, seperti `hex dev` dan `hex prof`:
+     `hex run bundle -- --sign "Nama Saya"`. Ditambahkan di akhir perintah,
+     masing-masing dikutip, jadi spasi dan `$` sampai apa adanya. Pada
+     `a && b` hanya `b` yang menerimanya. Tanpa `--` adalah error yang
+     menunjukkan bentuk benarnya.
+  3. **Folder kerja:** folder `hex.toml` yang memuat script. `hex run`
+     dipanggil dari folder itu, seperti `hex build`; folder di atasnya tidak
+     dicari.
+  4. **Workspace:** root boleh punya `[scripts]`, juga tanpa `[package]`.
+     Dari root, `hex run x` hanya menjalankan script root, sekali; tidak
+     untuk semua anggota seperti `hex build`. `hex run -p web x` menjalankan
+     script `web` di folder `web`. Anggota tidak mewarisi script root, tetapi
+     errornya menyebut kalau nama itu ada di root atau di anggota lain.
+  5. **Yang dicetak:** perintahnya lebih dulu, `$ cd bundle && ...`, ke
+     stderr, supaya stdout hanya milik script.
+  6. **Status dan sinyal:** proses `hex` digantikan oleh `sh` (`exec`). Jadi
+     status keluar, Ctrl-C, dan SIGTERM persis milik script, tanpa proses
+     `hex` di tengah. Status 1 kalau nama script tidak ada atau `sh` tidak
+     bisa dijalankan, 2 untuk baris perintah yang salah.
+  7. **`hex` di dalam script** adalah `hex` yang sedang jalan: foldernya
+     ditaruh paling depan di `PATH`. Kalau tidak, `target/debug/hex run x`
+     memanggil `hex` lain yang kebetulan terpasang. Akibatnya
+     `.hex-version` (D460) di folder lain yang dimasuki script tidak dibaca.
+     Selebihnya lingkungan diteruskan apa adanya.
+  8. **Tanpa nama:** daftar nama dan perintahnya menurut urutan di
+     `hex.toml`, ke stdout, status 0. Dari root workspace, script anggota
+     ikut ditampilkan dengan `-p`-nya. Tanpa script satu pun: kalimat yang
+     menunjukkan cara menulisnya, juga status 0.
+  9. **Tidak ada script otomatis.** Script hanya jalan lewat `hex run`
+     dengan namanya. Tidak ada `prebuild`, `postinstall` atau hook lain, dan
+     script bernama `build` tidak mengubah `hex build`.
+  10. **Dependency:** scriptnya tidak pernah dijalankan, tidak ditampilkan,
+      dan tidak bisa dipanggil; `-p` hanya menerima anggota workspace. Isi
+      `[scripts]` milik dependency dilewati tanpa diperiksa, jadi bentuk
+      baru di versi nanti tidak merusak pemakai versi lama. Ini tidak
+      mengubah `[native]`: crate Rust milik dependency tetap dibangun Cargo,
+      yang bisa menjalankan kode saat build (`SECURITY.md`).
+- **Batasnya:** paket tidak bisa memberi perintah kepada pemakainya lewat
+  `[scripts]`. Pembungkus aplikasi macOS dari paket `Ui` tetap butuh barisnya
+  di `hex.toml` tiap aplikasi, dan program pembungkusnya di sana juga atau
+  terpasang sendiri.
+- **Pesan error (contoh):**
+
+  ```
+  hex run: there is no script `bundel`
+    = help: did you mean `bundle`?
+
+  hex run: there is no script `bundle` in this folder
+    = help: the member `desktop` has it: `hex run -p desktop bundle`
+
+  hex run: `--sign` is not an option of `hex run`
+    = help: put arguments of the script after `--`: `hex run bundle -- --sign`
+  ```
+- **Pengerjaan:** `[scripts]` di parser `manifest.rs`,
+  `crates/hex-cli/src/run.rs`, bantuan, test, lalu spec (tabel `hex.toml` dan
+  tabel perintah) dan situs. Tanpa dependency baru. `-p` hanya boleh dibaca
+  sebelum `--`; `take_package` sekarang membaca semua argumen.
+- **Nomor:** D461 dipakai dua keputusan di dua branch, jadi D462 dikosongkan
+  untuk salah satunya (semua branch dan worktree diperiksa 2026-12-30).
+- **Keputusan (Damaera, 2026-12-30):** ketiga usulan disetujui: 1 (a), 2 (a),
+  3 (a).
+- **Dibuat:** seperti usulan, dengan test di `crates/hex-cli/tests/scripts.rs`.
+  `parse_dependency` di `manifest.rs` membaca `hex.toml` milik dependency.
+- **Status:** diputuskan dan dibuat; belum di `main`.

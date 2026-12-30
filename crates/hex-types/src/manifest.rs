@@ -131,6 +131,9 @@ pub struct Parsed {
     pub windowed: bool,
     /// `[app]`, if the file has one (D462).
     pub app: Option<AppDecl>,
+    /// `[scripts]`: the commands `hex run` runs by name, in the order of
+    /// the file (D463). Empty from [`parse_dependency`].
+    pub scripts: Vec<(String, String)>,
 }
 
 /// `[app]`: what the program is on a phone, where a program is an app
@@ -269,7 +272,19 @@ pub struct ManifestFile {
 /// Parses `text` of one `hex.toml`. A version dependency is an error: the
 /// registry is not built yet (T104).
 pub fn parse(text: &str) -> Result<Parsed, Vec<Diagnostic>> {
+    parse_with(Parser::new(text))
+}
+
+/// [`parse`] for the manifest of a dependency. Its `[scripts]` are skipped
+/// unread: they are never run, and a form of them this version does not
+/// know must not stop a build that uses the package (D463).
+pub fn parse_dependency(text: &str) -> Result<Parsed, Vec<Diagnostic>> {
     let mut parser = Parser::new(text);
+    parser.dependency = true;
+    parse_with(parser)
+}
+
+fn parse_with(mut parser: Parser) -> Result<Parsed, Vec<Diagnostic>> {
     while parser.i < parser.text.len() {
         parser.skip_ws_and_comments();
         if parser.i >= parser.text.len() {
@@ -522,6 +537,12 @@ fn find_workspace_in(
             continue;
         }
         let file = SourceFile::new(path.display().to_string(), strip_bom(text));
+        // A repository from git is a dependency, its workspace too.
+        let parse = if bound.is_some() {
+            parse_dependency
+        } else {
+            parse
+        };
         let parsed = match parse(file.text()) {
             Ok(parsed) => parsed,
             Err(diagnostics) => return Err(vec![ManifestFile { file, diagnostics }]),
@@ -529,7 +550,7 @@ fn find_workspace_in(
         if parsed.workspace.is_none() {
             continue;
         }
-        let workspace = read_workspace(ancestor.to_path_buf(), file, parsed)?;
+        let workspace = read_workspace(ancestor.to_path_buf(), file, parsed, parse)?;
         // The root is in its workspace, a package or not.
         if ancestor == start || workspace.members.iter().any(|member| member.dir == start) {
             return Ok(Some(workspace));
@@ -543,6 +564,7 @@ fn read_workspace(
     root: PathBuf,
     file: SourceFile,
     parsed: Parsed,
+    parse: fn(&str) -> Result<Parsed, Vec<Diagnostic>>,
 ) -> Result<Workspace, Vec<ManifestFile>> {
     let mut errors = Vec::new();
     let mut members: Vec<Member> = Vec::new();
@@ -1303,7 +1325,7 @@ fn collect_requirements(
             continue;
         };
         let child_file = SourceFile::new(manifest.display().to_string(), strip_bom(text));
-        let Ok(parsed) = parse(child_file.text()) else {
+        let Ok(parsed) = parse_dependency(child_file.text()) else {
             continue;
         };
         let Ok(inherited) = inherit_bounded(
@@ -1611,7 +1633,7 @@ fn walk_deps(
             }
         };
         let child_file = SourceFile::new(manifest.display().to_string(), text);
-        let parsed = match parse(child_file.text()) {
+        let parsed = match parse_dependency(child_file.text()) {
             Ok(parsed) => parsed,
             Err(diagnostics) => {
                 walk.errors.push(ManifestFile {
@@ -2012,6 +2034,7 @@ enum Section {
     Native,
     Build,
     App,
+    Scripts,
     Workspace,
     WorkspaceDependencies,
     /// A section this compiler does not read. Its fields are skipped.
@@ -2047,6 +2070,12 @@ struct Parser<'a> {
     app_icon: Option<String>,
     app_orientation: Option<Orientation>,
     app_files: Vec<String>,
+    /// The manifest of a dependency: see [`parse_dependency`].
+    dependency: bool,
+    opened_scripts: bool,
+    /// Every `[scripts]` name, including lines that were rejected.
+    script_names: Vec<String>,
+    scripts: Vec<(String, String)>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -2117,6 +2146,10 @@ impl<'a> Parser<'a> {
             app_icon: None,
             app_orientation: None,
             app_files: Vec::new(),
+            dependency: false,
+            opened_scripts: false,
+            script_names: Vec::new(),
+            scripts: Vec::new(),
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -2155,6 +2188,7 @@ impl<'a> Parser<'a> {
                 tzdata: self.tzdata.unwrap_or(false),
                 windowed: self.windows_console == Some(false),
                 app,
+                scripts: self.scripts,
             })
         } else {
             Err(self.diagnostics)
@@ -2385,6 +2419,33 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "scripts" {
+            if self.dependency {
+                self.section = Section::Skip;
+            } else if self.opened_scripts {
+                self.error(
+                    "duplicate section `[scripts]`",
+                    span,
+                    "keep a single `[scripts]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_scripts = true;
+                self.section = Section::Scripts;
+            }
+            return;
+        }
+        if name.starts_with("scripts.") {
+            if !self.dependency {
+                self.error(
+                    format!("`[{name}]` is not how a script is written"),
+                    span,
+                    "write `[scripts]` and the script under it, as in `bundle = \"./bundle.sh\"`",
+                );
+            }
+            self.section = Section::Skip;
+            return;
+        }
         if name.starts_with("build.") {
             self.error(
                 format!("`[{name}]` is not how a build setting is written"),
@@ -2422,7 +2483,7 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]`, `[build]`, `[app]`, `[workspace]` and \
+                 `[registry]`, `[native]`, `[build]`, `[app]`, `[scripts]`, `[workspace]` and \
                  `[workspace.dependencies]`",
             );
         }
@@ -2483,6 +2544,10 @@ impl<'a> Parser<'a> {
         }
         if self.section == Section::App {
             self.set_app(&key, key_span);
+            return;
+        }
+        if self.section == Section::Scripts {
+            self.set_script(key, key_span);
             return;
         }
         if let (Some(example), Section::None | Section::Package) =
@@ -3340,6 +3405,50 @@ impl<'a> Parser<'a> {
             files: std::mem::take(&mut self.app_files),
             version: self.version.clone()?,
         })
+    }
+
+    /// `bundle = "cd bundle && hex build"` in `[scripts]` (D463).
+    fn set_script(&mut self, name: String, name_span: Span) {
+        let start = self.i;
+        let errors = self.diagnostics.len();
+        let value = self.string_value_or(
+            "a script is one command line in double quotes, as in `\"hex build --release\"`",
+        );
+        if value.is_none() && self.diagnostics.len() > errors {
+            // The rest of a value that is no string is no second mistake.
+            self.skip_line();
+        } else {
+            self.finish_line();
+        }
+        if !is_binary_name(&name) {
+            self.error(
+                format!("`{name}` cannot name a script"),
+                name_span,
+                "a name has letters, digits, `-` and `_`, and starts with a letter or a digit",
+            );
+            return;
+        }
+        if self.script_names.contains(&name) {
+            self.error(
+                format!("script `{name}` is written twice"),
+                name_span,
+                "keep one of them, or give one another name",
+            );
+            return;
+        }
+        self.script_names.push(name.clone());
+        let Some((command, span)) = value else {
+            return;
+        };
+        if command.trim().is_empty() {
+            self.error(
+                format!("script `{name}` is empty"),
+                Span::new(start as u32, span.end),
+                format!("write the command it runs, or remove `{name}`"),
+            );
+            return;
+        }
+        self.scripts.push((name, command));
     }
 
     fn native_decl(&mut self) -> Option<String> {

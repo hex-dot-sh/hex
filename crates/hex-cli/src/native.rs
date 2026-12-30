@@ -290,7 +290,7 @@ fn read_spec(dir: &Path) -> Result<Option<String>, String> {
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
-    match manifest::parse(&text) {
+    match manifest::parse_dependency(&text) {
         Ok(parsed) => Ok(parsed.native),
         Err(diagnostics) => Err(diagnostics
             .first()
