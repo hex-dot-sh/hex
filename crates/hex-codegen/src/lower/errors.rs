@@ -339,12 +339,16 @@ impl Lowerer<'_> {
             let Some(scheme) = b.cx.checked.def_types.get(&id) else {
                 continue;
             };
-            let Type::Fun(_, ret) = b.cx.unfold(&scheme.ty.clone()) else {
+            // The error of a test that ends in `Ok()` may be any type: it
+            // is `unit`, as that of `main` is.
+            let at: HashMap<TyVar, Type> =
+                (scheme.vars.iter().map(|var| (*var, Type::unit()))).collect();
+            let Type::Fun(_, ret) = b.cx.unfold(&substitute(&scheme.ty, &at)) else {
                 continue;
             };
             let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
             // The test as a closure, as when it is named as a value.
-            let instance = b.cx.instance(id, HashMap::new(), span);
+            let instance = b.cx.instance(id, at, span);
             let stored = b.cx.ty(&ret, span);
             let code = b.cx.function_code(instance, &[], stored);
             let address = b.let_(U64, Value::FuncAddr(code));

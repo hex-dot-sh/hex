@@ -1028,7 +1028,7 @@ impl Builder<'_, '_> {
             return Vec::new();
         };
         let mut subst = HashMap::new();
-        super::bind(ret, &self.cx.unfold(ty), &mut subst);
+        self.cx.bind(ret, ty, &mut subst);
         params
             .iter()
             .map(|p| hex_types::types::substitute(&p.ty, &subst))

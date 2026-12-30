@@ -34107,3 +34107,350 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
          [done] Failed(done, 1) Some(done) Finished(done)\nfalse false false false\n"
     );
 }
+
+#[test]
+fn an_alias_of_a_library_type_is_that_type_in_the_library() {
+    // The type of the element was taken from the first parameter of the
+    // alias: a `queue<int>` was sorted as an `array<int>`, and its pairs
+    // read as numbers.
+    let queue = run(
+        "aliasqueue",
+        r#"opaque type queue<'a> = array<(string, 'a)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut q: queue<int> = [(long(3), 3), (long(1), 1), (long(2), 2)]
+  let old = q
+  q->Array.sort(((_, a), (_, b)) => compare(a, b))
+  Console.log(q)
+  let last = q->Array.pop
+  Console.log(last)
+  Console.log((q, old))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(queue.stderr, "");
+    insta::assert_snapshot!(queue.stdout, @r#"
+[("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2), ("text that is long enough for the heap 3", 3)]
+Some(("text that is long enough for the heap 3", 3))
+([("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2)], [("text that is long enough for the heap 3", 3), ("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2)])
+"#);
+    let seen = run(
+        "aliasseen",
+        r#"opaque type seen<'a> = Set.t<('a, int)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut s: seen<int> = Set.fromArray([(1, 1), (2, 2)])
+  s->Set.add((1, 1))
+  s->Set.add((3, 3))
+  Console.log(Set.values(s))
+  Console.log(s->Set.delete((2, 2)))
+  Console.log(Set.values(s))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(seen.stderr, "");
+    insta::assert_snapshot!(seen.stdout, @r#"
+[(1, 1), (2, 2), (3, 3)]
+true
+[(1, 1), (3, 3)]
+"#);
+    let inbox = run(
+        "aliasinbox",
+        r#"opaque type inbox<'a> = Channel.receiver<('a, string)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let (tx, rx) = Channel.bounded(3)
+  let r: inbox<float> = rx
+  tx->Channel.send((0.5, long(1)))
+  tx->Channel.send((1.5, long(2)))
+  for (x, y) in r {
+    Console.log((x, y))
+    if x == 1.5 { break }
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(inbox.stderr, "");
+    insta::assert_snapshot!(inbox.stdout, @r#"
+(0.5, "text that is long enough for the heap 1")
+(1.5, "text that is long enough for the heap 2")
+"#);
+    // Without a parameter `Array.reverse` and `Set.clear` had no type.
+    let names = run(
+        "aliasnames",
+        r#"opaque type names = array<string>
+opaque type words = Set.t<string>
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut n: names = ["b", "a"]
+  n->Array.reverse
+  Console.log(n)
+  let mut w: words = Set.fromArray(["a", "b"])
+  w->Set.clear
+  Console.log(Set.size(w))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(names.stderr, "");
+    insta::assert_snapshot!(names.stdout, @r#"
+["a", "b"]
+0
+"#);
+}
+
+#[test]
+fn an_alias_of_a_library_type_is_shown_as_that_type() {
+    // A map behind an alias was shown as the record it is made of, and
+    // compared by the order of its keys.
+    let map = run(
+        "aliasmap",
+        r#"opaque type table = Map.t<string, int>
+opaque type names = Set.t<string>
+type holds = {t: table}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: table = Map.fromEntries([("a", 1), ("b", 2)])
+  let b: table = Map.fromEntries([("b", 2), ("a", 1)])
+  let s: names = Set.fromArray(["x", "y"])
+  let t: names = Set.fromArray(["y", "x"])
+  Console.log(`${a} ${s}`)
+  Console.log(`${[a]} ${[s]} ${Some(a)} ${{t: a}}`)
+  Console.log(`${a == b} ${[a] == [b]} ${{t: a} == {t: b}} ${s == t} ${[s] == [t]}`)
+  Console.log(`${hash([a]) == hash([b])} ${hash([s]) == hash([t])} ${hash(a) == hash(b)}`)
+  Console.log(a)
+  Console.log(s)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(map.stderr, "");
+    insta::assert_snapshot!(map.stdout, @r#"
+Map.fromEntries([("a", 1), ("b", 2)]) Set.fromArray(["x", "y"])
+[Map.fromEntries([("a", 1), ("b", 2)])] [Set.fromArray(["x", "y"])] Some(Map.fromEntries([("a", 1), ("b", 2)])) {t: Map.fromEntries([("a", 1), ("b", 2)])}
+true true true true true
+true true true
+Map.fromEntries([("a", 1), ("b", 2)])
+Set.fromArray(["x", "y"])
+"#);
+    let others = run(
+        "aliasothers",
+        r#"opaque type ttl = Duration.t
+opaque type js = Json.t
+opaque type sh = Shared.t<int>
+opaque type sm = SharedMap.t<string, int>
+opaque type tx = Channel.sender<string>
+opaque type when = Time.t
+opaque type d = Date.t
+opaque type e = Error.t
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: ttl = Duration.seconds(5)
+  let b: js = Json.object([("k", Json.int(1))])
+  let c: sh = Shared.make(4)
+  let m: sm = SharedMap.make()
+  let (t, _r): (tx, Channel.receiver<string>) = Channel.bounded(1)
+  let e: e = Error.make("bad")
+  Console.log(`${[a]} ${[Duration.seconds(5)]}`)
+  Console.log(`${[b]} ${[Json.object([("k", Json.int(1))])]}`)
+  Console.log(`${[c]} ${[Shared.make(4)]}`)
+  Console.log(`${[t]}`)
+  Console.log(`${[e]}`)
+  Console.log(String.length(`${[m]}`))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(others.stderr, "");
+    insta::assert_snapshot!(others.stdout, @r#"
+[5s] [5s]
+[{"k":1}] [{"k":1}]
+[<Shared>] [<Shared>]
+[<Channel.sender>]
+[bad]
+13
+"#);
+}
+
+#[test]
+fn an_alias_of_a_function_type_is_a_function() {
+    // A top-level function with such a type had no parameters.
+    let rules = run(
+        "aliasrules",
+        r#"type user = {name: string, age: int}
+opaque type rule = user => bool
+opaque type map<'a, 'b> = array<'a> => array<'b>
+opaque type unary = int => int
+type align = Center(int) | Left
+opaque type make = int => align
+let old: rule = u => u.age > 18
+let both: rule = u => {
+  let small: rule = u => u.age < 100
+  small(u) && old(u)
+}
+let ages: map<user, int> = us => Array.map(us, u => u.age)
+let id: map<'a, 'a> = us => us
+let rec fact: unary = n => if n <= 1 { 1 } else { n * fact(n - 1) }
+let center: make = Center
+let f: unary = n => {
+  let k = n + 1
+  if k > 3 { return 0 }
+  k
+}
+let pairs: array<(rule, string)> = [(old, "old"), (u => u.name == "x", "x")]
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let u = {name: "x", age: 20}
+  Console.log((old(u), both(u), ages([u, u]), fact(5), center(3), f(1), f(5)))
+  Console.log((id([1, 2]), id(["a"])))
+  Console.log(Array.filter([u, {name: "y", age: 3}], old))
+  for (rule, name) in pairs { Console.log((name, rule(u))) }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(rules.stderr, "");
+    insta::assert_snapshot!(rules.stdout, @r#"
+(true, true, [20, 20], 120, Center(3), 2, 0)
+([1, 2], ["a"])
+[{name: "x", age: 20}]
+("old", true)
+("x", true)
+"#);
+}
+
+#[test]
+fn hex_test_with_aliases_of_two_files() {
+    // A generic function of one file got the aliases of two, and each is a
+    // number only in its own: no file saw both, and the program was refused.
+    // An alias of a test file is seen through there. The error of a test
+    // that nothing decides is `unit`, as that of `main` is.
+    let run = hex_test(
+        "aliasfiles",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/A.hex", r#"pub opaque type money = int
+pub type two<'a, 'b> = Two('a, 'b)
+impl Show for two<'a, 'b> where 'a: Num, 'b: Num = {
+  let show = q => switch q { | Two(a, b) => {
+    let _ = (a + a, b + b)
+    "two numbers" } }
+}
+let say = (x: 'c): string where 'c: Show => `the value ${x}`
+pub let both = (x: 'b): string where 'b: Num => {
+  let m: money = 5
+  say(Two(m, x))
+}
+"#),
+            ("src/B.hex", "pub opaque type price = int\npub let go = () => {\n  let p: price = 3\n  A.both(p)\n}\n"),
+            (
+                "src/B.test.hex",
+                r#"opaque type why = string
+let f = (): result<unit, why> => Error("c")
+let testAlias = () => Test.equal(f(), Error("c"))
+let testBoth = () => Test.equal(go(), "the value two numbers")
+let testOpen = (): result<unit, 'e> => Ok()
+let testShown = (): result<unit, 'e> where 'e: Show => Ok()
+let testNone = () => if go() == "" { Error(None) } else { Ok() }
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    let bad = hex_test(
+        "aliasnumtest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/A.hex", "pub let one = 1\n"),
+            (
+                "src/A.test.hex",
+                "let testNum = (): result<unit, 'e> where 'e: Num => Ok()\n",
+            ),
+        ],
+        &[],
+    );
+    assert!(
+        bad.stderr.contains("the test `testNum` must take nothing"),
+        "{}",
+        bad.stderr
+    );
+}
+
+#[test]
+fn a_case_that_cannot_be_is_not_checked_by_its_shape() {
+    // The count checker knew that `z` holds two strings and not of which
+    // constructor, and took the case for one string to be wrong.
+    let run = run(
+        "twoshapes",
+        r#"type v = Wrap(string) | Pair(string, string) | Three(string, string)
+let run = () => {
+  let z = Some(Pair("a", "c")) ?? Three("b", "d")
+  switch z {
+  | Wrap(p) => Console.log(p)
+  | Pair(p, _) => Console.log(p)
+  | Three(p, _) => Console.log(p)
+  }
+}
+pub let main = (_: array<string>): result<unit, string> => {
+  run()
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "a\n");
+}
+
+#[test]
+fn http_test_leaves_no_file_of_a_form() {
+    // A form's files went when its answer had gone out; a request of
+    // `Http.test` whose task is cancelled, or beside a panic, has no answer.
+    let dir = workdir("formleftfiles").join("tmp");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.to_str().unwrap();
+    let source = r#"pub let main = (args: array<string>): result<unit, string> => {
+  let dir = args->Array.at(0)->Option.getOr("/tmp")
+  let app: Http.router<Http.httpError> = Http.router()->Http.post("/up/:ms", req => {
+    let form = try req->Http.Request.formData
+    Task.sleep(~ms=Int.parse(Http.param(req, "ms"))->Option.getOr(0))
+    if Http.param(req, "ms") == "1" { panic("on purpose") }
+    Ok(Http.text(`${form->Form.getFile("doc")->Option.map(f => f.size)}`)) })
+  let body = `--zz\u{d}\ncontent-disposition: form-data; name="doc"; filename="a.bin"\u{d}\ncontent-type: application/octet-stream\u{d}\n\u{d}\n${String.repeat("x", 100000)}\u{d}\n--zz--\u{d}\n`
+  let req = (ms: int): Http.request => Http.Request.post(`/up/${ms}`, ~body, ~headers=[("content-type", "multipart/form-data; boundary=zz")])
+  let left = (what: string): unit => switch Fs.readDir(dir) { | Ok(l) => Console.log(`${what}: ${Array.length(l)} left`) | Error(e) => Console.log(`${e}`) }
+  let a = Http.test(app, req(0))
+  left(`answered ${a.status}`)
+  let b = Http.test(app, req(1))
+  left(`panicked ${b.status}`)
+  let c = Task.timeout(~ms=100, () => Http.test(app, req(3000)))
+  left(`time limit ${c->Result.isError}`)
+  let d = Task.isolate(() => Task.scope(s => { s->Task.spawn(() => { let _ = Http.test(app, req(3000)) })
+    Task.sleep(~ms=100)
+    panic("beside it") }))
+  left(`a panic beside it ${d->Result.isError}`)
+  Ok()
+}
+"#;
+    let run = run_with_env("formleft", source, &[dir], &[("TMPDIR", dir)]);
+    assert_eq!(
+        run.stdout,
+        "answered 200: 0 left\npanicked 500: 0 left\ntime limit true: 0 left\n\
+         a panic beside it true: 0 left\n"
+    );
+}

@@ -42,6 +42,9 @@ use crate::{Checked, Conversion};
 pub use concrete::Concrete;
 use traits::{implied, too_large, Asked, Has, Lacking};
 
+/// In place of a file: where every `opaque` alias is seen as in its own.
+const EVERY_FILE: u32 = u32::MAX;
+
 /// How many problems are reported: one mistake shows in many places.
 const LIMIT: usize = 10;
 
@@ -125,6 +128,8 @@ struct Recheck<'a> {
     /// are its own ([`AttrRecord::types`]).
     attribute: Option<&'a AttrRecord>,
     out: Vec<Diagnostic>,
+    /// Where the test files are, whose items are their module's.
+    tests: Vec<(Span, u32)>,
 }
 
 impl<'a> Recheck<'a> {
@@ -144,6 +149,10 @@ impl<'a> Recheck<'a> {
             returns: Vec::new(),
             attribute: None,
             out: Vec::new(),
+            tests: (res.files.iter())
+                .filter(|loaded| crate::loader::is_test_file(loaded.file.name()))
+                .map(|loaded| (loaded.file.full_span(), loaded.id))
+                .collect(),
         }
     }
 
@@ -159,8 +168,18 @@ impl<'a> Recheck<'a> {
         let DeclBody::Alias(body) = &decl.body else {
             return None;
         };
-        (!decl.opaque || self.res.def(*id).file == self.file)
+        (!decl.opaque || self.file == EVERY_FILE || self.home(*id) == self.file)
             .then(|| substitute(body, &decl.args_map(args)))
+    }
+
+    /// The file that sees through the `opaque` alias `id`: where it is
+    /// declared, which for one in a test file is not its module's.
+    fn home(&self, id: DefId) -> u32 {
+        let def = self.res.def(id);
+        let holds = |(within, _): &&(Span, u32)| {
+            (def.span).is_some_and(|at| within.start <= at.start && at.end <= within.end)
+        };
+        (self.tests.iter().find(holds)).map_or(def.file, |(_, file)| *file)
     }
 
     /// `ty` with every alias at its top expanded.
@@ -221,6 +240,34 @@ impl<'a> Recheck<'a> {
                 (None, Some(used)) => self.fits_in(general, vars, &used, map, depth - 1),
                 (None, None) => false,
             },
+        }
+    }
+
+    /// [`Recheck::fits`] for the type `general` that an `impl` is for. An
+    /// `opaque` alias has the `impl`s written for it, and what it stands for
+    /// has its own, in its file too; only two types for one variable of the
+    /// `impl` are one type where the file sees that they are.
+    fn is_for(&self, general: &Type, vars: &[TyVar], used: &Type, map: &mut Map) -> bool {
+        let mut all = |xs: &[Type], ys: &[Type]| {
+            xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.is_for(x, vars, y, map))
+        };
+        match (general, used) {
+            (Type::Var(v), _) if vars.contains(v) => match map.get(v).cloned() {
+                Some(known) => self.same(&known, used),
+                None => {
+                    map.insert(*v, used.clone());
+                    true
+                }
+            },
+            (Type::Var(a), Type::Var(b)) => a == b,
+            (Type::Con(a, xs), Type::Con(b, ys)) => a == b && all(xs, ys),
+            (Type::Tuple(xs), Type::Tuple(ys)) => all(xs, ys),
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                pair_params(ps, qs).is_some_and(|pairs| {
+                    (pairs.into_iter()).all(|(p, q)| self.is_for(p, vars, q, map))
+                }) && self.is_for(r, vars, s, map)
+            }
+            _ => false,
         }
     }
 
@@ -815,37 +862,30 @@ impl<'a> Recheck<'a> {
             return Ok(());
         }
         let mut found = None;
-        let mut by = |ty: &Type| {
-            self.checked.impls.iter().any(|record| {
-                let mut vars = Vec::new();
-                collect_vars(&record.for_type, &mut vars);
-                let mut map = Map::new();
-                if record.trait_def != t || !self.fits(&record.for_type, &vars, ty, &mut map) {
-                    return false;
-                }
-                let mut decided = Map::new();
-                let mut all = map.clone();
-                let fits = (args.iter().zip(&record.args)).all(|(wanted, given)| {
-                    // A variable of the `impl` that only its trait's
-                    // arguments have is any type with what its `where` asks.
-                    let given = substitute(given, &map);
-                    let mut rest = Vec::new();
-                    collect_vars(&given, &mut rest);
-                    rest.retain(|v| !self.quantified.contains(v));
-                    self.fits(wanted, open, &given, &mut decided)
-                        || self.fits(&given, &rest, wanted, &mut all)
-                });
-                if fits {
-                    found = Some(self.conditions(record, &all, asked));
-                }
-                fits
-            })
-        };
-        if !by(ty) {
-            if let Some(ty) = self.unfold(ty) {
-                by(&ty);
+        (self.checked.impls.iter()).any(|record| {
+            let mut vars = Vec::new();
+            collect_vars(&record.for_type, &mut vars);
+            let mut map = Map::new();
+            if record.trait_def != t || !self.is_for(&record.for_type, &vars, ty, &mut map) {
+                return false;
             }
-        }
+            let mut decided = Map::new();
+            let mut all = map.clone();
+            let fits = (args.iter().zip(&record.args)).all(|(wanted, given)| {
+                // A variable of the `impl` that only its trait's
+                // arguments have is any type with what its `where` asks.
+                let given = substitute(given, &map);
+                let mut rest = Vec::new();
+                collect_vars(&given, &mut rest);
+                rest.retain(|v| !self.quantified.contains(v));
+                self.fits(wanted, open, &given, &mut decided)
+                    || self.fits(&given, &rest, wanted, &mut all)
+            });
+            if fits {
+                found = Some(self.conditions(record, &all, asked));
+            }
+            fits
+        });
         found.unwrap_or_else(lacks)
     }
 

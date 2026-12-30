@@ -1428,6 +1428,11 @@ impl Checker<'_> {
                         !self.res.stdlib_files.contains(&file)
                             && package(file) == here
                             && self.res.user_derive_of(t).is_some()
+                            // `@deriving` is for a record or a variant.
+                            && !matches!(
+                                self.out.types.get(id).map(|decl| &decl.body),
+                                Some(DeclBody::Alias(_))
+                            )
                     }
                     _ => false,
                 };

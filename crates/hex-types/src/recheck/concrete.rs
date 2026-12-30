@@ -7,12 +7,12 @@
 //! function whose `where` asks for `Hash` gets a type that has it, or the
 //! code for it reads something else as a hash.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use super::traits::Asked;
-use super::Recheck;
+use super::{Recheck, EVERY_FILE};
 use crate::resolve::{DefId, Resolution};
-use crate::types::{collect_vars, substitute, DeclBody, Scheme, Trait, TyVar, Type};
+use crate::types::{collect_vars, substitute, Scheme, Trait, TyVar, Type};
 use crate::Checked;
 
 /// Which traits the types have that a program makes code for.
@@ -55,7 +55,7 @@ impl<'a> Concrete<'a> {
             .filter(|v| !map.contains_key(v))
             .collect();
         let built_in = (scheme.bounds.iter())
-            .flat_map(|(var, traits)| traits.minimal().map(move |t| (var, t)))
+            .flat_map(|(var, traits)| traits.iter().map(move |t| (var, t)))
             .filter_map(|(var, t)| Some((map.get(var)?, t)));
         for (ty, t) in built_in {
             if let Some(told) = self.without(ty, t) {
@@ -85,24 +85,11 @@ impl<'a> Concrete<'a> {
         None
     }
 
-    /// What `has` says is missing in the eyes of every file: one may see
-    /// what an `opaque` alias of its own stands for, and the types may
-    /// come from there.
+    /// What `has` says is missing: each `opaque` alias has what it has in
+    /// its own file, as the type may be made in code of several.
     fn lacks<L>(&mut self, has: impl Fn(&Recheck<'_>) -> Result<(), L>) -> Option<L> {
-        self.recheck.file = u32::MAX;
-        let lacking = has(&self.recheck).err()?;
-        let (res, checked) = (self.recheck.res, self.recheck.checked);
-        let files: BTreeSet<u32> = (checked.types.iter())
-            .filter(|(_, decl)| decl.opaque && matches!(decl.body, DeclBody::Alias(_)))
-            .map(|(id, _)| res.def(*id).file)
-            .collect();
-        for file in files {
-            self.recheck.file = file;
-            if has(&self.recheck).is_ok() {
-                return None;
-            }
-        }
-        Some(lacking)
+        self.recheck.file = EVERY_FILE;
+        has(&self.recheck).err()
     }
 
     fn told(&self, ty: &Type, name: &str, lacking: &super::Lacking) -> String {

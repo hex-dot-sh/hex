@@ -58,7 +58,13 @@ impl Fact {
         }
     }
 
-    /// Whether what has this has `other` too.
+    /// Whether what is known to have this has `other` too.
+    ///
+    /// A type with an `impl Ord` of its own may have no `Eq`. But what is
+    /// known to have `Ord` has it from a `where`, which gives it `Eq` too, or
+    /// is part of such a type that has both by its structure: one with its
+    /// own `Eq` alone has no `Ord`. What is wanted is another matter
+    /// ([`asked_by`]).
     fn gives(&self, other: &Fact) -> bool {
         self.ty == other.ty
             && match (&self.has, &other.has) {
@@ -75,12 +81,13 @@ impl Fact {
 }
 
 /// What `scheme`, the head of an `impl`, asks of the types that `map` has
-/// for its variables; `None` when one of them is not in the head.
+/// for its variables, each trait by itself; `None` when one of them is not in
+/// the head.
 fn asked_by(scheme: &Scheme, map: &HashMap<TyVar, Type>) -> Option<Vec<Fact>> {
     let mut asked = Vec::new();
     for (var, traits) in &scheme.bounds {
         let ty = map.get(var)?;
-        asked.extend(traits.minimal().map(|t| Fact {
+        asked.extend(traits.iter().map(|t| Fact {
             ty: ty.clone(),
             has: Has::BuiltIn(t),
         }));

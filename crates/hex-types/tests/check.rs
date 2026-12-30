@@ -5102,6 +5102,140 @@ let found = Map.get(ages, "ANN")
 }
 
 #[test]
+fn a_type_that_holds_a_map_keeps_the_type_of_its_keys() {
+    // A map of strings became one of `name` through a record that holds it,
+    // or a `SharedMap`: what a parameter is a key of was not looked for.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+type index<'v, 'k> = {m: Map.t<'k, 'v>, count: int}
+type rec outer<'k> = One({i: index<int, 'k>}) | Two(() => outer<'k>)
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (x: index<int, string>): index<int, name> => x
+let b = (x: outer<string>): outer<name> => x
+let c = (x: SharedMap.t<string, int>): SharedMap.t<name, int> => x
+"#
+    )), @r#"
+a: index<int, string> => index<int, name>
+b: outer<string> => outer<name>
+c: SharedMap.t<string, int> => SharedMap.t<name, int>
+
+error: mismatched types
+ --> test.hex:6:54
+  |
+6 | let a = (x: index<int, string>): index<int, name> => x
+  |                                  ---------------- the return type is declared here
+  |                                                      ^ expected `index<int, name>`, found `index<int, string>`
+
+error: mismatched types
+ --> test.hex:7:44
+  |
+7 | let b = (x: outer<string>): outer<name> => x
+  |                             ----------- the return type is declared here
+  |                                            ^ expected `outer<name>`, found `outer<string>`
+
+error: mismatched types
+ --> test.hex:8:66
+  |
+8 | let c = (x: SharedMap.t<string, int>): SharedMap.t<name, int> => x
+  |                                        ---------------------- the return type is declared here
+  |                                                                  ^ expected `SharedMap.t<name, int>`, found `SharedMap.t<string, int>`
+"#);
+    let right = dump(&format!(
+        r#"{types}let a = (x: index<string, int>): index<name, int> => x
+let b = (x: array<string>): array<name> => x
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn an_own_ord_proves_no_eq() {
+    // `Ord` asks for `Eq`, so a bound of `Ord` has both. But a type whose
+    // own `Ord` is for all has `Eq` only where what it holds has: functions,
+    // and a type with `@noEq`, were compared.
+    insta::assert_snapshot!(dump(
+        r#"type cell<'a> = Cell('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Ord for cell<'f> = { let compare = (_, _) => 0 }
+impl Show for two<'f, cell<(int => int)>> where 'f: Ord = {
+  let show = q => switch q { | Two(a, _) => if a == a { "equal" } else { "not equal" } }
+}
+let f = (q: two<'x, 'x>): string where 'x: Show => `${q}`
+"#
+    ), @r#"
+f: two<'x, 'x> => string where 'x: Show
+
+error: cannot use `${}` on `two<'x, 'x>`
+ --> test.hex:7:55
+  |
+7 | let f = (q: two<'x, 'x>): string where 'x: Show => `${q}`
+  |                                                       ^ it contains `'x`, which does not implement `Ord`
+  |
+  = help: add `where 'x: Ord` to the function's signature
+"#);
+}
+
+#[test]
+fn an_alias_is_what_it_stands_for_where_it_is_expected() {
+    // §9: in its own file an `opaque` alias is also the type it stands for,
+    // and decides a constructor, a record and a function's parameters. The
+    // same names in two types show that it does.
+    let right = dump(
+        r#"type user = {name: string, age: int}
+type pet = {name: string, age: int}
+type align = Center | Left
+type text = Center | Bold
+opaque type member = user
+opaque type side = align
+opaque type rule = user => bool
+opaque type sides = array<align>
+opaque type both = (align, int)
+opaque type maybe = option<int>
+opaque type res = result<user, string>
+opaque type n = int
+opaque type tagged<'tag, 'a> = 'a
+let a: side = Center
+let b: member = {name: "a", age: 1}
+let c: rule = u => u.age > 18
+let d: sides = [Center, Left]
+let e: both = (Center, 1)
+let f: res = Ok({name: "a", age: 1})
+let g = (x: option<maybe>): maybe => x ?? Some(0)
+let h = (~x: maybe=?, k: int) => (x ?? 0) + k
+let i = (k: n) => {
+  let mut t = 0
+  for i in k downto 0 { t = t + i }
+  t
+}
+let j = (x: 'a): tagged<'t, 'a> => x
+let k = (x: side) => switch x { | Center => 1 | Left => 2 }
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+    // An alias has no derives, so none is advised.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+type align = Center | Left
+opaque type side = align
+@deriving(Json)
+type t = {s: side}
+"#
+    ), @r#"
+error: field `s` of `t` is a `side`, which has no `Json.Codec`
+ --> test.hex:5:11
+  |
+4 | @deriving(Json)
+  |           ---- `@deriving(Json)` asks it of every field
+5 | type t = {s: side}
+  |           ^ `side` does not implement `Json.Codec`
+  |
+  = help: implement it with `impl Codec for side = { ... }`, or give `s` a type that has it
+"#);
+}
+
+#[test]
 fn an_impl_for_what_a_type_holds_is_named() {
     // `impl Eq` is for some pairs only, and the error for an array of pairs
     // did not say which trait it is.

@@ -502,6 +502,24 @@ pub fn flag_name(field: &str) -> String {
 }
 
 impl TypeDecl {
+    /// The types of what a value of this type holds, in its parameters.
+    pub fn holds(&self) -> Vec<Type> {
+        match &self.body {
+            DeclBody::Alias(ty) => vec![ty.clone()],
+            DeclBody::Record(fields) => fields.iter().map(|f| f.ty.clone()).collect(),
+            DeclBody::Variant(ctors) => (ctors.iter())
+                .flat_map(|ctor| match &ctor.payload {
+                    CtorPayload::None => Vec::new(),
+                    CtorPayload::Tuple(types) => types.clone(),
+                    CtorPayload::Record => {
+                        let args = self.params.iter().map(|v| Type::Var(*v)).collect();
+                        vec![Type::Con(TyCon::Named(ctor.id), args)]
+                    }
+                })
+                .collect(),
+        }
+    }
+
     /// The arguments in place of the parameters.
     pub fn args_map(&self, args: &[Type]) -> HashMap<TyVar, Type> {
         self.params
@@ -734,7 +752,7 @@ struct VarInfo {
 }
 
 /// `opaque` aliases, with their parameters and body.
-type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
+pub(crate) type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
 
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
@@ -768,11 +786,13 @@ pub struct Subst {
     /// body holds one: the structural trait of such a type needs that
     /// `impl` for what it holds, so its body is looked through.
     pub conditional: HashMap<DefId, Held>,
-    /// The types whose values are laid out by the `Hash` and `Eq` of their
-    /// first argument, `Map.t` and `Set.t`: a map of an `opaque` alias with
-    /// its own is none of what the alias stands for, in its file either.
-    pub hashed: HashSet<DefId>,
-    /// How many of those [`Subst::unify`] is in the first argument of.
+    /// The types whose values are laid out by the `Hash` and `Eq` of some of
+    /// their arguments, and which: the first of `Map.t` and of `Set.t`, and
+    /// those that a declared type has as a key in what it holds. A map of an
+    /// `opaque` alias with its own is none of what the alias stands for, in
+    /// its file either.
+    pub hashed: HashMap<DefId, Vec<usize>>,
+    /// How many of those arguments [`Subst::unify`] is in.
     keys: usize,
     look: Look,
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
@@ -1515,16 +1535,20 @@ impl Subst {
                 self.var_mut(var.0 as usize).binding = Some(ty);
                 result
             }
-            (Type::Var(var), other) | (other, Type::Var(var)) => Err(Mismatch::Rigid {
-                var: *var,
-                other: other.clone(),
-            }),
+            (Type::Var(var), other) | (other, Type::Var(var)) => match self.unfold(other) {
+                Some(body) if self.keys == 0 || !self.own_hash(other) => {
+                    self.unify(&Type::Var(*var), &body)
+                }
+                _ => Err(Mismatch::Rigid {
+                    var: *var,
+                    other: other.clone(),
+                }),
+            },
             (Type::Con(c1, args1), Type::Con(c2, args2))
                 if c1 == c2 && args1.len() == args2.len() =>
             {
-                let hashed = matches!(c1, TyCon::Named(id) if self.hashed.contains(id));
                 for (i, (x, y)) in args1.iter().zip(args2).enumerate() {
-                    let key = usize::from(hashed && i == 0);
+                    let key = usize::from(self.is_key(c1, i));
                     self.keys += key;
                     let fits = self.unify(x, y);
                     self.keys -= key;
@@ -1550,6 +1574,62 @@ impl Subst {
                 (None, Some(b)) => self.unify(&a, &b),
                 (None, None) => Err(Mismatch::Types),
             },
+        }
+    }
+
+    /// Whether values of `con` are laid out by the hash of its argument `i`
+    /// ([`Subst::hashed`]).
+    fn is_key(&self, con: &TyCon, i: usize) -> bool {
+        matches!(con, TyCon::Named(id) if self.hashed.get(id).is_some_and(|keys| keys.contains(&i)))
+    }
+
+    /// Finds the declared types that have a parameter as a key in what they
+    /// hold, from those in [`Subst::hashed`] on.
+    pub fn mark_hashed(&mut self, types: &HashMap<DefId, TypeDecl>) {
+        let mut open: Vec<_> = (types.iter())
+            .filter(|(_, decl)| !decl.params.is_empty())
+            .map(|(id, decl)| (*id, &decl.params, decl.holds()))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (id, params, held) in &open {
+                let mut vars = Vec::new();
+                held.iter()
+                    .for_each(|ty| self.key_vars(ty, false, &mut vars));
+                let keys: Vec<usize> = (params.iter().enumerate())
+                    .filter(|(i, var)| vars.contains(*var) || self.is_key(&TyCon::Named(*id), *i))
+                    .map(|(i, _)| i)
+                    .collect();
+                if keys.len() > self.hashed.get(id).map_or(0, Vec::len) {
+                    self.hashed.insert(*id, keys);
+                    changed = true;
+                }
+            }
+            open.retain(|(id, params, _)| {
+                (self.hashed.get(id)).is_none_or(|keys| keys.len() < params.len())
+            });
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// Collects the variables of `ty` that are in a key, all of them if it
+    /// is in one itself.
+    fn key_vars(&self, ty: &Type, in_key: bool, out: &mut Vec<TyVar>) {
+        match ty {
+            Type::Var(var) if in_key => out.push(*var),
+            Type::Con(con, args) => {
+                for (i, arg) in args.iter().enumerate() {
+                    self.key_vars(arg, in_key || self.is_key(con, i), out);
+                }
+            }
+            Type::Tuple(items) => items.iter().for_each(|ty| self.key_vars(ty, in_key, out)),
+            Type::Fun(params, ret) => {
+                (params.iter()).for_each(|param| self.key_vars(&param.ty, in_key, out));
+                self.key_vars(ret, in_key, out);
+            }
+            Type::Var(_) | Type::Error => {}
         }
     }
 

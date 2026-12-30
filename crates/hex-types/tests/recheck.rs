@@ -693,3 +693,23 @@ let each = (b: box<string>): int => {
     );
     assert_eq!(program.reports(), "");
 }
+
+#[test]
+fn an_alias_and_what_it_stands_for_have_their_own_impls() {
+    // This look saw through the alias to find an `impl`: that of `array`
+    // for `list`, and that of `k` for `r`.
+    let program = Program::new(
+        r#"trait Size = { let size: self => int }
+impl Size for array<'a> where 'a: Size = { let size = _ => 1 }
+type r = {a: int}
+opaque type list = array<r>
+impl Size for list = { let size = _ => 305 }
+opaque type k = r
+impl Eq for k = { let equal = (_, _) => true }
+let gen = (x: 'a): int where 'a: Size => Size.size(x)
+let f = (x: list) => gen(x)
+let g = (x: r, y: r) => x < y && hash([x]) == hash([y])
+"#,
+    );
+    assert_eq!(program.reports(), "");
+}

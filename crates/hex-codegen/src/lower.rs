@@ -18,9 +18,7 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::check::{derives::AttrRecord, ImplRecord};
 use hex_types::types::{collect_vars, substitute};
-use hex_types::{
-    Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type, TypeDecl,
-};
+use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, Scheme, TyCon, TyVar, Type};
 
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
@@ -583,7 +581,7 @@ impl<'a> Lowerer<'a> {
         if !omitted.is_empty() {
             name = format!("{name}[{}]", omitted.join(", "));
         }
-        let ret = match substitute(&scheme.ty, &subst) {
+        let ret = match self.unfold(&substitute(&scheme.ty, &subst)) {
             Type::Fun(_, ret) => self.ty(&ret, at),
             other => self.ty(&other, at),
         };
@@ -659,7 +657,8 @@ impl<'a> Lowerer<'a> {
     fn drain(&mut self) {
         while let Some((func, id, subst, omitted)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
-            let (mut param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
+            let ty = substitute(&self.checked.def_types[&id].ty, &subst);
+            let (mut param_types, ret) = match self.unfold(&ty) {
                 Type::Fun(params, ret) => (params, *ret),
                 _ => (Vec::new(), Type::Error),
             };
@@ -793,9 +792,45 @@ impl<'a> Lowerer<'a> {
     /// `used`: a variable that is two types at once would make code for one
     /// of them read the other.
     fn bind_at(&mut self, general: &Type, used: &Type, subst: &mut HashMap<TyVar, Type>, at: Span) {
-        bind(general, used, subst);
-        if self.recheck {
+        let fits = self.bind(general, used, subst);
+        if self.recheck || !fits {
             self.same_type(&substitute(general, subst), used, at);
+        }
+    }
+
+    /// Fills `subst` with the types that the variables of `general` stand for
+    /// in `concrete`, the same type with those variables replaced. Gives
+    /// whether it can be: an alias is the type it names, and its arguments
+    /// are not those of that type.
+    fn bind(&self, general: &Type, concrete: &Type, subst: &mut HashMap<TyVar, Type>) -> bool {
+        match (general, concrete) {
+            (Type::Var(var), _) => {
+                subst.entry(*var).or_insert_with(|| concrete.clone());
+                true
+            }
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => {
+                (xs.iter().zip(ys)).fold(true, |fits, (x, y)| self.bind(x, y, subst) && fits)
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) => (xs.iter().zip(ys))
+                .fold(xs.len() == ys.len(), |fits, (x, y)| {
+                    self.bind(x, y, subst) && fits
+                }),
+            // Labeled parameters are the same in any order.
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                let pairs = calls::canonical(ps).into_iter().zip(calls::canonical(qs));
+                let fits = pairs.fold(ps.len() == qs.len(), |fits, (p, q)| {
+                    self.bind(&ps[p].ty, &qs[q].ty, subst) && fits
+                });
+                self.bind(r, s, subst) && fits
+            }
+            _ => {
+                if let Some(named) = self.named_by(concrete) {
+                    return self.bind(general, &named, subst);
+                }
+                let named = self.named_by(general);
+                named.is_some_and(|named| self.bind(&named, concrete, subst))
+            }
         }
     }
 
@@ -958,16 +993,22 @@ impl<'a> Lowerer<'a> {
     /// still one outside its file (D29), but stored as what it stands for.
     fn unfold(&self, ty: &Type) -> Type {
         let mut ty = ty.clone();
-        while let Type::Con(TyCon::Named(id), args) = &ty {
-            match self.checked.types.get(id) {
-                Some(TypeDecl {
-                    body: DeclBody::Alias(target),
-                    ..
-                }) => ty = substitute(target, &self.checked.types[id].args_map(args)),
-                _ => break,
-            }
+        while let Some(named) = self.named_by(&ty) {
+            ty = named;
         }
         ty
+    }
+
+    /// The type that `ty` names, if it is an alias: that may be one too.
+    fn named_by(&self, ty: &Type) -> Option<Type> {
+        let Type::Con(TyCon::Named(id), args) = ty else {
+            return None;
+        };
+        let decl = self.checked.types.get(id)?;
+        let DeclBody::Alias(target) = &decl.body else {
+            return None;
+        };
+        Some(substitute(target, &decl.args_map(args)))
     }
 
     /// Whether Show prints `ty` as `<hidden>` (T102). The attribute sticks
@@ -1238,7 +1279,7 @@ impl<'a> Lowerer<'a> {
                 let known: Vec<Option<&Type>> = known.iter().map(Option::as_ref).collect();
                 if let Some((record, of)) = self.impl_for(*trait_id, &ty, &known, file) {
                     for (arg, given) in args.iter().zip(&record.args) {
-                        bind(arg, &substitute(given, &of), subst);
+                        self.bind(arg, &substitute(given, &of), subst);
                     }
                 }
             }
@@ -3634,29 +3675,6 @@ fn order_ty() -> Ty {
     Ty::Int {
         bits: 64,
         signed: true,
-    }
-}
-
-/// Fills `subst` with the types that the variables of `general` stand for
-/// in `concrete`, the same type with those variables replaced.
-fn bind(general: &Type, concrete: &Type, subst: &mut HashMap<TyVar, Type>) {
-    match (general, concrete) {
-        (Type::Var(var), _) => {
-            subst.entry(*var).or_insert_with(|| concrete.clone());
-        }
-        (Type::Con(_, xs), Type::Con(_, ys)) | (Type::Tuple(xs), Type::Tuple(ys)) => {
-            for (x, y) in xs.iter().zip(ys) {
-                bind(x, y, subst);
-            }
-        }
-        // Labeled parameters are the same in any order.
-        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
-            for (p, q) in calls::canonical(ps).into_iter().zip(calls::canonical(qs)) {
-                bind(&ps[p].ty, &qs[q].ty, subst);
-            }
-            bind(r, s, subst);
-        }
-        _ => {}
     }
 }
 

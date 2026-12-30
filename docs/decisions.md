@@ -14020,3 +14020,39 @@ dijawab D377 (`0.1.0-pre.1`).
   jadi tidak terlihat, padahal bagian program yang satu lagi mungkin masih
   memakai koneksinya.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D455. Pamit HTTP/2, `close` WebSocket, dan alias di `Map`, `Query` dan filenya sendiri
+- **Konteks:** temuan putaran kesepuluh yang aturannya tidak ditulis di
+  dokumentasi.
+  1. Koneksi HTTP/2 yang menganggur diberi pamit 60 detik sesudah permintaan
+     terakhir *datang*, lalu ditutup 10 detik kemudian: unduhan yang lambat
+     terpotong, dan permintaan yang berpapasan dengan pamit itu tidak dijawab.
+  2. `Http.WebSocket.close` memotong pesan yang masih dikirim task lain.
+  3. `Map.t<string, int>` masih bisa menjadi `Map.t<name, int>` lewat tipe lain
+     yang menyimpan peta itu, atau lewat `SharedMap`.
+  4. `Query` membandingkan dan mengurutkan kolom menurut nama konstruktornya,
+     walau tipenya punya `Eq` atau `Ord` sendiri: barisnya lain dari lambda yang
+     sama atas array.
+  5. Di filenya sendiri, alias `opaque` sering tidak diterima sebagai tipe yang
+     diwakilinya, misalnya `let s: side = Center`.
+- **Yang dibuat:**
+  1. Waktu menganggur dihitung dari jawaban terakhir. Sesudah pamit, koneksi
+     tetap ada selama masih ada jawaban yang berjalan atau klien masih membaca;
+     batas 10 detik hanya untuk server yang berhenti.
+  2. `close` menunggu pesan yang sedang ditulis. Lima detik untuk klien menutup
+     dihitung dari saat frame `close` keluar.
+  3. Untuk setiap tipe dicari parameter mana yang menjadi kunci di dalamnya, dan
+     di situ alias dengan `Eq` atau `Hash` sendiri tidak cocok dengan tipe yang
+     diwakilinya.
+  4. Membandingkan atau mengurutkan kolom seperti itu adalah error yang
+     menyarankan melakukannya sesudah `Query.all`. `== None` tetap boleh.
+  5. Alias di sana menentukan konstruktor, rekor, dan parameter lambda, dan
+     berlaku di `for i in k to 9`, `~x: alias=?`, `??`, dan `Query`.
+- **Tetap ditolak:** memberikan nilai alias kepada fungsi yang meminta sebuah
+  trait, di filenya sendiri, kalau hanya aliasnya yang punya trait itu dan tipe
+  yang diwakilinya tidak. Di filenya sendiri operator memakai milik tipe yang
+  diwakili, jadi keduanya harus punya. `main` dan test juga tidak boleh
+  mengembalikan alias dari `result`.
+- **Pilihan lain untuk 4:** `Eq` sendiri diterjemahkan ke SQL. Tidak bisa untuk
+  fungsi sembarang.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

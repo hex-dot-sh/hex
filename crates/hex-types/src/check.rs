@@ -422,6 +422,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
     };
     checker.subst.hashed = (["Map", "Set"].into_iter())
         .filter_map(|module| checker.core_def(module, crate::resolve::Ns::Type, "t"))
+        .map(|id| (id, vec![0]))
         .collect();
     checker.prelude();
     // Each file after the files it uses (D14).
@@ -438,14 +439,19 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         checker.declarations(items);
         transparent.push(std::mem::take(&mut checker.subst.transparent));
     }
+    checker.subst.mark_hashed(&checker.out.types);
+    let mut seen_through = HashMap::new();
     for ((id, items), transparent) in files.zip(transparent) {
         checker.file = id;
         checker.subst.transparent = transparent;
         checker.items(items);
         checker.exposed(items, Visibility::Public);
+        if !checker.subst.transparent.is_empty() {
+            seen_through.insert(id, checker.subst.transparent.clone());
+        }
     }
     checker.derive_requests();
-    checker.read_lambdas(module);
+    checker.read_lambdas(module, seen_through);
     checker.finish()
 }
 
@@ -583,10 +589,15 @@ pub fn main_at(scheme: &Scheme) -> Option<HashMap<TyVar, Type>> {
         Type::Error => {}
         _ => return None,
     }
-    // `unit`, `string` and arrays have the built-in traits, and no other.
+    runs_at_unit(scheme).then_some(at)
+}
+
+/// Whether `scheme` can be used with `unit`, `string` or an array for each of
+/// its variables, which have the built-in traits and no other.
+fn runs_at_unit(scheme: &Scheme) -> bool {
     let built_in =
         |(_, traits): &(TyVar, Traits)| traits.minimal().all(|t| UNIT_TRAITS.contains(&t));
-    (scheme.bounds.iter().all(built_in) && scheme.declared.is_empty()).then_some(at)
+    scheme.bounds.iter().all(built_in) && scheme.declared.is_empty()
 }
 
 /// Where an expected type came from, for the second label of an error.
@@ -3113,6 +3124,16 @@ impl Checker<'_> {
             && changing.is_none()
         {
             self.generalize(&names);
+            for name in &names {
+                let id = self.res.bindings.get(name);
+                let Some(id) = id.filter(|id| self.res.tests.contains(id)).copied() else {
+                    continue;
+                };
+                // The runner calls it with `unit` for what is still open.
+                if !runs_at_unit(&self.out.def_types[&id]) {
+                    self.wrong_test(&self.res.def(id).name.clone(), *name, &value);
+                }
+            }
             // Also variables no name holds, as in `let _ = (a, b) => a + b`.
             let scheme = self.generalize_type(&value);
             if !scheme.vars.is_empty() && !matches!(binding.pattern.kind, PatternKind::Var(_)) {
@@ -3177,15 +3198,17 @@ impl Checker<'_> {
             },
             _ => false,
         };
-        if fits {
-            return;
+        if !fits {
+            self.wrong_test(&name.text, name.span, value);
         }
+    }
+
+    fn wrong_test(&mut self, name: &str, span: Span, value: &Type) {
         let [shown] = self.show(&[value]).try_into().expect("one");
-        let text = &name.text;
         self.report(
             Diagnostic::error(
-                format!("the test `{text}` must take nothing and give `unit` or a `result`"),
-                name.span,
+                format!("the test `{name}` must take nothing and give `unit` or a `result`"),
+                span,
             )
             .with_label(format!("its type is `{shown}`"))
             .with_help(
@@ -4286,28 +4309,12 @@ impl Checker<'_> {
         if impls.is_empty() {
             return;
         }
-        let held = |decl: &TypeDecl| -> Vec<Type> {
-            match &decl.body {
-                DeclBody::Alias(ty) => vec![ty.clone()],
-                DeclBody::Record(fields) => fields.iter().map(|f| f.ty.clone()).collect(),
-                DeclBody::Variant(ctors) => (ctors.iter())
-                    .flat_map(|ctor| match &ctor.payload {
-                        CtorPayload::None => Vec::new(),
-                        CtorPayload::Tuple(types) => types.clone(),
-                        CtorPayload::Record => {
-                            let args = decl.params.iter().map(|v| Type::Var(*v)).collect();
-                            vec![Type::Con(TyCon::Named(ctor.id), args)]
-                        }
-                    })
-                    .collect(),
-            }
-        };
         let mut fresh: HashMap<DefId, Held> = HashMap::new();
         for (id, decl) in &self.out.types {
             if self.conditional_seen.insert(*id) {
                 let held = Held {
                     params: decl.params.clone(),
-                    types: held(decl),
+                    types: decl.holds(),
                     no_show: decl.no_show,
                 };
                 fresh.insert(*id, held);
@@ -5500,7 +5507,7 @@ impl Checker<'_> {
                 let end_ty = self.expr_hinted(end, &start_ty);
                 let word = if *down { "downto" } else { "to" };
                 let integer = Traits::of(&[Trait::Integer]);
-                let ok = match self.subst.shallow(&start_ty) {
+                let ok = match self.subst.represent(&start_ty) {
                     Type::Con(con, _) if !con.is_integer() => {
                         let [shown] = self.show(&[&start_ty]).try_into().expect("one");
                         self.report(
@@ -6604,6 +6611,12 @@ impl Checker<'_> {
 
     fn infer(&mut self, expr: &Expr) -> Type {
         let hint = self.hint.take();
+        if let ExprKind::Var(path) = &expr.kind {
+            self.note_expected_at(path, hint.as_ref());
+        }
+        // Where an `opaque` alias of this file is expected, a value of what
+        // it stands for is written (D29).
+        let hint = hint.map(|hint| self.subst.represent(&hint));
         match &expr.kind {
             ExprKind::Int { digits, suffix } => {
                 let (negative, span) = self.literal_span(expr.span);
@@ -6643,7 +6656,6 @@ impl Checker<'_> {
             ExprKind::Bool(_) => Type::bool(),
             ExprKind::Unit => Type::unit(),
             ExprKind::Var(path) => {
-                self.note_expected_at(path, hint.as_ref());
                 if let Some(intrinsic) = self.derive_intrinsic(expr) {
                     return self.intrinsic_value(intrinsic, expr.span);
                 }
@@ -7399,7 +7411,7 @@ impl Checker<'_> {
         let (ty, inside) = match default {
             Some(ParamDefault::Optional) => {
                 let ty = match &annotated {
-                    Some((span, annotated)) => match self.subst.shallow(annotated) {
+                    Some((span, annotated)) => match self.subst.represent(annotated) {
                         Type::Con(TyCon::Option, args) => args[0].clone(),
                         Type::Error => Type::Error,
                         other => {
@@ -8483,7 +8495,7 @@ impl Checker<'_> {
     /// is an `option` too, and `a ?? 0 > 5`, which is `a ?? (0 > 5)`.
     /// Whether it reported one.
     fn fallback_mismatch(&mut self, lhs: &Expr, rhs: &Expr, inner: &Type, rhs_ty: &Type) -> bool {
-        let (want, found) = (self.subst.shallow(inner), self.subst.shallow(rhs_ty));
+        let (want, found) = (self.subst.represent(inner), self.subst.represent(rhs_ty));
         let text = |e: &Expr, other: &str| written(e).unwrap_or_else(|| other.to_string());
         let help = match (&found, &rhs.kind) {
             (Type::Con(TyCon::Option, _), _) if !matches!(want, Type::Con(TyCon::Option, _)) => {

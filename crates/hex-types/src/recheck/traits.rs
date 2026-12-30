@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use hex_syntax::Span;
 
-use super::{option, Map, Recheck};
+use super::{option, Map, Recheck, EVERY_FILE};
 use crate::check::ImplRecord;
 use crate::resolve::{DefId, DeriveDecl};
 use crate::types::{
@@ -175,7 +175,9 @@ impl Recheck<'_> {
         // both have to do.
         let own = (self.checked.types.get(&id))
             .is_some_and(|decl| decl.opaque && matches!(decl.body, DeclBody::Alias(_)))
-            && self.res.def(id).file == self.file;
+            && self.home(id) == self.file;
+        // What a type is made of in code of every file ([`EVERY_FILE`]).
+        let inside = self.file == EVERY_FILE || self.home(id) == self.file;
         if let Some((record, map)) = self.impl_of(ty, |of| self.built_in(of) == Some(t)) {
             let conditions = self.conditions(record, &map, asked);
             if !own || conditions.is_err() {
@@ -198,7 +200,7 @@ impl Recheck<'_> {
             // Elsewhere an `opaque` alias is a type of its own, with the
             // traits that every type has.
             (DeclBody::Alias(body), Trait::Num | Trait::Integer) => {
-                if decl.opaque && self.res.def(id).file != self.file {
+                if decl.opaque && !inside {
                     lacks()
                 } else {
                     all(&[body])
@@ -223,21 +225,14 @@ impl Recheck<'_> {
     /// The `impl` for `ty` of a trait that `of` accepts, with the types its
     /// variables stand for.
     fn impl_of(&self, ty: &Type, of: impl Fn(DefId) -> bool) -> Option<(&ImplRecord, Map)> {
-        // One for `ty` itself goes before one for what an alias stands for.
-        let itself = |record: &&ImplRecord| match (&record.for_type, ty) {
-            (Type::Con(a, _), Type::Con(b, _)) => a == b,
-            _ => false,
-        };
-        let impls = &self.checked.impls;
-        let (first, rest) = (impls.iter().filter(itself), impls.iter());
-        first.chain(rest).find_map(|record| {
+        self.checked.impls.iter().find_map(|record| {
             if !of(record.trait_def) {
                 return None;
             }
             let mut vars = Vec::new();
             collect_vars(&record.for_type, &mut vars);
             let mut map = Map::new();
-            (self.fits(&record.for_type, &vars, ty, &mut map)).then_some((record, map))
+            (self.is_for(&record.for_type, &vars, ty, &mut map)).then_some((record, map))
         })
     }
 

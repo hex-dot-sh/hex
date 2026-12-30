@@ -5,7 +5,7 @@
 //! their expressions. Nothing here knows what a reader does; `Query`'s is
 //! `crate::query::lambdas`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
@@ -17,8 +17,8 @@ use crate::reflect::lambda::{
 };
 use crate::reflect::{Const, TypeShape};
 use crate::resolve::DefId;
-use crate::types::DeclBody;
-use crate::{TyCon, Type};
+use crate::types::{DeclBody, Transparent};
+use crate::{Trait, TyCon, Type};
 
 /// A query read from a chain of `Query.*` calls (T180), with the span of
 /// each of its nodes, for the errors a dialect gives when the program is
@@ -51,8 +51,13 @@ struct Build {
 impl Checker<'_> {
     /// Reads the chains of `Query.*` calls of the program's files (T180),
     /// once their types are checked. The tables come first: the query of
-    /// all the rows of each is the value of its table.
-    pub(super) fn read_lambdas(&mut self, module: &SourceModule) {
+    /// all the rows of each is the value of its table. Each file is read
+    /// with the `opaque` aliases it sees through, in `aliases`.
+    pub(super) fn read_lambdas(
+        &mut self,
+        module: &SourceModule,
+        mut aliases: HashMap<u32, Transparent>,
+    ) {
         let mut tables: Vec<(DefId, crate::query::Table)> = (self.out.tables.iter())
             .map(|(id, t)| (*id, t.clone()))
             .collect();
@@ -81,11 +86,13 @@ impl Checker<'_> {
         let reader = QueryReader;
         for loaded in &self.res.files {
             self.file = loaded.id;
+            self.subst.transparent = aliases.remove(&loaded.id).unwrap_or_default();
             for item in &loaded.module.items {
                 self.lambdas_in_item(item, &reader);
             }
         }
         self.file = 0;
+        self.subst.transparent = aliases.remove(&0).unwrap_or_default();
         for item in &module.items {
             self.lambdas_in_item(item, &reader);
         }
@@ -348,6 +355,22 @@ impl Checker<'_> {
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 let op = binary(*op);
+                let asked = match op {
+                    Binary::Eq | Binary::Ne => Some(Trait::Eq),
+                    Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => Some(Trait::Ord),
+                    _ => None,
+                };
+                let compared = self.out.expr_types.get(&lhs.span).cloned();
+                let none =
+                    |e| matches!(self.literal(e), Some(lambda::Literal::Name(n)) if n == "None");
+                let to_none = none(lhs) || none(rhs);
+                if let (Some(t), Some(ty)) = (asked, compared) {
+                    // `x == None` asks nothing of what a `Some` holds.
+                    let option = matches!(self.subst.shallow(&ty), Type::Con(TyCon::Option, _));
+                    if t != Trait::Eq || !to_none || !option {
+                        self.database_compares(&ty, t, expr.span);
+                    }
+                }
                 let (a, b) = (self.node(lhs, build, reader), self.node(rhs, build, reader));
                 NodeKind::Binary(op, Box::new(a), Box::new(b))
             }
@@ -373,13 +396,64 @@ impl Checker<'_> {
         }
     }
 
+    /// Reports a comparison at `at` of values of type `ty` that would run an
+    /// `impl` of `t` in the program: the database has its own, by the
+    /// constructors' names and order.
+    fn database_compares(&mut self, ty: &Type, t: Trait, at: Span) {
+        let Some(own) = self.own_comparison(ty, t, 0) else {
+            return;
+        };
+        let [shown] = self.show(&[&own]).try_into().expect("one");
+        let name = t.name();
+        self.report(
+            Diagnostic::error(
+                format!("the `{name}` of `{shown}` cannot be translated to SQL"),
+                at,
+            )
+            .with_label(format!(
+                "`{shown}` has an `impl {name}` of its own, which the database cannot run"
+            ))
+            .with_help(
+                "call it on the rows after `Query.all`, or compare another column in the query",
+            ),
+        );
+    }
+
+    /// The type in `ty` whose values are compared by an `impl` of `t`.
+    fn own_comparison(&mut self, ty: &Type, t: Trait, depth: usize) -> Option<Type> {
+        let ty = self.subst.resolve(ty);
+        // As in [`Checker::layout`].
+        if depth > 16 {
+            return None;
+        }
+        let inside = match &ty {
+            Type::Tuple(items) => items.clone(),
+            Type::Con(TyCon::Named(id), args) => {
+                if self.subst.builtin_impl(t, &ty).is_some() {
+                    return Some(ty);
+                }
+                match self.out.types.get(id) {
+                    Some(decl) if !matches!(decl.body, DeclBody::Variant(_)) => {
+                        let map = decl.args_map(args);
+                        let held = decl.holds();
+                        (held.iter().map(|ty| crate::types::substitute(ty, &map))).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Type::Con(_, args) => args.clone(),
+            _ => Vec::new(),
+        };
+        (inside.iter()).find_map(|ty| self.own_comparison(ty, t, depth + 1))
+    }
+
     /// A part the program computes: [`NodeKind::Built`] when it is a value
     /// of the reader module's own type, `Query.query<'a>` (T181).
     fn outer(&mut self, expr: &Expr, reader: &QueryReader) -> NodeKind {
         let Some(ty) = self.out.expr_types.get(&expr.span).cloned() else {
             return NodeKind::Outer;
         };
-        match self.subst.resolve(&ty) {
+        match self.subst.represent(&ty) {
             Type::Con(TyCon::Named(id), args) if args.len() == 1 => {
                 let def = self.res.def(id);
                 let own = def.name == "query"
@@ -402,7 +476,7 @@ impl Checker<'_> {
 
     /// What a value of `ty` holds, its records and tuples opened up.
     fn layout(&mut self, ty: &Type, depth: usize) -> Layout {
-        let ty = self.subst.resolve(ty);
+        let ty = self.subst.represent(ty);
         // A type that holds itself is not a row of a query.
         if depth > 16 {
             return Layout::Leaf(TypeShape::Unknown);
@@ -682,6 +756,12 @@ impl Checker<'_> {
             };
         }
         if let Some(function) = self.reader_function(callee, reader) {
+            if let ("sortBy", Some(key)) = (function, values.get(1)) {
+                let ty = self.out.expr_types.get(&key.span).cloned();
+                if let Some(Type::Fun(_, ty)) = ty.map(|ty| self.subst.resolve(&ty)) {
+                    self.database_compares(&ty, Trait::Ord, key.span);
+                }
+            }
             let args = values.iter().map(|v| self.node(v, build, reader)).collect();
             return NodeKind::Read { function, args };
         }

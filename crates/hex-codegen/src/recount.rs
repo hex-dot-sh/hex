@@ -367,8 +367,8 @@ struct Object {
     boxed: bool,
     /// Whether it is memory to build in, and no object.
     token: bool,
-    /// Its constructor, where known.
-    tag: Option<u32>,
+    /// The constructors it may have, where known.
+    tag: Option<Numbers>,
     /// How its fields are stored, units left out, where known.
     shape: Option<Vec<Ty>>,
     /// The places of the frame it may be in, by the constructor that builds
@@ -468,12 +468,6 @@ impl State {
         (self.names.iter())
             .find(|(_, i)| **i == id)
             .map(|(v, _)| *v)
-    }
-
-    /// The one number `v` is, if known.
-    fn number(&self, v: VarId) -> Option<i128> {
-        let few = self.numbers.get(&v).filter(|few| few.len() == 1)?;
-        few.first().copied()
     }
 
     /// Whether the object `id` may be on the stack.
@@ -1052,7 +1046,8 @@ fn place(
 #[allow(clippy::large_enum_variant)]
 enum Gives {
     Number,
-    Known(i128),
+    /// One of these numbers.
+    Known(Numbers),
     Bool(bool),
     New(Object),
     /// The object with this id, and one reference to it if `true`.
@@ -1762,8 +1757,8 @@ impl<'a> Check<'a, '_> {
         self.why.remove(&v);
         let id = match gives {
             Gives::Number => return Ok(()),
-            Gives::Known(n) => {
-                state.numbers.insert(v, BTreeSet::from([n]));
+            Gives::Known(few) => {
+                state.numbers.insert(v, few);
                 return Ok(());
             }
             Gives::Bool(value) => {
@@ -2155,13 +2150,13 @@ impl<'a> Check<'a, '_> {
                 }
                 if fields.is_empty() {
                     return Ok(Gives::New(Object {
-                        tag: Some(*tag),
+                        tag: Some(BTreeSet::from([i128::from(*tag)])),
                         ..Object::immortal()
                     }));
                 }
                 let site = std::ptr::from_ref(stmt) as usize;
                 Gives::New(Object {
-                    tag: Some(*tag),
+                    tag: Some(BTreeSet::from([i128::from(*tag)])),
                     unique: Unique::Object,
                     shape: Some(tys),
                     stack: (*alloc == Alloc::Stack)
@@ -2184,8 +2179,8 @@ impl<'a> Check<'a, '_> {
             Value::Tag(x) | Value::Bare(x, _) | Value::Length(x) => {
                 let id = self.object(state, *x)?;
                 self.filled(&state.objects[&id], *x)?;
-                match (value, state.objects[&id].tag) {
-                    (Value::Tag(_), Some(tag)) => Gives::Known(i128::from(tag)),
+                match (value, &state.objects[&id].tag) {
+                    (Value::Tag(_), Some(tags)) => Gives::Known(tags.clone()),
                     _ => Gives::Number,
                 }
             }
@@ -2207,10 +2202,13 @@ impl<'a> Check<'a, '_> {
             Value::Compare(op, a, b) => {
                 self.read(state, *a)?;
                 self.read(state, *b)?;
-                let number =
-                    |v: &VarId| state.number(*v).or_else(|| self.constants.get(v).copied());
-                match (op, number(a), number(b)) {
-                    (CmpOp::Eq, Some(a), Some(b)) => Gives::Bool(a == b),
+                let few = |v: &VarId| {
+                    let constant = || self.constants.get(v).map(|n| BTreeSet::from([*n]));
+                    state.numbers.get(v).cloned().or_else(constant)
+                };
+                match (op, few(a), few(b)) {
+                    (CmpOp::Eq, Some(a), Some(b)) if a.is_disjoint(&b) => Gives::Bool(false),
+                    (CmpOp::Eq, Some(a), Some(b)) if a == b && a.len() == 1 => Gives::Bool(true),
                     _ => Gives::Number,
                 }
             }
@@ -2687,7 +2685,9 @@ impl<'a> Check<'a, '_> {
             objects.insert(
                 *id,
                 Object {
-                    tag: if oa.tag == ob.tag { oa.tag } else { None },
+                    tag: (oa.tag.iter().zip(&ob.tag).next())
+                        .map(|(x, y)| x | y)
+                        .filter(|few| few.len() <= FEW),
                     own: own[id],
                     lent,
                     immortal: oa.immortal && ob.immortal,

@@ -90,7 +90,7 @@ impl Checker<'_> {
     /// a function that returns one, for a constructor passed as a value)
     /// whose constructors the current file may name.
     pub(super) fn ctor_of_type(&mut self, ty: &Type, name: &str) -> Option<DefId> {
-        match self.subst.shallow(ty) {
+        match self.subst.represent(ty) {
             Type::Con(TyCon::Named(id), _) => {
                 let decl = self.out.types.get(&id)?;
                 let DeclBody::Variant(ctors) = &decl.body else {
@@ -109,7 +109,7 @@ impl Checker<'_> {
             Type::Con(TyCon::Result, _) if matches!(name, "Ok" | "Error") => {
                 Some(self.prelude_def(name))
             }
-            Type::Fun(_, ret) => match self.subst.shallow(&ret) {
+            Type::Fun(_, ret) => match self.subst.represent(&ret) {
                 Type::Fun(..) => None,
                 ret => self.ctor_of_type(&ret, name),
             },

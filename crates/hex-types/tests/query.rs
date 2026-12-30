@@ -1011,3 +1011,41 @@ fn an_optional_field_of_an_option_is_no_column() {
         "@deriving(Query.Table)\n@name(\"ts\")\ntype t = {@primary id: int, n?: option<int>, m: option<int>}\n"
     ));
 }
+
+#[test]
+fn a_type_with_its_own_eq_is_not_compared_by_the_database() {
+    // The database compares the name of a constructor, and does not run the
+    // `impl`: the rows were others than those of the same lambda on an array.
+    let program = r#"type level = Low | High | Critical
+impl Eq for level = { let equal = (_, _) => true }
+type size = Small | Large
+impl Ord for size = { let compare = (_, _) => 0 }
+
+@deriving(Query.Table)
+@name("alerts")
+type alert = {@primary id: int, level?: level, size: size}
+
+let a = alerts->Query.filter(a => a.level == Some(High))
+let b = (l: level) => alerts->Query.filter(a => (a.level, a.id) != (Some(l), 1))
+let c = alerts->Query.filter(a => a.size > Small)
+let d = alerts->Query.sortBy(a => a.size, Query.Asc)
+let e = alerts->Query.sortBy(a => (a.id, a.size), Query.Asc)
+"#;
+    insta::assert_snapshot!(errors(program));
+    let program = r#"type level = Low | High
+impl Eq for level = { let equal = (_, _) => true }
+type size = Small | Large
+impl Ord for size = { let compare = (_, _) => 0 }
+
+@deriving(Query.Table)
+@name("alerts")
+type alert = {@primary id: int, level?: level, size: size}
+opaque type found = Query.query<alert>
+opaque type row = alert
+
+let a = alerts->Query.filter(a => a.level == None || a.level != None)
+let b: found = alerts->Query.filter((a: row) => a.size == Small)
+let c = (q: found) => q->Query.map(a => a.level)
+"#;
+    insta::assert_snapshot!(queries(program));
+}

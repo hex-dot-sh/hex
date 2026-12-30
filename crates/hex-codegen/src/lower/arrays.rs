@@ -10,7 +10,7 @@
 
 use hex_syntax::ast::{Expr, ExprKind, Pattern, UnaryOp};
 use hex_syntax::Span;
-use hex_types::types::{substitute, DeclBody, Param};
+use hex_types::types::Param;
 use hex_types::{TyCon, Type};
 
 use super::{Builder, Lowerer};
@@ -313,11 +313,7 @@ impl Builder<'_, '_> {
             if self.cx.stdlib_name(*id) == Some(("Channel", "receiver")) {
                 return Some(args[0].clone());
             }
-            let decl = self.cx.checked.types.get(id)?;
-            let DeclBody::Alias(target) = &decl.body else {
-                return None;
-            };
-            ty = substitute(target, &decl.args_map(args));
+            ty = self.cx.named_by(&ty)?;
         }
         None
     }
