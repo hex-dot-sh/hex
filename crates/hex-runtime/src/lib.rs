@@ -73,6 +73,12 @@ pub mod dir;
 )]
 pub mod entry;
 pub mod env;
+#[cfg(unix)]
+#[allow(
+    unsafe_code,
+    reason = "changes the array of variables that the C library reads"
+)]
+pub mod environ;
 pub mod file;
 pub mod flag;
 pub mod fs;

@@ -3040,6 +3040,133 @@ pub fn path_in(folder: String, name: String) -> String {
 }
 
 #[test]
+fn what_is_the_whole_programs_works_across_native_crates() {
+    // Attack round 20: each crate has a Rust standard library of its own
+    // since D472. What the first one left in its standard output was lost,
+    // and what it set in the environment could be freed while the second one
+    // read it. And a table that the linker gathers held the entries of both.
+    runtime();
+    let root = TempDir::new("native-whole-program");
+    let crate_of = |entry: &str, ty: &str, more: &str| {
+        format!(
+            r##"mod table {{
+    #[used]
+    #[cfg_attr(target_os = "macos", link_section = "__DATA,plugs")]
+    #[cfg_attr(target_os = "linux", link_section = "plugs")]
+    #[cfg_attr(windows, link_section = ".plugs$b")]
+    static ENTRY: {ty} = {entry};
+    #[cfg(windows)]
+    #[link_section = ".plugs$a"]
+    static FIRST: [{ty}; 0] = [];
+    #[cfg(windows)]
+    #[link_section = ".plugs$c"]
+    static LAST: [{ty}; 0] = [];
+    #[cfg(not(windows))]
+    extern "C" {{
+        #[cfg_attr(target_os = "macos", link_name = "\x01section$start$__DATA$plugs")]
+        #[cfg_attr(target_os = "linux", link_name = "__start_plugs")]
+        static FIRST: [{ty}; 0];
+        #[cfg_attr(target_os = "macos", link_name = "\x01section$end$__DATA$plugs")]
+        #[cfg_attr(target_os = "linux", link_name = "__stop_plugs")]
+        static LAST: [{ty}; 0];
+    }}
+    pub fn all() -> &'static [{ty}] {{
+        unsafe {{
+            let (first, last) = ((&raw const FIRST).cast::<{ty}>(), (&raw const LAST).cast::<{ty}>());
+            std::slice::from_raw_parts(first, last.offset_from(first) as usize)
+        }}
+    }}
+}}
+#[hex_ffi::export]
+pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
+{more}"##
+        )
+    };
+    write_native_crate(
+        &root.path().join("app/native"),
+        "one",
+        &crate_of(
+            "4096",
+            "usize",
+            "#[hex_ffi::export]\npub fn set(name: String, value: String) -> i32 { std::env::set_var(name, value); 0 }\n\
+             #[hex_ffi::export]\npub fn unset(name: String) -> i32 { std::env::remove_var(name); 0 }\n\
+             #[hex_ffi::export]\npub fn write(text: String) -> i32 { print!(\"{text}\"); 0 }\n\
+             #[hex_ffi::export]\npub fn leave(text: String) -> i32 { print!(\"{text}\"); std::process::exit(3) }\n",
+        ),
+    );
+    write_native_crate(
+        &root.path().join("other/native"),
+        "two",
+        &crate_of(
+            "\"a text\"",
+            "&'static str",
+            "#[hex_ffi::export]\npub fn get(name: String) -> Option<String> { std::env::var(name).ok() }\n",
+        ),
+    );
+    write_pkg(
+        &root.path().join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Other.hex",
+            "pub let plugs = () => Native.plugs()\n\
+             pub let get = (name: string) => Native.get(name)\n",
+        )],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nother = { path = \"../other\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  Console.log((Native.plugs(), Other.plugs()))
+  let _ = Native.set("HEX_WHOLE", "set in Rust")
+  Console.log((Env.get("HEX_WHOLE"), Other.get("HEX_WHOLE")))
+  let _ = Native.unset("HEX_WHOLE")
+  Console.log((Env.get("HEX_WHOLE"), Other.get("HEX_WHOLE")))
+  if Array.length(args) > 0 {
+    let _ = Native.leave("no line end")
+  }
+  let _ = Native.write("no line end")
+  Ok()
+}
+"#,
+        )],
+    );
+    let modes: &[&[&str]] = if cfg!(feature = "llvm") {
+        &[&["build"], &["build", "--release"]]
+    } else {
+        &[&["build"]]
+    };
+    for args in modes {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(*args)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        // The end of `main`, and a crate that ends the program.
+        for (more, status) in [(None, 0), (Some("leave"), 3)] {
+            let ran = Command::new(app.join("app")).args(more).output().unwrap();
+            let stdout = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(ran.status.code(), Some(status), "{args:?}: {ran:?}");
+            // Which of the two writes its rest first is not said.
+            assert!(stdout.contains("no line end"), "{args:?}: {stdout}");
+            assert_eq!(
+                stdout.replace("no line end", ""),
+                "(\"[4096]\", \"[\\\"a text\\\"]\")\n\
+                 (Some(\"set in Rust\"), Some(\"set in Rust\"))\n\
+                 (None, None)\n",
+                "{args:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
     // R28: a crate that is itself the native crate of a package, used as a
     // Cargo dependency, makes a staticlib too, and cargo reports it first.
@@ -4839,11 +4966,6 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         .status()
         .unwrap();
     assert!(unpacked.success());
-    let library = copy.join("native/src/lib.rs");
-    let text = std::fs::read_to_string(&library).unwrap();
-    std::fs::write(&library, text.replace("name: String", "name: i64")).unwrap();
-    let hello = "pub let hello = (_: int): string => Native.greet(4096i64)\n";
-    std::fs::write(copy.join("src/hello.hex"), hello).unwrap();
     write_pkg(
         &app,
         "app",
@@ -4866,12 +4988,44 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
         (built.status.code(), stderr)
     };
+    let changed = || {
+        let (status, stderr) = build("/usr/bin:/bin");
+        assert_eq!(status, Some(1), "{stderr}");
+        assert!(
+            stderr.contains("has prebuilt libraries of other source than it has now"),
+            "{stderr}"
+        );
+    };
+    let hello = copy.join("src/hello.hex");
+    let number = "pub let hello = (_: int): string => Native.greet(4096i64)\n";
+    let text = std::fs::read_to_string(&hello).unwrap();
+    std::fs::write(
+        &hello,
+        text.replace("name: string", "_: int")
+            .replace("(name)", "(\"Hex\")"),
+    )
+    .unwrap();
     let (status, stderr) = build("/usr/bin:/bin");
-    assert_eq!(status, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("has prebuilt libraries of other source than it has now"),
-        "{stderr}"
-    );
+    assert_eq!(status, Some(0), "{stderr}");
+    // Attack round 20: what is not Rust makes the library too, and so does
+    // where a line ends, which only ends a comment.
+    let lock = copy.join("native/Cargo.lock");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, format!("{text}\n")).unwrap();
+    changed();
+    std::fs::write(&lock, text).unwrap();
+    std::fs::write(copy.join("native/word.c"), "int word;\n").unwrap();
+    changed();
+    std::fs::remove_file(copy.join("native/word.c")).unwrap();
+    let (status, stderr) = build("/usr/bin:/bin");
+    assert_eq!(status, Some(0), "{stderr}");
+    let library = copy.join("native/src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(&library, text.replacen('\n', " ", 1)).unwrap();
+    changed();
+    std::fs::write(&library, text.replace("name: String", "name: i64")).unwrap();
+    std::fs::write(&hello, number).unwrap();
+    changed();
     let (status, stderr) = build("");
     assert_eq!(status, Some(0), "{stderr}");
     let ran = Command::new(app.join("app")).output().unwrap();

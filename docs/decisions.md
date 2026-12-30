@@ -14479,3 +14479,49 @@ dijawab D377 (`0.1.0-pre.1`).
   9. Atribut di tempat seperti itu adalah error, juga lewat type spread;
      begitu juga dua atribut bernama sama di satu blok.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D473. Yang hanya ada satu di sebuah program, walau tiap crate Rust punya salinannya sendiri
+- **Konteks:** temuan putaran kedua puluh. Sejak D472 tiap crate native
+  memakai pustaka standar Rust dan kode C miliknya sendiri. Beberapa hal
+  ternyata milik proses, bukan milik crate:
+  1. SQLite di sebuah crate dan SQLite milik runtime membuka file yang sama:
+     kuncinya milik proses, jadi yang satu melepas kunci yang lain. Baris
+     hilang dan transaksi setengah jadi.
+  2. `std::env::set_var` di satu crate membebaskan teks yang sedang dibaca
+     crate lain: kunci pustaka standar Rust ada satu per salinan.
+  3. Yang ditulis crate ke standard output tanpa akhir baris tidak keluar
+     saat program selesai.
+  4. Penaut mengumpulkan section bernama sama dari semua crate menjadi satu
+     tabel (`section$start$...`, `__start_...`, crate `linkme`), jadi isi
+     satu crate dibaca sebagai tipe crate lain.
+  5. Di Linux, dua crate dengan C++ dan satu template yang sama: penaut
+     membuang grup milik crate kedua.
+  6. Data C yang dideklarasikan di satu file dan diisi di file lain
+     (`-fcommon`) menjadi nol.
+- **Yang dibuat:**
+  1. Satu SQLite per program, milik runtime. Crate yang meminta fungsi yang
+     tidak ada di sana (misalnya SQLCipher atau libSQL) tetap memakai
+     miliknya, dan spec melarang membuka satu file dengan keduanya. SQLite
+     milik runtime sekarang dibuat dengan `unlock_notify`, karena sqlx
+     memintanya.
+  2. `setenv`, `unsetenv` dan `putenv` di crate native diganti fungsi
+     runtime yang tidak pernah membebaskan yang mungkin sedang dibaca. Akibat
+     sampingnya: tiap teks `NAMA=nilai` yang baru tetap di memori.
+  3. Sisa standard output sebuah crate ditulis saat program selesai, juga
+     milik Hex kalau crate memanggil `exit`. Standard input tetap punya
+     buffer per crate, jadi hanya boleh dibaca oleh salah satu.
+  4. Nama section seperti itu, dan nama grup C++, ikut diberi akhiran milik
+     crate.
+  5. Objek dengan nilai awal diambil dari pustakanya seperti dilakukan
+     penaut.
+  6. Dua crate yang sama-sama mendefinisikan `malloc`, dan dua crate yang
+     membangun file pustaka yang sama, ditolak dengan pesan yang menyebut
+     keduanya.
+  7. Pustaka `prebuilt/` hanya dipakai kalau semua file crate masih sama
+     persis: juga kode C, `build.rs` dan `Cargo.lock`. Dulu yang dibandingkan
+     hanya `Cargo.toml` dan file `.rs`, tanpa spasi dan baris barunya.
+- **Alternatif:** memaketkan tiap crate sebagai pustaka dinamis. Ditolak:
+  program Hex adalah satu file.
+- **Belum dikerjakan:** dua crate dengan kelas Objective-C bernama sama
+  berjalan benar, tetapi macOS mencetak peringatan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

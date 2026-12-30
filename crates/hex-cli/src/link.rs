@@ -180,7 +180,7 @@ pub(crate) fn link(
         cc.arg(format!("-L{}", sdk.join("usr/lib").display()));
     }
     cc.args(objects);
-    cc.args(native_objects(natives, objects)?);
+    cc.args(native_objects(natives, objects, runtime)?);
     cc.arg(runtime);
     if target.os == Os::Windows {
         // What stands for the functions of Windows that a crate calls: the
@@ -289,7 +289,11 @@ const WINDOWS_LIBRARIES: [&str; 32] = [
 /// two crates, or a crate and the runtime, may each have the standard
 /// library of the Rust that built them, an allocator, or a C function of
 /// one name, and run with their own.
-fn native_objects(natives: &[PathBuf], objects: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+fn native_objects(
+    natives: &[PathBuf],
+    objects: &[PathBuf],
+    runtime: &Path,
+) -> Result<Vec<PathBuf>, String> {
     if natives.is_empty() {
         return Ok(Vec::new());
     }
@@ -305,11 +309,23 @@ fn native_objects(natives: &[PathBuf], objects: &[PathBuf]) -> Result<Vec<PathBu
         .map(|path| read(path))
         .collect::<Result<Vec<_>, _>>()?;
     let called = crate::names::called(&program)?;
+    let sqlite = || crate::names::sqlite_functions(&read(runtime)?);
     let mut paths = Vec::new();
+    let mut malloc: Option<&Path> = None;
     for (i, native) in natives.iter().enumerate() {
-        let own = crate::names::own_objects(&read(native)?, &called, &format!(".hex{i}"))
+        let own = crate::names::own_objects(&read(native)?, &called, &format!(".hex{i}"), sqlite)
             .map_err(|e| format!("cannot link `{}`: {e}", native.display()))?;
-        for (n, object) in own.into_iter().enumerate() {
+        if own.malloc {
+            if let Some(other) = malloc.replace(native) {
+                return Err(format!(
+                    "`{}` and `{}` each define `malloc`, of which a program has one; build one \
+                     of the crates without it, as without the feature `override` of mimalloc",
+                    other.display(),
+                    native.display()
+                ));
+            }
+        }
+        for (n, object) in own.objects.into_iter().enumerate() {
             let path = objects[0].with_file_name(format!("native{i}-{n}.o"));
             std::fs::write(&path, object).map_err(|e| failed("write", &path, e))?;
             paths.push(path);
@@ -354,9 +370,6 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         // and call Direct3D, use `raw-dylib` too, rather than a library of
         // their own that the program's link would not find.
         let dlltool = script(dir, "zig-dlltool", ZIG_DLLTOOL)?;
-        let dlltool = dlltool
-            .canonicalize()
-            .map_err(|e| crate::cli::io_text(&e))?;
         let flags = [
             format!("-Cdlltool={}", dlltool.display()),
             "--cfg=windows_raw_dylib".to_string(),
@@ -372,7 +385,10 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
 
 /// Writes the program `text` as `name` in `dir`.
 fn script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
-    let path = dir.join(name);
+    // A build script runs it from the folder of its own crate.
+    let path = std::path::absolute(dir)
+        .map_err(|e| crate::cli::io_text(&e))?
+        .join(name);
     std::fs::write(&path, text).map_err(|e| crate::cli::io_text(&e))?;
     #[cfg(unix)]
     {

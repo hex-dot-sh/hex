@@ -84,6 +84,34 @@ pub unsafe fn placeholder() -> *mut Header {
     unsafe { hex_native_placeholder() }
 }
 
+/// Has what the crate leaves in its standard output, after the last line
+/// that ended, written when the program ends. Each crate has a standard
+/// library of its own, and Rust's does this only for a `main` in Rust.
+#[inline]
+pub fn write_out_at_end() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    extern "C" {
+        fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn write_out() {
+        // On another thread, as one that has not ended may hold the lock of
+        // standard output for good: the program ends all the same.
+        let (done, written) = std::sync::mpsc::channel();
+        let writer = std::thread::Builder::new().spawn(move || {
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let _ = done.send(());
+        });
+        if writer.is_ok() {
+            let _ = written.recv_timeout(std::time::Duration::from_secs(1));
+        }
+    }
+    // SAFETY: a function of the C library that runs `write_out`, which does
+    // not unwind, when the program ends.
+    ONCE.call_once(|| unsafe {
+        atexit(write_out);
+    });
+}
+
 /// Runs `work` on this thread. A panic is recorded as a Hex panic and this
 /// returns `None`; the compiled code then unwinds the task.
 pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {

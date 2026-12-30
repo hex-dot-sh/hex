@@ -24,9 +24,24 @@ pub(crate) fn prepare(
     release: bool,
     target: Target,
 ) -> Result<Vec<PathBuf>, String> {
-    (crates(package_dir, deps)?.iter())
-        .map(|(found, dir)| build(found, dir, release, target))
-        .collect()
+    let mut built: Vec<(PathBuf, NativeCrate)> = Vec::new();
+    for (found, dir) in crates(package_dir, deps)? {
+        let library = build(&found, dir, release, target)?;
+        // In a Cargo workspace, or with `CARGO_TARGET_DIR`, they have one
+        // folder for what they build, and the second takes the place of the
+        // first.
+        if let Some((_, other)) = built.iter().find(|(path, _)| *path == library) {
+            return Err(format!(
+                "`{}` and `{}` both build the library `{}`; give one of them another `name` \
+                 under `[lib]` in its `Cargo.toml`",
+                other.manifest.display(),
+                found.manifest.display(),
+                library.display()
+            ));
+        }
+        built.push((library, found));
+    }
+    Ok(built.into_iter().map(|(library, _)| library).collect())
 }
 
 /// The native crates of the package and of its dependencies, each with the
@@ -77,8 +92,6 @@ struct NativeCrate {
     bindings: String,
     /// What was read of it, for its macros to hold against what Rust has.
     read: String,
-    /// The digest of its source, for a library made of it before.
-    source: String,
 }
 
 impl NativeCrate {
@@ -118,7 +131,6 @@ impl NativeCrate {
             symbol: symbol.clone(),
             bindings: bindings(&symbol, &scanned),
             read: format!("{}={}", scanned.read.join(","), whole.display()),
-            source: scanned.source,
         }))
     }
 
@@ -189,7 +201,9 @@ fn build(
 
 /// Where a native crate keeps its prebuilt libraries (D89, D128):
 /// `prebuilt/<target>/lib.a`, and `prebuilt/hex.toml`, which names the
-/// `hex` that built them and has the digest of the source they are of.
+/// `hex` that built them and has the digest of the source they are of: of
+/// every file of the crate, so that a library is not used after a change of
+/// its C code or of `Cargo.lock`.
 const PREBUILT: &str = "prebuilt";
 
 /// The prebuilt library of the crate `found` for `target`, when it has one
@@ -216,7 +230,7 @@ fn prebuilt(found: &NativeCrate, target: Target) -> Result<PathBuf, String> {
             built_by.unwrap_or_else(|| "of another version".to_string())
         ));
     }
-    if said("source").as_ref() != Some(&found.source) {
+    if said("source") != Some(hex_types::registry::crate_digest(&found.dir)?) {
         return Err("has prebuilt libraries of other source than it has now".to_string());
     }
     let lib = dir.join(name).join("lib.a");
@@ -288,12 +302,13 @@ pub(crate) fn build_prebuilt(
             .map_err(|e| format!("cannot copy `{}`: {}", lib.display(), cli::io_text(&e)))?;
         files.push(rel);
     }
+    // After the builds: cargo may have written `Cargo.lock`.
+    let source = hex_types::registry::crate_digest(&package_dir.join(&spec))?;
     let info = format!(
         "# Written by `hex publish --native-targets`: the libraries in this\n\
          # directory were built by this version of hex, of the source that\n\
-         # has this digest.\nhex = \"{}\"\nsource = \"{}\"\n",
+         # has this digest.\nhex = \"{}\"\nsource = \"{source}\"\n",
         env!("CARGO_PKG_VERSION"),
-        found.source
     );
     let rel = format!("{root}/hex.toml");
     std::fs::write(stage.join(&rel), info).map_err(|e| cli::io_text(&e))?;
@@ -396,8 +411,6 @@ struct Scanned {
     /// The digest of each type and function, as the macros of `hex-ffi` find
     /// it from what Rust reads.
     read: Vec<String>,
-    /// The digest of `Cargo.toml` and of every file that was read.
-    source: String,
 }
 
 /// A number for `text`, without its spaces and the `r#` of its names: that
@@ -419,16 +432,9 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     files.sort();
     let mut raw_types = Vec::new();
     let mut texts = Vec::new();
-    let mut source = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
     for file in &files {
         let text = std::fs::read_to_string(file)
             .map_err(|e| format!("cannot read `{}`: {}", file.display(), cli::io_text(&e)))?;
-        for part in file.strip_prefix(dir).unwrap_or(file).components() {
-            source.push('/');
-            source.push_str(&part.as_os_str().to_string_lossy());
-        }
-        source.push('\n');
-        source.push_str(&text);
         let clean = short_attributes(strip_noise(&text));
         raw_types.extend(parse_types(file, &clean)?);
         texts.push((file.clone(), clean));
@@ -457,7 +463,6 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
         types: known.lines,
         exports,
         read,
-        source: digest(&source),
     })
 }
 
@@ -1899,7 +1904,6 @@ pub fn after(text: String) -> String { text + "\"" }
                 types: known.lines,
                 exports,
                 read: Vec::new(),
-                source: String::new(),
             },
         ))
     }

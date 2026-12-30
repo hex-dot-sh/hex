@@ -23,6 +23,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "compress",
             "cover",
             "entry",
+            "environ",
             "node",
             "object",
             "once",

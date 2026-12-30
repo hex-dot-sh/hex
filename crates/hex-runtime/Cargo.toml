@@ -57,8 +57,9 @@ tz-rs = "0.7"
 # `hex_tzdata_install`; otherwise the linker leaves the data out.
 jiff-tzdb = "1"
 # `Sqlite` (T226, D136 point 7, D147): SQLite itself, built with the
-# runtime. A program that does not call it does not hold it.
-rusqlite = { version = "0.42", features = ["bundled", "functions"] }
+# runtime. A program that does not call it does not hold it. A native crate
+# with SQLite uses this one (D473): `unlock_notify` is there for sqlx.
+rusqlite = { version = "0.42", features = ["bundled", "functions", "unlock_notify"] }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
 # One-byte `String.indexOf` and `includes` (T260): already here through

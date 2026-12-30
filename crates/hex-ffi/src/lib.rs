@@ -22,7 +22,7 @@ pub use hex_ffi_macros::{export, opaque, record, variant};
 pub use value::{
     alloc_heap_tagged, alloc_tagged, bytes_of, bytes_shape, drop_guarded, field_mode, guard,
     guard_blocking, placeholder, read_field, read_ptr, release, shape, str_of, tag_of, write_field,
-    write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
+    write_out_at_end, write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
 };
 
 /// A function that Hex calls with 128-bit numbers, passed as LLVM and

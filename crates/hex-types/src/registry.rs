@@ -1969,15 +1969,35 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     }
     for dir in dirs {
         for rel in files_under(&package.join(&dir))? {
-            let skipped = rel.split('/').any(|part| part.starts_with('.'))
-                || (dir != "src" && rel.starts_with("target/"));
-            if !skipped {
+            if is_published(&rel, dir != "src") {
                 files.push(format!("{dir}/{rel}"));
             }
         }
     }
     files.sort();
     Ok(files)
+}
+
+/// Whether `hex publish` puts the file `rel` of a package's `src`, or of its
+/// `native` crate, in the archive.
+fn is_published(rel: &str, native: bool) -> bool {
+    !rel.split('/').any(|part| part.starts_with('.')) && !(native && rel.starts_with("target/"))
+}
+
+/// The digest of all that is published of the native crate in `dir`, but for
+/// `prebuilt/`, whose libraries were made of it: of each file its name and
+/// its exact bytes. C code, `build.rs` and `Cargo.lock` make the library as
+/// much as Rust does.
+pub fn crate_digest(dir: &Path) -> Result<String, String> {
+    let mut list = String::new();
+    for rel in files_except(dir, &["target".to_string(), "prebuilt".to_string()])? {
+        if is_published(&rel, true) {
+            let bytes = std::fs::read(dir.join(&rel))
+                .map_err(|e| format!("cannot read `{}`: {e}", dir.join(&rel).display()))?;
+            list.push_str(&format!("{} {rel}\n", hex_encode(&sha256(&bytes))));
+        }
+    }
+    Ok(hex_encode(&sha256(list.as_bytes())))
 }
 
 /// The files of the package in `dir` that its sources in `files` read

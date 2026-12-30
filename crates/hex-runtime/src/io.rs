@@ -11,7 +11,7 @@
 //! caller keeps its reference.
 
 use std::io::{ErrorKind, IsTerminal, Write};
-use std::sync::{Condvar, Mutex, MutexGuard, Once};
+use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
 use std::time::Duration;
 
 use crate::value::abi;
@@ -132,13 +132,35 @@ pub fn flush_stdout() {
     stdout().flush();
 }
 
+/// Has what standard output holds written when the program ends in another
+/// way than the end of `main`: a native crate may call `exit`.
+pub fn flush_at_exit() {
+    extern "C" fn flush() {
+        // Another thread may be writing, and may never end if nobody reads.
+        for _ in 0..100 {
+            let mut out = match STDOUT.try_lock() {
+                Ok(out) => out,
+                Err(TryLockError::Poisoned(out)) => out.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+            };
+            if !out.bytes.is_empty() {
+                out.flush();
+            }
+            return;
+        }
+    }
+    crate::system::at_exit(flush);
+}
+
 /// Writes what standard output has buffered and then `bytes` to standard
 /// error, from the handler of a fault: with nothing but `write`, and
 /// without what is buffered when the lock stays taken, as by the function
 /// that failed.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 pub(crate) fn last_words(bytes: &[u8]) {
-    use std::sync::TryLockError;
     for _ in 0..50 {
         let out = match STDOUT.try_lock() {
             Ok(out) => out,

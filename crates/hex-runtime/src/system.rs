@@ -18,6 +18,15 @@ pub(crate) fn ignore_sigpipe() {
     }
 }
 
+/// Runs `work` when the program ends, also by a call of `exit` in C or Rust.
+pub(crate) fn at_exit(work: extern "C" fn()) {
+    extern "C" {
+        fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
+    }
+    // SAFETY: a function of the C library, and `work` does not unwind.
+    unsafe { atexit(work) };
+}
+
 /// Writes `bytes` to the descriptor `fd`, as far as it takes them; a signal
 /// handler may call it.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]

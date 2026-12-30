@@ -331,6 +331,9 @@ fn expand_in(
     } else {
         quote!(#[allow(dead_code)])
     };
+    // The runtime writes its own standard output.
+    let at_end =
+        (symbols && package != "hex-runtime").then(|| quote!(::hex_ffi::write_out_at_end();));
     let entry = quote! {
         /// # Safety
         ///
@@ -340,6 +343,7 @@ fn expand_in(
         #symbol
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
             #(#checks)*
+            #at_end
             #body
         }
     };
