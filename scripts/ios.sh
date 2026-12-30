@@ -8,7 +8,8 @@
 # The programs are those of examples/m1 and, as for Windows
 # (scripts/windows.sh), of crates/hex-cli/tests/windows, and those of
 # crates/hex-cli/tests/ios. They run inside the system of the simulator but not
-# as apps, so nothing is on its screen. One is linked for a real iPhone too.
+# as apps, so nothing is on its screen. One is linked for a real iPhone too,
+# and one that has `[app]` is made into an app, which the simulator opens.
 #
 # It needs a Mac with Xcode, target/debug/hex with its runtime beside it, and
 # `scripts/runtimes.sh target/debug aarch64-ios aarch64-ios-simulator`. The
@@ -38,7 +39,7 @@ same() {
 
 # Builds the program $1 here and for iOS, and compares what each does.
 check() {
-    local name=$1 file= args=(--port "two words" "hé") mode flags status wanted
+    local name=$1 file= args=(--port "two words" "hé") mode flags status wanted app made
     if [[ -d $name ]]; then
         cd "$name"
     else
@@ -55,8 +56,12 @@ check() {
         [[ $mode == debug ]] || flags+=(--release)
         "$hex" build "${flags[@]}" ${file:+"$file"}
         status=0
+        made=$PWD/$name
+        for app in *.app; do
+            [[ ! -d $app ]] || made=$PWD/$app/$name
+        done
         SIMCTL_CHILD_HEX_LEAK_CHECK=1 perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn \
-            "$device" "$PWD/$name" "${args[@]}" >got.out 2>got.err || status=$?
+            "$device" "$made" "${args[@]}" >got.out 2>got.err || status=$?
         if diff here.out got.out && diff <(same here.err) <(same got.err) &&
             [[ $status == "$wanted" ]]; then
             echo "ok      $name-$mode"
@@ -64,9 +69,34 @@ check() {
             echo "FAILED  $name-$mode: status $status, not $wanted"
             return 1
         fi
+        [[ $made != *.app/* ]] || check_app "${made%/*}" "$name-$mode"
     done
 }
-export -f same check
+
+# Opens the app $1 as a tap on its icon does. It has all that iOS asks for,
+# and what `[app]` lists.
+check_app() {
+    codesign --verify --deep --strict "$1"
+    diff words/one.txt "$1/words/one.txt"
+    [[ -s $1/Assets.car && -s $1/AppIcon60x60@2x.png ]]
+    if ! perl -e 'alarm 120; exec @ARGV' xcrun simctl bootstatus "$device" >/dev/null 2>&1; then
+        # Some Macs run programs in a simulator that never shows its screen.
+        echo "NOT RUN $2, opened as an app: the simulator does not finish starting"
+        [[ -z ${CI:-} ]]
+        return
+    fi
+    xcrun simctl install "$device" "$1"
+    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --console-pty "$device" \
+        "$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")" >app.out 2>&1 || true
+    if grep '^0' app.out >/dev/null; then
+        echo "ok      $2, opened as an app"
+    else
+        echo "FAILED  $2, opened as an app"
+        cat app.out
+        return 1
+    fi
+}
+export -f same check check_app
 
 mkdir "$work/phone"
 cd "$work/phone"

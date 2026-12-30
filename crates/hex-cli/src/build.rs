@@ -29,6 +29,7 @@ use hex_syntax::{parse, Diagnostic, Severity, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
+use crate::app::App;
 use crate::cli::{self, FAILED};
 use crate::fresh::{Fresh, Inputs};
 use crate::package;
@@ -51,6 +52,8 @@ With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
 the package, so package `todo-api` writes `./todo-api`. `[native]` builds
 that Cargo crate and links it; `src/native.hex` is the generated bindings.
+For iOS a package with `[app]` in `hex.toml` becomes an app, such as
+`./Hills.app`, with the program and the files it needs.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
@@ -393,11 +396,20 @@ fn compile(
             .unwrap_or("main")
             .to_string(),
     };
+    let app = match (name, &mounts.app) {
+        (Some(_), Some(decl)) if target.os.is_ios() => {
+            let package = path.parent().and_then(Path::parent);
+            let package = package.unwrap_or(Path::new(""));
+            Some(App::read(decl, package, dir, &stem).map_err(fail)?)
+        }
+        _ => None,
+    };
     // `cc -o src` cannot replace a directory, and says so badly (T59a).
-    let output = dir.join(match target.os {
-        Os::Windows => format!("{stem}.exe"),
-        _ => stem.clone(),
-    });
+    let output = match (&app, target.os) {
+        (Some(app), _) => app.binary(),
+        (None, Os::Windows) => dir.join(format!("{stem}.exe")),
+        _ => dir.join(&stem),
+    };
     if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),
@@ -416,7 +428,17 @@ fn compile(
                 &format!("{}.stamp", cache_name(&stem, opt, target)),
             );
             let alone = name.is_none() && alone(path);
-            Fresh::new(stamp, path, alone, opt, target, &output, mounts, natives)
+            Fresh::new(
+                stamp,
+                path,
+                alone,
+                opt,
+                target,
+                &output,
+                mounts,
+                natives,
+                app.as_ref(),
+            )
         }
         _ => None,
     };
@@ -429,7 +451,18 @@ fn compile(
 
     let file = SourceFile::new(path.display().to_string(), text);
     compile_file(
-        path, file, opt, target, &output, &stem, name, mounts, natives, purpose, fresh,
+        path,
+        file,
+        opt,
+        target,
+        &output,
+        &stem,
+        name,
+        mounts,
+        natives,
+        purpose,
+        fresh,
+        app.as_ref(),
     )
 }
 
@@ -466,6 +499,7 @@ pub(crate) fn build_source(
         &natives,
         Purpose::Run,
         None,
+        None,
     )
     .map(|(binary, _)| binary)
 }
@@ -484,6 +518,7 @@ fn compile_file(
     natives: &[crate::native::NativeLib],
     purpose: Purpose,
     fresh: Option<Fresh>,
+    app: Option<&App>,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
@@ -558,10 +593,17 @@ fn compile_file(
     }
     let root = cache_root(path, name);
     let windowed = mounts.windowed;
+    if let Some(app) = app {
+        app.clear().map_err(fail)?;
+    }
     emit_for(
         &program, stem, opt, target, windowed, output, &root, natives,
     )
     .map_err(fail)?;
+    if let Some(app) = app {
+        let cache = root.join("target").join("cache");
+        app.finish(target, &cache).map_err(fail)?;
+    }
     // A warning is given again by every build, so that program is always
     // built.
     if let (Some(fresh), true) = (fresh, !warned) {

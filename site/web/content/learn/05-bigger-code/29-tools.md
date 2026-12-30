@@ -62,6 +62,19 @@ It links with [`zig`](https://ziglang.org/download/), which you install yourself
 windows-console = false
 ```
 
+A phone opens only apps. With this in `hex.toml`, a build for iOS makes one, here `Hills.app`:
+
+```toml
+[app]
+id = "com.example.hills"
+name = "Hills"
+icon = "images/icon.png"
+orientation = "landscape"
+files = ["images", "sounds"]
+```
+
+The icon is a PNG of 1024 by 1024 pixels, and `files` are the files and folders that the program reads.
+
 ## Where the time goes
 
 `hex prof` builds the program, runs it, and looks 1000 times a second at what it is doing. This program does two slow things:

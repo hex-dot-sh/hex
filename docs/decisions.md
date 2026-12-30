@@ -13362,5 +13362,10 @@ dijawab D377 (`0.1.0-pre.1`).
   `ios.yml` melakukannya di GitHub.
 - **`#[start]` dibuat (2026-12-30):** atribut di `hex-ffi` untuk crate yang
   menjalankan aplikasinya sendiri, dan `hex build` memberi tahu linker.
-- **Status:** diputuskan. Butir 1 dan bagian compiler dari butir 2 dibuat;
-  mesin game di iOS, butir 3 dan 4 belum.
+- **`[app]` dibuat (2026-12-30):** `hex build` untuk iOS menulis folder
+  `Hills.app`. Hanya `id` yang wajib. Ikon harus PNG 1024 x 1024 piksel,
+  yang diminta Apple, dan `actool` milik Xcode membuat ukuran lainnya.
+  Aplikasinya ditandatangani tanpa nama, cukup untuk simulator; tanda
+  tangan untuk iPhone asli di langkah iOS 6.
+- **Status:** diputuskan. Butir 1, 2, dan bagian compiler dari butir 3
+  dibuat; mesin game di iOS dan butir 4 belum.

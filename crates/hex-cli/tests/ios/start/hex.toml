@@ -5,3 +5,9 @@ hex = "0.1"
 
 [native]
 crate = "rust"
+
+[app]
+id = "sh.hex.start"
+name = "Start & run"
+icon = "icon.png"
+files = ["words"]

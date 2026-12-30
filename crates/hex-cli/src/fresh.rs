@@ -22,6 +22,7 @@ use hex_types::loader::{Modules, Mounts};
 use hex_types::registry::{hex_encode, sha256};
 use serde_json::{json, Value};
 
+use crate::app::App;
 use crate::{link, migrations, native};
 
 /// What the linker reads from the environment, besides `PATH`, and what
@@ -89,6 +90,7 @@ impl Fresh {
         output: &Path,
         mounts: &Mounts,
         natives: &[native::NativeLib],
+        app: Option<&App>,
     ) -> Option<Fresh> {
         let root = path.parent()?;
         let root = match root.as_os_str().is_empty() {
@@ -115,7 +117,7 @@ impl Fresh {
         };
         let tool = native::in_path(tool)?;
         let natives = (natives.iter())
-            .map(|lib| Some((&lib.archive, identity(&lib.archive)?, &lib.flags)))
+            .map(|lib| Some((&lib.archive, written(&lib.archive)?, &lib.flags)))
             .collect::<Option<Vec<_>>>()?;
         let hex = std::env::current_exe().ok()?;
         let runtime = link::runtime_lib(target).ok()?;
@@ -130,6 +132,7 @@ impl Fresh {
                 (alone, migrations::package_of(path), mounts),
                 (own, deps),
                 natives,
+                app.map(App::state),
             )
         );
         Some(Fresh {
@@ -204,7 +207,7 @@ impl Fresh {
     }
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(crate) fn hash(bytes: &[u8]) -> String {
     hex_encode(&sha256(bytes))
 }
 
@@ -215,15 +218,24 @@ fn hash_migrations(files: &[(String, String)]) -> String {
 /// What tells a big file from another one written in its place, without
 /// reading it: its size, when it was written, and on Unix its number and
 /// its permissions.
-fn identity(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    let written = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+pub(crate) fn identity(path: &Path) -> Option<String> {
+    let written = written(path)?;
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
         (meta.dev(), meta.ino(), meta.mode())
     };
     #[cfg(not(unix))]
     let file = ();
-    Some(format!("{} {} {file:?}", meta.len(), written.as_nanos()))
+    Some(format!("{written} {file:?}"))
+}
+
+/// [`identity`] of an archive that cargo built: its size and when it was
+/// written. Cargo puts it in its place anew each time, also when it did not
+/// build it again, so its number says nothing.
+fn written(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let written = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!("{} {}", meta.len(), written.as_nanos()))
 }

@@ -9,8 +9,9 @@
 //! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
 //! goes into the binary: `tzdata = true` adds the time zone database
 //! (T165, D107), and with `windows-console = false` a program for Windows
-//! opens no console window (D403). The scope `hex/` belongs to the compiler, so no
-//! dependency is in it (D136).
+//! opens no console window (D403). `[app]` says what the program is on a
+//! phone (D462). The scope `hex/` belongs to the compiler, so no dependency
+//! is in it (D136).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -128,6 +129,33 @@ pub struct Parsed {
     /// `[build] windows-console = false`: a program for Windows opens no
     /// console window (D403).
     pub windowed: bool,
+    /// `[app]`, if the file has one (D462).
+    pub app: Option<AppDecl>,
+}
+
+/// `[app]`: what the program is on a phone, where a program is an app
+/// (D462).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppDecl {
+    /// The name the system and the App Store know it by: `sh.hex.hills`.
+    pub id: String,
+    /// The name under its icon; that of the package when none is given.
+    pub name: String,
+    /// The picture of the icon, from the package's folder.
+    pub icon: Option<String>,
+    /// How the phone is held; either way when none is given.
+    pub orientation: Option<Orientation>,
+    /// The files and folders that go into the app, from the package's
+    /// folder.
+    pub files: Vec<String>,
+    /// `[package].version`.
+    pub version: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Portrait,
+    Landscape,
 }
 
 /// `path` is a directory; `url` is `https://` or `file://`.
@@ -428,6 +456,7 @@ fn mounts_with(
                 built_in,
                 tzdata: parsed.tzdata,
                 windowed: parsed.windowed,
+                app: parsed.app.clone(),
             },
             moved,
         ))
@@ -1982,6 +2011,7 @@ enum Section {
     Modules,
     Native,
     Build,
+    App,
     Workspace,
     WorkspaceDependencies,
     /// A section this compiler does not read. Its fields are skipped.
@@ -2008,6 +2038,15 @@ struct Parser<'a> {
     opened_build: bool,
     tzdata: Option<bool>,
     windows_console: Option<bool>,
+    app_header: Option<Span>,
+    /// The fields of `[app]` that were written, as the error for a second
+    /// one needs to know, also of those that were rejected.
+    app_keys: Vec<String>,
+    app_id: Option<String>,
+    app_name: Option<String>,
+    app_icon: Option<String>,
+    app_orientation: Option<Orientation>,
+    app_files: Vec<String>,
     /// Every dependency key, including lines that were rejected.
     dep_keys: Vec<String>,
     deps: Vec<DepDecl>,
@@ -2033,6 +2072,22 @@ fn build_example(key: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `text` can be the id of an app, as Apple takes it.
+fn is_app_id(text: &str) -> bool {
+    let is_part = |part: &str| {
+        !part.is_empty() && (part.chars()).all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    text.contains('.') && text.split('.').all(is_part)
+}
+
+/// Whether `text` can be the name of an app, and of its folder.
+fn is_app_name(text: &str) -> bool {
+    !text.trim().is_empty()
+        && !text.starts_with('.')
+        && !text.contains(['/', '\\', ':'])
+        && !text.chars().any(char::is_control)
+}
+
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Parser<'a> {
         Parser {
@@ -2055,6 +2110,13 @@ impl<'a> Parser<'a> {
             opened_build: false,
             tzdata: None,
             windows_console: None,
+            app_header: None,
+            app_keys: Vec::new(),
+            app_id: None,
+            app_name: None,
+            app_icon: None,
+            app_orientation: None,
+            app_files: Vec::new(),
             dep_keys: Vec::new(),
             deps: Vec::new(),
             opened_modules: false,
@@ -2072,6 +2134,7 @@ impl<'a> Parser<'a> {
         self.require();
         let registry = self.registry_decl();
         let native = self.native_decl();
+        let app = self.app_decl();
         self.modules_and_dependencies();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
@@ -2091,6 +2154,7 @@ impl<'a> Parser<'a> {
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
                 windowed: self.windows_console == Some(false),
+                app,
             })
         } else {
             Err(self.diagnostics)
@@ -2307,6 +2371,20 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "app" {
+            if self.app_header.is_some() {
+                self.error(
+                    "duplicate section `[app]`",
+                    span,
+                    "keep a single `[app]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.app_header = Some(span);
+                self.section = Section::App;
+            }
+            return;
+        }
         if name.starts_with("build.") {
             self.error(
                 format!("`[{name}]` is not how a build setting is written"),
@@ -2344,7 +2422,7 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]`, `[build]`, `[workspace]` and \
+                 `[registry]`, `[native]`, `[build]`, `[app]`, `[workspace]` and \
                  `[workspace.dependencies]`",
             );
         }
@@ -2401,6 +2479,10 @@ impl<'a> Parser<'a> {
         }
         if self.section == Section::Build {
             self.set_build(&key, key_span);
+            return;
+        }
+        if self.section == Section::App {
+            self.set_app(&key, key_span);
             return;
         }
         if let (Some(example), Section::None | Section::Package) =
@@ -3141,6 +3223,125 @@ impl<'a> Parser<'a> {
         *field = Some(value);
     }
 
+    /// A line of `[app]`, from its value on (D462).
+    fn set_app(&mut self, key: &str, key_span: Span) {
+        if !["id", "name", "icon", "orientation", "files"].contains(&key) {
+            self.skip_line();
+            self.error(
+                format!("unknown app field `{key}`"),
+                key_span,
+                "`[app]` has `id`, `name`, `icon`, `orientation` and `files`; the version is \
+                 that of `[package]`",
+            );
+            return;
+        }
+        if self.app_keys.iter().any(|seen| seen == key) {
+            self.skip_line();
+            self.error(
+                format!("`{key}` is set twice"),
+                key_span,
+                format!("keep a single `{key}` line"),
+            );
+            return;
+        }
+        self.app_keys.push(key.to_string());
+        if key == "files" {
+            let Some(files) = self.string_array(
+                "files",
+                "files = [\"images\", \"sounds\"]",
+                "write each file or folder in double quotes, as in `\"images\"`",
+            ) else {
+                return;
+            };
+            self.finish_line();
+            for (path, span) in files {
+                let Some(path) = self.app_path(&path, span) else {
+                    continue;
+                };
+                if self.app_files.contains(&path) {
+                    self.error(
+                        format!("`{path}` is listed twice"),
+                        span,
+                        "remove one of them",
+                    );
+                } else {
+                    self.app_files.push(path);
+                }
+            }
+            return;
+        }
+        let value = self.string_value();
+        self.finish_line();
+        let Some((text, span)) = value else {
+            return;
+        };
+        match key {
+            "id" if is_app_id(&text) => self.app_id = Some(text),
+            "id" => self.error(
+                format!("`{text}` is not the id of an app"),
+                span,
+                "write a domain of yours backwards and then a name, as in `\"com.example.hills\"`: \
+                 letters, digits and `-`, in two parts or more",
+            ),
+            "name" if is_app_name(&text) => self.app_name = Some(text),
+            "name" => self.error(
+                "this cannot be the name of an app",
+                span,
+                "write a name that is not empty, does not begin with `.`, and has no `/` or `:`",
+            ),
+            "icon" => self.app_icon = self.app_path(&text, span),
+            _ => match text.as_str() {
+                "portrait" => self.app_orientation = Some(Orientation::Portrait),
+                "landscape" => self.app_orientation = Some(Orientation::Landscape),
+                _ => self.error(
+                    format!("unknown orientation `{text}`"),
+                    span,
+                    "write `\"portrait\"` or `\"landscape\"`, or remove the line for an app that \
+                     turns with the phone",
+                ),
+            },
+        }
+    }
+
+    /// `text`, a path in `[app]`, without a `/` at its end. It is in the
+    /// package's folder, since the app has it at the same place.
+    fn app_path(&mut self, text: &str, span: Span) -> Option<String> {
+        let path = text.trim_end_matches('/');
+        let is_inside = !path.starts_with('/')
+            && !path.contains(['\\', ':'])
+            && !(path.split('/')).any(|part| ["", ".", ".."].contains(&part));
+        if !is_inside {
+            self.error(
+                format!("`{text}` is not a path in this package"),
+                span,
+                "write it from the folder of `hex.toml`, with `/` between folders, as in \
+                 `\"images\"` or `\"images/icon.png\"`",
+            );
+            return None;
+        }
+        Some(path.to_string())
+    }
+
+    fn app_decl(&mut self) -> Option<AppDecl> {
+        let header = self.app_header?;
+        if !self.app_keys.iter().any(|key| key == "id") {
+            self.error(
+                "`[app]` needs `id`",
+                header,
+                "add the name the system knows the app by, a domain of yours backwards and \
+                 then a name: `id = \"com.example.hills\"`",
+            );
+        }
+        Some(AppDecl {
+            id: self.app_id.take()?,
+            name: (self.app_name.take()).or_else(|| self.name.clone())?,
+            icon: self.app_icon.take(),
+            orientation: self.app_orientation,
+            files: std::mem::take(&mut self.app_files),
+            version: self.version.clone()?,
+        })
+    }
+
     fn native_decl(&mut self) -> Option<String> {
         let header = self.native_header?;
         let Some((path, _)) = self.native_crate.clone() else {
@@ -3391,7 +3592,11 @@ impl<'a> Parser<'a> {
             );
             return;
         }
-        let Some(members) = self.string_array() else {
+        let Some(members) = self.string_array(
+            "members",
+            "members = [\"api\", \"web\"]",
+            "write each member's folder in double quotes, as in `\"api\"`",
+        ) else {
             // The error is said; `members` is not missing as well.
             self.workspace_members = Some(Vec::new());
             return;
@@ -3420,15 +3625,21 @@ impl<'a> Parser<'a> {
 
     /// `["a", "b"]`, over one line or many, with comments and a trailing
     /// comma. `None` when it is no array of strings, with the error
-    /// reported.
-    fn string_array(&mut self) -> Option<Vec<(String, Span)>> {
+    /// reported: `what` they are, an `example` of the line, and how to
+    /// write one of them.
+    fn string_array(
+        &mut self,
+        what: &str,
+        example: &str,
+        one: &str,
+    ) -> Option<Vec<(String, Span)>> {
         let start = self.i;
         if !self.eat('[') {
             self.skip_line();
             self.error(
                 "expected an array of strings",
                 self.span_at(start),
-                "write the members in brackets: `members = [\"api\", \"web\"]`",
+                format!("write the {what} in brackets: `{example}`"),
             );
             return None;
         }
@@ -3450,9 +3661,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            let Some(item) = self
-                .string_value_or("write each member's folder in double quotes, as in `\"api\"`")
-            else {
+            let Some(item) = self.string_value_or(one) else {
                 self.skip_line();
                 return None;
             };
@@ -3467,7 +3676,7 @@ impl<'a> Parser<'a> {
             self.error(
                 "expected `,` or `]`",
                 Span::empty(self.i as u32),
-                "separate members with `,`",
+                format!("separate {what} with `,`"),
             );
             self.skip_line();
             return None;

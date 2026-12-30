@@ -662,6 +662,8 @@ pub struct Mounts {
     /// The program's own `[build] windows-console = false` (D403), which
     /// goes the same way.
     pub windowed: bool,
+    /// The program's own `[app]` (D462), as above.
+    pub app: Option<crate::manifest::AppDecl>,
 }
 
 impl Mounts {

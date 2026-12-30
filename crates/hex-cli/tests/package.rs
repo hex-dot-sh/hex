@@ -171,6 +171,55 @@ fn build_section_sets_tzdata_and_the_console() {
 }
 
 #[test]
+fn app_section_says_what_the_app_is() {
+    // D462: `[app]` is read whatever the target is, and only a build for
+    // iOS makes an app of it.
+    let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
+    for app in [
+        "[app]\nid = \"sh.hex.demo\"\n",
+        "[app]\nid = \"sh.hex.my-demo\" # mine\nname = \"Démo & Co\"\nicon = \"a/icon.png\"\n\
+         orientation = \"portrait\"\nfiles = [\n  \"images/\", # all\n  \"one.txt\",\n]\n",
+    ] {
+        assert_eq!(
+            manifest_error("app-ok", &format!("{head}\n{app}")),
+            "hex: package `demo` has no `src/main.hex`; add it, with `pub let main`\n"
+        );
+    }
+    let mut errors = String::new();
+    for (name, app) in [
+        ("e-app-empty", ""),
+        ("e-app-id", "id = \"demo\"\n"),
+        ("e-app-id-part", "id = \"sh.hex.\"\n"),
+        ("e-app-name", "id = \"sh.hex.demo\"\nname = \"a/b\"\n"),
+        (
+            "e-app-icon",
+            "id = \"sh.hex.demo\"\nicon = \"../icon.png\"\n",
+        ),
+        (
+            "e-app-way",
+            "id = \"sh.hex.demo\"\norientation = \"wide\"\n",
+        ),
+        ("e-app-files", "id = \"sh.hex.demo\"\nfiles = \"images\"\n"),
+        (
+            "e-app-files-out",
+            "id = \"sh.hex.demo\"\nfiles = [\"/tmp\", \"a\", \"a/\"]\n",
+        ),
+        (
+            "e-app-twice",
+            "id = \"sh.hex.demo\"\nid = \"sh.hex.other\"\n",
+        ),
+        (
+            "e-app-field",
+            "id = \"sh.hex.demo\"\nversion = \"1.0.0\"\n\n[app]\n",
+        ),
+    ] {
+        let toml = format!("{head}\n[app]\n{app}");
+        errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
+    }
+    insta::assert_snapshot!(errors);
+}
+
+#[test]
 fn unknown_language_version() {
     insta::assert_snapshot!(manifest_error(
         "e-version",
@@ -2044,6 +2093,7 @@ pub fn widen(x: i8, y: u16, z: i16) -> i64 {
             .args(args)
             .current_dir(&app)
             .env_remove("CARGO_TARGET_DIR")
+            .env("HEX_BUILD_STATS", "1")
             .output()
             .unwrap()
     };
@@ -2088,11 +2138,12 @@ pub fn widen(x: i8, y: u16, z: i16) -> i64 {
         .unwrap()
         .modified()
         .unwrap();
+    // Cargo puts the libraries in their place anew; they are the same.
     let again = build(&["build"]);
-    assert!(
-        again.status.success(),
-        "{}",
-        String::from_utf8_lossy(&again.stderr)
+    assert!(again.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&again.stderr),
+        "hex: app: up to date\n"
     );
     assert_eq!(
         app.join("src/native.hex")

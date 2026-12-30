@@ -129,7 +129,7 @@ fn zig(target: Target) -> Result<PathBuf, String> {
 }
 
 /// The name of Apple's SDK for iOS or for its simulator, as `xcrun` takes it.
-fn ios_sdk(target: Target) -> &'static str {
+pub(crate) fn ios_sdk(target: Target) -> &'static str {
     match target.os {
         Os::IosSimulator => "iphonesimulator",
         _ => "iphoneos",

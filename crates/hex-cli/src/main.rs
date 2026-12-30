@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 mod add;
 mod api;
+mod app;
 mod build;
 mod cli;
 mod db;

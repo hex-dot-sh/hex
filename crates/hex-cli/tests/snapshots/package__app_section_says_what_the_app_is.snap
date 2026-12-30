@@ -1,0 +1,129 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: errors
+---
+# e-app-empty
+error: `[app]` needs `id`
+ --> hex.toml:6:1
+  |
+6 | [app]
+  | ^^^^^
+  |
+  = help: add the name the system knows the app by, a domain of yours backwards and then a name: `id = "com.example.hills"`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-id
+error: `demo` is not the id of an app
+ --> hex.toml:7:6
+  |
+7 | id = "demo"
+  |      ^^^^^^
+  |
+  = help: write a domain of yours backwards and then a name, as in `"com.example.hills"`: letters, digits and `-`, in two parts or more
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-id-part
+error: `sh.hex.` is not the id of an app
+ --> hex.toml:7:6
+  |
+7 | id = "sh.hex."
+  |      ^^^^^^^^^
+  |
+  = help: write a domain of yours backwards and then a name, as in `"com.example.hills"`: letters, digits and `-`, in two parts or more
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-name
+error: this cannot be the name of an app
+ --> hex.toml:8:8
+  |
+8 | name = "a/b"
+  |        ^^^^^
+  |
+  = help: write a name that is not empty, does not begin with `.`, and has no `/` or `:`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-icon
+error: `../icon.png` is not a path in this package
+ --> hex.toml:8:8
+  |
+8 | icon = "../icon.png"
+  |        ^^^^^^^^^^^^^
+  |
+  = help: write it from the folder of `hex.toml`, with `/` between folders, as in `"images"` or `"images/icon.png"`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-way
+error: unknown orientation `wide`
+ --> hex.toml:8:15
+  |
+8 | orientation = "wide"
+  |               ^^^^^^
+  |
+  = help: write `"portrait"` or `"landscape"`, or remove the line for an app that turns with the phone
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-files
+error: expected an array of strings
+ --> hex.toml:8:9
+  |
+8 | files = "images"
+  |         ^^^^^^^^
+  |
+  = help: write the files in brackets: `files = ["images", "sounds"]`
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-files-out
+error: `/tmp` is not a path in this package
+ --> hex.toml:8:10
+  |
+8 | files = ["/tmp", "a", "a/"]
+  |          ^^^^^^
+  |
+  = help: write it from the folder of `hex.toml`, with `/` between folders, as in `"images"` or `"images/icon.png"`
+
+error: `a` is listed twice
+ --> hex.toml:8:23
+  |
+8 | files = ["/tmp", "a", "a/"]
+  |                       ^^^^
+  |
+  = help: remove one of them
+
+hex: could not read `hex.toml` (2 errors)
+
+# e-app-twice
+error: `id` is set twice
+ --> hex.toml:8:1
+  |
+8 | id = "sh.hex.other"
+  | ^^
+  |
+  = help: keep a single `id` line
+
+hex: could not read `hex.toml` (1 error)
+
+# e-app-field
+error: unknown app field `version`
+ --> hex.toml:8:1
+  |
+8 | version = "1.0.0"
+  | ^^^^^^^
+  |
+  = help: `[app]` has `id`, `name`, `icon`, `orientation` and `files`; the version is that of `[package]`
+
+error: duplicate section `[app]`
+  --> hex.toml:10:1
+   |
+10 | [app]
+   | ^^^^^
+   |
+   = help: keep a single `[app]` section
+
+hex: could not read `hex.toml` (2 errors)

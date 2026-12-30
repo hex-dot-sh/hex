@@ -808,10 +808,24 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
+| `[app]` | `id`, `name`, `icon`, `orientation`, `files` | What the program is on a phone (below, D462) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate` | Native code from Rust (below) |
 
 With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
+
+A phone opens only apps, so for iOS `hex build` makes one of a package with `[app]`: a folder such as `Hills.app`, with the program, its files and its icon in it (D462). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
+
+```toml
+[app]
+id = "com.example.hills"       # a domain of yours backwards, then a name
+name = "Hills"                 # under the icon; the package's name if left out
+icon = "images/icon.png"       # a PNG of 1024 by 1024 pixels
+orientation = "landscape"      # or "portrait"; turns with the phone if left out
+files = ["images", "sounds"]   # files and folders the program reads
+```
+
+Only `id` must be there. The files keep their place, so `images/hero.png` is that in the app too; what begins with a dot is left out. The version is that of `[package]`, without what follows a `-`. Only the program's own `[app]` is read, not a dependency's.
 
 `hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
