@@ -14001,3 +14001,33 @@ dijawab D377 (`0.1.0-pre.1`).
   filenya sendiri. Lebih seragam dengan file lain, tetapi `impl Eq for name`
   yang ditulis `(a, b) => a == b` lalu memanggil dirinya sendiri tanpa akhir.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D460. `hex upgrade` dan `hex use` (REL12)
+- **Konteks:** D315 menyetujui `hex upgrade`. Damaera (2026-12-30) menambah
+  `hex use`, "kayak nvm": beberapa versi terpasang, dan pindah di antaranya.
+- **Fakta:** `hex` mencari `libhex_runtime.a`, `runtimes/` dan `hex-ffi` di
+  folder binary-nya, jadi satu versi adalah satu folder. `~/.hex` juga dipakai
+  Hex milik Elixir (`packages/`, `cache.ets`, `hex.config`). `0.1.0-pre.1`
+  sampai `pre.4` masih bisa diunduh, dan tidak mengenal `hex use`.
+- **Usulan:**
+  1. Setiap versi di `~/.hex/versions/<versi>/bin/`. `~/.hex/bin/hex` tetap
+     yang ada di `PATH`: ia membaca versi yang dipilih dan menjalankannya
+     (`exec`), kecuali `hex upgrade` dan `hex use`, yang dikerjakannya
+     sendiri. Dengan symlink saja, pindah ke `pre.4` tidak bisa kembali.
+  2. `hex upgrade` memasang versi terbaru dan memilihnya; `--check` hanya
+     memberi tahu. `hex use <versi>` memilih versi itu, dan mengunduhnya kalau
+     belum ada. `hex use` sendiri menampilkan yang terpasang dan yang dipakai.
+     `hex upgrade <versi>` di rencana tidak perlu lagi.
+  3. Folder versi baru diberi namanya hanya sesudah SHA-256 cocok dan isinya
+     lengkap, jadi yang gagal di tengah tidak mengubah apa pun.
+  4. `hex` tidak pernah memeriksa versi baru sendiri. `hex` dari Homebrew atau
+     dari sumber menolak keduanya dan menyebut cara yang benar.
+- **Pertanyaan 1, versi per proyek:** (a) satu versi untuk seluruh mesin;
+  (b) juga per proyek, dengan file `.hex-version` yang dibaca dari folder itu
+  ke atas, seperti `.nvmrc`. Kunci `hex` di `hex.toml` adalah versi bahasa,
+  bukan versi compiler, jadi tidak dipakai. **Usulan:** (b).
+- **Pertanyaan 2, versi proyek yang belum terpasang** (kalau 1b): (a) error
+  yang menyebut `hex use`; (b) diunduh sendiri. **Usulan:** (a), karena `hex
+  build` tidak mengunduh compiler tanpa diminta.
+- **Nomor:** D454–D459 dikosongkan untuk branch soundness.
+- **Status:** menunggu jawaban Damaera.
