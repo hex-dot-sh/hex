@@ -210,7 +210,7 @@ Masih di sini (2026-11-14):
 | D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
 | D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
 | D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
-| D418 | bentuk disetujui; bagian 1 sampai 4 dibuat di branch `wasm` | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D418 | bentuk disetujui; kelima bagian dibuat di branch `wasm`, notarisasi belum dicoba dengan Apple | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
 | D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
 | D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
 | D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
@@ -13335,8 +13335,26 @@ dijawab D377 (`0.1.0-pre.1`).
      jamnya.
   6. Belum: GIF, elemen yang berpindah antar layar, dan `From`/`Toward`
      dengan ukuran (hanya transparansi, transform dan warna).
-- **Status:** bentuk disetujui; bagian 1–4 dibuat, bagian 5 (`.app`
-  bertanda tangan) belum.
+- **Bagian 5, `.app`, dibuat** (disetujui dan dibuat 2026-12-30), tanpa
+  mengubah Hex (permintaan Damaera), jadi tidak ada `hex build --app`:
+  1. `Ui.Bundle.macos(args, {program, id, name, icon, resources})`, dipanggil
+     program kecil di samping program jendelanya. Ia menjalankan
+     `hex build --release`, menyusun `<name>.app`, membuat ikon dari satu PNG
+     1024, dan menandatanganinya dengan hardened runtime. `.app` milik
+     program lain tidak ditimpa.
+  2. Tanpa sertifikat, `.app` hanya untuk Mac ini; Mac lain membukanya
+     setelah diizinkan di Privacy & Security. `--notarize <profil>` mengirim
+     ke Apple dan menulis `<name>.zip`.
+  3. Di `Ui`: `~fontsFolder` dicari di `Resources`, `Ui.Native.resource`
+     untuk berkas lain, `AsyncStorage` disimpan menurut `id`, dan
+     `Ui.Native.start(judul, f)` menampilkan `Error` atau panik di layar,
+     karena aplikasi tidak punya terminal.
+  4. Kesalahan bagian 1 yang diperbaiki: permintaan keluar dari sistem
+     dijawab "dibatalkan", yang bisa menggagalkan shutdown.
+  5. Contoh `examples/mail/bundle` menjadi `Mail.app`, 11 MB.
+  6. Belum dicek: notarisasi sungguhan (belum ada akun Apple Developer),
+     Mac lain, dan Mac Intel.
+- **Status:** bentuk disetujui; kelima bagian dibuat.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
