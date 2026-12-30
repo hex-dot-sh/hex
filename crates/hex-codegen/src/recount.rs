@@ -102,6 +102,16 @@
 //! refuses an `f` that changes `xs`, directly or through a closure it was
 //! given, and one that only reads `xs` captures its value and not the box.
 //!
+//! # How it is stored
+//!
+//! `free x`, `emptied x` and `dec x.i` name fields that `x` must have. Each
+//! constructor stores its own, so what is known of an object is which it may
+//! have, narrowed by the tests of its tag, and the fields of each. They come
+//! from the `construct` that built it, or from a [`Stmt::Shape`], which the
+//! lowering puts where it takes a value apart and [`crate::rc`] leaves in for
+//! this look. Freeing an object as fields that nothing says it has, on some
+//! path, is an error: `x` may have been set since.
+//!
 //! # Paths
 //!
 //! Where paths meet they must agree on what is owned: an object owned on
@@ -116,8 +126,10 @@
 //!   signatures in `hex-runtime`'s `tests/signatures.rs`), [`CHANGES`] and
 //!   [`QUIET`] (compared with them by tests here), and [`MAKES_NEW`] and
 //!   [`KEEPS_NONE`], which no signature tells.
-//! - That lowering says which variables hold a box, and how the fields of an
-//!   object are stored where the function does not build it itself.
+//! - That lowering says which variables hold a box, and in a
+//!   [`Stmt::Shape`] how the object is stored that the variable has there.
+//! - That what it reads or releases of an object it does not free is there,
+//!   where nothing says how that is stored.
 //! - That no other task holds a box, and that no value a function is given
 //!   or gives back does, but the closure that captured it: the type checker
 //!   refuses to keep a closure that changes a variable.
@@ -281,6 +293,22 @@ fn objects_at(tys: &[Ty]) -> BTreeSet<u32> {
     found
 }
 
+/// The type of the field that starts at the slot `at`, of fields stored as
+/// `tys`.
+fn ty_at(tys: &[Ty], at: u32) -> Option<Ty> {
+    let mut slot = 0;
+    for ty in tys.iter().filter(|ty| **ty != Ty::Unit) {
+        if slot == at {
+            return Some(*ty);
+        }
+        slot += match ty {
+            Ty::Int { bits: 128, .. } => 2,
+            _ => 1,
+        };
+    }
+    None
+}
+
 /// Which object a variable names, in one state.
 type Id = u32;
 
@@ -368,6 +396,119 @@ type Numbers = BTreeSet<i128>;
 /// The most numbers a variable is known to be one of.
 const FEW: usize = 64;
 
+/// Which constructor an object may have: one of these, or any but these.
+#[derive(Clone, Debug, PartialEq)]
+struct Tags {
+    but: bool,
+    set: Numbers,
+}
+
+impl Tags {
+    fn any() -> Tags {
+        Tags {
+            but: true,
+            set: Numbers::new(),
+        }
+    }
+
+    fn one(tag: i128) -> Tags {
+        Tags {
+            but: false,
+            set: BTreeSet::from([tag]),
+        }
+    }
+
+    /// The constructors, where they are known.
+    fn few(&self) -> Option<&Numbers> {
+        (!self.but).then_some(&self.set)
+    }
+
+    /// Whether one constructor is in both.
+    fn meets(&self, other: &Tags) -> bool {
+        match (self.but, other.but) {
+            (false, false) => !self.set.is_disjoint(&other.set),
+            (false, true) => !self.set.is_subset(&other.set),
+            (true, false) => !other.set.is_subset(&self.set),
+            (true, true) => true,
+        }
+    }
+
+    /// Whether each of these constructors is one of `other`.
+    fn within(&self, other: &Tags) -> bool {
+        match (self.but, other.but) {
+            (false, false) => self.set.is_subset(&other.set),
+            (false, true) => self.set.is_disjoint(&other.set),
+            (true, false) => false,
+            (true, true) => other.set.is_subset(&self.set),
+        }
+    }
+
+    /// The constructors in both.
+    fn and(&self, other: &Tags) -> Tags {
+        let (but, set) = match (self.but, other.but) {
+            (false, false) => (false, &self.set & &other.set),
+            (false, true) => (false, &self.set - &other.set),
+            (true, false) => (false, &other.set - &self.set),
+            (true, true) => (true, &self.set | &other.set),
+        };
+        Tags { but, set }
+    }
+
+    /// The constructors of the one or the other.
+    fn or(&self, other: &Tags) -> Tags {
+        let (but, set) = match (self.but, other.but) {
+            (false, false) => (false, &self.set | &other.set),
+            (false, true) => (true, &other.set - &self.set),
+            (true, false) => (true, &self.set - &other.set),
+            (true, true) => (true, &self.set & &other.set),
+        };
+        if set.len() > FEW {
+            return Tags::any();
+        }
+        Tags { but, set }
+    }
+
+    /// Only `tag` from here on, or, where `is` is false, any but it.
+    fn tested(&mut self, tag: i128, is: bool) {
+        match (is, self.but == self.set.contains(&tag)) {
+            // It can not be that one.
+            (true, true) => {
+                *self = Tags {
+                    but: false,
+                    set: Numbers::new(),
+                }
+            }
+            (true, false) => *self = Tags::one(tag),
+            (false, _) if self.but => {
+                self.set.insert(tag);
+            }
+            (false, _) => {
+                self.set.remove(&tag);
+            }
+        }
+    }
+}
+
+/// How the fields of an object are stored, units left out, by the
+/// constructor it has: no two of them are for one constructor.
+type Layouts = Vec<(Tags, Vec<Ty>)>;
+
+/// What `a` and `b` say of objects of one type; `None` if they do not agree,
+/// as where one of them was told before anything was known of the
+/// constructor.
+fn both_layouts(a: &Layouts, b: &Layouts) -> Option<Layouts> {
+    let mut all = a.clone();
+    for (tags, tys) in b {
+        match all.iter_mut().find(|(_, known)| known == tys) {
+            Some((known, _)) => *known = known.or(tags),
+            None => all.push((tags.clone(), tys.clone())),
+        }
+    }
+    let agree = (all.iter().enumerate())
+        .all(|(i, (tags, _))| all[..i].iter().all(|(other, _)| !other.meets(tags)));
+    (agree && all.len() <= FEW).then_some(all)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Object {
     own: u32,
@@ -380,10 +521,10 @@ struct Object {
     boxed: bool,
     /// Whether it is memory to build in, and no object.
     token: bool,
-    /// The constructors it may have, where known.
-    tag: Option<Numbers>,
-    /// How its fields are stored, units left out, where known.
-    shape: Option<Vec<Ty>>,
+    /// The constructors it may have.
+    tag: Tags,
+    /// How its fields are stored, where known.
+    layouts: Option<Layouts>,
     /// The places of the frame it may be in, by the constructor that builds
     /// there; none if it is not on the stack.
     stack: BTreeSet<usize>,
@@ -408,14 +549,39 @@ impl Object {
             unique: Unique::No,
             boxed: false,
             token: false,
-            tag: None,
-            shape: None,
+            tag: Tags::any(),
+            layouts: None,
             stack: BTreeSet::new(),
             only_if: BTreeMap::new(),
             holes: BTreeMap::new(),
             holds: BTreeSet::new(),
             unfilled: None,
         }
+    }
+
+    /// Each way its fields may be stored, where that is known.
+    fn stored(&self) -> impl Iterator<Item = &[Ty]> {
+        (self.layouts.iter().flatten())
+            .filter(|(tags, _)| tags.meets(&self.tag))
+            .map(|(_, tys)| tys.as_slice())
+    }
+
+    /// Whether [`Object::stored`] has the way it is stored for sure.
+    fn is_told(&self) -> bool {
+        let none = Tags {
+            but: false,
+            set: Numbers::new(),
+        };
+        let told = (self.layouts.iter().flatten()).fold(none, |all, (tags, _)| all.or(tags));
+        self.tag.within(&told)
+    }
+
+    /// Whether the slot `slot` holds an object, where that is known.
+    fn holds_object(&self, slot: u32) -> Option<bool> {
+        let mut all = self.stored().map(|tys| objects_at(tys).contains(&slot));
+        let first = all.next()?;
+        // With both, whichever is asked for is wrong for one of them.
+        all.all(|is| is == first).then_some(first)
     }
 
     /// Whether a place in it holds no object, but for one never filled.
@@ -461,6 +627,8 @@ struct State {
     numbers: BTreeMap<VarId, Numbers>,
     /// The `bool` variables that say whether a variable is a number.
     tests: BTreeMap<VarId, (VarId, i128)>,
+    /// The variables that hold the number of the constructor of an object.
+    tags: BTreeSet<(VarId, Id)>,
     /// While the `bool` is true, the object is unique.
     facts: BTreeSet<(VarId, Id, Unique)>,
     /// The objects a call returned after its first value that are not read
@@ -496,6 +664,11 @@ impl State {
         let Some((v, n)) = self.tests.get(&flag) else {
             return;
         };
+        for (_, id) in self.tags.range((*v, 0)..=(*v, Id::MAX)) {
+            if let Some(object) = self.objects.get_mut(id) {
+                object.tag.tested(*n, value);
+            }
+        }
         if value {
             self.numbers.insert(*v, BTreeSet::from([*n]));
         } else if let Some(few) = self.numbers.get_mut(v) {
@@ -784,6 +957,7 @@ impl DropRun {
 }
 
 /// Where a jump goes, with what holds there on the paths seen so far.
+#[allow(clippy::large_enum_variant)]
 enum Target {
     Loop {
         exit: Option<State>,
@@ -920,16 +1094,15 @@ impl<'a, 'b> Live<'a, 'b> {
                     self.add(&mut live, &[*v], false);
                 }
                 Stmt::Dec(v) | Stmt::Free(v, _) => self.add(&mut live, &[*v], true),
-                Stmt::DecField(v, _)
-                | Stmt::DecElement(v, _)
-                | Stmt::Shape(v, _)
-                | Stmt::SetGlobal(_, v) => self.add(&mut live, &[*v], false),
+                Stmt::DecField(v, _) | Stmt::DecElement(v, _) | Stmt::SetGlobal(_, v) => {
+                    self.add(&mut live, &[*v], false)
+                }
                 Stmt::Store(v, _, w) | Stmt::StoreElement(v, _, w) => {
                     self.add(&mut live, &[*v], false);
                     self.add(&mut live, &[*w], true);
                 }
                 Stmt::Results(vars) | Stmt::OnPanic(vars) => self.add(&mut live, vars, true),
-                Stmt::Cover(_) => {}
+                Stmt::Shape(..) | Stmt::Cover(_) => {}
                 Stmt::Return(v) | Stmt::Panic(v, _) => {
                     live.fill(0);
                     self.add(&mut live, &[*v], matches!(stmt, Stmt::Return(_)));
@@ -1105,6 +1278,7 @@ impl<'a> Check<'a, '_> {
             bools: BTreeMap::new(),
             numbers: BTreeMap::new(),
             tests: BTreeMap::new(),
+            tags: BTreeSet::new(),
             facts: BTreeSet::new(),
             parts: BTreeSet::new(),
             set: vec![0; function.vars.len() / 64 + 1],
@@ -1153,6 +1327,10 @@ impl<'a> Check<'a, '_> {
                 list = Some(vars);
                 continue;
             }
+            if let Stmt::Shape(v, tys) = stmt {
+                self.told(&mut state, *v, tys)?;
+                continue;
+            }
             let list = list.take().unwrap_or_default();
             if results && !matches!(stmt, Stmt::Return(_)) {
                 return Err("`results` without a `return` after".to_string());
@@ -1166,6 +1344,10 @@ impl<'a> Check<'a, '_> {
                         if let Some(n) = self.constants.get(b).filter(|_| a != v) {
                             state.tests.insert(*v, (*a, *n));
                         }
+                    }
+                    if let Value::Tag(x) = value {
+                        let id = state.names[x];
+                        state.tags.insert((*v, id));
                     }
                     self.see(&state, stmt);
                     if let Value::Runtime(symbol, args) = value {
@@ -1314,8 +1496,8 @@ impl<'a> Check<'a, '_> {
                         }
                     }
                 }
-                Stmt::Shape(..) | Stmt::Cover(_) => {}
-                Stmt::OnPanic(_) => unreachable!("handled above"),
+                Stmt::Cover(_) => {}
+                Stmt::OnPanic(_) | Stmt::Shape(..) => unreachable!("handled above"),
             }
             // A tail call is a jump: what the caller's frame holds is gone
             // as the callee starts. Whatever is borrowed for the call is
@@ -1586,6 +1768,7 @@ impl<'a> Check<'a, '_> {
                 *i != id
             });
             state.facts.retain(|(_, i, _)| *i != id);
+            state.tags.retain(|(_, i)| *i != id);
             for (other, object) in &mut state.objects {
                 let from = |o: &Origin| o.from == id;
                 if (object.lent.as_ref()).is_some_and(|lent| lent.iter().any(from)) {
@@ -1755,6 +1938,7 @@ impl<'a> Check<'a, '_> {
             state.bools.remove(&v);
             state.numbers.remove(&v);
             state.tests.retain(|flag, (of, _)| *flag != v && *of != v);
+            state.tags.retain(|(tag, _)| *tag != v);
             for object in state.objects.values_mut() {
                 object.only_if.remove(&v);
             }
@@ -1824,6 +2008,8 @@ impl<'a> Check<'a, '_> {
         let constant = self.constants.get(&other).map(|n| BTreeSet::from([*n]));
         let few = state.numbers.get(&other).cloned().or(constant);
         let test = state.tests.get(&other).copied();
+        let of = state.tags.range((other, 0)..=(other, Id::MAX));
+        let tagged: Vec<Id> = of.map(|(_, id)| *id).collect();
         let facts: Vec<(Id, Unique)> = (state.facts.iter())
             .filter(|(f, ..)| *f == other)
             .map(|(_, id, unique)| (*id, *unique))
@@ -1838,10 +2024,36 @@ impl<'a> Check<'a, '_> {
         if let Some(test) = test.filter(|(of, _)| *of != v) {
             state.tests.insert(v, test);
         }
+        state.tags.extend(tagged.into_iter().map(|id| (v, id)));
         for object in state.objects.values_mut() {
             if let Some(few) = object.only_if.get(&other).cloned() {
                 object.only_if.insert(v, few);
             }
+        }
+        Ok(())
+    }
+
+    /// `shape v tys`: how the lowering says the object is stored, which it
+    /// read off its type and its constructor.
+    fn told(&mut self, state: &mut State, v: VarId, tys: &[Ty]) -> Result<(), Wrong> {
+        let Some(object) = (state.names.get(&v)).and_then(|id| state.objects.get_mut(id)) else {
+            // It was released before anything asked.
+            return Ok(());
+        };
+        // After the last test of a `switch` it is a constructor that no test
+        // named: this says which, if it was seen before.
+        let seen = (object.layouts.iter().flatten())
+            .find(|(tags, known)| known == tys && tags.meets(&object.tag));
+        if let Some((tags, _)) = seen.filter(|_| object.tag.but) {
+            object.tag = object.tag.and(tags);
+        }
+        if object.stored().any(|known| known != tys) {
+            return Err(format!("{} is stored in another way", name(v)));
+        }
+        if !object.is_told() {
+            let new = vec![(object.tag.clone(), tys.to_vec())];
+            let known = object.layouts.take().unwrap_or_default();
+            object.layouts = both_layouts(&known, &new).or(Some(new));
         }
         Ok(())
     }
@@ -1899,8 +2111,8 @@ impl<'a> Check<'a, '_> {
             return Err(format!("what {} holds there is released twice", name(v)));
         }
         self.filled(object, v)?;
-        if let (Some(tys), At::Slot(slot)) = (&object.shape, at) {
-            if !objects_at(tys).contains(&slot) {
+        if let At::Slot(slot) = at {
+            if object.stored().any(|tys| !objects_at(tys).contains(&slot)) {
                 return Err(format!("{} holds no object there", name(v)));
             }
         }
@@ -1964,8 +2176,8 @@ impl<'a> Check<'a, '_> {
             return Err(format!("{} is stored in itself", name(v)));
         }
         let object = &state.objects[&id];
-        let held = match (&object.shape, at) {
-            (Some(tys), At::Slot(slot)) => Some(objects_at(tys).contains(&slot)),
+        let held = match at {
+            At::Slot(slot) => object.holds_object(slot),
             _ => None,
         };
         // An element of a new array, stored for the first time.
@@ -2024,8 +2236,11 @@ impl<'a> Check<'a, '_> {
         if object.unique < Unique::Object || object.own != 1 {
             return Err(format!("{} is freed, and may be held elsewhere", name(v)));
         }
-        if object.shape.as_ref().is_some_and(|known| known != tys) {
+        if object.stored().any(|known| known != tys) {
             return Err(format!("{} is stored in another way", name(v)));
+        }
+        if !object.is_told() {
+            return Err(format!("nothing says how {} is stored", name(v)));
         }
         let objects = objects_at(tys);
         if let Some(at) =
@@ -2166,15 +2381,16 @@ impl<'a> Check<'a, '_> {
                 }
                 if fields.is_empty() {
                     return Ok(Gives::New(Object {
-                        tag: Some(BTreeSet::from([i128::from(*tag)])),
+                        tag: Tags::one(i128::from(*tag)),
+                        layouts: Some(vec![(Tags::one(i128::from(*tag)), Vec::new())]),
                         ..Object::immortal()
                     }));
                 }
                 let site = std::ptr::from_ref(stmt) as usize;
                 Gives::New(Object {
-                    tag: Some(BTreeSet::from([i128::from(*tag)])),
+                    tag: Tags::one(i128::from(*tag)),
                     unique: Unique::Object,
-                    shape: Some(tys),
+                    layouts: Some(vec![(Tags::one(i128::from(*tag)), tys)]),
                     stack: (*alloc == Alloc::Stack)
                         .then_some(site)
                         .into_iter()
@@ -2188,14 +2404,14 @@ impl<'a> Check<'a, '_> {
                 self.empty(state, *x, tys)?;
                 Gives::New(Object {
                     token: true,
-                    shape: Some(tys.clone()),
+                    layouts: Some(vec![(Tags::any(), tys.clone())]),
                     ..Object::owned()
                 })
             }
             Value::Tag(x) | Value::Bare(x, _) | Value::Length(x) => {
                 let id = self.object(state, *x)?;
                 self.filled(&state.objects[&id], *x)?;
-                match (value, &state.objects[&id].tag) {
+                match (value, state.objects[&id].tag.few()) {
                     (Value::Tag(_), Some(tags)) => Gives::Known(tags.clone()),
                     _ => Gives::Number,
                 }
@@ -2323,7 +2539,7 @@ impl<'a> Check<'a, '_> {
                 })
                 .sum()
         };
-        if (object.shape.as_ref()).is_some_and(|held| size(held) != size(tys)) {
+        if object.stored().any(|held| size(held) != size(tys)) {
             return Err(format!("{} is of another size", name(token)));
         }
         self.take(state, token, "built in here")
@@ -2344,8 +2560,9 @@ impl<'a> Check<'a, '_> {
             return Err(format!("{} is read where nothing is", name(x)));
         }
         self.filled(object, x)?;
-        if let (Some(tys), At::Slot(slot)) = (&object.shape, at) {
-            if objects_at(tys).contains(&slot) != self.is_obj(v) {
+        if let At::Slot(slot) = at {
+            let ty = self.ty(v);
+            if ty != Ty::Unit && object.stored().any(|tys| ty_at(tys, slot) != Some(ty)) {
                 return Err(format!("{} {OTHER_TYPE}", name(v)));
             }
         }
@@ -2398,6 +2615,15 @@ impl<'a> Check<'a, '_> {
                 ..Object::immortal()
             };
             return Ok(Gives::Number);
+        }
+        // What has no fields is no object in memory, with no count to look
+        // at, and the backends do not ask first.
+        if symbol == "hex_is_unique" {
+            let id = self.object(state, args[0])?;
+            let object = &state.objects[&id];
+            if object.stored().any(|tys| tys.is_empty()) {
+                return Err(format!("{} may be without fields", name(args[0])));
+            }
         }
         // It asks the box only whether it is in an arena.
         let asks_where = symbol == "hex_arena_keep";
@@ -2582,6 +2808,7 @@ impl<'a> Check<'a, '_> {
             found().find(|id| own[id] > 0).or_else(|| found().next())
         };
         let mut objects = BTreeMap::new();
+        let mut tags = BTreeSet::new();
         for ((ia, ib), id) in &pairs {
             let (oa, ob) = (&a.objects[ia], &b.objects[ib]);
             // Lent from one place of one object on both paths: that object
@@ -2691,26 +2918,47 @@ impl<'a> Check<'a, '_> {
                     name(VarId(*id))
                 ));
             }
-            let shape = match (&oa.shape, &ob.shape) {
-                (x, y) if x == y => x.clone(),
+            let layouts = match (&oa.layouts, &ob.layouts) {
+                // Each is of its own size, and none is of any other.
+                (Some(x), Some(y)) if oa.token => {
+                    let more = y.iter().filter(|y| !x.contains(y));
+                    Some(x.iter().chain(more).cloned().collect())
+                }
+                (Some(x), Some(y)) => both_layouts(x, y),
                 // A token without memory is of any size.
                 (Some(x), None) | (None, Some(x)) if oa.token => Some(x.clone()),
                 _ => None,
             };
+            let tag = oa.tag.or(&ob.tag);
+            // What says the constructor on both paths does after.
+            let says = |state: &State, v: VarId, of: Id| {
+                state.tags.contains(&(v, of))
+                    || (state.numbers.get(&v).zip(state.objects[&of].tag.few()))
+                        .is_some_and(|(n, tag)| n.len() == 1 && n == tag)
+            };
+            let mut of: BTreeSet<VarId> = (a.tags.iter().filter(|(_, i)| i == ia))
+                .chain(b.tags.iter().filter(|(_, i)| i == ib))
+                .map(|(v, _)| *v)
+                .collect();
+            if oa.tag != ob.tag && oa.tag.few().is_some() && ob.tag.few().is_some() {
+                of.extend(a.numbers.keys().filter(|v| says(a, **v, *ia)));
+            }
+            let of = of
+                .into_iter()
+                .filter(|v| says(a, *v, *ia) && says(b, *v, *ib));
+            tags.extend(of.map(|v| (v, *id)));
             let (stack, only_if) = on_stack(a, *ia, b, *ib);
             objects.insert(
                 *id,
                 Object {
-                    tag: (oa.tag.iter().zip(&ob.tag).next())
-                        .map(|(x, y)| x | y)
-                        .filter(|few| few.len() <= FEW),
+                    tag,
                     own: own[id],
                     lent,
                     immortal: oa.immortal && ob.immortal,
                     unique,
                     boxed: oa.boxed || ob.boxed,
                     token: oa.token,
-                    shape,
+                    layouts,
                     stack,
                     only_if,
                     holds: (oa.holds.iter().filter_map(|id| after(true, *id)))
@@ -2756,6 +3004,7 @@ impl<'a> Check<'a, '_> {
                 .filter(|(v, test)| b.tests.get(v) == Some(test))
                 .map(|(v, test)| (*v, *test))
                 .collect(),
+            tags,
             facts,
             parts: a.parts.clone(),
             set: a.set.iter().zip(&b.set).map(|(x, y)| x & y).collect(),
@@ -3068,6 +3317,89 @@ mod tests {
             Stmt::Dec(V(2)),
         ];
         insta::assert_snapshot!(said(&[O, O], &[0, 1], &[O, U, U], held), @"fine");
+    }
+
+    #[test]
+    fn what_is_freed_is_stored_as_its_constructor_says() {
+        // Fixed by "A variable set to another constructor in a branch is
+        // released as what it is". `v2` holds a number as constructor 0, and
+        // where `v0` is true a string as constructor 1.
+        let free = |v: u32, unique: u32, fields: &[Ty]| {
+            let mut then: Vec<Stmt> = (fields.contains(&O))
+                .then(|| Stmt::DecField(V(v), 0))
+                .into_iter()
+                .collect();
+            then.push(Stmt::Free(V(v), fields.to_vec()));
+            vec![
+                set(unique, Value::Runtime("hex_is_unique", vec![V(v)])),
+                Stmt::If {
+                    cond: V(unique),
+                    then,
+                    else_: vec![Stmt::Dec(V(v))],
+                },
+            ]
+        };
+        let build = |tag: u32, field: u32, drop: Option<FuncId>| Value::Construct {
+            tag,
+            fields: vec![V(field)],
+            drop,
+            alloc: Alloc::Heap,
+        };
+        let one_of_two = |then: Vec<Stmt>| {
+            let mut body = vec![
+                set(1, Value::Const(Const::Int(7))),
+                set(2, build(0, 1, None)),
+                Stmt::If {
+                    cond: V(0),
+                    then: vec![
+                        Stmt::Dec(V(2)),
+                        set(3, Value::Const(Const::Str(StrId(0)))),
+                        set(2, build(1, 3, Some(FuncId(3)))),
+                    ],
+                    else_: Vec::new(),
+                },
+            ];
+            body.extend(then);
+            let vars = [I, O, O, Ty::Bool, I, I, Ty::Bool, Ty::Bool];
+            said(&[Ty::Bool], &[], &vars, body)
+        };
+        insta::assert_snapshot!(one_of_two(free(2, 4, &[I])), @"free v2: v2 is stored in another way");
+        insta::assert_snapshot!(one_of_two(free(2, 4, &[O])), @"dec v2.0: v2 holds no object there");
+        // Its tag says which.
+        let asked = |first: &[Ty], other: &[Ty]| {
+            one_of_two(vec![
+                set(5, Value::Tag(V(2))),
+                set(6, Value::Const(Const::Int(0))),
+                set(7, Value::Compare(CmpOp::Eq, V(5), V(6))),
+                Stmt::If {
+                    cond: V(7),
+                    then: free(2, 4, first),
+                    else_: free(2, 8, other),
+                },
+            ])
+        };
+        insta::assert_snapshot!(asked(&[I], &[O]), @"fine");
+        insta::assert_snapshot!(asked(&[O], &[I]), @"dec v2.0: v2 holds no object there");
+        // Of what comes from elsewhere, only the lowering can say.
+        let given = |mut told: Vec<Stmt>| {
+            told.extend(free(0, 1, &[I]));
+            said(&[O], &[], &[Ty::Bool], told)
+        };
+        insta::assert_snapshot!(given(Vec::new()), @"free v0: nothing says how v0 is stored");
+        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), vec![O])]), @"free v0: v0 is stored in another way");
+        insta::assert_snapshot!(given(vec![Stmt::Shape(V(0), vec![I])]), @"fine");
+        // Without fields it is no object in memory.
+        let none = Value::Construct {
+            tag: 2,
+            fields: Vec::new(),
+            drop: None,
+            alloc: Alloc::Heap,
+        };
+        let body = vec![
+            set(0, none),
+            set(1, Value::Runtime("hex_is_unique", vec![V(0)])),
+        ];
+        insta::assert_snapshot!(said(&[], &[], &[O, Ty::Bool], body), @"v1: bool = runtime hex_is_unique(v0): v0 may be without fields");
     }
 
     #[test]

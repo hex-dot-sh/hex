@@ -525,18 +525,25 @@ pub fn tail_return(stmts: &[Stmt], i: usize) -> Option<usize> {
     let Stmt::Let(r, _) = stmts.get(i)? else {
         return None;
     };
+    // A shape is told to the compiler alone.
+    let next = |mut j: usize| {
+        while matches!(stmts.get(j), Some(Stmt::Shape(..))) {
+            j += 1;
+        }
+        j
+    };
     let mut parts = Vec::new();
-    let mut j = i + 1;
+    let mut j = next(i + 1);
     while let Some(Stmt::Let(p, Value::Part(of, index))) = stmts.get(j) {
         if of != r || *index as usize != parts.len() + 1 {
             return None;
         }
         parts.push(*p);
-        j += 1;
+        j = next(j + 1);
     }
     if !parts.is_empty() {
         match stmts.get(j) {
-            Some(Stmt::Results(given)) if *given == parts => j += 1,
+            Some(Stmt::Results(given)) if *given == parts => j = next(j + 1),
             _ => return None,
         }
     }

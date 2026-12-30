@@ -643,7 +643,10 @@ fn each_after(stmts: &[Stmt], flow: &Flow, f: &mut impl FnMut(&Stmt, &Live)) {
 /// function, puts the objects that stay in their function on the stack
 /// (T86, [`crate::escape`]), then adds `inc` and `dec` to all but the
 /// uncounted functions.
-pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
+///
+/// `told` leaves each [`Stmt::Shape`] where it was, for [`crate::recount`]
+/// to hold what is released against; [`untell`] takes them away again.
+pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>, told: bool) {
     crate::threads::each(&mut program.functions, |id, function| {
         if !uncounted.contains(&id) {
             drop_self_copies(&mut function.body);
@@ -658,9 +661,35 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
             .map(|(_, p)| *p)
             .collect();
         if !uncounted.contains(&id) {
-            insert(function, &modes);
+            count(function, &modes, told);
         }
         lend(&mut function.body, &function.vars, &modes, uncounted);
+    });
+}
+
+/// Takes away the shapes that [`insert_all`] left.
+pub fn untell(program: &mut Program, uncounted: &HashSet<FuncId>) {
+    fn block(stmts: &mut Vec<Stmt>) {
+        stmts.retain(|stmt| !matches!(stmt, Stmt::Shape(..)));
+        for stmt in stmts {
+            match stmt {
+                Stmt::If { then, else_, .. } => {
+                    block(then);
+                    block(else_);
+                }
+                Stmt::Loop { body, step, .. } => {
+                    block(body);
+                    block(step);
+                }
+                Stmt::Block { body, .. } => block(body),
+                _ => {}
+            }
+        }
+    }
+    crate::threads::each(&mut program.functions, |id, function| {
+        if !uncounted.contains(&id) {
+            block(&mut function.body);
+        }
     });
 }
 
@@ -744,6 +773,10 @@ impl Cx<'_> {
 /// Adds `inc` and `dec` to a function that has none, whose borrowed
 /// parameters are set, with the modes of the functions it calls.
 pub fn insert(function: &mut Function, modes: &Modes) {
+    count(function, modes, false);
+}
+
+fn count(function: &mut Function, modes: &Modes, told: bool) {
     let mut globals = Vec::new();
     each_block(&function.body, &mut |stmts| {
         for stmt in stmts {
@@ -795,7 +828,10 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         out,
         &Shapes::new(),
         &mut function.vars,
-        &mut Sets::default(),
+        &mut Sets {
+            told,
+            ..Sets::default()
+        },
     );
     take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
@@ -820,7 +856,10 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
             Stmt::Block { body, .. } => take_over_parts(body, vars),
             _ => {}
         }
-        let taken = match (&stmts[i], stmts.get(i + 1)) {
+        // A shape that is told in between changes nothing.
+        let told = |stmt: &&Stmt| matches!(stmt, Stmt::Shape(..));
+        let next = i + 1 + stmts[i + 1..].iter().take_while(told).count();
+        let taken = match (&stmts[i], stmts.get(next)) {
             (Stmt::Let(p, Value::Element(a, k)), Some(Stmt::DecElement(b, l)))
                 if a == b && k == l && p != a && vars[p.0 as usize] == Ty::Obj =>
             {
@@ -835,7 +874,7 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
         };
         if let Some(stmt) = taken {
             stmts[i] = stmt;
-            stmts.remove(i + 1);
+            stmts.remove(next);
         }
         i += 1;
     }
@@ -851,6 +890,8 @@ type Shapes = BTreeMap<VarId, Vec<Ty>>;
 struct Sets {
     now: usize,
     last: BTreeMap<VarId, usize>,
+    /// Whether each [`Stmt::Shape`] stays, for [`insert_all`].
+    told: bool,
 }
 
 impl Sets {
@@ -1164,7 +1205,7 @@ fn build_anew(stmts: &mut [Stmt], tokens: &Live) {
 /// with nothing in between that could see `y`'s count: then `y` is read
 /// with `peek`, and owns the field's reference when `x` is unique, so the
 /// `inc` of the read and the `dec` of the drop function cancel. The
-/// `shape` statements are removed.
+/// `shape` statements are removed, but where [`Sets::told`] says otherwise.
 ///
 /// A `w = reset x` (T84) becomes the same, with `w = emptied x` in place
 /// of `free x`, and `w = no memory` after `dec x`.
@@ -1174,6 +1215,9 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>, sets: &mut 
     for stmt in stmts {
         match stmt {
             Stmt::Shape(x, fields) => {
+                if sets.told {
+                    out.push(Stmt::Shape(x, fields.clone()));
+                }
                 shapes.insert(x, fields);
             }
             // A constructor without fields is no object (D132): there is
@@ -1957,7 +2001,7 @@ mod tests {
             strings: vec![b"s".to_vec()],
             ..Program::default()
         };
-        insert_all(&mut program, &HashSet::new());
+        insert_all(&mut program, &HashSet::new(), false);
         program.to_string()
     }
 

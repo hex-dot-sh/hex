@@ -236,7 +236,7 @@ impl Lowerer<'_> {
             crate::unique::hoist(&mut program, &self.uncounted);
         }
         crate::parts::split(&mut program, &self.uncounted);
-        rc::insert_all(&mut program, &self.uncounted);
+        rc::insert_all(&mut program, &self.uncounted, self.recheck);
         program.uncounted = self.uncounted;
         if self.recheck {
             let problems = crate::recount::recount(&program);
@@ -244,6 +244,9 @@ impl Lowerer<'_> {
                 let errors = problems.iter().take(COUNT_ERRORS);
                 return Err(errors.map(miscounted).collect());
             }
+            let uncounted = std::mem::take(&mut program.uncounted);
+            rc::untell(&mut program, &uncounted);
+            program.uncounted = uncounted;
         }
         Ok(program)
     }
