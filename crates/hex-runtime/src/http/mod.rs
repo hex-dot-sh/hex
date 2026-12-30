@@ -1463,6 +1463,7 @@ mod tests {
             for stream in [&client, &taken] {
                 stream.set_nonblocking(true).unwrap();
             }
+            client.set_nodelay(true).unwrap();
             let mut stream = TcpStream::from_std(taken);
             let registration =
                 register(&mut stream, Interest::READABLE | Interest::WRITABLE).unwrap();

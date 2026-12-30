@@ -2030,12 +2030,19 @@ mod tests {
     fn a_stop_waits_for_what_the_system_still_sends() {
         // Written more than five seconds ago, and taken to have come.
         let (before, after) = (Duration::from_millis(5300), Duration::from_millis(2500));
-        stop_while_a_client_reads(400 << 10, before, after);
+        stop_while_a_client_reads(1200 << 10, before, after);
     }
 
     /// Stops a server `before` after its answer of `size` bytes was written, and
     /// lets the client read only `after` that: it reads all of it.
     fn stop_while_a_client_reads(size: usize, before: Duration, after: Duration) {
+        /// A client that fails stops the server too: the test then ends.
+        struct Stop(crate::http::Shutdown);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.shutdown();
+            }
+        }
         let _lock = crate::object::test_lock();
         let asked = Arc::new(AtomicBool::new(false));
         let read = Arc::new(AtomicUsize::new(0));
@@ -2044,14 +2051,17 @@ mod tests {
             let (asked, read) = seen;
             let config = crate::tls::server_config(KEY, CERT, "").unwrap();
             let server = bind(0).unwrap().with_tls(&config);
-            let (port, stop) = (server.port(), server.shutdown_handle());
+            let (port, stop) = (server.port(), Stop(server.shutdown_handle()));
             let (came, got) = (asked.clone(), read.clone());
             crate::sched::spawn(move || {
                 let (stream, registration, tls) = tls_socket(port);
                 let io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
                 let mut builder = h2::client::Builder::new();
-                builder.initial_window_size(16 << 20);
-                builder.initial_connection_window_size(16 << 20);
+                // It tells of half a window: that the socket is closed then
+                // ends what is still on its way.
+                let window = (size + size / 3) as u32;
+                builder.initial_window_size(window);
+                builder.initial_connection_window_size(window);
                 let Run::Done(Ok((mut send, mut connection))) =
                     block_on(builder.handshake::<_, Bytes>(io), None)
                 else {
@@ -2064,7 +2074,7 @@ mod tests {
                 }
                 // The handler is done, and this client reads nothing.
                 crate::reactor::sleep(before);
-                stop.shutdown();
+                stop.0.shutdown();
                 crate::reactor::sleep(after);
                 crate::sched::spawn(move || {
                     let _ = block_on(connection, None);

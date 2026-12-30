@@ -41,9 +41,11 @@ pub(crate) fn os(code: i32) -> std::io::Error {
 
 /// What `look` finds at a path. While another link takes the place of one on
 /// the way, the kernel fails for a moment though both lead to it: macOS with
-/// `EINVAL`, for as long as the rename goes on, and Linux on ext4 with
-/// `ENOENT`, in 1 of 26,000 opens beside a loop of renames. It looks again
-/// then; for a file that is not there that is twice more on Linux.
+/// `EINVAL`, for as long as the rename goes on. Linux on ext4 may read the
+/// link that goes as an empty one, which leads to the folder that the link is
+/// in (in 1 of 19,000 listings beside a loop of renames, from C too), so a
+/// file is not found there: `ENOENT`. It looks again then; for a file that is
+/// not there that is twice more on Linux.
 pub(crate) fn past_links<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
     let (moment, mut again) = match std::env::consts::OS {
         "macos" => (libc::EINVAL, 100),
@@ -822,8 +824,13 @@ mod tests {
                     .or_else(|| crate::file::file_open(&to("file"), 5).err())
                     .or_else(|| crate::fs::fs_write_bytes(&to("made"), b"made").err())
                     .or_else(|| fs_mkdir(&to("deep"), 1).err())
-                    .or_else(|| fs_copy(&to("file"), &to("copy")).err())
-                    .or_else(|| fs_copy(&to(""), &format!("{}/all", root.display())).err());
+                    .or_else(|| fs_copy(&to("file"), &to("copy")).err());
+                // On Linux the folder itself may be the wrong one, whose
+                // entries go meanwhile: `past_links`.
+                if cfg!(target_os = "macos") {
+                    let all = format!("{}/all", root.display());
+                    failed = failed.or_else(|| fs_copy(&to(""), &all).err());
+                }
             }
             done.store(true, std::sync::atomic::Ordering::Relaxed);
             assert_eq!(failed, None);

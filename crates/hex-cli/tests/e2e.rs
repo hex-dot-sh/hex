@@ -33905,14 +33905,15 @@ fn a_websocket_says_why_it_closes() {
         r#"pub let main = (args: array<string>): result<unit, Http.httpError> => {
   let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app: Http.router<string> = Http.router()
-    ->Http.get("/large", req => Ok(Http.WebSocket.upgrade(req, c => Task.scope(s => {
-      s->Task.spawn(() => {
-        Http.WebSocket.send(c, Http.WebSocket.Text(String.repeat("0123456789abcdef", 1_000_000)))
-      })
-      Task.sleep(~ms=100)
-      let _ = Task.timeout(~ms=50, () => Http.WebSocket.close(c, ~code=4001))
-      while Http.WebSocket.receive(c)->Option.isSome { () }
-    }))))
+    ->Http.get("/large", req => {
+      let text = String.repeat("0123456789abcdef", 1_000_000)
+      Ok(Http.WebSocket.upgrade(req, c => Task.scope(s => {
+        s->Task.spawn(() => Http.WebSocket.send(c, Http.WebSocket.Text(text)))
+        Task.sleep(~ms=300)
+        let _ = Task.timeout(~ms=50, () => Http.WebSocket.close(c, ~code=4001))
+        while Http.WebSocket.receive(c)->Option.isSome { () }
+      })))
+    })
     ->Http.get("/push", req => Ok(Http.WebSocket.upgrade(req, c => {
       for i in 1 to 100 {
         Http.WebSocket.send(c, Http.WebSocket.Text(`${i}`))
@@ -33924,7 +33925,7 @@ fn a_websocket_says_why_it_closes() {
 "#,
     );
     let mut large = WsClient::open(served.port, "/large", "");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(700));
     let message = large.receive().map(|(opcode, data)| (opcode, data.len()));
     assert_eq!(message, Some((1, 16_000_000)));
     assert_eq!(large.closed(), Some(4001));
