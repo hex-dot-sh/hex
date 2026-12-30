@@ -14056,3 +14056,28 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Pilihan lain untuk 4:** `Eq` sendiri diterjemahkan ke SQL. Tidak bisa untuk
   fungsi sembarang.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
+- **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
+  dengan "Can't handle guaranteed tail call under win64 yet", juga untuk
+  program biasa. Pemicunya fungsi yang diakhiri panggilan ke fungsi dengan
+  parameter lebih banyak, kalau lebih dari empat: sisanya lewat stack, dan
+  LLVM tidak bisa meluaskan tempatnya di Windows. Build biasa (Cranelift)
+  tidak kena.
+- **Opsi:** (a) panggilan seperti itu menjadi panggilan biasa, jadi rekursi
+  yang panjang bisa menghabiskan stack hanya di Windows; (b) fungsi
+  pemanggil menerima parameter kosong secukupnya, sehingga tempatnya sudah
+  ada.
+- **Keputusan (2026-12-30):** (b), di `crates/hex-codegen/src/room.rs`, dan
+  hanya untuk Windows. Fungsi yang dipakai sebagai nilai semuanya mendapat
+  tempat yang sama, karena pemanggilnya tidak tahu fungsi mana yang
+  dipanggil. Panggilan ekor yang dibuat LLVM sendiri, dan tidak muat,
+  menjadi panggilan biasa lagi.
+- **Test:** `crates/hex-cli/tests/windows/tails.hex`, yang dijalankan
+  `scripts/windows.sh`, dan test LLVM yang membangunnya untuk Windows.
+- **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
+- **Diganti D445 (2026-12-30):** sejak argumen tanpa register lewat memori
+  milik thread, tidak ada fungsi yang menerima argumen di stack, juga di
+  Windows. Tempat kosong itu tidak dibutuhkan lagi, jadi `room.rs` dihapus.
+  Kedua test-nya tetap.
+- **Status:** diputuskan dan dibuat, lalu diganti D445.
