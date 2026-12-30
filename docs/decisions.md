@@ -13334,3 +13334,24 @@ dijawab D377 (`0.1.0-pre.1`).
   `scripts/windows.sh`, dan test LLVM yang membangunnya untuk Windows.
 - **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-30] D462. iOS sebagai target build (untuk paket `game` dan `Ui`, melengkapi D418)
+- **Konteks:** Damaera meminta iOS sesudah Windows (D418). Prototipenya jalan:
+  runtime, program uji dan gambar engine benar di simulator. Hasil dan
+  langkahnya di `docs/plan-game.md`, "iOS dan Android".
+- **1. Nama target:** `aarch64-ios` dan `aarch64-ios-simulator`, seperti di
+  `zig`, minimal iOS 15: semua iPhone yang GPU-nya cukup untuk SDL bisa
+  memakainya. **Usulan:** ya.
+- **2. Siapa yang membungkus aplikasi:** (a) `hex build`, dari bagian `[app]`
+  di `hex.toml`; (b) skrip di tiap paket; (c) proyek Xcode yang ditulis
+  pengguna. **Usulan:** (a). Program iOS tanpa bungkus tidak bisa dibuka,
+  dan `Ui` butuh hal yang sama. Ini tambahan untuk spec.
+- **3. Siapa yang memulai program:** (a) crate dengan `#[start]`, yang
+  menerima program Hex sebagai fungsi; (b) nama fungsi di `hex.toml`; (c)
+  runtime Hex memanggil UIKit sendiri. **Usulan:** (a): berlaku juga untuk
+  Android dan SwiftUI, dan program tanpa crate seperti itu tetap mulai
+  sendiri.
+- **4. `Game.quit` di iOS:** (a) tidak melakukan apa-apa; (b) menutup
+  aplikasi, yang tidak dianjurkan Apple. **Usulan:** (a).
+- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
+- **Status:** menunggu jawaban Damaera.

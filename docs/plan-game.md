@@ -327,23 +327,94 @@ bentrok, karena keduanya mengubah file yang sama.
 
 ## iOS dan Android
 
-Damaera, 2026-12-29: sesudah Windows, sebelum web. SDL3 mendukung keduanya,
-tetapi Hex belum punya targetnya. Belum ada yang diuji, jadi langkah
-mobile dimulai dengan prototipe dan rencana sendiri. Yang sudah terlihat:
+Damaera, 2026-12-29: sesudah Windows, sebelum web. Target ini juga
+dibutuhkan paket `Ui`, jadi dikerjakan sekali di repo Hex.
 
-- **Target baru di Hex:** `aarch64-apple-ios` (juga simulatornya) dan
-  `aarch64-linux-android`: pembuat kode, runtime, dan crate native.
-- **Bentuk hasilnya bukan program biasa.** iOS butuh aplikasi yang dibungkus
-  dan ditandatangani. Android memuat program sebagai library dari
-  activity milik SDL, lalu dibungkus menjadi APK atau AAB.
-- **`main` dipanggil SDL,** bukan sebaliknya. Panggilan di main thread harus
-  tetap benar di sana.
-- **Isi engine:** sentuhan, layar dengan ukuran berbeda, dan jeda saat
-  aplikasi masuk ke latar belakang. Bentuk `init`, `update`, `view` tidak
-  berubah.
-- **Alat:** Xcode dengan SDK iOS sudah ada di mesin Damaera. Android SDK ada,
-  NDK belum. Memasang di iPhone butuh akun penandatangan.
-- Target ini juga dibutuhkan paket `Ui`, jadi dikerjakan sekali di repo Hex.
+### Prototipe iOS (2026-12-30)
+
+Kode sekali pakai, di branch lokal `ios-prototype` di repo Hex dan di paket.
+Tidak digabung. Mesin: Xcode 26.5, simulator iOS 26.5.
+
+| Pertanyaan | Hasil |
+| --- | --- |
+| Runtime Hex untuk iOS | terbangun utuh, juga SQLite dan TLS; hanya nama satu konstanta jaringan yang salah |
+| Program uji Hex di dalam iOS | 11 program, biasa dan `--release`: 22 dari 22 sama dengan di Mac, juga panic, stack yang meluap, jaringan dan berkas |
+| SDL dan engine | terbangun dari sumber tanpa setelan tambahan |
+| Gambar | `tests/screens` di simulator sama persis dengan di Mac, 0 piksel beda |
+| Game utuh untuk iPhone | `hills --release` ter-link untuk iPhone: 4,5 MB, minimal iOS 15 |
+| Jendela, sentuhan, suara | **belum terlihat**: simulator di Mac ini macet belasan detik sesudah menyala, juga untuk aplikasi Apple sendiri |
+| iPhone asli | belum dicoba: belum ada sertifikat |
+
+Yang dipelajari:
+
+- **SDL menolak GPU simulator.** SDL minta GPU setingkat iPhone 6s, dan
+  simulator mengaku lebih tua. SDL menulis simulator tidak didukung; usulan
+  untuk mengizinkannya masih terbuka (SDL #16930). Engine bisa menjawab ya
+  untuk simulator saja, tanpa menambal SDL; sudah dicoba dan gambarnya benar.
+- **Aplikasi dimulai oleh UIKit,** jadi `main` program Hex harus dipanggil
+  dari dalam SDL. Panggilan di main thread tetap jalan seperti sekarang.
+- **Berkas dan simpanan** sudah benar: engine mencari berkas di sebelah
+  program, dan SDL memberi folder simpanan milik aplikasi.
+
+### Rencana iOS: menunggu persetujuan Damaera
+
+Usulan, dengan pilihan lain di D462:
+
+1. **Target** `aarch64-ios` dan `aarch64-ios-simulator`, minimal iOS 15.
+   Hanya bisa dibangun di Mac dengan Xcode.
+2. **`hex build` menghasilkan aplikasi,** misalnya `Hills.app`, dari bagian
+   baru di `hex.toml`:
+
+   ```toml
+   [app]
+   id = "sh.hex.hills"
+   name = "Hills"
+   icon = "images/icon.png"
+   orientation = "landscape"
+   files = ["images", "sounds", "maps"]
+   ```
+
+3. **Crate boleh memulai aplikasi** dengan `#[start]` dari `hex-ffi`. Engine
+   memakainya untuk SDL, `Ui` nanti untuk SwiftUI. Penulis game tidak
+   melihatnya: kode game tidak berubah.
+4. **Engine:** berhenti menggambar dan bersuara saat aplikasi di latar
+   belakang, dan `Game.quit` tidak melakukan apa-apa di iOS, karena Apple
+   tidak mau aplikasi menutup dirinya.
+5. **Bermain dengan jari:** `Game.button` sudah menerima jari. Yang belum ada
+   tongkat di layar. Usulan, yang mengisi `Game.direction` seperti tongkat
+   gamepad:
+
+   ```rescript
+   Game.layer([
+     Game.stick(~x=-120.0, ~y=-55.0),
+     Game.button(Circle(14.0), ~onPress=Jump, ~x=125.0, ~y=-55.0),
+   ])
+   ```
+
+| | Langkah | Di mana | Selesai kalau |
+| --- | --- | --- | --- |
+| iOS 1 | Target di compiler, runtime, dan CI | repo Hex | program uji Hex jalan di simulator di CI |
+| iOS 2 | `#[start]`, dan engine mulai di iOS | repo Hex, paket | `hills` terlihat di simulator |
+| iOS 3 | `[app]`: `hex build` membuat `.app` | repo Hex | `hills` terpasang tanpa menulis apa pun di Xcode |
+| iOS 4 | Latar belakang, tepi layar, papan ketik | paket | pindah aplikasi lalu kembali, game dan musik lanjut |
+| iOS 5 | Tongkat di layar | paket | `coins` dan `hills` bisa dimainkan dengan jari |
+| iOS 6 | iPhone asli: tanda tangan, TestFlight | repo Hex | game terpasang di iPhone Damaera |
+
+**CI:** repo Hex publik, jadi mesin macOS-nya gratis. Di `hex-dot-sh/game`
+yang privat macOS $0,062 per menit, sekitar $0,30 per uji, jadi di sana hanya
+kalau dipicu.
+
+**Akun Apple:** langkah 1 sampai 5 tidak butuh. Untuk langkah 6 ada dua
+jalan. Akun gratis: dipasang lewat kabel dari Mac dan habis dalam 7 hari.
+Apple Developer Program, 99 dolar per tahun: lewat TestFlight, jadi bisa
+dipasang dari iPhone tanpa Mac, dan ini juga syarat App Store.
+
+### Android
+
+Belum ada yang diuji. Android memuat program sebagai library dari activity
+milik SDL, lalu dibungkus menjadi APK atau AAB; `#[start]` dan `[app]` di atas
+dibuat supaya bisa dipakai di sini juga. Android SDK ada di mesin Damaera,
+NDK belum.
 
 ## Web
 
@@ -391,7 +462,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (selesai, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
-| GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
+| GE8 | iOS: prototipe (dibuat 2026-12-30) dan rencana (diajukan), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
 | GE11 | Web | paket, dan branch dari `wasm` | game pertama di browser |
