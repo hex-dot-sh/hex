@@ -736,6 +736,10 @@ struct VarInfo {
 /// `opaque` aliases, with their parameters and body.
 type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
 
+/// Whether a type has a built-in trait, with the traits that each of its
+/// variables has, built in and declared.
+type Question = (Trait, Type, Vec<(Traits, Vec<DefId>)>);
+
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
 #[derive(Clone, Default)]
@@ -770,7 +774,7 @@ pub struct Subst {
     pub conditional: HashMap<DefId, Held>,
     look: Look,
     /// What [`Subst::implied`] is finding out now.
-    implying: Vec<(Trait, Type, Vec<(Traits, Vec<DefId>)>)>,
+    implying: Vec<Question>,
     /// How many `impl`s of declared traits [`Subst::require_declared`] is
     /// in, each for what the one before asks.
     asking: usize,
