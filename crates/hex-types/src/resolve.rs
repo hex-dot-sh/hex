@@ -965,6 +965,14 @@ impl Resolution {
             .map_or("", |module| module.rsplit('.').next().unwrap_or_default())
     }
 
+    /// Whether a file of the program other than `file` is the module `own`
+    /// of its package too, as two packages may each have a `Kinds`.
+    pub fn has_other_module(&self, own: &str, file: u32) -> bool {
+        !own.is_empty()
+            && (0..self.file_modules.len() as u32)
+                .any(|other| other != file && self.own_module(other) == own)
+    }
+
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }

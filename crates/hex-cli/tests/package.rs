@@ -5628,6 +5628,64 @@ fn words_pkg(dir: &std::path::Path) {
 }
 
 #[test]
+fn types_of_two_packages_with_one_module_name_have_two_names() {
+    // Attack round 15: `self.moduleName` was `Kinds` for a type of the
+    // package's `Kinds` and for one of the dependency's, so the OpenAPI
+    // document gave both types the schema of the first. Built twice, before
+    // and after the package has a `Kinds` of its own.
+    runtime();
+    let root = TempDir::new("two-kinds");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("utils"),
+        "utils",
+        "",
+        &[
+            ("src/utils.hex", "pub let one = 1\n"),
+            (
+                "src/kinds.hex",
+                "@deriving(Json, Http.Schema)\npub type t = {b: string}\n\
+                 @deriving(Json, Http.Schema)\npub type page<'a> = {items: array<'a>}\n",
+            ),
+        ],
+    );
+    let main = |own: &str| {
+        format!(
+            "let keys = (w: Type.t<'a>): string where 'a: Http.Schema => {{\n  \
+             let text = Json.print(Json.object(Http.Schema.schema(w).members))\n  \
+             text\n}}\n\
+             pub let main = (_: array<string>): result<unit, Error.t> => {{\n  \
+             let theirs: Type.t<Utils.Kinds.t> = Type.make()\n  \
+             let paged: Type.t<Utils.Kinds.page<Utils.Kinds.t>> = Type.make()\n  \
+             Console.log(keys(theirs))\n  Console.log(keys(paged))\n{own}  Ok()\n}}\n"
+        )
+    };
+    let toml = "\n[dependencies]\nutils = { path = \"../utils\" }\n";
+    write_pkg(&app, "app", toml, &[("src/main.hex", &main(""))]);
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    let alone = r##"{"$ref":"#/components/schemas/Kinds.t"}
+{"$ref":"#/components/schemas/Kinds.page<Kinds.t>"}
+"##;
+    assert_eq!(stdout, alone);
+    let own = "  let ours: Type.t<Kinds.t> = Type.make()\n  Console.log(keys(ours))\n";
+    let kinds = "@deriving(Json, Http.Schema)\npub type t = {a: int}\n";
+    write_pkg(
+        &app,
+        "app",
+        toml,
+        &[("src/main.hex", &main(own)), ("src/kinds.hex", kinds)],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    let both = r##"{"$ref":"#/components/schemas/Utils.Kinds.t"}
+{"$ref":"#/components/schemas/Utils.Kinds.page<Utils.Kinds.t>"}
+{"$ref":"#/components/schemas/Kinds.t"}
+"##;
+    assert_eq!(stdout, both);
+}
+
+#[test]
 fn a_module_named_like_its_package_is_the_package() {
     // D382: `Words.make` is `make` of `src/words.hex` in `words`: a value,
     // a type, a constructor, a nested module, a derive and `open`. The

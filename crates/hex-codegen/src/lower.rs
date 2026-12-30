@@ -1451,10 +1451,17 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The modules the type `id` is in, as its own package names it: its
-    /// file's module, then those it is nested in.
+    /// file's module, then those it is nested in. With its package before
+    /// it, `Utils.Kinds`, when another file of the program is a module of
+    /// that name: two types may not have one name.
     fn module_of(&self, id: DefId) -> String {
         let file = self.res.def(id).file;
-        let own = self.res.own_module(file);
+        let own = match self.res.own_module(file) {
+            own if self.res.has_other_module(own, file) => {
+                self.res.file_modules[file as usize].as_str()
+            }
+            own => own,
+        };
         let nested = self.res.type_path(id, file);
         let nested = nested.rsplit_once('.').map(|(m, _)| m);
         match (own, nested) {
