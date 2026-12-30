@@ -13064,6 +13064,43 @@ fn dead_nodes_are_rebuilt_in_place() {
 }
 
 #[test]
+fn a_record_given_to_a_call_is_changed_in_place() {
+    // The record goes to `push` and comes back, and then its count changes.
+    // Held for its memory meanwhile, it was shared in `push`, which copied
+    // the record and all of its numbers in every round.
+    let source = "type rows = {mut numbers: array<int>, mut count: int}\n\
+                  let push = (mut rows: rows, x: int): rows => {\n  \
+                  rows.numbers->Array.push(x)\n  rows\n}\n\
+                  let add = (mut rows: rows, x: int): rows => {\n  \
+                  let me = rows.count\n  rows = push(rows, x)\n  \
+                  rows.count = me + 1\n  rows\n}\n\
+                  pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                  let mut rows = {numbers: [], count: 0}\n  \
+                  for i in 1 to 5000 { rows = add(rows, i) }\n  \
+                  Console.log(`${rows.count} ${rows.numbers->Array.length}`)\n  \
+                  Ok()\n}\n";
+    let dir = workdir("given-record");
+    let file = dir.join("given.hex");
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new(dir.join("given"))
+        .env("HEX_STATS", "1")
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stdout, "5000 5000\n");
+    let allocated: u64 = (stderr.split_once("allocated="))
+        .and_then(|(_, rest)| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .expect("a count of allocations");
+    assert!(allocated < 100, "{stderr}");
+}
+
+#[test]
 fn borrowed_parameters_count_nothing() {
     // T82: functions that only read their tree or chain borrow it, the
     // fields `switch` binds too, so walking them counts nothing: the only

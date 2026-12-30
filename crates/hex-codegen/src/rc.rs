@@ -90,7 +90,10 @@
 //! or an element of an object still live where it dies, or read from
 //! one, such as `xs[i]` in `xs[i].y + 1` or `s.items[k]` (T258): the
 //! object holds it too, and resetting it would only keep it from being
-//! lent ([`lend_reads`]).
+//! lent ([`lend_reads`]). And so is one of an object whose last use gives
+//! it away, as `rows = push(rows, x)` does: a `reset` after it would hold
+//! the object meanwhile, and `push` would copy what it holds instead of
+//! changing it in place ([`unlink_given`]).
 //!
 //! # Parts taken out (T258)
 //!
@@ -648,6 +651,7 @@ pub fn insert(function: &mut Function, modes: &Modes) {
     let mut body = std::mem::take(&mut function.body);
     let mut tokens = Live::new();
     unlink(&mut body, &borrowed, &mut tokens);
+    unlink_given(&mut body, modes, &mut tokens);
     if !tokens.is_empty() {
         build_anew(&mut body, &tokens);
     }
@@ -967,6 +971,50 @@ fn unlink(stmts: &mut Vec<Stmt>, borrowed: &Live, tokens: &mut Live) {
             _ => {}
         }
     }
+}
+
+/// Removes the `reset` of each variable that the statement before it, its
+/// last use, takes over, adding its token to `tokens`.
+fn unlink_given(stmts: &mut Vec<Stmt>, modes: &Modes, tokens: &mut Live) {
+    let mut last = 0;
+    for i in 0..stmts.len() {
+        match &stmts[i] {
+            Stmt::Let(token, Value::Reset(x)) => {
+                if gives(&stmts[last..i], x, modes) {
+                    tokens.insert(*token);
+                }
+            }
+            _ => last = i,
+        }
+    }
+    stmts.retain(
+        |stmt| !matches!(stmt, Stmt::Let(token, Value::Reset(_)) if tokens.contains(token)),
+    );
+    for stmt in stmts {
+        match stmt {
+            Stmt::If { then, else_, .. } => {
+                unlink_given(then, modes, tokens);
+                unlink_given(else_, modes, tokens);
+            }
+            Stmt::Loop { body, step, .. } => {
+                unlink_given(body, modes, tokens);
+                unlink_given(step, modes, tokens);
+            }
+            Stmt::Block { body, .. } => unlink_given(body, modes, tokens),
+            _ => {}
+        }
+    }
+}
+
+/// Whether one of `stmts`, or of the lists in them, takes over `x`.
+fn gives(stmts: &[Stmt], x: &VarId, modes: &Modes) -> bool {
+    let mut found = false;
+    each_block(stmts, &mut |stmts| {
+        found |= (stmts.iter())
+            .flat_map(|stmt| uses(stmt, modes))
+            .any(|(v, consumed)| consumed && v == *x);
+    });
+    found
 }
 
 /// Has the constructors that build in one of `tokens` build anew.
@@ -2179,6 +2227,84 @@ mod tests {
         fn make() -> unit {
           v0: obj = str0
           return v0
+        }
+        "#);
+    }
+
+    #[test]
+    fn an_object_given_away_is_not_held_for_its_memory() {
+        // `add` gives its record to `push` and then builds another one of
+        // the same shape: a `reset` after the call would hold the record
+        // while `push` changes it, which then copies it. `kept` only lends
+        // its record to `size`, so its memory is used again.
+        let (v, o, i) = (
+            VarId,
+            Ty::Obj,
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+        );
+        let construct = |fields: Vec<VarId>| Value::Construct {
+            tag: 0,
+            fields,
+            drop: None,
+            alloc: Alloc::Heap,
+        };
+        let push = named(
+            "push",
+            &[o],
+            &[i],
+            vec![
+                Stmt::Let(v(1), Value::Const(Const::Int(7))),
+                Stmt::Store(v(0), 0, v(1)),
+                Stmt::Return(v(0)),
+            ],
+        );
+        let size = named(
+            "size",
+            &[o],
+            &[i],
+            vec![Stmt::Let(v(1), Value::Field(v(0), 0)), Stmt::Return(v(1))],
+        );
+        let user = |name: &str, callee: u32, ty: Ty| {
+            named(
+                name,
+                &[o],
+                &[i, ty, o],
+                vec![
+                    Stmt::Shape(v(0), vec![i]),
+                    Stmt::Let(v(1), Value::Field(v(0), 0)),
+                    Stmt::Let(v(2), Value::Call(FuncId(callee), vec![v(0)])),
+                    Stmt::Let(v(3), construct(vec![v(1)])),
+                    Stmt::Return(v(3)),
+                ],
+            )
+        };
+        let text = counted(vec![push, size, user("add", 0, o), user("kept", 1, i)]);
+        let users = &text[text.find("fn add").unwrap()..];
+        insta::assert_snapshot!(users, @r#"
+        fn add(v0: obj) -> unit {
+          v1: i64 = field v0.0
+          v2: obj = call push(v0)
+          dec v2
+          v3: obj = construct #0(v1)
+          return v3
+        }
+
+        fn kept(v0: obj) -> unit {
+          v1: i64 = field v0.0
+          on panic dec v0
+          v2: i64 = call size(v0)
+          v5: bool = runtime hex_is_unique(v0)
+          if v5 {
+            v4: obj = emptied v0
+          } else {
+            dec v0
+            v4: obj = no memory
+          }
+          v3: obj = construct #0(v1) in v4
+          return v3
         }
         "#);
     }
