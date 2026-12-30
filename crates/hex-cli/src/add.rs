@@ -144,7 +144,7 @@ pub fn run(args: &[String]) -> ExitCode {
                     return ExitCode::from(FAILED);
                 }
             };
-            let parsed = match manifest::parse(&text) {
+            let parsed = match manifest::parse_dependency(&text) {
                 Ok(parsed) => parsed,
                 Err(diagnostics) => {
                     let file = SourceFile::new(manifest.display().to_string(), text);

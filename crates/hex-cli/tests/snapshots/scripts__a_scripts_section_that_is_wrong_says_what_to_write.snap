@@ -1,0 +1,57 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "shown(&[\"run\"], dir.path(), dir.path())"
+---
+$ hex run
+status 1
+-- stdout
+-- stderr
+error: expected a string
+ --> hex.toml:7:5
+  |
+7 | a = ["hex", "build"]
+  |     ^^^^^^^
+  |
+  = help: a script is one command line in double quotes, as in `"hex build --release"`
+
+error: `build:mac` cannot name a script
+ --> hex.toml:8:1
+  |
+8 | "build:mac" = "true"
+  | ^^^^^^^^^^^
+  |
+  = help: a name has letters, digits, `-` and `_`, and starts with a letter or a digit
+
+error: script `b` is written twice
+  --> hex.toml:10:1
+   |
+10 | b = "false"
+   | ^
+   |
+   = help: keep one of them, or give one another name
+
+error: script `c` is empty
+  --> hex.toml:11:5
+   |
+11 | c = " "
+   |     ^^^
+   |
+   = help: write the command it runs, or remove `c`
+
+error: duplicate section `[scripts]`
+  --> hex.toml:13:1
+   |
+13 | [scripts]
+   | ^^^^^^^^^
+   |
+   = help: keep a single `[scripts]` section
+
+error: `[scripts.d]` is not how a script is written
+  --> hex.toml:15:1
+   |
+15 | [scripts.d]
+   | ^^^^^^^^^^^
+   |
+   = help: write `[scripts]` and the script under it, as in `bundle = "./bundle.sh"`
+
+hex: could not read `hex.toml` (6 errors)

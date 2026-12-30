@@ -1,0 +1,22 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "all(&[&[\"run\", \"where\"],\n&[\"run\", \"words\", \"--\", \"-p\", \"My Name\", \"$HOME\", \"it's\", \"--\", \"--help\"],],\ndir.path(), dir.path())"
+---
+$ hex run where
+status 0
+-- stdout
+<dir>/sub
+-- stderr
+$ cd sub && pwd
+
+$ hex run words -- -p My Name $HOME it's -- --help
+status 0
+-- stdout
+[-p]
+[My Name]
+[$HOME]
+[it's]
+[--]
+[--help]
+-- stderr
+$ true && printf '[%s]\n' -p 'My Name' '$HOME' 'it'\''s' -- --help

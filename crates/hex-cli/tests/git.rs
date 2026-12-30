@@ -416,7 +416,9 @@ fn a_member_of_a_repository_that_is_a_workspace() {
     init(&repo);
     write(
         &repo.join("hex.toml"),
-        "[workspace]\nmembers = [\"core\", \"util\"]\n",
+        // Scripts in a form this version does not know: those of a
+        // dependency are not read (D463).
+        "[workspace]\nmembers = [\"core\", \"util\"]\n\n[scripts]\nall = { later = 1 }\n",
     );
     write(&repo.join("util/hex.toml"), &package("util", ""));
     write(
@@ -425,7 +427,10 @@ fn a_member_of_a_repository_that_is_a_workspace() {
     );
     write(
         &repo.join("core/hex.toml"),
-        &package("core", "\n[dependencies]\nutil = { workspace = true }\n"),
+        &package(
+            "core",
+            "\n[dependencies]\nutil = { workspace = true }\n\n[scripts]\nlater = [1]\n",
+        ),
     );
     write(
         &repo.join("core/src/hi.hex"),
