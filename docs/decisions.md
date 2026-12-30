@@ -13295,9 +13295,28 @@ dijawab D377 (`0.1.0-pre.1`).
      tingkat atas file selalu ikut ke `app.wasm`. Dengan fungsi, contoh
      `mail` bertambah 568 byte, menjadi 270.340.
   8. Belum dicek: WOFF2 di Android native.
+- **`<head>` halaman** (disetujui dan dibuat 2026-12-30): `Web.page` punya
+  `~description`, `~icon`, `~image` (harus alamat utuh, dan panik kalau
+  tidak) dan `~head` untuk tag lain. Deskripsi dan gambar juga mengisi
+  Open Graph.
+- **`Ui.stack` dan `Ui.screen`** (disetujui dan dibuat 2026-12-30), nama dari
+  React Navigation: `Ui.stack(style, screens, ~onBack)` dan
+  `Ui.screen(nama, isi, ~title, ~style)`.
+  1. Layarnya dihitung dari model, jadi tidak ada state navigasi sendiri.
+     Alamat tetap lewat `History.push` dan `Listen.address`.
+  2. Layar yang tertutup tetap ada: posisi gulirnya tetap, fokus kembali
+     ke yang membukanya, dialognya tertutup, dan tidak bisa dipakai atau
+     dibaca pembaca layar.
+  3. `~onBack` dikirim cara kembali milik sistem. Di macOS menu Go
+     memakainya kalau tidak ada alamat sebelumnya; di web belum ada yang
+     mengirimnya, karena tombol browser lewat alamat.
+  4. `~title` sekarang nama untuk pembaca layar dan tidak ditampilkan.
+     Header milik sistem di iOS dan Android diputuskan bersama
+     penampilnya.
+  5. Belum ada animasi antar layar.
 - **Status:** bentuk disetujui; bagian 1–3 dibuat, bagian 4 dan 5 belum.
-  Kontrol form dan font milik aplikasi dibuat; berikutnya `<head>` halaman,
-  lalu animasi (bagian 4).
+  Kontrol form, font milik aplikasi, `<head>` dan `stack` dibuat;
+  berikutnya animasi (bagian 4).
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
