@@ -184,9 +184,10 @@ Satu langkah punya 16,7 ms.
 ### Isi engine (diajukan)
 
 Bagian 2D sudah ada semua di paket (2026-12-30): `sprite`, `animation`,
-`tiles`, `rect`, `circle`, `line`, `particles`, `label`, `button`, `layer`,
-`camera`, `bounds`, `background`, `body`, `wall`, `area`, `group`, `music`,
-`sound`, `listener`, `every` dan `after`. Kolom 3D masih usulan nama.
+`tiles`, `map`, `rect`, `circle`, `polygon`, `line`, `particles`, `label`,
+`button`, `menu`, `input`, `layer`, `camera`, `bounds`, `background`, `body`,
+`wall`, `area`, `group`, `music`, `sound`, `listener`, `every` dan `after`.
+Kolom 3D masih usulan nama.
 
 | | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
@@ -198,10 +199,10 @@ Bagian 2D sudah ada semua di paket (2026-12-30): `sprite`, `animation`,
 | Suara | `sound`, `music`, `listener` | arah hadap telinga |
 
 Bukan bagian dari `view`: angka acak (`random`, `randomInt`, `pick`,
-`shuffle`), `save` dan `load`, `Online`, dan `Play` untuk test (dulu
-`GameTest`). `Tween` menjadi `glide` dan `Timer` menjadi `every` dan `after`,
-keduanya di dalam `view`. Menu dan tombol lengkap, shader buatan pemakai, tulang yang
-dicampur dan editor tidak masuk rencana awal.
+`shuffle`), `save` dan `load`, `quit`, `setFullScreen`, `readMap`, `Online`,
+dan `Play` untuk test (dulu `GameTest`). `Tween` menjadi `glide` dan `Timer`
+menjadi `every` dan `after`, keduanya di dalam `view`. Shader buatan pemakai,
+tulang yang dicampur dan editor tidak masuk rencana awal.
 
 ### Jaringan (diajukan)
 
@@ -387,7 +388,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE3 | Jendela, sprite, input, langkah tetap, `GameTest` | paket, macOS | kotak yang bisa digerakkan |
 | GE4 | Suara dengan posisi musik, gamepad, teks | paket, macOS | selisih suara dan input diukur |
 | GE5 | Panen berirama, gambar kotak-kotak | repo game | langkah pertama spec game bisa dimainkan |
-| GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis |
+| GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite |
 | GE8 | iOS: prototipe dan rencana, lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
@@ -467,8 +468,28 @@ tidak bisa dibaca versi baru disisihkan, bukan ditimpa. Contohnya
 dengan 2.000 lingkaran yang bergerak halus 0,7 ms, dan 9.000 partikel per
 detik 0,02 ms; contohnya memakai 7% CPU di jendela sungguhan.
 
-Dengan itu GE5b selesai menurut daftarnya. Belum ada: tombol yang dipilih
-dengan gamepad, roda mouse, beberapa jari sekaligus, dan gambar selain PNG.
+Dengan itu GE5b selesai menurut daftarnya.
+
+**Yang hampir selalu dibutuhkan game 2D, dibuat 2026-12-30** (Damaera: engine
+harus lengkap dulu). Layar penuh dan `quit`; `menu` yang dipilih dengan panah,
+stick, gamepad, mouse atau jari; `input` untuk mengetik nama; dinding
+berbentuk lingkaran dan `polygon`, tanjakan sampai 50 derajat, papan satu
+arah, dan `bounce`; roda mouse dan beberapa jari; JPG dan WebP; peta dari
+Tiled lewat `readMap`; dan `GAME_STATS=1`, yang menulis waktu frame p50, p99
+dan yang terburuk saat game ditutup. Contohnya `examples/hills`, satu game
+kecil utuh: menu, nama, jeda, dan waktu terbaik. Crate kecil yang ditambah:
+`image-webp`, `zune-jpeg` dan `roxmltree`.
+
+Diukur di jendela sungguhan (M3 Pro, layar 120 Hz, mesin sibuk, sprite yang
+semuanya bergerak): dengan `--release` 10.000 sprite 117 frame per detik (p50
+langkah dan `view` 1,9 ms) dan 20.000 sprite 102; build biasa 2.000 sprite 117
+(sebelumnya 56) dan 5.000 sprite 111, karena crate-nya sekarang dioptimalkan
+di build biasa juga.
+
+Belum ada: jarak antar-tile di gambar Tiled, tile Tiled yang bergerak, peta
+isometrik, peta Tiled selain CSV, benda yang saling mendorong, cahaya dan
+shader sendiri, dan kursor di tengah teks `input`. Belum dicoba dengan benda
+sungguhan: gamepad dan jari (test memakai tiruan).
 
 Pekerjaan pada gambar menemukan celah kecepatan di compiler: record yang diserahkan
 ke fungsi lalu diubah sesudahnya (`rows = push(rows, x)`, lalu
