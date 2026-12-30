@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hex_ffi::{export, opaque, record, Bytes};
 
 use crate::blocking::blocking_io;
+use crate::dir::Stat;
 use crate::fs::{describe, key, Content, Memory};
 
 /// The modes, as `lib/hex/Fs.hex` numbers `Fs.mode`: Node's `'r'`, `'w'`,
@@ -30,6 +31,10 @@ const READ_WRITE: i64 = 3;
 /// Go's `os.CreateTemp`: an upload's temporary file (T215, D205). It
 /// fails when the file is there already.
 const PRIVATE: i64 = 4;
+/// For reading, and only an ordinary file: a pipe, which would have to wait
+/// for somebody to write, and a device are as if they were not there.
+/// `Http.static` opens what it serves so.
+const REGULAR: i64 = 5;
 
 /// Where `File.seek` counts from, as `lib/hex/File.hex` numbers
 /// `File.seekFrom`.
@@ -128,11 +133,23 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             options.write(true).create_new(true)
         }
+        REGULAR => {
+            // Else opening a pipe waits for its other end.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+            options.read(true)
+        }
         _ => options.read(true),
     };
     let opened = {
         let path = path.clone();
-        blocking_io(move || options.open(path))
+        blocking_io(move || {
+            let file = options.open(path)?;
+            if mode == REGULAR && !file.metadata()?.is_file() {
+                return Err(ErrorKind::NotFound.into());
+            }
+            Ok(file)
+        })
     };
     match opened {
         Ok(file) => Ok(OpenFile {
@@ -156,6 +173,7 @@ fn open_in_memory(path: String, mode: i64, memory: Arc<Memory>) -> Result<OpenFi
                 Err(crate::dir::os(libc::EEXIST))
             }
             PRIVATE | APPEND => tree.file_to_write(name).map(Some),
+            REGULAR if tree.is_dir(&name) => Err(ErrorKind::NotFound.into()),
             READ if tree.is_dir(&name) => Ok(None),
             _ => tree.file(&name).map(Some),
         }
@@ -165,8 +183,8 @@ fn open_in_memory(path: String, mode: i64, memory: Arc<Memory>) -> Result<OpenFi
         place: Place::Memory(Mutex::new(MemoryFile {
             content,
             position: 0,
-            readable: mode == READ || mode == READ_WRITE,
-            writable: mode != READ,
+            readable: matches!(mode, READ | READ_WRITE | REGULAR),
+            writable: !matches!(mode, READ | REGULAR),
             append: mode == APPEND,
         })),
         path,
@@ -316,6 +334,23 @@ pub fn file_sync(file: &OpenFile) -> Result<i64, Failure> {
     with(file, |f| f.sync_all().map(|()| 0), |_, _| Ok(0))
 }
 
+/// The size, time of change and kind of the open file, also when another one
+/// is at its path by now.
+#[export]
+pub fn file_stat(file: &OpenFile) -> Result<Stat, Failure> {
+    with(
+        file,
+        |f| f.metadata().map(|meta| Stat::of(&meta)),
+        |m, bytes| {
+            Ok(Stat {
+                size: bytes.len() as i64,
+                modified: 0,
+                dir: i64::from(m.content.is_none()),
+            })
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,6 +429,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_to_serve_is_an_ordinary_one() {
+        let dir = dir("regular");
+        let path = dir.join("a.txt");
+        let p = path.to_str().unwrap();
+        std::fs::write(&path, b"first").unwrap();
+        let f = file_open(p, REGULAR).unwrap();
+        // Another file at the path is not the one that is open.
+        std::fs::write(dir.join("new"), b"the second").unwrap();
+        std::fs::rename(dir.join("new"), &path).unwrap();
+        let stat = file_stat(&f).unwrap();
+        assert_eq!((stat.size, stat.dir), (5, 0));
+        assert_eq!(read_all(&f), b"first");
+        assert_eq!(file_write(&f, b"x").err().unwrap().code, OTHER);
+
+        // Neither waits for the other end of the pipe.
+        let pipe = dir.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        for other in [pipe.as_path(), &dir, std::path::Path::new("/dev/null")] {
+            let refused = file_open(other.to_str().unwrap(), REGULAR).err();
+            assert_eq!(refused.unwrap().code, NOT_FOUND, "{other:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn memory_files_act_as_disk_files() {
         let memory = Arc::new(Memory::from_files([("a".to_string(), b"abc".to_vec())]));
@@ -414,6 +476,12 @@ mod tests {
         assert_eq!(file_seek(&w, -1, FROM_CURRENT).unwrap(), 2);
         assert_eq!(file_seek(&w, -4, FROM_CURRENT).err().unwrap().code, OTHER);
         assert_eq!(file_sync(&w).unwrap(), 0);
+        let served = open_in_memory("a".into(), REGULAR, memory.clone()).unwrap();
+        assert_eq!(file_stat(&served).unwrap().size, 5);
+        assert_eq!(read_all(&served), b"abcde");
+        assert_eq!(file_write(&served, b"x").err().unwrap().code, OTHER);
+        let folder = open_in_memory(".".into(), REGULAR, memory.clone());
+        assert_eq!(folder.err().unwrap().code, NOT_FOUND);
         let files = &memory.lock().files;
         assert_eq!(*files["a"].lock(), b"abcde");
         assert_eq!(*files["b"].lock(), b"\0\0z");

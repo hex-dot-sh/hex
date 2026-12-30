@@ -15250,6 +15250,36 @@ head: 200 gzip |
 }
 
 #[test]
+fn a_redirect_that_says_no_address() {
+    // It is the answer, except where a redirect is refused: there it was
+    // `Ok` with the 302, where `fetch` fails.
+    let run = run(
+        "fetchnowhere",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let url = "http://a.test/"
+  let answer = {...Http.text("lost"), status: 302}
+  let (shown, _) = Http.withMock([(url, answer)], () =>
+    [Http.Redirect.Follow, Http.Redirect.Manual, Http.Redirect.Error]->Array.map(redirect =>
+      switch Http.fetch(url, ~redirect) {
+      | Ok(res) => `${res.status} ${res->Http.Response.text}`
+      | Error(e) => `${e}`
+      }
+    )
+  )
+  for line in shown { Console.log(line) }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "302 lost\n302 lost\nRedirectNotAllowed(\"http://a.test/\")\n"
+    );
+}
+
+#[test]
 fn fetch_like_whatwg() {
     // T124 (stdlib §5, D44, D95, D100): `Http.fetch` against a server in
     // this process. Connections are kept and used again; redirects are
@@ -24613,6 +24643,86 @@ fn pipelined(port: u16, requests: &str) -> Vec<(String, Vec<u8>)> {
 /// asks for `/head/...`, a route that answers with that header).
 fn requests_head_only(lines: &[&str]) -> bool {
     lines.contains(&"x-test-head: 1")
+}
+
+#[test]
+fn static_files_that_change_or_are_no_files() {
+    // A named pipe in the folder is not served: each request for one waited
+    // for a writer on a thread of its own, and after 128 of them no file was
+    // served and the program did not stop. A file that is replaced while it
+    // is asked for is one of its versions, whole: the size and the tag came
+    // from the path and the content from it a moment later.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = workdir("staticchanges-files");
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("hello.txt"), "hello").unwrap();
+    let pipe = Command::new("mkfifo").arg(site.join("pipe")).status();
+    assert!(pipe.unwrap().success());
+    // The small one is read whole and the large one is a stream.
+    let versions = [
+        ("small.txt", vec![b'a'; 100_000], vec![b'b'; 120_000]),
+        ("large.txt", vec![b'a'; 1_500_000], vec![b'b'; 1_600_000]),
+    ];
+    for (name, first, _) in &versions {
+        std::fs::write(site.join(name), first).unwrap();
+    }
+    let served = Served::start_with(
+        "staticchanges",
+        r##"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.static(Env.get("SITE")->Option.getOr("site"))
+  Console.log("listening")
+  try Http.serve(app, ~port=port)
+  Console.log("stopped")
+  Ok()
+}
+"##,
+        &[("SITE", site.to_str().unwrap())],
+    );
+    let port = served.port;
+    let get = |path: &str| format!("GET /{path} HTTP/1.1\r\nhost: x\r\n");
+    let last = |path: &str| format!("{}connection: close\r\n\r\n", get(path));
+    let many: String = (0..150).map(|_| format!("{}\r\n", get("pipe"))).collect();
+    let answers = pipelined(port, &format!("{many}{}", last("hello.txt")));
+    assert_eq!(answers.len(), 151);
+    for (head, _) in &answers[..150] {
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    }
+    assert!(answers[150].1 == b"hello", "{}", answers[150].0);
+
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut at = 0;
+            while !stop.load(Ordering::Relaxed) {
+                at += 1;
+                for (name, first, second) in &versions {
+                    let next = site.join("next");
+                    std::fs::write(&next, if at % 2 == 0 { first } else { second }).unwrap();
+                    std::fs::rename(&next, site.join(name)).unwrap();
+                }
+            }
+        });
+        let wrong: Vec<String> = (0..60)
+            .flat_map(|_| {
+                versions.iter().filter_map(|(name, first, second)| {
+                    let (head, body) = pipelined(port, &last(name)).remove(0);
+                    let whole = &body == first || &body == second;
+                    (!whole).then(|| format!("{name}: {} bytes\n{head}", body.len()))
+                })
+            })
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+    let server = served.stop();
+    assert_eq!(server.stderr, "");
+    assert_eq!(
+        (server.status, &*server.stdout),
+        (0, "listening\nstopped\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

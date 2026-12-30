@@ -185,13 +185,15 @@ module Native = {
   pub type entry = {name: string, dir: int}
 }
 
-// What `statRaw` gives: the size, the time of the last change in
-// milliseconds since the epoch, and 1 for a folder.
+// What `statRaw` and `fileStat` give: the size, the time of the last change
+// in milliseconds since the epoch, and 0 for a file, 1 for a folder and 2
+// for anything else, such as a pipe.
 module NativeStat = {
   pub type stat = {size: int, modified: int, dir: int}
 }
 
 let statRaw: string => result<NativeStat.stat, nativeFailure>
+let fileStat: native => result<NativeStat.stat, nativeFailure>
 let realPathRaw: string => result<string, nativeFailure>
 let mkdirRaw: (string, int) => result<int, nativeFailure>
 let readDirRaw: string => result<array<Native.entry>, nativeFailure>
@@ -367,14 +369,17 @@ pub let readDir = (path: string): result<array<entry>, fsError> => {
 // The size in bytes, the time of the last change (milliseconds since the
 // epoch; 0 for a file of `Fs.withMemory`) and whether `path` is a folder,
 // following symlinks (T216, D223). Package-private: `Http.static` reads it.
-pub(package) type metadata = {size: int, modified: int, isDir: bool}
+pub(package) type metadata = {size: int, modified: int, isDir: bool, isFile: bool}
+
+let metadataOf = (s: NativeStat.stat): metadata => {
+  size: s.size,
+  modified: s.modified,
+  isDir: s.dir == 1,
+  isFile: s.dir == 0,
+}
 
 pub(package) let stat = (path: string): result<metadata, fsError> =>
-  finish(statRaw(path))->Result.map(s => {
-    size: s.size,
-    modified: s.modified,
-    isDir: s.dir == 1,
-  })
+  finish(statRaw(path))->Result.map(metadataOf)
 
 // `path` with symlinks, `.` and `..` resolved; it must be there (T216,
 // D223). Under `Fs.withMemory` it is the path as the memory names it.
@@ -457,6 +462,16 @@ pub let openFile = (path: string, ~mode: mode=Read): result<file, fsError> => {
 // upload's temporary file with it (T215, D205).
 pub(package) let openPrivate = (path: string): result<file, fsError> =>
   finish(fileOpen(path, 4))->Result.map(native => {path, native})
+
+// An ordinary file, open for reading, with what `stat` says of the one that
+// is open, also when another takes its place at the path. A pipe is not
+// opened, which would wait for somebody to write to it: `NotFound`.
+// `Http.static` serves a file with it.
+pub(package) let openRegular = (path: string): result<(file, metadata), fsError> => {
+  let native = try finish(fileOpen(path, 5))
+  let info = try finish(fileStat(native))
+  Ok(({path, native}, metadataOf(info)))
+}
 
 // What `File` calls; see there.
 pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>

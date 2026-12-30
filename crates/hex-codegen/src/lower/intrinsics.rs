@@ -106,6 +106,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ),
     ("Fs", "fileSeek", "hex_export_hex_runtime_fileSeek"),
     ("Fs", "fileSync", "hex_export_hex_runtime_fileSync"),
+    ("Fs", "fileStat", "hex_export_hex_runtime_fileStat"),
     // `Fs.readBytes` and `Fs.writeBytes` (T204a): `fs.rs`, with `hex-ffi`.
     ("Fs", "readBytesRaw", "hex_export_hex_runtime_fsReadBytes"),
     ("Fs", "writeBytesRaw", "hex_export_hex_runtime_fsWriteBytes"),

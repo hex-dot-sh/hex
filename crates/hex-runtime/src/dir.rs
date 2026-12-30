@@ -100,13 +100,32 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
 
 /// What `Fs.stat` gives (T216, D223): the size in bytes, the time of the
 /// last change in milliseconds since the epoch, and whether it is a folder
-/// (1) or not (0).
+/// (1), a file (0), or something else, such as a pipe (2).
 #[record]
 #[derive(Debug, PartialEq)]
 pub struct Stat {
     pub size: i64,
     pub modified: i64,
     pub dir: i64,
+}
+
+impl Stat {
+    pub(crate) fn of(meta: &std::fs::Metadata) -> Stat {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as i64);
+        Stat {
+            size: meta.len() as i64,
+            modified,
+            dir: match (meta.is_file(), meta.is_dir()) {
+                (true, _) => 0,
+                (_, true) => 1,
+                _ => 2,
+            },
+        }
+    }
 }
 
 /// The size, time of change and kind of `path`, following symlinks. A file
@@ -132,16 +151,7 @@ pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
     }
     on_disk(path, move |path| {
         let meta = std::fs::metadata(path).map_err(at(path))?;
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as i64);
-        Ok(Stat {
-            size: meta.len() as i64,
-            modified,
-            dir: i64::from(meta.is_dir()),
-        })
+        Ok(Stat::of(&meta))
     })
 }
 

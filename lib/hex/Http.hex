@@ -1860,6 +1860,8 @@ let rec follow = (
   }
   let location = valuesOf(res.headers, "location")->Array.at(0)
   switch (isRedirect(res.status), location) {
+  // `Error` refuses one that says no address too, as `fetch` does.
+  | (true, None) if mode == Redirect.Error => Error(RedirectNotAllowed(href))
   | (true, Some(target)) =>
     switch mode {
     | Redirect.Manual => Ok(res)
@@ -5569,13 +5571,14 @@ let within = (root: string, real: string): bool =>
     real->String.startsWith(`${root}/`)
   }
 
-// The metadata of the file at `path` if it is a file and, with symlinks
-// resolved, inside `root` (the folder's own real path).
-let staticFile = (root: string, path: string): option<Fs.metadata> =>
-  switch Fs.stat(path) {
-  | Ok(info) if !info.isDir =>
-    switch Fs.realPath(path) {
-    | Ok(real) if within(root, real) => Some(info)
+// The real path of the file at `path` and when it was changed, if it is an
+// ordinary one and, with symlinks resolved, inside `root` (the folder's own
+// real path). A pipe or a device is none: opening one can wait for good.
+let staticFile = (root: string, path: string): option<(string, int)> =>
+  switch Fs.realPath(path) {
+  | Ok(real) if within(root, real) =>
+    switch Fs.stat(real) {
+    | Ok(info) if info.isFile => Some((real, info.modified))
     | _ => None
     }
   | _ => None
@@ -5586,10 +5589,10 @@ let staticFile = (root: string, path: string): option<Fs.metadata> =>
 let staticWhole = 1048576
 let staticPart = 65536
 
-// The bytes `count` of the file at `path` from `first`, as a stream: it
-// opens the file on its task, and sends 64 KB at a time.
+// The bytes `count` of the open `file` from `first`, as a stream, which
+// sends 64 KB at a time.
 let staticStream = (
-  path: string,
+  file: Fs.file,
   first: int,
   count: int,
   status: int,
@@ -5597,26 +5600,22 @@ let staticStream = (
 ): response => {
   let (tx, rx) = Channel.bounded(4)
   let feed = () => {
-    switch Fs.openFile(path) {
+    switch File.seek(file, first) {
     | Error(_) => ()
-    | Ok(file) =>
-      switch File.seek(file, first) {
-      | Error(_) => ()
-      | Ok(_) => {
-        let mut left = count
-        let mut more = true
-        while more && left > 0 {
-          let want = if left > staticPart { staticPart } else { left }
-          switch File.read(file, want) {
-          | Ok(part) if Bytes.length(part) > 0 => {
-            tx->Channel.send(part)
-            left = left - Bytes.length(part)
-          }
-          | _ => more = false
-          }
+    | Ok(_) => {
+      let mut left = count
+      let mut more = true
+      while more && left > 0 {
+        let want = if left > staticPart { staticPart } else { left }
+        switch File.read(file, want) {
+        | Ok(part) if Bytes.length(part) > 0 => {
+          tx->Channel.send(part)
+          left = left - Bytes.length(part)
+        }
+        | _ => more = false
         }
       }
-      }
+    }
     }
   }
   stream(rx, ~status=status, ~headers=headers, ~feed=feed)
@@ -5645,43 +5644,32 @@ let staticAnswer = (
   let Ok(root) = Fs.realPath(dir) else { return None }
   let base = Path.join(Array.concat([dir], segments))
   // A folder is its `index.html`.
-  let found = switch Fs.stat(base) {
-  | Ok(info) if info.isDir => {
-    let index = Path.join([base, "index.html"])
-    switch staticFile(root, index) {
-    | Some(info) => Some((index, info))
-    | None => None
-    }
+  let path = switch Fs.stat(base) {
+  | Ok(info) if info.isDir => Path.join([base, "index.html"])
+  | _ => base
   }
-  | _ =>
-    switch staticFile(root, base) {
-    | Some(info) => Some((base, info))
-    | None => None
-    }
-  }
-  let Some((path, original)) = found else { return None }
+  let Some((original, changed)) = staticFile(root, path) else { return None }
   // The file compressed beforehand, when it is as new as the file (D222).
-  let variant = (suffix: string): option<(string, Fs.metadata)> => {
-    let name = `${path}.${suffix}`
-    switch staticFile(root, name) {
-    | Some(info) if info.modified >= original.modified => Some((name, info))
+  let variant = (suffix: string): option<string> =>
+    switch staticFile(root, `${path}.${suffix}`) {
+    | Some((real, modified)) if modified >= changed => Some(real)
     | _ => None
     }
-  }
   let br = variant("br")
   let gz = variant("gz")
   let (brWeight, gzipWeight) = encodingWeights(req)
   let wantsBr = brWeight > 0.0 && br != None
   let wantsGz = gzipWeight > 0.0 && gz != None
-  let (served, file, encoding, suffix) = if wantsBr && (!wantsGz || brWeight >= gzipWeight) {
-    let Some((name, info)) = br else { return None }
-    (name, info, Some("br"), "-br")
+  let (real, encoding, suffix) = if wantsBr && (!wantsGz || brWeight >= gzipWeight) {
+    (br->Option.getOr(original), Some("br"), "-br")
   } else if wantsGz {
-    let Some((name, info)) = gz else { return None }
-    (name, info, Some("gzip"), "-gz")
+    (gz->Option.getOr(original), Some("gzip"), "-gz")
   } else {
-    (path, original, None, "")
+    (original, None, "")
   }
+  // All that is said and sent from here on is of the file that is open:
+  // another may take its place at the path meanwhile.
+  let Ok((served, file)) = Fs.openRegular(real) else { return None }
   let size = file.size
   let tag = `"${Int.toString(size, ~radix=16)}-${Int.toString(file.modified, ~radix=16)}${suffix}"`
   let modified = httpDate(file.modified)
@@ -5743,7 +5731,7 @@ let staticAnswer = (
     if size > staticWhole || req.method == "HEAD" {
       Some(staticStream(served, first, count, status, headers))
     } else {
-      switch Fs.readBytes(served) {
+      switch File.read(served, size) {
       | Ok(data) if Bytes.length(data) == size =>
         Some(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
       | _ => None
