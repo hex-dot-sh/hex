@@ -18,7 +18,7 @@ hex-lsp = { path = "../hex-lsp" }
 hex-runtime = { package = "hex-runtime-core", path = "../hex-runtime" }
 # Reads the symbols of a profiled binary (T139); already in the tree
 # through Cranelift.
-object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std"] }
+object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std", "unaligned"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
 # `snapshot.json` of `hex db` (T183); already in the tree through

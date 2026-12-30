@@ -101,7 +101,7 @@ impl NativeCrate {
         let symbol = native::package_symbol(&name);
         // Those of the runtime are `hex_export_hex_runtime_...`, and the
         // linker would take the crate's for them without a word.
-        if symbol == RUNTIME {
+        if symbol == RUNTIME || symbol == format!("{RUNTIME}_core") {
             return Err(format!(
                 "`{}` has the name `{name}`, which is that of Hex's own runtime; give it another \
                  `name`, such as the name of its package",

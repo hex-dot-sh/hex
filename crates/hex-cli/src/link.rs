@@ -180,16 +180,12 @@ pub(crate) fn link(
         cc.arg(format!("-L{}", sdk.join("usr/lib").display()));
     }
     cc.args(objects);
-    for (i, native) in natives.iter().enumerate() {
-        match target.os {
-            Os::Macos | Os::Windows => cc.arg(native),
-            Os::Linux => cc.arg(with_weak_personality(native, &objects[0], i)?),
-        };
-    }
-    if target.os == Os::Windows && !natives.is_empty() {
-        cc.arg(with_own_std(runtime, &objects[0])?);
-    } else {
-        cc.arg(runtime);
+    cc.args(native_objects(natives, objects)?);
+    cc.arg(runtime);
+    if target.os == Os::Windows {
+        // What stands for the functions of Windows that a crate calls: the
+        // rest of the library is not asked for.
+        cc.args(natives);
     }
     cc.arg("-o").arg(output);
     // The runtime is one object file (T83): without this, all of it is in
@@ -288,17 +284,15 @@ const WINDOWS_LIBRARIES: [&str; 32] = [
     "version",
 ];
 
-/// The function that finds what to run when a panic unwinds: the one name
-/// of Rust's standard library that is the same in every version of it.
-const PERSONALITY: &[u8] = b"rust_eh_personality";
-
-/// A copy of the archive `native`, beside `object`, whose definitions of
-/// [`PERSONALITY`] are weak (D379). The runtime and the crate each hold the
-/// standard library of the Rust that built them. Of one version the linker
-/// takes one; of two it takes both, whose names differ but for this one,
-/// and `ld` refuses the second. Weak, it gives way to the runtime's, which
-/// does the same. Every other name that is defined twice stays an error.
-fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathBuf, String> {
+/// The objects that the program in `objects` needs of the libraries
+/// `natives`, written beside it, with names of their own ([`crate::names`]):
+/// two crates, or a crate and the runtime, may each have the standard
+/// library of the Rust that built them, an allocator, or a C function of
+/// one name, and run with their own.
+fn native_objects(natives: &[PathBuf], objects: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    if natives.is_empty() {
+        return Ok(Vec::new());
+    }
     let failed = |what: &str, path: &Path, e: std::io::Error| {
         format!(
             "cannot {what} `{}`: {}",
@@ -306,131 +300,22 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
             crate::cli::io_text(&e)
         )
     };
-    let mut archive = std::fs::read(native).map_err(|e| failed("read", native, e))?;
-    let found = personality_bindings(&archive)
-        .map_err(|e| format!("cannot read `{}`: {e}", native.display()))?;
-    for at in found {
-        archive[at] = (object::elf::STB_WEAK.0 << 4) | (archive[at] & 0xf);
-    }
-    let copy = object.with_file_name(format!("native-{i}.a"));
-    std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
-    Ok(copy)
-}
-
-/// A copy of the archive `runtime`, beside `object`, that keeps the names of
-/// Rust's standard library to itself (D398). For Windows the runtime holds
-/// the library in one object with its own code, so the linker cannot leave
-/// it out for that of a `[native]` crate, as it does elsewhere.
-fn with_own_std(runtime: &Path, object: &Path) -> Result<PathBuf, String> {
-    let failed = |what: &str, path: &Path, e: std::io::Error| {
-        format!(
-            "cannot {what} `{}`: {}",
-            path.display(),
-            crate::cli::io_text(&e)
-        )
-    };
-    let mut archive = std::fs::read(runtime).map_err(|e| failed("read", runtime, e))?;
-    let found =
-        std_classes(&archive).map_err(|e| format!("cannot read `{}`: {e}", runtime.display()))?;
-    for at in found {
-        archive[at] = object::pe::IMAGE_SYM_CLASS_STATIC.0;
-    }
-    let copy = object.with_file_name("runtime.a");
-    std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
-    Ok(copy)
-}
-
-/// Where in `archive`, of objects for Windows, the names of Rust's standard
-/// library keep their storage class, in the objects of the runtime itself.
-fn std_classes(archive: &[u8]) -> object::Result<Vec<usize>> {
-    use object::pe::{AnonObjectHeaderBigobj, ImageFileHeader};
-    use object::read::archive::ArchiveFile;
-    use object::read::coff::CoffHeader;
-
-    /// The storage classes in the object `data` at `start`, each `class`
-    /// bytes into its symbol, or none if the object is not the runtime's.
-    fn classes<H: CoffHeader>(
-        data: &[u8],
-        start: usize,
-        class: usize,
-    ) -> object::Result<Vec<usize>> {
-        use object::read::coff::Symbol;
-        let header = H::parse(data, &mut 0)?;
-        let symbols = header.symbols(data)?;
-        let table = header.pointer_to_symbol_table() as usize;
-        let (mut found, mut runtime) = (Vec::new(), false);
-        for (i, symbol) in symbols.iter() {
-            if symbol.storage_class() != object::pe::IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.section_number().0 <= 0
-            {
-                continue;
-            }
-            let name = symbol.name(symbols.strings())?;
-            runtime |= name.starts_with(b"hex_");
-            // A name of the crate `std`, as rustc mangles it.
-            let of_std = name.starts_with(b"_R") && name.windows(5).any(|w| w == b"_3std");
-            if name == PERSONALITY || of_std {
-                found.push(start + table + i.0 * size_of::<H::SymbolBytes>() + class);
-            }
-        }
-        Ok(if runtime { found } else { Vec::new() })
-    }
-
-    let mut found = Vec::new();
-    for member in ArchiveFile::parse(archive)?.members() {
-        let member = member?;
-        let data = member.data(archive)?;
-        let start = member.file_range().0 as usize;
-        // Not only objects: import libraries are in it too.
-        match object::FileKind::parse(data) {
-            Ok(object::FileKind::Coff) => {
-                found.extend(classes::<ImageFileHeader>(data, start, 16)?);
-            }
-            Ok(object::FileKind::CoffBig) => {
-                found.extend(classes::<AnonObjectHeaderBigobj>(data, start, 18)?);
-            }
-            _ => {}
+    let read = |path: &Path| std::fs::read(path).map_err(|e| failed("read", path, e));
+    let program = (objects.iter())
+        .map(|path| read(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let called = crate::names::called(&program)?;
+    let mut paths = Vec::new();
+    for (i, native) in natives.iter().enumerate() {
+        let own = crate::names::own_objects(&read(native)?, &called, &format!(".hex{i}"))
+            .map_err(|e| format!("cannot link `{}`: {e}", native.display()))?;
+        for (n, object) in own.into_iter().enumerate() {
+            let path = objects[0].with_file_name(format!("native{i}-{n}.o"));
+            std::fs::write(&path, object).map_err(|e| failed("write", &path, e))?;
+            paths.push(path);
         }
     }
-    Ok(found)
-}
-
-/// Where in `archive` the symbols that define [`PERSONALITY`] globally keep
-/// their binding.
-fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
-    use object::elf::{FileHeader64, Sym64, SHN_UNDEF, SHT_SYMTAB, STB_GLOBAL};
-    use object::read::archive::ArchiveFile;
-    use object::read::elf::{FileHeader, SectionHeader, Sym};
-    use object::Endianness;
-
-    let mut found = Vec::new();
-    for member in ArchiveFile::parse(archive)?.members() {
-        let member = member?;
-        let data = member.data(archive)?;
-        // Not only objects: rustc puts its metadata in an archive too.
-        if !data.starts_with(&object::elf::ELFMAG) {
-            continue;
-        }
-        let start = member.file_range().0 as usize;
-        let header = FileHeader64::<Endianness>::parse(data)?;
-        let endian = header.endian()?;
-        let sections = header.sections(endian, data)?;
-        let symbols = sections.symbols(endian, data, SHT_SYMTAB)?;
-        let table = match sections.section(symbols.section()) {
-            Ok(section) => section.sh_offset(endian) as usize,
-            Err(_) => continue,
-        };
-        for (i, symbol) in symbols.enumerate() {
-            if symbol.st_bind() == STB_GLOBAL
-                && symbol.st_shndx(endian) != SHN_UNDEF
-                && symbol.name(endian, symbols.strings())? == PERSONALITY
-            {
-                // `st_info` is after the 4 bytes of `st_name`.
-                found.push(start + table + i.0 * size_of::<Sym64<Endianness>>() + 4);
-            }
-        }
-    }
-    Ok(found)
+    Ok(paths)
 }
 
 /// The C compiler that cc-rs calls for another target: `zig cc` without
@@ -500,74 +385,6 @@ fn script(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An archive with one ELF object, which has a global symbol for each
-    /// of `names`: defined, or used when it starts with `?`.
-    fn archive_of(names: &[&str]) -> Vec<u8> {
-        let mut strings = vec![0u8];
-        let mut symbols = vec![0u8; 24];
-        for name in names {
-            let defined = !name.starts_with('?');
-            symbols.extend((strings.len() as u32).to_le_bytes());
-            // STB_GLOBAL, STT_FUNC; then the section it is in.
-            symbols.extend([0x12, 0]);
-            symbols.extend(u16::from(defined).to_le_bytes());
-            symbols.extend([0; 16]);
-            strings.extend(name.trim_start_matches('?').bytes());
-            strings.push(0);
-        }
-        strings.resize(strings.len().next_multiple_of(8), 0);
-        let tables = 64 + symbols.len() + strings.len();
-        // The header: ELF64, little endian, a relocatable object.
-        let mut elf = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0".to_vec();
-        elf.extend([1, 0, 0xb7, 0, 1, 0, 0, 0]);
-        elf.extend([0; 16]);
-        elf.extend((tables as u64).to_le_bytes());
-        elf.extend([0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 64, 0, 3, 0, 2, 0]);
-        let names_at = 64 + symbols.len();
-        elf.extend(&symbols);
-        elf.extend(&strings);
-        let mut section = |kind: u32, offset: usize, size: usize, link: u32, entry: u64| {
-            elf.extend(0u32.to_le_bytes());
-            elf.extend(kind.to_le_bytes());
-            elf.extend([0; 16]);
-            elf.extend((offset as u64).to_le_bytes());
-            elf.extend((size as u64).to_le_bytes());
-            elf.extend(link.to_le_bytes());
-            elf.extend(1u32.to_le_bytes());
-            elf.extend(8u64.to_le_bytes());
-            elf.extend(entry.to_le_bytes());
-        };
-        section(0, 0, 0, 0, 0);
-        section(2, 64, symbols.len(), 2, 24);
-        section(3, names_at, strings.len(), 0, 0);
-        let mut archive = b"!<arch>\n".to_vec();
-        archive.extend(format!("{:<48}{:<10}`\n", "a.o/", elf.len()).bytes());
-        archive.extend(elf);
-        archive
-    }
-
-    #[test]
-    fn the_personality_of_a_crate_gives_way() {
-        // D379: weak where it is defined, and nothing else is changed.
-        let dir = crate::cli::TempDir::new("hex-weak").unwrap();
-        let native = dir.path().join("lib.a");
-        let global = archive_of(&["sqlite3_open", "rust_eh_personality", "after"]);
-        std::fs::write(&native, &global).unwrap();
-        let copy = with_weak_personality(&native, &dir.path().join("app.o"), 0).unwrap();
-        let weak = std::fs::read(copy).unwrap();
-        let changed: Vec<usize> = (0..global.len())
-            .filter(|&i| global[i] != weak[i])
-            .collect();
-        // The third symbol of the table, after the archive's two headers
-        // and the object's.
-        assert_eq!(changed, [8 + 60 + 64 + 2 * 24 + 4]);
-        assert_eq!((global[changed[0]], weak[changed[0]]), (0x12, 0x22));
-        assert_eq!(std::fs::read(&native).unwrap(), global);
-        let used = archive_of(&["?rust_eh_personality", "rust_eh_personality_2"]);
-        assert!(personality_bindings(&used).unwrap().is_empty());
-        assert!(personality_bindings(b"no archive").is_err());
-    }
 
     #[test]
     fn each_target_has_its_linker() {

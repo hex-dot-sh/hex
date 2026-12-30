@@ -98,7 +98,7 @@ pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
     // by the name of the archive's package.
     if package == "hex-runtime-core" {
         package = "hex-runtime".to_string();
-        symbols = true;
+        symbols = !read::is_native();
     }
     let item = proc_macro2::TokenStream::from(item);
     let read = read::check(&item, "export");
@@ -113,6 +113,14 @@ pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro_attribute]
 pub fn abi(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if read::is_native() {
+        return syn::Error::new(
+            Span::call_site(),
+            "only Hex's runtime has this; write `#[export]`",
+        )
+        .to_compile_error()
+        .into();
+    }
     match abi::expand(attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),

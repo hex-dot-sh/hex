@@ -30,6 +30,11 @@ fn read_here() -> Option<String> {
     (whole == std::path::Path::new(folder)).then(|| read.to_string())
 }
 
+/// Whether `hex build` builds a `[native]` crate, be it this one or not.
+pub fn is_native() -> bool {
+    std::env::var_os(READ).is_some()
+}
+
 /// Whether the crate that Rust is at is the one that `hex build` builds.
 pub fn builds() -> bool {
     read_here().is_some()

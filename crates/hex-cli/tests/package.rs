@@ -2938,6 +2938,108 @@ fn another_crate_of_a_native_crates_name_is_not_taken_for_it() {
 }
 
 #[test]
+fn two_native_crates_keep_their_names_to_themselves() {
+    // Attack round 19: the linker takes the first of a name. The allocator
+    // of the second crate got memory of the first one's, and a C function
+    // of one name in both was the first one's in both.
+    runtime();
+    let root = TempDir::new("native-own-names");
+    let crate_of = |helper: &str, more: &str| {
+        format!(
+            "extern \"C\" {{ fn helper() -> *const u8; }}\n\
+             mod inner {{\n    #[no_mangle]\n    \
+             pub extern \"C\" fn helper() -> *const u8 {{ \"{helper}\\0\".as_ptr() }}\n}}\n\
+             #[hex_ffi::export]\npub fn word() -> String {{\n    \
+             let text = unsafe {{ std::ffi::CStr::from_ptr(helper().cast()) }};\n    \
+             text.to_str().unwrap().to_string()\n}}\n{more}"
+        )
+    };
+    // Each block has a mark before it, which `dealloc` and `realloc` check.
+    let marked = r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+struct Marked;
+const MARK: u64 = 0x6865_7861_6c6c_6f63;
+fn whole(layout: Layout) -> (Layout, usize) {
+    let (whole, at) = Layout::new::<u64>().extend(layout).unwrap();
+    (whole, at)
+}
+unsafe impl GlobalAlloc for Marked {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let (whole, at) = whole(layout);
+        let start = System.alloc(whole);
+        start.add(at - 8).cast::<u64>().write_unaligned(MARK);
+        start.add(at)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let (whole, at) = whole(layout);
+        if ptr.sub(8).cast::<u64>().read_unaligned() != MARK { std::process::abort() }
+        System.dealloc(ptr.sub(at), whole)
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Marked = Marked;
+#[hex_ffi::export]
+pub fn path_in(folder: String, name: String) -> String {
+    let mut path = std::path::PathBuf::from(folder);
+    path.push(name);
+    path.display().to_string()
+}
+"#;
+    write_native_crate(&root.path().join("app/native"), "one", &crate_of("one", ""));
+    write_native_crate(
+        &root.path().join("other/native"),
+        "two",
+        &crate_of("two", marked),
+    );
+    write_pkg(
+        &root.path().join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Other.hex",
+            "pub let word = () => Native.word()\n\
+             pub let pathIn = (folder: string, name: string) => Native.pathIn(folder, name)\n",
+        )],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nother = { path = \"../other\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log((Native.word(), Other.word()))\n  \
+                 for i in 1 to 3 { Console.log(Other.pathIn(`/tmp/a long folder ${i}`, \"with a long name.txt\")) }",
+            ),
+        )],
+    );
+    let modes: &[&[&str]] = if cfg!(feature = "llvm") {
+        &[&["build"], &["build", "--release"]]
+    } else {
+        &[&["build"]]
+    };
+    for args in modes {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(*args)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        let ran = Command::new(app.join("app")).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "(\"one\", \"two\")\n\
+             /tmp/a long folder 1/with a long name.txt\n\
+             /tmp/a long folder 2/with a long name.txt\n\
+             /tmp/a long folder 3/with a long name.txt\n",
+            "{args:?}: {ran:?}"
+        );
+    }
+}
+
+#[test]
 fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
     // R28: a crate that is itself the native crate of a package, used as a
     // Cargo dependency, makes a staticlib too, and cargo reports it first.
@@ -6598,10 +6700,13 @@ mod read {
     assert!(stderr.contains("`hex build` did not read"), "{stderr}");
 
     // No crate is the runtime.
-    write_native_crate(&app.join("native"), "hex-runtime", library);
-    let (status, _, stderr) = hex(&["build"]);
-    assert_eq!(status, Some(1));
-    assert!(stderr.contains("hex-runtime"), "{stderr}");
+    for name in ["hex-runtime", "hex-runtime-core"] {
+        write_native_crate(&app.join("native"), name, library);
+        let (status, _, stderr) = hex(&["build"]);
+        assert_eq!(status, Some(1));
+        let said = format!("has the name `{name}`, which is that of Hex's own runtime");
+        assert!(stderr.contains(&said), "{stderr}");
+    }
 }
 
 #[test]
