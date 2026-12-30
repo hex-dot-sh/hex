@@ -24,16 +24,18 @@ use std::time::Instant;
 
 use crate::reactor::Wait;
 use crate::scope::cancelled;
-use crate::task::{call_on_worker, can_park};
+use crate::task::{call_on_worker, can_park, is_steady};
 
 /// Runs `work` as a blocking call of the Hex task that called it (T110),
 /// and gives whether it did.
 ///
 /// Cancellation does not stop `work` once it runs. While it waits its turn
-/// it does, and then the task unwinds, as from any other wait. A task that
-/// is cancelled already runs it without waiting: such a task is undoing
-/// something, as `Sql.transaction` does when it ends the transaction of a
-/// package's driver.
+/// it does, and then the task unwinds, as from any other wait. Steady code
+/// ([`crate::scope::hex_task_steady`]) runs it without waiting once its task
+/// is cancelled: it is undoing something, as `Sql.transaction` does when it
+/// ends the transaction of a package's driver. Any other cancelled task may
+/// only just not have seen that it is, and its call may be one that lasts: it
+/// would take the last worker that runs tasks away from the others.
 ///
 /// # Safety
 ///
@@ -49,7 +51,7 @@ pub unsafe extern "C" fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: 
         // SAFETY: `work` may be called with `ctx`, as this function asks.
         unsafe { work(ctx as *mut u8) };
     };
-    let made = if cancelled() {
+    let made = if cancelled() && is_steady() {
         blocking_always(call);
         true
     } else {

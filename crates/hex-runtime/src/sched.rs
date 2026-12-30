@@ -394,8 +394,8 @@ impl Shared {
         // some worker is a spare again. So at every moment either there is a
         // spare, for any worker whose call lasts, or the one sent last runs
         // tasks, whatever calls the others have begun. This leaves out a
-        // system without a thread to give, and a cancelled task, whose call
-        // does not wait its turn (`blocking_always`).
+        // system without a thread to give, and a call that must be made
+        // though its task is cancelled (`blocking_always`).
         if spares.parked <= spares.wanted && spares.unused.is_empty() {
             self.full.store(true, Ordering::SeqCst);
         }

@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use hex_runtime::blocking::{blocking, blocking_always, blocking_until, with_room};
+use hex_runtime::blocking::{blocking, blocking_always, blocking_until, hex_blocking, with_room};
+use hex_runtime::panic::hex_native_failed;
 use hex_runtime::reactor::{after, register, sleep};
 use hex_runtime::sched::{run, spawn};
 use hex_runtime::scope::Cancel;
@@ -389,6 +390,17 @@ fn a_cancelled_task_does_not_wait_for_its_turn() {
         let started = Instant::now();
         let made = scope.run(move || blocking(move || r.fetch_add(1, Ordering::SeqCst)));
         assert_eq!(made, None);
+        assert_eq!(ran.load(Ordering::SeqCst), 0);
+        // Nor when the task was cancelled before it came to the call, which it
+        // may not have seen yet.
+        unsafe extern "C" fn count(ran: *mut u8) {
+            // SAFETY: the counter below, which lives until the call returns.
+            unsafe { &*ran.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
+        }
+        let counter = Arc::as_ptr(&ran).cast_mut().cast();
+        // SAFETY: `count` takes the counter, which `ran` holds.
+        assert!(!scope.run(|| unsafe { hex_blocking(count, counter) }));
+        assert!(hex_native_failed(), "the task unwinds");
         assert_eq!(ran.load(Ordering::SeqCst), 0);
         assert_eq!(scope.run(|| blocking_always(|| 7)), 7);
         assert_eq!(with_room(|| 8), 8);

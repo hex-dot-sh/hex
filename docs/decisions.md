@@ -13682,8 +13682,10 @@ dijawab D377 (`0.1.0-pre.1`).
   2. Koneksi HTTP/2 memegang tempatnya sampai semua handler-nya selesai. Handler
      tidak dibatalkan saat klien pergi, sama seperti HTTP/1.1.
   3. Panggilan yang masih menunggu giliran batal bersama task-nya. Export
-     `blocking` dari task yang sudah dibatalkan langsung dijalankan, untuk kode
-     yang membatalkan sesuatu, seperti rollback sebuah driver.
+     `blocking` dari task yang sudah dibatalkan langsung dijalankan kalau
+     kodenya membatalkan sesuatu (`Task.steady`), seperti rollback sebuah
+     driver. Kode lain ikut antre, lalu batal: task yang belum melihat
+     pembatalannya mengambil worker terakhir yang menjalankan task.
   4. Data deflate yang menyalin dari sebelum awalnya adalah `InvalidData`.
      `miniz_oxide` tidak memeriksa jaraknya, jadi awal data dibuka dua kali kalau
      32 KB pertama hasilnya berisi byte nol.
