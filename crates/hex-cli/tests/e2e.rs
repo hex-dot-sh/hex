@@ -30385,6 +30385,10 @@ let go = (db: Sqlite.t): result<unit, Sql.sqlError> => {
   same("after 1970", try ids(ts->Query.filter(r => r.d > epoch)), rows->Array.filter(r => r.d > epoch))
   let sorted = try db->Query.all(ts->Query.sortBy(r => r.d, Query.Asc)->Query.map(r => r.id))
   same("sorted", sorted, rows->Array.toSorted((a, b) => compare(a.d, b.d)))
+  // A row that names no column.
+  let fixed: array<(int, string)> =
+    try db->Query.all(ts->Query.map(_ => (Array.length(rows), "x"))->Query.take(2))
+  Console.log(fixed)
 
   let late = Date.fromTime(253402300800000)
   let early = Date.fromTime(-62167219200001)
@@ -30461,6 +30465,7 @@ a literal: [1]
 lower: [1]
 after 1970: [1, 2, 5]
 sorted: [3, 4, 5, 1, 2]
+[(5, "x"), (5, "x")]
 a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z
 a database column holds dates of the years 0 to 9999, not -000001-12-31T23:59:59.999Z
 a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z

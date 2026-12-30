@@ -365,7 +365,12 @@ impl Checker<'_> {
             if let Some(derived) = self.derived(expr) {
                 return derived;
             }
+            // A row that names no parameter is one of values that each are
+            // computed by the program: `_ => {kind: "user", limit}`.
+            let row = !build.scopes.is_empty()
+                && matches!(&expr.kind, ExprKind::Record { .. } | ExprKind::Tuple(_));
             if !matches!(&expr.kind, ExprKind::Function(_))
+                && !row
                 && !is_some_of_literal(expr, |e| self.literal(e).is_some())
             {
                 return self.outer(expr, reader);

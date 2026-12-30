@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+people->Query.map(_ => {label: "x", n: limit})
+  params:   limit
+  Postgres: select 'x', $1::bigint, null from "people"
+  SQLite:   select 'x', ?1, null from "people"
+
+people->Query.map(_ => (n + 1, ("t", None)))
+  params:   n + 1
+  Postgres: select $1::bigint, 't', null from "people"
+  SQLite:   select ?1, 't', null from "people"
+
+people->Query.map(_ => {...row, n: 1})
+  params:   row.label, row.at
+  Postgres: select $1::text, 1::bigint, $2::bigint from "people"
+  SQLite:   select ?1, 1, ?2 from "people"
+
+people->Query.sortBy(_ => (1, 2), Query.Asc)
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people"
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people"

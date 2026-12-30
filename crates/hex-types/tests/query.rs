@@ -994,6 +994,22 @@ let b = people->Query.filter(({age}) => age > 1)
 }
 
 #[test]
+fn a_row_that_names_no_column_is_read_field_by_field() {
+    // It said that the row "cannot be a parameter", as one value.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type out = {label: string, n: int, at?: int}
+let a = (limit: int) => people->Query.map(_ => {label: "x", n: limit})
+let b = (n: int): Query.query<(int, (string, option<int>))> => people->Query.map(_ => (n + 1, ("t", None)))
+let c = (row: out) => people->Query.map(_ => {...row, n: 1})
+let d = people->Query.sortBy(_ => (1, 2), Query.Asc)
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
 fn text_with_nul_is_no_part_of_the_sql() {
     // SQLite ends a statement there, and its `length` and `substr` a text.
     let program = format!(
