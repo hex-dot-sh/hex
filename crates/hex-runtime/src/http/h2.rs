@@ -560,8 +560,9 @@ pub(super) fn serve(
             Run::TimedOut if closing == Closing::No => {
                 let idle =
                     first.is_some() || rests.is_some_and(|r| r.elapsed() >= limits.idle_time);
-                if runs(&mut open) {
-                    // Each has its own limits.
+                if !open.is_empty() {
+                    // Each has its own limits. One that has ended since the
+                    // last look has an answer that is not sent yet.
                 } else if idle {
                     connection.graceful_shutdown();
                     closing = Closing::Idle;
@@ -572,7 +573,8 @@ pub(super) fn serve(
                 }
             }
             Run::TimedOut if closing == Closing::Idle => {
-                if !runs(&mut open) && moved.last().elapsed() >= patience {
+                // Not `runs`, as above.
+                if open.is_empty() && moved.last().elapsed() >= patience {
                     break;
                 }
             }
