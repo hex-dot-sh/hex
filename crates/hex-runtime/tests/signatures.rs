@@ -229,6 +229,8 @@ const LOWERED: &[(&str, &str, &str)] = &[
     ("Log", "collectRun", "hex_log_collect_run"),
     ("Net", "serveRaw", "hex_net_serve"),
     ("Process", "mockRun", "hex_process_mock_run"),
+    ("Task", "panicAgain", "hex_task_panic_again"),
+    ("Task", "panicText", "hex_task_panic_text"),
     ("Task", "sleepRaw", "hex_task_sleep"),
     ("Test", "runRaw", "hex_test_run"),
     ("Time", "fixedRun", "hex_time_fixed_run"),

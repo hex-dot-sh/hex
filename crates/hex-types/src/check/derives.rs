@@ -949,6 +949,28 @@ impl Checker<'_> {
         self.res.bindings.get(&param.span).copied()
     }
 
+    /// Whether `id` is the `'field` of a derive in one of its operations,
+    /// outside every function given to an intrinsic of `Fields`: no field
+    /// would ever say which type it is.
+    pub(super) fn no_field_at_hand(&self, id: DefId) -> bool {
+        (self.derive.as_ref()).is_some_and(|d| d.field_def == id && !d.attribute)
+            && !self.type_vars.contains_key(&id)
+    }
+
+    /// Reports the `'field` at `span`, of which `no_field_at_hand` holds.
+    pub(super) fn field_out_of_place(&mut self, span: Span) -> Type {
+        self.report(
+            Diagnostic::error("there is no field here", span)
+                .with_label("`'field` is the type of the field at hand")
+                .with_help(
+                    "use `'field` in a function given to `Fields.map`, `fold`, `build`, \
+                     `tryBuild` or `list`, or in an attribute; if the function takes a value \
+                     of any type, write `'a`",
+                ),
+        );
+        Type::Error
+    }
+
     /// The function `function` given to an intrinsic, checked with a
     /// `'field` of its own; `out` is what it gives (the error type for
     /// `tryBuild`), and `sees` the fields it is given. Its `'field`, unless
@@ -1354,7 +1376,7 @@ impl Checker<'_> {
             let Some(type_decl) = self.out.types.get(&request.type_def).cloned() else {
                 continue;
             };
-            self.attribute_uses(&request, &decl, &type_decl, aliases);
+            self.attribute_uses(&request, &decl, &type_decl, aliases, false);
             self.spread_attribute_uses(&request, &decl, &type_decl, aliases);
             self.see_as_at(request.span, aliases);
             let fields: Vec<Seen> = match &type_decl.body {
@@ -1706,19 +1728,23 @@ impl Checker<'_> {
     /// call where it is written, with `'field` the field's type and `self`
     /// the type; the code generator evaluates it for `f.attrs.x`.
     /// Its arguments are read as the file that has them sees types, also
-    /// where a type of another file copies the field.
+    /// where a type of another file copies the field (`copied`).
     fn attribute_uses(
         &mut self,
         request: &DeriveRequest,
         decl: &DeriveDecl,
         type_decl: &TypeDecl,
         aliases: &HashMap<u32, Transparent>,
+        copied: bool,
     ) {
         let trait_def = request.trait_def;
         let derives = self.res.derives(&request.decorators);
         let params: Vec<TyVar> = (type_decl.params.iter())
             .map(|p| {
-                let [name] = self.show(&[&Type::Var(*p)]).try_into().expect("one");
+                let name = match self.param_defs.get(p) {
+                    Some(id) => self.res.def(*id).name.clone(),
+                    None => "'a".to_string(),
+                };
                 let Type::Var(var) = self.subst.fresh_rigid(&name, ITEM_LEVEL) else {
                     unreachable!("a variable");
                 };
@@ -1732,8 +1758,20 @@ impl Checker<'_> {
             TyCon::Named(request.type_def),
             params.iter().map(|v| Type::Var(*v)).collect(),
         );
+        // An argument may name the type's own `'a`. In a copy, that is the
+        // `'a` of the type that has the attribute: what the spread gives it.
+        self.type_vars.clear();
+        self.copied_attribute = copied;
+        for (param, var) in type_decl.params.iter().zip(&params) {
+            if let Some(id) = self.param_defs.get(param) {
+                self.type_vars.insert(*id, Type::Var(*var));
+            }
+        }
         let mut seen: Vec<(AttrOwner, DefId)> = Vec::new();
         for (owner, decorator) in &request.uses {
+            if copied {
+                self.type_vars.clear();
+            }
             let segments = &decorator.name.segments;
             let name = segments.last().map(|n| n.text.as_str()).unwrap_or("");
             let ours = if crate::resolve::is_namespaced(decorator) {
@@ -1906,6 +1944,8 @@ impl Checker<'_> {
                     notes,
                 });
         }
+        self.type_vars.clear();
+        self.copied_attribute = false;
     }
 
     /// Checks the arguments of the attribute written as `decorator`, whose
@@ -2089,7 +2129,7 @@ impl Checker<'_> {
             own: Vec::new(),
         };
         let before = self.out.diagnostics.len();
-        self.attribute_uses(&copied, decl, type_decl, aliases);
+        self.attribute_uses(&copied, decl, type_decl, aliases, true);
         self.once_from(before);
     }
 

@@ -35991,3 +35991,129 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_try_gives_an_error_stored_as_a_number() {
+    // An `opaque` type of a number with an `impl From` is what `try` turns
+    // an error into: the number was taken for an object.
+    let shapes = run(
+        "tryshapes",
+        r#"module Code = {
+  pub opaque type t = int
+  pub impl From<string> for t = { let from = s => String.length(s) + 1000 }
+  pub let get = (c: t): string => `${c}`
+}
+module Big = {
+  pub opaque type t = i128
+  pub impl From<string> for t = { let from = _ => 170141183460469231731687303715884105727i128 }
+  pub let get = (c: t): string => `${c}`
+}
+module Half = {
+  pub opaque type t = f32
+  pub impl From<string> for t = { let from = _ => 1.5f32 }
+  pub let get = (c: t): string => `${c}`
+}
+module Flag = {
+  pub opaque type t = bool
+  pub impl From<string> for t = { let from = s => s == "too big" }
+  pub let get = (c: t): string => `${c}`
+}
+module None = {
+  pub opaque type t = unit
+  pub impl From<string> for t = { let from = _ => () }
+  pub let get = (c: t): string => `${c}`
+}
+module Text = {
+  pub opaque type t = string
+  pub impl From<string> for t = { let from = s => `it is ${s}` }
+  pub let get = (c: t): string => c
+}
+let small = (n: int): result<int, string> => if n > 2 { Error("too big") } else { Ok(n) }
+let a = (n: int): result<int, Code.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let b = (n: int): result<i128, Big.t> => {
+  let v = try small(n)
+  Ok(if v > 0 { 1i128 } else { 0i128 })
+}
+let c = (n: int): result<unit, Half.t> => {
+  let _ = try small(n)
+  Ok()
+}
+let d = (n: int): result<string, Flag.t> => {
+  let v = try small(n)
+  Ok(`${v}`)
+}
+let e = (n: int): result<int, None.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let f = (n: int): result<int, Text.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let say = (r: result<'a, 'e>, get: 'e => string): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `${v}`
+  | Error(e) => get(e)
+  }
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for n in 2 to 3 {
+    Console.log(`${say(a(n), Code.get)} ${say(b(n), Big.get)} ${say(c(n), Half.get)}`)
+    Console.log(`${say(d(n), Flag.get)} ${say(e(n), None.get)} ${say(f(n), Text.get)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(shapes.status, 0, "{}", shapes.stderr);
+    assert_eq!(
+        shapes.stdout,
+        "3 1 ()\n2 3 3\n\
+         1007 170141183460469231731687303715884105727 1.5\ntrue () it is too big\n"
+    );
+}
+
+#[test]
+fn a_result_thrown_away_is_told_in_the_file_that_knows_it() {
+    // What `g` gives is known after the line that drops it, and is a
+    // `result` only in `Kept.hex`, which is not the last file.
+    let dir = workdir("droppedresult");
+    std::fs::write(
+        dir.join("Kept.hex"),
+        r#"pub opaque type t = result<int, string>
+pub let make = (): t => Error("lost")
+pub let run = () => {
+  let call = g => {
+    g()
+    let _ = [g, make]
+    1
+  }
+  call(make)
+}
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let call = g => {
+    g()
+    let _ = [g, Kept.make]
+    2
+  }
+  Console.log(`${Kept.run()} ${call(Kept.make)}`)
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let built = hex_build_with(&dir, &main, &[]);
+    let (_, said) = text(&built);
+    assert_eq!(built.status.code(), Some(1), "{said}");
+    assert_eq!(said.matches("error: unused `result`").count(), 1, "{said}");
+    assert!(said.contains("Kept.hex:5:5"), "{said}");
+}

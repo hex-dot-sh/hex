@@ -6290,7 +6290,7 @@ let h = z => g(T(z))
 twice: 'a => array<'a> where 'a: Conv
 a: () => array<_>
 g: 'a => array<box<'a>> where 'a: Conv
-h: box<'a> => array<box<'a>> where 'a: Conv
+h: 'a => array<box<_>>
 
 error: `sole` does not implement `Num`
  --> test.hex:5:21
@@ -6305,7 +6305,7 @@ error: this needs a type that contains itself
   --> test.hex:10:16
    |
 10 | let h = z => g(T(z))
-   |                ^^^^ `t<box<'a>>` would have to be `'a`
+   |                ^^^^ `t<'a>` would have to be a part of itself
    |
    = help: a function cannot take itself as an argument, and an array cannot contain itself
 "#);
@@ -6774,6 +6774,222 @@ type item = {@hook(3) @mark(4) size: int}
 top: int => string
 first: int => string
 later: int => string
+"#);
+}
+
+#[test]
+fn the_type_of_a_field_is_known_where_there_is_a_field() {
+    // Outside the function for each field nothing says which type it is.
+    insta::assert_snapshot!(dump(r#"trait All = { let all: self => string }
+derive All for record where 'field: Show = {
+  let all = value => {
+    let pair = (x: 'field) => [x]
+    let twice = (x: 'field) where 'field: Num => x + x
+    let shown = (x: string) where 'field: Show => x
+    let any = (x: 'a) => [x]
+    let none: option<'field> = None
+    Fields.map(value, f => {
+      let kept: 'field = f.value
+      let held = (x: 'field) => [x]
+      shown(`${any(kept)}${held(kept)}`)
+    })->Array.join(",")
+  }
+}
+@deriving(All)
+type item = {name: string, n: int}
+"#), @r#"
+error: there is no field here
+ --> test.hex:4:20
+  |
+4 |     let pair = (x: 'field) => [x]
+  |                    ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+
+error: there is no field here
+ --> test.hex:5:21
+  |
+5 |     let twice = (x: 'field) where 'field: Num => x + x
+  |                     ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+
+error: `'field` does not appear in the function's signature
+ --> test.hex:6:35
+  |
+6 |     let shown = (x: string) where 'field: Show => x
+  |                                   ^^^^^^ not used by any parameter or the return type
+  |
+  = help: use `'field` in a parameter's type, or remove this bound
+
+error: there is no field here
+ --> test.hex:8:22
+  |
+8 |     let none: option<'field> = None
+  |                      ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+"#);
+}
+
+#[test]
+fn a_type_found_while_a_trait_is_asked_of_another() {
+    // `box<'b>` is to be the type of `k`, and is asked for the `Num` of `k`,
+    // which only `box<int>` has. That makes `'b` an `int`, whose `Conv`
+    // makes `k` an `int` in turn: `k` was both, and was read as either.
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for int = { let conv = x => x * 1000 }
+type box<'a> = {v: 'a}
+impl Num for box<int> = {
+  let add = (a, b) => {v: a.v + b.v}
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+type pair<'a> = {a: 'a, f: int => int}
+impl Eq for pair<int> = { let equal = (x, y) => x.a == y.a }
+let both = (a, b) => [Conv.conv(a), Conv.conv(b)]
+let added = w => {
+  let k = Conv.conv(w)
+  let _ = k + k
+  [k, {v: w}]
+}
+let alike = (w1, w2, v) => {
+  let all = Array.concat(both(w1, w2), [v])
+  let _ = v == v
+  let _ = [v, {a: w1, f: x => x}]
+  all
+}
+"#), @r#"
+both: ('a, 'b) => array<'c> where 'a: Conv, 'b: Conv
+added: _ => array<_>
+alike: (_, 'a, _) => array<_> where 'a: Conv
+
+error: mismatched types
+  --> test.hex:18:7
+   |
+18 |   [k, {v: w}]
+   |    - the first element sets the element type
+   |       ^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<box<_>>`
+
+error: mismatched types
+  --> test.hex:23:15
+   |
+23 |   let _ = [v, {a: w1, f: x => x}]
+   |            - the first element sets the element type
+   |               ^^^^^^^^^^^^^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<_>`
+"#);
+    // And one that would hold itself, by what two traits say of it.
+    insta::assert_snapshot!(dump(r#"trait One<'k> = { let one: self => 'k }
+trait Two<'k> = { let two: self => 'k }
+type box<'a> = {v: 'a}
+impl One<'a> for box<'a> = { let one = b => b.v }
+impl Two<'a> for box<'a> = { let two = b => b.v }
+let f = (v, w) => {
+  let _ = [One.one(v), [v]]
+  let _ = [Two.two(v), [v]]
+  let _ = [v, {v: w}]
+  1
+}
+"#), @r#"
+f: (_, 'a) => int
+
+error: this needs a type that contains itself
+ --> test.hex:9:15
+  |
+9 |   let _ = [v, {v: w}]
+  |               ^^^^^^ `box<'a>` would have to be a part of itself
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn an_attribute_names_the_variable_of_its_type() {
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => string }
+derive Look for record where 'field: Show = {
+  @attribute(Field)
+  let shown = (f: 'field => string) => f
+  let look = value => Fields.map(value, f => switch f.attrs.shown { | Some(g) => g(f.value) | None => `${f.value}` })
+    ->Array.join(",")
+}
+@deriving(Look)
+type box<'k> = {@shown((v: 'k) => { let all: array<'k> = [v]
+  `${all->Array.length}` }) v: 'k}
+@deriving(Look)
+type more = {...box<int>, name: string}
+@deriving(Look)
+type wrong<'k> = {@shown((v: 'k) => "k") n: int}
+"#), @r#"
+error: mismatched types
+  --> test.hex:14:26
+   |
+ 4 |   let shown = (f: 'field => string) => f
+   |       ----- the attribute's parameter
+...
+14 | type wrong<'k> = {@shown((v: 'k) => "k") n: int}
+   |                          ^^^^^^^^^^^^^^ expected `int => string`, found `'k => string`
+   |
+   = help: `'k` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'k` if only `int` is meant
+"#);
+}
+
+#[test]
+fn a_trait_of_a_module_in_the_file_is_for_types_outside_it() {
+    insta::assert_snapshot!(dump(r#"module Kept = {
+  pub trait Zero = { let zero: () => self }
+  pub impl Zero for int = { let zero = () => 5 }
+  pub derive Zero for record where 'field: Zero = { let zero = () => Fields.build(_ => Zero.zero()) }
+  pub trait Conv<'k> = { let conv: self => 'k }
+  pub type inner = {c: int}
+}
+@deriving(Kept.Zero)
+type all = {a: int}
+impl Kept.Conv<string> for all = { let conv = x => `${x.a}` }
+impl Kept.Conv<int> for Kept.inner = { let conv = x => x.c }
+let made: all = Kept.Zero.zero()
+let text = Kept.Conv.conv(made)
+let wrong = Kept.Conv.conv(made) + 1
+"#), @r#"
+made: all
+text: string
+wrong: string
+
+error: this `impl` is in neither the module of `Conv` nor of `Kept.inner`
+  --> test.hex:11:6
+   |
+11 | impl Kept.Conv<int> for Kept.inner = { let conv = x => x.c }
+   |      ^^^^^^^^^^^^^^ in another module
+   |
+   = help: move it to the module of `Conv` or of `Kept.inner`: a type has one `impl` of a trait, next to one of them
+
+error: cannot use `+` on `string`
+  --> test.hex:14:13
+   |
+14 | let wrong = Kept.Conv.conv(made) + 1
+   |             ^^^^^^^^^^^^^^^^^^^^ `string` does not implement `Num`
+   |                                  - `+` needs `Num`
+   |
+   = help: there is no concatenation operator; build strings with interpolation, as in `${a}${b}`
+"#);
+}
+
+#[test]
+fn a_derive_asks_nothing_of_the_type_itself() {
+    insta::assert_snapshot!(dump(r#"trait Text = { let text: self => string }
+trait Long = { let long: self => string }
+derive Long for record = { let long = value => Text.text(value) }
+"#), @r#"
+error: `self` might not implement `Text`
+ --> test.hex:3:58
+  |
+3 | derive Long for record = { let long = value => Text.text(value) }
+  |                                                --------- the parameter's type comes from here
+  |                                                          ^^^^^ expected a type that implements `Text`, found `self`
+  |
+  = help: the `where` of a derive names only `'field`, so nothing says that the type has `Text`: use its fields, as in `Fields.map(value, f => ...)`, or write the `impl` by hand for the types that have it
 "#);
 }
 

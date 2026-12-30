@@ -14336,3 +14336,18 @@ dijawab D377 (`0.1.0-pre.1`).
   5. Panic itu dilaporkan di tempat aslinya.
   6. Server menghapusnya sendiri, juga saat dibatalkan.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D467. `'field` di luar sebuah field, dan `'a` milik tipe di argumen atribut
+- **Konteks:** temuan putaran kelima belas (type system) yang aturannya tidak
+  ditulis di spec.
+  1. `let f = (x: 'field) => [x]` di sebuah derive, di luar fungsi yang
+     diberikan ke `Fields.map`: tidak ada field, jadi tipenya tidak pernah
+     diketahui. Compiler menjawab "internal error".
+  2. `type range<'a> = {@with((v: 'a) => ...) v: 'a}`: `'a` di argumen atribut
+     adalah variabel lain, jadi selalu ditolak ("expected `'a`, found `'a`").
+- **Yang dibuat:**
+  1. Error yang jelas: `'field` ada di fungsi yang diberikan ke `Fields` dan di
+     atribut. Untuk fungsi yang menerima tipe apa pun, sarannya `'a`.
+  2. `'a` di argumen atribut adalah `'a` milik tipenya. Di tipe yang menyalin
+     field itu lewat `...range<int>`, `'a` adalah `int`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

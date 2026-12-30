@@ -105,3 +105,11 @@ error: an `option` in an `option` cannot be translated to SQL
    |                                                          ^^^^^^^^^^^^ `Some(None)` and `None` would both be NULL
    |
    = help: give the `option` itself, without the `Some`
+
+error: an `option` in an `option` cannot be translated to SQL
+  --> test.hex:36:59
+   |
+36 | let n: Query.query<more> = people->Query.map(p => {id: 1, name: p.nick})
+   |                                                           ^^^^^^^^^^^^ `Some(None)` and `None` would both be NULL
+   |
+   = help: give the `option` itself, without the `Some`

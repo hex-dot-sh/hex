@@ -815,7 +815,7 @@ pub struct Subst {
     /// in, each for what the one before asks.
     asking: usize,
     /// The variables that [`Subst::unify`] is making a type, and that type,
-    /// while it asks the type for the declared traits of the variable.
+    /// while it asks the type for the traits of the variable.
     taking: Vec<(TyVar, Type)>,
     /// How many times it is inside an `impl` that was taken for all of a
     /// type it is only for some of, and how many of these the outermost has
@@ -1568,10 +1568,17 @@ impl Subst {
                 // A trait's arguments may hold the variable itself, which is
                 // `other` then too: with `Into<'k>`, `Into.into(x) == x` asks
                 // for `'a: Into<'a>`. What is asked of `other` may also ask
-                // more of the variable.
+                // more of the variable, or find a type for it: one `impl Num`
+                // for `box<int>` makes the `'b` of `box<'b>` an `int`, which
+                // is what an `impl` of `'b` waited for.
                 let (mut asked, mut answered) = (Traits::default(), 0);
                 let taken = self.taking.len();
-                while result.is_ok() {
+                let info = &self.vars[var.0 as usize];
+                let asks = !info.traits.is_empty() || !info.declared.is_empty();
+                if asks {
+                    self.taking.push((*var, other.clone()));
+                }
+                while asks && result.is_ok() {
                     let info = &self.vars[var.0 as usize];
                     let (traits, origin) = (info.traits.without(asked), info.origin);
                     if !traits.is_empty() {
@@ -1579,9 +1586,6 @@ impl Subst {
                         result = self.satisfy(other, traits, origin);
                     } else if let Some((missing, args)) = info.declared.get(answered).cloned() {
                         answered += 1;
-                        if self.taking.len() == taken {
-                            self.taking.push((*var, other.clone()));
-                        }
                         result = self.require_declared(other, missing, &args, origin);
                     } else {
                         break;
@@ -1592,10 +1596,10 @@ impl Subst {
                 // What was asked may have found the variable in a type of an
                 // outer level, and `other` is that type's from now on.
                 let level = self.vars[var.0 as usize].level;
-                let asking = answered > 0 || !asked.is_empty();
-                if asking && result.is_ok() && self.occurs(*var, level, other) {
+                if asks && result.is_ok() && self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
+                debug_assert!(self.vars[var.0 as usize].binding.is_none());
                 let ty = if result.is_ok() {
                     other.clone()
                 } else {
@@ -1820,7 +1824,9 @@ impl Subst {
         match self.shallow(ty) {
             Type::Var(other) => {
                 self.lower(&Type::Var(other), level);
-                other == var
+                // One that is taking a type is that type already.
+                let taken = (self.taking.iter().find(|(v, _)| *v == other)).map(|(_, t)| t.clone());
+                other == var || taken.is_some_and(|taken| self.occurs(var, level, &taken))
             }
             Type::Con(_, args) => args.iter().any(|t| self.occurs(var, level, t)),
             Type::Tuple(elements) => elements.iter().any(|t| self.occurs(var, level, t)),

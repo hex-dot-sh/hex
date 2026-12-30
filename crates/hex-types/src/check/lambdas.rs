@@ -425,7 +425,7 @@ impl Checker<'_> {
                 let to_none = none(lhs) || none(rhs);
                 if let (Some(t), Some(ty)) = (asked, compared) {
                     // `x == None` asks nothing of what a `Some` holds.
-                    let option = matches!(self.subst.shallow(&ty), Type::Con(TyCon::Option, _));
+                    let option = matches!(self.subst.represent(&ty), Type::Con(TyCon::Option, _));
                     if t != Trait::Eq || !to_none || !option {
                         self.database_compares(&ty, t, expr.span);
                     }
@@ -697,7 +697,7 @@ impl Checker<'_> {
         // The fields in the order the record's type declares them.
         let declared: Vec<(String, bool, Type)> = match self.out.expr_types.get(&expr.span).cloned()
         {
-            Some(ty) => match self.subst.resolve(&ty) {
+            Some(ty) => match self.subst.represent(&ty) {
                 Type::Con(TyCon::Named(id), args) => match self.out.types.get(&id) {
                     Some(
                         decl @ crate::types::TypeDecl {
@@ -743,7 +743,8 @@ impl Checker<'_> {
                     };
                     // An optional field holds its value in a `Some`, which
                     // counts where that value is an `option` too.
-                    let held = matches!(field_ty, Type::Con(TyCon::Option, _));
+                    let held =
+                        matches!(self.subst.represent(field_ty), Type::Con(TyCon::Option, _));
                     let node = if *optional && !field.optional && held {
                         let id = NodeId(build.places.len() as u32);
                         build.places.push(field.span);
@@ -752,7 +753,7 @@ impl Checker<'_> {
                             name: "Some".to_string(),
                             args: vec![node],
                         };
-                        let ty = self.type_shape(&ty);
+                        let ty = self.seen_shape(&ty);
                         Node { id, ty, kind }
                     } else {
                         node
@@ -769,7 +770,7 @@ impl Checker<'_> {
                         // The field of the record after `...`.
                         let id = NodeId(build.places.len() as u32);
                         build.places.push(spread.span);
-                        let ty = self.type_shape(&full);
+                        let ty = self.seen_shape(&full);
                         let kind = NodeKind::Field(Box::new(base.clone()), name.clone());
                         out.push((name.clone(), Node { id, ty, kind }));
                         continue;
@@ -780,7 +781,7 @@ impl Checker<'_> {
                     let (ty, kind) = if *optional {
                         let ty = Type::Con(TyCon::Option, vec![field_ty.clone()]);
                         let none = lambda::Literal::Name("None".to_string());
-                        (self.type_shape(&ty), NodeKind::Literal(none))
+                        (self.seen_shape(&ty), NodeKind::Literal(none))
                     } else {
                         (TypeShape::Unknown, NodeKind::Other("a field left out"))
                     };

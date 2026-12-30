@@ -405,6 +405,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         subst: Subst::default(),
         out: Checked::default(),
         type_vars: HashMap::new(),
+        param_defs: HashMap::new(),
+        copied_attribute: false,
         named_vars: Vec::new(),
         generic: HashSet::new(),
         literals: HashMap::new(),
@@ -519,7 +521,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
     checker.derive_requests(&seen_through);
     checker.kept_outside();
     checker.read_lambdas(module, &seen_through);
-    checker.finish()
+    checker.finish(&seen_through)
 }
 
 /// A positional argument of a call: a value, or the `_` a new function
@@ -690,6 +692,11 @@ struct Checker<'a> {
     out: Checked,
     /// The rigid variable for each `'a` of the current top-level item (D5).
     type_vars: HashMap<DefId, Type>,
+    /// The name of each parameter of a declared type.
+    param_defs: HashMap<TyVar, DefId>,
+    /// Whether what is checked is an attribute that a type spread copies,
+    /// where an `'a` is what the spread gives the type it is written on.
+    copied_attribute: bool,
     /// The rigid variables that annotations inside values made, and where.
     named_vars: Vec<(TyVar, Span)>,
     /// Variables that a `let` generalized; they never get a type.
@@ -753,10 +760,10 @@ struct Checker<'a> {
     /// Calls of `Sql.rows`, uses of it, and the callees of the calls, as
     /// for `Flag.parse` (T132).
     rows_calls: Vec<Span>,
-    /// The values thrown away whose type was not known yet.
-    discards: Vec<(Type, Span)>,
     rows_refs: Vec<Span>,
     rows_callees: HashSet<Span>,
+    /// The values thrown away whose type was not known yet, and their file.
+    discards: Vec<(Type, Span, u32)>,
     /// Every mention of `Fs.embedText` and `Fs.embedBytes` (with whether
     /// it is `embedBytes`), and the callees of their calls (T447).
     embed_refs: Vec<(Span, bool)>,
@@ -997,15 +1004,19 @@ impl Checker<'_> {
         DefId(index as u32)
     }
 
-    fn finish(mut self) -> Checked {
+    fn finish(mut self, aliases: &HashMap<u32, Transparent>) -> Checked {
         self.check_wildcards();
         self.check_flag_calls();
         self.check_client_calls();
         self.check_serving_refs();
         self.check_rows_calls();
-        for (ty, span) in std::mem::take(&mut self.discards) {
+        let here = (self.file, self.subst.transparent.clone());
+        for (ty, span, file) in std::mem::take(&mut self.discards) {
+            self.file = file;
+            self.subst.transparent = aliases.get(&file).cloned().unwrap_or_default();
             self.discarded(&ty, span);
         }
+        (self.file, self.subst.transparent) = here;
         self.check_embed_refs();
         self.check_in_place_refs();
         self.explain_opens();
@@ -1362,9 +1373,14 @@ impl Checker<'_> {
             }
             Err(Mismatch::Infinite) => {
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
+                // `_`: found while one of its traits was asked, and dropped.
+                let label = match expected.as_str() {
+                    "_" => format!("`{found}` would have to be a part of itself"),
+                    _ => format!("`{found}` would have to be `{expected}`"),
+                };
                 self.report(
                     Diagnostic::error("this needs a type that contains itself", span)
-                        .with_label(format!("`{found}` would have to be `{expected}`"))
+                        .with_label(label)
                         .with_help(
                             "a function cannot take itself as an argument, \
                              and an array cannot contain itself",
@@ -1653,6 +1669,13 @@ impl Checker<'_> {
                      `where` of the derive is not the attribute's"
                 );
             }
+            Some(_) if name == "self" => {
+                return format!(
+                    "the `where` of a derive names only `'field`, so nothing says that the type \
+                     has `{trait_name}`: use its fields, as in `Fields.map(value, f => ...)`, or \
+                     write the `impl` by hand for the types that have it"
+                );
+            }
             Some(_) => "after the head of the derive",
             None if self.in_impl => "after the type of the `impl`",
             None => "to the function's signature",
@@ -1924,19 +1947,39 @@ impl Checker<'_> {
     /// what the types derive, before any value is checked. Its errors wait
     /// for [`Checker::items`].
     fn declarations(&mut self, items: &[Item]) {
-        let stdlib = self.res.stdlib_files.contains(&self.file);
+        // Traits first, so an `impl` above its trait knows it (T99), and one
+        // outside the module of the trait, then the heads of `impl`s, so
+        // code above an `impl` uses it (T100). What they name of the types
+        // below them is an alias or takes type arguments, which has to be
+        // known here.
         let reported = self.out.diagnostics.len();
-        // Traits first, so an `impl` above its trait knows it (T99), then
-        // the heads of `impl`s, so code above an `impl` uses it (T100).
-        // What they name of the types below them is an alias or takes type
-        // arguments, which has to be known here.
         let early = self.types_below(items);
+        self.trait_items(items);
+        for id in early {
+            self.out.types.remove(&id);
+        }
+        self.heads_and_types(items, reported);
+    }
+
+    /// Declares the traits of `items`, and of the modules in it.
+    fn trait_items(&mut self, items: &[Item]) {
         for item in items {
-            if let ItemKind::Trait { name, members, .. } = &item.kind {
-                self.type_vars.clear();
-                self.trait_item(name, members);
+            match &item.kind {
+                ItemKind::Trait { name, members, .. } => {
+                    self.type_vars.clear();
+                    self.trait_item(name, members);
+                }
+                ItemKind::Module { items, .. } => self.trait_items(items),
+                _ => {}
             }
         }
+    }
+
+    /// The rest of [`Checker::declarations`], once every trait is declared.
+    /// The errors since `reported` are of `items` too.
+    fn heads_and_types(&mut self, items: &[Item], reported: usize) {
+        let stdlib = self.res.stdlib_files.contains(&self.file);
+        let early = self.types_below(items);
         for item in items {
             if let ItemKind::Impl {
                 trait_ref,
@@ -1971,7 +2014,10 @@ impl Checker<'_> {
         for item in items {
             self.type_vars.clear();
             match &item.kind {
-                ItemKind::Module { items, .. } => self.declarations(items),
+                ItemKind::Module { items, .. } => {
+                    let reported = self.out.diagnostics.len();
+                    self.heads_and_types(items, reported);
+                }
                 ItemKind::Type(type_item) => {
                     let reported = self.out.diagnostics.len();
                     self.type_item(type_item, &item.decorators);
@@ -2001,22 +2047,23 @@ impl Checker<'_> {
     /// parameters, and what an alias stands for. Gives them; nothing when
     /// there is no trait and no `impl`.
     fn types_below(&mut self, items: &[Item]) -> Vec<DefId> {
-        fn each<'i>(items: &'i [Item], found: &mut Vec<&'i TypeItem>) {
+        // The types, and whether there is a trait or an `impl`.
+        fn each<'i>(items: &'i [Item], found: &mut Vec<&'i TypeItem>) -> bool {
+            let mut needed = false;
             for item in items {
                 match &item.kind {
                     ItemKind::Type(type_item) => found.push(type_item),
-                    ItemKind::Module { items, .. } => each(items, found),
+                    ItemKind::Module { items, .. } => needed |= each(items, found),
+                    ItemKind::Trait { .. } | ItemKind::Impl { .. } => needed = true,
                     _ => {}
                 }
             }
-        }
-        let needed =
-            |item: &Item| matches!(item.kind, ItemKind::Trait { .. } | ItemKind::Impl { .. });
-        if !items.iter().any(needed) {
-            return Vec::new();
+            needed
         }
         let mut found = Vec::new();
-        each(items, &mut found);
+        if !each(items, &mut found) {
+            return Vec::new();
+        }
         // Their own errors come when they are declared.
         let reported = self.out.diagnostics.len();
         let mut early = Vec::new();
@@ -4501,6 +4548,7 @@ impl Checker<'_> {
                 self.generic.insert(tv);
                 if let Some(param_id) = self.res.bindings.get(&param.span) {
                     self.type_vars.insert(*param_id, var);
+                    self.param_defs.insert(tv, *param_id);
                 }
                 params.push(tv);
             }
@@ -5654,7 +5702,7 @@ impl Checker<'_> {
     fn discarded(&mut self, ty: &Type, span: Span) {
         let ty = self.subst.represent(ty);
         if let Type::Var(_) = ty {
-            self.discards.push((ty.clone(), span));
+            self.discards.push((ty.clone(), span, self.file));
         }
         if let Type::Con(TyCon::Result, _) = ty {
             self.report(
@@ -6766,8 +6814,9 @@ impl Checker<'_> {
 
     fn type_expr(&mut self, ty: &TypeExpr) -> Type {
         match &ty.kind {
-            TypeExprKind::Var(name) => match self.res.uses.get(&name.span) {
-                Some(id) => self.rigid(*id),
+            TypeExprKind::Var(name) => match self.res.uses.get(&name.span).copied() {
+                Some(id) if self.no_field_at_hand(id) => self.field_out_of_place(name.span),
+                Some(id) => self.rigid(id),
                 None => Type::Error,
             },
             TypeExprKind::Named { path, args } => {
@@ -6842,6 +6891,11 @@ impl Checker<'_> {
             return var.clone();
         }
         let level = self.rigid_level(id);
+        if self.copied_attribute {
+            let var = self.subst.fresh();
+            self.type_vars.insert(id, var.clone());
+            return var;
+        }
         let var = self.subst.fresh_rigid(&self.res.def(id).name, level);
         self.type_vars.insert(id, var.clone());
         if let (Type::Var(var), Some(span)) = (&var, self.res.def(id).span) {
@@ -7805,7 +7859,9 @@ impl Checker<'_> {
                 .any(|span| self.res.uses.get(span) == self.res.uses.get(&bound.var.span));
             // An attribute of a derive asks its `where` of the field it is
             // on, which its signature need not show (T409).
-            let field = self.derive.is_some() && var == "'field";
+            let nothing = (self.res.uses.get(&bound.var.span).copied())
+                .is_some_and(|id| self.no_field_at_hand(id));
+            let field = self.derive.is_some() && var == "'field" && !nothing;
             if !used && !field {
                 self.report(
                     Diagnostic::error(
@@ -7817,6 +7873,10 @@ impl Checker<'_> {
                         "use `{var}` in a parameter's type, or remove this bound"
                     )),
                 );
+            }
+            // Reported in the signature.
+            if nothing {
+                continue;
             }
             let path = &bound.trait_name;
             let name: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();

@@ -233,7 +233,9 @@ impl Builder<'_, '_> {
                 self.cx.bind_declared(scheme, &mut subst, self.file);
                 let concrete = substitute(&scheme.ty, &subst);
                 let func = (self.cx).operation_function(operation, subst, &concrete, at);
-                self.let_(Ty::Obj, Value::Call(func, vec![error]))
+                // An `opaque` type of a number is stored as one.
+                let stored = self.cx.ty(to, at);
+                self.let_(stored, Value::Call(func, vec![error]))
             }
             None => {
                 self.cx

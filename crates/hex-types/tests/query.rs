@@ -337,6 +337,9 @@ let k = people->Query.map(p => [p.age])
 type row = {id: int, name?: option<string>, other: option<string>}
 let l = people->Query.map(p => Some(p.nick))
 let m: Query.query<row> = people->Query.map(p => {id: 1, name: p.nick, other: p.nick})
+opaque type hidden = option<string>
+type more = {id: int, name?: hidden}
+let n: Query.query<more> = people->Query.map(p => {id: 1, name: p.nick})
 "#
     );
     insta::assert_snapshot!(errors(&program));

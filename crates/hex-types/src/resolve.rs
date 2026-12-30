@@ -3446,7 +3446,16 @@ impl<'a> Resolver<'a> {
                 // D368).
                 for view in item.type_views() {
                     if let ItemKind::Type(type_item) = &view.kind {
+                        // An argument of an attribute may name the type's
+                        // own `'a`.
+                        let params = (type_item.defs.iter().flat_map(|def| &def.params))
+                            .filter_map(|p| {
+                                Some((p.text.clone(), *self.res.bindings.get(&p.span)?))
+                            })
+                            .collect();
+                        self.type_vars = TypeVars::Implicit(params);
                         self.derive_names(&view, type_item);
+                        self.type_vars = TypeVars::Implicit(Vec::new());
                         self.derived_values(&view, type_item);
                     }
                 }
