@@ -23523,6 +23523,19 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn cryptography_fits_the_end_of_a_stack() {
+    // D429, D465: `Crypto` calls C code on the stack of the task, which has
+    // 64 KB left at least. A function there whose frames are larger would
+    // end the program.
+    let run = run("cryptoframes", include_str!("crypto_frames.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout.lines().count(), 19);
+    for line in run.stdout.lines() {
+        assert!(line.ends_with(" true true"), "{line}");
+    }
+}
+
+#[test]
 fn regex_stays_linear_on_big_input() {
     // T157 (D107): patterns that take a backtracking engine such as
     // Node's exponential time finish at once on 200,000 characters,
