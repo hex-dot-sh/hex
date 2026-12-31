@@ -18,6 +18,8 @@ alter table "posts" add constraint "posts_title_key" unique ("title");
 -- a rename? in users, columns gone ["age"], new ["bio", "score", "nick"]
 -- loses users.age: drops the column `users.age` and its values
 -- warning: the new column `users.nick` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+-- SQLite builds `users` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_users" (
   "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
   "tenant" integer not null,
@@ -32,6 +34,8 @@ insert into "__hex_new_users" ("id", "tenant", "email", "name", "role") select "
 drop table "users";
 alter table "__hex_new_users" rename to "users";
 create unique index "users_tenant_email_key" on "users" ("tenant", "email");
+-- SQLite builds `posts` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_posts" (
   "id" integer not null primary key,
   "author" text not null references "users" ("id") on delete cascade,

@@ -21,7 +21,39 @@ ok
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
-[[Int(2)]]
+rollback; begin
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+commit; start transaction
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+rollback /* a */ and
+chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+COMMIT WORK AND CHAIN
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+select nothing; select 1
+ok
+column "nothing" does not exist (42703)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+ok
+[[Int(2)], [Int(8)], [Int(9)]]
 COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
 COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
 [[Int(65534)]]

@@ -41,6 +41,8 @@ pub extern "C" fn hex_native_ready_sqlite() {
 fn files_of(n: usize) -> *const c_char {
     /// The name of each crate's copy.
     static COPIES: [OnceLock<Option<CString>>; CRATES] = [const { OnceLock::new() }; CRATES];
+    #[cfg(unix)]
+    crate::sqlite_lock::watch_files();
     // SAFETY: SQLite has a list of its file systems, which stay there.
     let system = unsafe { ffi::sqlite3_vfs_find(ptr::null()) };
     if system.is_null() {
@@ -93,7 +95,8 @@ macro_rules! of_each_crate {
                 flags: c_int,
                 files: *const c_char,
             ) -> c_int {
-                let files = if files.is_null() { files_of($n) } else { files };
+                let own = files_of($n);
+                let files = if files.is_null() { own } else { files };
                 // SAFETY: the caller's arguments, as SQLite takes them.
                 unsafe { ffi::sqlite3_open_v2(path, db, flags, files) }
             }

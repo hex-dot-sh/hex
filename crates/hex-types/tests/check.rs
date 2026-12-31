@@ -2490,6 +2490,7 @@ type thing = {
   @primary opt?: int,
   @name("x") field: int,
   @unique(true) u: int,
+  @column("a\u{2}z") control: int,
 }
 @deriving(Query.Table)
 type pair = {
@@ -3234,7 +3235,7 @@ fn sql_deriving_checks_its_columns() {
     // T132 (D115): `@deriving(Sql)` gives a record `toSql` and `fromSql`;
     // a field that cannot be a column, a variant, an unknown attribute, an
     // attribute without the derive, and `Sql.rows` on a type without it or
-    // a type not known yet are errors.
+    // a type not known yet are errors, as are two fields with one column.
     insta::assert_snapshot!(dump(
         r#"type status = Active | Deleted
 type shape = Circle(float) | Square(float)
@@ -3258,6 +3259,10 @@ type plain = {id: int, @Sql.column("x") y: int}
 let noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows
 let unknown = (rs: Sql.resultSet) => rs->Sql.rows
 let asValue = Sql.rows
+
+@deriving(Sql)
+@Sql.case("snake_case")
+type twice = {userId: int, user_id: int, @Sql.column("user_id") third: int}
 "#
     ));
 }

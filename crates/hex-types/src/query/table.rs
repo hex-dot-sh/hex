@@ -743,6 +743,17 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
                         .help(format!("write `{}(\"{}\")`", attr.written, column.name)),
                     );
                     ok = false;
+                } else if name.contains(char::is_control) {
+                    // Two of them stand in the text of a query (T181).
+                    cx.report(
+                        Report::new(
+                            At::Arg(owner, k, 0),
+                            "a column's name cannot have a control character",
+                            "has one",
+                        )
+                        .help(format!("write `{}(\"{}\")`", attr.written, column.name)),
+                    );
+                    ok = false;
                 } else {
                     column.name = name.clone();
                 }

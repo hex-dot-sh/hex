@@ -456,6 +456,41 @@ module Named = {
     }
   }
 
+  // Whether `sql` has `rollback and chain` or `commit and chain`, with
+  // `work` or `transaction` between or not: a transaction ends there, and
+  // the next one begins.
+  let chains = (sql: string): bool => {
+    let b = Bytes.fromString(sql)
+    let n = Bytes.length(b)
+    // How many words of it were just read.
+    let mut found = 0
+    let mut i = 0
+    while i < n {
+      let c = at(b, i)
+      if c == 32 || c >= 9 && c <= 13 {
+        i = i + 1
+      } else if c == 45 && at(b, i + 1) == 45 {
+        i = lineEnd(b, i)
+      } else if c == 47 && at(b, i + 1) == 42 {
+        i = commentEnd(b, i)
+      } else if isWordStart(c) {
+        let start = i
+        while isWordPart(at(b, i)) { i = i + 1 }
+        found = switch String.unsafeSlice(sql, start, i)->String.toLowerCase {
+        | "rollback" | "abort" | "commit" | "end" => 1
+        | "work" | "transaction" if found == 1 => 1
+        | "and" if found == 1 => 2
+        | "chain" if found == 2 => return true
+        | _ => 0
+        }
+      } else {
+        found = 0
+        i = i + 1
+      }
+    }
+    false
+  }
+
   /**
   `sql` with each `:name` in `names` as `$n`, counting from `first`, and
   the names in the order of their numbers. A name used twice gets one
@@ -672,8 +707,34 @@ module Connection = {
   // `I`, the last byte of a `ReadyForQuery` outside a transaction.
   let idle = 73
 
+  // For `block`: a transaction is open, but the last text ended the one
+  // before it: `rollback; begin`, or `commit and chain`.
+  let another = 0
+
   /** Whether a transaction is open on the connection. */
   pub let inTransaction = (conn: t): bool => conn.block->Shared.get != idle
+
+  /** Whether the transaction from before the last text is open still. */
+  pub let sameTransaction = (conn: t): bool => {
+    let block = conn.block->Shared.get
+    block != idle && block != another
+  }
+
+  // Whether `sql`, whose statements ended with `tags`, ended a transaction
+  // that was open. `ROLLBACK` is the answer to `rollback to a` too, and
+  // to `commit and chain` after a statement that failed.
+  let endsOne = (tags: array<string>, sql: string): bool => {
+    let first = tags->Array.findIndex(tag =>
+      tag == "ROLLBACK" || tag == "PREPARE TRANSACTION")
+    tags->Array.includes("COMMIT") || switch first {
+    | None => false
+    | Some(i) =>
+      Named.chains(sql)
+        || tags
+        ->Array.slice(i, Array.length(tags))
+        ->Array.some(tag => tag == "BEGIN" || tag == "START TRANSACTION")
+    }
+  }
 
   // After an answer: what the server sent past it, and how `ReadyForQuery`
   // says the transaction stands.
@@ -1063,6 +1124,7 @@ module Connection = {
     }
     let mut rows = []
     let mut count = 0
+    let mut tags = []
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
@@ -1077,6 +1139,7 @@ module Connection = {
       } else if kind == 67 {
         let (tag, _) = Wire.textAt(body, 0)
         count = affected(tag)
+        tags->Array.push(tag)
       } else if kind == 69 {
         failed = Some(Wire.failure(body))
       } else if kind == 71 {
@@ -1087,7 +1150,10 @@ module Connection = {
         ready = true
       }
     }
-    conn->settle(Wire.rest(box), block)
+    conn->settle(
+      Wire.rest(box),
+      if block != idle && endsOne(tags, sql) { another } else { block },
+    )
     switch failed {
     | Some(e) => {
       if !fresh && stale(e) {
@@ -1115,7 +1181,7 @@ module Connection = {
   // `simple`, with what the last statement did, such as `COMMIT`.
   let command = (conn: t, sql: string): result<string, Sql.sqlError> => {
     try send(conn.stream, Wire.query(sql))
-    let mut tag = ""
+    let mut tags = []
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
@@ -1126,8 +1192,8 @@ module Connection = {
       if kind == 69 && failed->Option.isNone {
         failed = Some(Wire.failure(body))
       } else if kind == 67 {
-        let (text, _) = Wire.textAt(body, 0)
-        tag = text
+        let (tag, _) = Wire.textAt(body, 0)
+        tags->Array.push(tag)
       } else if kind == 71 {
         try send(conn.stream, Wire.copyFail())
       } else if kind == 90 {
@@ -1135,10 +1201,13 @@ module Connection = {
         ready = true
       }
     }
-    conn->settle(Wire.rest(box), block)
+    conn->settle(
+      Wire.rest(box),
+      if block != idle && endsOne(tags, sql) { another } else { block },
+    )
     switch failed {
     | Some(e) => Error(e)
-    | None => Ok(tag)
+    | None => Ok(tags->Array.at(-1)->Option.getOr(""))
     }
   }
 
@@ -1249,8 +1318,9 @@ let inside = (
     switch answer {
     | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
     | Error(Sql.Connection(_)) => ()
-    | _ if Connection.inTransaction(t.conn) => t->become(Open)
-    // `commit` or `rollback`: what ran next would run outside it (D430).
+    | _ if Connection.sameTransaction(t.conn) => t->become(Open)
+    // `commit` or `rollback`: what ran next would run outside it (D430),
+    // or in another one, which is told as this one (D479).
     | _ => {
       t->become(Lost(endedInside()))
       let _ = try answer

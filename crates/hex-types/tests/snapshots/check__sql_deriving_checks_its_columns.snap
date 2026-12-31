@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"type status = Active | Deleted\ntype shape = Circle(float) | Square(float)\n\n@deriving(Sql)\n@Sql.case(\"snake_case\")\ntype user = {id: int, fullName: string, status: status, @Sql.column(\"seen\") lastSeen?: float}\n\nlet write = userToSql\nlet read = userFromSql\nlet all = (rs: Sql.resultSet): result<array<user>, Sql.sqlError> => rs->Sql.rows\n\n@deriving(Sql)\ntype bad = {tags: array<string>, shape: shape, @Sql.colum(\"x\") n: int, @Sql.column(3) m: int}\n\n@deriving(Sql)\ntype kind = A | B\n\ntype plain = {id: int, @Sql.column(\"x\") y: int}\n\nlet noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows\nlet unknown = (rs: Sql.resultSet) => rs->Sql.rows\nlet asValue = Sql.rows\n\"#)"
+expression: "dump(r#\"type status = Active | Deleted\ntype shape = Circle(float) | Square(float)\n\n@deriving(Sql)\n@Sql.case(\"snake_case\")\ntype user = {id: int, fullName: string, status: status, @Sql.column(\"seen\") lastSeen?: float}\n\nlet write = userToSql\nlet read = userFromSql\nlet all = (rs: Sql.resultSet): result<array<user>, Sql.sqlError> => rs->Sql.rows\n\n@deriving(Sql)\ntype bad = {tags: array<string>, shape: shape, @Sql.colum(\"x\") n: int, @Sql.column(3) m: int}\n\n@deriving(Sql)\ntype kind = A | B\n\ntype plain = {id: int, @Sql.column(\"x\") y: int}\n\nlet noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows\nlet unknown = (rs: Sql.resultSet) => rs->Sql.rows\nlet asValue = Sql.rows\n\n@deriving(Sql)\n@Sql.case(\"snake_case\")\ntype twice = {userId: int, user_id: int, @Sql.column(\"user_id\") third: int}\n\"#)"
 ---
 write: user => array<(string, Sql.value)>
 read: (array<string>, array<Sql.value>) => result<user, Sql.sqlError>
@@ -56,6 +56,24 @@ error: `@Sql.column` belongs to no derive here
    |                        ^^^^^^^^^^^^^^^^ this type does not derive `Sql`
    |
    = help: add `@deriving(Sql)` above the type, or remove the attribute
+
+error: `userId` and `user_id` both use the column `user_id`
+  --> test.hex:26:28
+   |
+26 | type twice = {userId: int, user_id: int, @Sql.column("user_id") third: int}
+   |               ------ `userId` uses `user_id` too
+   |                            ^^^^^^^ this column is already used
+   |
+   = help: give one of them another column with `@Sql.column("...")`
+
+error: `userId` and `third` both use the column `user_id`
+  --> test.hex:26:65
+   |
+26 | type twice = {userId: int, user_id: int, @Sql.column("user_id") third: int}
+   |               ------ `userId` uses `user_id` too
+   |                                                                 ^^^^^ this column is already used
+   |
+   = help: give one of them another column with `@Sql.column("...")`
 
 error: Sql.rows must be called directly
   --> test.hex:22:15

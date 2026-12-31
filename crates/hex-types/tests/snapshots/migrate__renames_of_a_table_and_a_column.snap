@@ -35,6 +35,8 @@ create table "articles" (
   "at" text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 create index "articles_author_idx" on "articles" ("author");
+-- SQLite builds `users` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_users" (
   "id" text not null primary key default (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))),
   "tenant" integer not null,

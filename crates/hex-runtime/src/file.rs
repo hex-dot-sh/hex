@@ -20,6 +20,7 @@ use hex_ffi::{export, opaque, record, Bytes};
 use crate::blocking::blocking_io;
 use crate::dir::Stat;
 use crate::fs::{describe, key, Content, Memory};
+use crate::held;
 
 /// The modes, as `lib/hex/Fs.hex` numbers `Fs.mode`: Node's `'r'`, `'w'`,
 /// `'a'` and `'r+'`.
@@ -67,7 +68,7 @@ pub struct OpenFile {
 
 enum Place {
     /// Shared with the blocking calls that use it.
-    Disk(Arc<Mutex<std::fs::File>>),
+    Disk(Arc<Mutex<held::File>>),
     Memory(Mutex<MemoryFile>),
 }
 
@@ -144,11 +145,21 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
     let opened = {
         let path = path.clone();
         blocking_io(move || {
+            let reads = matches!(mode, REGULAR | READ);
+            if reads {
+                if let Some(file) = held::kept(path.as_ref()) {
+                    return Ok(file);
+                }
+            }
             let file = crate::dir::past_links(|| options.open(&path))?;
+            let file = match reads {
+                true => held::File::reading(file),
+                false => held::File::writing(file),
+            };
             if mode == REGULAR && !file.metadata()?.is_file() {
                 return Err(ErrorKind::NotFound.into());
             }
-            if !matches!(mode, REGULAR | READ) {
+            if !reads {
                 crate::system::will_write(&file);
             }
             Ok(file)

@@ -315,6 +315,206 @@ fn migrations_run_on_sqlite() {
     assert!(stderr(&refused).contains("made by `hex db push`"));
 }
 
+/// The package `app` with one table, `orders`, whose fields beside `id` are
+/// `fields`.
+fn orders(dir: &Path, driver: &str, fields: &str) {
+    let source = format!(
+        "@deriving(Query.Table)\n@name(\"orders\")\n\
+         pub type order = {{@primary @autoIncrement id: int, {fields}}}\n\n\
+         pub let schema = {driver}.schema(\"main\", [orders])\n"
+    );
+    package(dir, "app", &[("src/tables.hex", &source)]);
+}
+
+/// What the program of `hex db` in `dir` says to the job `job` at `url`.
+fn job(dir: &Path, dialect: &str, url: &str, job: &str) -> String {
+    let path = dir.join("job.sql");
+    std::fs::write(&path, format!("--next\n{job}")).unwrap();
+    let ran = Command::new(dir.join("target/db").join(dialect).join("hexdb"))
+        .env("HEX_DB_URL", url)
+        .env("HEX_DB_JOB", &path)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", stdout(&ran), stderr(&ran));
+    stdout(&ran)
+}
+
+/// Attack round 23 (D479): a push that waited for the answer to a question
+/// wrote from the state it had read before, though another push came between,
+/// and SQLite's table lost the columns that this one had added.
+fn a_late_push_changes_nothing(dialect: &str, driver: &str, url: &str) {
+    runtime();
+    let dir = TempDir::new(&format!("latepush{dialect}"));
+    let dir = dir.path();
+    orders(dir, driver, "code: int");
+    ok(dir, &["push", "--url", url]);
+    let snapshot = || {
+        let sql = "rows\nselect \"snapshot\" from \"hex_push\" where \"schema\" = 'app/main'";
+        let said = job(dir, dialect, url, sql);
+        let row = said.strip_prefix("row\t").expect(&said);
+        row.strip_suffix("\ndone\n").expect(&said).to_string()
+    };
+    let before = snapshot();
+    orders(dir, driver, "code: int, note?: string");
+    ok(dir, &["push", "--url", url]);
+    let sql = "insert into \"orders\" (\"code\", \"note\") values (7, 'kept')";
+    assert_eq!(job(dir, dialect, url, &format!("run\n{sql}")), "done\n");
+    // What the first push would send now, as it is made: from the snapshot
+    // it read, or from one of a database without a push.
+    let drop = "alter table \"orders\" drop column \"note\"";
+    for old in [before.as_str(), ""] {
+        let late = format!("push\tapp/main\t\t{old}\n{drop}");
+        assert_eq!(job(dir, dialect, url, &late), "row\tchanged\ndone\n");
+    }
+    let migrated = format!("push\tapp/main\t0001_init\t{}\n{drop}", snapshot());
+    assert_eq!(job(dir, dialect, url, &migrated), "row\tchanged\ndone\n");
+    let rows = "rows\nselect \"note\" from \"orders\"";
+    assert_eq!(job(dir, dialect, url, rows), "row\tkept\ndone\n");
+    // One that knows the last state goes through.
+    let now = format!("push\tapp/main\t\t{}\n{drop}", snapshot());
+    assert_eq!(job(dir, dialect, url, &now), "done\n");
+}
+
+#[test]
+fn a_late_push_to_sqlite_changes_nothing() {
+    let dir = TempDir::new("latepushdb");
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    a_late_push_changes_nothing("sqlite", "Sqlite", &url);
+}
+
+/// The URL of the new, empty database `name` on the server of `server`.
+fn fresh(dir: &Path, server: &str, name: &str) -> String {
+    let main = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
+  try db->Sql.executeMultiple("drop database if exists NAME with (force)")
+  try db->Sql.executeMultiple("create database NAME")
+  Ok()
+}
+"#;
+    let main = main.replace("NAME", name);
+    package(dir, "fresh", &[("src/main.hex", &main)]);
+    run_app(dir, "fresh", server);
+    let (root, _) = server.rsplit_once('/').unwrap();
+    format!("{root}/{name}")
+}
+
+#[test]
+fn a_late_push_to_postgres_changes_nothing() {
+    let Ok(server) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("latepushfresh");
+    let url = fresh(dir.path(), &server, "hex_late_push");
+    a_late_push_changes_nothing("postgres", "Postgres", &url);
+}
+
+/// Passes what clients say to the server at `to` and back, and gives the
+/// port. Once the server has answered the `COMMIT` of the transaction that
+/// said `mark`, that answer is lost and the line is closed.
+fn cutting_proxy(to: String, mark: &'static str) -> u16 {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    let has = |data: &[u8], text: &[u8]| data.windows(text.len()).any(|w| w == text);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let mut server = TcpStream::connect(&to).unwrap();
+            let last = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (mut from, mut back, cut) = (
+                server.try_clone().unwrap(),
+                client.try_clone().unwrap(),
+                last.clone(),
+            );
+            std::thread::spawn(move || {
+                let mut data = [0; 65536];
+                while let Ok(n @ 1..) = from.read(&mut data) {
+                    if cut.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = back.write_all(&data[..n]);
+                }
+                let _ = back.shutdown(Shutdown::Both);
+            });
+            std::thread::spawn(move || {
+                let mut data = [0; 65536];
+                let mut said = false;
+                while let Ok(n @ 1..) = client.read(&mut data) {
+                    said |= has(&data[..n], mark.as_bytes());
+                    if said && has(&data[..n], b"COMMIT\0") {
+                        last.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let _ = server.write_all(&data[..n]);
+                }
+                let _ = server.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn a_migration_cut_while_it_commits_is_told_as_unknown() {
+    // Attack round 23 (D479): "nothing of it was kept", of one that was.
+    let Ok(server) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("cutcommit");
+    let url = fresh(&dir.path().join("fresh"), &server, "hex_cut_commit");
+    let at = url.rfind('@').map_or("postgres://".len(), |i| i + 1);
+    let (address, _) = url[at..].split_once('/').unwrap();
+    let port = cutting_proxy(address.to_string(), "create table \"orders\"");
+    let through = url.replacen(address, &format!("127.0.0.1:{port}"), 1);
+    let app = dir.path().join("app");
+    orders(&app, "Postgres", "code: int");
+    ok(&app, &["generate", "--name", "init"]);
+    let through = format!("{through}?sslmode=disable");
+    let cut = db(&app, &["migrate", "--url", &through]);
+    assert!(!cut.status.success());
+    assert_eq!(
+        stderr(&cut),
+        "hex db: `0001_init` was cut short, and may have been kept or not: the server closed \
+         the connection; run `hex db migrate` again, which runs it unless it was kept\n"
+    );
+    let again = ok(&app, &["migrate", "--url", &through]);
+    assert_eq!(again, "migrations/main: up to date\n");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_generate_that_cannot_write_leaves_no_migration() {
+    // The migration was there and its snapshot was cut, so the next run
+    // wrote the same change again under another number.
+    let dir = TempDir::new("cutgenerate");
+    let dir = dir.path();
+    orders(dir, "Sqlite", "code: int");
+    ok(dir, &["generate", "--name", "init"]);
+    let folder = dir.join("migrations/main");
+    let held = std::fs::read_to_string(folder.join("snapshot.json")).unwrap();
+    orders(dir, "Sqlite", "code: int, note?: string");
+    // Where the new snapshot goes first.
+    std::fs::create_dir(folder.join("snapshot.partial")).unwrap();
+    let refused = db(dir, &["generate", "--name", "note"]);
+    assert!(
+        stderr(&refused).contains("cannot write"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(!refused.status.success());
+    std::fs::remove_dir(folder.join("snapshot.partial")).unwrap();
+    assert_eq!(files(dir, "main"), ["0001_init.sql", "snapshot.json"]);
+    let now = std::fs::read_to_string(folder.join("snapshot.json")).unwrap();
+    assert_eq!(now, held);
+    ok(dir, &["generate", "--name", "note"]);
+    let written = ["0001_init.sql", "0002_note.sql", "snapshot.json"];
+    assert_eq!(files(dir, "main"), written);
+}
+
 #[test]
 fn urls_of_another_dialect_and_names() {
     // The URL's scheme is checked against the schema's dialect, and never

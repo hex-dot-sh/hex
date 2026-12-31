@@ -78,7 +78,7 @@ pub fn hex_fs_read(path: &str) -> Own<Text> {
         Some(memory) => memory.read(path),
         None => {
             let path = path.to_string();
-            blocking_io(move || crate::dir::past_links(|| std::fs::read(&path)))
+            blocking_io(move || crate::dir::past_links(|| crate::held::read(path.as_ref())))
         }
     };
     // After the wait the task may be on another thread; the outcome is
@@ -102,9 +102,9 @@ pub fn hex_fs_read(path: &str) -> Own<Text> {
 }
 
 fn write(path: &str, content: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::File::create(path)?;
+    let mut file = crate::held::File::writing(std::fs::File::create(path)?);
     crate::system::will_write(&file);
-    std::io::Write::write_all(&mut file, content)
+    std::io::Write::write_all(&mut *file, content)
 }
 
 /// Writes `content` to the file at `path`, created or replaced; the
@@ -129,7 +129,7 @@ pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
         Some(memory) => memory.read(path),
         None => {
             let path = path.to_string();
-            blocking_io(move || crate::dir::past_links(|| std::fs::read(&path)))
+            blocking_io(move || crate::dir::past_links(|| crate::held::read(path.as_ref())))
         }
     };
     read.map(Into::into).map_err(|e| failure(path, &e))

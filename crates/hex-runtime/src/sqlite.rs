@@ -210,7 +210,7 @@ impl Lent {
     }
 
     /// The connection, opened when the slot is first used.
-    fn connection(&mut self) -> Result<&Connection, Failure> {
+    fn connection(&mut self) -> Result<&mut Connection, Failure> {
         let connection = match self.connection.take() {
             Some(connection) => connection,
             None => open_connection(&self.shared)?,
@@ -250,6 +250,10 @@ pub struct Transaction {
     /// a migration (`beginMigration`, T228): checked before it commits,
     /// and on again once it ends.
     migration: bool,
+    /// Whether SQLite committed or rolled back since `begin`: true in the
+    /// transaction only when a statement did, also when another
+    /// transaction is open by now (`rollback; begin`).
+    passed: Arc<AtomicBool>,
 }
 
 /// What a transaction has. The connection goes back before the turn.
@@ -380,7 +384,10 @@ pub(crate) fn path_of(url: &str) -> Result<String, Failure> {
 
 fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     #[cfg(unix)]
-    crate::sqlite_lock::install();
+    {
+        crate::sqlite_lock::install();
+        crate::sqlite_lock::watch_files();
+    }
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.
     let connection = Connection::open_with_flags(&shared.path, shared.flags).map_err(|e| {
@@ -899,10 +906,14 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
             }
             return Err(failure(e));
         }
-        Ok(Transaction {
+        let passed = Arc::new(AtomicBool::new(false));
+        let watched = watch_end(connection, &passed);
+        let tx = Transaction {
             held: Mutex::new(Some(held)),
             migration,
-        })
+            passed,
+        };
+        watched.map(|()| tx)
     })
     .unwrap_or_else(|| Err(cancelled()))
 }
@@ -933,6 +944,21 @@ fn ended() -> Failure {
     }
 }
 
+/// Sets `passed` when a transaction on `connection` ends. The next one
+/// that begins on it takes the place of this one here.
+fn watch_end(connection: &mut Connection, passed: &Arc<AtomicBool>) -> Result<(), Failure> {
+    let committed = passed.clone();
+    let commit = move || {
+        committed.store(true, Ordering::Relaxed);
+        // It may commit.
+        false
+    };
+    let rolled_back = passed.clone();
+    let rollback = move || rolled_back.store(true, Ordering::Relaxed);
+    connection.commit_hook(Some(commit)).map_err(failure)?;
+    connection.rollback_hook(Some(rollback)).map_err(failure)
+}
+
 fn within<T>(
     tx: &Transaction,
     f: impl FnOnce(&Connection) -> Result<T, Failure>,
@@ -941,15 +967,16 @@ fn within<T>(
     let connection = held.as_mut().ok_or_else(ended)?.lent.connection()?;
     // What runs after a `commit`, or after a failure for which SQLite rolled
     // all of it back (a full disk, `or rollback`), would run outside the
-    // transaction and be kept (D430).
-    still_inside(connection)?;
+    // transaction and be kept (D430), or in another one, which is told as
+    // this one (`rollback; begin`, D479).
+    still_inside(tx, connection)?;
     let done = f(connection)?;
-    still_inside(connection)?;
+    still_inside(tx, connection)?;
     Ok(done)
 }
 
-fn still_inside(connection: &Connection) -> Result<(), Failure> {
-    match connection.is_autocommit() {
+fn still_inside(tx: &Transaction, connection: &Connection) -> Result<(), Failure> {
+    match connection.is_autocommit() || tx.passed.load(Ordering::Relaxed) {
         false => Ok(()),
         true => Err(Failure {
             code: "SQLITE_MISUSE".to_string(),
@@ -993,6 +1020,7 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let taken = tx.held.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut held = taken.ok_or_else(ended)?;
     let connection = held.lent.connection()?;
+    let inside = still_inside(tx, connection);
     // A migration's references are checked before it commits (T228).
     let broken = match (tx.migration, commit == 1) {
         (true, true) => broken_references(connection),
@@ -1001,7 +1029,8 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let done = match broken {
         // Nothing is left to roll back.
         _ if connection.is_autocommit() && commit == 0 => Ok(()),
-        _ if connection.is_autocommit() => still_inside(connection),
+        // What is open is rolled back below.
+        _ if commit == 1 && inside.is_err() => inside,
         Ok(broken) if broken.is_empty() => {
             let sql = if commit == 1 { "COMMIT" } else { "ROLLBACK" };
             connection.execute_batch(sql).map_err(failure)

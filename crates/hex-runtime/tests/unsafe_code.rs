@@ -24,6 +24,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "cover",
             "entry",
             "environ",
+            "held",
             "node",
             "object",
             "once",

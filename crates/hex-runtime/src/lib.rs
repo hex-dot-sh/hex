@@ -85,6 +85,11 @@ pub mod fs;
 pub mod fuzz;
 pub mod gate;
 pub mod hash;
+#[allow(
+    unsafe_code,
+    reason = "the functions with which SQLite opens and closes its files"
+)]
+mod held;
 pub mod http;
 pub mod io;
 pub mod json;

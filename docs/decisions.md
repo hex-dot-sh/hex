@@ -14657,3 +14657,57 @@ dijawab D377 (`0.1.0-pre.1`).
   (`+whole-archive`) tidak ikut ditautkan, dan `Http.serve` mengganti penangan
   `SIGTERM` milik crate.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D479. Runtime dan database: yang tertahan, terulang atau hilang diam-diam
+- **Konteks:** temuan putaran kedua puluh tiga di runtime dan di bagian
+  database dari stdlib. Semuanya sudah ada sejak lama.
+- **Runtime:**
+  1. Giliran sebuah task benar-benar berakhir setelah kira-kira 10 ms, juga
+     kalau putaran perulangannya tiba-tiba menjadi lambat, dan juga untuk
+     `for` yang memanggil fungsi runtime. Dulu bisa ratusan milidetik.
+  2. Task yang dibangunkan tidak menunggu ribuan task baru selesai (dulu
+     sampai 13 detik), dan task baru tidak menunggu dua task yang saling
+     membangunkan. Worker membagi waktunya bergantian antara antreannya
+     sendiri dan antrean bersama, 10 ms masing-masing.
+  3. Koneksi yang sudah diputus client sebelum diterima tidak lagi menahan
+     server satu detik per koneksi (macOS). `Net.serve` yang kehabisan
+     descriptor menunggu, bukan berputar terus.
+  4. `formData` setelah `bytes` yang menolak body terlalu besar membaca
+     form dari awal.
+  5. `Fs.copy` ke named pipe yang pembacanya sudah pergi menjadi `Error`
+     (dulu program mati oleh SIGPIPE), dan menyalin named pipe atau socket,
+     juga yang ada di dalam folder, menjadi `Error` (dulu menunggu
+     selamanya).
+  6. Waktu membaca form urlencoded dan memeriksa daftar dengan `Validate`
+     sebanding dengan panjangnya (dulu kuadratnya: 200 KB makan 44 detik,
+     sekarang 0,04). `@pattern` mengompilasi regex-nya sekali.
+  7. Markdown yang bersarang lebih dari 100 tingkat diratakan. Dulu
+     `Markdown.toHtml` panic pada beberapa ribu `>`.
+- **Database:**
+  8. File database SQLite yang sedang dibuka program boleh dibaca dengan `Fs`.
+     Dulu kunci program di file itu lepas, dan tulisan program lain hilang.
+     Descriptor-nya sekarang dibiarkan terbuka dan dipakai lagi.
+  9. `rollback; begin`, `commit; begin` dan `commit and chain` di dalam
+     `Sql.transaction` adalah `Error`, seperti `rollback` (D430). Dulu
+     setengah transaksinya hilang tetapi dilaporkan berhasil.
+  10. `hex db push` membandingkan keadaan database lagi di dalam
+      transaksinya, dan tidak mengubah apa pun kalau push atau migrasi lain
+      lewat sementara ia menunggu jawaban.
+  11. `hex db generate` menulis kedua file dengan nama sementara dulu, jadi
+      yang terhenti di tengah tidak meninggalkan migrasi tanpa snapshot.
+  12. `hex db migrate` yang koneksinya putus saat `commit` mengatakan tidak
+      tahu apakah migrasinya tersimpan, bukan "nothing of it was kept".
+  13. Migrasi SQLite yang membangun ulang sebuah tabel menulis komentar di
+      atasnya: trigger, index dan kolom yang hanya ada di file migrasi tidak
+      ikut, dan harus ditulis lagi di sana. Alternatif yang tidak diambil:
+      menolak migrasi kalau tabelnya punya kolom yang tidak dikenal.
+  14. Dua field `@deriving(Sql)` dengan kolom yang sama adalah error, seperti
+      dua key JSON yang sama. Nama `@column` tidak boleh berisi karakter
+      kontrol.
+- **Aturan untuk driver yang ditulis pengguna:** `finish` sebuah transaksi
+  juga dipanggil saat task-nya dibatalkan, dan tidak boleh menunggu di sana.
+  Driver menutup koneksinya, atau mengembalikannya sebagai rusak
+  (`~broken=true`). Tertulis di dokumentasi `Sql.t`.
+- **Batas yang tersisa:** `Sql.execute` tidak bisa menjalankan `vacuum`
+  (menunggu keputusan).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

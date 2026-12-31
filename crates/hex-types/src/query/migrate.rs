@@ -1227,11 +1227,14 @@ impl Writer<'_> {
 
     /// The table `t` built again under a new name, its rows copied, the
     /// old one dropped and the new one renamed, then its indexes, which go
-    /// with the old table.
+    /// with the old table. What only a migration file gave the old table goes
+    /// too: this file says so, since nothing else knows of it.
     fn rebuild(&mut self, t: &TableDiff) {
         let name = &t.new.name;
         let temporary = format!("__hex_new_{name}");
+        let first = self.out.len();
         self.create_table(&t.new, &[], &temporary);
+        self.out[first].insert_str(0, &again(name));
         let (mut into, mut values) = (Vec::new(), Vec::new());
         for c in &t.new.columns {
             let Some((old, _)) = t.kept().find(|(_, new)| new.name == c.name) else {
@@ -1273,6 +1276,16 @@ impl Writer<'_> {
             self.create_index(name, index);
         }
     }
+}
+
+/// The comment above the statements that build the table `name` again.
+fn again(name: &str) -> String {
+    // A line break in a name would end the comment.
+    let name = name.replace(['\n', '\r'], " ");
+    format!(
+        "-- SQLite builds `{name}` again to change it. A trigger, an index or a column of it\n\
+         -- that only a migration file has is not kept: write it here again.\n"
+    )
 }
 
 /// Whether SQLite builds the table of `t` again: for a changed column, for

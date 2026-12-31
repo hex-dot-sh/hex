@@ -124,12 +124,30 @@ impl Checker<'_> {
             return false;
         };
         let mut ok = true;
-        let mut columns = Vec::new();
+        let mut columns: Vec<SqlField> = Vec::new();
         for field in fields.clone() {
             let column = self.sql_column(&field, case);
             ok &= column.is_some();
             ok &= self.sql_type_ok(&field);
             if let Some(column) = column {
+                // Of two values for one column, a row keeps one.
+                let earlier = columns.iter().find(|c| c.column == column);
+                let first = earlier.and_then(|c| fields.iter().find(|f| f.name == c.name));
+                if let Some(first) = first {
+                    self.report(
+                        Diagnostic::error(
+                            format!(
+                                "`{}` and `{}` both use the column `{column}`",
+                                first.name, field.name
+                            ),
+                            field.span,
+                        )
+                        .with_label("this column is already used")
+                        .with_secondary(first.span, format!("`{}` uses `{column}` too", first.name))
+                        .with_help("give one of them another column with `@Sql.column(\"...\")`"),
+                    );
+                    ok = false;
+                }
                 columns.push(SqlField {
                     name: field.name.clone(),
                     column,

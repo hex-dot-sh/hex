@@ -123,7 +123,11 @@ type ending = bool => result<unit, sqlError>
 /**
 A database, as a driver gives it: the dialect of its SQL (`"sqlite"`, `"postgres"`), and its
 functions. `begin` gives the same functions on one connection inside a
-transaction, and how to end it (`true` to commit). `beginMigration`, which
+transaction, and how to end it (`true` to commit). It is ended with `false`
+also when its task was cancelled, and a wait stops a cancelled task: so a
+driver then closes the connection, or gives it back to its `Sql.Pool` with
+`~broken=true`, rather than ask the server to roll back, and wait for its
+answer before it gives the connection back. `beginMigration`, which
 a driver may leave out, is `begin` for a migration that changes tables:
 SQLite's turns foreign keys off on its connection and checks them all
 before it commits, as SQLite's documentation for changing a table says.

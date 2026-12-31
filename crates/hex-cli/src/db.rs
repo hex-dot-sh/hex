@@ -1011,10 +1011,30 @@ fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
                 cli::io_text(&e)
             ))
         })?;
-        write(&path, &text)?;
         let snapshot =
             serde_json::to_string_pretty(&snapshot_json(&new, schema)).unwrap_or_default();
-        write(&dir.join("snapshot.json"), &format!("{snapshot}\n"))?;
+        // Both under other names first: with a full disk there is neither or
+        // both. A migration without its snapshot would be written twice.
+        let both = [
+            (path.clone(), text),
+            (dir.join("snapshot.json"), format!("{snapshot}\n")),
+        ];
+        let partial = |path: &Path| path.with_extension("partial");
+        let written = (both.iter()).try_for_each(|(path, text)| write(&partial(path), text));
+        let written = written.and_then(|()| {
+            both.iter().try_for_each(|(path, _)| {
+                std::fs::rename(partial(path), path).map_err(|e| {
+                    let (path, why) = (path.display(), cli::io_text(&e));
+                    failed(format!("cannot write `{path}`: {why}"))
+                })
+            })
+        });
+        if written.is_err() {
+            for (path, _) in &both {
+                let _ = std::fs::remove_file(partial(path));
+            }
+        }
+        written?;
         println!("wrote {}", path.display());
     }
     if !changed.is_empty() {
@@ -1217,6 +1237,11 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
         }
     }
     match done.error {
+        Some(message) if done.unsure => Err(failed(format!(
+            "`{}` was cut short, and may have been kept or not: {message}; run `hex db migrate` \
+             again, which runs it unless it was kept",
+            pending[done.done].0
+        ))),
         Some(message) => Err(failed(format!(
             "`{}` failed, and nothing of it was kept: {message}",
             pending[done.done].0
@@ -1268,12 +1293,24 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
     let snapshot = serde_json::to_string(&snapshot_json(&new, schema)).unwrap_or_default();
     let k = dialect::string(&key);
     let sql = format!(
-        "{}{PUSH_TABLE}delete from \"hex_push\" where \"schema\" = {k};\ninsert into \"hex_push\" \
+        "{}delete from \"hex_push\" where \"schema\" = {k};\ninsert into \"hex_push\" \
          (\"schema\", \"snapshot\") values ({k}, {});\n",
         migrate::write(Loaded::dialect(schema), &diff),
         dialect::string(&snapshot)
     );
-    runner.run(&[("run", sql)])?;
+    // Not if another push or migration came between, as while this one
+    // waited for an answer: the change starts at what the tables were, and a
+    // SQLite table made again has only the columns it knows (D479).
+    let before = history.pushed.unwrap_or_default();
+    let head = format!("push\t{key}\t{}\t{before}", history.ran.join(","));
+    let done = runner.run(&[(head, sql)])?;
+    if done.first().is_some_and(|rows| !rows.is_empty()) {
+        return Err(failed(format!(
+            "another `hex db push` or a migration changed this database while this push was being \
+             made, and nothing was changed now; run `hex db push {}` again",
+            schema.name
+        )));
+    }
     println!("pushed `{}`", schema.name);
     Ok(())
 }
@@ -1281,9 +1318,11 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
 /// The program that runs SQL on a database for `hex db`: the drivers of
 /// `hex/postgres` and `hex/sqlite`, with no SQL client of hex's own. A job
 /// is a line that none of its sections holds, and the sections, split by that
-/// line: each is `run` (statements in one transaction), `rows` (a select whose rows it prints, a line `row`
-/// and the values split by tabs) or `rows?` (one that may fail). It prints
-/// `done` after each, and stops at the first `error`.
+/// line: each is `run` (statements in one transaction), `migrate` and `push`
+/// (the same, with what the history has to say first), `rows` (a select
+/// whose rows it prints, a line `row` and the values split by tabs) or
+/// `rows?` (one that may fail). It prints `done` after each, and stops at
+/// the first `error`.
 const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by hex: it runs the
 // job in HEX_DB_JOB on the database at HEX_DB_URL.
 
@@ -1332,7 +1371,13 @@ let changing = (
   }
   switch done {
   | Ok(v) => {
-    try finish(true)
+    let ended = finish(true)
+    // The answer to the `commit` did not come: it may be kept or not.
+    switch ended {
+    | Error(Sql.Connection(_)) => Console.log("unsure")
+    | _ => ()
+    }
+    try ended
     Ok(v)
   }
   | Error(e) => {
@@ -1371,12 +1416,42 @@ let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sq
   })
 }
 
+// A push, `push\t<schema>\t<migrations that ran>\t<snapshot of the last push>`
+// and its SQL, unless the database no longer says the same: another run
+// came between. Prints `row\tchanged` then, and changes nothing.
+let pushOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
+  let parts = head->String.split("\t")
+  let key = parts->Array.at(1)->Option.getOr("")
+  let one = if lite { "?" } else { "$1" }
+  let names = (sql: string, tx: Sql.t<'d>): result<string, Sql.sqlError> => {
+    let found = try Sql.execute(tx, sql, [Sql.Text(key)])
+    Ok(found.rows->Array.map(row => row->Array.map(text)->Array.join(""))->Array.join(","))
+  }
+  changing(db, tx => {
+    try Sql.executeMultiple(tx, `PUSHES`)
+    let ran = try names(
+      `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`,
+      tx,
+    )
+    let pushed = try names(`select "snapshot" from "hex_push" where "schema" = ${one}`, tx)
+    if Some(ran) == parts->Array.at(2) && Some(pushed) == parts->Array.at(3) {
+      Sql.executeMultiple(tx, sql)
+    } else {
+      Console.log("row\tchanged")
+      Ok()
+    }
+  })
+}
+
 let section = (db: Sql.t<'d>, part: string): result<unit, Sql.sqlError> => {
   let lines = part->String.split("\n")
   let sql = lines->Array.slice(1, lines->Array.length)->Array.join("\n")
   let head = lines->Array.at(0)->Option.getOr("")
   if head->String.startsWith("migrate\t") {
     return migrateOne(db, head, sql)
+  }
+  if head->String.startsWith("push\t") {
+    return pushOne(db, head, sql)
   }
   switch head {
   | "run" => run(db, sql)
@@ -1433,6 +1508,9 @@ struct Ran {
     done: usize,
     rows: Vec<Vec<String>>,
     error: Option<String>,
+    /// Whether the section that failed may have been kept: the connection
+    /// was lost while it was committed.
+    unsure: bool,
 }
 
 impl Runner {
@@ -1446,7 +1524,8 @@ impl Runner {
         let source = RUNNER
             .replace("LITE", lite)
             .replace("DRIVER", driver)
-            .replace("LOCK", MIGRATION_LOCK);
+            .replace("LOCK", MIGRATION_LOCK)
+            .replace("PUSHES", PUSH_TABLE);
         let dir = Path::new("target").join("db").join(dialect_key(dialect));
         let path = dir.join("hexdb.hex");
         let binary = dir.join("hexdb");
@@ -1519,6 +1598,7 @@ impl Runner {
             done: 0,
             rows: Vec::new(),
             error: Some(message),
+            unsure: false,
         };
         let temp = match cli::TempDir::new("hex-db") {
             Ok(temp) => temp,
@@ -1560,6 +1640,7 @@ impl Runner {
             done: 0,
             rows: vec![Vec::new()],
             error: None,
+            unsure: false,
         };
         let mut lines = stdout.split('\n');
         while let Some(line) = lines.next() {
@@ -1568,17 +1649,15 @@ impl Runner {
                 if let Some(rows) = ran.rows.last_mut() {
                     rows.push(first);
                 }
+            } else if line == "unsure" {
+                ran.unsure = true;
             } else if line == "done" {
                 ran.done += 1;
                 ran.rows.push(Vec::new());
             } else if let Some(message) = line.strip_prefix("error\t") {
                 let rest: Vec<&str> = lines.collect();
-                let mut message = message.to_string();
-                if !rest.is_empty() {
-                    message.push('\n');
-                    message.push_str(rest.join("\n").trim_end());
-                }
-                ran.error = Some(message);
+                let message = format!("{message}\n{}", rest.join("\n"));
+                ran.error = Some(message.trim_end().to_string());
                 break;
             }
         }
@@ -1588,6 +1667,7 @@ impl Runner {
                 "the program that reaches the database stopped: {}",
                 stderr.trim()
             ));
+            ran.unsure = true;
         }
         ran.rows.pop();
         ran

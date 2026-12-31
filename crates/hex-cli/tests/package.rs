@@ -4213,6 +4213,36 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     Console.log(insert(tx, 4))
     Ok()
   })->Result.flatMap(r => r)))
+
+  // One that begins another: what ran before it and after it was told as
+  // one transaction (attack round 23, D479).
+  let gone = [
+    "rollback; begin",
+    "commit; start transaction",
+    "rollback /* a */ and\nchain",
+    "COMMIT WORK AND CHAIN",
+    "select nothing; select 1",
+  ]
+  for sql in gone {
+    Console.log(sql)
+    Console.log(told(db->Sql.transaction(tx => {
+      Console.log(insert(tx, 5))
+      Console.log(told(tx->Sql.executeMultiple(sql)))
+      Console.log(told(tx->Sql.execute("commit and chain", [])->Result.map(_ => ())))
+      Console.log(insert(tx, 6))
+      Ok()
+    })->Result.flatMap(r => r)))
+    try db->Sql.executeMultiple("delete from left_open where k = 5")
+  }
+  let savepoints = `savepoint chain; insert into left_open values (7);
+    rollback to savepoint chain; insert into left_open values (8); release chain`
+  Console.log(told(db->Sql.transaction(tx => {
+    try tx->Sql.executeMultiple(savepoints)
+    let _ = try tx->Sql.execute("savepoint a", [])
+    let _ = try tx->Sql.execute("rollback to a", [])
+    let _ = try tx->Sql.execute("insert into left_open values (9)", [])
+    Ok()
+  })->Result.flatMap(r => r)))
   Sql.close(db)
   let again = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
   Console.log((try again->Sql.execute("select k from left_open order by k", [])).rows)
