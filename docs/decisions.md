@@ -13458,6 +13458,31 @@ dijawab D377 (`0.1.0-pre.1`).
   jadi tidak ada di daftar target dan bantuan. SwiftUI yang dijalankan dari
   Hex tampil di sana, juga saat Mac terkunci.
 
+#### Bagian 1b: layar pertama (2026-12-31)
+
+- **Satu kode Swift** untuk macOS dan iOS. Yang berbeda ada di `Mac.swift`,
+  `Phone.swift` (jendela), `System.swift`, `Scroller.swift`, `Keys.swift`,
+  dan akhir `Sharing.swift`.
+- **Thread utama:** `UIApplicationMain` tidak pernah kembali. `Ui.Native.run`
+  menjalankannya di thread utama dan programnya di task lain, dan prosesnya
+  berakhir bersama program. Karena itu test memakai `Ui.NativeTest.start`,
+  yang membungkus seluruh `main`; di macOS ia hanya memanggil fungsinya.
+- **Diuji di Mac Catalyst** (`test/ios.sh`): tombol, tekan lama, tekan yang
+  digeser oleh baris baru, warna, ukuran layar, pengatur waktu, dan daftar
+  kartu lolos. Letak 247 elemen dibandingkan dengan Chrome, di dua lebar dan
+  dua font: semua dalam batas yang sama dengan macOS, kecuali gambar SVG
+  dan kotak di sekelilingnya. UIKit tidak bisa membaca SVG; itu masuk
+  bagian 3.
+- iOS 26 menaruh lapisan buram di tepi yang digulir, yang juga menelan
+  sentuhan di bawahnya. Itu dimatikan, supaya sama dengan platform lain.
+- Sentuhan tiruan memakai fungsi pribadi UIKit, yang ditolak App Store.
+- **Belum:** ukuran huruf dari pengaturan iPhone sudah ditulis dan belum
+  diuji; tepi layar iPhone sungguhan belum dilihat (di Catalyst hanya ada
+  bilah judul).
+- Program baru mulai sesudah aplikasinya memegang thread utama. Tanpa itu
+  panggilan yang menunggu jendela bisa jatuh di thread utama, dan keduanya
+  saling menunggu; ini kadang terjadi tepat sesudah program dibangun.
+
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 
 - **Konteks:** di Cloudflare Workers, membuat memori WebAssembly memakan
