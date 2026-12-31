@@ -63,7 +63,7 @@ It links with [`zig`](https://ziglang.org/download/), which you install yourself
 windows-console = false
 ```
 
-A phone opens only apps. With this in `hex.toml`, a build for iOS makes one, here `Hills.app`:
+A phone opens only apps. With this in `hex.toml`, a build for iOS or Android makes one, here `Hills.app` or `Hills.apk`:
 
 ```toml
 [app]
@@ -74,7 +74,7 @@ orientation = "landscape"
 files = ["images", "sounds"]
 ```
 
-The icon is a PNG of 1024 by 1024 pixels, and `files` are the files and folders that the program reads.
+The icon is a PNG of 1024 by 1024 pixels, and `files` are the files and folders that the program reads. On Android a package with Rust and Java in it opens the app, as one for games does; the build needs Android's SDK for that, which comes with Android Studio.
 
 ## Scripts
 

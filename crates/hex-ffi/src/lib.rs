@@ -16,9 +16,15 @@
 //! Argument objects stay with the caller; the caller owns the returned
 //! object.
 //!
-//! `#[start]` is for a crate that starts the app on iOS, as SDL does.
+//! `#[start]` is for a crate that starts the app on a phone, as SDL does.
 
+#[cfg(target_os = "android")]
+mod log;
 mod value;
+
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub use log::log_output;
 
 pub use hex_ffi_macros::{export, opaque, record, start, variant};
 pub use value::{

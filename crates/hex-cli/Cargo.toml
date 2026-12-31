@@ -28,6 +28,9 @@ serde_json = "1.0.157"
 # version and dialect as `Markdown` in the runtime, without its `html`
 # feature, which would add a crate; the HTML is written in `doc.rs`.
 pulldown-cmark = { version = "0.13.6", default-features = false }
+# The checksums of the files in an app for Android (D479); already in the
+# tree through the runtime.
+flate2 = "1.1"
 
 [features]
 # `hex build --release` through LLVM 19 (D60, T92); `--no-default-features`
@@ -45,7 +48,6 @@ serde_json = "1.0.157"
 # 3.1 schema in `tests/testdata/openapi-3.1/` (T427, D347 (3)); no
 # resolver of its own, as the schemas it needs are given to it.
 jsonschema = { version = "0.66", default-features = false }
-# Reading what `Http.serve(app, ~compress=true)` sends (T159): the crates
-# the runtime compresses with.
-flate2 = "1.1"
+# Reading what `Http.serve(app, ~compress=true)` sends (T159), with `flate2`
+# above: the crates the runtime compresses with.
 brotli = { version = "9.1", default-features = false, features = ["std"] }

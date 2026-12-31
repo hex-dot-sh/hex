@@ -8,11 +8,12 @@
 #
 # The programs are those of examples/m1 and, as for Windows
 # (scripts/windows.sh), of crates/hex-cli/tests/windows. They run from the
-# shell of the emulator, not as apps. One is linked for a phone too.
+# shell of the emulator, not as apps. One is linked for a phone too, and
+# `start`, of crates/hex-cli/tests/ios, is made into an app, which is opened.
 #
 # It needs Android's SDK, at ANDROID_HOME or where Android Studio puts it, with
-# an NDK, the emulator and a system image for the processor of this computer;
-# Java, which makes the emulator; and target/debug/hex with its runtime beside
+# an NDK, Build-Tools, a Platform of 36 or newer, the emulator and a system
+# image for the processor of this computer; Java; and target/debug/hex with its runtime beside
 # it and `scripts/runtimes.sh target/debug aarch64-android x86_64-android`. The
 # emulator is one of its own, which is gone afterwards.
 set -euo pipefail
@@ -94,7 +95,39 @@ check() {
         fi
     done
 }
-export -f same check
+
+# Makes the app of `[app]` and opens it as a tap on its icon does. The Java of
+# its crate gives the program the size of a file that `[app]` lists.
+check_app() {
+    local mode flags app=start wanted
+    cd start
+    wanted=$(printf '%s\n' 0 "[\"$(wc -c <words/one.txt | tr -d ' ')\"]" "error: ends" "status 1")
+    for mode in debug release; do
+        flags=(--target "$target")
+        [[ $mode == debug ]] || flags+=(--release)
+        "$hex" build "${flags[@]}"
+        "$zipalign" -c -P 16 4 "Start & run.apk"
+        "$adb" install -r "Start & run.apk" >/dev/null </dev/null
+        "$adb" logcat -c </dev/null
+        "$adb" shell am start -W -n sh.hex.start/.Main >opened.txt </dev/null
+        for _ in $(seq 60); do
+            "$adb" logcat -d -v raw -s hex:I </dev/null | grep -v '^-' >got.txt || true
+            ! grep '^status' got.txt >/dev/null || break
+            sleep 0.5
+        done
+        if diff <(echo "$wanted") <(grep -v '^s_gl' got.txt); then
+            echo "ok      $app-$mode, opened as an app"
+        else
+            echo "FAILED  $app-$mode, opened as an app"
+            cat opened.txt
+            "$adb" logcat -d -s AndroidRuntime libc DEBUG </dev/null | tail -30
+            return 1
+        fi
+    done
+}
+export -f same check check_app
+zipalign=$(printf '%s\n' "$sdk"/build-tools/*/zipalign | sort -V | tail -1)
+export zipalign
 
 mkdir "$work/phone"
 cd "$work/phone"
@@ -120,9 +153,9 @@ for file in "$root"/crates/hex-cli/tests/windows/*.hex; do
     # That one goes on until it is ended.
     [[ $file == */server.hex ]] || cp "$file" .
 done
-cp -R "$root"/crates/hex-cli/tests/windows/{native,cmake} .
+cp -R "$root"/crates/hex-cli/tests/{windows/native,windows/cmake,ios/start} .
 if [[ $# -gt 0 ]]; then
     printf '%s\n' "$@"
 else
     for name in *; do echo "${name%.hex}"; done
-fi | xargs -P 4 -I{} bash -euo pipefail -c 'check {}'
+fi | xargs -P 4 -I{} bash -euo pipefail -c 'if [[ {} == start ]]; then check_app; else check {}; fi'

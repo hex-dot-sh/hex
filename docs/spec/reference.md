@@ -815,7 +815,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 
 With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
 
-A phone opens only apps, so for iOS `hex build` makes one of a package with `[app]`: a folder such as `Hills.app`, with the program, its files and its icon in it (D462). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
+A phone opens only apps, so for one `hex build` makes an app of a package with `[app]`, with the program, its files and its icon in it: for iOS a folder such as `Hills.app` (D462), and for Android a file such as `Hills.apk` (D479). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
 
 ```toml
 [app]
@@ -826,7 +826,17 @@ orientation = "landscape"      # or "portrait"; turns with the phone if left out
 files = ["images", "sounds"]   # files and folders the program reads
 ```
 
-Only `id` must be there. The files keep their place, so `images/hero.png` is that in the app too; what begins with a dot is left out. The version is that of `[package]`, without what follows a `-`. Only the program's own `[app]` is read, not a dependency's.
+Only `id` must be there. The files keep their place, so `images/hero.png` is that in the app too; what begins with a dot is left out. The version is that of `[package]`; iOS is told it without what follows a `-`. Only the program's own `[app]` is read, not a dependency's.
+
+On Android:
+
+- The program needs a crate that starts it (`#[start]`, section 13), as an app begins in Java there. Without one `hex build` writes the program alone, also when there is `[app]`.
+- The files are the app's assets: they are inside `Hills.apk`, and the crate reads them from there.
+- A `-` in the `id` becomes `_`, as Android knows no `-`, and each part of the `id` begins with a letter.
+- What the program prints goes to the system's log, where `adb logcat -s hex` shows it.
+- The app may use the network, and asks for nothing else.
+- It is signed with the key that all tools of Android use for apps that are not published, `~/.android/debug.keystore`, which is made when it is not there. A build without `--release` can be debugged.
+- It is made with Android's SDK (Build-Tools, and Platform 36 or newer), found by `ANDROID_HOME` or where Android Studio puts it, and with the Java of `JAVA_HOME`, of the system or of Android Studio. Gradle is not used.
 
 `hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
@@ -938,7 +948,9 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
 - **`#[export(main_thread)]`** is for a call that must be made on the main thread of the program, such as opening a window, reading its events or drawing. The Hex task waits, and may go on afterwards on any worker. The main thread is a worker like the others until the first such call; from then on it makes only these calls, one at a time in the order they come, and another thread runs tasks in its place, so a busy task never holds up a frame. A program that makes no such call is not affected (D418).
-- **`#[start]`** is for a crate that opens the window of an app on iOS, where the system calls the app and not the other way round. The function under it runs first, on the main thread, and hands the program to the system: `fn start(argc: c_int, argv: *mut *mut c_char, program: hex_ffi::Program) -> c_int`, which calls `program(argc, argv)` once the app has started. `main` then runs as everywhere else. Only one crate of a program can have it, and for other systems it is left out (D462).
+- **`#[start]`** is for a crate that opens the window of an app on a phone, where the system calls the app and not the other way round. The function under it runs first and hands the program to the system: `fn start(argc: c_int, argv: *mut *mut c_char, program: hex_ffi::Program) -> c_int`, which calls `program(argc, argv)` once the app has started. `main` then runs as everywhere else. Only one crate of a program can have it, and for other systems it is left out (D462).
+  - On iOS it runs on the main thread.
+  - On Android the crate brings the Java that the system opens, in its folder `android/`, with one class `Main`, an activity, in the folders of its Java package, as `android/com/example/Main.java` (D479). The program is the library `main` (`System.loadLibrary("main")`), and the Java makes it begin by calling its C function `hex_start_app(argc, argv)`, through a function of the crate or as SDL does, on a thread that may wait. The Java is compiled for Java 11, against Android's own classes alone.
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.

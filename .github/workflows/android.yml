@@ -13,6 +13,8 @@ on:
       - .github/workflows/android.yml
       - scripts/android.sh
       - crates/hex-cli/src/android.rs
+      - crates/hex-cli/src/apk.rs
+      - crates/hex-cli/tests/ios/start/**
 
 permissions:
   contents: read

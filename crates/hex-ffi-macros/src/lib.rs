@@ -61,19 +61,22 @@ fn expand_start(item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::Toke
     }
     let name = &sig.ident;
     Ok(quote! {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         #func
 
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         const _: () = {
             use ::std::ffi::{c_char, c_int};
             extern "C" {
                 /// That of the Hex program.
                 fn main(argc: c_int, argv: *mut *mut c_char) -> c_int;
             }
-            /// Where the app begins, as `hex build` tells the linker.
+            /// Where the app begins, as `hex build` tells the linker; on
+            /// Android the Java of the crate calls it.
             #[no_mangle]
             extern "C" fn hex_start_app(argc: c_int, argv: *mut *mut c_char) -> c_int {
+                #[cfg(target_os = "android")]
+                ::hex_ffi::log_output();
                 #name(argc, argv, main)
             }
         };

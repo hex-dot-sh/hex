@@ -32,6 +32,7 @@ use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 use crate::app::App;
 use crate::cli::{self, FAILED};
 use crate::fresh::{Fresh, Inputs};
+use crate::link::Shape;
 use crate::package;
 use crate::workspace::{self, Plan};
 
@@ -52,8 +53,9 @@ With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
 the package, so package `todo-api` writes `./todo-api`. `[native]` builds
 that Cargo crate and links it; `src/native.hex` is the generated bindings.
-For iOS a package with `[app]` in `hex.toml` becomes an app, such as
-`./Hills.app`, with the program and the files it needs.
+For a phone a package with `[app]` in `hex.toml` becomes an app, with the
+program and the files it needs: `./Hills.app` for iOS and `./Hills.apk`
+for Android.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
@@ -398,16 +400,18 @@ fn compile(
             .to_string(),
     };
     let app = match (name, &mounts.app) {
-        (Some(_), Some(decl)) if target.os.is_ios() => {
+        (Some(_), Some(decl)) => {
             let package = path.parent().and_then(Path::parent);
             let package = package.unwrap_or(Path::new(""));
-            Some(App::read(decl, package, dir, &stem).map_err(fail)?)
+            let library = format!("{}.so", cache_name(&stem, opt, target));
+            let library = cache_path(&cache_root(path, name), &library);
+            App::read(decl, package, dir, &stem, target, natives, library).map_err(fail)?
         }
         _ => None,
     };
     // `cc -o src` cannot replace a directory, and says so badly (T59a).
     let output = match (&app, target.os) {
-        (Some(app), _) => app.binary(),
+        (Some(app), _) => app.output(),
         (None, Os::Windows) => dir.join(format!("{stem}.exe")),
         _ => dir.join(&stem),
     };
@@ -593,17 +597,20 @@ fn compile_file(
         program.embed_tzdata();
     }
     let root = cache_root(path, name);
-    let windowed = mounts.windowed;
+    let shape = match app {
+        Some(app) if app.is_library() => Shape::Library,
+        _ if mounts.windowed => Shape::Windowed,
+        _ => Shape::Program,
+    };
     if let Some(app) = app {
         app.clear().map_err(fail)?;
     }
-    emit_for(
-        &program, stem, opt, target, windowed, output, &root, natives,
-    )
-    .map_err(fail)?;
+    let binary = app.map_or_else(|| output.to_path_buf(), App::binary);
+    emit_for(&program, stem, opt, target, shape, &binary, &root, natives).map_err(fail)?;
     if let Some(app) = app {
         let cache = root.join("target").join("cache");
-        app.finish(target, &cache).map_err(fail)?;
+        app.finish(target, opt == Opt::Speed, &cache)
+            .map_err(fail)?;
     }
     // A warning is given again by every build, so that program is always
     // built.
@@ -794,18 +801,18 @@ pub(crate) fn emit(
     natives: &[crate::native::NativeLib],
 ) -> Result<(), String> {
     let host = Target::host();
-    emit_for(program, stem, opt, host, false, output, root, natives)
+    let shape = Shape::Program;
+    emit_for(program, stem, opt, host, shape, output, root, natives)
 }
 
 /// [`emit`] for `target` (T141). Another target keeps its own cache.
-/// `windowed` is for the linker ([`crate::link::link`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_for(
     program: &hex_codegen::ir::Program,
     stem: &str,
     opt: Opt,
     target: Target,
-    windowed: bool,
+    shape: Shape,
     output: &Path,
     root: &Path,
     natives: &[crate::native::NativeLib],
@@ -831,7 +838,7 @@ pub(crate) fn emit_for(
             .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
         paths.push(path);
     }
-    crate::link::link(target, windowed, &paths, &runtime, natives, output)
+    crate::link::link(target, shape, &paths, &runtime, natives, output)
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).

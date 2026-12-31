@@ -20,8 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hex_codegen::target::{Arch, Os, Target, OLDEST_IOS};
+use object::{ReadCache, ReadRef};
 
 use crate::android::Ndk;
+use crate::native::NativeLib;
 
 /// The runtime for `target`.
 pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
@@ -108,6 +110,17 @@ fn linker(target: Target, host: Target) -> Linker {
     }
 }
 
+/// What the linker is to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Program,
+    /// A program that opens no console window on Windows (D403).
+    Windowed,
+    /// What an app for Android loads, which starts where its Java says
+    /// (D479).
+    Library,
+}
+
 /// Whether what links for `target` is there, so a build stops before it
 /// compiles anything.
 pub(crate) fn check_linker(target: Target) -> Result<(), String> {
@@ -188,13 +201,12 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 /// Links the program's objects with the runtime into `output` for
 /// `target`. `natives` are the `[native]` crates (T108), with the libraries
 /// they need.
-/// A `windowed` program for Windows opens no console window (D403).
 pub(crate) fn link(
     target: Target,
-    windowed: bool,
+    shape: Shape,
     objects: &[PathBuf],
     runtime: &Path,
-    natives: &[crate::native::NativeLib],
+    natives: &[NativeLib],
     output: &Path,
 ) -> Result<(), String> {
     let kind = linker(target, Target::host());
@@ -244,8 +256,23 @@ pub(crate) fn link(
     } else {
         cc.arg(runtime);
     }
-    if target.os.is_ios() && starts_app(natives)? {
+    if target.os.is_ios() && starter(natives)?.is_some() {
         cc.arg(format!("-Wl,-e,_{START_APP}"));
+    }
+    if shape == Shape::Library {
+        // Java finds what it calls by these names, and nothing else is seen
+        // from outside. A crate may have no `JNI_OnLoad`, and a name without
+        // `*` must be there.
+        let exports = objects[0].with_file_name("exports.txt");
+        let names = format!("{{ global: JNI_OnLoad*; Java_*; {START_APP}; local: *; }};\n");
+        std::fs::write(&exports, names).map_err(|e| {
+            let why = crate::cli::io_text(&e);
+            format!("cannot write `{}`: {why}", exports.display())
+        })?;
+        cc.args(["-shared", "-Wl,-soname,libmain.so", "-Wl,--no-undefined"]);
+        cc.arg(format!("-Wl,--version-script={}", exports.display()));
+        // Without these the linker leaves out what no Hex code calls.
+        cc.args(["-Wl,-u,JNI_OnLoad", &format!("-Wl,-u,{START_APP}")]);
     }
     cc.arg("-o").arg(output);
     // After the archives that need them.
@@ -267,7 +294,7 @@ pub(crate) fn link(
         // Without debug info zig writes no `.pdb` beside the program.
         Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
     };
-    if windowed && target.os == Os::Windows {
+    if shape == Shape::Windowed && target.os == Os::Windows {
         cc.arg("-Wl,--subsystem,windows");
     }
     match (target.os, target.musl) {
@@ -322,43 +349,46 @@ pub(crate) fn link(
 /// `hex-ffi`. It calls the program's `main`, which is where others begin.
 const START_APP: &str = "hex_start_app";
 
-/// Whether one of `natives` starts the app itself (D462). Two cannot.
-fn starts_app(natives: &[crate::native::NativeLib]) -> Result<bool, String> {
-    let mut found: Vec<&Path> = Vec::new();
+/// The one of `natives` that starts the app itself (D462). Two cannot.
+pub(crate) fn starter(natives: &[NativeLib]) -> Result<Option<&NativeLib>, String> {
+    let mut found: Vec<&NativeLib> = Vec::new();
     for native in natives {
         let path = &native.archive;
-        let archive = std::fs::read(path).map_err(|e| {
+        let archive = std::fs::File::open(path).map_err(|e| {
             format!(
                 "cannot read `{}`: {}",
                 path.display(),
                 crate::cli::io_text(&e)
             )
         })?;
-        let defines = defines_start(&archive)
+        // Only the list of names is read, which is at its beginning.
+        let defines = defines_start(&ReadCache::new(archive))
             .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
         if defines {
-            found.push(path);
+            found.push(native);
         }
     }
     match found[..] {
-        [] => Ok(false),
-        [_] => Ok(true),
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
         [first, second, ..] => Err(format!(
             "two native crates start the app with `#[start]`, and only one can:\n  `{}`\n  `{}`",
-            first.display(),
-            second.display()
+            first.archive.display(),
+            second.archive.display()
         )),
     }
 }
 
 /// Whether the archive lists [`START_APP`] among what its objects define.
-fn defines_start(archive: &[u8]) -> object::Result<bool> {
+fn defines_start<'a>(archive: impl ReadRef<'a>) -> object::Result<bool> {
     use object::read::archive::ArchiveFile;
     let Some(symbols) = ArchiveFile::parse(archive)?.symbols()? else {
         return Ok(false);
     };
     for symbol in symbols {
-        if symbol?.name().strip_prefix(b"_") == Some(START_APP.as_bytes()) {
+        // Apple's names begin with one `_` more than those of C.
+        let name = symbol?.name();
+        if name.strip_prefix(b"_").unwrap_or(name) == START_APP.as_bytes() {
             return Ok(true);
         }
     }
@@ -767,18 +797,25 @@ mod tests {
         let native = |file: &str, names: &[&str]| {
             let path = dir.path().join(file);
             std::fs::write(&path, archive(names)).unwrap();
-            crate::native::NativeLib {
+            NativeLib {
+                folder: PathBuf::new(),
                 archive: path,
                 flags: Vec::new(),
             }
         };
-        let plain = || native("plain.a", &["_main", "_hex_start_app_2", "hex_start_app"]);
+        let plain = || native("plain.a", &["_main", "_hex_start_app_2", "__hex_start_app"]);
         let one = || native("one.a", &["_other", "_hex_start_app"]);
-        assert_eq!(starts_app(&[]), Ok(false));
-        assert_eq!(starts_app(&[plain()]), Ok(false));
-        assert_eq!(starts_app(&[plain(), one()]), Ok(true));
-        let two = native("two.a", &["_hex_start_app"]);
-        let message = starts_app(&[one(), plain(), two]).unwrap_err();
+        let find = |natives: &[NativeLib]| {
+            let found = starter(natives)?.map(|native| native.archive.clone());
+            Ok::<_, String>(found)
+        };
+        assert_eq!(find(&[]), Ok(None));
+        assert_eq!(find(&[plain()]), Ok(None));
+        let path = dir.path().join("one.a");
+        assert_eq!(find(&[plain(), one()]), Ok(Some(path)));
+        // As on Android, whose names are those of C.
+        let two = native("two.a", &["hex_start_app"]);
+        let message = find(&[one(), plain(), two]).unwrap_err();
         assert!(message.contains("only one can"), "{message}");
         assert!(message.contains("one.a") && message.contains("two.a"));
         assert!(!message.contains("plain.a"), "{message}");

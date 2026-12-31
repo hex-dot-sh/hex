@@ -12,6 +12,7 @@ use std::process::ExitCode;
 mod add;
 mod android;
 mod api;
+mod apk;
 mod app;
 mod build;
 mod cli;

@@ -1,7 +1,8 @@
-//! The app that `hex build` makes of a program for iOS (D462): the folder
-//! `Hills.app`, from `[app]` in `hex.toml`. It holds the program, the files
-//! it reads, its icon, and what the system wants to know before it starts
-//! it. A phone opens nothing else.
+//! The app that `hex build` makes of a program for a phone, from `[app]` in
+//! `hex.toml`: the folder `Hills.app` for iOS (D462), and for Android the file
+//! `Hills.apk` ([`crate::apk`], D479). It holds the program, the files it
+//! reads, its icon, and what the system wants to know before it starts it. A
+//! phone opens nothing else.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -10,19 +11,23 @@ use std::process::Command;
 use hex_codegen::target::{Os, Target, OLDEST_IOS};
 use hex_types::manifest::{AppDecl, Orientation};
 
+use crate::apk::{self, Apk};
 use crate::cli::io_text;
 use crate::fresh;
+use crate::native::NativeLib;
 
 /// An app that a build is to make, whose files are all there.
 pub(crate) struct App<'a> {
-    decl: &'a AppDecl,
-    /// `Hills.app`.
-    folder: PathBuf,
+    pub(crate) decl: &'a AppDecl,
+    /// `Hills.app`, a folder, or `Hills.apk`.
+    pub(crate) made: PathBuf,
+    /// For Android.
+    apk: Option<Apk>,
     /// The name of the program in it, which is that of the package.
     program: &'a str,
     /// Each file that goes into it: where it is there, and where it is now.
-    files: Vec<(PathBuf, PathBuf)>,
-    icon: Option<PathBuf>,
+    pub(crate) files: Vec<(PathBuf, PathBuf)>,
+    pub(crate) icon: Option<PathBuf>,
 }
 
 /// What an app has at its top besides the files of the package.
@@ -39,27 +44,50 @@ const ICON: u32 = 1024;
 
 impl<'a> App<'a> {
     /// The app of the package in the folder `package`, to be made in `dir`,
-    /// or why it cannot be made.
+    /// or why it cannot be made. There is none on a computer, and none for
+    /// Android of a program that no crate starts, as only Java can. `library`
+    /// is where such a program is linked.
     pub(crate) fn read(
         decl: &'a AppDecl,
         package: &Path,
         dir: &Path,
         program: &'a str,
-    ) -> Result<App<'a>, String> {
-        let folder = dir.join(format!("{}.app", decl.name));
-        if folder.exists() && !folder.join("Info.plist").is_file() {
+        target: Target,
+        natives: &[NativeLib],
+        library: PathBuf,
+    ) -> Result<Option<App<'a>>, String> {
+        let apk = match target.os {
+            Os::Ios | Os::IosSimulator => None,
+            Os::Android => {
+                let Some(native) = crate::link::starter(natives)? else {
+                    return Ok(None);
+                };
+                apk::id(decl)?;
+                Some(Apk::read(&native.folder, library)?)
+            }
+            _ => return Ok(None),
+        };
+        let kind = if apk.is_some() { "apk" } else { "app" };
+        let made = dir.join(format!("{}.{kind}", decl.name));
+        let is_app = match apk {
+            Some(_) => made.is_file(),
+            None => made.join("Info.plist").is_file(),
+        };
+        if made.exists() && !is_app {
             return Err(format!(
                 "cannot write the app `{}`: something else has that name; move it, or give the \
                  app another `name` in `[app]`",
-                folder.display()
+                made.display()
             ));
         }
         let mut files = Vec::new();
         for path in &decl.files {
             let top = path.split('/').next().unwrap_or(path);
-            if let Some(taken) =
-                (TAKEN.iter().chain([&program])).find(|taken| taken.eq_ignore_ascii_case(top))
-            {
+            // On Android they are in a folder of their own.
+            let taken = (TAKEN.iter().chain([&program]))
+                .filter(|_| apk.is_none())
+                .find(|taken| taken.eq_ignore_ascii_case(top));
+            if let Some(taken) = taken {
                 return Err(format!(
                     "`[app]` lists `{path}` in `files`, but the app has a `{taken}` of its own; \
                      rename yours"
@@ -71,65 +99,88 @@ impl<'a> App<'a> {
         if let Some(icon) = &icon {
             check_icon(icon)?;
         }
-        Ok(App {
+        Ok(Some(App {
             decl,
-            folder,
+            made,
+            apk,
             program,
             files,
             icon,
-        })
+        }))
     }
 
-    /// Where the program goes.
+    /// Where the program is linked.
     pub(crate) fn binary(&self) -> PathBuf {
-        self.folder.join(self.program)
+        match &self.apk {
+            Some(apk) => apk.library.clone(),
+            None => self.made.join(self.program),
+        }
+    }
+
+    /// The file that is new when the app is.
+    pub(crate) fn output(&self) -> PathBuf {
+        match self.apk {
+            Some(_) => self.made.clone(),
+            None => self.binary(),
+        }
+    }
+
+    /// Whether the program is linked as a library.
+    pub(crate) fn is_library(&self) -> bool {
+        self.apk.is_some()
     }
 
     /// What tells whether the files that go into the app have changed.
     pub(crate) fn state(&self) -> Option<Vec<(&Path, String)>> {
         let sources = (self.files.iter().map(|(_, source)| source)).chain(&self.icon);
-        sources
-            .map(|path| Some((path.as_path(), fresh::identity(path)?)))
+        (sources.map(PathBuf::as_path))
+            .chain(self.apk.iter().flat_map(Apk::inputs))
+            .map(|path| Some((path, fresh::identity(path)?)))
             .collect()
     }
 
     /// Makes the folder anew, without what an earlier build left in it.
     pub(crate) fn clear(&self) -> Result<(), String> {
-        if self.folder.exists() {
-            std::fs::remove_dir_all(&self.folder)
-                .map_err(|e| failed("replace", &self.folder, e))?;
+        if self.apk.is_some() {
+            return Ok(());
         }
-        std::fs::create_dir_all(&self.folder).map_err(|e| failed("make", &self.folder, e))
+        if self.made.exists() {
+            std::fs::remove_dir_all(&self.made).map_err(|e| failed("replace", &self.made, e))?;
+        }
+        std::fs::create_dir_all(&self.made).map_err(|e| failed("make", &self.made, e))
     }
 
     /// Puts everything beside the program, and signs it all. `cache` is the
     /// folder of the compile cache, which keeps the icon.
-    pub(crate) fn finish(&self, target: Target, cache: &Path) -> Result<(), String> {
+    pub(crate) fn finish(&self, target: Target, release: bool, cache: &Path) -> Result<(), String> {
+        if let Some(apk) = &self.apk {
+            return apk.make(self, target, release, cache);
+        }
         for (path, source) in &self.files {
-            copy(source, &self.folder.join(path))?;
+            copy(source, &self.made.join(path))?;
         }
         if let Some(icon) = &self.icon {
             let made = make_icon(icon, target, cache)?;
             for name in list(&made)? {
-                copy(&made.join(&name), &self.folder.join(&name))?;
+                copy(&made.join(&name), &self.made.join(&name))?;
             }
         }
-        let plist = self.folder.join("Info.plist");
+        let plist = self.made.join("Info.plist");
         std::fs::write(&plist, info(self.decl, self.program, target))
             .map_err(|e| failed("write", &plist, e))?;
         // Signed by nobody, which the simulator takes.
         let mut codesign = Command::new("codesign");
         codesign.args(["--force", "--sign", "-", "--timestamp=none"]);
-        run(codesign.arg(&self.folder), "sign the app")
+        run(codesign.arg(&self.made), "sign the app")
     }
 }
 
-fn failed(what: &str, path: &Path, e: std::io::Error) -> String {
+pub(crate) fn failed(what: &str, path: &Path, e: std::io::Error) -> String {
     format!("cannot {what} `{}`: {}", path.display(), io_text(&e))
 }
 
-/// Runs a tool of Xcode, whose words are shown only when it fails.
-fn run(command: &mut Command, what: &str) -> Result<(), String> {
+/// Runs a tool that makes an app, whose words are shown only when it fails.
+pub(crate) fn run(command: &mut Command, what: &str) -> Result<(), String> {
     let output = (command.output()).map_err(|e| format!("cannot {what}: {}", io_text(&e)))?;
     if output.status.success() {
         return Ok(());
@@ -141,7 +192,7 @@ fn run(command: &mut Command, what: &str) -> Result<(), String> {
     ))
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).map_err(|e| failed("make", folder, e))?;
     }
@@ -151,7 +202,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The names in a folder, in order.
-fn list(folder: &Path) -> Result<Vec<std::ffi::OsString>, String> {
+pub(crate) fn list(folder: &Path) -> Result<Vec<std::ffi::OsString>, String> {
     let mut names: Vec<_> = std::fs::read_dir(folder)
         .and_then(|entries| entries.map(|entry| Ok(entry?.file_name())).collect())
         .map_err(|e| failed("read", folder, e))?;
@@ -161,7 +212,11 @@ fn list(folder: &Path) -> Result<Vec<std::ffi::OsString>, String> {
 
 /// Adds the file `path` of the package, or all in the folder `path` but what
 /// begins with a dot, as `.DS_Store` does.
-fn walk(package: &Path, path: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), String> {
+pub(crate) fn walk(
+    package: &Path,
+    path: &Path,
+    files: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), String> {
     let source = package.join(path);
     if !source.exists() {
         return Err(format!(
@@ -343,7 +398,7 @@ fn info(decl: &AppDecl, program: &str, target: Target) -> String {
     out
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -390,17 +445,23 @@ mod tests {
         ] {
             copy_text(&package.join(path));
         }
-        let read = |decl: &AppDecl| {
-            App::read(decl, package, package, "hills").map(|app| {
+        let read_for = |decl: &AppDecl, target: &str| {
+            let target = Target::parse(target).unwrap();
+            let app = App::read(decl, package, package, "hills", target, &[], PathBuf::new())?;
+            Ok::<_, String>(app.map(|app| {
                 let paths = app.files.iter().map(|(path, _)| path.display().to_string());
                 paths.collect::<Vec<_>>()
-            })
+            }))
         };
+        let read = |decl: &AppDecl| read_for(decl, "aarch64-ios").map(Option::unwrap);
         let all = decl("Hills", &["images", "one.txt"]);
         assert_eq!(
             read(&all).unwrap(),
             ["images/a.png", "images/deep/b.png", "one.txt"]
         );
+        // A computer opens a program alone, and on Android a crate starts it.
+        assert_eq!(read_for(&all, "x86_64-linux"), Ok(None));
+        assert_eq!(read_for(&all, "aarch64-android"), Ok(None));
         // What is wrong is said before the program is compiled.
         let message = read(&decl("Hills", &["sounds"])).unwrap_err();
         assert!(message.contains("no such file or folder"), "{message}");

@@ -11,7 +11,7 @@ use crate::cli::io_text;
 
 /// The folder of the SDK: what `ANDROID_HOME` names, or where Android Studio
 /// puts it. It need not be there.
-fn sdk() -> PathBuf {
+pub(crate) fn sdk() -> PathBuf {
     if let Some(named) = std::env::var_os("ANDROID_HOME") {
         return PathBuf::from(named);
     }
@@ -23,19 +23,19 @@ fn sdk() -> PathBuf {
     })
 }
 
-/// The folder in `folder` whose name is the highest version.
-fn newest(folder: &Path) -> Option<PathBuf> {
+/// The folder in `folder` whose name is `prefix` and the highest version, and
+/// that version.
+pub(crate) fn newest(folder: &Path, prefix: &str) -> Option<(Vec<u64>, PathBuf)> {
     let versions = std::fs::read_dir(folder).ok()?;
     versions
         .filter_map(|entry| {
             let path = entry.ok()?.path();
-            let name = path.file_name()?.to_str()?;
+            let name = path.file_name()?.to_str()?.strip_prefix(prefix)?;
             let parts = name.split('.').map(|part| part.parse().ok());
             let version = parts.collect::<Option<Vec<u64>>>()?;
             path.is_dir().then_some((version, path))
         })
         .max()
-        .map(|(_, path)| path)
 }
 
 /// The NDK, whose tools are all there.
@@ -53,7 +53,7 @@ impl Ndk {
         let named = std::env::var_os("ANDROID_NDK_HOME").map(PathBuf::from);
         let is_named = named.is_some();
         let all = sdk().join("ndk");
-        let Some(folder) = named.or_else(|| newest(&all)) else {
+        let Some(folder) = named.or_else(|| Some(newest(&all, "")?.1)) else {
             return Err(format!(
                 "building for `{name}` needs Android's NDK, and there is none in `{}`; install \
                  `NDK (Side by side)` in Android Studio, in its settings under Android SDK, SDK \
@@ -134,12 +134,19 @@ mod tests {
     #[test]
     fn the_newest_version_is_not_the_last_name() {
         let dir = crate::cli::TempDir::new("hex-ndk").unwrap();
-        assert_eq!(newest(dir.path()), None);
-        assert_eq!(newest(&dir.path().join("none")), None);
-        for name in ["9.0.1", "30.0.2", "30.0.14", "beta", "31.0.0-rc1"] {
+        assert_eq!(newest(dir.path(), ""), None);
+        assert_eq!(newest(&dir.path().join("none"), ""), None);
+        let folders = ["9.0.1", "30.0.2", "30.0.14", "beta", "31.0.0-rc1"];
+        for name in folders.iter().chain(&["android-36", "android-37.1"]) {
             std::fs::create_dir(dir.path().join(name)).unwrap();
         }
         std::fs::write(dir.path().join("99.0"), "").unwrap();
-        assert_eq!(newest(dir.path()), Some(dir.path().join("30.0.14")));
+        let found = |prefix| newest(dir.path(), prefix);
+        assert_eq!(
+            found(""),
+            Some((vec![30, 0, 14], dir.path().join("30.0.14")))
+        );
+        let platform = dir.path().join("android-37.1");
+        assert_eq!(found("android-"), Some((vec![37, 1], platform)));
     }
 }

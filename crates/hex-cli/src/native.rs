@@ -18,7 +18,10 @@ use crate::cli;
 use hex_codegen::target::Target;
 
 /// A native crate, ready to be linked.
+#[derive(Debug)]
 pub(crate) struct NativeLib {
+    /// The folder of the crate.
+    pub(crate) folder: PathBuf,
     pub(crate) archive: PathBuf,
     /// For the linker: the system libraries and frameworks the crate and
     /// what it depends on ask for, and where to look for them.
@@ -186,6 +189,7 @@ fn prebuilt(crate_dir: &Path, target: Target) -> Result<NativeLib, String> {
         // Not there when the crate asks for no library.
         let flags = std::fs::read_to_string(dir.join(name).join(PREBUILT_FLAGS));
         return Ok(NativeLib {
+            folder: crate_dir.to_path_buf(),
             archive: lib,
             flags: flags.map_or_else(|_| Vec::new(), |f| f.lines().map(String::from).collect()),
         });
@@ -1280,6 +1284,7 @@ fn cargo_staticlib(
         )
     })?;
     Ok(NativeLib {
+        folder: manifest.parent().unwrap_or(manifest).to_path_buf(),
         archive,
         flags: link_flags(&stdout),
     })

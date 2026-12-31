@@ -13403,7 +13403,27 @@ dijawab D377 (`0.1.0-pre.1`).
   menjalankan program uji di emulator dan membandingkannya dengan di komputer
   ini; workflow `android.yml` melakukannya di Linux GitHub, dengan halaman
   memori 16 KB seperti HP baru.
-- **Status:** diputuskan; butir 1 dibuat.
+- **`hex build` membuat `.apk` (2026-12-31):** Java dari folder `android/`
+  milik crate dengan `#[start]`, dikompilasi sekali lalu disimpan di
+  `target/cache`; manifest dan ikon lewat `aapt2`; tanda tangan lewat
+  `apksigner` dengan kunci debug yang dipakai semua alat Android. Berkas
+  zip-nya ditulis `hex` sendiri, tanpa crate baru (`flate2` sudah ada di
+  pohon dependency). Satu suntingan sampai `.apk` baru: 1,7 detik.
+- **Pilihan kecil yang diambil saat membuatnya:**
+  - `[app]` tanpa crate yang memulai aplikasi: ditulis programnya saja,
+    seperti tanpa `[app]`, supaya paket yang sama masih bisa dicoba lewat
+    `adb`.
+  - `id` dengan `-` memakai `_` di Android, yang tidak mengenal `-`.
+  - Izin: hanya internet, yang tidak ditanyakan ke pemain.
+  - Yang dicetak program masuk ke log sistem dengan tag `hex`. Kodenya di
+    `hex-ffi`, jadi berlaku untuk semua paket, bukan hanya `game`.
+- **Bug lama yang ketemu:** di x86-64 dengan `--release`, fungsi yang
+  menerima `i128` lewat stack merusak stack: panggilan biasa crash dan
+  panggilan ekor menghabiskannya. LLVM menghitung tempat argumen berbeda di
+  pemanggil dan di fungsinya kalau ada celah perataan 16 byte. Sekarang
+  `i128` dikirim sebagai dua angka 64-bit di x86-64, dengan test
+  `wide_integers_that_go_on_the_stack`. Bug ini juga ada di `main`.
+- **Status:** diputuskan; butir 1, 2 dan 3 dibuat.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,
