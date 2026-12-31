@@ -772,6 +772,10 @@ module Connection = {
     block: Shared.t<int>,
     statements: Shared.t<Map.t<string, prepared>>,
     made: Shared.t<int>,
+    // What the names of its statements begin with. Its own: a pooler may lend
+    // one connection of the server to several clients, and a statement that
+    // another one prepared under the same name would run (D481).
+    names: string,
   }
 
   /** What a statement gave. */
@@ -1004,6 +1008,7 @@ module Connection = {
         block: Shared.make(idle),
         statements: Shared.make(Map.make()),
         made: Shared.make(0),
+        names: `s${Crypto.randomBytes(8)->Bytes.toHex}_`,
       },
     )
   }
@@ -1159,12 +1164,14 @@ module Connection = {
   // Whether a statement prepared before may have failed because of that: the
   // server dropped it (`26000`), what it gives has changed (`0A000`), or
   // the type of a column, so that a value does not fit (class 22) or no
-  // operator does (class 42).
+  // operator does (class 42). An enum that was dropped and made again is
+  // "cache lookup failed for type", an internal error (`XX000`).
   let stale = (e: Sql.sqlError): bool =>
     switch e {
     | Sql.Database({code}) =>
       code == "0A000"
         || code == "26000"
+        || code == "XX000"
         || String.startsWith(code, "22")
         || String.startsWith(code, "42")
     | _ => false
@@ -1195,7 +1202,7 @@ module Connection = {
     | Some(p) => p.name
     | None if Named.keeps(sql) => {
       let count = conn.made->Shared.update(n => n + 1)
-      if count <= kept { `s${count}` } else { "" }
+      if count <= kept { `${conn.names}${count}` } else { "" }
     }
     | None => ""
     }
@@ -1435,11 +1442,16 @@ let inside = (
     t->become(Cut)
     let answer = ran(t.conn)
     switch answer {
-    | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
     | Error(Sql.Connection(_)) => ()
-    | _ if Connection.sameTransaction(t.conn) => t->become(Open)
     // `commit` or `rollback`: what ran next would run outside it (D430),
-    // or in another one, which is told as this one (D479).
+    // or in another one, which is told as this one (D479). Also before a
+    // conflict in the same text: what was committed would be written again
+    // (D481).
+    | _ if Connection.sameTransaction(t.conn) =>
+      switch answer {
+      | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
+      | _ => t->become(Open)
+      }
     | _ => {
       t->become(Lost(endedInside()))
       let _ = try answer

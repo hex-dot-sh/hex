@@ -488,6 +488,10 @@ pub mod deque {
     pub struct Stealer<T>(Arc<Queue<T>>);
 
     impl<T> Stealer<T> {
+        pub fn len(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+
         pub fn steal(&self) -> Steal<T> {
             take(&self.0).map_or(Steal::Empty, Steal::Success)
         }

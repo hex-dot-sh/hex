@@ -4170,6 +4170,115 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn postgres_writes_wait_for_no_twin() {
+    // Attack round 25 (D481): writes with a limit locked rows that their
+    // sort left equal in two orders, and waited for each other; a text that
+    // had committed and then met a conflict ran again; a statement kept from
+    // before an enum was made again failed for a minute; and two
+    // connections gave their statements the same names, which a pooler
+    // between them and the server mixes up.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-twins");
+    let main = r#"type state = New | Taken
+
+@deriving(Query.Table)
+@name("twin_jobs")
+type job = {@primary id: int, state: state, prio: int}
+
+let rowsOf = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+let drained = (db: Postgres.t, next: Query.query<job>): result<unit, Sql.sqlError> => {
+  try db->Sql.executeMultiple(`drop table if exists twin_jobs;
+    create table twin_jobs (id bigint primary key, state text collate "C" not null, prio bigint not null);
+    insert into twin_jobs select i, 'New', i % 7 from generate_series(1, 800) as i`)
+  let given = Shared.make([])
+  let failed = Shared.make([])
+  Task.scope(s => for _ in 1 to 8 {
+    s->Task.spawn(() => {
+      let mut more = true
+      while more {
+        switch db->Query.all(next) {
+        | Ok([]) => more = false
+        | Ok(jobs) => {
+          let _ = given->Shared.update(g => Array.concat(g, jobs->Array.map(j => j.id)))
+        }
+        | Error(e) => {
+          let _ = failed->Shared.update(f => Array.concat(f, [Sql.message(e)]))
+        }
+        }
+      }
+    })
+  })
+  let all = given->Shared.get
+  Console.log(`${Array.length(all)} ${all->Set.fromArray->Set.size} ${failed->Shared.get}`)
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Postgres.connect(`${url}?max=8`)
+  try db->drained(
+    twin_jobs
+    ->Query.filter(j => j.state == New)
+    ->Query.sortBy(j => j.prio, Query.Asc)
+    ->Query.take(3)
+    ->Query.update(j => {...j, state: Taken}),
+  )
+  try db->drained(
+    twin_jobs
+    ->Query.filter(j => j.state == New)
+    ->Query.sortBy(j => j.prio, Query.Asc)
+    ->Query.take(3)
+    ->Query.delete,
+  )
+
+  try db->Sql.executeMultiple("drop table twin_jobs; create table if not exists twins (n int); truncate twins")
+  let conflict = "do $$ begin raise exception 'late' using errcode = '40001'; end $$"
+  let runs = Shared.make(0)
+  let ran = db->Sql.transaction(tx => {
+    let _ = runs->Shared.update(n => n + 1)
+    let _ = try tx->Sql.execute("insert into twins values (1)", [])
+    tx->Sql.executeMultiple(`insert into twins values (2); commit; ${conflict}`)
+  }, ~retries=3)
+  Console.log(`${runs->Shared.get} ${ran}`)
+  Console.log(rowsOf(db->Sql.execute("select n from twins order by n", [])))
+  // One without a `commit` runs again.
+  let ran = db->Sql.transaction(tx => {
+    if runs->Shared.update(n => n + 1) < 4 { tx->Sql.executeMultiple(conflict) } else { Ok() }
+  }, ~retries=3)
+  Console.log(`${runs->Shared.get} ${ran}`)
+
+  let one = try Postgres.connect(`${url}?max=1`)
+  let enums = "drop type if exists twin cascade; create type twin as enum ('a', 'b')"
+  try db->Sql.executeMultiple(`drop table twins; ${enums}; create table twins (n int, m twin); insert into twins values (1, 'a')`)
+  let find = () => rowsOf(one->Sql.execute("select n from twins where m = $1", [Sql.Text("a")]))
+  Console.log(find())
+  try db->Sql.executeMultiple(`alter type twin rename to twin_old; create type twin as enum ('a');
+    alter table twins alter column m type twin using m::text::twin; drop type twin_old`)
+  Console.log(find())
+
+  let other = try Postgres.connect(`${url}?max=1`)
+  let names = (of: Postgres.t): string => {
+    let _ = of->Sql.execute("select 1 where $1", [Sql.Bool(true)])
+    rowsOf(of->Sql.execute("select min(name) from pg_prepared_statements", []))
+  }
+  Console.log(names(one) != names(other))
+  db->Sql.executeMultiple("drop table twins; drop type twin")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_conflicts_run_again() {
     // T247 (D201 (c)): the Postgres driver remembers a conflict (`40001`)
     // a transaction got, refuses its next statements as Postgres does, and

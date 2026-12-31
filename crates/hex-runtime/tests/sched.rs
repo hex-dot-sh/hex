@@ -445,3 +445,141 @@ fn a_woken_task_does_not_wait_for_all_that_compute() {
     let longest = longest.load(Ordering::Relaxed);
     assert!(longest < 800, "slept for {longest} ms");
 }
+
+/// So many tasks that compute until `over`, and let others run as their
+/// turns end.
+fn computing(count: usize, over: &Arc<AtomicBool>) {
+    for _ in 0..count {
+        let over = over.clone();
+        spawn(move || {
+            while !over.load(Ordering::Relaxed) {
+                busy(Duration::from_micros(200));
+                if budget() < 0 {
+                    hex_preempt();
+                }
+            }
+        })
+        .unwrap();
+    }
+}
+
+/// When each of some tasks ran, in milliseconds from the start.
+#[derive(Clone)]
+struct Ran(Instant, Arc<Mutex<Vec<u64>>>);
+
+impl Ran {
+    fn new() -> Ran {
+        Ran(Instant::now(), Arc::default())
+    }
+
+    fn now(&self) {
+        let at = self.0.elapsed().as_millis() as u64;
+        self.1.lock().unwrap().push(at);
+    }
+
+    fn all(&self) -> Vec<u64> {
+        self.1.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn tasks_beside_a_long_call_run_while_others_compute() {
+    // Attack round 25 (D481): a spare ran in place of the worker in the
+    // call, but what was in that worker's own queue stayed there: the others
+    // look into it only when they find nothing else.
+    for workers in [1, 4] {
+        let ran = Ran::new();
+        let seen = ran.clone();
+        run(workers, move || {
+            let over = Arc::new(AtomicBool::new(false));
+            computing(5, &over);
+            hex_runtime::reactor::sleep(Duration::from_millis(50));
+            for _ in 0..3 {
+                let seen = seen.clone();
+                spawn(move || seen.now()).unwrap();
+            }
+            hex_runtime::blocking::blocking(|| std::thread::sleep(Duration::from_secs(3))).unwrap();
+            over.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+        let ran = ran.all();
+        assert_eq!(ran.len(), 3);
+        assert!(ran.iter().all(|at| *at < 1500), "after {ran:?} ms");
+    }
+}
+
+#[test]
+fn tasks_beside_a_long_step_run_while_others_compute() {
+    // The same with a step that lets no other run, such as the sort of a
+    // long array: also the task that was woken last.
+    let ran = Ran::new();
+    let seen = ran.clone();
+    run(2, move || {
+        let over = Arc::new(AtomicBool::new(false));
+        computing(3, &over);
+        let me = Waker::current().unwrap();
+        let (woken, there) = (seen.clone(), Arc::new(Mutex::new(None::<Waker>)));
+        let waits = there.clone();
+        spawn(move || {
+            *waits.lock().unwrap() = Waker::current();
+            me.wake();
+            park();
+            woken.now();
+        })
+        .unwrap();
+        while there.lock().unwrap().is_none() {
+            park();
+        }
+        for _ in 0..3 {
+            let seen = seen.clone();
+            spawn(move || seen.now()).unwrap();
+        }
+        there.lock().unwrap().unwrap().wake();
+        busy(Duration::from_secs(3));
+        over.store(true, Ordering::Relaxed);
+    })
+    .unwrap();
+    let ran = ran.all();
+    assert_eq!(ran.len(), 4);
+    assert!(ran.iter().all(|at| *at < 1500), "after {ran:?} ms");
+}
+
+#[test]
+fn all_that_waited_for_a_call_go_on_when_one_ends() {
+    // Attack round 25 (D481): the worker whose call ended woke them, into
+    // its own queue, and moved only the last of them to that of all before
+    // it became a spare.
+    for workers in [1, 4] {
+        let ran = Ran::new();
+        let seen = ran.clone();
+        run(workers, move || {
+            let over = Arc::new(AtomicBool::new(false));
+            let calls = Arc::new(AtomicUsize::new(16));
+            for i in 0..16 {
+                let (calls, over) = (calls.clone(), over.clone());
+                spawn(move || {
+                    let lasts = Duration::from_millis(if i == 0 { 1000 } else { 4000 });
+                    hex_runtime::blocking::blocking(move || std::thread::sleep(lasts)).unwrap();
+                    if calls.fetch_sub(1, Ordering::Relaxed) == 1 {
+                        over.store(true, Ordering::Relaxed);
+                    }
+                })
+                .unwrap();
+            }
+            hex_runtime::reactor::sleep(Duration::from_millis(300));
+            computing(6, &over);
+            hex_runtime::reactor::sleep(Duration::from_millis(300));
+            for _ in 0..6 {
+                let seen = seen.clone();
+                spawn(move || {
+                    hex_runtime::blocking::blocking(move || seen.now()).unwrap();
+                })
+                .unwrap();
+            }
+        })
+        .unwrap();
+        let ran = ran.all();
+        assert_eq!(ran.len(), 6);
+        assert!(ran.iter().all(|at| *at < 2500), "after {ran:?} ms");
+    }
+}

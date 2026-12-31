@@ -431,27 +431,27 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
 /// symlinks, and by whatever name: macOS has a second path to each folder
 /// of the user, below `/System/Volumes/Data`. Copying there would never end.
 fn inside(source: &Path, destination: &Path) -> bool {
+    use std::path::Component;
     let real = |path: &Path| past_links(|| path.canonicalize());
-    let Ok(source) = real(source) else {
+    let (Ok(source), Ok(mut found)) = (real(source), real(Path::new("."))) else {
         return false;
     };
-    // The deepest part of `destination` that is there.
-    let mut there = destination;
-    let found = loop {
-        if let Ok(found) = real(there) {
-            break found;
-        }
-        match (there.parent(), there.file_name()) {
-            (Some(up), Some(_)) => {
-                there = if up.as_os_str().is_empty() {
-                    Path::new(".")
-                } else {
-                    up
-                };
+    // Part by part, as the system goes there once the folders that are missing
+    // are made: `..` after one of them leads back to the one it is in.
+    for part in destination.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                found.pop();
             }
-            _ => return false,
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                found.push(part);
+                if let Ok(there) = real(&found) {
+                    found = there;
+                }
+            }
         }
-    };
+    }
     found.starts_with(&source) || found.ancestors().any(|up| same_folder(up, &source))
 }
 
@@ -747,6 +747,20 @@ mod tests {
         std::fs::write(p("a/b/c.txt"), "c2").unwrap();
         assert_eq!(fs_copy(&p("a"), &p("copy/of/a")), Ok(0));
         assert_eq!(std::fs::read(p("copy/of/a/b/c.txt")).unwrap(), b"c2");
+        // By way of a folder that is not there, which would be made first
+        // (D481): it went on until the path was too long.
+        for into in [
+            "a/new/../y",
+            "none/../a/y",
+            "a/new/../../a",
+            "a/n/m/../../b/y",
+        ] {
+            assert_eq!(fs_copy(&p("a"), &p(into)).err().unwrap().code, 3, "{into}");
+        }
+        let there = |path: &str| Path::new(&p(path)).exists();
+        assert!(!there("a/new") && !there("none") && !there("a/n"));
+        assert_eq!(fs_copy(&p("a"), &p("new/../a/../beside")), Ok(0));
+        assert!(there("beside/z.txt"));
         let into = fs_copy(&p("a"), &p("a/b/again")).err().unwrap();
         assert_eq!((into.code, into.path), (3, p("a/b/again")));
         // By the second path that macOS has to it (attack round 24).

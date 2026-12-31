@@ -496,11 +496,22 @@ let nextMigration = (
   | Ok() => ()
   | Error(e) => {
     let _ = at->Shared.update(_ => (name, Some(e)))
-    return Error(because(`${quoted(name)} of ${quoted(key)} failed, and nothing of it was kept`, e))
+    let kept = switch e {
+    // Lost in the middle: also after a `commit` in the file, perhaps.
+    | Sql.Connection(_) =>
+      "was cut short, and nothing of it was kept unless it has a `commit` of its own"
+    | _ => "failed, and nothing of it was kept"
+    }
+    return Error(because(`${quoted(name)} of ${quoted(key)} ${kept}`, e))
   }
   }
   let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
-  let _ = try Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])
+  let row = Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])
+  let _ = try row->Result.mapError(e => {
+    let _ = at->Shared.update(_ => (name, Some(e)))
+    let hint = `could not be recorded in ${quoted("hex_migrations")}, and nothing of it was kept`
+    because(`${quoted(name)} of ${quoted(key)} ${hint}`, e)
+  })
   Ok(true)
 }
 

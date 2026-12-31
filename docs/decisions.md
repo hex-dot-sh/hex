@@ -14841,3 +14841,60 @@ dijawab D377 (`0.1.0-pre.1`).
   - Koneksi menganggur yang diputus server menggagalkan satu statement.
   - Password Postgres di luar ASCII tidak dinormalkan (SASLprep).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D481. Putaran serangan 25: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 25
+  di penjadwal task, HTTP/2, `Fs.copy`, dan database? Semuanya celah lama
+  kecuali satu (nomor 6).
+- **Runtime:**
+  1. Task di antrean worker yang sedang dalam panggilan lama pindah ke antrean
+     bersama begitu pemantau melihatnya, juga kalau tidak ada worker cadangan
+     yang bebas. Dulu task itu menunggu panggilannya selesai selama ada cukup
+     banyak task lain yang menghitung. Hal yang sama berlaku untuk satu
+     langkah yang lama tanpa jeda (mengurutkan array besar), dan untuk task
+     yang menunggu giliran panggilan file lalu dibangunkan bersama.
+  2. `Fs.copy` sebuah folder ke dalam dirinya lewat `..` di belakang folder
+     yang belum ada (`src/baru/../y`) adalah `Error`. Dulu ia menyalin sampai
+     jalurnya terlalu panjang.
+  3. Unggahan lewat HTTP/2 tidak dibatasi 300 detik lagi secara keseluruhan:
+     batas untuk kepala jawaban dihitung sesudah badan request terkirim, dan
+     selama badan dikirim yang berlaku adalah batas jeda, seperti HTTP/1.1.
+  4. Akhir badan request baru diberikan ke `h2` sesudah semuanya keluar.
+     Ini menutup sisa D480 nomor 4: server yang menarik kembali ruangnya lalu
+     menjawab lebih awal membuat satu tempat stream hilang.
+     Harganya sekitar 3 sampai 7 % untuk `POST` kecil di satu mesin.
+  5. Koneksi TCP yang tersambung ke dirinya sendiri dibuang dan dicoba lagi,
+     seperti di Go. Itu bisa terjadi di port yang tidak didengarkan siapa pun,
+     dan `Postgres.connect` lalu menunggu tanpa akhir.
+- **Database:**
+  6. Postgres: `update` dan `delete` sesudah `sortBy` dan `take` mengurutkan
+     juga menurut kunci tabelnya. Tanpa itu `for update` dari D480 nomor 11
+     mengunci baris yang seri dalam urutan yang berbeda, dan dua antrean yang
+     berprioritas sama saling menunggu (deadlock 1 sampai 12 detik).
+  7. Postgres: teks yang melakukan `commit` sendiri lalu terkena konflik
+     dilaporkan sebagai transaksi yang berakhir di tengah, dan `~retries`
+     tidak mengulangnya. Dulu barisnya tertulis empat kali.
+  8. Postgres: nama statement yang disimpan berbeda untuk setiap koneksi. Di
+     belakang pooler per transaksi, sebuah `select` dulu bisa menjalankan
+     `delete` milik klien lain.
+  9. Postgres: statement yang disimpan disiapkan lagi juga sesudah sebuah enum
+     dihapus dan dibuat lagi (`XX000`).
+  10. SQLite: `?1` sesudah `:name` selalu `Error`. Dulu, kalau nilainya tidak
+      diberikan, ia diam-diam memakai nilai dari nama itu.
+  11. `hex db migrate` memeriksa lagi di dalam transaksinya apakah database
+      sudah menjalankan migrasi yang tidak ada di folder ini. Dua cabang yang
+      bermigrasi bersamaan dulu bisa menghilangkan kolom di SQLite.
+  12. Pesan migrasi dan `hex db push` yang koneksinya putus di tengah
+      mengatakan apa yang mungkin tersimpan, dan `Query.migrate` menyebut nama
+      migrasi yang barisnya gagal dicatat.
+- **Batas yang diketahui (ditulis di spec):**
+  - Selama tidak ada yang membaca keluaran program, task yang mencetak
+    menahan worker-nya. Kalau sebanyak jumlah worker, seluruh program diam,
+    seperti Node.
+  - `delete` sesudah `take` di Postgres membutuhkan hak `update`, dan view
+    yang barisnya tidak bisa dikunci ditolak.
+  - Statement lewat `db` di dalam `Sql.transaction` bisa menghabiskan pool dan
+    menunggu tanpa akhir; pakai `tx`.
+  - `savepoint a; rollback to a; begin` ditolak seolah transaksinya berakhir.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -118,6 +118,8 @@ pub trait Dialect {
     /// locks them as it chooses them, and looks at them again (D480). It
     /// does that once: a plan that runs the select again for each row would
     /// find other rows each time.
+    ///
+    /// Where [`Dialect::locks_chosen`].
     fn chosen(&self, select: &str, keys: usize) -> String {
         let keys = (1..=keys).map(|n| self.quote(&format!("k{n}")));
         let keys = keys.collect::<Vec<_>>().join(", ");
@@ -125,6 +127,13 @@ pub trait Dialect {
         format!(
             "with {name} ({keys}) as materialized ({select} for update) select {keys} from {name}"
         )
+    }
+
+    /// Whether [`Dialect::chosen`] locks the rows one after the other, in the
+    /// order of the select: two writes must then have one order also for the
+    /// rows that the sort leaves equal, or each waits for the other (D481).
+    fn locks_chosen(&self) -> bool {
+        true
     }
 
     /// `n`, or 0 when it is below zero.
@@ -429,6 +438,10 @@ impl Dialect for Sqlite {
     }
 
     /// One program writes at a time, and has the lock before it chooses.
+    fn locks_chosen(&self) -> bool {
+        false
+    }
+
     fn chosen(&self, select: &str, _keys: usize) -> String {
         select.to_string()
     }

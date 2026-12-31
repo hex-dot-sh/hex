@@ -248,7 +248,7 @@ let conflicted = (r: result<'a, sqlError>): bool =>
 /**
 `transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error`, panics (the panic goes on) or its task is cancelled.
 
-The database given to `f` works until the transaction ends; its statements run one at a time, also when several tasks send them. In Postgres, a statement stopped before its answer came, by a `Task.timeout` inside `f`, spoils the transaction: the statements after it give `Connection`, and nothing is committed.
+The database given to `f` works until the transaction ends; its statements run one at a time, also when several tasks send them. Use it, not `db`, for every statement in `f`: `db` takes another connection of the pool, which may be one that never comes. In Postgres, a statement stopped before its answer came, by a `Task.timeout` inside `f`, spoils the transaction: the statements after it give `Connection`, and nothing is committed.
 
 A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Postgres in `repeatable read` that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
 

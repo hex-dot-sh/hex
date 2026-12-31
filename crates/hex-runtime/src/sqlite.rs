@@ -710,15 +710,47 @@ fn cached<'a>(
     connection.prepare_cached(sql).map_err(failure)
 }
 
+/// The numbers of the placeholders such as `?1` in `sql`, in order: not of
+/// what looks like one in a string, a quoted name or a comment.
+fn numbered(sql: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = sql;
+    while let Some(at) = rest.find(['?', '\'', '"', '`', '[', '-', '/']) {
+        let after = &rest[at + 1..];
+        let (skip, end) = match rest.as_bytes()[at] {
+            b'?' => {
+                let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+                if digits > 0 {
+                    found.push(&rest[at..=at + digits]);
+                }
+                rest = &after[digits..];
+                continue;
+            }
+            b'[' => (0, "]"),
+            b'-' if after.starts_with('-') => (1, "\n"),
+            b'/' if after.starts_with('*') => (1, "*/"),
+            b'-' | b'/' => {
+                rest = after;
+                continue;
+            }
+            // One written twice in a string begins another at once.
+            _ => (0, &rest[at..at + 1]),
+        };
+        rest = (after[skip..].split_once(end)).map_or("", |(_, after)| after);
+    }
+    found
+}
+
 /// Gives `statement` its values: `named` for the placeholders with one of
 /// the `names`, and `args` for the others, in order. SQLite counts them all
 /// together, so the `?` after two names is its third (D480).
-fn bind(
-    statement: &mut rusqlite::Statement<'_>,
-    args: &[Value],
-    names: &[String],
-    named: &[Value],
-) -> Result<(), Failure> {
+fn bind(statement: &mut rusqlite::Statement<'_>, asked: &Asked) -> Result<(), Failure> {
+    let Asked {
+        sql,
+        args,
+        names,
+        named,
+    } = asked;
     let refused = |message: String| {
         Err(Failure {
             code: "SQLITE_RANGE".to_string(),
@@ -742,6 +774,18 @@ fn bind(
         }
         return Ok(());
     }
+    let after_a_name = |number: &str| {
+        refused(format!(
+            "`{number}` stands after a placeholder with a name, which SQLite counts too; write `?`"
+        ))
+    };
+    // `?1` after a first `:name` is that one, and has its name.
+    for number in numbered(sql) {
+        let at = number[1..].parse().unwrap_or(0);
+        if statement.parameter_name(at) != Some(number) {
+            return after_a_name(number);
+        }
+    }
     let mut wanted = 0;
     let mut mixed = false;
     for at in 1..=statement.parameter_count() {
@@ -754,10 +798,7 @@ fn bind(
             }
             Some(name) if name.starts_with('?') => {
                 if mixed {
-                    return refused(format!(
-                        "`{name}` stands after a placeholder with a name, which SQLite counts \
-                         too; write `?`"
-                    ));
+                    return after_a_name(name);
                 }
                 wanted += 1;
                 args.get(wanted - 1)
@@ -788,13 +829,8 @@ fn run_prepared(
     statement: &mut rusqlite::Statement<'_>,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
-    let Asked {
-        sql,
-        args,
-        names,
-        named,
-    } = asked;
-    bind(statement, args, names, named)?;
+    let sql = &asked.sql;
+    bind(statement, asked)?;
     let named = |statement: &rusqlite::Statement<'_>| -> Vec<String> {
         statement.column_names().map(String::from).collect()
     };
@@ -1134,6 +1170,36 @@ mod tests {
         assert_eq!(path("sqlite::memory:"), ":memory:");
         assert_eq!(path("file:data/x.db?mode=ro"), "file:data/x.db?mode=ro");
         assert!(path_of("sqlite:").is_err());
+    }
+
+    #[test]
+    fn numbers_are_found_outside_texts_and_comments() {
+        let sql =
+            "select ?1, '?2 it''s ?3', \"?4\", `?5`, [?6], ? -- ?7\n, ?08 /* ?9 '*/ - ?10 / ?";
+        assert_eq!(numbered(sql), ["?1", "?08", "?10"]);
+        assert_eq!(numbered("select '?1"), [""; 0]);
+        assert_eq!(numbered("select 1 /* é ?1"), [""; 0]);
+    }
+
+    #[test]
+    fn a_number_that_is_the_placeholder_of_a_name_is_refused() {
+        // Attack round 25 (D481): it took the value of the name.
+        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let ran = |sql: &str, args: Vec<Value>| {
+            let n = Value::Text("n".into());
+            sqlite_execute(&db, sql.into(), args, vec!["n".into()], vec![n])
+                .map(|answer| answer.rows)
+                .map_err(|f| f.message)
+        };
+        let refused = "`?1` stands after a placeholder with a name, which SQLite counts too; \
+                       write `?`";
+        assert_eq!(ran("select :n, ?1", vec![]).err().unwrap(), refused);
+        assert_eq!(
+            ran("select :n, ?1", vec![Value::Int(1)]).err().unwrap(),
+            refused
+        );
+        assert!(ran("select ?1, :n, ?1", vec![Value::Int(1)]).is_ok());
+        assert!(ran("select :n, '?1'", vec![]).is_ok());
     }
 
     #[test]

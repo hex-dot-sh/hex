@@ -544,7 +544,7 @@ fn errno_clear() {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -584,4 +584,30 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
+}
+
+/// A socket that is connected to itself, for a test. The port is asked for:
+/// the system chooses the one that it connects to once in thousands of times.
+/// macOS does not give it when asked.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn met_itself() -> std::net::TcpStream {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // SAFETY: zero is a valid value of each field.
+    let mut at: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    at.sin_family = libc::AF_INET as libc::sa_family_t;
+    at.sin_addr.s_addr = u32::from_ne_bytes([127, 0, 0, 1]);
+    let mut size = std::mem::size_of_val(&at) as libc::socklen_t;
+    // SAFETY: no arguments that point anywhere.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+    assert!(fd >= 0);
+    // SAFETY: a new descriptor, which nothing else owns.
+    let stream = unsafe { std::net::TcpStream::from_raw_fd(fd) };
+    let (fd, to) = (stream.as_raw_fd(), std::ptr::addr_of_mut!(at).cast());
+    // SAFETY: an open socket, an address and its size.
+    assert_eq!(unsafe { libc::bind(fd, to, size) }, 0);
+    // SAFETY: as above, and it writes no more than that size.
+    assert_eq!(unsafe { libc::getsockname(fd, to, &mut size) }, 0);
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::connect(fd, to, size) }, 0);
+    stream
 }

@@ -393,14 +393,12 @@ fn a_late_migration_changes_nothing(dialect: &str, driver: &str, url: &str) {
     ok(dir, &["generate"]);
     ok(dir, &["migrate", "--url", url]);
     let drop = "alter table \"orders\" drop column \"note\"";
-    let late = |name: &str| {
-        job(
-            dir,
-            dialect,
-            url,
-            &format!("migrate\tapp/main\t{name}\n{drop}"),
-        )
+    let files = "0001_init/0001_other/0002_add_orders_note/0003_drop";
+    let late_of = |name: &str, files: &str| {
+        let head = format!("migrate\tapp/main\t{name}\t{files}");
+        job(dir, dialect, url, &format!("{head}\n{drop}"))
     };
+    let late = |name: &str| late_of(name, files);
     let said = |why: &str| format!("error\t{why} (HEX_MIGRATION)\n");
     assert_eq!(late("0001_init"), "row\tskipped\ndone\n");
     // Another run has gone further by now.
@@ -409,6 +407,9 @@ fn a_late_migration_changes_nothing(dialect: &str, driver: &str, url: &str) {
     ok(dir, &["migrate", "--url", url]);
     let after = "the database ran 0002_add_orders_note meanwhile, which comes after it";
     assert_eq!(late("0001_other"), said(after));
+    // Attack round 25 (D481): one of another branch, which comes before.
+    let other = "the database ran 0002_add_orders_note meanwhile, which these files do not have";
+    assert_eq!(late_of("0003_drop", "0001_init/0003_drop"), said(other));
     orders(dir, driver, "code: int, note?: string, more?: string");
     ok(dir, &["push", "--url", url]);
     let push = "`hex db push` changed this database meanwhile";
@@ -452,13 +453,23 @@ fn a_migration_that_ends_its_transaction(driver: &str, url: &str) -> String {
     std::fs::write(dir.join("src/main.hex"), main).unwrap();
     ok(dir, &["generate"]);
     let mut said = String::new();
-    let files = [
+    let mut files = vec![
         // What is kept is in the way of the next.
         "create table a (n integer); commit;",
         "create table b (n integer); commit; select nothing;",
         "create table c (n integer); rollback; create table d (n integer);",
         "create table e (n integer); select nothing;",
     ];
+    if driver == "Postgres" {
+        // Attack round 25 (D481): a conflict and a lost connection after it.
+        files.push(
+            "create table a (n integer); commit; \
+             do $$ begin raise exception 'late' using errcode = '40001'; end $$;",
+        );
+        files.push(
+            "create table b (n integer); commit; select pg_terminate_backend(pg_backend_pid());",
+        );
+    }
     for sql in files {
         let file = "0002_own.sql";
         std::fs::write(dir.join("migrations/main").join(file), sql).unwrap();

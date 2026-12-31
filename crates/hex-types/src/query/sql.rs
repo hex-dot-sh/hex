@@ -594,13 +594,42 @@ impl<'d> Writer<'d> {
                 // The select's own columns, not those of the query around
                 // it: a write has no joins, so they are plain.
                 let before = self.source.replace(None);
-                let inner = self.select_key(select);
+                let inner = if self.d.locks_chosen() {
+                    self.select_key(&with_one_order(select, values))
+                } else {
+                    self.select_key(select)
+                };
                 self.source.replace(before);
                 let inner = self.d.chosen(&inner?, values.len());
                 format!("{value} in ({inner})")
             }
         })
     }
+}
+
+/// `select`, whose sort goes on with the `keys` of the table it reads, so
+/// that it leaves no two rows equal.
+fn with_one_order(select: &Select, keys: &[Expr]) -> Select {
+    let mut select = select.clone();
+    let mut read = &mut select;
+    while let From::Select(inner, _) = &mut read.from {
+        read = inner;
+    }
+    // Without a sort, those of one plan are in one order as they are.
+    if !read.order.is_empty() {
+        for key in keys {
+            if !read.order.iter().any(|o| o.expr == *key) {
+                read.order.push(Order {
+                    expr: key.clone(),
+                    desc: false,
+                    nullable: false,
+                    bytes: false,
+                    truth: false,
+                });
+            }
+        }
+    }
+    select
 }
 
 fn written(op: BinaryOp) -> &'static str {

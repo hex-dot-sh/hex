@@ -676,6 +676,26 @@ pub(crate) fn connect_one(
     addr: SocketAddr,
     deadline: Option<Instant>,
 ) -> Result<Socket, Option<Wait>> {
+    // As Go does: the next try gets another port, most likely.
+    for _ in 0..3 {
+        let socket = connect_once(addr, deadline)?;
+        if !meets_itself(socket.peer, socket.local) {
+            return Ok(socket);
+        }
+    }
+    let refused = io::Error::from(ErrorKind::ConnectionRefused);
+    record("connect", &refused, &shown(&addr));
+    Err(None)
+}
+
+/// Whether a socket is connected to itself: nobody listens on the port, and
+/// the system chose that very port for this end, which TCP lets meet itself.
+/// It would read what it wrote, or wait for an answer for good (D481).
+fn meets_itself(peer: Option<SocketAddr>, local: Option<SocketAddr>) -> bool {
+    peer.is_some() && peer == local
+}
+
+fn connect_once(addr: SocketAddr, deadline: Option<Instant>) -> Result<Socket, Option<Wait>> {
     let fail = |error: io::Error| {
         record("connect", &error, &shown(&addr));
         None
@@ -1123,6 +1143,23 @@ mod models;
 #[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_socket_that_met_itself_is_seen() {
+        // Attack round 25 (D481): a connection to a port where nobody listens
+        // got that port for its own end, and `Postgres.connect` waited for
+        // good.
+        let itself = |stream: &std::net::TcpStream| {
+            meets_itself(stream.peer_addr().ok(), stream.local_addr().ok())
+        };
+        #[cfg(target_os = "linux")]
+        assert!(itself(&crate::system::met_itself()));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        assert!(!itself(&std::net::TcpStream::connect(at).unwrap()));
+        assert!(meets_itself(Some(at), Some(at)));
+        assert!(!meets_itself(None, None));
+    }
 
     #[test]
     fn an_address_of_one_network_says_which() {

@@ -1243,8 +1243,11 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
             ))
         })?;
         // Run unless another run recorded it while this one waited for the
-        // lock (D190).
-        sections.push((format!("migrate\t{key}\t{name}"), sql));
+        // lock (D190). With the names of the files that are here, split by
+        // what no name has.
+        let here: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        let head = format!("migrate\t{key}\t{name}\t{}", here.join("/"));
+        sections.push((head, sql));
     }
     let done = runner.run_all(&sections);
     for (i, (name, _)) in pending.iter().take(done.done).enumerate() {
@@ -1266,6 +1269,11 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
             "`{}` failed, and a part of it may have been kept: {message}\nThe migration has a \
              `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take \
              it out, and undo what was kept before you run it again",
+            pending[done.done].0
+        ))),
+        Some(message) if done.cut => Err(failed(format!(
+            "`{}` was cut short, and nothing of it was kept unless it has a `commit` of its own: \
+             {message}",
             pending[done.done].0
         ))),
         Some(message) => Err(failed(format!(
@@ -1329,8 +1337,18 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
     // SQLite table made again has only the columns it knows (D479).
     let before = history.pushed.unwrap_or_default();
     let head = format!("push\t{key}\t{}\t{before}", history.ran.join(","));
-    let done = runner.run(&[(head, sql)])?;
-    if done.first().is_some_and(|rows| !rows.is_empty()) {
+    let done = runner.run_all(&[(head, sql)]);
+    if let Some(message) = done.error {
+        return Err(failed(match done.unsure {
+            true => format!(
+                "the push was cut short, and may have been kept or not: {message}; run `hex db \
+                 push {}` again, which does what is left",
+                schema.name
+            ),
+            false => message,
+        }));
+    }
+    if done.rows.first().is_some_and(|rows| !rows.is_empty()) {
         return Err(failed(format!(
             "another `hex db push` or a migration changed this database while this push was being \
              made, and nothing was changed now; run `hex db push {}` again",
@@ -1407,6 +1425,11 @@ let changing = (
     Ok(v)
   }
   | Error(e) => {
+    // Lost in the middle: also after a `commit` in the text, perhaps.
+    switch e {
+    | Sql.Connection(_) => Console.log("cut")
+    | _ => ()
+    }
     // A statement ended the transaction: what came before it, or after,
     // may be kept.
     switch finish(false) {
@@ -1422,11 +1445,12 @@ let changing = (
 let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> =>
   changing(db, tx => Sql.executeMultiple(tx, sql))
 
-// One migration, `migrate\t<schema>\t<name>` and its SQL, and the row that
+// One migration, `migrate\t<schema>\t<name>\t<files>` and its SQL, and the row that
 // records it, unless `hex_migrations` has it: another run recorded it while
-// this one waited for the lock. A push or a later migration that came
-// between is an error: this migration starts at what the tables were, and a
-// SQLite table made again has only the columns it knows (D480). The row is
+// this one waited for the lock. A push, a later migration or one that is not
+// among `<files>` that came between is an error: this migration starts at
+// what the tables were, and a SQLite table made again has only the columns it
+// knows (D480, D481). The row is
 // a statement of its own, as in
 // `Query.migrate`: the text of a file may end in the middle of a comment, or
 // without a `;`. Prints `row\tran` or `row\tskipped`.
@@ -1434,6 +1458,7 @@ let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sq
   let parts = head->String.split("\t")
   let key = parts->Array.at(1)->Option.getOr("")
   let name = parts->Array.at(2)->Option.getOr("")
+  let files = parts->Array.at(3)->Option.getOr("")->String.split("/")
   let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
   let find = `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`
   let pushes = `select count(*) from "hex_push" where "schema" = ${one}`
@@ -1447,6 +1472,11 @@ let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sq
     if ran->Array.includes(name) {
       Console.log("row\tskipped")
     } else {
+      switch ran->Array.find(one => !(files->Array.includes(one))) {
+      | Some(other) =>
+        return Error(refused(`the database ran ${other} meanwhile, which these files do not have`))
+      | None => ()
+      }
       switch ran->Array.at(-1) {
       | Some(last) if name < last =>
         return Error(refused(`the database ran ${last} meanwhile, which comes after it`))
@@ -1563,6 +1593,8 @@ struct Ran {
     /// Whether a statement of the section that failed ended its
     /// transaction: a part of it may have been kept.
     ended: bool,
+    /// Whether the connection was lost before the section was committed.
+    cut: bool,
 }
 
 impl Runner {
@@ -1652,6 +1684,7 @@ impl Runner {
             error: Some(message),
             unsure: false,
             ended: false,
+            cut: false,
         };
         let temp = match cli::TempDir::new("hex-db") {
             Ok(temp) => temp,
@@ -1695,6 +1728,7 @@ impl Runner {
             error: None,
             unsure: false,
             ended: false,
+            cut: false,
         };
         let mut lines = stdout.split('\n');
         while let Some(line) = lines.next() {
@@ -1707,6 +1741,8 @@ impl Runner {
                 ran.unsure = true;
             } else if line == "ended" {
                 ran.ended = true;
+            } else if line == "cut" {
+                ran.cut = true;
             } else if line == "done" {
                 ran.done += 1;
                 ran.rows.push(Vec::new());

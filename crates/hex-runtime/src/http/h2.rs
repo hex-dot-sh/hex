@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use mio::net::TcpStream;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -1139,7 +1139,7 @@ fn head_of(
 
 /// One HTTP/2 connection of the client, shared by the streams to its host.
 pub(crate) struct Client {
-    send: h2::client::SendRequest<Bytes>,
+    send: h2::client::SendRequest<Piece>,
     driver: Mutex<Driver>,
     registration: Arc<Registration>,
     dead: AtomicBool,
@@ -1147,7 +1147,7 @@ pub(crate) struct Client {
 
 /// Who drives the connection: a task while streams are in flight.
 struct Driver {
-    connection: Option<h2::client::Connection<Io, Bytes>>,
+    connection: Option<h2::client::Connection<Io, Piece>>,
     in_flight: usize,
     /// When the last stream ended, or the connection was opened.
     idle_since: Instant,
@@ -1207,7 +1207,7 @@ impl Client {
             .reset_stream_duration(REMEMBERED_FOR)
             .max_local_error_reset_streams(Some(MOST_LATE))
             .data_frame_budget(SMALL_FRAMES);
-        let handshake = block_on(builder.handshake::<_, Bytes>(io), deadline);
+        let handshake = block_on(builder.handshake::<_, Piece>(io), deadline);
         registration.forget_waiters();
         match handshake {
             Run::Done(Ok((send, connection))) => Some(Arc::new(Client {
@@ -1366,14 +1366,14 @@ impl Client {
         let body = Bytes::copy_from_slice(ask.body);
         let empty = body.is_empty();
         let limits = super::client::patience();
-        // The head within its time, then the body with no pause longer
-        // than the gap and no more than the limit (D121, R11).
+        // The body of the request with no pause longer than the gap, the head
+        // of the answer within its time after that, then the answer's body
+        // with no such pause and no more than the limit (D121, R11, D481).
         let exchange = async move {
-            let head_by = super::client::sooner(None, limits.head);
             let mut send = send.ready().await?;
-            let (response, stream) = send.send_request(request, empty)?;
-            Ok::<_, h2::Error>((response, stream, head_by))
+            send.send_request(request, empty)
         };
+        let until = |by: Instant| Some(ask.deadline.map_or(by, |d| d.min(by)));
         let peer = format!("{}:{}", ask.host, ask.port);
         let unanswered = |e: &h2::Error| {
             let closed = e.is_io() || (e.is_go_away() && e.is_remote());
@@ -1404,27 +1404,30 @@ impl Client {
                 return Err(Failed::Failed);
             }
         };
-        let (response, stream, head_by) = started;
-        let mut upload = Upload { stream, rest: body };
-        let head_deadline = match (ask.deadline, head_by) {
-            (Some(d), Some(h)) => Some(d.min(h)),
-            (d, h) => d.or(h),
-        };
-        let mut response = response;
+        let (mut response, stream) = started;
+        let mut upload = Upload::new(stream, body);
         let mut informational = 0;
-        // The answer, past the informational ones before it, such as 103
-        // Early Hints; none when those are too many.
-        let answer = std::future::poll_fn(|cx| {
-            upload.poll(cx);
-            while let Poll::Ready(Some(Ok(_))) = response.poll_informational(cx) {
-                informational += 1;
-                if informational > limits.informational {
-                    return Poll::Ready(Ok(None));
+        let answer = loop {
+            let by = until(upload.answer_by(limits));
+            // The answer, past the informational ones before it, such as 103
+            // Early Hints; none when those are too many.
+            let answer = std::future::poll_fn(|cx| {
+                upload.poll(cx);
+                while let Poll::Ready(Some(Ok(_))) = response.poll_informational(cx) {
+                    informational += 1;
+                    if informational > limits.informational {
+                        return Poll::Ready(Ok(None));
+                    }
                 }
+                Pin::new(&mut response).poll(cx).map_ok(Some)
+            });
+            match block_on(answer, by) {
+                // More of the body went out meanwhile.
+                Run::TimedOut if until(upload.answer_by(limits)) > by => {}
+                ended => break ended,
             }
-            Pin::new(&mut response).poll(cx).map_ok(Some)
-        });
-        let (parts, mut received) = match block_on(answer, head_deadline) {
+        };
+        let (parts, mut received) = match answer {
             Run::Done(Ok(Some(response))) => response.into_parts(),
             Run::Done(Ok(None)) => {
                 super::client::too_many_informational(limits.informational);
@@ -1447,16 +1450,19 @@ impl Client {
             }
         };
         let mut data = Vec::new();
+        let mut came = Instant::now();
         loop {
+            let by = until(came.max(upload.went()) + limits.gap);
             let part = std::future::poll_fn(|cx| {
                 // The server may answer as it reads.
                 upload.poll(cx);
                 received.poll_data(cx)
             });
-            let next = block_on(part, super::client::sooner(ask.deadline, limits.gap));
-            match next {
+            match block_on(part, by) {
+                Run::TimedOut if until(came.max(upload.went()) + limits.gap) > by => {}
                 Run::Done(None) => break,
                 Run::Done(Some(Ok(chunk))) => {
+                    came = Instant::now();
                     charge_io(chunk.len());
                     let _ = received.flow_control().release_capacity(chunk.len());
                     if data.len() + chunk.len() > limits.body {
@@ -1500,23 +1506,86 @@ impl Client {
     }
 }
 
+/// A part of the body of a request in the hands of `h2`, which tells how much
+/// of it has gone out.
+struct Piece {
+    bytes: Bytes,
+    out: Arc<Mutex<Out>>,
+}
+
+/// How much of the body that `h2` has did not go out yet.
+struct Out {
+    left: usize,
+    /// When something went out last, or the request did.
+    went: Instant,
+    /// The task that waits until nothing is left.
+    waker: Option<std::task::Waker>,
+}
+
+impl Buf for Piece {
+    fn remaining(&self) -> usize {
+        self.bytes.remaining()
+    }
+
+    fn chunk(&self) -> &[u8] {
+        self.bytes.chunk()
+    }
+
+    fn advance(&mut self, count: usize) {
+        self.bytes.advance(count);
+        let waker = {
+            let mut out = lock(&self.out);
+            out.left -= count;
+            out.went = Instant::now();
+            if out.left == 0 {
+                out.waker.take()
+            } else {
+                None
+            }
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
 /// The body of a request on its way, of which `h2` gets no more than the
-/// server has room for.
+/// server has room for, and the end only when all of it has gone out.
 ///
 /// A server may answer before it has read the body, and need not say that it
-/// wants no more of it (RFC 9113 §8.1). What `h2` had of it by then would
-/// keep the stream open for good, and a hundred of these the server from
-/// taking another; a reset does not always help, as `h2` 0.4 passes over what
-/// it is just writing. What has room goes out by itself, and a stream dropped
-/// with something left here is reset.
+/// wants no more of it (RFC 9113 §8.1). What is left of the body then keeps
+/// the stream open for good, and a hundred of these the server from taking
+/// another, unless the stream is reset. But `h2` 0.4 passes over the reset of
+/// a stream whose end it has, while it writes a part of it; what is left of
+/// that part goes back to its queue, for which the server may have no room any
+/// more: it can take room back (§6.9.2). So `h2` does not have the end as long
+/// as it has some of the body (D481).
 struct Upload {
-    stream: h2::SendStream<Bytes>,
+    stream: h2::SendStream<Piece>,
     rest: Bytes,
+    out: Arc<Mutex<Out>>,
+    /// When the end was handed on.
+    ended: Option<Instant>,
 }
 
 impl Upload {
-    /// Hands on what there is room for, and wakes `cx` when there is more.
-    /// An error shows in the answer.
+    /// The upload of `body` on `stream`, which has ended if `body` is empty.
+    fn new(stream: h2::SendStream<Piece>, body: Bytes) -> Upload {
+        let went = Instant::now();
+        Upload {
+            stream,
+            ended: body.is_empty().then_some(went),
+            rest: body,
+            out: Arc::new(Mutex::new(Out {
+                left: 0,
+                went,
+                waker: None,
+            })),
+        }
+    }
+
+    /// Hands on what there is room for, and the end after it, and wakes `cx`
+    /// when there is more to do. An error shows in the answer.
     fn poll(&mut self, cx: &mut Context<'_>) {
         while !self.rest.is_empty() {
             self.stream.reserve_capacity(self.rest.len());
@@ -1524,20 +1593,67 @@ impl Upload {
             if room == 0 {
                 match self.stream.poll_capacity(cx) {
                     Poll::Ready(Some(Ok(_))) => continue,
-                    Poll::Ready(_) => return self.rest.clear(),
+                    Poll::Ready(_) => return self.lost(),
                     Poll::Pending => return,
                 }
             }
             let part = self.rest.split_to(room);
-            if self.stream.send_data(part, self.rest.is_empty()).is_err() {
-                self.rest.clear();
+            if !self.hand_on(part, false) {
+                return self.lost();
             }
+        }
+        if self.ended.is_none() {
+            {
+                let mut out = lock(&self.out);
+                if out.left > 0 {
+                    out.waker = Some(cx.waker().clone());
+                    return;
+                }
+            }
+            self.end_it();
+        }
+    }
+
+    /// Gives `part` to `h2`; false when the stream takes no more.
+    fn hand_on(&mut self, bytes: Bytes, last: bool) -> bool {
+        lock(&self.out).left += bytes.len();
+        let out = self.out.clone();
+        self.stream.send_data(Piece { bytes, out }, last).is_ok()
+    }
+
+    fn end_it(&mut self) {
+        self.hand_on(Bytes::new(), true);
+        self.ended = Some(Instant::now());
+    }
+
+    /// The stream has ended, or the connection.
+    fn lost(&mut self) {
+        self.rest.clear();
+        self.ended = Some(Instant::now());
+    }
+
+    /// When something of the body went out last.
+    fn went(&self) -> Instant {
+        lock(&self.out).went
+    }
+
+    /// Until when the head of the answer must come, or more of the body go out
+    /// before it.
+    fn answer_by(&self, limits: &super::client::Patience) -> Instant {
+        match self.ended {
+            Some(at) => at + limits.head,
+            None => self.went() + limits.gap,
         }
     }
 
     /// The answer is whole: nobody asks for the rest of the body any more.
     fn end(mut self) {
-        if !self.rest.is_empty() {
+        if self.ended.is_some() {
+            return;
+        }
+        if self.rest.is_empty() && lock(&self.out).left == 0 {
+            self.end_it();
+        } else {
             self.stream.send_reset(h2::Reason::NO_ERROR);
         }
     }
@@ -2256,7 +2372,7 @@ mod tests {
     /// `answer` makes of its kind, flags, stream and length. So it can do
     /// what the server of `h2` does not.
     fn with_raw_server(
-        answer: impl Fn(u8, u8, u32, u32) -> Vec<u8> + Send + 'static,
+        mut answer: impl FnMut(u8, u8, u32, u32) -> Vec<u8> + Send + 'static,
         client: impl FnOnce(u16) + Send + 'static,
     ) {
         use std::io::{Read, Write};
@@ -2286,6 +2402,53 @@ mod tests {
             let _ = talk();
         });
         crate::sched::run(2, move || client(port)).unwrap();
+    }
+
+    #[test]
+    fn an_upload_that_loses_its_room_takes_no_place_of_others() {
+        // Attack round 25 (D481): `h2` had all of the body, and its end, as
+        // the server took back the room it had given (RFC 9113 §6.9.2) and
+        // answered. The one stream this server takes at a time was in use for
+        // good, and the next request waited for it until its time was up.
+        let room = |bytes: u32| {
+            let size = bytes.to_be_bytes();
+            let window = [&[0, 3, 0, 0, 0, 1, 0, 4][..], &size[..]].concat();
+            frame(4, 0, 0, &window)
+        };
+        let mut first = false;
+        let answer = move |kind: u8, flags: u8, stream: u32, _: u32| match kind {
+            // One stream at a time, and as much as it likes for all together.
+            4 if flags & 1 == 0 => {
+                let all = frame(8, 0, 0, &(1u32 << 30).to_be_bytes());
+                [room(0), all, frame(4, 1, 0, &[])].concat()
+            }
+            1 if flags & 1 == 1 => frame(1, 5, stream, &[0x88]),
+            1 => {
+                first = true;
+                room(2 << 20)
+            }
+            // As the first of the body comes: no room any more, and the whole
+            // answer, once the client has written what the socket takes.
+            0 if first => {
+                first = false;
+                std::thread::sleep(Duration::from_millis(20));
+                [room(0), frame(1, 5, stream, b"\x08\x03413")].concat()
+            }
+            _ => Vec::new(),
+        };
+        with_raw_server(answer, |port| {
+            let client = connect(port);
+            for size in [2_000_000, 1000, 1_000_000, 400_000, 1_500_000, 100_000] {
+                let large = vec![b'x'; size];
+                let mut ask = ask(port, "POST", "/", &large);
+                ask.deadline = Some(Instant::now() + Duration::from_secs(10));
+                let answer = client.exchange(&ask);
+                let status = answer.ok().map(|answer| answer.status);
+                assert_eq!(status, Some(413), "{size}: {:?}", crate::net::last());
+            }
+            let answer = client.exchange(&ask(port, "GET", "/", b""));
+            assert_eq!(answer.ok().unwrap().status, 200);
+        });
     }
 
     #[test]

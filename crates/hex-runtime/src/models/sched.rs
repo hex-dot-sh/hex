@@ -102,10 +102,9 @@ fn unwatched() -> Arc<Shared> {
 /// What the monitor does when it finds the worker with the slot `index`
 /// still in the call it saw last.
 fn look_once(shared: &Arc<Shared>, index: usize) {
-    let slot = &shared.slots[index].call;
-    let seen = slot.load(Ordering::Acquire);
+    let seen = shared.slots[index].call.load(Ordering::Acquire);
     if seen != 0 && seen != REPLACED {
-        shared.replace(slot, seen);
+        shared.relieve(index, seen);
     }
 }
 
@@ -133,6 +132,47 @@ fn a_spare_runs_the_tasks_behind_a_long_call() {
                     done = ran.1.wait(done).unwrap();
                 }
             }));
+        })
+        .unwrap();
+    });
+}
+
+/// What the worker in a long call would run next is in the queues of all once
+/// the monitor has seen the call, also when that has woken a task and while a
+/// spare looks for one (D481).
+#[test]
+fn a_long_call_leaves_no_task_in_its_worker() {
+    model(2, || {
+        run(1, || {
+            let shared = unwatched();
+            let ran = Arc::new(AtomicUsize::new(0));
+            let (runs, here) = (ran.clone(), Arc::new(Mutex::new(None::<Waker>)));
+            let (waits, me) = (here.clone(), Waker::current().unwrap());
+            spawn(move || {
+                *waits.lock().unwrap() = Waker::current();
+                me.wake();
+                crate::task::park();
+                runs.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+            while here.lock().unwrap().is_none() {
+                crate::task::park();
+            }
+            let runs = ran.clone();
+            spawn(move || {
+                runs.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+            let left = shared.clone();
+            crate::task::call_on_worker(Box::new(move || {
+                here.lock().unwrap().take().unwrap().wake();
+                elsewhere(move || look_once(&shared, 0)).join().unwrap();
+                assert_eq!(left.stealers[0].len(), 0);
+                assert!(left.slots[0].next.load(Ordering::Acquire).is_null());
+            }));
+            while ran.load(Ordering::Relaxed) < 2 {
+                crate::task::yield_now();
+            }
         })
         .unwrap();
     });
