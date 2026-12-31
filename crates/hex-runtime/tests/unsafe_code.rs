@@ -35,6 +35,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "signal",
             "sqlite",
             "sqlite_lock",
+            "sqlite_shared",
             "stats",
             "string",
             "system",

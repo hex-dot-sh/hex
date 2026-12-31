@@ -17,7 +17,9 @@
 //!
 //! - It gathers the sections of one name, and tells their start and their
 //!   end to code that asks ([`Object::gathered`]): a table to which every
-//!   file adds. Such a section is the library's too.
+//!   file adds. Such a section is the library's too. The Rust code that adds
+//!   to one is linked though nothing asks for it by name, as in a program
+//!   that rustc links ([`Object::adds`]).
 //! - On Linux it keeps one group of sections of each name, as C++ writes the
 //!   same template in many files ([`Is::Group`]).
 //!
@@ -29,7 +31,8 @@
 //!   there is one in a program: the runtime's.
 //! - SQLite guards a file by locks that are the process's, and two of it
 //!   undo each other's. So there is one, the runtime's, unless the crate
-//!   asks its own for more than that has ([`without_sqlite`]).
+//!   asks its own for more than that has ([`without_sqlite`]). A crate opens
+//!   its databases there with a function of its own ([`SQLITE`]).
 //! - The environment. Rust's standard library has a lock for it, of which
 //!   each crate has one, so what sets a variable is a function of the
 //!   runtime that needs none ([`ENVIRONMENT`]).
@@ -44,7 +47,7 @@
 //! the names that are asked for.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use object::read::archive::ArchiveFile;
@@ -56,7 +59,7 @@ const EXPORT: &[u8] = b"hex_export_";
 
 /// The functions of the runtime that `hex-ffi` calls, from inside the
 /// library of the crate.
-const RUNTIME: [&str; 12] = [
+const RUNTIME: [&str; 13] = [
     "hex_alloc",
     "hex_alloc_heap",
     "hex_dec",
@@ -68,6 +71,7 @@ const RUNTIME: [&str; 12] = [
     "hex_native_panic",
     "hex_native_drop_panic",
     "hex_native_placeholder",
+    "hex_native_ready",
     "hex_blocking",
 ];
 
@@ -79,6 +83,18 @@ const ENVIRONMENT: [(&str, &str); 3] = [
     ("unsetenv", "hex_unsetenv"),
     ("putenv", "hex_putenv"),
 ];
+
+/// What a crate that uses the runtime's SQLite calls instead, with its number
+/// at the end where there is one ([`own_objects`]): it has databases in
+/// memory of its own (`crates/hex-runtime/src/sqlite_shared.rs`).
+const SQLITE: [(&str, &str); 3] = [
+    ("sqlite3_open", "hex_sqlite3_open_#"),
+    ("sqlite3_open_v2", "hex_sqlite3_open_v2_#"),
+    ("hex_native_ready", "hex_native_ready_sqlite"),
+];
+
+/// How many crates the runtime has such functions for.
+const SQLITE_CRATES: usize = 16;
 
 /// The functions that give out memory in C and free it.
 const MALLOC: [&str; 14] = [
@@ -98,17 +114,23 @@ const MALLOC: [&str; 14] = [
     "malloc_usable_size",
 ];
 
-/// The same in C++: `operator new`, `new[]`, `delete` and `delete[]`.
-const NEW: [&[u8]; 4] = [b"_Znw", b"_Zna", b"_Zdl", b"_Zda"];
+/// The same in C++, and what they are called there.
+const NEW: [(&[u8], &str); 4] = [
+    (b"_Znw", "operator new"),
+    (b"_Zna", "operator new[]"),
+    (b"_Zdl", "operator delete"),
+    (b"_Zda", "operator delete[]"),
+];
 
 /// The function that finds what to run when a panic unwinds (D379). In an
 /// object for macOS it gives way to the runtime's, which does the same.
 const PERSONALITY: &[u8] = b"rust_eh_personality";
 
-/// Whether `name`, as C has it, is the whole program's, also when a library
-/// defines it.
-fn shared(name: &[u8]) -> bool {
-    MALLOC.iter().any(|m| m.as_bytes() == name) || NEW.iter().any(|new| name.starts_with(new))
+/// The function `name`, as C has it, as people know it, if it is the whole
+/// program's also when a library defines it.
+fn shared(name: &[u8]) -> Option<&'static str> {
+    let new = || (NEW.iter()).find(|(new, _)| name.starts_with(new));
+    (MALLOC.iter().find(|m| m.as_bytes() == name).copied()).or_else(|| new().map(|(_, new)| *new))
 }
 
 /// The names of the native functions that the objects `program` call.
@@ -148,16 +170,19 @@ pub(crate) fn sqlite_functions(archive: &[u8]) -> Result<HashSet<Vec<u8>>, Strin
 }
 
 /// The objects of the library `archive` that the functions `called` need,
-/// in which every name of the library's own ends in `suffix`. `sqlite` gives
-/// the functions that the runtime's SQLite has.
+/// in which every name of the library's own ends in `.hex` and `number`, that
+/// of the library. `sqlite` gives the functions that the runtime's SQLite
+/// has.
 pub(crate) fn own_objects(
     archive: &[u8],
     called: &HashSet<Vec<u8>>,
-    suffix: &str,
+    number: usize,
     sqlite: impl FnOnce() -> Result<HashSet<Vec<u8>>, String>,
 ) -> Result<Own, String> {
     let said = |e: object::Error| e.to_string();
+    let suffix = &format!(".hex{number}");
     let mut objects = Vec::new();
+    let mut imports = Vec::new();
     for member in ArchiveFile::parse(archive).map_err(said)?.members() {
         let member = member.map_err(said)?;
         let data = member.data(archive).map_err(said)?;
@@ -169,11 +194,17 @@ pub(crate) fn own_objects(
             ));
         }
         // Not only objects: rustc puts its metadata in an archive too.
-        objects.extend(Object::read(data)?.filter(|object| !object.is_mimalloc_for_macos()));
+        if let Some(names) = imported(data)? {
+            imports.push((names, data));
+        } else if let Some(mut object) = Object::read(data)? {
+            object.rust = (member.name().windows(7)).any(|end| end == b".rcgu.o");
+            if !object.is_mimalloc_for_macos() {
+                objects.push(object);
+            }
+        }
     }
     without_sqlite(&mut objects, sqlite)?;
     let owner = owners(&objects)?;
-    let taken = taken(&objects, &owner, called);
     // The sections whose start or end some object asks for.
     let mut gathered = HashSet::new();
     for object in &objects {
@@ -181,35 +212,68 @@ pub(crate) fn own_objects(
         let asked = used.filter(|s| !owner.contains_key(s.name));
         gathered.extend(asked.filter_map(|s| object.gathered(s.name).map(|(_, section)| section)));
     }
+    let taken = taken(&objects, &owner, called, &gathered);
+    let taken: Vec<&Object> = (objects.iter().zip(taken))
+        .filter_map(|(object, taken)| taken.then_some(object))
+        .collect();
+    let on_windows = |object: &Object| matches!(object.table, Table::Coff { .. });
+    let uses = |of: &str| {
+        taken.iter().any(|object| {
+            let used = object.symbols.iter().filter(|s| s.is == Is::Used);
+            used.filter(|s| !owner.contains_key(s.name))
+                .any(|s| object.plain(s.name).starts_with(of.as_bytes()))
+        })
+    };
+    let sqlite = uses("sqlite3_");
+    if sqlite && number >= SQLITE_CRATES {
+        return Err(format!(
+            "it uses SQLite, which only the first {SQLITE_CRATES} native crates of a program can"
+        ));
+    }
     let symbol = |object: &Object, symbol: &Symbol| {
         let (name, plain) = (symbol.name, object.plain(symbol.name));
         if symbol.is == Is::Group || owner.contains_key(name) {
             let one = plain.starts_with(EXPORT)
-                || shared(plain)
+                || shared(plain).is_some()
                 || object.is_for_macos() && plain == PERSONALITY;
-            return (!one).then(|| [name, suffix.as_bytes()].concat());
+            // A name for Linux may have a version, which stays at its end.
+            let (name, version) = name.split_at(object.base(name).len());
+            return (!one).then(|| [name, suffix.as_bytes(), version].concat());
         }
         if let Some((before, section)) = object.gathered(name) {
-            return Some([before, &object.own_section(section, suffix)].concat());
+            let own = object.own_section(&section, suffix, &gathered);
+            // A segment alone has no section after its `$`.
+            let own = own.strip_suffix(b"$").unwrap_or(&own);
+            return Some([before, own].concat());
         }
-        let (_, ours) = (ENVIRONMENT.iter())
-            .filter(|_| !matches!(object.table, Table::Coff { .. }))
-            .find(|(c, _)| c.as_bytes() == plain)?;
+        let instead = (ENVIRONMENT.iter().filter(|_| !on_windows(object)))
+            .chain(SQLITE.iter().filter(|_| sqlite));
+        let (_, ours) = instead.into_iter().find(|(c, _)| c.as_bytes() == plain)?;
+        let ours = ours.replace('#', &number.to_string());
         Some([&name[..name.len() - plain.len()], ours.as_bytes()].concat())
     };
     let section = |object: &Object, section: &[u8]| {
-        let own = match object.table {
-            Table::Coff { .. } => is_ordered(section),
-            _ => gathered.contains(section),
-        };
-        own.then(|| object.own_section(section, suffix))
+        let own = object.own_section(section, suffix, &gathered);
+        (own != section).then_some(own)
     };
-    let taken = || (objects.iter().zip(&taken)).filter(|(_, taken)| **taken);
+    let strong = taken.iter().flat_map(|object| {
+        let defined = object
+            .symbols
+            .iter()
+            .filter(|s| s.is == Is::Defined && !s.weak);
+        defined.filter_map(|s| shared(object.plain(s.name)))
+    });
     Ok(Own {
-        malloc: taken().any(|(object, _)| object.defines(b"malloc")),
-        objects: taken()
-            .map(|(object, _)| object.renamed(|s| symbol(object, s), |s| section(object, s)))
+        shared: strong.collect(),
+        by_name: uses("getsect") || uses("getseg"),
+        sections: (taken.iter().flat_map(|object| object.sections.iter()))
+            .filter(|(name, _)| !is_compilers(name))
+            .map(|(name, _)| String::from_utf8_lossy(name).replace('$', ","))
             .collect(),
+        objects: (taken.iter())
+            .map(|object| object.renamed(|s| symbol(object, s), |s| section(object, s)))
+            .collect(),
+        imports: (!imports.is_empty()).then(|| archive_of_imports(&imports)),
     })
 }
 
@@ -217,8 +281,73 @@ pub(crate) fn own_objects(
 #[derive(Debug)]
 pub(crate) struct Own {
     pub(crate) objects: Vec<Vec<u8>>,
-    /// Whether it has a `malloc` for the whole program.
-    pub(crate) malloc: bool,
+    /// The functions it has for the whole program, such as `malloc`.
+    pub(crate) shared: BTreeSet<&'static str>,
+    /// Whether it asks macOS for sections by their names while it runs.
+    pub(crate) by_name: bool,
+    /// Its sections on macOS that no compiler writes: `__DATA,plugs`.
+    pub(crate) sections: BTreeSet<String>,
+    /// A library of what stands for the functions of Windows it calls.
+    pub(crate) imports: Option<Vec<u8>>,
+}
+
+/// The names in the member `data` of a library, if that stands for a function
+/// of a DLL: it is part of one table with the others of its library, which a
+/// linker finds by the archive that they are in.
+fn imported(data: &[u8]) -> Result<Option<Vec<Vec<u8>>>, String> {
+    use object::read::coff::ImportFile;
+
+    match FileKind::parse(data) {
+        Ok(FileKind::CoffImport) => {
+            let file = ImportFile::parse(data).map_err(|e| e.to_string())?;
+            let name = file.symbol().to_vec();
+            Ok(Some(vec![[b"__imp_", name.as_slice()].concat(), name]))
+        }
+        Ok(FileKind::Coff | FileKind::CoffBig) => {
+            let object = Object::read(data)?;
+            Ok(object.filter(Object::is_import).map(|object| {
+                let defined = object.symbols.iter().filter(|s| s.is != Is::Used);
+                defined.map(|s| s.name.to_vec()).collect()
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A library of `members`, each with the names in it, and the list of these
+/// that a linker looks in.
+fn archive_of_imports(members: &[(Vec<Vec<u8>>, &[u8])]) -> Vec<u8> {
+    let put = |out: &mut Vec<u8>, name: &str, data: &[u8]| {
+        // Its name, date, owner, group, mode and size.
+        let size = data.len();
+        out.extend(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 644).bytes());
+        out.extend(data);
+        out.resize(out.len().next_multiple_of(2), b'\n');
+    };
+    let names: usize = members
+        .iter()
+        .flat_map(|(names, _)| names)
+        .map(Vec::len)
+        .sum();
+    let count = members.iter().map(|(names, _)| names.len()).sum::<usize>();
+    // The mark of an archive, the list's header, and the list.
+    let list = 4 + 4 * count + names + count;
+    let mut at = 8 + 60 + list.next_multiple_of(2);
+    let mut index = (count as u32).to_be_bytes().to_vec();
+    for (names, data) in members {
+        index.extend(names.iter().flat_map(|_| (at as u32).to_be_bytes()));
+        at += 60 + data.len().next_multiple_of(2);
+    }
+    for name in members.iter().flat_map(|(names, _)| names) {
+        index.extend(name);
+        index.push(0);
+    }
+    let mut out = b"!<arch>\n".to_vec();
+    put(&mut out, "/", &index);
+    for (i, (_, data)) in members.iter().enumerate() {
+        put(&mut out, &format!("{i}.o/"), data);
+    }
+    out
 }
 
 /// Leaves SQLite out of `objects` if the runtime's has all that the others
@@ -256,13 +385,15 @@ fn owners<'a>(objects: &[Object<'a>]) -> Result<HashMap<&'a [u8], (usize, Is)>, 
             if !matches!(symbol.is, Is::Defined | Is::Common) {
                 continue;
             }
-            match owner.entry(symbol.name) {
-                Entry::Vacant(entry) => {
-                    entry.insert((i, symbol.is));
-                }
-                Entry::Occupied(mut entry) => {
-                    if entry.get().1 == Is::Common && symbol.is == Is::Defined {
+            for name in object.answers(symbol.name) {
+                match owner.entry(name) {
+                    Entry::Vacant(entry) => {
                         entry.insert((i, symbol.is));
+                    }
+                    Entry::Occupied(mut entry) => {
+                        if entry.get().1 == Is::Common && symbol.is == Is::Defined {
+                            entry.insert((i, symbol.is));
+                        }
                     }
                 }
             }
@@ -280,34 +411,26 @@ fn owners<'a>(objects: &[Object<'a>]) -> Result<HashMap<&'a [u8], (usize, Is)>, 
 
 /// Which of `objects` a linker takes out of their library for `called`: each
 /// one that defines a name which is asked for and which none taken before it
-/// has. Data that no object taken so far fills is asked for as well.
-fn taken(
-    objects: &[Object],
+/// has. Data that no object taken so far fills is asked for as well. Rust code
+/// that adds to one of the tables `gathered` is taken as it is.
+fn taken<'a>(
+    objects: &[Object<'a>],
     owner: &HashMap<&[u8], (usize, Is)>,
-    called: &HashSet<Vec<u8>>,
+    called: &'a HashSet<Vec<u8>>,
+    gathered: &HashSet<Vec<u8>>,
 ) -> Vec<bool> {
     let mut taken = vec![false; objects.len()];
     let mut has: HashMap<&[u8], Is> = HashMap::new();
     let mut first: Vec<&[u8]> = called.iter().map(Vec::as_slice).collect();
     first.sort_unstable();
     let mut asked: VecDeque<(&[u8], Is)> = first.into_iter().map(|n| (n, Is::Used)).collect();
-    while let Some((name, how)) = asked.pop_front() {
-        let Some(&(i, is)) = owner.get(name) else {
-            continue;
-        };
-        let enough = match has.get(name) {
-            Some(Is::Defined) => true,
-            Some(_) => how == Is::Used,
-            None => false,
-        };
-        if enough || taken[i] || how == Is::Common && is == Is::Common {
-            continue;
-        }
+    let mut take = |i: usize, has: &mut HashMap<&'a [u8], Is>, asked: &mut VecDeque<_>| {
         taken[i] = true;
         for symbol in &objects[i].symbols {
             match symbol.is {
                 Is::Defined => {
-                    has.insert(symbol.name, Is::Defined);
+                    let answers = objects[i].answers(symbol.name);
+                    has.extend(answers.map(|name| (name, Is::Defined)));
                 }
                 Is::Common => {
                     has.entry(symbol.name).or_insert(Is::Common);
@@ -317,19 +440,36 @@ fn taken(
                 Is::Group => {}
             }
         }
+    };
+    for (i, object) in objects.iter().enumerate() {
+        if object.rust && object.adds(gathered) {
+            take(i, &mut has, &mut asked);
+        }
+    }
+    while let Some((name, how)) = asked.pop_front() {
+        let Some(&(i, is)) = owner.get(name) else {
+            continue;
+        };
+        let enough = match has.get(name) {
+            Some(Is::Defined) => true,
+            Some(_) => how == Is::Used,
+            None => false,
+        };
+        if !enough && !(how == Is::Common && is == Is::Common) {
+            take(i, &mut has, &mut asked);
+        }
     }
     taken
 }
 
-/// Whether a linker for Windows puts the section `name` in order among
-/// others by what is after its `$`, and it is none that compilers write: so
-/// a program there makes a table to which every file adds.
-fn is_ordered(name: &[u8]) -> bool {
-    const KNOWN: [&[u8]; 24] = [
+/// What a section `name` for Windows is called for the library whose names
+/// end in `word`, if the linker puts it in order among others by what is
+/// after its `$`: so a program there makes a table to which every file adds,
+/// with a start and an end in sections of their own.
+fn ordered(name: &[u8], word: &str) -> Option<Vec<u8>> {
+    /// What compilers and the C library put in order for the whole program.
+    const KNOWN: [&[u8]; 21] = [
         b".text",
-        b".data",
-        b".rdata",
-        b".bss",
         b".pdata",
         b".xdata",
         b".CRT",
@@ -351,8 +491,76 @@ fn is_ordered(name: &[u8]) -> bool {
         b".eh_frame",
         b".gcc_except_table",
     ];
-    let of = name.iter().position(|b| *b == b'$').map(|at| &name[..at]);
-    of.is_some_and(|of| !of.is_empty() && !KNOWN.contains(&of))
+    let at = name.iter().position(|b| *b == b'$').filter(|at| *at > 0)?;
+    let (of, order) = name.split_at(at);
+    match of {
+        // Compilers write these too, and only the order within a library
+        // matters to them.
+        b".data" | b".rdata" | b".bss" => {
+            Some([of, b"$", word.as_bytes(), b"_", &order[1..]].concat())
+        }
+        _ if KNOWN.contains(&of) => None,
+        _ => Some([of, word.as_bytes(), order].concat()),
+    }
+}
+
+/// Whether compilers and linkers for macOS have a section `name` of their
+/// own, `__DATA$__const` with its segment: it is the whole program's. The
+/// segment alone, `__DATA$`, is too.
+fn is_compilers(name: &[u8]) -> bool {
+    const SEGMENTS: [&[u8]; 12] = [
+        b"__TEXT",
+        b"__TEXT_EXEC",
+        b"__DATA",
+        b"__DATA_CONST",
+        b"__DATA_DIRTY",
+        b"__AUTH",
+        b"__AUTH_CONST",
+        b"__LD",
+        b"__LINKEDIT",
+        b"__OBJC",
+        b"__DWARF",
+        b"__LLVM",
+    ];
+    const SECTIONS: [&[u8]; 28] = [
+        b"",
+        b"__text",
+        b"__const",
+        b"__static_const",
+        b"__data",
+        b"__static_data",
+        b"__bss",
+        b"__common",
+        b"__cstring",
+        b"__ustring",
+        b"__cfstring",
+        b"__literal4",
+        b"__literal8",
+        b"__literal16",
+        b"__eh_frame",
+        b"__compact_unwind",
+        b"__unwind_info",
+        b"__gcc_except_tab",
+        b"__mod_init_func",
+        b"__mod_term_func",
+        b"__init_offsets",
+        b"__got",
+        b"__auth_got",
+        b"__stubs",
+        b"__auth_stubs",
+        b"__stub_helper",
+        b"__la_symbol_ptr",
+        b"__nl_symbol_ptr",
+    ];
+    /// Those of a language, with many names.
+    const STARTS: [&[u8]; 3] = [b"__thread_", b"__objc_", b"__swift5_"];
+    let at = name.iter().position(|b| *b == b'$').unwrap_or(name.len());
+    let (segment, section) = (&name[..at], name.get(at + 1..).unwrap_or_default());
+    segment.is_empty()
+        || matches!(segment, b"__DWARF" | b"__LLVM" | b"__LD")
+        || SEGMENTS.contains(&segment)
+            && (SECTIONS.contains(&section)
+                || STARTS.iter().any(|start| section.starts_with(start)))
 }
 
 /// An object file, and the names in it that a linker sees.
@@ -363,6 +571,8 @@ struct Object<'a> {
     /// segment, and where the object says it.
     sections: Vec<(Vec<u8>, usize)>,
     table: Table,
+    /// Whether rustc made it of Rust code.
+    rust: bool,
 }
 
 struct Symbol<'a> {
@@ -370,6 +580,8 @@ struct Symbol<'a> {
     /// Where the object says which name it is.
     at: usize,
     is: Is,
+    /// Whether another object may define it too.
+    weak: bool,
 }
 
 /// What a name is in an object.
@@ -421,7 +633,7 @@ impl<'a> Object<'a> {
     fn elf(data: &'a [u8]) -> object::Result<Option<Object<'a>>> {
         use object::elf::{
             FileHeader64, SectionHeader64, Sym64, SHN_COMMON, SHN_UNDEF, SHT_GROUP, SHT_SYMTAB,
-            STB_LOCAL,
+            STB_LOCAL, STB_WEAK,
         };
         use object::read::elf::{FileHeader, SectionHeader, Sym};
         use object::Endianness;
@@ -454,6 +666,7 @@ impl<'a> Object<'a> {
                     name: symbol.name(endian, table.strings())?,
                     at: start + i.0 * size_of::<Sym64<Endianness>>(),
                     is,
+                    weak: symbol.st_bind() == STB_WEAK,
                 });
             }
         }
@@ -477,6 +690,7 @@ impl<'a> Object<'a> {
             data,
             symbols,
             sections: named,
+            rust: false,
             table: Table::Elf {
                 names,
                 section,
@@ -491,7 +705,7 @@ impl<'a> Object<'a> {
     fn macho(data: &'a [u8]) -> object::Result<Option<Object<'a>>> {
         use object::macho::{
             MachHeader64, Nlist64, Section64, SegmentCommand64, LC_SYMTAB, N_EXT, N_STAB, N_TYPE,
-            N_UNDF,
+            N_UNDF, N_WEAK_DEF,
         };
         use object::read::macho::{MachHeader, Nlist};
         use object::Endianness;
@@ -539,6 +753,7 @@ impl<'a> Object<'a> {
                         // Its size.
                         (true, _) => Is::Common,
                     },
+                    weak: symbol.n_desc(endian).0 & N_WEAK_DEF.0 != 0,
                 });
             }
             let from = symtab.stroff.get(endian) as usize;
@@ -546,6 +761,7 @@ impl<'a> Object<'a> {
                 data,
                 symbols,
                 sections,
+                rust: false,
                 table: Table::MachO {
                     names: from..from + symtab.strsize.get(endian) as usize,
                     command: command_at,
@@ -570,14 +786,8 @@ impl<'a> Object<'a> {
         let mut after = 0;
         let header = H::parse(data, &mut after)?;
         let table = header.symbols(data)?;
-        // What stands for a function of a DLL is part of one table with the
-        // others of its library, which the linker finds by the archive that
-        // they are in.
         let mut sections = Vec::new();
         for (i, section) in header.sections(data, after)?.iter().enumerate() {
-            if section.name.starts_with(b".idata") {
-                return Ok(None);
-            }
             let name = section.name(table.strings())?;
             let at = after as usize + i * size_of::<ImageSectionHeader>();
             sections.push((name.to_vec(), at));
@@ -596,6 +806,7 @@ impl<'a> Object<'a> {
                         // Its size.
                         (false, _) => Is::Common,
                     },
+                    weak,
                 });
             }
         }
@@ -607,6 +818,7 @@ impl<'a> Object<'a> {
             data,
             symbols,
             sections,
+            rust: false,
             table: Table::Coff {
                 symbols: start..end,
                 names: end..data.len().min(end + length as usize),
@@ -643,76 +855,113 @@ impl<'a> Object<'a> {
         (self.symbols.iter()).any(|s| s.is == Is::Defined && self.plain(s.name) == name)
     }
 
+    /// Whether this stands for a function of a DLL ([`imported`]).
+    fn is_import(&self) -> bool {
+        (self.sections.iter()).any(|(name, _)| name.starts_with(b".idata"))
+    }
+
+    /// `name` without a version, which a name for Linux may have at its end:
+    /// `f` of `f@@V2`.
+    fn base<'n>(&self, name: &'n [u8]) -> &'n [u8] {
+        let at = match self.table {
+            Table::Elf { .. } => name.iter().position(|b| *b == b'@'),
+            _ => None,
+        };
+        &name[..at.unwrap_or(name.len())]
+    }
+
+    /// The names that a linker takes the definition `name` for: `f@@V2` is
+    /// what `f` alone means.
+    fn answers<'n>(&self, name: &'n [u8]) -> impl Iterator<Item = &'n [u8]> {
+        let base = self.base(name);
+        let alone = name[base.len()..].starts_with(b"@@").then_some(base);
+        std::iter::once(name).chain(alone)
+    }
+
+    /// Whether this adds to one of the tables `gathered`, or to those of the
+    /// functions that run when a program starts and ends.
+    fn adds(&self, gathered: &HashSet<Vec<u8>>) -> bool {
+        const STARTS: [&[u8]; 8] = [
+            b".init_array",
+            b".fini_array",
+            b".preinit_array",
+            b".ctors",
+            b".dtors",
+            b".CRT$X",
+            b"__DATA$__mod_init_func",
+            b"__DATA$__mod_term_func",
+        ];
+        (self.sections.iter()).any(|(name, _)| {
+            gathered.contains(name) || STARTS.iter().any(|start| name.starts_with(start))
+        })
+    }
+
     /// The section whose start or end the name `name` is, as a linker gives
     /// it, and what comes before the section in it: `plugs` of
-    /// `__start_plugs`. A section that compilers write is the whole
-    /// program's. On Windows a table has its start and end in sections of
-    /// its own ([`is_ordered`]).
-    fn gathered<'n>(&self, name: &'n [u8]) -> Option<(&'n [u8], &'n [u8])> {
+    /// `__start_plugs`. A segment of macOS alone is `__PLUGS$`. A section
+    /// that compilers write is the whole program's. On Windows a table has
+    /// its start and end in sections of its own ([`ordered`]).
+    fn gathered(&self, name: &'a [u8]) -> Option<(&'a [u8], Vec<u8>)> {
         let starts: &[&[u8]] = match self.table {
             Table::Elf { .. } => &[b"__start_", b"__stop_"],
-            Table::MachO { .. } => &[b"section$start$", b"section$end$"],
+            Table::MachO { .. } => &[
+                b"section$start$",
+                b"section$end$",
+                b"segment$start$",
+                b"segment$end$",
+            ],
             Table::Coff { .. } => &[],
         };
         let before = starts.iter().find(|before| name.starts_with(before))?;
         let (before, section) = name.split_at(before.len());
+        let mut section = section.to_vec();
         let known = match self.table {
             Table::MachO { .. } => {
-                let at = section.iter().position(|b| *b == b'$')?;
-                const KNOWN: [&[u8]; 20] = [
-                    b"__text",
-                    b"__const",
-                    b"__data",
-                    b"__bss",
-                    b"__common",
-                    b"__cstring",
-                    b"__ustring",
-                    b"__cfstring",
-                    b"__literal",
-                    b"__eh_frame",
-                    b"__compact_unwind",
-                    b"__unwind_info",
-                    b"__gcc_except_tab",
-                    b"__mod_init_func",
-                    b"__mod_term_func",
-                    b"__thread_",
-                    b"__objc_",
-                    b"__swift5_",
-                    b"__got",
-                    b"__stubs",
-                ];
-                KNOWN
-                    .iter()
-                    .any(|known| section[at + 1..].starts_with(known))
+                if before.starts_with(b"segment") {
+                    section.push(b'$');
+                }
+                is_compilers(&section)
             }
             _ => section.is_empty(),
         };
         (!known).then_some((before, section))
     }
 
-    /// The name of the section `name` when it is the library's of `suffix`:
-    /// one that a linker still takes for the start of a table.
-    fn own_section(&self, name: &[u8], suffix: &str) -> Vec<u8> {
+    /// The name of the section `name` for the library whose names end in
+    /// `suffix`: another one if it is part of a table of `gathered`, and one
+    /// that a linker still takes for the start of a table.
+    fn own_section(&self, name: &[u8], suffix: &str, gathered: &HashSet<Vec<u8>>) -> Vec<u8> {
         let word = suffix.replace('.', "_");
-        match self.table {
-            Table::Elf { .. } => [name, word.as_bytes()].concat(),
-            Table::Coff { .. } => {
-                let at = name.iter().position(|b| *b == b'$').unwrap_or(name.len());
-                [&name[..at], word.as_bytes(), &name[at..]].concat()
+        let own = match self.table {
+            Table::Elf { .. } => {
+                (gathered.contains(name)).then(|| [name, word.as_bytes()].concat())
             }
-            // Room for 16 bytes.
+            Table::Coff { .. } => ordered(name, &word),
             Table::MachO { .. } => {
-                let at = name.iter().position(|b| *b == b'$').map_or(0, |at| at + 1);
-                let (segment, section) = name.split_at(at);
-                if section.len() + word.len() <= 16 {
-                    return [name, word.as_bytes()].concat();
-                }
-                let hash = (section.iter()).fold(0x811C_9DC5_u32, |hash, b| {
-                    (hash ^ u32::from(*b)).wrapping_mul(0x0100_0193)
-                });
-                [segment, format!("{hash:08x}{word}").as_bytes()].concat()
+                // Room for 16 bytes.
+                let own = |name: &[u8]| {
+                    if name.len() + word.len() <= 16 {
+                        return [name, word.as_bytes()].concat();
+                    }
+                    let hash = (name.iter()).fold(0x811C_9DC5_u32, |hash, b| {
+                        (hash ^ u32::from(*b)).wrapping_mul(0x0100_0193)
+                    });
+                    format!("{hash:08x}{word}").into_bytes()
+                };
+                let at = name.iter().position(|b| *b == b'$').unwrap_or(name.len());
+                let (segment, section) = (&name[..at], &name[at..]);
+                let segment = match gathered.contains(&name[..name.len().min(at + 1)]) {
+                    true => own(segment),
+                    false => segment.to_vec(),
+                };
+                let section = match section.len() > 1 && gathered.contains(name) {
+                    true => [b"$", own(&section[1..]).as_slice()].concat(),
+                    false => section.to_vec(),
+                };
+                Some([segment, section].concat())
             }
-        }
+        };
+        own.unwrap_or_else(|| name.to_vec())
     }
 
     /// The object with the names that `symbol` and `section` give, where
@@ -772,6 +1021,11 @@ impl<'a> Object<'a> {
                 for (at, name) in &sections {
                     let name = others.as_mut().unwrap_or(&mut names).add(name);
                     put(&mut out, *at, &name.to_le_bytes());
+                    // `sh_flags`: the linker leaves out what no code asks
+                    // for, and lld goes by the names only when it is told.
+                    let kept = object::elf::SHF_GNU_RETAIN.0 as u32;
+                    let flags = u32::from_le_bytes(self.data[at + 8..at + 12].try_into().unwrap());
+                    put(&mut out, at + 8, &(flags | kept).to_le_bytes());
                 }
                 place(&mut out, *section, names);
                 if let (Some((_, header)), Some(others)) = (apart, others) {
@@ -782,11 +1036,14 @@ impl<'a> Object<'a> {
                 for (at, name) in changed {
                     put(&mut out, at, &name.to_le_bytes());
                 }
+                // The section, then its segment.
                 for (at, name) in sections {
-                    let from = name.iter().position(|b| *b == b'$').map_or(0, |at| at + 1);
-                    let mut field = name[from..].to_vec();
-                    field.resize(16, 0);
-                    put(&mut out, at, &field);
+                    let end = name.iter().position(|b| *b == b'$').unwrap_or(0);
+                    for (at, field) in [(at, &name[end + 1..]), (at + 16, &name[..end])] {
+                        let mut field = field.to_vec();
+                        field.resize(16, 0);
+                        put(&mut out, at, &field);
+                    }
                 }
                 // `stroff`, then `strsize`.
                 let (at, size) = names.append(&mut out);
@@ -916,10 +1173,16 @@ mod tests {
     }
 
     fn archive_of(objects: &[Vec<u8>]) -> Vec<u8> {
+        let named: Vec<(&str, &Vec<u8>)> = objects.iter().map(|o| ("a.o", o)).collect();
+        archive_of_named(&named)
+    }
+
+    fn archive_of_named(objects: &[(&str, &Vec<u8>)]) -> Vec<u8> {
         let mut archive = b"!<arch>\n".to_vec();
-        for object in objects {
-            archive.extend(format!("{:<48}{:<10}`\n", "a.o/", object.len()).bytes());
-            archive.extend(object);
+        for (name, object) in objects {
+            archive.extend(format!("{:<48}{:<10}`\n", format!("{name}/"), object.len()).bytes());
+            archive.extend(*object);
+            archive.resize(archive.len().next_multiple_of(2), b'\n');
         }
         archive
     }
@@ -960,28 +1223,29 @@ mod tests {
         ]);
         let program = [elf_of(&["main", "?hex_export_a_one", "?hex_export_b_one"])];
         let called = called(&program).unwrap();
-        let own = own_objects(&library, &called, ".hex0", no_sqlite).unwrap();
+        let own = own_objects(&library, &called, 0, no_sqlite).unwrap();
         // The second object is not asked for.
         assert_eq!(
             names_in(&own.objects),
             [
                 vec!["hex_export_a_one", "?parse.hex0", "?hex_alloc", "?malloc"],
                 vec!["parse.hex0", "rust_eh_personality.hex0", "?deep.hex0"],
-                vec!["deep.hex0", "malloc", "_Znwm", "?sqlite3_open"],
+                vec!["deep.hex0", "malloc", "_Znwm", "?hex_sqlite3_open_0"],
             ]
         );
-        let none = own_objects(&library, &HashSet::new(), ".hex0", no_sqlite).unwrap();
-        assert!(none.objects.is_empty() && !none.malloc && own.malloc);
-        assert!(own_objects(b"no archive", &called, "", no_sqlite).is_err());
+        let none = own_objects(&library, &HashSet::new(), 0, no_sqlite).unwrap();
+        assert!(none.objects.is_empty() && none.shared.is_empty());
+        assert_eq!(own.shared, BTreeSet::from(["malloc", "operator new"]));
+        assert!(own_objects(b"no archive", &called, 0, no_sqlite).is_err());
     }
 
     #[test]
     fn what_cannot_be_linked_alone_is_an_error() {
         let runtime = archive_of(&[elf_of(&["hex_alloc"])]);
-        let said = own_objects(&runtime, &HashSet::new(), "", no_sqlite).unwrap_err();
+        let said = own_objects(&runtime, &HashSet::new(), 0, no_sqlite).unwrap_err();
         assert!(said.contains("it defines `hex_alloc`"), "{said}");
         let bitcode = archive_of(&[b"BC\xc0\xde0000".to_vec()]);
-        let said = own_objects(&bitcode, &HashSet::new(), "", no_sqlite).unwrap_err();
+        let said = own_objects(&bitcode, &HashSet::new(), 0, no_sqlite).unwrap_err();
         assert!(said.contains("`a.o` in it is no machine code"), "{said}");
     }
 
@@ -1057,7 +1321,7 @@ mod tests {
             compiled("b.c", "int size; int unasked;", &["-fcommon"]),
             compiled("c.c", "int size = 4;", &[]),
         ]);
-        let own = own_objects(&library, &called_one(), ".hex0", no_sqlite).unwrap();
+        let own = own_objects(&library, &called_one(), 0, no_sqlite).unwrap();
         assert_eq!(
             plain_names(&own.objects),
             [
@@ -1086,7 +1350,7 @@ mod tests {
              int hex_export_a_one(void) {{ return first + later + setenv(\"A\", \"b\", 1); }}\n"
         );
         let library = archive_of(&[compiled("a.c", &text, &[])]);
-        let own = own_objects(&library, &called_one(), ".hex7", no_sqlite).unwrap();
+        let own = own_objects(&library, &called_one(), 7, no_sqlite).unwrap();
         let object = Object::read(&own.objects[0]).unwrap().unwrap();
         let sections: Vec<String> = (object.sections.iter())
             .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
@@ -1135,7 +1399,7 @@ mod tests {
                     template <class T> List<T>::~List() { delete[] items; }\n\
                     extern \"C\" int hex_export_a_one(void) { List<int> a(3); return a.items[0]; }";
         let library = archive_of(&[compiled("a.cpp", text, &["-O0"])]);
-        let own = own_objects(&library, &called_one(), ".hex0", no_sqlite).unwrap();
+        let own = own_objects(&library, &called_one(), 0, no_sqlite).unwrap();
         let names = names_in(&own.objects).remove(0);
         let groups: Vec<&String> = names.iter().filter(|n| n.starts_with("group ")).collect();
         assert!(!groups.is_empty(), "{names:?}");
@@ -1160,13 +1424,23 @@ mod tests {
         let runtime = archive_of(&[elf_of(&["sqlite3_open_v2", "sqlite3_initialize", "other"])]);
         let has = || sqlite_functions(&runtime);
         assert_eq!(has().unwrap().len(), 2);
-        let own = own_objects(&library("?strlen"), &called, ".hex0", has).unwrap();
+        let own = own_objects(&library("?strlen"), &called, 0, has).unwrap();
         assert_eq!(
             names_in(&own.objects),
-            [["hex_export_a_one", "?sqlite3_open_v2", "?strlen"]]
+            [["hex_export_a_one", "?hex_sqlite3_open_v2_0", "?strlen"]]
         );
+        // Each opens its databases with a function of its own, of which the
+        // runtime has some (attack round 21).
+        let said = own_objects(&library("?strlen"), &called, SQLITE_CRATES, has).unwrap_err();
+        assert!(said.contains("only the first 16 native crates"), "{said}");
+        let text = include_str!("../../hex-runtime/src/sqlite_shared.rs");
+        assert!(text.contains(&format!("const CRATES: usize = {SQLITE_CRATES};")));
+        for (_, ours) in SQLITE {
+            let last = ours.replace('#', &(SQLITE_CRATES - 1).to_string());
+            assert!(text.contains(&last), "{last}");
+        }
         // The runtime's has no encryption.
-        let own = own_objects(&library("?sqlite3_key"), &called, ".hex0", has).unwrap();
+        let own = own_objects(&library("?sqlite3_key"), &called, 0, has).unwrap();
         assert_eq!(
             names_in(&own.objects),
             [
@@ -1186,8 +1460,19 @@ mod tests {
 
     #[test]
     fn a_table_of_a_program_for_windows_is_known_by_its_name() {
-        for name in [".plugs$a", ".linkme_X$b", "plugs$"] {
-            assert!(is_ordered(name.as_bytes()), "{name}");
+        let own = |name: &str| {
+            let own = ordered(name.as_bytes(), "_hex1");
+            own.map(|own| String::from_utf8(own).unwrap())
+        };
+        for (name, ours) in [
+            (".plugs$a", ".plugs_hex1$a"),
+            (".linkme_X$b", ".linkme_X_hex1$b"),
+            ("plugs$", "plugs_hex1$"),
+            // Attack round 21: those that compilers write as well.
+            (".rdata$plugs_a", ".rdata$_hex1_plugs_a"),
+            (".data$r", ".data$_hex1_r"),
+        ] {
+            assert_eq!(own(name).as_deref(), Some(ours));
         }
         for name in [
             ".text$_ZN1aC1Ev",
@@ -1197,10 +1482,174 @@ mod tests {
             "$a",
             ".debug$S",
         ] {
-            assert!(!is_ordered(name.as_bytes()), "{name}");
+            assert_eq!(own(name), None, "{name}");
         }
         assert_eq!(place_of_name(1234), b"/1234");
         assert_eq!(place_of_name(10_000_000), b"//AAmJaA");
+    }
+
+    #[test]
+    fn a_table_on_macos_is_the_compilers_by_its_whole_name() {
+        // Attack round 21: `__constructors` was taken for `__const`, and the
+        // tables of two crates were one.
+        for name in [
+            "__DATA$__const",
+            "__TEXT$__text",
+            "__DATA$",
+            "__DATA$__objc_classlist",
+            "__DATA_CONST$__got",
+            "__DWARF$__debug_info",
+        ] {
+            assert!(is_compilers(name.as_bytes()), "{name}");
+        }
+        for name in [
+            "__DATA$__constructors",
+            "__DATA$__data_plugs",
+            "__PLUGS$__data",
+            "__PLUGS$",
+            "__DATA$plugs",
+        ] {
+            assert!(!is_compilers(name.as_bytes()), "{name}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_segment_that_the_linker_gathers_is_the_librarys() {
+        let text = "extern int first __asm(\"segment$start$__PLUGS\");\n\
+                    extern int second __asm(\"section$start$__PLUGS$two\");\n\
+                    __attribute__((used, section(\"__PLUGS,one\"))) static int a = 1;\n\
+                    __attribute__((used, section(\"__PLUGS,two\"))) static int b = 2;\n\
+                    int hex_export_a_one(void) { return first + second; }\n";
+        let library = archive_of(&[compiled("a.c", text, &[])]);
+        let own = own_objects(&library, &called_one(), 7, no_sqlite).unwrap();
+        assert_eq!(
+            plain_names(&own.objects),
+            [[
+                "?section$start$__PLUGS_hex7$two_hex7",
+                "?segment$start$__PLUGS_hex7",
+                "hex_export_a_one",
+            ]]
+        );
+        let object = Object::read(&own.objects[0]).unwrap().unwrap();
+        let has = |name: &str| object.sections.iter().any(|(n, _)| n == name.as_bytes());
+        assert!(has("__PLUGS_hex7$one") && has("__PLUGS_hex7$two_hex7"));
+        // What a crate asks for while it runs has no other name.
+        assert_eq!(
+            own.sections,
+            BTreeSet::from(["__PLUGS,one".to_string(), "__PLUGS,two".to_string()])
+        );
+        assert!(!own.by_name);
+        let text = "void *getsectiondata(void *, const char *, const char *, unsigned long *);\n\
+                    int hex_export_a_one(void) { return getsectiondata(0, \"a\", \"b\", 0) != 0; }\n";
+        let library = archive_of(&[compiled("a.c", text, &[])]);
+        let own = own_objects(&library, &called_one(), 0, no_sqlite).unwrap();
+        assert!(own.by_name);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rust_code_that_adds_to_a_table_is_linked() {
+        // Attack round 21: nothing asks for the entries of a table of
+        // `linkme` by name, so those of another module or crate were not
+        // there. rustc links them in a program of its own; what C adds to a
+        // library stays out, as with any linker.
+        let (start, long) = match cfg!(target_os = "macos") {
+            true => ("section$start$__DATA$", "__DATA,"),
+            false => ("__start_", ""),
+        };
+        let table = compiled(
+            "a.c",
+            &format!(
+                "extern int first __asm(\"{start}plugs\");\n\
+                 int hex_export_a_one(void) {{ return first; }}\n"
+            ),
+            &[],
+        );
+        let entry = |name: &str| {
+            let text = format!(
+                "int {name}(void) {{ return 1; }}\n\
+                 __attribute__((used, section(\"{long}plugs\"))) static int a = 1;\n"
+            );
+            compiled("b.c", &text, &[])
+        };
+        let runs = compiled(
+            "c.c",
+            "__attribute__((constructor)) static void run(void) {}\nint ready;\n",
+            &["-fno-common"],
+        );
+        let library = archive_of_named(&[
+            ("a.o", &table),
+            ("b.rcgu.o", &entry("rust")),
+            ("c.o", &entry("other")),
+            ("d.rcgu.o", &runs),
+            (
+                "e.rcgu.o",
+                &compiled("e.c", "int unasked;", &["-fno-common"]),
+            ),
+        ]);
+        let own = own_objects(&library, &called_one(), 0, no_sqlite).unwrap();
+        let names = plain_names(&own.objects);
+        assert_eq!(names[1..], [["rust.hex0"], ["ready.hex0"]]);
+    }
+
+    #[test]
+    fn a_name_with_a_version_keeps_it_at_its_end() {
+        // Attack round 21: `.symver` of C for Linux.
+        let library = archive_of(&[
+            elf_of(&["hex_export_a_one", "?parse", "?dump@V1"]),
+            elf_of(&["parse@@V2", "dump@V1"]),
+        ]);
+        let called = HashSet::from([b"hex_export_a_one".to_vec()]);
+        let own = own_objects(&library, &called, 0, no_sqlite).unwrap();
+        assert_eq!(
+            names_in(&own.objects),
+            [
+                vec!["hex_export_a_one", "?parse.hex0", "?dump.hex0@V1"],
+                vec!["parse.hex0@@V2", "dump.hex0@V1"],
+            ]
+        );
+    }
+
+    #[test]
+    fn what_stands_for_windows_is_a_library_of_its_own() {
+        // Attack round 21: the whole library was linked again for these, so
+        // `usleep` of one crate was taken for the system's in another.
+        let import = |name: &str| {
+            let names = format!("{name}\0KERNEL32.dll\0");
+            let mut data = vec![0, 0, 0xff, 0xff, 0, 0, 0x64, 0x86, 0, 0, 0, 0];
+            data.extend((names.len() as u32).to_le_bytes());
+            // No ordinal; code, by its name.
+            data.extend([0, 0, 4, 0]);
+            data.extend(names.bytes());
+            data
+        };
+        let (sleep, exit) = (import("Sleep"), import("ExitProcess"));
+        let library = archive_of(&[elf_of(&["hex_export_a_one"]), sleep.clone(), exit.clone()]);
+        let called = HashSet::from([b"hex_export_a_one".to_vec()]);
+        let own = own_objects(&library, &called, 0, no_sqlite).unwrap();
+        assert_eq!(names_in(&own.objects), [["hex_export_a_one"]]);
+        let imports = own.imports.unwrap();
+        let archive = ArchiveFile::parse(imports.as_slice()).unwrap();
+        let mut found = Vec::new();
+        for symbol in archive.symbols().unwrap().unwrap() {
+            let symbol = symbol.unwrap();
+            let member = archive.member(symbol.offset()).unwrap();
+            found.push((
+                String::from_utf8_lossy(symbol.name()).into_owned(),
+                member.data(imports.as_slice()).unwrap() == sleep,
+            ));
+        }
+        assert_eq!(
+            found,
+            [
+                ("__imp_Sleep".to_string(), true),
+                ("Sleep".to_string(), true),
+                ("__imp_ExitProcess".to_string(), false),
+                ("ExitProcess".to_string(), false),
+            ]
+        );
+        assert_eq!(archive.members().count(), 2);
     }
 
     /// The runtime has mimalloc, and two of them would share the place of
@@ -1224,7 +1673,7 @@ mod tests {
             ),
         ]);
         let called = HashSet::from([b"_hex_export_a_one".to_vec()]);
-        let own = own_objects(&library, &called, ".hex0", no_sqlite).unwrap();
+        let own = own_objects(&library, &called, 0, no_sqlite).unwrap();
         let mut names = names_in(&own.objects);
         names.iter_mut().for_each(|names| names.sort());
         assert_eq!(

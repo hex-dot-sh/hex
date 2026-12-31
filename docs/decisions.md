@@ -14551,3 +14551,33 @@ dijawab D377 (`0.1.0-pre.1`).
   orang lain tidak bisa diganti namanya. Mengganti kuncinya juga tidak: kunci
   `<paket>/<nama>` sudah tercatat di database yang ada.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D475. Crate native: yang tetap terpisah di satu SQLite, dan tabel milik penaut
+- **Konteks:** temuan putaran kedua puluh satu, semuanya di jembatan ke crate
+  Rust. Dua di antaranya akibat D473.
+- **Yang dibuat:**
+  1. Sejak SQLite di sebuah program hanya satu, dua crate yang menamai
+     database di memori dengan cara yang sama (sqlx memakai
+     `file:sqlx-in-memory-0`) mendapat database yang sama. Tiap crate
+     sekarang membuka database lewat salinan sistem file SQLite dengan nama
+     sendiri. Kunci file tetap sama untuk semuanya. Paling banyak 16 crate
+     yang memakai SQLite di satu program.
+  2. Runtime mengatur kunci di dalam SQLite sebelum pemakaian pertama, dan
+     itu tidak aman kalau sebuah crate sedang memulai SQLite. Fungsi pertama
+     crate seperti itu sekarang menunggu pengaturan itu.
+  3. Akhir keluaran ditunggu selama yang membacanya masih membaca. Dulu
+     paling lama satu detik.
+  4. Nama section milik compiler dibandingkan utuh (`__constructors` bukan
+     `__const`), dan segmen sendiri di macOS ikut terpisah.
+  5. Kode Rust yang menambah isi tabel penaut atau fungsi yang jalan saat
+     program mulai selalu ikut ditautkan, seperti yang dilakukan rustc.
+  6. Untuk Windows, dari pustaka crate hanya bagian yang mewakili fungsi DLL
+     yang ditautkan lagi sesudah runtime. Dulu seluruhnya, dengan nama
+     lamanya, jadi `usleep` milik satu crate dipakai crate lain.
+- **Yang ditolak dengan pesan:** dua crate yang sama-sama mendefinisikan
+  `operator new` atau fungsi alokasi lain, dan dua crate dengan section
+  bernama sama kalau salah satunya mencari section lewat nama saat jalan.
+- **Batas yang tersisa:** pustaka lain yang menjaga file dengan daftar di
+  dalam prosesnya sendiri, seperti RocksDB, punya satu daftar per crate. Dua
+  crate tidak boleh membuka folder yang sama dengannya; spec menyebutnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -11,6 +11,7 @@
 //! caller keeps its reference.
 
 use std::io::{ErrorKind, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
 use std::time::Duration;
 
@@ -56,12 +57,23 @@ struct Stdout;
 
 impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        patiently(1, || std::io::stdout().lock().write(bytes))
+        writing(|| patiently(1, || std::io::stdout().lock().write(bytes)))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        patiently(1, || std::io::stdout().lock().flush())
+        writing(|| patiently(1, || std::io::stdout().lock().flush()))
     }
+}
+
+/// Whether the thread that has [`STDOUT`] is handing bytes to the system,
+/// which may wait for whoever reads them.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+fn writing<T>(write: impl FnOnce() -> T) -> T {
+    WRITING.store(true, Ordering::Relaxed);
+    let done = write();
+    WRITING.store(false, Ordering::Relaxed);
+    done
 }
 
 /// Writes to the descriptor `fd` with `write`, and waits while it is full:
@@ -136,12 +148,18 @@ pub fn flush_stdout() {
 /// way than the end of `main`: a native crate may call `exit`.
 pub fn flush_at_exit() {
     extern "C" fn flush() {
-        // Another thread may be writing, and may never end if nobody reads.
-        for _ in 0..100 {
+        let mut looks = 0;
+        while looks < 100 {
             let mut out = match STDOUT.try_lock() {
                 Ok(out) => out,
                 Err(TryLockError::Poisoned(out)) => out.into_inner(),
                 Err(TryLockError::WouldBlock) => {
+                    // A thread that is writing takes as long as whoever reads
+                    // the output does. This one may hold the lock itself, if
+                    // it ran out of memory with it.
+                    if !WRITING.load(Ordering::Relaxed) {
+                        looks += 1;
+                    }
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
                 }

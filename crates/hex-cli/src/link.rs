@@ -180,13 +180,10 @@ pub(crate) fn link(
         cc.arg(format!("-L{}", sdk.join("usr/lib").display()));
     }
     cc.args(objects);
-    cc.args(native_objects(natives, objects, runtime)?);
+    let natives = natives_of(natives, objects, runtime)?;
+    cc.args(natives.objects);
     cc.arg(runtime);
-    if target.os == Os::Windows {
-        // What stands for the functions of Windows that a crate calls: the
-        // rest of the library is not asked for.
-        cc.args(natives);
-    }
+    cc.args(natives.imports);
     cc.arg("-o").arg(output);
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
@@ -284,18 +281,24 @@ const WINDOWS_LIBRARIES: [&str; 32] = [
     "version",
 ];
 
+/// What a program links of its native crates, written beside its objects.
+#[derive(Default)]
+struct Natives {
+    objects: Vec<PathBuf>,
+    /// Libraries of what stands for functions of Windows, which are for
+    /// after the runtime: they have no code.
+    imports: Vec<PathBuf>,
+}
+
 /// The objects that the program in `objects` needs of the libraries
-/// `natives`, written beside it, with names of their own ([`crate::names`]):
-/// two crates, or a crate and the runtime, may each have the standard
-/// library of the Rust that built them, an allocator, or a C function of
-/// one name, and run with their own.
-fn native_objects(
-    natives: &[PathBuf],
-    objects: &[PathBuf],
-    runtime: &Path,
-) -> Result<Vec<PathBuf>, String> {
+/// `natives`, with names of their own ([`crate::names`]): two crates, or a
+/// crate and the runtime, may each have the standard library of the Rust
+/// that built them, an allocator, or a C function of one name, and run with
+/// their own.
+fn natives_of(natives: &[PathBuf], objects: &[PathBuf], runtime: &Path) -> Result<Natives, String> {
+    let mut found = Natives::default();
     if natives.is_empty() {
-        return Ok(Vec::new());
+        return Ok(found);
     }
     let failed = |what: &str, path: &Path, e: std::io::Error| {
         format!(
@@ -310,28 +313,52 @@ fn native_objects(
         .collect::<Result<Vec<_>, _>>()?;
     let called = crate::names::called(&program)?;
     let sqlite = || crate::names::sqlite_functions(&read(runtime)?);
-    let mut paths = Vec::new();
-    let mut malloc: Option<&Path> = None;
+    let mut before: Vec<(&Path, crate::names::Own)> = Vec::new();
     for (i, native) in natives.iter().enumerate() {
-        let own = crate::names::own_objects(&read(native)?, &called, &format!(".hex{i}"), sqlite)
+        let mut own = crate::names::own_objects(&read(native)?, &called, i, sqlite)
             .map_err(|e| format!("cannot link `{}`: {e}", native.display()))?;
-        if own.malloc {
-            if let Some(other) = malloc.replace(native) {
-                return Err(format!(
-                    "`{}` and `{}` each define `malloc`, of which a program has one; build one \
-                     of the crates without it, as without the feature `override` of mimalloc",
-                    other.display(),
-                    native.display()
-                ));
-            }
+        for (other, theirs) in &before {
+            clash(theirs, &own)
+                .map_err(|e| format!("`{}` and `{}` {e}", other.display(), native.display()))?;
         }
-        for (n, object) in own.objects.into_iter().enumerate() {
-            let path = objects[0].with_file_name(format!("native{i}-{n}.o"));
-            std::fs::write(&path, object).map_err(|e| failed("write", &path, e))?;
-            paths.push(path);
+        let beside = |name: String, data: Vec<u8>| {
+            let path = objects[0].with_file_name(name);
+            std::fs::write(&path, data).map_err(|e| failed("write", &path, e))?;
+            Ok::<_, String>(path)
+        };
+        for (n, object) in std::mem::take(&mut own.objects).into_iter().enumerate() {
+            (found.objects).push(beside(format!("native{i}-{n}.o"), object)?);
         }
+        if let Some(imports) = own.imports.take() {
+            (found.imports).push(beside(format!("native{i}-imports.a"), imports)?);
+        }
+        before.push((native, own));
     }
-    Ok(paths)
+    Ok(found)
+}
+
+/// What two crates cannot both have in one program, as an error.
+fn clash(one: &crate::names::Own, other: &crate::names::Own) -> Result<(), String> {
+    let both: Vec<&str> = one.shared.intersection(&other.shared).copied().collect();
+    if let Some(name) = (both.iter().find(|n| **n == "malloc")).or(both.first()) {
+        let without = match *name {
+            "malloc" => "it, as without the feature `override` of mimalloc",
+            _ => "it",
+        };
+        return Err(format!(
+            "each define `{name}`, of which a program has one; build one of the crates without \
+             {without}"
+        ));
+    }
+    let table = one.sections.intersection(&other.sections).next();
+    if let Some(table) = table.filter(|_| one.by_name || other.by_name) {
+        return Err(format!(
+            "each have a section `{table}`, and one of them looks for sections by name while the \
+             program runs, as `getsectiondata` does, so it would find what is in both; give one \
+             of them another name"
+        ));
+    }
+    Ok(())
 }
 
 /// The C compiler that cc-rs calls for another target: `zig cc` without

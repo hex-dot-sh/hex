@@ -133,6 +133,8 @@ pub mod sqlite;
 #[cfg(unix)]
 #[allow(unsafe_code, reason = "replaces SQLite's functions for file locks")]
 mod sqlite_lock;
+#[allow(unsafe_code, reason = "functions of SQLite for native crates")]
+pub mod sqlite_shared;
 #[allow(unsafe_code, reason = "a flag that compiled code reads by its name")]
 pub mod stats;
 #[allow(

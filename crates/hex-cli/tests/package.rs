@@ -1,6 +1,6 @@
 //! Packages: `hex.toml`, `hex build` and `hex dev` with no file (T57, D45).
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -2446,7 +2446,7 @@ fn dev_sees_a_file_saved_while_the_first_build_runs() {
              std::fs::write({has_read:?}, \"\").unwrap();\n    \
              for _ in 0..600 {{\n        \
              if std::path::Path::new({go:?}).exists() {{ return; }}\n        \
-             std::thread::sleep(std::time::Duration::from_millis(100));\n    }}\n}}\n"
+             std::thread::sleep(Duration::from_millis(100));\n    }}\n}}\n"
         ),
     )
     .unwrap();
@@ -3045,6 +3045,9 @@ fn what_is_the_whole_programs_works_across_native_crates() {
     // since D472. What the first one left in its standard output was lost,
     // and what it set in the environment could be freed while the second one
     // read it. And a table that the linker gathers held the entries of both.
+    // Round 21: an entry of a module that nothing calls was not there, a
+    // database in memory was that of both crates if they named it alike, and
+    // the end of the output was lost if whoever reads it took a second.
     runtime();
     let root = TempDir::new("native-whole-program");
     let crate_of = |entry: &str, ty: &str, more: &str| {
@@ -3077,8 +3080,33 @@ fn what_is_the_whole_programs_works_across_native_crates() {
         }}
     }}
 }}
+mod uncalled {{
+    #[used]
+    #[cfg_attr(target_os = "macos", link_section = "__DATA,plugs")]
+    #[cfg_attr(target_os = "linux", link_section = "plugs")]
+    #[cfg_attr(windows, link_section = ".plugs$b")]
+    static ENTRY: {ty} = {entry};
+}}
 #[hex_ffi::export]
 pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
+mod sqlite {{
+    use std::ffi::{{c_char, c_int, c_void, CStr}};
+    extern "C" {{
+        fn sqlite3_open_v2(path: *const c_char, db: *mut *mut c_void, flags: c_int, files: *const c_char) -> c_int;
+        fn sqlite3_exec(db: *mut c_void, sql: *const c_char, row: *const c_void, arg: *const c_void, error: *const c_void) -> c_int;
+    }}
+    pub fn make(sql: &CStr) -> i32 {{
+        let mut db = std::ptr::null_mut();
+        let null = std::ptr::null();
+        // To read and write, made if it is not there, named by a URI.
+        let opened = unsafe {{ sqlite3_open_v2(c"file:pool-0?mode=memory&cache=shared".as_ptr(), &mut db, 0x46, null) }};
+        if opened != 0 {{ return -opened }}
+        unsafe {{ sqlite3_exec(db, sql.as_ptr(), null.cast(), null.cast(), null.cast()) }}
+    }}
+}}
+/// The database stays open. A second table of the name is an error, 1.
+#[hex_ffi::export(blocking)]
+pub fn make() -> i32 {{ sqlite::make(c"create table t (x)") }}
 {more}"##
         )
     };
@@ -3091,6 +3119,7 @@ pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
             "#[hex_ffi::export]\npub fn set(name: String, value: String) -> i32 { std::env::set_var(name, value); 0 }\n\
              #[hex_ffi::export]\npub fn unset(name: String) -> i32 { std::env::remove_var(name); 0 }\n\
              #[hex_ffi::export]\npub fn write(text: String) -> i32 { print!(\"{text}\"); 0 }\n\
+             #[hex_ffi::export]\npub fn lines(n: i32) -> i32 { (0..n).for_each(|i| println!(\"{i:0>99}\")); 0 }\n\
              #[hex_ffi::export]\npub fn leave(text: String) -> i32 { print!(\"{text}\"); std::process::exit(3) }\n",
         ),
     );
@@ -3110,6 +3139,7 @@ pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
         &[(
             "src/Other.hex",
             "pub let plugs = () => Native.plugs()\n\
+             pub let make = () => Native.make()\n\
              pub let get = (name: string) => Native.get(name)\n",
         )],
     );
@@ -3120,7 +3150,22 @@ pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
         "\n[dependencies]\nother = { path = \"../other\" }\n\n[native]\ncrate = \"native\"\n",
         &[(
             "src/main.hex",
-            r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+            r#"let connect = (): result<int, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite:file:pool-0?mode=memory&cache=shared")
+  let made = try db->Sql.execute("create table t (x)", [])
+  Ok(made.rowsAffected)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  if Array.at(args, 0) == Some("slowly") {
+    let _ = Native.lines(1000i32)
+    let _ = Native.write(String.repeat("the end ", 110))
+    return Ok()
+  }
+  let made = Task.map([0, 1, 2], i => if i == 0 { Native.make() } else if i == 1 { Other.make() } else {
+    if Result.isOk(connect()) { 0i32 } else { 7i32 }
+  })
+  Console.log((made, Native.make()))
   Console.log((Native.plugs(), Other.plugs()))
   let _ = Native.set("HEX_WHOLE", "set in Rust")
   Console.log((Env.get("HEX_WHOLE"), Other.get("HEX_WHOLE")))
@@ -3157,12 +3202,32 @@ pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
             assert!(stdout.contains("no line end"), "{args:?}: {stdout}");
             assert_eq!(
                 stdout.replace("no line end", ""),
-                "(\"[4096]\", \"[\\\"a text\\\"]\")\n\
+                "([0, 0, 0], 1)\n\
+                 (\"[4096, 4096]\", \"[\\\"a text\\\", \\\"a text\\\"]\")\n\
                  (Some(\"set in Rust\"), Some(\"set in Rust\"))\n\
                  (None, None)\n",
                 "{args:?}"
             );
         }
+        // The pipe is full when `main` ends: 100 bytes for each line, of
+        // which it takes 64 KB.
+        let mut slow = Command::new(app.join("app"))
+            .arg("slowly")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = slow.stdout.take().unwrap();
+        let mut all = vec![0; 34_000];
+        out.read_exact(&mut all).unwrap();
+        for _ in 0..30 {
+            let mut some = [0; 60];
+            let n = out.read(&mut some).unwrap();
+            all.extend(&some[..n]);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        out.read_to_end(&mut all).unwrap();
+        assert_eq!(slow.wait().unwrap().code(), Some(0));
+        assert_eq!(all.len(), 1000 * 100 + 110 * 8, "{args:?}");
     }
 }
 

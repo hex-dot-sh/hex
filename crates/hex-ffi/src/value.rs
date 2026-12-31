@@ -71,6 +71,7 @@ extern "C" {
     fn hex_native_panic(message: *const u8, len: u64);
     fn hex_native_drop_panic(message: *const u8, len: u64) -> !;
     fn hex_native_placeholder() -> *mut Header;
+    fn hex_native_ready();
     fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) -> bool;
 }
 
@@ -84,25 +85,37 @@ pub unsafe fn placeholder() -> *mut Header {
     unsafe { hex_native_placeholder() }
 }
 
+/// Before the first code of the crate in each call of it.
+#[inline]
+pub fn ready() {
+    // SAFETY: a function of the runtime. For a crate that uses SQLite
+    // `hex build` puts another in its place, which sets that up first.
+    unsafe { hex_native_ready() };
+    write_out_at_end();
+}
+
 /// Has what the crate leaves in its standard output, after the last line
 /// that ended, written when the program ends. Each crate has a standard
 /// library of its own, and Rust's does this only for a `main` in Rust.
 #[inline]
-pub fn write_out_at_end() {
+fn write_out_at_end() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     extern "C" {
         fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
     }
     extern "C" fn write_out() {
         // On another thread, as one that has not ended may hold the lock of
-        // standard output for good: the program ends all the same.
-        let (done, written) = std::sync::mpsc::channel();
+        // standard output for good: the program ends all the same. Once the
+        // lock is had, it takes as long as whoever reads the output does.
+        let (tell, told) = std::sync::mpsc::channel();
         let writer = std::thread::Builder::new().spawn(move || {
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            let _ = done.send(());
+            let mut out = std::io::stdout().lock();
+            let _ = tell.send(());
+            let _ = std::io::Write::flush(&mut out);
+            let _ = tell.send(());
         });
-        if writer.is_ok() {
-            let _ = written.recv_timeout(std::time::Duration::from_secs(1));
+        if writer.is_ok() && told.recv_timeout(std::time::Duration::from_secs(1)).is_ok() {
+            let _ = told.recv();
         }
     }
     // SAFETY: a function of the C library that runs `write_out`, which does
