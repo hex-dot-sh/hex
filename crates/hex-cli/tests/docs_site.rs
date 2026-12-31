@@ -121,7 +121,10 @@ impl Server {
                 "the server never listened"
             );
             if let Some(status) = server.child.try_wait().unwrap() {
-                panic!("the server stopped at start: {status}");
+                let mut why = String::new();
+                let mut said = server.child.stderr.take().unwrap();
+                std::io::Read::read_to_string(&mut said, &mut why).unwrap();
+                panic!("the server stopped at start: {status}\n{why}");
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
