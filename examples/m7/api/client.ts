@@ -42,30 +42,6 @@ export type Client = {
   create(body: Create): Promise<Result<Result<Expense, Error[]>, CallError>>;
 };
 
-type Scalar = string | number | boolean | undefined;
-
-/**
- * `value` in a path. An empty one, `.` and `..` have no address: `fetch`
- * reads `/users/..` as `/`, also percent-encoded, which is another route.
- */
-function segment(value: Scalar): string {
-  const text = String(value);
-  if (text === "" || text === "." || text === "..") {
-    throw new TypeError(`the path of a route cannot carry the parameter "${text}"`);
-  }
-  return encodeURIComponent(text);
-}
-
-/** The query string of `pairs`, without those that are `undefined`. */
-function query(pairs: [string, Scalar][]): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of pairs) {
-    if (value !== undefined) search.append(key, String(value));
-  }
-  const text = search.toString();
-  return text === "" ? "" : `?${text}`;
-}
-
 /**
  * The client of the service at `baseUrl`: one function per route of the
  * contract, which takes the route's parameters, then its body, and sends
