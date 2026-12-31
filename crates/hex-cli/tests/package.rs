@@ -2446,7 +2446,7 @@ fn dev_sees_a_file_saved_while_the_first_build_runs() {
              std::fs::write({has_read:?}, \"\").unwrap();\n    \
              for _ in 0..600 {{\n        \
              if std::path::Path::new({go:?}).exists() {{ return; }}\n        \
-             std::thread::sleep(Duration::from_millis(100));\n    }}\n}}\n"
+             std::thread::sleep(std::time::Duration::from_millis(100));\n    }}\n}}\n"
         ),
     )
     .unwrap();
