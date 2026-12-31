@@ -268,6 +268,8 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
         "x86_64-macos",
         "aarch64-linux",
         "aarch64-macos",
+        "aarch64-ios",
+        "aarch64-ios-simulator",
     ] {
         let goal = hex_codegen::target::Target::parse(target).expect(target);
         hex_codegen::llvm::object_for(&program, "main", goal)

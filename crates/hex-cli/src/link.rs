@@ -11,6 +11,7 @@
 //!     `SDKROOT` names, which Apple does not let anyone ship.
 //!   - A program for the browser by [`crate::browser`].
 //!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
+//!   - iOS and its simulator, on macOS, by Xcode's `clang` (D418).
 //!
 //! `[native]` crates built for another target compile their C code with
 //! `zig cc` too, through a wrapper this writes ([`cargo_for`]).
@@ -91,6 +92,8 @@ enum Linker {
     Browser,
     /// `zig cc`, for Windows with the mingw ABI.
     ZigWindows,
+    /// Xcode's `clang` with its SDK, for iOS and its simulator.
+    Xcode,
 }
 
 fn linker(target: Target, host: Target) -> Linker {
@@ -101,6 +104,7 @@ fn linker(target: Target, host: Target) -> Linker {
         (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
         (false, Os::Macos, _) => Linker::ZigMacos,
+        (false, Os::Ios | Os::IosSimulator, _) => Linker::Xcode,
     }
 }
 
@@ -115,7 +119,32 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
             sdk(target).map(|_| ())
         }
         Linker::Browser => crate::browser::linker().map(|_| ()),
+        Linker::Xcode => xcode(target),
     }
+}
+
+/// The name of the SDK for iOS or its simulator.
+fn ios_sdk(target: Target) -> &'static str {
+    if target.os == Os::Ios {
+        "iphoneos"
+    } else {
+        "iphonesimulator"
+    }
+}
+
+/// Whether Xcode is there with the SDK of `target`, or why it cannot be used.
+fn xcode(target: Target) -> Result<(), String> {
+    let found = Command::new("xcrun")
+        .args(["--sdk", ios_sdk(target), "--show-sdk-path"])
+        .output();
+    if found.is_ok_and(|output| output.status.success()) {
+        return Ok(());
+    }
+    Err(format!(
+        "building for `{}` needs macOS with Xcode, whose SDK for iOS `hex` cannot ship; \
+         install Xcode from the App Store",
+        target.name()
+    ))
 }
 
 /// `zig`, or why it cannot be used.
@@ -170,6 +199,12 @@ pub(crate) fn link(
             zig
         }
         Linker::Browser => return crate::browser::link(objects, runtime, natives, output),
+        Linker::Xcode => {
+            let mut clang = Command::new("xcrun");
+            clang.args(["--sdk", ios_sdk(target), "clang"]);
+            clang.args(["-target", target.llvm_triple()]);
+            clang
+        }
     };
     if kind == Linker::AppleArch {
         let arch = match target.arch {
@@ -191,7 +226,7 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos | Os::Windows => cc.arg(&native.lib),
+            Os::Macos | Os::Ios | Os::IosSimulator | Os::Windows => cc.arg(&native.lib),
             Os::Linux => cc.arg(with_weak_personality(&native.lib, &objects[0], i)?),
             Os::Browser => unreachable!("linked by `browser::link`"),
         };
@@ -205,7 +240,7 @@ pub(crate) fn link(
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
-        Os::Macos => cc.arg("-Wl,-dead_strip"),
+        Os::Macos | Os::Ios | Os::IosSimulator => cc.arg("-Wl,-dead_strip"),
         // Without `--strip-debug` a Linux program carries the debug info of
         // the C library and of Rust's standard library, 6.5 MB of a hello
         // world's 7.6 MB, kept even for code `--gc-sections` drops (D148).
@@ -224,7 +259,7 @@ pub(crate) fn link(
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
         // (T122): programs that do not use it do not load the frameworks.
-        (Os::Macos, _) => {
+        (Os::Macos | Os::Ios | Os::IosSimulator, _) => {
             cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
             cc.arg("-Wl,-dead_strip_dylibs");
         }
@@ -247,6 +282,7 @@ pub(crate) fn link(
     }
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
+        Linker::Xcode => "xcrun clang",
         Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
         Linker::Browser => unreachable!("linked by `browser::link`"),
     };
@@ -608,6 +644,11 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
             ));
         }
     }
+    if matches!(target.os, Os::Ios | Os::IosSimulator) {
+        // For the C code of the crate; rustc's own is an older iOS.
+        cmd.env("IPHONEOS_DEPLOYMENT_TARGET", "17.0");
+        return xcode(target);
+    }
     let apple = target.os == Os::Macos && Target::host().os == Os::Macos;
     if apple || target.os == Os::Browser {
         return Ok(());
@@ -787,6 +828,8 @@ mod tests {
             ("wasm32-browser", linux, Linker::Browser),
             ("x86_64-windows", mac, Linker::ZigWindows),
             ("x86_64-windows", linux, Linker::ZigWindows),
+            ("aarch64-ios", mac, Linker::Xcode),
+            ("aarch64-ios-simulator", mac, Linker::Xcode),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");

@@ -255,7 +255,7 @@ impl Real {
         // A child that closed its stdin is `EPIPE` for a write, as in Node,
         // not the end of this program.
         crate::net::ignore_sigpipe();
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         let mut command = {
             let path = env.as_ref().map(|env| {
                 let last = env.iter().rfind(|(name, _)| name == "PATH");
@@ -266,7 +266,7 @@ impl Real {
             command.arg0(program);
             command
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         let mut command = Command::new(program);
         command
             .args(args)
@@ -277,7 +277,7 @@ impl Real {
         // `posix_spawn` (see the module's notes).
         // SAFETY: the closure does nothing, so it is safe between `fork` and
         // `exec`.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         unsafe {
             command.pre_exec(|| Ok(()));
         }
@@ -584,7 +584,7 @@ impl Real {
 /// of a replaced environment (`path`: `Some`, with the `PATH` it has, if
 /// any), and for a relative path with a `cwd`: both are found here, as
 /// `execvp` in the child finds them. Or the code of the failure.
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn locate(program: &str, cwd: &str, path: Option<Option<&str>>) -> Result<std::path::PathBuf, i64> {
     let from_cwd = |file: &std::path::Path| {
         let file = std::path::Path::new(cwd).join(file);

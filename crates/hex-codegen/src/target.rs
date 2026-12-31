@@ -9,6 +9,9 @@
 //!
 //! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
 //!
+//! `aarch64-ios-simulator` and `aarch64-ios` are only targets too, and only
+//! from macOS with Xcode (D418).
+//!
 //! `wasm32-browser` is not a machine but WebAssembly in a page (D390), which
 //! only the LLVM backend writes.
 
@@ -32,6 +35,11 @@ pub enum Os {
     Browser,
     /// With the mingw ABI.
     Windows,
+    /// An iPhone or iPad with iOS 17 or later.
+    Ios,
+    /// The simulator of Xcode, whose programs are of another platform than
+    /// those of a phone, though the processor is the same.
+    IosSimulator,
 }
 
 /// A machine to build for.
@@ -47,13 +55,15 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 6] = [
+    pub const ALL: [&'static str; 8] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
         "aarch64-macos",
         "x86_64-windows",
         "wasm32-browser",
+        "aarch64-ios-simulator",
+        "aarch64-ios",
     ];
 
     /// The machine `hex` runs on.
@@ -107,6 +117,8 @@ impl Target {
             "linux" => Os::Linux,
             "macos" => Os::Macos,
             "windows" if arch == Arch::X86_64 => Os::Windows,
+            "ios" if arch == Arch::Aarch64 => Os::Ios,
+            "ios-simulator" if arch == Arch::Aarch64 => Os::IosSimulator,
             _ => return None,
         };
         Some(Target {
@@ -126,6 +138,8 @@ impl Target {
             (Arch::Aarch64, Os::Macos) => "aarch64-macos",
             (Arch::Wasm32, _) | (_, Os::Browser) => "wasm32-browser",
             (_, Os::Windows) => "x86_64-windows",
+            (_, Os::Ios) => "aarch64-ios",
+            (_, Os::IosSimulator) => "aarch64-ios-simulator",
         }
     }
 
@@ -140,6 +154,8 @@ impl Target {
             (Arch::Aarch64, Os::Macos, _) => "aarch64-apple-darwin",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
+            (_, Os::Ios, _) => "aarch64-apple-ios",
+            (_, Os::IosSimulator, _) => "aarch64-apple-ios-sim",
         }
     }
 
@@ -154,6 +170,8 @@ impl Target {
             (Arch::Aarch64, Os::Macos, _) => "arm64-apple-macosx11.0.0",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-unknown-unknown",
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
+            (_, Os::Ios, _) => "arm64-apple-ios17.0.0",
+            (_, Os::IosSimulator, _) => "arm64-apple-ios17.0.0-simulator",
         }
     }
 
@@ -169,6 +187,8 @@ impl Target {
             (Arch::Aarch64, Os::Macos, _) => "aarch64-macos",
             (Arch::Wasm32, _, _) | (_, Os::Browser, _) => "wasm32-freestanding",
             (_, Os::Windows, _) => "x86_64-windows-gnu",
+            (_, Os::Ios, _) => "aarch64-ios",
+            (_, Os::IosSimulator, _) => "aarch64-ios-simulator",
         }
     }
 
@@ -234,11 +254,17 @@ mod tests {
             Target::parse("x86_64-windows").unwrap().rust_triple(),
             "x86_64-pc-windows-gnu"
         );
+        let phone = Target::parse("arm64-ios").unwrap();
+        let simulator = Target::parse("arm64-ios-simulator").unwrap();
+        assert_eq!(phone.rust_triple(), "aarch64-apple-ios");
+        assert_eq!(simulator.rust_triple(), "aarch64-apple-ios-sim");
         for bad in [
             "",
             "linux",
             "riscv64-linux",
             "aarch64-windows",
+            "x86_64-ios",
+            "x86_64-ios-simulator",
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");

@@ -927,9 +927,9 @@ fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
     set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, on as libc::c_int);
     if on && delay_ns > 0 {
         let seconds = (delay_ns / 1_000_000_000).max(1) as libc::c_int;
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         set(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, seconds);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, seconds);
     }
 }

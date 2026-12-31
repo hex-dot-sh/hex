@@ -19408,14 +19408,17 @@ fn cross_build_errors_say_what_is_missing() {
     )
     .unwrap();
     let runtimes = dir.join("runtimes");
-    std::fs::create_dir_all(runtimes.join("x86_64-linux")).unwrap();
-    std::fs::write(runtimes.join("x86_64-linux/libhex_runtime.a"), "").unwrap();
+    for target in ["x86_64-linux", "aarch64-ios"] {
+        std::fs::create_dir_all(runtimes.join(target)).unwrap();
+        std::fs::write(runtimes.join(target).join("libhex_runtime.a"), "").unwrap();
+    }
     let mut transcript = String::new();
     for (args, path) in [
         (vec!["--target", "riscv64-linux"], None),
         (vec!["--target"], None),
         (vec!["--target", "aarch64-linux"], None),
         (vec!["--target=x86_64-linux"], Some("/usr/bin:/bin")),
+        (vec!["--target", "aarch64-ios"], Some("/nowhere")),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
         command
@@ -19438,6 +19441,58 @@ fn cross_build_errors_say_what_is_missing() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     insta::assert_snapshot!(transcript);
+}
+
+/// The platform that a Mach-O binary of 64 bits says it is for, from its
+/// `LC_BUILD_VERSION`, and the oldest system it runs on: `(2, 17)` is iOS 17.
+fn mach_platform(path: &Path) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).unwrap();
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let mut at = 32;
+    for _ in 0..word(16) {
+        if word(at) == 0x32 {
+            return Some((word(at + 8), word(at + 12) >> 16));
+        }
+        at += word(at + 4) as usize;
+    }
+    None
+}
+
+#[test]
+fn ios_builds_say_what_they_are_for() {
+    // D418: `hex build --target` for iOS and its simulator, in debug and
+    // --release, on a Mac with Xcode. The program itself needs a simulator.
+    if std::env::var_os("HEX_TEST_CROSS").is_none() || !cfg!(target_os = "macos") {
+        eprintln!("skipped: set HEX_TEST_CROSS on macOS, or run scripts/cross.sh there");
+        return;
+    }
+    let dir = workdir("ios");
+    let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
+    std::fs::write(dir.join("fib.hex"), source).unwrap();
+    for (target, platform) in [("aarch64-ios", 2), ("aarch64-ios-simulator", 7)] {
+        for flags in [&[][..], &["--release"][..]] {
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .args(flags)
+                .args(["--target", target, "fib.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let (_, stderr) = text(&built);
+            assert!(built.status.success(), "{target} {flags:?}: {stderr}");
+            // The linker warns about an object for another platform.
+            assert!(!stderr.contains("warning"), "{target} {flags:?}: {stderr}");
+            let binary = dir.join("fib");
+            assert_eq!(binary_kind(&binary), "Mach-O arm64", "{target} {flags:?}");
+            assert_eq!(
+                mach_platform(&binary),
+                Some((platform, 17)),
+                "{target} {flags:?}"
+            );
+            std::fs::remove_file(binary).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a binary is for, from its header: `ELF x86_64`, `Mach-O arm64`.

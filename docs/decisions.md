@@ -13432,7 +13432,29 @@ dijawab D377 (`0.1.0-pre.1`).
   papan ketik, gulir, daftar, modal, jaringan, penyimpanan, sampai contoh
   `mail` jalan; (3) form, gambar, gestur, berbagi, pilih file; (4) animasi
   dan geser kembali; (5) `Ui.Bundle.ios`.
-- **Status:** menunggu persetujuan Damaera.
+- **Status:** kedelapan poin disetujui Damaera (2026-12-31).
+
+#### Bagian 1a: target Hex (2026-12-31)
+
+- `aarch64-ios-simulator` dan `aarch64-ios` ada di `hex build --target`,
+  dengan kedua backend. Penautnya `xcrun clang` dengan SDK dari Xcode.
+  Cranelift dan LLVM sudah menulis nama platform yang benar, jadi file
+  objeknya tidak perlu ditambal. Di runtime, bagian yang tadinya khusus
+  macOS (urutan fungsi alokasi, `TCP_KEEPALIVE`, `Process`) berlaku untuk
+  semua sistem Apple.
+- Rilis `hex` tidak membawa runtime iOS; `scripts/runtimes.sh` membuatnya.
+  `hex publish --native-targets all` juga tidak membuat pustaka untuk iOS,
+  karena tidak bisa dibuat di Linux.
+- **Layar putih:** bukan dari Hex. Aplikasi Swift tanpa Hex dan Settings
+  milik Apple juga putih di simulator Mac ini, pada dua perangkat:
+  SpringBoard berhenti saat menggambar, juga tepat sesudah simulator
+  dinyalakan. Kemungkinan besar karena layar Mac terkunci: 2026-12-27
+  Safari di simulator yang sama lancar, dan 2026-12-29 membuka aplikasi
+  juga macet saat Mac terkunci. Belum dicoba lagi dengan Mac terbuka.
+- **Tanpa simulator:** kode UIKit jalan langsung di Mac lewat Mac Catalyst
+  (`arm64-apple-ios17.0-macabi`, dicoba dengan program Swift kecil). Papan
+  ketik layar, daerah aman dan gestur tepi tidak ada di sana. Memakainya
+  dari Hex butuh target ketiga; belum diputuskan.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 

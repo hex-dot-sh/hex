@@ -78,7 +78,8 @@ Options:
                      builds quickly
   --target <target>  Build for another machine: x86_64-linux,
                      aarch64-linux, x86_64-macos, aarch64-macos (arm64
-                     is aarch64), x86_64-windows or wasm32-browser. A
+                     is aarch64), x86_64-windows, wasm32-browser,
+                     aarch64-ios-simulator or aarch64-ios. A
                      Linux binary is linked statically with musl by `zig
                      cc`, so it runs on any distribution; a Windows one,
                      also by `zig cc`, is an `.exe`; building for macOS on
@@ -89,6 +90,8 @@ Options:
                      it writes `<name>.wasm` and `<name>.js`, a module
                      whose `start()` runs the program, and links with
                      `zig` or the linker of an installed Rust.
+                     The two for iOS, 17 or later, need macOS with
+                     Xcode.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {

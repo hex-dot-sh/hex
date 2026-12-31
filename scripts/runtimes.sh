@@ -10,7 +10,8 @@
 # Each needs `rustup target add` of its Rust triple. A Linux target is
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl; Windows
 # with `zig cc` too, and the mingw ABI. A macOS
-# target from Linux needs SDKROOT; without it, it is skipped. The runtime
+# target from Linux needs SDKROOT; without it, it is skipped, as iOS is
+# without macOS and Xcode. The runtime
 # for the browser is a release build beside a debug `hex` too: only
 # `--release` builds programs for it (D390). Level 2 rather than the
 # smallest code: 1 to 2% more to download, and up to a tenth less time.
@@ -27,7 +28,8 @@ out=${1:-$root/target/$profile}
 shift || true
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows wasm32-browser)
+    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows wasm32-browser
+        aarch64-ios-simulator aarch64-ios)
 fi
 flags=()
 if [[ $profile == release ]]; then
@@ -42,6 +44,8 @@ for target in "${targets[@]}"; do
         aarch64-macos) rust=aarch64-apple-darwin zig=aarch64-macos ;;
         wasm32-browser) rust=wasm32-unknown-unknown zig= ;;
         x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
+        aarch64-ios) rust=aarch64-apple-ios zig= ;;
+        aarch64-ios-simulator) rust=aarch64-apple-ios-sim zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -58,6 +62,12 @@ for target in "${targets[@]}"; do
             "CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=~")
         built=release
         target_flags=(--release)
+    elif [[ $target == *-ios || $target == *-ios-simulator ]]; then
+        if [[ $(uname -s) != Darwin ]]; then
+            echo "skipping $target: building it needs macOS with Xcode" >&2
+            continue
+        fi
+        envs=(IPHONEOS_DEPLOYMENT_TARGET=17.0)
     elif [[ $target == *-linux || $target == *-windows ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     elif [[ $(uname -s) != Darwin ]]; then
