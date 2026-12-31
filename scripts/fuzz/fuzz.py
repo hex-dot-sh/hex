@@ -102,8 +102,10 @@ def options():
     parser.add_argument("--count", type=int, default=25, help="how many seeds of each kind (25)")
     parser.add_argument("--minutes", type=float, help="go on for so long, whatever --count says")
     parser.add_argument("--jobs", type=int, default=os.cpu_count(), help="how many at once")
-    parser.add_argument("--limit", type=float, default=60,
-                        help="seconds that one build, or one run, may take (60)")
+    # A compiler built for debugging needs twenty seconds for the largest
+    # programs, and a busy machine in CI three times that.
+    parser.add_argument("--limit", type=float, default=180,
+                        help="seconds that one build, or one run, may take (180)")
     parser.add_argument("--keep", type=pathlib.Path, default=ROOT / "target/fuzz",
                         help="the folder for programs that fail (target/fuzz)")
     args = parser.parse_args()
@@ -235,7 +237,7 @@ def mutants(seed, trial):
     """The program that changes others does all of it, in one process; some
     of what it accepted runs here."""
     # About 80 programs, some 20 seconds of work: a busy machine needs longer.
-    limit = 5 * trial.tools.limit
+    limit = 2 * trial.tools.limit
     command = [str(part) for part in (trial.tools.mutants, ROOT, trial.folder, seed)]
     code, out, err = run(command, trial.folder, limit)
     if code is None:
