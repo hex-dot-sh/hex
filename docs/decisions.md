@@ -13373,6 +13373,31 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Dilihat sebagai
   aplikasi di simulator GitHub (2026-12-30), belum di iPhone asli.
 
+## [2026-12-31] D479. Android sebagai target build (untuk paket `game` dan `Ui`, melengkapi D462)
+- **Konteks:** Damaera meminta Android sesudah iOS. Prototipenya jalan:
+  program uji, gambar, dan `hills` sebagai aplikasi benar di emulator. Hasil
+  dan langkahnya di `docs/plan-game.md`, "Rencana Android".
+- **1. Nama target dan versi terendah:** `aarch64-android` dan
+  `x86_64-android`, minimal (a) Android 10; (b) Android 7, yang pertama punya
+  Vulkan. **Usulan:** (a). Di Android 7 sampai 9 data per thread ditiru lewat
+  fungsi, yang memperlambat alokasi, dan Vulkan-nya lebih tua.
+- **2. Siapa yang membungkus aplikasi:** (a) `hex build` memanggil alat dari
+  Android SDK sendiri; (b) `hex build` menulis proyek Gradle, lalu Gradle
+  yang membungkus. **Usulan:** (a). Gradle mengunduh banyak hal dan
+  versinya cepat usang; prototipe tidak membutuhkannya.
+- **3. Dari mana berkas Java:** (a) folder `android/` di crate yang punya
+  `#[start]`, dibangun oleh `hex build`; (b) SDL ditanam di `hex`; (c)
+  berkas `.dex` jadi di dalam paket. **Usulan:** (a). `Ui` bisa memakai jalan
+  yang sama dengan Java-nya sendiri, dan isinya bisa dibaca. Paket `game`
+  menyalin 12 berkas SDL (lisensi Zlib), dan sebuah test menjaga supaya sama
+  dengan versi SDL yang dipakai.
+- **4. Tombol Back:** (a) sama dengan Escape, dan aplikasi pindah ke latar
+  belakang kalau game tidak menanyakannya saat itu; (b) selalu keluar; (c)
+  tombol baru `Key.Back`. **Usulan:** (a): game yang sudah ada langsung
+  benar.
+- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
+- **Status:** terbuka, menunggu Damaera.
+
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,
   seperti `scripts` di `package.json`. Fitur ini di luar spec: `hex.toml`

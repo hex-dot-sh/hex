@@ -437,12 +437,81 @@ Android akan kena juga. Bentuknya disetujui Damaera, 2026-12-31.
   atasnya, jadi satu kode berlaku untuk keyboard dan jari.
 - **Test:** `Play.start(game, ~isPhone=true, ~screen=(2556, 1179))`.
 
-### Android
+### Prototipe Android (2026-12-31)
 
-Belum ada yang diuji. Android memuat program sebagai library dari activity
-milik SDL, lalu dibungkus menjadi APK atau AAB; `#[start]` dan `[app]` di atas
-dibuat supaya bisa dipakai di sini juga. Android SDK ada di mesin Damaera,
-NDK belum.
+Kode sekali pakai, di branch lokal `android-prototype` di repo Hex dan di
+paket. Tidak digabung. Mesin: NDK 30, emulator Android 14 arm64 di Mac.
+
+| Pertanyaan | Hasil |
+| --- | --- |
+| Runtime Hex untuk Android | terbangun utuh, juga SQLite dan TLS, untuk arm64 dan x86-64 |
+| Program uji Hex di dalam Android | 13 program, biasa dan `--release`: 26 dari 26 sama dengan di Mac. Program CMake belum: tesnya sendiri menolak `zlib.h` milik NDK |
+| SDL dan engine | terbangun dari sumber dengan CMake milik NDK |
+| Gambar | `tests/screens` sama persis dengan di Mac, sampai ke byte. Tanpa GPU beda di bawah 0,01% piksel |
+| `hills` sebagai aplikasi | jalan: menu, peta, sentuhan, papan ketik, pindah aplikasi lalu kembali. APK 5,4 MB |
+| Kecepatan di emulator | 60 fps, 126 frame tanpa yang telat |
+| Panic | aplikasi menutup, pesan dan barisnya ada di log, lalu bisa dibuka lagi |
+| HP asli, suara, gamepad | belum dicoba |
+
+Yang dipelajari:
+
+- **Tidak perlu Gradle atau proyek Android Studio.** `aapt2`, `d8`,
+  `zipalign` dan `apksigner` dari Android SDK, ditambah `javac`, cukup.
+- **SDL di Android butuh 12 berkas Java,** yang versinya harus sama dengan
+  SDL-nya, dan satu kelas kecil milik kita yang memulainya.
+- **Memanggil Java dari stack milik task mematikan aplikasi.** Android
+  memeriksa alamat stack. Simpanan game memanggilnya begitu, dan lolos hanya
+  karena alamatnya kebetulan cocok. `#[export(blocking)]` dan
+  `#[export(main_thread)]` memakai stack asli thread: 120 panggilan dari 40
+  task sekaligus aman.
+- **mimalloc** harus memakai opsi `local_dynamic_tls`, kalau tidak Android
+  menolak memuat programnya.
+- **GPU:** empat fitur Vulkan yang tidak dipakai engine harus dimatikan saat
+  meminta GPU, supaya HP lama tidak ditolak.
+- **Keluaran program** (`Console.log`, pesan panic) hilang kalau tidak
+  diteruskan ke log Android.
+- **Papan ketik** menutupi kolom yang sedang diisi, dan sesudahnya ada strip
+  hitam di bawah. Stripnya sudah terjawab, kolomnya belum.
+
+### Rencana Android
+
+Diajukan 2026-12-31, menunggu jawaban Damaera. Pilihan lain di D479.
+
+1. **Target** `aarch64-android` untuk HP dan `x86_64-android` untuk emulator
+   di mesin Intel, minimal Android 10. Bisa dibangun dari macOS dan Linux.
+2. **`hex build --target aarch64-android` menghasilkan `Hills.apk`,** dari
+   `[app]` yang sama dengan iOS. `hex.toml` game tidak berubah. Yang harus
+   terpasang: Android SDK, NDK dan Java.
+3. **Berkas Java datang dari crate yang punya `#[start]`,** di foldernya,
+   `android/`. Penulis game tidak melihatnya.
+4. **Tombol Back sama dengan Escape.** Kalau game sedang tidak bertanya soal
+   Escape, aplikasinya pindah ke latar belakang. Jadi di `hills` Back saat
+   main menjeda, dan Back di layar judul keluar.
+5. **Papan ketik:** gambarnya naik supaya kolom yang diisi tetap terlihat.
+
+| | Langkah | Di mana | Selesai kalau |
+| --- | --- | --- | --- |
+| Android 1 | Target, runtime, dan pemeriksaan di GitHub | repo Hex | program uji Hex jalan di emulator di GitHub |
+| Android 2 | `#[start]` dan `hex build` membuat `.apk` | repo Hex | program uji terbuka sebagai aplikasi |
+| Android 3 | Engine: berkas dari dalam aplikasi, simpanan, GPU, log | paket | `hills` dan gambar uji benar di emulator |
+| Android 4 | Back, papan ketik, layar penuh, latar belakang | paket | `hills` dan `coins` dimainkan di emulator |
+| Android 5 | HP asli | HP | game terpasang di HP Android lewat kabel |
+| Android 6 | Tanda tangan dan `.aab` untuk Google Play | repo Hex | berkasnya diterima Play Console |
+
+**Pemeriksaan di GitHub** memakai Linux, bukan macOS: gratis di repo Hex, dan
+$0,006 per menit di `hex-dot-sh/game`, sepersepuluh harga iOS. Emulator di
+sana tanpa GPU, dan itu cukup (lihat tabel). Apakah emulatornya dipercepat
+juga di repo privat belum pasti; dilihat di Android 1.
+
+**Membagikan ke orang lain:** Google menjadwalkan sejak 30 September 2026 di
+Indonesia, aplikasi dari pengembang yang tidak terdaftar hanya bisa dipasang
+lewat kabel (`adb`) atau jalur lanjutan
+([jadwal](https://developer.android.com/developer-verification/guides)).
+Jadi Android 1 sampai 5 tidak butuh akun. Akun terbatas gratis, untuk sampai
+20 HP; akun penuh $25. Google Play
+juga meminta target Android 16
+([syarat](https://support.google.com/googleplay/android-developer/answer/11926878)),
+dan prototipenya sudah memakai itu.
 
 ## Web
 
