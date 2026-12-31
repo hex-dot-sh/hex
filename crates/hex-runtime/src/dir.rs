@@ -431,14 +431,26 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
 /// symlinks, and by whatever name: macOS has a second path to each folder
 /// of the user, below `/System/Volumes/Data`. Copying there would never end.
 fn inside(source: &Path, destination: &Path) -> bool {
-    use std::path::Component;
-    let real = |path: &Path| past_links(|| path.canonicalize());
     let (Ok(source), Ok(mut found)) = (real(source), real(Path::new("."))) else {
         return false;
     };
-    // Part by part, as the system goes there once the folders that are missing
-    // are made: `..` after one of them leads back to the one it is in.
-    for part in destination.components() {
+    go_to(&mut found, destination, &mut 40);
+    found.starts_with(&source) || found.ancestors().any(|up| same_folder(up, &source))
+}
+
+/// The path of what is there, through symlinks.
+fn real(path: &Path) -> std::io::Result<PathBuf> {
+    past_links(|| path.canonicalize())
+}
+
+/// Goes from the folder `found` to `path`, part by part, as the system does
+/// once the folders that are missing are made: `..` after one of them leads
+/// back to the one it is in. A symlink to something that is not there leads
+/// there too, as macOS makes the folder it names (D482); no more than `links`
+/// of these.
+fn go_to(found: &mut PathBuf, path: &Path, links: &mut u32) {
+    use std::path::Component;
+    for part in path.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -446,13 +458,18 @@ fn inside(source: &Path, destination: &Path) -> bool {
             }
             Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
                 found.push(part);
-                if let Ok(there) = real(&found) {
-                    found = there;
+                if let Ok(there) = real(found) {
+                    *found = there;
+                } else if let Ok(to) = std::fs::read_link(&found) {
+                    if *links > 0 {
+                        *links -= 1;
+                        found.pop();
+                        go_to(found, &to, links);
+                    }
                 }
             }
         }
     }
-    found.starts_with(&source) || found.ancestors().any(|up| same_folder(up, &source))
 }
 
 /// Whether two paths are one folder.
@@ -759,6 +776,14 @@ mod tests {
         }
         let there = |path: &str| Path::new(&p(path)).exists();
         assert!(!there("a/new") && !there("none") && !there("a/n"));
+        // By a link to a folder inside it that is not there (D482): macOS
+        // makes it where the link has a `/` after it.
+        std::os::unix::fs::symlink("a/new", p("out")).unwrap();
+        std::os::unix::fs::symlink("round", p("round")).unwrap();
+        for into in ["out/", "out", "out/m", "out/../m", "round/m"] {
+            assert_eq!(fs_copy(&p("a"), &p(into)).err().unwrap().code, 3, "{into}");
+        }
+        assert!(!there("a/new") && !there("a/m"));
         assert_eq!(fs_copy(&p("a"), &p("new/../a/../beside")), Ok(0));
         assert!(there("beside/z.txt"));
         let into = fs_copy(&p("a"), &p("a/b/again")).err().unwrap();

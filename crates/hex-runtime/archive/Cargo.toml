@@ -17,6 +17,8 @@ crate-type = ["staticlib"]
 [features]
 # See `hex-runtime-core` (D421).
 asan = ["runtime/asan"]
+# See `hex-runtime-core` (D482).
+restless = ["runtime/restless"]
 
 [dependencies]
 runtime = { package = "hex-runtime-core", path = ".." }

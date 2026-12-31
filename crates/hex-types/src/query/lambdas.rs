@@ -744,6 +744,11 @@ impl Cx<'_> {
         let plain = matches!(source.from, From::Table(_))
             && source.limit.is_none()
             && source.offset.is_none();
+        let action = if function == "delete" {
+            Action::Delete
+        } else {
+            Action::Update(self.sets(&args[1], table, &rows)?)
+        };
         let filters = if plain {
             source.filters
         } else {
@@ -792,12 +797,11 @@ impl Cx<'_> {
             vec![Expr::In {
                 values: key.iter().map(|c| Expr::Column(c.name.clone())).collect(),
                 select: Box::new(select),
+                whole: match &action {
+                    Action::Update(sets) => sets.iter().any(|(name, _)| is_in_a_key(table, name)),
+                    _ => true,
+                },
             }]
-        };
-        let action = if function == "delete" {
-            Action::Delete
-        } else {
-            Action::Update(self.sets(&args[1], table, &rows)?)
         };
         Ok(Query::Write(Write {
             table: table.name.clone(),
@@ -1439,6 +1443,14 @@ fn key_of(table: &Table) -> Option<Vec<&Column>> {
     (key.columns.iter())
         .map(|name| table.columns.iter().find(|c| &c.name == name))
         .collect()
+}
+
+/// Whether the column `name` of `table` is one, or one of those, that finds
+/// a row, so that another table may refer to it.
+fn is_in_a_key(table: &Table, name: &str) -> bool {
+    let alone = |c: &Column| c.name == name && (c.primary || c.unique);
+    table.columns.iter().any(alone)
+        || (table.unique_keys.iter()).any(|key| key.columns.iter().any(|c| c == name))
 }
 
 /// The table a chain of calls starts from.

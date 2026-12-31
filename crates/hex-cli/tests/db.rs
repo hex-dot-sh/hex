@@ -315,6 +315,27 @@ fn migrations_run_on_sqlite() {
     assert!(stderr(&refused).contains("made by `hex db push`"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_migration_with_a_tab_in_its_name_is_refused() {
+    // Attack round 26 (D482): the names go to the program that runs them,
+    // and one with a tab in it passed for a migration of another folder.
+    runtime();
+    let dir = TempDir::new("tab");
+    orders(dir.path(), "Sqlite", "note: string");
+    ok(dir.path(), &["generate", "--name", "init"]);
+    write(
+        dir.path(),
+        &[("migrations/main/0002_a\tb.sql", "select 1;\n")],
+    );
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    let refused = db(dir.path(), &["migrate", "--url", &url]);
+    let said = stderr(&refused);
+    assert!(!refused.status.success());
+    let named = r#"the name of the migration "0002_a\tb.sql" in `migrations/main` has a tab"#;
+    assert!(said.contains(named), "{said}");
+}
+
 /// The package `app` with one table, `orders`, whose fields beside `id` are
 /// `fields`.
 fn orders(dir: &Path, driver: &str, fields: &str) {

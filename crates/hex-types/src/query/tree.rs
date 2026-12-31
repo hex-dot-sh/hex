@@ -341,10 +341,12 @@ pub enum Expr {
     /// `value in (select ...)`, or `(a, b) in (select ...)`: the rows an
     /// `update` or a `delete` after `sortBy`, `take` or `skip` writes, by
     /// their key (T240, T241). The select's row is a leaf for each of
-    /// `values`, in the same order.
+    /// `values`, in the same order. `whole` when the rows go, or get another
+    /// key, so that no other may refer to them meanwhile.
     In {
         values: Vec<Expr>,
         select: Box<Select>,
+        whole: bool,
     },
 }
 
@@ -378,7 +380,7 @@ impl Expr {
                 b.each_param(f);
             }
             Expr::Func { args, .. } => args.iter_mut().for_each(|a| a.each_param(f)),
-            Expr::In { values, select } => {
+            Expr::In { values, select, .. } => {
                 values.iter_mut().for_each(|v| v.each_param(f));
                 select.each_param(f);
             }

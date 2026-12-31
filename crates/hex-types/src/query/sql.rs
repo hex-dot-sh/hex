@@ -582,7 +582,11 @@ impl<'d> Writer<'d> {
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
             Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
             Expr::ToUuid(value) => self.d.to_uuid(&self.operand(value)?),
-            Expr::In { values, select } => {
+            Expr::In {
+                values,
+                select,
+                whole,
+            } => {
                 let written = (values.iter())
                     .map(|v| self.operand(v))
                     .collect::<Result<Vec<_>, _>>()?;
@@ -600,7 +604,7 @@ impl<'d> Writer<'d> {
                     self.select_key(select)
                 };
                 self.source.replace(before);
-                let inner = self.d.chosen(&inner?, values.len());
+                let inner = self.d.chosen(&inner?, values.len(), *whole);
                 format!("{value} in ({inner})")
             }
         })
@@ -608,25 +612,25 @@ impl<'d> Writer<'d> {
 }
 
 /// `select`, whose sort goes on with the `keys` of the table it reads, so
-/// that it leaves no two rows equal.
+/// that it leaves no two rows equal. Without a sort they are the whole one:
+/// a scan has no order of its own, as Postgres begins that of a large table
+/// where another scan of it is, and a row that was written since is in
+/// another place (D482).
 fn with_one_order(select: &Select, keys: &[Expr]) -> Select {
     let mut select = select.clone();
     let mut read = &mut select;
     while let From::Select(inner, _) = &mut read.from {
         read = inner;
     }
-    // Without a sort, those of one plan are in one order as they are.
-    if !read.order.is_empty() {
-        for key in keys {
-            if !read.order.iter().any(|o| o.expr == *key) {
-                read.order.push(Order {
-                    expr: key.clone(),
-                    desc: false,
-                    nullable: false,
-                    bytes: false,
-                    truth: false,
-                });
-            }
+    for key in keys {
+        if !read.order.iter().any(|o| o.expr == *key) {
+            read.order.push(Order {
+                expr: key.clone(),
+                desc: false,
+                nullable: false,
+                bytes: false,
+                truth: false,
+            });
         }
     }
     select

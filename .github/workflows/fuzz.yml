@@ -6,6 +6,8 @@
 #   failure there comes from the change.
 # - Every night new seeds are tried for half an hour. A failure then is a
 #   bug that was there already; the seed in the log makes the program again.
+# - Then some of both once more with a runtime that switches tasks at every
+#   function entry and loop round (its feature `restless`, D482).
 # - By hand, for longer or from another seed:
 #
 #     gh workflow run fuzz.yml --ref <branch> -f minutes=60 -f start=5000
@@ -93,6 +95,21 @@ jobs:
         run: |
           scripts/fuzz/fuzz.py ${KINDS:+--kinds "$KINDS"} --minutes "$MINUTES" \
             --start "${START:-$(date -u +%Y%m%d)${MACHINE}00000}"
+      # In place of the runtime that the steps above link: `hex` stays.
+      - name: A runtime that switches tasks at every point
+        run: cargo build --locked -p hex-runtime --features restless
+      - name: The same seeds, with a switch at every point
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: scripts/fuzz/fuzz.py --count 8
+      - name: New seeds, with a switch at every point
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          START: ${{ inputs.start }}
+          KINDS: ${{ inputs.kinds }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          scripts/fuzz/fuzz.py ${KINDS:+--kinds "$KINDS"} --minutes 10 \
+            --start "${START:-$(date -u +%Y%m%d)${MACHINE}50000}"
       - name: Programs that failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

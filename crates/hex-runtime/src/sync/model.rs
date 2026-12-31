@@ -451,6 +451,10 @@ pub mod deque {
             take(&self.0).map_or(Steal::Empty, Steal::Success)
         }
 
+        pub fn is_empty(&self) -> bool {
+            self.0.lock().unwrap().is_empty()
+        }
+
         /// Takes one alone, which the real one may do too.
         pub fn steal_batch_and_pop(&self, _: &Worker<T>) -> Steal<T> {
             take(&self.0).map_or(Steal::Empty, Steal::Success)

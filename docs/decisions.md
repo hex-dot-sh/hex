@@ -14898,3 +14898,52 @@ dijawab D377 (`0.1.0-pre.1`).
     menunggu tanpa akhir; pakai `tx`.
   - `savepoint a; rollback to a; begin` ditolak seolah transaksinya berakhir.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D482. Putaran serangan 26: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 26
+  dan CI-nya? Nomor 1 baru dari perbaikan D481; yang lain sudah lama ada.
+- **Runtime:**
+  1. Task baru milik worker yang sibuk pindah ke antrean bersamanya sendiri,
+     bukan ke antrean task yang dibangunkan. Perbaikan D481 nomor 1
+     mencampurnya, sehingga tidur 1 ms bisa menjadi 1 sampai 16 detik di
+     samping banyak hash kata sandi, atau di mesin yang lambat. Sekarang
+     paling lama satu langkah task yang sedang jalan.
+  2. Di HTTP/2, sebuah tulisan atau bacaan hanya boleh menunggu giliran satu
+     kali. Dulu bacaan yang tidak menemukan apa pun bisa menghabiskan jatah
+     setiap giliran, dan tulisan sesudahnya ditunda terus. Di runtime biasa
+     jatahnya cukup, jadi ini belum pernah terjadi di program.
+  3. `Fs.copy` sebuah folder lewat symlink ke folder di dalamnya yang belum
+     ada (`out/` ke `src/baru`) adalah `Error`. Di macOS ia dulu menyalin ke
+     dirinya sampai jalurnya terlalu panjang.
+- **Database:**
+  4. Postgres: `update` dan `delete` sesudah `take` tanpa `sortBy` juga
+     mengunci baris menurut kunci tabel. Pembacaan tabel tidak punya urutan
+     tetap, dan dua tulisan seperti itu saling menunggu.
+  5. Postgres: `update` sesudah `take` memakai kunci yang sama dengan
+     `update` biasa (`for no key update`), kecuali kalau ia mengubah kolom
+     kunci. `for update` dari D480 bentrok dengan `insert` di tabel yang
+     merujuk ke baris itu.
+  6. Postgres: `insert`, `update`, `delete` atau `merge` di luar transaksi
+     yang dihentikan karena konflik (`40P01`, `40001`) dijalankan lagi oleh
+     driver, paling banyak lima kali. Tidak ada yang tersimpan dari yang
+     gagal. Di dalam transaksi, itu tetap urusan `~retries`.
+  7. Postgres: `sslrootcert` di URL tanpa `sslmode` memakai TLS dengan
+     sertifikat yang diperiksa, seperti `pg-connection-string`. Dulu
+     koneksinya tanpa TLS dan tidak mengatakan apa pun.
+  8. Nama file migrasi yang berisi tab, baris baru, atau karakter kontrol lain
+     ditolak. Komentar untuk tabel yang dibangun ulang di SQLite menyebut
+     view juga.
+- **Pengujian:** feature `restless` di `hex-runtime` membuat task berganti di
+  setiap awal fungsi dan putaran loop. Workflow `fuzz.yml` menjalankan program
+  acak dengannya juga; nomor 2 ditemukan olehnya.
+- **Batas yang diketahui:**
+  - Tulisan yang diurutkan menurut kolom yang terus diubah pihak lain masih
+    bisa saling menunggu. Postgres menghentikan salah satunya sesudah satu
+    detik, lalu driver mengulangnya. Ditulis di spec.
+  - Dengan satu worker, `Shared` yang ditunggu ribuan task berpindah sekitar
+    1.700 kali per detik kalau ada banyak pekerjaan lain.
+  - `Query.migrate` untuk 1.200 file sekaligus di database SQLite baru butuh
+    sekitar 4 detik, dan query dengan 400 langkah `Query.filter` ditolak
+    SQLite.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

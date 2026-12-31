@@ -17,7 +17,7 @@ use crate::cli;
 
 /// The migration files of `dir`, `0001_init.sql` and on, in order: their
 /// names without `.sql`, and their paths. A folder that is not there has
-/// none.
+/// none. A name with a control character is an error.
 pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -40,6 +40,15 @@ pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
             && stem.as_bytes()[..4].iter().all(u8::is_ascii_digit)
             && stem.as_bytes()[4] == b'_'
         {
+            // `hex db` hands the names to the program that runs them, a line
+            // for each.
+            if stem.contains(char::is_control) {
+                return Err(format!(
+                    "the name of the migration {name:?} in `{}` has a tab, a line break or \
+                     another control character in it; rename the file",
+                    dir.display()
+                ));
+            }
             files.push((stem.to_string(), entry.path()));
         }
     }

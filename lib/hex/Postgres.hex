@@ -545,12 +545,8 @@ module Named = {
     "table",
   ]
 
-  /**
-  Whether `sql` can be prepared once and run again. What a `fetch` gives is
-  up to the cursor, which may be another one of the same name by now, and so
-  are `execute` and `call` (D480).
-  */
-  pub let keeps = (sql: string): bool => {
+  // The first word of `sql`, after its spaces and comments, in small letters.
+  let firstWord = (sql: string): string => {
     let b = Bytes.fromString(sql)
     let mut i = 0
     while i < Bytes.length(b) {
@@ -559,14 +555,27 @@ module Named = {
       if after > i {
         i = after
       } else if isWordStart(c) {
-        let word = String.unsafeSlice(sql, i, wordEnd(b, i))
-        return planned->Array.includes(String.toLowerCase(word))
+        return String.toLowerCase(String.unsafeSlice(sql, i, wordEnd(b, i)))
       } else {
         i = i + 1
       }
     }
-    false
+    ""
   }
+
+  /**
+  Whether `sql` can be prepared once and run again. What a `fetch` gives is
+  up to the cursor, which may be another one of the same name by now, and so
+  are `execute` and `call` (D480).
+  */
+  pub let keeps = (sql: string): bool => planned->Array.includes(firstWord(sql))
+
+  // The statements that write and are undone as a whole when they fail. One
+  // that begins with `with` may be another, which its end decides.
+  let writing = ["insert", "update", "delete", "merge"]
+
+  /** Whether `sql` is one statement that writes, and leaves nothing when it fails. */
+  pub let writes = (sql: string): bool => writing->Array.includes(firstWord(sql))
 
   /**
   `sql` with each `:name` in `names` as `$n`, counting from `first`, and
@@ -630,6 +639,7 @@ module Config = {
   //   `verify-ca` and `verify-full` are TLS with the certificate checked, as
   //   node-postgres does; `no-verify` is TLS without checking it.
   // - `sslrootcert`: a PEM file of authorities for the server's certificate.
+  //   Without `sslmode` it asks for TLS all the same.
   // - `max`: how many connections the pool keeps, 10 by default.
   // - `application_name`, and `connect_timeout` in seconds.
 
@@ -681,6 +691,7 @@ module Config = {
     | None => None
     }
     let tls = switch param("sslmode") {
+    | None if Option.isSome(ca) => Checked(ca)
     | None | Some("disable") | Some("allow") => Off
     | Some(mode) if checkedModes->Array.includes(mode) => Checked(ca)
     | Some("no-verify") => Unchecked
@@ -1177,6 +1188,13 @@ module Connection = {
     | _ => false
     }
 
+  // Whether a statement ended in a conflict with another.
+  let lost = (answer: result<outcome, Sql.sqlError>): bool =>
+    switch answer {
+    | Error(e) => Sql.isConflict(e)
+    | Ok(_) => false
+    }
+
   let keep = (conn: t, key: string, p: prepared): unit => {
     let _ = conn.statements->Shared.update(m => {
       let mut m = m
@@ -1270,7 +1288,17 @@ module Connection = {
     }
   }
 
-  /** Runs `sql` with `args` for `$1`, `$2` and so on. */
+  // How often a write runs again that Postgres ended in a conflict.
+  let again = 5
+
+  /**
+  Runs `sql` with `args` for `$1`, `$2` and so on.
+
+  Two writes may lock the rows they share in two orders, and Postgres then
+  ends one after a second (`40P01`). Outside a transaction nothing of it was
+  kept, and the program had no part in it, so it runs again here (D482).
+  Inside one, that is up to `Sql.transaction(~retries)`.
+  */
   pub let query = (
     conn: t,
     sql: string,
@@ -1288,20 +1316,29 @@ module Connection = {
     }
     let types = args->Array.map(oidOf)
     let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
-    let known = conn.statements->Shared.get->Map.get(key)
-    let cached = known->Option.filter(p =>
-      switch p.at {
-      | Some(at) => Time.since(at) < life
-      | None => false
-      })
     // A statement that failed outside a transaction did nothing, so it may
     // run again.
     let outside = !inTransaction(conn)
-    switch conn->attempt(sql, args, key, types, known, cached) {
-    | Error(e) if outside && Option.isSome(cached) && stale(e) =>
-      conn->attempt(sql, args, key, types, known, None)
-    | answer => answer
+    let run = (): result<outcome, Sql.sqlError> => {
+      let known = conn.statements->Shared.get->Map.get(key)
+      let cached = known->Option.filter(p =>
+        switch p.at {
+        | Some(at) => Time.since(at) < life
+        | None => false
+        })
+      switch conn->attempt(sql, args, key, types, known, cached) {
+      | Error(e) if outside && Option.isSome(cached) && stale(e) =>
+        conn->attempt(sql, args, key, types, known, None)
+      | answer => answer
+      }
     }
+    let mut left = if outside && Named.writes(sql) { again } else { 0 }
+    let mut answer = run()
+    while left > 0 && lost(answer) {
+      left = left - 1
+      answer = run()
+    }
+    answer
   }
 
   // `simple`, with what the last statement did, such as `COMMIT`.
@@ -1585,8 +1622,9 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
 `connect(url)` connects to the PostgreSQL server at `url`, as node-postgres's
 connection strings: `postgres://user:password@host:5432/database`, with
 `sslmode`, `sslrootcert`, `max`, `application_name` and
-`connect_timeout` in its query. The first connection is opened now, so
-a wrong address or password is an error here.
+`connect_timeout` in its query. TLS is used when `sslmode` or
+`sslrootcert` asks for it. The first connection is opened now, so a
+wrong address or password is an error here.
 
 ## Examples
 

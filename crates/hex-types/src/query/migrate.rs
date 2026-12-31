@@ -1284,7 +1284,8 @@ fn again(name: &str) -> String {
     let name = name.replace(['\n', '\r'], " ");
     format!(
         "-- SQLite builds `{name}` again to change it. A trigger, an index or a column of it\n\
-         -- that only a migration file has is not kept: write it here again.\n"
+         -- that only a migration file has is not kept: write it here again. A view of it\n\
+         -- has to be dropped before this, and made again after it.\n"
     )
 }
 

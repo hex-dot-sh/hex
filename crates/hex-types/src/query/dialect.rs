@@ -119,13 +119,19 @@ pub trait Dialect {
     /// does that once: a plan that runs the select again for each row would
     /// find other rows each time.
     ///
+    /// The lock is that of the write itself: `whole` for one that deletes the
+    /// rows or gives them another key. Any other lets new rows refer to them
+    /// meanwhile, and with a stronger lock the two waited for each other
+    /// (D482).
+    ///
     /// Where [`Dialect::locks_chosen`].
-    fn chosen(&self, select: &str, keys: usize) -> String {
+    fn chosen(&self, select: &str, keys: usize, whole: bool) -> String {
         let keys = (1..=keys).map(|n| self.quote(&format!("k{n}")));
         let keys = keys.collect::<Vec<_>>().join(", ");
         let name = self.quote("chosen");
+        let lock = if whole { "update" } else { "no key update" };
         format!(
-            "with {name} ({keys}) as materialized ({select} for update) select {keys} from {name}"
+            "with {name} ({keys}) as materialized ({select} for {lock}) select {keys} from {name}"
         )
     }
 
@@ -442,7 +448,7 @@ impl Dialect for Sqlite {
         false
     }
 
-    fn chosen(&self, select: &str, _keys: usize) -> String {
+    fn chosen(&self, select: &str, _keys: usize, _whole: bool) -> String {
         select.to_string()
     }
 

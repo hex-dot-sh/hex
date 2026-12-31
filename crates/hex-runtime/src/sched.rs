@@ -8,7 +8,10 @@
 //! is over goes back to where it came from, and once it ran for [`TURN`]
 //! since it last waited, to a queue of its own, `spent`. A worker takes the
 //! task in its slot, then one of these three, then steals from another
-//! worker's deque, then sleeps until a task is queued.
+//! worker's deque, then sleeps until a task is queued. A worker in a long
+//! call or a long step runs none for a while: the monitor, below, moves what
+//! it woke to the injector, and its new tasks to one more shared queue,
+//! `given`, from which all take as from their own deques (D481, D482).
 //!
 //! So there are three [`Lane`]s: the tasks that were woken, the new ones,
 //! and those that compute for long. Each worker counts the time that the
@@ -194,9 +197,11 @@ unsafe impl Send for Queued {}
 pub(crate) struct Shared {
     /// The tasks that were woken.
     injector: Injector<Queued>,
-    /// Those that compute for long, and those of a worker that a spare runs
-    /// in place of.
+    /// Those that compute for long.
     spent: Injector<Queued>,
+    /// New ones of a worker that runs none for a while
+    /// ([`Shared::give_away`]).
+    given: Injector<Queued>,
     /// For stealing from each worker's deque: the workers', then the
     /// spares'.
     stealers: Vec<Stealer<Queued>>,
@@ -252,7 +257,7 @@ locals! {
 enum Lane {
     /// Its slot, and the injector.
     Woken,
-    /// Its own deque, and those of the other workers.
+    /// Its own deque and what others gave away, then their deques.
     Own,
     /// The queue of the tasks that compute for long.
     Spent,
@@ -270,6 +275,8 @@ struct Order {
     /// How many tasks in a row it has taken from its slot, and since when.
     in_a_row: u32,
     row_since: u64,
+    /// Whether its last new task was one that another worker gave away.
+    was_given: bool,
 }
 
 impl Order {
@@ -280,6 +287,7 @@ impl Order {
             last: None,
             in_a_row: 0,
             row_since: 0,
+            was_given: false,
         }
     }
 
@@ -411,23 +419,37 @@ impl Shared {
             self.inject(next);
         }
         let deque = &self.stealers[index];
-        for i in 0..deque.len() {
+        for _ in 0..deque.len() {
             let Some(task) = stolen(|| deque.steal()) else {
                 break;
             };
             // Not in a queue for a moment: one that finds none sleeps, and
             // is woken for it.
             self.queued.fetch_sub(1, Ordering::SeqCst);
-            // There may be thousands of new tasks, behind which those that
-            // are woken from now on would wait; those that were woken are
-            // among the first (`push_woken`).
-            if i <= LONG {
+            // There may be thousands of new tasks, which go behind each
+            // other as before, not before those that are woken from now on.
+            // SAFETY: the task is in no queue, so nothing else touches it.
+            if unsafe { (*task.0).turn.was_woken() } {
                 self.inject(task.0);
             } else {
-                self.spent.push(task);
+                self.given.push(task);
                 self.queued_one();
             }
         }
+    }
+
+    /// A new task for the worker with `local`: by turns one of its own, and
+    /// one that another worker gave away.
+    fn new_one(&self, local: &Worker<Queued>, order: &mut Order) -> Option<Queued> {
+        if self.given.is_empty() {
+            return local.pop();
+        }
+        order.was_given = !order.was_given;
+        if order.was_given && !local.is_empty() {
+            // One alone: the others of a batch would go behind its own.
+            return stolen(|| self.given.steal()).or_else(|| local.pop());
+        }
+        (local.pop()).or_else(|| stolen(|| self.given.steal_batch_and_pop(local)))
     }
 
     /// The next task for the worker `index` with `local` at the time `now`:
@@ -452,7 +474,7 @@ impl Shared {
         let lanes = order.lanes();
         for (i, lane) in lanes.into_iter().enumerate() {
             let found = match lane {
-                Lane::Own => local.pop(),
+                Lane::Own => self.new_one(local, order),
                 // One alone: the others of a batch would go behind all that
                 // `local` has.
                 Lane::Woken if !local.is_empty() => stolen(|| self.injector.steal()),
@@ -1066,6 +1088,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
     let shared = Arc::new(Shared {
         injector: Injector::new(),
         spent: Injector::new(),
+        given: Injector::new(),
         stealers,
         threads: AtomicUsize::new(workers),
         queued: AtomicUsize::new(0),

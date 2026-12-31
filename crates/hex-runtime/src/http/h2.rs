@@ -128,6 +128,9 @@ pub(crate) struct Io {
     /// Something written waits for the socket to take it.
     unsent: Arc<AtomicBool>,
     moved: Arc<Moved>,
+    /// Whether the next read, and the next write, has let others run once.
+    read_waited: bool,
+    write_waited: bool,
 }
 
 /// When a connection's socket last gave or took something, which shows that
@@ -165,9 +168,13 @@ impl Io {
                 from: Instant::now(),
                 after: AtomicU64::new(0),
             }),
+            read_waited: false,
+            write_waited: false,
         }
     }
 
+    /// Reads plain bytes; `Interrupted` after a turn's worth of records
+    /// without any.
     fn read_some(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if !self.early.is_empty() {
             let n = out.len().min(self.early.len());
@@ -180,6 +187,7 @@ impl Io {
             charge_io(*read.as_ref().unwrap_or(&0));
             return read;
         };
+        let mut first = true;
         loop {
             match tls.reader().read(out) {
                 Ok(n) => return Ok(n),
@@ -195,7 +203,7 @@ impl Io {
                 Err(e) => return Err(e),
             }
             // Records without plain bytes may come without end.
-            if is_spent() {
+            if !std::mem::take(&mut first) && is_spent() {
                 return Err(ErrorKind::Interrupted.into());
             }
             let read = tls.read_tls(&mut &*self.stream);
@@ -215,11 +223,15 @@ impl Io {
 }
 
 /// `Pending` once the running task has done much without a wait: its future
-/// is polled again at once, after [`block_on`] has let other tasks run.
-fn poll_turn(cx: &mut Context<'_>) -> Poll<()> {
-    if !is_spent() {
+/// is polled again at once, after [`block_on`] has let other tasks run. Only
+/// once for each read or write, which `waited` remembers: `h2` reads first
+/// at every poll, and what that costs may be a whole turn's budget, so that
+/// a write would be put off for good (D482).
+fn poll_turn(cx: &mut Context<'_>, waited: &mut bool) -> Poll<()> {
+    if std::mem::take(waited) || !is_spent() {
         return Poll::Ready(());
     }
+    *waited = true;
     cx.waker().wake_by_ref();
     Poll::Pending
 }
@@ -241,7 +253,7 @@ impl AsyncRead for Io {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         loop {
-            std::task::ready!(poll_turn(cx));
+            std::task::ready!(poll_turn(cx, &mut this.read_waited));
             match this.read_some(buf.initialize_unfilled()) {
                 Ok(n) => {
                     this.moved.now();
@@ -270,7 +282,7 @@ impl AsyncWrite for Io {
         // Until all is flushed, which `h2` does before it waits.
         this.unsent.store(true, Ordering::Relaxed);
         loop {
-            std::task::ready!(poll_turn(cx));
+            std::task::ready!(poll_turn(cx, &mut this.write_waited));
             let tried = match &mut this.tls {
                 None => (&*this.stream).write(buf),
                 Some(tls) => {
@@ -2402,6 +2414,32 @@ mod tests {
             let _ = talk();
         });
         crate::sched::run(2, move || client(port)).unwrap();
+    }
+
+    #[test]
+    fn a_write_is_put_off_once_however_much_the_reads_cost() {
+        // `h2` reads first at every poll. With a budget smaller than what a
+        // read costs that finds nothing, a write was put off for good: seen
+        // with the runtime that switches at every point (D482).
+        with_raw_server(
+            |_, _, _, _| Vec::new(),
+            |port| {
+                let (stream, registration, tls) = tls_socket(port);
+                let mut io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+                let mut cx = Context::from_waker(std::task::Waker::noop());
+                let (mut polls, mut wrote) = (0, 0);
+                while wrote < 3 {
+                    crate::task::leave_budget(10);
+                    let mut room = [0; 64];
+                    let mut room = ReadBuf::new(&mut room);
+                    assert!(Pin::new(&mut io).poll_read(&mut cx, &mut room).is_pending());
+                    let write = Pin::new(&mut io).poll_write(&mut cx, b"some");
+                    wrote += usize::from(matches!(write, Poll::Ready(Ok(4))));
+                    polls += 1;
+                    assert!(polls <= 6, "{wrote} written after {polls} polls");
+                }
+            },
+        );
     }
 
     #[test]

@@ -21,6 +21,9 @@ asan = []
 # become those of `loom`, which runs a small test in every order of its
 # threads (`src/sync.rs`). A runtime built with it runs no program.
 loom = ["dep:loom"]
+# For `scripts/fuzz/fuzz.py` in CI (D482): a task lets the others run at
+# every function entry and loop round, not after some thousand of them.
+restless = []
 
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).

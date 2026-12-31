@@ -92,7 +92,12 @@ const FIRST_TURN: i64 = 2_000;
 const PIECE: i64 = 4_000;
 
 /// Its first piece; each after it is twice as large, up to [`PIECE`].
-pub const FIRST_BUDGET: i64 = 64;
+pub const FIRST_BUDGET: i64 = if RESTLESS { 0 } else { 64 };
+
+/// Whether a turn is over at every function entry and loop round, for the
+/// tests that a task may let others run there, and go on in another thread,
+/// wherever that is (the feature `restless`, D482).
+const RESTLESS: bool = cfg!(feature = "restless");
 
 /// About the longest that a task should run before it lets others run, in
 /// nanoseconds: a round may be a call that goes over a long text.
@@ -111,7 +116,7 @@ pub(crate) struct Turn {
     piece: i64,
     /// Both together as the task went on last.
     had: i64,
-    /// When that was ([`ticks`]); 0 when nobody looked.
+    /// When that was ([`ticks`]); 0 before its first turn.
     pub(crate) since: u64,
     /// The task lets others run as its budget is spent, so it goes behind
     /// those that were woken meanwhile ([`crate::sched`]).
@@ -145,6 +150,12 @@ impl Turn {
         }
     }
 
+    /// Whether the task, which is in a queue, was woken: it has run, and did
+    /// not only let others run.
+    pub(crate) fn was_woken(&self) -> bool {
+        self.since != 0 && !self.goes_on
+    }
+
     /// The turn is over at `now`, and the task goes on in another: gives how
     /// long it has run since it last waited.
     pub(crate) fn goes_on_later(&mut self, now: u64) -> u64 {
@@ -156,6 +167,10 @@ impl Turn {
     /// What the header had is spent, down to `budget`, below zero: gives
     /// what it has from now on. The turn is over if `spent` says so then.
     fn more(&mut self, budget: i64, now: u64) -> i64 {
+        if RESTLESS {
+            self.spent = true;
+            return 0;
+        }
         let took = self.took(now);
         self.left += budget;
         if self.left <= 0 || took >= TURN {

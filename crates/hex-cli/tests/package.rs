@@ -4279,6 +4279,75 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn postgres_writes_alone_run_again() {
+    // Attack round 26 (D482): Postgres ended one of two writes that waited
+    // for each other, and a program that ran it alone, outside a
+    // transaction, got the `Error`, though nothing of it was kept; and an
+    // `update` after `take` locked its rows also against rows that refer to
+    // them, for which they waited.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-alone");
+    let main = r#"@deriving(Query.Table)
+@name("owners")
+type owner = {@primary id: int, @unique code: int, n: int}
+
+let shown = (r: result<'a, Sql.sqlError>): string where 'a: Show =>
+  switch r {
+  | Ok(a) => `Ok(${a})`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  try db->Sql.executeMultiple(`drop table if exists owned; drop table if exists owners;
+    create table owners (id bigint primary key, code bigint not null unique, n bigint not null);
+    create table owned (owner bigint not null references owners (id));
+    insert into owners values (1, 1, 0), (2, 2, 0)`)
+  let both = "update owners set n = n + 1 where id in (1, 2)"
+  let one = (id: int) => `update owners set n = n + 10 where id = ${id}`
+  let alone = Shared.make("")
+  Task.scope(s => {
+    let inOne = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(one(2), [])
+      s->Task.spawn(() => {
+        // It has the first row and waits for the second.
+        let ran = shown(db->Sql.execute(both, [])->Result.map(rs => rs.rowsAffected))
+        let _ = alone->Shared.update(_ => ran)
+      })
+      Task.sleep(~ms=300)
+      let _ = try tx->Sql.execute(one(1), [])
+      Ok()
+    })
+    Console.log(shown(inOne))
+  })
+  Console.log(alone->Shared.get)
+  let rows = db->Sql.execute("select id, n from owners order by id", [])
+  Console.log(shown(rows->Result.map(rs => rs.rows)))
+
+  let beside = (write: () => result<int, Sql.sqlError>) =>
+    db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute("insert into owned values (1)", [])
+      Ok(Task.timeout(~ms=1000, write)->Result.map(shown))
+    })
+  Console.log(beside(() => db->Query.run(
+    owners->Query.sortBy(o => o.id, Query.Asc)->Query.take(1)->Query.update(o => {...o, n: 5}),
+  )))
+  // The new row refers to the key, so this one waits for it.
+  Console.log(beside(() => db->Query.run(
+    owners->Query.sortBy(o => o.id, Query.Asc)->Query.take(1)->Query.update(o => {...o, code: 7}),
+  )))
+  db->Sql.executeMultiple("drop table owned; drop table owners")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_conflicts_run_again() {
     // T247 (D201 (c)): the Postgres driver remembers a conflict (`40001`)
     // a transaction got, refuses its next statements as Postgres does, and
@@ -4625,6 +4694,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log((try secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])).rows)
   secure->Sql.close
   Console.log(code(Postgres.connect(`${url}?sslmode=require`)))
+  // A file of authorities asks for TLS too, and none of them signed it.
+  switch Postgres.connect(`${url}?sslrootcert=${Env.get("TEST_CA")->Option.getOr("")}`) {
+  | Ok(_) => Console.log("connected")
+  | Error(e) => Console.log(Sql.message(e)->String.startsWith("TLS with "))
+  }
   Console.log(code(Postgres.connect(url->String.replace(":secret@", ":wrong@"))))
   Console.log(code(Postgres.connect("postgres://postgres@localhost:1/x")))
   try db->Sql.executeMultiple("drop table users; drop table hits")
@@ -4732,6 +4806,7 @@ connection
 true
 [[Bool(true)]]
 connection
+true
 28P01
 connection
 connection
@@ -4784,6 +4859,10 @@ fn postgres_driver_runs_statements() {
     let ran = Command::new(app.join("app"))
         .env("HEX_LEAK_CHECK", "1")
         .env("TEST_DB", &url)
+        .env(
+            "TEST_CA",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tls/ca.pem"),
+        )
         .output()
         .unwrap();
     assert!(
