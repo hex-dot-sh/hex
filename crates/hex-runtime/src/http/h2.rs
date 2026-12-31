@@ -1237,9 +1237,16 @@ impl Client {
         }
     }
 
-    /// Whether the connection ended, or refused a stream.
+    /// Whether the connection ended, refused a stream or left one without
+    /// an answer, or has been idle for as long as a kept connection of
+    /// HTTP/1.1 may be: nobody reads an idle one, so the server may have
+    /// closed it, and a machine that slept meanwhile is never told.
     pub(crate) fn is_dead(&self) -> bool {
-        self.dead.load(Ordering::Acquire)
+        if self.dead.load(Ordering::Acquire) {
+            return true;
+        }
+        let idle = super::client::patience().idle;
+        self.idle_since().is_some_and(|at| at.elapsed() >= idle)
     }
 
     /// Since when no stream is in flight; `None` while one is. Does not wait
@@ -1421,6 +1428,9 @@ impl Client {
                 return Err(unanswered(&e));
             }
             Run::TimedOut => {
+                // The next request goes to a new connection; this one may
+                // lead nowhere.
+                self.dead.store(true, Ordering::Release);
                 super::client::timed_out();
                 return Err(Failed::Failed);
             }
@@ -1740,6 +1750,35 @@ mod tests {
                 "{:?}",
                 started.elapsed()
             );
+        });
+    }
+
+    #[test]
+    fn a_connection_left_idle_or_unanswered_is_not_used_again() {
+        let handler: Handler = Arc::new(|_: Request| {
+            crate::reactor::sleep(Duration::from_millis(400));
+            Response {
+                status: 200,
+                headers: Vec::new(),
+                body: Vec::new(),
+            }
+        });
+        serve(handler, |port, _| {
+            let idle = connect(port);
+            assert!(!idle.is_dead());
+            lock(&idle.driver).idle_since -= super::super::client::patience().idle;
+            assert!(idle.is_dead());
+            // One with a stream in flight is not idle.
+            let flight = idle.begin();
+            assert!(!idle.is_dead());
+            drop(flight);
+            assert!(!idle.is_dead());
+
+            let unanswered = connect(port);
+            let mut hurried = ask(port, "GET", "/", b"");
+            hurried.deadline = Some(Instant::now() + Duration::from_millis(50));
+            assert!(unanswered.exchange(&hurried).is_err());
+            assert!(unanswered.is_dead());
         });
     }
 

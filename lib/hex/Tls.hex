@@ -40,6 +40,12 @@ pub opaque type socket = TlsHandle(() => unit)
 /** A server's certificate chain and key (`Tls.createSecureContext`). */
 pub opaque type context = ContextHandle(() => unit)
 
+/**
+The cipher of a connection, as Node's `getCipher` gives it: OpenSSL's name,
+the standard's name and the protocol.
+*/
+pub type cipher = {name: string, standardName: string, version: string}
+
 /** The other side's certificate, as Node's `getPeerCertificate` gives it. */
 pub type peerCertificate = {
   subject: Map.t<string, string>,
@@ -102,6 +108,8 @@ let alpnRaw: socket => string
 let certificateRaw: socket => bytes
 let certificateField: (bytes, int) => string
 let contextRaw: (string, string, string) => context
+let accepted: (Net.socket, context) => socket
+let chosen: (socket, int) => string
 @onTask(2)
 let serveRaw: (Net.server, context, socket => unit) => int
 
@@ -211,6 +219,25 @@ pub let serve = (
   if code == 0 { Ok() } else { Error(failure(code, problem())) }
 }
 
+/**
+`accept(~socket, ~context)` runs the server's side of the handshake on an open `Net` connection and returns the TLS connection, as Node's `new tls.TLSSocket(socket, {isServer: true, secureContext})`. It is how a protocol that starts in plain text turns TLS on, such as SMTP's `STARTTLS`. The handshake has the timeout of `socket` (`Net.Socket.setTimeout`); afterwards use only the connection returned.
+
+## Examples
+
+```hex ignore
+let secure = Tls.accept(~socket, ~context)
+```
+*/
+pub let accept = (
+  ~socket: Net.socket,
+  ~context: context,
+): result<socket, tlsError> => {
+  let s = accepted(socket, context)
+  let code = status()
+  if cancelled() { stop() }
+  if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
+}
+
 // The `key=value` lines of a name as a map.
 let nameOf = (lines: string): Map.t<string, string> => {
   let mut pairs = []
@@ -295,6 +322,32 @@ pub module Socket = {
   pub let alpnProtocol = (s: socket): option<string> => {
     let chosen = alpnRaw(s)
     if chosen == "" { None } else { Some(chosen) }
+  }
+
+  /**
+  `getProtocol(s)` returns the protocol the handshake chose: `TLSv1.2` or `TLSv1.3`.
+
+  ## Examples
+
+  ```hex ignore
+  let protocol = Tls.Socket.getProtocol(socket)
+  ```
+  */
+  pub let getProtocol = (s: socket): string => chosen(s, 0)
+
+  /**
+  `getCipher(s)` returns the cipher the handshake chose, with OpenSSL's name such as `ECDHE-RSA-AES128-GCM-SHA256`.
+
+  ## Examples
+
+  ```hex ignore
+  let cipher = Tls.Socket.getCipher(socket)
+  ```
+  */
+  pub let getCipher = (s: socket): cipher => {
+    name: chosen(s, 1),
+    standardName: chosen(s, 2),
+    version: chosen(s, 0),
   }
 
   /**

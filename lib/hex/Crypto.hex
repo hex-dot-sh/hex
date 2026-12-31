@@ -621,6 +621,27 @@ pub module Rsa = {
   // Whether the big-endian number `raw`, with no zeros in front, is odd.
   let isOdd = (raw: bytes): bool => Bytes.at(raw, -1)->Option.getOr(0) % 2 == 1
 
+  // The key of `n` and `e`, whose modulus has at least `least` bytes.
+  let checked = (
+    n: bytes,
+    e: bytes,
+    least: int,
+  ): result<publicKey, cryptoError> => {
+    let n = trimmed(n)
+    let e = trimmed(e)
+    let length = Bytes.length(n)
+    let small = length < least || length == least && Bytes.unsafeGet(n, 0) < 128
+    if small || length > 1024 {
+      Error(InvalidKey(`an RSA modulus is from ${least * 8} to 8192 bits`))
+    } else if !isOdd(n) {
+      Error(InvalidKey("an RSA modulus is odd"))
+    } else if Bytes.length(e) > 4 || !isOdd(e) || Bytes.toHex(e) == "01" {
+      Error(InvalidKey("an RSA exponent is odd, from 3 up to 32 bits"))
+    } else {
+      Ok(PublicKey({n, e}))
+    }
+  }
+
   /**
   `publicKey(~n, ~e)` returns the RSA public key with the modulus `n`, of 2048 to 8192 bits, and the exponent `e`, from 3 up to 32 bits, both big-endian, as a JWK holds them.
 
@@ -631,24 +652,29 @@ pub module Rsa = {
   Crypto.Rsa.publicKey(~n=Bytes.alloc(256), ~e)->Result.isError == true
   ```
   */
-  pub let publicKey = (
+  pub let publicKey = (~n: bytes, ~e: bytes): result<publicKey, cryptoError> =>
+    checked(n, e, 256)
+
+  /**
+  `legacyPublicKey(~n, ~e)` is `publicKey` for a modulus from 1024 bits. Keys that short can be broken by a rich attacker; use it only to check signatures of a protocol that still allows them, such as DKIM (RFC 8301).
+
+  ## Examples
+
+  ```hex
+  let e = Bytes.fromHex("010001")->Result.getOr(Bytes.alloc(0))
+  let mut n = Bytes.alloc(128)
+  n->Bytes.writeUInt8(0, 128)
+  n->Bytes.writeUInt8(127, 1)
+  Crypto.Rsa.publicKey(~n, ~e)->Result.isError == true
+  Crypto.Rsa.legacyPublicKey(~n, ~e)->Result.isOk == true
+  let short = Bytes.slice(n, 1, 128)
+  Crypto.Rsa.legacyPublicKey(~n=short, ~e)->Result.isError == true
+  ```
+  */
+  pub let legacyPublicKey = (
     ~n: bytes,
     ~e: bytes,
-  ): result<publicKey, cryptoError> => {
-    let n = trimmed(n)
-    let e = trimmed(e)
-    let length = Bytes.length(n)
-    let small = length < 256 || length == 256 && Bytes.unsafeGet(n, 0) < 128
-    if small || length > 1024 {
-      Error(InvalidKey("an RSA modulus is from 2048 to 8192 bits"))
-    } else if !isOdd(n) {
-      Error(InvalidKey("an RSA modulus is odd"))
-    } else if Bytes.length(e) > 4 || !isOdd(e) || Bytes.toHex(e) == "01" {
-      Error(InvalidKey("an RSA exponent is odd, from 3 up to 32 bits"))
-    } else {
-      Ok(PublicKey({n, e}))
-    }
-  }
+  ): result<publicKey, cryptoError> => checked(n, e, 128)
 
   /**
   `publicKeyParts(k)` returns the modulus and the exponent of `k`, big-endian with no zeros in front, to publish it.

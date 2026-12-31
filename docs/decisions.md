@@ -14407,6 +14407,39 @@ dijawab D377 (`0.1.0-pre.1`).
      karena sinyal.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
+## [2026-12-30] D470. Yang dibutuhkan server SMTP: `Dns.resolve*`, `Tls.accept`, dan kunci RSA 1024 bit
+- **Konteks:** MX small.email ditulis ulang dengan Hex (pengganti Haraka,
+  hanya email masuk). Tiga hal belum ada di stdlib: record DNS selain
+  alamat, STARTTLS di sisi server, dan kunci RSA di bawah 2048 bit.
+  Pengguna mempersilakan menambahkannya di repo ini (Damaera, 2026-12-30).
+- **Dibuat, semuanya tambahan:**
+  - `Dns.getServers`, `resolve4`, `resolve6`, `resolveMx`, `resolveTxt` dan
+    `reverse`, dengan nama, bentuk hasil dan kode error Node. Ditulis dengan
+    Hex di atas `Dgram` dan `Net`: UDP dengan EDNS, lalu TCP kalau
+    jawabannya terpotong. Empat putaran, 2 detik lalu dua kali lipatnya,
+    seperti c-ares. `~servers` mengganti `setServers` Node, karena Hex tidak
+    punya keadaan global yang bisa diubah. `reverse` selalu `ENOTFOUND` kalau
+    gagal, seperti Node, yang setelah itu mencari di `/etc/hosts`.
+  - `Tls.accept(~socket, ~context)`, padanan `new tls.TLSSocket(socket,
+    {isServer: true})`, dan `Tls.Socket.getProtocol` serta `getCipher`
+    dengan nama OpenSSL. Pilihan cipher dan versi protokol tidak berubah.
+  - `Crypto.Rsa.legacyPublicKey`, dari 1024 bit, hanya untuk memeriksa. DKIM
+    (RFC 6376) masih memakainya. `publicKey` tetap menolaknya.
+- **Runtime:**
+  - `Http.fetch` menyimpan paling banyak 256 koneksi menganggur per host,
+    sebelumnya 16, seperti `maxFreeSockets` di agent Node.
+  - Koneksi HTTP/2 milik `Http.fetch` tidak dipakai lagi setelah 4 detik
+    menganggur, seperti HTTP/1.1, atau setelah satu permintaan di atasnya
+    tidak dijawab sampai batas waktunya. Sebelumnya dipakai selamanya. Mesin
+    yang ditidurkan (Fly) tidak tahu koneksinya sudah ditutup, dan setelah
+    bangun semua permintaan ke host itu gagal.
+  - Menunggu soket dengan batas waktu yang sudah lewat langsung selesai,
+    tanpa timer dan tanpa lewat reactor. Dipakai untuk membaca yang sudah
+    tiba tanpa menunggu.
+- **Yang perlu diingat:** kalau `ring` diganti `aws-lc-rs`, dukungan RSA 1024
+  bit perlu dicek; `rsa_verifies_a_key_of_1024_bits` menjaganya.
+- **Status:** dibuat; digabung ke `main` lokal 2026-12-31, belum di-push.
+
 ## [2026-12-31] D471. Dua tipe Rust bernama sama, dan aturan yang jadi diperiksa
 - **Konteks:** temuan putaran kedelapan belas (type system dan pembuat kode)
   yang aturannya belum tertulis, atau tertulis tetapi tidak diperiksa.

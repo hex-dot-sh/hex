@@ -125,8 +125,10 @@ pub(crate) fn too_many_informational(most: usize) {
     );
 }
 
-/// How many connections are kept per scheme, host and port.
-pub(crate) const MAX_IDLE: usize = 16;
+/// How many connections are kept per scheme, host and port, as Node's agent
+/// (`maxFreeSockets`): fewer than a server has requests at the same time,
+/// and it keeps opening and closing them.
+pub(crate) const MAX_IDLE: usize = 256;
 /// How long a request waits for another task's first connection to the same
 /// host, which tells whether it speaks HTTP/2, before it opens its own.
 const SLOW_OPEN: Duration = Duration::from_secs(1);
@@ -134,7 +136,7 @@ const SLOW_OPEN: Duration = Duration::from_secs(1);
 /// How many connections are kept in all: an eighth of what the program may
 /// have open, so that its files and servers find descriptors left.
 fn most_kept() -> usize {
-    (crate::conns::limit() / 8).clamp(MAX_IDLE, 1024)
+    (crate::conns::limit() / 8).clamp(16, 1024)
 }
 /// The longest head an answer may have.
 const MAX_HEAD: usize = 64 * 1024;

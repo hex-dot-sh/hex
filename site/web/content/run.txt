@@ -326,10 +326,13 @@ it is there.
 
 - let context = Tls.createSecureContext(~key=keyPem, ~cert=certPem)
 - let served = Tls.serve(handler, ~port=8443, ~context=context)
+- let secure = Tls.accept(~socket, ~context)
 - let data = Tls.Socket.read(socket)
 - let sent = Tls.Socket.write(socket, Bytes.fromString("hello"))
 - Tls.Socket.end(socket)
 - let chosen = Tls.Socket.alpnProtocol(socket)
+- let protocol = Tls.Socket.getProtocol(socket)
+- let cipher = Tls.Socket.getCipher(socket)
 - let certificate = Tls.Socket.getPeerCertificate(socket)
 - let peer = Tls.Socket.remoteAddress(socket)
 - let mine = Tls.Socket.localAddress(socket)

@@ -537,6 +537,15 @@ impl Registration {
     }
 
     fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
+        if now() >= deadline {
+            // The time is up: no timer, and no trip through the reactor.
+            let ready = self.poll_ready(read);
+            self.forget_waiter(read);
+            return match ready {
+                true => Wait::Ready,
+                false => Wait::TimedOut,
+            };
+        }
         if !task::can_park() {
             // Not a scheduler's task: nothing would wake this thread.
             loop {

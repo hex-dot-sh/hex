@@ -508,15 +508,22 @@ fn drive_with(
     }
 }
 
+/// Both sides of `net` for a handshake of `call`, or the failure recorded.
+/// The handshake reads and writes, and a socket wakes one task for each: a
+/// task of the program that does one of them now would wait for good.
+fn both_sides<'n>(net: &'n Socket, call: &str) -> Option<(Busy<'n>, Busy<'n>)> {
+    let taken = Busy::try_take(&net.reading).zip(Busy::try_take(&net.writing));
+    if taken.is_none() {
+        let message = "EBUSY: another task is reading from or writing to the socket";
+        set_last(OTHER, format!("{call} {message}"));
+    }
+    taken
+}
+
 /// A TLS client over `net`, after its handshake; empty with the failure
 /// recorded otherwise.
 fn secure(net: &Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<TlsSocket>> {
-    // The handshake reads and writes, and a socket wakes one task for each: a
-    // task of the program that does one of them now would wait for good.
-    let taken = (Busy::try_take(&net.reading), Busy::try_take(&net.writing));
-    let (Some(_reading), Some(_writing)) = taken else {
-        let message = "connect EBUSY: another task is reading from or writing to the socket";
-        set_last(OTHER, message.to_string());
+    let Some(_both) = both_sides(net, "connect") else {
         return empty_tls();
     };
     let server_name = match ServerName::try_from(name.to_string()) {
@@ -830,6 +837,94 @@ pub fn hex_tls_serve(
             _ => None,
         }
     })
+}
+
+/// `Tls.accept`: the server's side of TLS over the open `Net` socket
+/// `socket`, after its handshake, within the socket's timeout; empty with
+/// the failure recorded otherwise.
+#[abi]
+pub fn hex_tls_accept(socket: &Arc<Socket>, context: &Arc<Context>) -> Own<Holding<TlsSocket>> {
+    let Some(_both) = both_sides(socket, "accept") else {
+        return empty_tls();
+    };
+    let conn = match with_room(|| rustls::ServerConnection::new(context.0.clone())) {
+        Ok(conn) => Connection::Server(conn),
+        Err(e) => {
+            set_last(HANDSHAKE, e.to_string());
+            return empty_tls();
+        }
+    };
+    let tls = TlsSocket {
+        net: socket.clone(),
+        conn: Some(Mutex::new(conn)),
+    };
+    match shake_hands(&tls, "accept", tls.net.deadline()) {
+        Step::Ready(_) => {
+            crate::net::ok();
+            holding(Arc::new(tls))
+        }
+        _ => empty_tls(),
+    }
+}
+
+/// What the handshake of `socket` chose, as Node names it: 0 the protocol
+/// (`TLSv1.3`), 1 the cipher as OpenSSL names it and 2 as the standard
+/// does. Empty without a connection.
+#[abi]
+pub fn hex_tls_chosen(socket: &Arc<TlsSocket>, field: i64) -> Own<Text> {
+    let (version, suite) = socket.lock().map_or((None, None), |c| {
+        (c.protocol_version(), c.negotiated_cipher_suite())
+    });
+    text(match field {
+        0 => match version {
+            Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
+            Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
+            _ => "",
+        },
+        _ => {
+            let [openssl, standard] = suite.map_or([""; 2], |s| cipher_names(s.suite()));
+            if field == 1 {
+                openssl
+            } else {
+                standard
+            }
+        }
+    })
+}
+
+/// The names of `suite`: OpenSSL's and the standard's.
+fn cipher_names(suite: rustls::CipherSuite) -> [&'static str; 2] {
+    use rustls::CipherSuite as C;
+    match suite {
+        C::TLS13_AES_128_GCM_SHA256 => ["TLS_AES_128_GCM_SHA256"; 2],
+        C::TLS13_AES_256_GCM_SHA384 => ["TLS_AES_256_GCM_SHA384"; 2],
+        C::TLS13_CHACHA20_POLY1305_SHA256 => ["TLS_CHACHA20_POLY1305_SHA256"; 2],
+        C::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => [
+            "ECDHE-ECDSA-AES128-GCM-SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        ],
+        C::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => [
+            "ECDHE-ECDSA-AES256-GCM-SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        ],
+        C::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => [
+            "ECDHE-ECDSA-CHACHA20-POLY1305",
+            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        ],
+        C::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => [
+            "ECDHE-RSA-AES128-GCM-SHA256",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        ],
+        C::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => [
+            "ECDHE-RSA-AES256-GCM-SHA384",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        ],
+        C::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => [
+            "ECDHE-RSA-CHACHA20-POLY1305",
+            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        ],
+        _ => [""; 2],
+    }
 }
 
 /// Just enough of X.509 (RFC 5280) for `getPeerCertificate`.
