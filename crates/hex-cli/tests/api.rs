@@ -391,6 +391,40 @@ fn every_schema_has_its_typescript_type() {
 }
 
 #[test]
+fn a_client_has_only_what_its_routes_use() {
+    // TypeScript may be told to refuse a function that nothing calls.
+    runtime();
+    let temp = TempDir::new("uses");
+    let dir = temp.path();
+    write(
+        &dir.join("hex.toml"),
+        "[package]\nname = \"uses\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    );
+    for (path, payload, uses) in [
+        ("/all", "", [false, false]),
+        ("/all/:name", "({name: string})", [true, false]),
+        ("/all", "({q?: string})", [false, true]),
+        ("/all/:name", "({name: string, q?: string})", [true, true]),
+    ] {
+        write(
+            &dir.join("src/uses.hex"),
+            &format!(
+                "@deriving(Http.Route)\npub type route = | @Http.Route.get(\"{path}\") All{payload}\n\n\
+                 @deriving(Http.Contract)\n@routes(route)\npub type api = {{all: array<string>}}\n"
+            ),
+        );
+        let out = hex(&["api", "ts", "-o", "client.ts"], dir);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let client = std::fs::read_to_string(dir.join("client.ts")).unwrap();
+        let has = ["function segment(", "function query("].map(|f| client.contains(f));
+        assert_eq!(has, uses, "{client}");
+        if let Some(tsc) = tsc() {
+            assert_eq!(typescript_problems(&tsc, dir, &["client.ts"]), None);
+        }
+    }
+}
+
+#[test]
 fn a_body_after_parameters_that_may_be_left_out() {
     // `add(params?: {...}, body: string)` is no TypeScript: an argument with
     // one after it has no `?`. The schema of `name` had `minLength` twice,

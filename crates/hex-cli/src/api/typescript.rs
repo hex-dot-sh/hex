@@ -500,6 +500,20 @@ pub fn client(document: &Json, contract: &str, name: &str, version: &str) -> Str
     }
     out.push_str("};\n");
 
+    // Only what a route uses: TypeScript may be told to refuse the rest.
+    let any = |in_path: bool| {
+        let mut parameters = operations.iter().flat_map(|op| &op.parameters);
+        parameters.any(|p| p.in_path == in_path)
+    };
+    for (needed, text) in [
+        (any(true) || any(false), SCALAR),
+        (any(true), SEGMENT),
+        (any(false), QUERY),
+    ] {
+        if needed {
+            out.push_str(text);
+        }
+    }
     out.push_str(CREATE);
     for op in &operations {
         let mut args = Vec::new();
@@ -633,9 +647,11 @@ export type CallError =
   | { kind: "decode"; error: unknown };
 "#;
 
-const CREATE: &str = r#"
+const SCALAR: &str = r#"
 type Scalar = string | number | boolean | undefined;
+"#;
 
+const SEGMENT: &str = r#"
 /**
  * `value` in a path. An empty one, `.` and `..` have no address: `fetch`
  * reads `/users/..` as `/`, also percent-encoded, which is another route.
@@ -647,7 +663,9 @@ function segment(value: Scalar): string {
   }
   return encodeURIComponent(text);
 }
+"#;
 
+const QUERY: &str = r#"
 /** The query string of `pairs`, without those that are `undefined`. */
 function query(pairs: [string, Scalar][]): string {
   const search = new URLSearchParams();
@@ -657,7 +675,9 @@ function query(pairs: [string, Scalar][]): string {
   const text = search.toString();
   return text === "" ? "" : `?${text}`;
 }
+"#;
 
+const CREATE: &str = r#"
 /**
  * The client of the service at `baseUrl`: one function per route of the
  * contract, which takes the route's parameters, then its body, and sends
