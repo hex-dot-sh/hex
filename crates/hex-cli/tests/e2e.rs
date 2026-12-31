@@ -19436,7 +19436,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 fn cross_build_errors_say_what_is_missing() {
     // T141 (D127): an unknown target lists the targets; a target without
     // its runtime says where it looked; a Linux target without `zig` says
-    // how to get it. None of them needs the runtimes built.
+    // how to get it, and so does Android without the NDK (D479). None of them
+    // needs the runtimes built.
     runtime();
     let dir = workdir("crosserr");
     std::fs::write(
@@ -19445,14 +19446,17 @@ fn cross_build_errors_say_what_is_missing() {
     )
     .unwrap();
     let runtimes = dir.join("runtimes");
-    std::fs::create_dir_all(runtimes.join("x86_64-linux")).unwrap();
-    std::fs::write(runtimes.join("x86_64-linux/libhex_runtime.a"), "").unwrap();
+    for target in ["x86_64-linux", "aarch64-android"] {
+        std::fs::create_dir_all(runtimes.join(target)).unwrap();
+        std::fs::write(runtimes.join(target).join("libhex_runtime.a"), "").unwrap();
+    }
     let mut transcript = String::new();
     for (args, path) in [
         (vec!["--target", "riscv64-linux"], None),
         (vec!["--target"], None),
         (vec!["--target", "aarch64-linux"], None),
         (vec!["--target=x86_64-linux"], Some("/usr/bin:/bin")),
+        (vec!["--target=aarch64-android"], None),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
         command
@@ -19460,7 +19464,9 @@ fn cross_build_errors_say_what_is_missing() {
             .args(&args)
             .arg("hello.hex")
             .current_dir(&dir)
-            .env("HEX_RUNTIME_DIR", &runtimes);
+            .env("HEX_RUNTIME_DIR", &runtimes)
+            .env("ANDROID_HOME", "/nowhere")
+            .env_remove("ANDROID_NDK_HOME");
         if let Some(path) = path {
             command.env("PATH", path);
         }

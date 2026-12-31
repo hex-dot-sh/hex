@@ -3,9 +3,13 @@ project(made_with_cmake LANGUAGES C CXX)
 
 # What is installed on the computer that builds is not for the target.
 find_path(HOST_HEADER zlib.h)
-# What is in the SDK of iOS is.
-string(FIND "${HOST_HEADER}" "${CMAKE_OSX_SYSROOT}/usr/" OF_SDK)
-if(CMAKE_OSX_SYSROOT AND OF_SDK EQUAL 0)
+# What is in the SDK of iOS or of Android is.
+set(SDK "${CMAKE_OSX_SYSROOT}")
+if(ANDROID)
+  set(SDK "${CMAKE_SYSROOT}")
+endif()
+string(FIND "${HOST_HEADER}" "${SDK}/usr/" OF_SDK)
+if(SDK AND OF_SDK EQUAL 0)
   unset(HOST_HEADER CACHE)
 endif()
 if(CMAKE_CROSSCOMPILING AND HOST_HEADER)

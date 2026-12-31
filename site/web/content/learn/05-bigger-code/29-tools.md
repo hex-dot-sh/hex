@@ -50,12 +50,13 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 | `x86_64-macos`, `aarch64-macos` | macOS, Intel or Apple silicon |
 | `x86_64-windows` | Windows on x86-64; an `.exe` that needs nothing installed |
 | `aarch64-ios`, `aarch64-ios-simulator` | iOS 15 or newer, and its simulator; only on a Mac with Xcode |
+| `aarch64-android`, `x86_64-android` | Android 10 or newer: a phone, and the emulator on an Intel computer |
 
 ```text
 $ hex build --release --target aarch64-linux
 ```
 
-It links with [`zig`](https://ziglang.org/download/), which you install yourself; for iOS it links with Xcode. A game for Windows opens no console window behind its own with this in `hex.toml`:
+It links with [`zig`](https://ziglang.org/download/), which you install yourself; for iOS it links with Xcode, and for Android with the NDK, which Android Studio installs. A game for Windows opens no console window behind its own with this in `hex.toml`:
 
 ```toml
 [build]

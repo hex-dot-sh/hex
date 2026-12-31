@@ -475,7 +475,7 @@ Yang dipelajari:
 
 ### Rencana Android
 
-Diajukan 2026-12-31, menunggu jawaban Damaera. Pilihan lain di D479.
+Disetujui Damaera, 2026-12-31. Pilihan lain di D479.
 
 1. **Target** `aarch64-android` untuk HP dan `x86_64-android` untuk emulator
    di mesin Intel, minimal Android 10. Bisa dibangun dari macOS dan Linux.

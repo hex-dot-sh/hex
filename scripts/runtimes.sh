@@ -11,7 +11,8 @@
 # built with `zig cc` as the C compiler (scripts/zig-cc), and musl; Windows
 # with `zig cc` too, and the mingw ABI. A macOS
 # target from Linux needs SDKROOT; without it, it is skipped. The targets of
-# iOS are built when they are named, on a Mac with Xcode (D462).
+# iOS are built when they are named, on a Mac with Xcode (D462), and so are
+# those of Android, with the NDK that ANDROID_NDK_HOME names (D479).
 # HEX_RUNTIME_RUSTFLAGS adds flags for rustc, for Windows alone.
 set -euo pipefail
 
@@ -41,6 +42,8 @@ for target in "${targets[@]}"; do
         x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
         aarch64-ios) rust=aarch64-apple-ios zig= ;;
         aarch64-ios-simulator) rust=aarch64-apple-ios-sim zig= ;;
+        aarch64-android) rust=aarch64-linux-android zig= ;;
+        x86_64-android) rust=x86_64-linux-android zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -53,6 +56,10 @@ for target in "${targets[@]}"; do
     elif [[ $target == *-ios* ]]; then
         # As `OLDEST_IOS` in hex-codegen.
         envs=("IPHONEOS_DEPLOYMENT_TARGET=15.0")
+    elif [[ $target == *-android ]]; then
+        tools=$(echo "${ANDROID_NDK_HOME:?names no NDK}"/toolchains/llvm/prebuilt/*/bin)
+        # As `OLDEST_ANDROID` in hex-codegen.
+        envs=("CC_$key=$tools/${rust}29-clang" "AR_$key=$tools/llvm-ar")
     elif [[ $(uname -s) != Darwin ]]; then
         if [[ -z ${SDKROOT:-} ]]; then
             echo "skipping $target: building it on Linux needs SDKROOT" >&2

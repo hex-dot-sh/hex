@@ -11,14 +11,17 @@
 //!     `SDKROOT` names, which Apple does not let anyone ship.
 //!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
 //!   - iOS and its simulator, on macOS, by the `clang` of Xcode (D462).
+//!   - Android, from any host, by the `clang` of the NDK (D479).
 //!
-//! `[native]` crates built for another target compile their C code with
-//! `zig cc` too, through wrappers this writes ([`cargo_for`]).
+//! `[native]` crates built for another target compile their C code with the
+//! same compiler, `zig cc` through wrappers this writes ([`cargo_for`]).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hex_codegen::target::{Arch, Os, Target, OLDEST_IOS};
+
+use crate::android::Ndk;
 
 /// The runtime for `target`.
 pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
@@ -89,6 +92,8 @@ enum Linker {
     ZigWindows,
     /// The `clang` of Xcode, with the SDK of iOS or of its simulator.
     Xcode,
+    /// The `clang` of Android's NDK.
+    Ndk,
 }
 
 fn linker(target: Target, host: Target) -> Linker {
@@ -99,6 +104,7 @@ fn linker(target: Target, host: Target) -> Linker {
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
         (false, Os::Macos, _) => Linker::ZigMacos,
         (false, Os::Ios | Os::IosSimulator, _) => Linker::Xcode,
+        (false, Os::Android, _) => Linker::Ndk,
     }
 }
 
@@ -113,6 +119,7 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
             sdk(target).map(|_| ())
         }
         Linker::Xcode => xcode(target, Target::host()),
+        Linker::Ndk => Ndk::find(target).map(|_| ()),
     }
 }
 
@@ -204,6 +211,8 @@ pub(crate) fn link(
             clang.args(["-target", target.llvm_triple()]);
             clang
         }
+        // That for C++, as a crate may have some.
+        Linker::Ndk => Command::new(Ndk::find(target)?.compiler(target, "++")),
     };
     if kind == Linker::AppleArch {
         let arch = match target.arch {
@@ -224,7 +233,9 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Linux => cc.arg(with_weak_personality(&native.archive, &objects[0], i)?),
+            Os::Linux | Os::Android => {
+                cc.arg(with_weak_personality(&native.archive, &objects[0], i)?)
+            }
             _ => cc.arg(&native.archive),
         };
     }
@@ -252,7 +263,7 @@ pub(crate) fn link(
         // prof` reads; `zig cc` knows one kind of stripping and drops them
         // too, so a program built with `--target` has no symbol table. On
         // macOS debug info is never copied into the program.
-        Os::Linux => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
+        Os::Linux | Os::Android => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
         // Without debug info zig writes no `.pdb` beside the program.
         Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
     };
@@ -271,6 +282,12 @@ pub(crate) fn link(
         (Os::Linux, true) => {
             cc.args(["-static", "-lunwind"]);
         }
+        // Newer phones have memory in pages of 16 KB, and older NDKs still
+        // take 4. The library of C++ goes into the program: Android has none.
+        (Os::Android, _) => {
+            cc.args(["-Wl,-z,max-page-size=16384", "-static-libstdc++"]);
+            cc.args(["-ldl", "-lm", "-llog"]);
+        }
         // The libraries of Windows that the runtime calls: the program
         // loads only those it uses. The unwinder is zig's.
         (Os::Windows, _) => {
@@ -285,7 +302,7 @@ pub(crate) fn link(
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
         Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
-        Linker::Xcode => "clang",
+        Linker::Xcode | Linker::Ndk => "clang",
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -550,7 +567,8 @@ const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
 /// and `zig cc` as the C compiler of a Linux target (D127), for C++ too and
 /// for a crate that is built with CMake (D418). `dir` is where the wrapper
 /// scripts are written, in the target directory of the crate. For iOS both
-/// find the compiler of Xcode by themselves.
+/// find the compiler of Xcode by themselves, and for Android they get that of
+/// the NDK.
 pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result<(), String> {
     if target.native {
         return Ok(());
@@ -563,9 +581,14 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
     if target.os == Os::Macos && Target::host().os == Os::Macos {
         return Ok(());
     }
-    zig(target)?;
+    if target.os != Os::Android {
+        zig(target)?;
+    }
     std::fs::create_dir_all(dir).map_err(|e| crate::cli::io_text(&e))?;
     let dir = &dir.canonicalize().map_err(|e| crate::cli::io_text(&e))?;
+    if target.os == Os::Android {
+        return Ndk::find(target)?.cargo(cmd, target, &dir.join("cmake-android"));
+    }
     let key = target.rust_triple().replace('-', "_");
     for (name, text, var) in [
         ("zig-cc", ZIG_CC, "CC"),
@@ -782,6 +805,8 @@ mod tests {
             ("x86_64-windows", linux, Linker::ZigWindows),
             ("aarch64-ios", mac, Linker::Xcode),
             ("aarch64-ios-simulator", mac, Linker::Xcode),
+            ("aarch64-android", mac, Linker::Ndk),
+            ("x86_64-android", linux, Linker::Ndk),
         ];
         for (name, host, want) in cases {
             assert_eq!(linker(Target::parse(name).unwrap(), host), want, "{name}");

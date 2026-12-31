@@ -68,3 +68,8 @@ flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }
+
+# An app is a library that Android loads when others are there already, and
+# the allocator keeps its data for each thread as such a library must (D479).
+[target.'cfg(target_os = "android")'.dependencies]
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }

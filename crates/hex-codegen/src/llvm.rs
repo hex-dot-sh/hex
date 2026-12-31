@@ -105,7 +105,7 @@ fn section(os: Os) -> (&'static str, &'static str, &'static str) {
             "\x01section$start$__TEXT$__hexcode",
             "\x01section$end$__TEXT$__hexcode",
         ),
-        Os::Linux => ("hex_code", "__start_hex_code", "__stop_hex_code"),
+        Os::Linux | Os::Android => ("hex_code", "__start_hex_code", "__stop_hex_code"),
         Os::Windows => (".hexcode$m", "hx_code_start", "hx_code_end"),
     }
 }

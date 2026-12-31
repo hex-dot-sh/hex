@@ -13396,7 +13396,14 @@ dijawab D377 (`0.1.0-pre.1`).
   tombol baru `Key.Back`. **Usulan:** (a): game yang sudah ada langsung
   benar.
 - **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
-- **Status:** terbuka, menunggu Damaera.
+- **Jawaban Damaera (2026-12-31):** setuju, semua sesuai usulan.
+- **Target dibuat (2026-12-31):** link lewat `clang` dari NDK, yang dicari di
+  `ANDROID_NDK_HOME`, lalu versi terbaru di SDK. Crate native, juga yang
+  memakai C++ dan CMake, memakai compiler yang sama. `scripts/android.sh`
+  menjalankan program uji di emulator dan membandingkannya dengan di komputer
+  ini; workflow `android.yml` melakukannya di Linux GitHub, dengan halaman
+  memori 16 KB seperti HP baru.
+- **Status:** diputuskan; butir 1 dibuat.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,

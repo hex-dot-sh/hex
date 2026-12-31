@@ -9,6 +9,8 @@
 //!
 //! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
 //! `aarch64-ios` and `aarch64-ios-simulator` need a Mac with Xcode (D462).
+//! `aarch64-android` is a phone, and `x86_64-android` its emulator on a
+//! computer with that processor; both need Android's NDK (D479).
 
 /// A processor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,6 +29,8 @@ pub enum Os {
     Ios,
     /// The simulator of iOS, on a Mac with Apple silicon.
     IosSimulator,
+    /// A phone, or its emulator, with the C library of Android.
+    Android,
 }
 
 impl Os {
@@ -45,6 +49,12 @@ impl Os {
 /// iPhone whose GPU has what games need, that of 2015 (D462).
 pub const OLDEST_IOS: &str = "15.0";
 
+/// The oldest version of Android's API that a program runs on, that of
+/// Android 10: the first whose C library keeps data for each thread without
+/// the help of a function, which the allocator needs to be fast, and that
+/// asks new phones for Vulkan 1.1 (D479).
+pub const OLDEST_ANDROID: &str = "29";
+
 /// A machine to build for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
@@ -58,7 +68,7 @@ pub struct Target {
 
 impl Target {
     /// The names `--target` takes, in the order they are listed.
-    pub const ALL: [&'static str; 7] = [
+    pub const ALL: [&'static str; 9] = [
         "x86_64-linux",
         "aarch64-linux",
         "x86_64-macos",
@@ -66,6 +76,8 @@ impl Target {
         "x86_64-windows",
         "aarch64-ios",
         "aarch64-ios-simulator",
+        "aarch64-android",
+        "x86_64-android",
     ];
 
     /// The machine `hex` runs on.
@@ -97,6 +109,7 @@ impl Target {
         let os = match os {
             "linux" => Os::Linux,
             "macos" => Os::Macos,
+            "android" => Os::Android,
             "windows" if arch == Arch::X86_64 => Os::Windows,
             "ios" if arch == Arch::Aarch64 => Os::Ios,
             "ios-simulator" if arch == Arch::Aarch64 => Os::IosSimulator,
@@ -120,6 +133,8 @@ impl Target {
             (_, Os::Windows) => "x86_64-windows",
             (_, Os::Ios) => "aarch64-ios",
             (_, Os::IosSimulator) => "aarch64-ios-simulator",
+            (Arch::Aarch64, Os::Android) => "aarch64-android",
+            (Arch::X86_64, Os::Android) => "x86_64-android",
         }
     }
 
@@ -135,6 +150,8 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
             (_, Os::Ios, _) => "aarch64-apple-ios",
             (_, Os::IosSimulator, _) => "aarch64-apple-ios-sim",
+            (Arch::Aarch64, Os::Android, _) => "aarch64-linux-android",
+            (Arch::X86_64, Os::Android, _) => "x86_64-linux-android",
         }
     }
 
@@ -150,6 +167,8 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
             (_, Os::Ios, _) => "arm64-apple-ios15.0.0",
             (_, Os::IosSimulator, _) => "arm64-apple-ios15.0.0-simulator",
+            (Arch::Aarch64, Os::Android, _) => "aarch64-unknown-linux-android29",
+            (Arch::X86_64, Os::Android, _) => "x86_64-unknown-linux-android29",
         }
     }
 
@@ -166,6 +185,8 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-windows-gnu",
             (_, Os::Ios, _) => "aarch64-ios",
             (_, Os::IosSimulator, _) => "aarch64-ios-simulator",
+            (Arch::Aarch64, Os::Android, _) => "aarch64-linux-android.29",
+            (Arch::X86_64, Os::Android, _) => "x86_64-linux-android.29",
         }
     }
 
@@ -233,6 +254,12 @@ mod tests {
         let phone = Target::parse("arm64-ios").unwrap();
         assert_eq!(phone.rust_triple(), "aarch64-apple-ios");
         assert!(phone.os.is_ios() && phone.os.is_apple());
+        for name in ["aarch64-android", "x86_64-android"] {
+            let phone = Target::parse(name).unwrap();
+            assert!(!phone.musl && !phone.os.is_apple(), "{name}");
+            let triple = phone.llvm_triple();
+            assert!(triple.ends_with(&format!("android{OLDEST_ANDROID}")));
+        }
         for name in ["aarch64-ios", "aarch64-ios-simulator"] {
             let triple = Target::parse(name).unwrap().llvm_triple();
             assert!(triple.contains(&format!("ios{OLDEST_IOS}.")), "{triple}");
@@ -243,6 +270,7 @@ mod tests {
             "riscv64-linux",
             "aarch64-windows",
             "x86_64-ios",
+            "riscv64-android",
             "x86_64-linux-gnu",
         ] {
             assert_eq!(Target::parse(bad), None, "{bad}");

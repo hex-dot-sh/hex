@@ -16,12 +16,13 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use hex_codegen::backend::Opt;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
 use hex_syntax::SourceFile;
 use hex_types::loader::{Modules, Mounts};
 use hex_types::registry::{hex_encode, sha256};
 use serde_json::{json, Value};
 
+use crate::android::Ndk;
 use crate::app::App;
 use crate::{link, migrations, native};
 
@@ -111,11 +112,11 @@ impl Fresh {
             .collect();
         let host = Target::host().os;
         let is_cc = target.native || target.os == host || target.os.is_ios();
-        let tool = match is_cc {
-            true => "cc",
-            false => "zig",
+        let tool = match (target.os, is_cc) {
+            (Os::Android, _) => Ndk::find(target).ok()?.compiler(target, "++"),
+            (_, true) => native::in_path("cc")?,
+            (_, false) => native::in_path("zig")?,
         };
-        let tool = native::in_path(tool)?;
         let natives = (natives.iter())
             .map(|lib| Some((&lib.archive, written(&lib.archive)?, &lib.flags)))
             .collect::<Option<Vec<_>>>()?;

@@ -1,0 +1,59 @@
+# Programs built with `hex build --target x86_64-android`, run in an emulator
+# of Android whose memory has pages of 16 KB, as that of newer phones (D479;
+# scripts/android.sh). Apart from CI. It runs when what it consists of changes,
+# and by hand:
+#
+#   gh workflow run android.yml --ref <branch>
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/android.yml
+      - scripts/android.sh
+      - crates/hex-cli/src/android.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: In the emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTUP_TOOLCHAIN: 1.101.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: android
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      # The machine has the SDK and an NDK. An emulator is slow without KVM,
+      # which only root may use at first.
+      - name: An emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            platform-tools emulator "system-images;android-36;google_apis_ps16k;x86_64" >/dev/null
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
+          echo "NDK: $ANDROID_NDK_HOME"
+      - name: hex, and the runtimes of Android
+        run: |
+          cargo build --locked -p hex-cli -p hex-runtime
+          scripts/runtimes.sh target/debug aarch64-android x86_64-android
+      - run: scripts/android.sh

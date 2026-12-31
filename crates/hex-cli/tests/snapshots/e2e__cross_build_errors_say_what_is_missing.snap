@@ -3,13 +3,13 @@ source: crates/hex-cli/tests/e2e.rs
 expression: transcript
 ---
 $ hex build --target riscv64-linux hello.hex
-hex build: unknown target `riscv64-linux`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`
+hex build: unknown target `riscv64-linux`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
 usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]
 
 $ hex build --target hello.hex
-hex build: unknown target `hello.hex`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`
+hex build: unknown target `hello.hex`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
 usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]
@@ -20,4 +20,8 @@ hex: cannot find the runtime for `aarch64-linux` at `<runtimes>/aarch64-linux/li
 
 $ hex build --target=x86_64-linux hello.hex
 hex: building for `x86_64-linux` links with `zig cc`, and `zig` is not installed; install it from https://ziglang.org/download/ (on macOS, `brew install zig`)
+[status 1]
+
+$ hex build --target=aarch64-android hello.hex
+hex: building for `aarch64-android` needs Android's NDK, and there is none in `/nowhere/ndk`; install `NDK (Side by side)` in Android Studio, in its settings under Android SDK, SDK Tools, or set ANDROID_HOME to the folder of the SDK
 [status 1]
