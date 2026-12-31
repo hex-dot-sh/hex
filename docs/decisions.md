@@ -13423,7 +13423,13 @@ dijawab D377 (`0.1.0-pre.1`).
   pemanggil dan di fungsinya kalau ada celah perataan 16 byte. Sekarang
   `i128` dikirim sebagai dua angka 64-bit di x86-64, dengan test
   `wide_integers_that_go_on_the_stack`. Bug ini juga ada di `main`.
-- **Status:** diputuskan; butir 1, 2 dan 3 dibuat.
+- **Engine di Android (2026-12-31):** Back menjadi `Escape` hanya untuk
+  langkah saat ditekan; game yang tidak menanyakannya di langkah itu pindah
+  ke latar belakang. Papan ketik menggeser gambar setinggi yang perlu.
+  `Game.quit` tidak berbuat apa-apa, sama seperti di iOS. Panggilan yang
+  sampai ke Java (simpanan) memakai `#[export(blocking)]`, karena Android
+  menolak stack milik task.
+- **Status:** diputuskan; butir 1 sampai 4 dibuat, butir 5 menunggu v0.1.0.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,

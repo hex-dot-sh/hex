@@ -21,7 +21,7 @@ engine-nya ada di repo game itu sendiri.
 | `bool` di jembatan Rust | ada di branch `wasm`, belum di `main` |
 | `Task` dan `Channel` di browser | belum ada; diputuskan di atas JSPI (lihat "Web") |
 | Panggilan yang tetap di main thread | ada di branch `game-native` (GE2) |
-| Program iOS dan Android | belum ada di branch mana pun |
+| Program iOS dan Android | ada di branch `game-native` (GE8, GE9) |
 | Library sistem dari crate ikut di-link | ada di branch `game-native` (GE1) |
 
 Prototipe `Ui` di desktop menemukan dua celah terakhir yang sama (D174 di
@@ -475,7 +475,14 @@ Yang dipelajari:
 
 ### Rencana Android
 
-Disetujui Damaera, 2026-12-31. Pilihan lain di D479.
+Disetujui Damaera, 2026-12-31. Pilihan lain di D479. Langkah 1 sampai 4
+dibuat hari itu juga. `scripts/android.sh` di paket memeriksanya di emulator
+dalam semenit lebih sedikit: gambar uji sama persis dengan di Mac, simpanan
+terbaca lagi, nama diketik di `hills` lewat papan ketik, Back menjeda dan
+keluar, dan `coins` dimainkan dengan dua jari sekaligus. `coins` berjalan 60
+fps, dan aplikasinya 5,1 sampai 5,5 MB. HP asli belum: langkah 5 menunggu HP
+Android. Emulator di GitHub untuk paket privat juga belum dibuat; skripnya
+cukup di Mac.
 
 1. **Target** `aarch64-android` untuk HP dan `x86_64-android` untuk emulator
    di mesin Intel, minimal Android 10. Bisa dibangun dari macOS dan Linux.
@@ -560,7 +567,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (selesai, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
 | GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
-| GE9 | Android | repo Hex, paket | game pertama di emulator, lalu ponsel |
+| GE9 | Android (di emulator selesai, 2026-12-31) | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
 | GE11 | Web | paket, dan branch dari `wasm` | game pertama di browser |
 
