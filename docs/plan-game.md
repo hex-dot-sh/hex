@@ -417,7 +417,25 @@ kalau dipicu.
 **Akun Apple:** langkah 1 sampai 5 tidak butuh. Untuk langkah 6 ada dua
 jalan. Akun gratis: dipasang lewat kabel dari Mac dan habis dalam 7 hari.
 Apple Developer Program, 99 dolar per tahun: lewat TestFlight, jadi bisa
-dipasang dari iPhone tanpa Mac, dan ini juga syarat App Store.
+dipasang dari iPhone tanpa Mac, dan ini juga syarat App Store. Damaera belum
+punya akun (2026-12-31), jadi langkah 6 menunggu.
+
+### Yang beda di HP (2026-12-31)
+
+Tiga kekurangan yang terlihat di simulator, dibereskan sebelum Android karena
+Android akan kena juga. Bentuknya disetujui Damaera, 2026-12-31.
+
+- **Layar penuh.** Layar yang bentuknya lain dari `~width` dan `~height`
+  melihat dunia lebih banyak, bukan pita hitam, juga di jendela komputer.
+  `~hasBars=true` mengembalikan pita hitamnya, untuk game yang semua
+  pemainnya harus melihat sama banyak.
+- **`Game.layer(nodes, ~side=TopLeft)`** ikut ke sudut layar, tanpa tertutup
+  kamera. Tempat isinya tetap dihitung seperti di layar seukuran view. Tiap
+  isi `Game.controls` ikut ke tepi terdekat sendiri.
+- **`Game.onComputer` dan `Game.onPhone`:** isinya hanya ada di salah satunya.
+- **`Game.button(~holds=Space)`** menahan tombol itu untuk game selama jari di
+  atasnya, jadi satu kode berlaku untuk keyboard dan jari.
+- **Test:** `Play.start(game, ~isPhone=true, ~screen=(2556, 1179))`.
 
 ### Android
 
