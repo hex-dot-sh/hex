@@ -776,6 +776,12 @@ programnya jalan di inti yang lambat; tidak ada frame yang terlambat):
 | 10 lampu dengan bayangan | 0,7 ms |
 | 50 lampu dengan bayangan | 0,2 ms |
 
+Gambar uji cahaya dan fisika sama di macOS, Windows (GitHub), Android
+(emulator) dan iOS (simulator di GitHub), dan emulator Android mencatat
+getarnya. Dengan Rapier `hills` bertambah dari 6,1 menjadi 9,6 MB di Windows
+dan dari sekitar 5,5 menjadi 8 MB di Android, juga untuk game yang tidak
+memakai fisika.
+
 Belum ada: gambar yang sudah tidak dipakai tidak pernah dilepas dari memori
 GPU, yang terasa di game panjang dengan banyak gambar besar.
 
