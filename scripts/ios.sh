@@ -19,6 +19,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 export root hex=$root/target/debug/hex
 work=$(mktemp -d)
+apps=$(mktemp -d)
+export apps
 cp "$root"/examples/m1/*.hex "$root"/crates/hex-cli/tests/many_parts.hex "$work"
 for file in "$root"/crates/hex-cli/tests/windows/*.hex; do
     # That one goes on until it is ended, which `simctl` cannot do.
@@ -28,7 +30,7 @@ cp -R "$root"/crates/hex-cli/tests/{windows/native,windows/cmake,ios/start} "$wo
 
 device=$(xcrun simctl create hex-test "iPhone 16")
 export device
-trap 'xcrun simctl shutdown "$device" 2>/dev/null; xcrun simctl delete "$device"; rm -rf "$work"' EXIT
+trap 'xcrun simctl shutdown "$device" 2>/dev/null; xcrun simctl delete "$device"; rm -rf "$work" "$apps"' EXIT
 xcrun simctl boot "$device"
 
 # What is the same in every run: what Rust says of a panic without the thread
@@ -69,46 +71,55 @@ check() {
             echo "FAILED  $name-$mode: status $status, not $wanted"
             return 1
         fi
-        [[ $made != *.app/* ]] || check_app "${made%/*}" "$name-$mode"
+        # Opened as apps at the end, when nothing else uses the simulator.
+        [[ $made != *.app/* ]] || cp -R "${made%/*}" "$apps/$name-$mode.app"
     done
 }
 
 # Opens the app $1 as a tap on its icon does. It has all that iOS asks for,
 # and what `[app]` lists.
 check_app() {
+    local name said id
+    name=$(basename "$1" .app)
     codesign --verify --deep --strict "$1"
-    diff words/one.txt "$1/words/one.txt"
+    diff "$root/crates/hex-cli/tests/ios/start/words/one.txt" "$1/words/one.txt"
     [[ -s $1/Assets.car && -s $1/AppIcon60x60@2x.png ]]
-    if ! perl -e 'alarm 120; exec @ARGV' xcrun simctl bootstatus "$device" >/dev/null 2>&1; then
-        # Some Macs run programs in a simulator that never shows its screen.
-        echo "NOT RUN $2, opened as an app: the simulator does not finish starting"
-        [[ -z ${CI:-} ]]
-        return
-    fi
-    xcrun simctl install "$device" "$1"
+    id=$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")
     # A file outside of /var, as an app in a simulator has a /var of its own.
-    local said=$root/target/ios-$2
-    rm -f "$said".*
-    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --stdout="$said.out" \
-        --stderr="$said.err" "$device" \
-        "$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")" >launch.txt 2>&1 || true
-    for _ in $(seq 60); do
-        ! grep '^0' "$said.out" >/dev/null 2>&1 || break
-        sleep 0.5
+    said=$root/target/ios-$name
+    # On GitHub the simulator now and then takes an app and never starts it,
+    # also one that it opened the day before. Then it is started again itself.
+    for _ in 1 2 3; do
+        if ! limit 120 xcrun simctl bootstatus "$device" >/dev/null 2>&1; then
+            # Some Macs run programs in a simulator that never shows its screen.
+            echo "NOT RUN $name, opened as an app: the simulator does not finish starting"
+            [[ -z ${CI:-} ]]
+            return
+        fi
+        rm -f "$said".*
+        limit 60 xcrun simctl install "$device" "$1" || true
+        limit 60 xcrun simctl launch --stdout="$said.out" --stderr="$said.err" \
+            "$device" "$id" || true
+        for _ in $(seq 40); do
+            if grep '^0' "$said.out" >/dev/null 2>&1; then
+                echo "ok      $name, opened as an app"
+                return
+            fi
+            sleep 0.5
+        done
+        echo "again   $name, opened as an app: it said nothing"
+        cat "$said.out" "$said.err" 2>/dev/null || true
+        # How it crashed, if it began at all.
+        find ~/Library/Logs/DiagnosticReports -name 'start*' -mmin -3 \
+            -exec head -c 6000 {} + 2>/dev/null || true
+        xcrun simctl shutdown "$device" || true
+        xcrun simctl boot "$device"
     done
-    if grep '^0' "$said.out" >/dev/null; then
-        echo "ok      $2, opened as an app"
-    else
-        echo "FAILED  $2, opened as an app"
-        cat launch.txt "$said.out" "$said.err" || true
-        # What the system says of it, and how it crashed.
-        perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn "$device" log show --last 2m \
-            --style compact --predicate 'process == "start"' | tail -40 || true
-        find ~/Library/Logs/DiagnosticReports -name 'start*' -mmin -5 -exec head -c 6000 {} + || true
-        return 1
-    fi
+    echo "FAILED  $name, opened as an app"
+    return 1
 }
-export -f same check check_app
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+export -f same check
 
 mkdir "$work/phone"
 cd "$work/phone"
@@ -124,3 +135,6 @@ if [[ $# -gt 0 ]]; then
 else
     for name in *; do echo "${name%.hex}"; done
 fi | xargs -P 4 -I{} bash -euo pipefail -c 'check {}'
+for app in "$apps"/*.app; do
+    [[ ! -d $app ]] || check_app "$app"
+done
