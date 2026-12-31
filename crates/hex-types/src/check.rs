@@ -477,6 +477,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         impl_vars: Vec::new(),
         attribute_vars: Vec::new(),
         derive_optional: HashMap::new(),
+        derive_attr_optional: HashMap::new(),
         derive_requests: Vec::new(),
         derive_scopes: Vec::new(),
         derive_next: None,
@@ -873,6 +874,9 @@ struct Checker<'a> {
     /// takes optional fields whole, and whether some takes them through
     /// `~optional`.
     derive_optional: HashMap<Span, (bool, bool)>,
+    /// For each attribute that its own derive reads of a field: whether
+    /// anywhere of an optional one.
+    derive_attr_optional: HashMap<DefId, bool>,
     /// The types that ask for a derive written in Hex, whose fields are
     /// checked against its `where` once every block is checked.
     derive_requests: Vec<derives::DeriveRequest>,

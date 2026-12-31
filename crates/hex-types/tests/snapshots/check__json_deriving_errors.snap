@@ -71,15 +71,13 @@ error: mismatched types
 1587 |   let default = (value: 'field): 'field => value
      |       ------- the attribute's parameter
 
-error: mismatched types
-    --> test.hex:4:124
-     |
-   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-     |                                                                                                                            ^ expected `option<int>`, found `int`
-    ::: core/Json.hex:1587:7
-     |
-1587 |   let default = (value: 'field): 'field => value
-     |       ------- the attribute's parameter
+error: `@Json.default` does not go on an optional field
+ --> test.hex:4:110
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |                                                                                                              ^^^^^^^^^^^^^^^^ `o` may be left out
+  |
+  = help: the derive of `Json.Codec` reads it of required fields only: make `o` one, or remove the attribute
 
 error: `string` does not implement `Digits`
     --> test.hex:4:136
