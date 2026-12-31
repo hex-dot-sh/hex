@@ -1,5 +1,5 @@
 //! `Tls` (stdlib §5, T122, T123, D83, D95): TLS 1.2 and 1.3 through
-//! `rustls` on `ring`, over the sockets of `Net` (`net.rs`), shaped like
+//! `rustls` on `aws-lc-rs`, over the sockets of `Net` (`net.rs`), shaped like
 //! Node's `tls`.
 //!
 //! A TLS connection is a `rustls` state machine over a non-blocking socket:
@@ -277,10 +277,13 @@ fn record_failure(call: &str, problem: &Problem, peer: &str) {
     set_last(status, message);
 }
 
+/// The cryptography of every connection. Its key exchange prefers
+/// X25519MLKEM768, which a quantum computer does not break, and offers the
+/// classical curves to a peer without it (D465).
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .clone()
 }
 
@@ -731,7 +734,7 @@ pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
 
 /// SHA-256 of `der`, as Node writes `fingerprint256`.
 fn fingerprint(der: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, der)
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der)
         .as_ref()
         .iter()
         .map(|b| format!("{b:02X}"))
@@ -1125,5 +1128,100 @@ mod tests {
         assert_eq!(alt_name("10.0.0.1"), "IP Address:10.0.0.1");
         assert_eq!(alt_name("DnsName(\"a.test\")"), "DNS:a.test");
         assert_eq!(alt_name("IpAddress(0::1)"), "IP Address:0:0:0:0:0:0:0:1");
+    }
+}
+
+#[cfg(test)]
+mod key_exchange {
+    use super::*;
+    use rustls::NamedGroup;
+
+    const CA: &str = include_str!("../../hex-cli/tests/tls/ca.pem");
+    const CERT: &str = include_str!("../../hex-cli/tests/tls/server.pem");
+    const KEY: &str = include_str!("../../hex-cli/tests/tls/server-key.pem");
+
+    /// The cryptography with only the classical curves, as a peer from before
+    /// ML-KEM.
+    fn classical() -> Arc<rustls::crypto::CryptoProvider> {
+        let mut provider = (*provider()).clone();
+        provider
+            .kx_groups
+            .retain(|g| g.name() != NamedGroup::X25519MLKEM768);
+        Arc::new(provider)
+    }
+
+    /// The group the two agree on, after a handshake in memory.
+    fn agreed(client: ClientConfig, server: ServerConfig) -> NamedGroup {
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut client = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(server)).unwrap();
+        for _ in 0..10 {
+            let mut wire = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut wire).unwrap();
+            }
+            let mut wire = wire.as_slice();
+            while !wire.is_empty() {
+                server.read_tls(&mut wire).unwrap();
+                server.process_new_packets().unwrap();
+            }
+            let mut wire = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut wire).unwrap();
+            }
+            let mut wire = wire.as_slice();
+            while !wire.is_empty() {
+                client.read_tls(&mut wire).unwrap();
+                client.process_new_packets().unwrap();
+            }
+        }
+        assert!(!client.is_handshaking() && !server.is_handshaking());
+        let group = client.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(
+            server.negotiated_key_exchange_group().unwrap().name(),
+            group
+        );
+        group
+    }
+
+    fn client() -> ClientConfig {
+        client_config(CA, Vec::new(), true).unwrap()
+    }
+
+    fn server() -> ServerConfig {
+        server_config(KEY, CERT, "").unwrap()
+    }
+
+    #[test]
+    fn is_post_quantum_between_hex_programs() {
+        assert_eq!(agreed(client(), server()), NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    fn falls_back_for_a_classical_client() {
+        let mut roots = RootCertStore::empty();
+        for cert in certificates(CA, "~ca").unwrap() {
+            roots.add(cert).unwrap();
+        }
+        let old = ClientConfig::builder_with_provider(classical())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        assert_ne!(agreed(old, server()), NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    fn falls_back_for_a_classical_server() {
+        let old = ServerConfig::builder_with_provider(classical())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                certificates(CERT, "~cert").unwrap(),
+                PrivateKeyDer::from_pem_slice(KEY.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        assert_ne!(agreed(client(), old), NamedGroup::X25519MLKEM768);
     }
 }

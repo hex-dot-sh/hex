@@ -1,20 +1,20 @@
 //! `Crypto` (stdlib §6, T121, D85, D95): hashes, HMAC, PBKDF2, AES-256-GCM,
 //! Ed25519, ECDSA P-256, RSA verification (D370) and secure random, all
-//! through `ring`. The stdlib checks the
+//! through `aws-lc-rs`. The stdlib checks the
 //! arguments first (lengths, ranges), so these functions take them as
 //! valid.
 //!
 //! Random bytes come from the system, unless the running code is inside
 //! `Crypto.withSeed`: its scope then carries a [`Seeded`] generator, which
 //! the tasks it starts share, and which gives the same bytes for the same
-//! seed. P-256 keys and signatures are the exception: `ring` takes only its
+//! seed. P-256 keys and signatures are the exception: `aws-lc-rs` takes only its
 //! own system generator for them.
 
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
-use ring::rand::SecureRandom;
-use ring::{aead, digest, hmac, pbkdf2, signature};
+use aws_lc_rs::rand::SecureRandom;
+use aws_lc_rs::{aead, digest, hmac, pbkdf2, signature};
 
 use crate::value::{
     abi, blob, blob_with, holding, or_failed, text, Any, Blob, Borrowed, Call, Func, Holding, Own,
@@ -84,7 +84,7 @@ impl Seeded {
 fn fill(out: &mut [u8]) {
     if let Some(seeded) = crate::scope::context::<Seeded>() {
         seeded.fill(out);
-    } else if ring::rand::SystemRandom::new().fill(out).is_err() {
+    } else if aws_lc_rs::rand::SystemRandom::new().fill(out).is_err() {
         // The system has no random source; nothing secure can go on.
         crate::panic::panic_message("the system random source failed", None);
     }
@@ -268,12 +268,7 @@ pub fn hex_crypto_verify(public: &[u8], data: &[u8], sig: &[u8]) -> bool {
 
 /// The P-256 key in `pkcs8`, or `None` when it holds none.
 fn p256_pair(pkcs8: &[u8]) -> Option<signature::EcdsaKeyPair> {
-    signature::EcdsaKeyPair::from_pkcs8(
-        &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-        pkcs8,
-        &ring::rand::SystemRandom::new(),
-    )
-    .ok()
+    signature::EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8).ok()
 }
 
 /// A new P-256 private key, as PKCS#8.
@@ -281,7 +276,7 @@ fn p256_pair(pkcs8: &[u8]) -> Option<signature::EcdsaKeyPair> {
 pub fn hex_crypto_p256_generate() -> Own<Blob> {
     let made = signature::EcdsaKeyPair::generate_pkcs8(
         &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-        &ring::rand::SystemRandom::new(),
+        &aws_lc_rs::rand::SystemRandom::new(),
     );
     match made {
         Ok(key) => blob(key.as_ref()),
@@ -307,7 +302,7 @@ pub fn hex_crypto_p256_sign(pkcs8: &[u8], data: &[u8]) -> Own<Blob> {
     let Some(pair) = p256_pair(pkcs8) else {
         crate::panic::panic_message("a P-256 private key must be PKCS#8", None)
     };
-    match pair.sign(&ring::rand::SystemRandom::new(), data) {
+    match pair.sign(&aws_lc_rs::rand::SystemRandom::new(), data) {
         Ok(sig) => blob(sig.as_ref()),
         Err(_) => crate::panic::panic_message("the system gave no random bytes", None),
     }

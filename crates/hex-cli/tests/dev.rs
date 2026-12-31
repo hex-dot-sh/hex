@@ -141,12 +141,25 @@ fn web(message: &str, port: u16) -> String {
     )
 }
 
+/// A port no one listens on now, for the server of a test, which binds it
+/// only once it is built. The system hands out ports from 32768 (Linux) or
+/// 49152 (macOS) when asked for any, as `hex dev` does for its reload
+/// server, so one from there could be taken by then: this is from below,
+/// and each call gives another.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 20_000;
+    const COUNT: u32 = 12_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    for _ in 0..COUNT {
+        // Another process that runs these tests starts somewhere else.
+        let at = std::process::id().wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port = (FIRST + at % COUNT) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port from {FIRST} on");
 }
 
 /// What `GET path` on `port` answers, head and body, once the server is
