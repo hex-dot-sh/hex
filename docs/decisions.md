@@ -14525,3 +14525,29 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Belum dikerjakan:** dua crate dengan kelas Objective-C bernama sama
   berjalan benar, tetapi macOS mencetak peringatan.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D474. Yang dibawa `open` dan `include` bersama, dan dua paket bernama sama di satu database
+- **Konteks:** temuan putaran kedua puluh satu di pemeriksa tipe. Tidak ada
+  yang menyangkut memori atau tipe nilai; semuanya sudah ada sejak lama.
+- **Yang dibuat:**
+  1. Yang dibawa `include` adalah anggota modulnya, juga kalau `open`
+     membawa hal yang sama. Dulu `include A` di samping `open A` membuat
+     `B.limit` tidak ada, dan program yang membuka `B` diam-diam membaca
+     `limit` lain.
+  2. `type` dan `trait` boleh bernama sama dengan yang dibawa `open`, seperti
+     nilai dan konstruktor: di bawah definisi itu, yang berlaku milik modul
+     sendiri. Yang dibawa `include` tetap tidak boleh didefinisikan lagi.
+  3. Folder paket dari git dibaca tanpa symbolic link, seperti folder
+     dependency `path`. Dulu satu paket yang disebut lewat git dan lewat
+     `path` masuk dua kali kalau cache-nya ada di balik symbolic link.
+  4. Dua paket bernama sama, masing-masing dengan skema dan migrasi bernama
+     sama, punya satu catatan di `hex_migrations`. `Query.migrate` untuk yang
+     kedua menjawab `Ok()` tanpa menjalankan apa pun. `hex build` sekarang
+     memberi peringatan yang menyebut kedua folder.
+  5. Dokumentasi menyebut bahwa nilai di lambda query yang tidak dipakai
+     SQL-nya tidak dihitung.
+- **Alternatif untuk nomor 4:** menolak programnya. Tidak dipilih: kalau
+  keduanya memakai database sendiri-sendiri, programnya benar, dan paket
+  orang lain tidak bisa diganti namanya. Mengganti kuncinya juga tidak: kunci
+  `<paket>/<nama>` sudah tercatat di database yang ada.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

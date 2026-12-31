@@ -447,6 +447,44 @@ fn a_member_of_a_repository_that_is_a_workspace() {
     assert_eq!(built(&dir, root.path()), "<core>\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_package_named_by_git_and_by_path_is_one_behind_a_link() {
+    // Attack round 21: with the cache behind a symbolic link, as `HOME`
+    // under `/tmp` is on macOS, `core` was in the program twice: once in
+    // the folder that `git` gave and once in the one that `util` names. Its
+    // counter was two, and its types did not fit each other.
+    runtime();
+    let root = TempDir::new("link");
+    let repo = root.path().join("mono");
+    init(&repo);
+    write(&repo.join("core/hex.toml"), &package("core", ""));
+    write(
+        &repo.join("core/src/count.hex"),
+        "pub type t = {at: int}\n\
+         let count = Shared.make(0)\n\
+         pub let next = (): t => {at: count->Shared.update(n => n + 1)}\n",
+    );
+    let by_path = "\n[dependencies]\ncore = { path = \"../core\" }\n";
+    write(&repo.join("util/hex.toml"), &package("util", by_path));
+    write(
+        &repo.join("util/src/get.hex"),
+        "pub let get = (): Core.Count.t => Core.Count.next()\n",
+    );
+    commit(&repo, "one");
+    git(&repo, &["tag", "v1.0.0"]);
+    std::fs::create_dir_all(root.path().join("real")).unwrap();
+    std::os::unix::fs::symlink(root.path().join("real"), root.path().join("cache")).unwrap();
+    let dir = root.path().join("app");
+    app(
+        &dir,
+        "core = { git = \"../mono\", tag = \"v1.0.0\", dir = \"core\" }\n\
+         util = { git = \"../mono\", tag = \"v1.0.0\", dir = \"util\" }\n",
+        "(Util.Get.get() == Core.Count.next(), Core.Count.next())",
+    );
+    assert_eq!(built(&dir, root.path()), "(false, {at: 3})\n");
+}
+
 #[test]
 fn a_package_from_git_stays_in_its_repository() {
     runtime();

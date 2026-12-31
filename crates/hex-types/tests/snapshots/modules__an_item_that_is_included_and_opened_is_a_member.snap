@@ -1,0 +1,17 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(r#\"module A = {\n  pub type size = Small | Large\n  pub let limit = 1\n  pub let name = \"A\"\n}\nmodule Other = {\n  pub type depth = Small | Deep\n}\nmodule B = {\n  include A\n  open A\n  open Other\n  pub let twice = limit * 2\n  pub let small = Small\n}\nmodule C = {\n  open A\n  include A\n  pub let limit = \"C\"\n  open A\n  pub let seen = limit\n}\nmodule D = {\n  open A\n  pub let twice = limit * 2\n}\nlet limit = 1.5\nlet a = B.limit\nlet b = {\n  open B\n  (limit, name, Large)\n}\nlet c = (C.limit, C.seen)\nlet d = {\n  open D\n  (limit, twice)\n}\nlet none = D.name\n\"#,\n&[],)"
+---
+loaded: [core/prelude.hex]
+limit: float
+a: int
+b: (int, string, size)
+c: (string, int)
+d: (float, int)
+none: _
+
+error: `D` has no value `name`
+  --> main.hex:38:14
+   |
+38 | let none = D.name
+   |              ^^^^ not found in `D`

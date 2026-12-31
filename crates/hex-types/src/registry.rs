@@ -697,9 +697,11 @@ pub fn locked_native(dir: &Path) -> Option<bool> {
     // is at the repository's root (T190).
     let mut root = dir.to_path_buf();
     let mut below: Vec<String> = Vec::new();
-    let in_git = cache_dir()
-        .ok()
-        .is_some_and(|cache| dir.starts_with(cache.join("git")));
+    let in_git = cache_dir().is_ok_and(|cache| {
+        let git = cache.join("git");
+        let real = |path: &Path| path.canonicalize().unwrap_or(path.to_path_buf());
+        real(dir).starts_with(real(&git))
+    });
     while !root.join(TREE).is_file() {
         if !in_git || below.len() > 16 {
             return None;

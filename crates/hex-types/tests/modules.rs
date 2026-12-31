@@ -927,6 +927,94 @@ let picked = Form
     ));
 }
 
+#[test]
+fn an_item_that_is_included_and_opened_is_a_member() {
+    // Attack round 21: `open` marked the definition, so what `include`
+    // brought was no member either, and `B.limit` of a program that opens
+    // `B` was another one of its own. The module's own definition wins over
+    // both, and over a constructor of a later `open`.
+    insta::assert_snapshot!(program(
+        r#"module A = {
+  pub type size = Small | Large
+  pub let limit = 1
+  pub let name = "A"
+}
+module Other = {
+  pub type depth = Small | Deep
+}
+module B = {
+  include A
+  open A
+  open Other
+  pub let twice = limit * 2
+  pub let small = Small
+}
+module C = {
+  open A
+  include A
+  pub let limit = "C"
+  open A
+  pub let seen = limit
+}
+module D = {
+  open A
+  pub let twice = limit * 2
+}
+let limit = 1.5
+let a = B.limit
+let b = {
+  open B
+  (limit, name, Large)
+}
+let c = (C.limit, C.seen)
+let d = {
+  open D
+  (limit, twice)
+}
+let none = D.name
+"#,
+        &[],
+    ));
+}
+
+#[test]
+fn a_type_or_a_trait_may_have_the_name_of_an_opened_one() {
+    // Attack round 21: they were "defined twice", which a value and a
+    // constructor are not. One that `include` brought is a definition of
+    // the module.
+    insta::assert_snapshot!(program(
+        r#"module M = {
+  pub trait Mark = {
+    let mark: self => int
+  }
+  pub type t = int
+}
+module N = {
+  open M
+  pub let before: t = 1
+  pub type t = string
+  pub let after: t = "s"
+  pub trait Mark = {
+    let mark: self => string
+  }
+  impl Mark for int = {
+    let mark = n => `${n}`
+  }
+}
+let marked = N.Mark.mark(1)
+let text: N.t = N.after
+module P = {
+  include M
+  pub type t = string
+  pub trait Mark = {
+    let mark: self => string
+  }
+}
+"#,
+        &[],
+    ));
+}
+
 /// A module with a record of the fields `zip` and `zap`, `declared` as
 /// written, and a function that uses it.
 fn with_zips(declared: &str) -> String {

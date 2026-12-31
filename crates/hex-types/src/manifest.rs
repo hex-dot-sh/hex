@@ -1497,7 +1497,10 @@ fn walk_deps(
                     continue;
                 }
                 git_root = Some(root);
-                package
+                // As the folder of a `path` dependency is: another package
+                // of the repository may name this one by its path, and the
+                // cache may be behind a symbolic link.
+                package.canonicalize().unwrap_or(package)
             }
             DepSource::Workspace { span } => {
                 // `inherit` replaced every one of these; this is a guard.

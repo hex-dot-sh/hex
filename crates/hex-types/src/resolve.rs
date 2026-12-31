@@ -1273,7 +1273,7 @@ fn prefixed(name: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_ascii_lowercase()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {
     Value,
     Type,
@@ -1334,9 +1334,11 @@ struct Scope {
     modules: Vec<(String, DefId)>,
     later: Vec<Later>,
     /// The names brought in by `open`, which are not members of the module
-    /// this scope belongs to, each with the number of its `open` in the
-    /// scope: a later `open` wins over an earlier one (D331 (2) (ii)).
-    opened_names: HashMap<DefId, u32>,
+    /// this scope belongs to, by their place in the list of their namespace,
+    /// each with the number of its `open` in the scope: a later `open` wins
+    /// over an earlier one (D331 (2) (ii)). By place and not by definition:
+    /// `include` may bring the same one, which is a member then.
+    opened_names: HashMap<(Ns, usize), u32>,
     /// How many `open`s this scope has seen.
     opens: u32,
     /// The path of each `open` here, in order: that of number `n` is at
@@ -1366,20 +1368,39 @@ impl Scope {
         }
     }
 
+    /// The definitions of `name`, in order, each with the number of the
+    /// `open` that brought it, if one did.
+    fn all<'s>(
+        &'s self,
+        ns: Ns,
+        name: &'s str,
+    ) -> impl DoubleEndedIterator<Item = (DefId, Option<u32>)> + 's {
+        (self.get(ns).iter().enumerate())
+            .filter(move |(_, (n, _))| n == name)
+            .map(move |(at, (_, id))| (*id, self.opened_names.get(&(ns, at)).copied()))
+    }
+
+    /// The first definition of `name` that is of this module: written here
+    /// or included, not one that `open` brought.
+    fn own(&self, ns: Ns, name: &str) -> Option<DefId> {
+        self.all(ns, name)
+            .find(|(_, opened)| opened.is_none())
+            .map(|(id, _)| id)
+    }
+
     /// The names defined or included here, without those `open` brought.
     fn members(&self) -> Members {
-        let own = |names: &Vec<(String, DefId)>| {
-            names
-                .iter()
-                .filter(|(_, id)| !self.opened_names.contains_key(id))
-                .cloned()
+        let own = |ns: Ns| {
+            (self.get(ns).iter().enumerate())
+                .filter(|(at, _)| !self.opened_names.contains_key(&(ns, *at)))
+                .map(|(_, name)| name.clone())
                 .collect()
         };
         Members {
-            values: own(&self.values),
-            types: own(&self.types),
-            constructors: own(&self.constructors),
-            modules: own(&self.modules),
+            values: own(Ns::Value),
+            types: own(Ns::Type),
+            constructors: own(Ns::Constructor),
+            modules: own(Ns::Module),
         }
     }
 }
@@ -1665,12 +1686,7 @@ impl<'a> Resolver<'a> {
     /// that still uses it. Constructors are unique per type instead (D331
     /// (2)), which [`Resolver::type_item`] checks.
     fn define_unique(&mut self, ns: Ns, name: &Name, kind: DefKind) -> DefId {
-        let earlier = self
-            .scope()
-            .names(ns)
-            .iter()
-            .find(|(n, _)| *n == name.text)
-            .map(|(_, id)| *id);
+        let earlier = self.scope().own(ns, &name.text);
         if let Some(derived) = earlier.and_then(|id| self.res.derived_names.get(&id)) {
             let by = derived.derive.name();
             let text = &name.text;
@@ -1737,27 +1753,24 @@ impl<'a> Resolver<'a> {
     /// the scope's own hide, and the path of the last such `open`.
     fn ctor_candidates(&self, name: &str) -> (Vec<DefId>, Option<(Vec<DefId>, OpenPath)>) {
         for scope in self.scopes.iter().rev() {
-            let mut found: Vec<DefId> = Vec::new();
-            for (n, id) in &scope.constructors {
-                if n == name && !found.contains(id) {
-                    found.push(*id);
+            let found: Vec<_> = scope.all(Ns::Constructor, name).collect();
+            // Those the scope has itself (`None`), else of the last `open`.
+            let of = |open: Option<u32>| {
+                let mut ids: Vec<DefId> = Vec::new();
+                for (id, _) in found.iter().filter(|(_, opened)| *opened == open) {
+                    if !ids.contains(id) {
+                        ids.push(*id);
+                    }
                 }
-            }
-            if found.is_empty() {
-                continue;
-            }
-            let own: Vec<DefId> = (found.iter().copied())
-                .filter(|id| !scope.opened_names.contains_key(id))
-                .collect();
+                ids
+            };
+            let own = of(None);
             if !own.is_empty() {
                 return (own, shadowed_by(scope, &found));
             }
-            let last = found.iter().map(|id| scope.opened_names[id]).max();
-            let last = found
-                .into_iter()
-                .filter(|id| Some(scope.opened_names[id]) == last)
-                .collect();
-            return (last, None);
+            if let Some(last) = found.iter().map(|(_, opened)| *opened).max() {
+                return (of(last), None);
+            }
         }
         (Vec::new(), None)
     }
@@ -1767,9 +1780,11 @@ impl<'a> Resolver<'a> {
     /// is defining it around the use: the span of the `open`'s path and of
     /// the own name (T449).
     fn open_before_own(&self, name: &str, id: DefId, span: Span) -> Option<(OpenPath, Span)> {
-        let scope = (self.scopes.iter().rev())
-            .find(|scope| scope.values.iter().any(|(n, i)| n == name && *i == id))?;
-        let seq = *scope.opened_names.get(&id)?;
+        let (scope, seq) = (self.scopes.iter().rev()).find_map(|scope| {
+            let (_, seq) = (scope.all(Ns::Value, name).rev()).find(|(i, _)| *i == id)?;
+            Some((scope, seq))
+        })?;
+        let seq = seq?;
         let open = scope.open_paths.get(seq as usize - 1)?.clone();
         let own = scope.later.iter().find(|l| {
             let inside = l.item.start <= span.start && span.end <= l.item.end;
@@ -4402,10 +4417,11 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 let scope = self.scope();
-                scope.names(ns).push((name, id));
                 if !include {
-                    scope.opened_names.insert(id, seq);
+                    let at = scope.names(ns).len();
+                    scope.opened_names.insert((ns, at), seq);
                 }
+                scope.names(ns).push((name, id));
             }
         }
     }
@@ -4636,12 +4652,7 @@ impl<'a> Resolver<'a> {
     /// with its operations as members, as a module has, and its own type
     /// variables: its parameters and `self`. The checker checks the rest.
     fn trait_item(&mut self, name: &Name, params: &[Name], members: &[Item]) {
-        let earlier = self
-            .scope()
-            .modules
-            .iter()
-            .find(|(n, _)| *n == name.text)
-            .map(|(_, id)| *id);
+        let earlier = self.scope().own(Ns::Module, &name.text);
         let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
         if let Some(first) = earlier {
             let text = &name.text;
@@ -5355,13 +5366,21 @@ fn closes_function(file: &SourceFile, from: u32, to: u32) -> bool {
 /// Whether `binding` binds a function, as in `let f = x => ...`.
 /// The constructors among `found` that an `open` of `scope` brought, and
 /// the path of the last such `open`, when there are any (T449).
-fn shadowed_by(scope: &Scope, found: &[DefId]) -> Option<(Vec<DefId>, OpenPath)> {
-    let opened: Vec<DefId> = (found.iter().copied())
-        .filter(|id| scope.opened_names.contains_key(id))
+fn shadowed_by(scope: &Scope, found: &[(DefId, Option<u32>)]) -> Option<(Vec<DefId>, OpenPath)> {
+    let own = |id: DefId| found.iter().any(|&(i, opened)| i == id && opened.is_none());
+    let hidden: Vec<(DefId, u32)> = (found.iter())
+        .filter_map(|&(id, opened)| Some((id, opened?)))
+        .filter(|(id, _)| !own(*id))
         .collect();
-    let last = opened.iter().map(|id| scope.opened_names[id]).max()?;
+    let last = hidden.iter().map(|(_, open)| *open).max()?;
     let path = scope.open_paths.get(last as usize - 1)?.clone();
-    Some((opened, path))
+    let mut ids: Vec<DefId> = Vec::new();
+    for (id, _) in hidden {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some((ids, path))
 }
 
 fn is_function(binding: &Let) -> bool {
