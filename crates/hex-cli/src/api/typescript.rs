@@ -515,7 +515,7 @@ pub fn client(document: &Json, contract: &str, name: &str, version: &str) -> Str
         }
         let _ = writeln!(
             out,
-            "    {}: ({}) =>\n      call<{}>({}, {}, {}, {}),",
+            "    {}: ({}) =>\n      call<{}>({}, () => {}, {}, {}),",
             op.id,
             args.join(", "),
             answer(op),
@@ -581,11 +581,7 @@ fn target(op: &Operation) -> String {
         };
         let name = &rest[open + 1..open + close];
         path.push_str(&template_text(&rest[..open]));
-        let _ = write!(
-            path,
-            "${{encodeURIComponent(String(params{}))}}",
-            access(name)
-        );
+        let _ = write!(path, "${{segment(params{})}}", access(name));
         templated = true;
         rest = &rest[open + close + 1..];
     }
@@ -640,6 +636,18 @@ export type CallError =
 const CREATE: &str = r#"
 type Scalar = string | number | boolean | undefined;
 
+/**
+ * `value` in a path. An empty one, `.` and `..` have no address: `fetch`
+ * reads `/users/..` as `/`, also percent-encoded, which is another route.
+ */
+function segment(value: Scalar): string {
+  const text = String(value);
+  if (text === "" || text === "." || text === "..") {
+    throw new TypeError(`the path of a route cannot carry the parameter "${text}"`);
+  }
+  return encodeURIComponent(text);
+}
+
 /** The query string of `pairs`, without those that are `undefined`. */
 function query(pairs: [string, Scalar][]): string {
   const search = new URLSearchParams();
@@ -663,7 +671,7 @@ export function createClient(
   const base = baseUrl.replace(/\/+$/, "");
   async function call<T>(
     method: string,
-    path: string,
+    path: () => string,
     body: unknown,
     refusable: boolean,
   ): Promise<Result<T, CallError>> {
@@ -671,7 +679,7 @@ export function createClient(
     let text: string;
     try {
       const response = await fetchFn(
-        base + path,
+        base + path(),
         body === undefined
           ? { method }
           : {

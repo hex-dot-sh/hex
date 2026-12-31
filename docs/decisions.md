@@ -14581,3 +14581,23 @@ dijawab D377 (`0.1.0-pre.1`).
   dalam prosesnya sendiri, seperti RocksDB, punya satu daftar per crate. Dua
   crate tidak boleh membuka folder yang sama dengannya; spec menyebutnya.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D476. Parameter path yang tidak punya alamat, dan `@Json.default` di field opsional
+- **Konteks:** dua hal di library yang ditemukan penyerang pemeriksa tipe.
+  1. Parameter path `".."`, `"."` atau `""`: `fetch` dan browser membaca
+     `/users/..` sebagai `/`, juga kalau ditulis `%2E%2E`. Jadi
+     `api.dropUser({name: ".."})` mengirim `DELETE /`, route lain.
+  2. `@Json.default(x)` di field opsional (`port?: int`) lolos kompilasi dan
+     tidak berbuat apa pun. Spec menyebutnya hanya untuk field yang wajib.
+- **Yang dibuat untuk nomor 1:** klien kontrak (`Http.client`) memberi
+  `Transport(InvalidUrl(...))` tanpa mengirim apa pun, dan klien TypeScript
+  dari `hex api ts` memberi `kind: "transport"`. `Http.href` tetap memberi
+  string apa adanya, karena tidak bisa gagal; dokumentasinya menyebutnya.
+- **Pertanyaan (nomor 2):** apa yang dilakukan `@Json.default` di field
+  opsional?
+  - **A (usulan):** error saat kompilasi, seperti atribut lain yang tidak ada
+    di tempatnya: "a field that may be left out has no default".
+  - **B:** field yang tidak ada di JSON menjadi `Some(x)`.
+  - **C:** dibiarkan.
+- **Status:** nomor 1 dibuat, menunggu tinjauan Damaera; belum di `main`.
+  Nomor 2 terbuka.

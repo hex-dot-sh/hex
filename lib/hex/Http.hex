@@ -1001,7 +1001,7 @@ pub let routes = (
 }
 
 /**
-`href(route)` returns the path of a route of a type with `@deriving(Http.Route)`, with its parameters percent-encoded and its query string, for a link.
+`href(route)` returns the path of a route of a type with `@deriving(Http.Route)`, with its parameters percent-encoded and its query string, for a link. A parameter in the path that is empty, `.` or `..` has no link: browsers read `/users/..` as `/`, also percent-encoded, so refuse such names where they are made.
 
 ## Examples
 
@@ -3694,14 +3694,30 @@ pub type callError =
 let contractClient: string => 'c
 
 // The request of a client for `route`, without a body or with the JSON
-// `body`.
-let clientUrl = (base: string, route: 'r): string => {
+// `body`. A parameter in the path that no address can carry is an error:
+// an empty one, and `.` and `..`, which mean the folder and the one above
+// it, also percent-encoded, so the request would go to another route
+// (D476).
+let clientUrl = (base: string, route: 'r): result<string, callError> => {
   let root = if base->String.endsWith("/") {
     base->String.unsafeSlice(0, String.length(base) - 1)
   } else {
     base
   }
-  `${root}${routeHref(route)}`
+  let table = routeTable()
+  let entry = table.entries->Array.unsafeGet(table.byConstructor->Array.unsafeGet(constructorOf(table, route)))
+  let texts = toTexts(table, route)
+  for field in entry.params {
+    if field >= 0 {
+      let text = texts->Array.unsafeGet(field)->Option.getOr("")
+      if text == "" || text == "." || text == ".." {
+        return Error(
+          Transport(InvalidUrl(`the path of a route cannot carry the parameter "${text}"`)),
+        )
+      }
+    }
+  }
+  Ok(`${root}${routeHref(route)}`)
 }
 let clientSent = (sent: result<response, httpError>): result<response, callError> =>
   switch sent {
@@ -3711,12 +3727,12 @@ let clientSent = (sent: result<response, httpError>): result<response, callError
 let clientFetch = (base: string, route: 'r): result<response, callError> => {
   let method = routeMethod(route)
   let headers = [("accept", "application/json")]
-  clientSent(fetch(clientUrl(base, route), ~method, ~headers))
+  clientSent(fetch(try clientUrl(base, route), ~method, ~headers))
 }
 let clientFetchWith = (base: string, route: 'r, body: Json.t): result<response, callError> => {
   let method = routeMethod(route)
   let headers = [("accept", "application/json")]
-  clientSent(fetch(clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
+  clientSent(fetch(try clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
 }
 let clientBody = (body: 'b): Json.t where 'b: Json.Codec => Json.toJson(body)
 
@@ -3760,7 +3776,7 @@ let clientResultAnswer = (
 }
 
 /**
-`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422.
+`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422. A parameter in the path that is empty, `.` or `..` is an `InvalidUrl`: no address can carry it (D476).
 
 ## Examples
 

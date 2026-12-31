@@ -54,6 +54,18 @@ export type Client = {
 
 type Scalar = string | number | boolean | undefined;
 
+/**
+ * `value` in a path. An empty one, `.` and `..` have no address: `fetch`
+ * reads `/users/..` as `/`, also percent-encoded, which is another route.
+ */
+function segment(value: Scalar): string {
+  const text = String(value);
+  if (text === "" || text === "." || text === "..") {
+    throw new TypeError(`the path of a route cannot carry the parameter "${text}"`);
+  }
+  return encodeURIComponent(text);
+}
+
 /** The query string of `pairs`, without those that are `undefined`. */
 function query(pairs: [string, Scalar][]): string {
   const search = new URLSearchParams();
@@ -77,7 +89,7 @@ export function createClient(
   const base = baseUrl.replace(/\/+$/, "");
   async function call<T>(
     method: string,
-    path: string,
+    path: () => string,
     body: unknown,
     refusable: boolean,
   ): Promise<Result<T, CallError>> {
@@ -85,7 +97,7 @@ export function createClient(
     let text: string;
     try {
       const response = await fetchFn(
-        base + path,
+        base + path(),
         body === undefined
           ? { method }
           : {
@@ -119,14 +131,14 @@ export function createClient(
   }
   return {
     user: (params) =>
-      call<Note>("GET", `/users/${encodeURIComponent(String(params.id))}`, undefined, false),
+      call<Note>("GET", () => `/users/${segment(params.id)}`, undefined, false),
     todos: (params = {}) =>
-      call<Todo[]>("GET", "/todos" + query([["q", params.q], ["page", params.page]]), undefined, false),
+      call<Todo[]>("GET", () => "/todos" + query([["q", params.q], ["page", params.page]]), undefined, false),
     addTodo: (body) =>
-      call<Result<Todo, Rejected>>("POST", "/todos", body, true),
+      call<Result<Todo, Rejected>>("POST", () => "/todos", body, true),
     rename: (params, body) =>
-      call<Todo>("PUT", `/todos/${encodeURIComponent(String(params.id))}`, body, false),
+      call<Todo>("PUT", () => `/todos/${segment(params.id)}`, body, false),
     remove: (params) =>
-      call<boolean>("DELETE", `/todos/${encodeURIComponent(String(params.id))}`, undefined, false),
+      call<boolean>("DELETE", () => `/todos/${segment(params.id)}`, undefined, false),
   };
 }

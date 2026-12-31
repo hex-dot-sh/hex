@@ -29865,12 +29865,15 @@ type rejected = TitleEmpty
 type route =
   | @Http.Route.get("/users/:id") User({id: int})
   | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.delete("/tags/:name") DropTag({name: string})
+  | @Http.Route.delete("/") DropAll
   | @Http.Route.get("/") Home
 
 @deriving(Http.Contract)
 @routes(route)
 type api = {
   user: user,
+  dropTag: bool,
   addTodo: todoInput => result<todo, rejected>,
 }
 
@@ -29882,12 +29885,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     ("http://api.test/users/8", Http.text("{\"id\":\"x\"}")),
     ("http://api.test/users/9", Http.text("gone", ~status=404)),
     ("http://api.test/todos", Http.text("\"TitleEmpty\"", ~status=422)),
+    ("http://api.test/tags/...", Http.text("true")),
+    ("http://api.test/", Http.text("true")),
   ]
   let (got, sent) = Http.withMock(routes, () => {
     Console.log(`${api.user({id: 7})}`)
     Console.log(`${api.user({id: 8})}`)
     Console.log(`${api.user({id: 9})}`)
     Console.log(`${api.addTodo({title: ""})}`)
+    // `DELETE /tags/..` would be `DELETE /`, another route (D476).
+    for name in ["...", "..", ".", ""] { Console.log(`${api.dropTag({name: name})}`) }
     1
   })
   Console.log(`${got}`)
@@ -29906,11 +29913,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
          Error(Decode(expected int at $.id, found string))\n\
          Error(Status({status: 404, body: \"gone\"}))\n\
          Ok(Error(TitleEmpty))\n\
+         Ok(true)\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\"..\\\"\")))\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\".\\\"\")))\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\"\\\"\")))\n\
          1\n\
          GET http://api.test/users/7 Ok(\"\")\n\
          GET http://api.test/users/8 Ok(\"\")\n\
          GET http://api.test/users/9 Ok(\"\")\n\
-         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n"
+         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n\
+         DELETE http://api.test/tags/... Ok(\"\")\n"
     );
     assert_eq!(run.status, 0);
 }
