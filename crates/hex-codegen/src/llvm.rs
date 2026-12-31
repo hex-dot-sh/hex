@@ -106,7 +106,7 @@ const X86_64_SYSV: u32 = 78;
 /// code is.
 fn section(os: Os) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match os {
-        Os::Macos | Os::Ios | Os::IosSimulator => (
+        Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst => (
             "__TEXT,__hexcode,regular,pure_instructions",
             "\x01section$start$__TEXT$__hexcode",
             "\x01section$end$__TEXT$__hexcode",

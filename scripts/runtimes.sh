@@ -46,6 +46,7 @@ for target in "${targets[@]}"; do
         x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
         aarch64-ios) rust=aarch64-apple-ios zig= ;;
         aarch64-ios-simulator) rust=aarch64-apple-ios-sim zig= ;;
+        aarch64-ios-catalyst) rust=aarch64-apple-ios-macabi zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -62,7 +63,7 @@ for target in "${targets[@]}"; do
             "CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=~")
         built=release
         target_flags=(--release)
-    elif [[ $target == *-ios || $target == *-ios-simulator ]]; then
+    elif [[ $target == *-ios || $target == *-ios-* ]]; then
         if [[ $(uname -s) != Darwin ]]; then
             echo "skipping $target: building it needs macOS with Xcode" >&2
             continue

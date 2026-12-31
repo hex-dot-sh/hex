@@ -10,7 +10,9 @@
 //! `x86_64-windows` is only a target: `hex` does not run on Windows (D398).
 //!
 //! `aarch64-ios-simulator` and `aarch64-ios` are only targets too, and only
-//! from macOS with Xcode (D418).
+//! from macOS with Xcode (D418). `aarch64-ios-catalyst` is for tests alone,
+//! and in no list: the frameworks of iOS on the Mac itself, which need no
+//! simulator.
 //!
 //! `wasm32-browser` is not a machine but WebAssembly in a page (D390), which
 //! only the LLVM backend writes.
@@ -40,6 +42,16 @@ pub enum Os {
     /// The simulator of Xcode, whose programs are of another platform than
     /// those of a phone, though the processor is the same.
     IosSimulator,
+    /// The frameworks of iOS on a Mac (Mac Catalyst), to test without a
+    /// simulator.
+    IosCatalyst,
+}
+
+impl Os {
+    /// Whether a program for it is built with one of Xcode's SDKs for iOS.
+    pub fn is_ios(self) -> bool {
+        matches!(self, Os::Ios | Os::IosSimulator | Os::IosCatalyst)
+    }
 }
 
 /// A machine to build for.
@@ -119,6 +131,7 @@ impl Target {
             "windows" if arch == Arch::X86_64 => Os::Windows,
             "ios" if arch == Arch::Aarch64 => Os::Ios,
             "ios-simulator" if arch == Arch::Aarch64 => Os::IosSimulator,
+            "ios-catalyst" if arch == Arch::Aarch64 => Os::IosCatalyst,
             _ => return None,
         };
         Some(Target {
@@ -140,6 +153,7 @@ impl Target {
             (_, Os::Windows) => "x86_64-windows",
             (_, Os::Ios) => "aarch64-ios",
             (_, Os::IosSimulator) => "aarch64-ios-simulator",
+            (_, Os::IosCatalyst) => "aarch64-ios-catalyst",
         }
     }
 
@@ -156,6 +170,7 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
             (_, Os::Ios, _) => "aarch64-apple-ios",
             (_, Os::IosSimulator, _) => "aarch64-apple-ios-sim",
+            (_, Os::IosCatalyst, _) => "aarch64-apple-ios-macabi",
         }
     }
 
@@ -172,6 +187,7 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-pc-windows-gnu",
             (_, Os::Ios, _) => "arm64-apple-ios17.0.0",
             (_, Os::IosSimulator, _) => "arm64-apple-ios17.0.0-simulator",
+            (_, Os::IosCatalyst, _) => "arm64-apple-ios17.0.0-macabi",
         }
     }
 
@@ -189,6 +205,7 @@ impl Target {
             (_, Os::Windows, _) => "x86_64-windows-gnu",
             (_, Os::Ios, _) => "aarch64-ios",
             (_, Os::IosSimulator, _) => "aarch64-ios-simulator",
+            (_, Os::IosCatalyst, _) => "aarch64-maccatalyst",
         }
     }
 
@@ -258,6 +275,9 @@ mod tests {
         let simulator = Target::parse("arm64-ios-simulator").unwrap();
         assert_eq!(phone.rust_triple(), "aarch64-apple-ios");
         assert_eq!(simulator.rust_triple(), "aarch64-apple-ios-sim");
+        let catalyst = Target::parse("aarch64-ios-catalyst").unwrap();
+        assert_eq!(catalyst.rust_triple(), "aarch64-apple-ios-macabi");
+        assert!(!Target::ALL.contains(&catalyst.name()));
         for bad in [
             "",
             "linux",

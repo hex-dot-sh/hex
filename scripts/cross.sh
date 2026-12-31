@@ -21,7 +21,7 @@ if [[ $(uname -s) == Darwin || -n ${SDKROOT:-} ]]; then
 fi
 targets+=(wasm32-browser)
 if [[ $(uname -s) == Darwin ]]; then
-    targets+=(aarch64-ios-simulator aarch64-ios)
+    targets+=(aarch64-ios-simulator aarch64-ios aarch64-ios-catalyst)
 fi
 "$root/scripts/runtimes.sh" --debug "$root/target/debug" "${targets[@]}"
 export HEX_TEST_CROSS=1

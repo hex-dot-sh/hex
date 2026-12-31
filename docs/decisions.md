@@ -13453,8 +13453,10 @@ dijawab D377 (`0.1.0-pre.1`).
   juga macet saat Mac terkunci. Belum dicoba lagi dengan Mac terbuka.
 - **Tanpa simulator:** kode UIKit jalan langsung di Mac lewat Mac Catalyst
   (`arm64-apple-ios17.0-macabi`, dicoba dengan program Swift kecil). Papan
-  ketik layar, daerah aman dan gestur tepi tidak ada di sana. Memakainya
-  dari Hex butuh target ketiga; belum diputuskan.
+  ketik layar, daerah aman dan gestur tepi tidak ada di sana. Disetujui
+  Damaera (2026-12-31): target `aarch64-ios-catalyst`, khusus pengujian,
+  jadi tidak ada di daftar target dan bantuan. SwiftUI yang dijalankan dari
+  Hex tampil di sana, juga saat Mac terkunci.
 
 ## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
 

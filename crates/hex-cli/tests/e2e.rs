@@ -19469,7 +19469,11 @@ fn ios_builds_say_what_they_are_for() {
     let dir = workdir("ios");
     let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
     std::fs::write(dir.join("fib.hex"), source).unwrap();
-    for (target, platform) in [("aarch64-ios", 2), ("aarch64-ios-simulator", 7)] {
+    for (target, platform) in [
+        ("aarch64-ios", 2),
+        ("aarch64-ios-simulator", 7),
+        ("aarch64-ios-catalyst", 6),
+    ] {
         for flags in [&[][..], &["--release"][..]] {
             let built = Command::new(env!("CARGO_BIN_EXE_hex"))
                 .arg("build")
@@ -19489,6 +19493,15 @@ fn ios_builds_say_what_they_are_for() {
                 Some((platform, 17)),
                 "{target} {flags:?}"
             );
+            if target == "aarch64-ios-catalyst" {
+                // Its frameworks are on the Mac itself.
+                let output = Command::new(&binary).output().unwrap();
+                let (stdout, stderr) = text(&output);
+                assert_eq!(
+                    stdout, "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n",
+                    "{flags:?}: {stderr}"
+                );
+            }
             std::fs::remove_file(binary).unwrap();
         }
     }

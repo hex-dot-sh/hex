@@ -104,7 +104,8 @@ fn linker(target: Target, host: Target) -> Linker {
         (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
         (false, Os::Macos, _) => Linker::ZigMacos,
-        (false, Os::Ios | Os::IosSimulator, _) => Linker::Xcode,
+        (false, os, _) if os.is_ios() => Linker::Xcode,
+        (false, _, _) => unreachable!("every system has its linker"),
     }
 }
 
@@ -125,10 +126,10 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
 
 /// The name of the SDK for iOS or its simulator.
 fn ios_sdk(target: Target) -> &'static str {
-    if target.os == Os::Ios {
-        "iphoneos"
-    } else {
-        "iphonesimulator"
+    match target.os {
+        Os::Ios => "iphoneos",
+        Os::IosCatalyst => "macosx",
+        _ => "iphonesimulator",
     }
 }
 
@@ -203,6 +204,13 @@ pub(crate) fn link(
             let mut clang = Command::new("xcrun");
             clang.args(["--sdk", ios_sdk(target), "clang"]);
             clang.args(["-target", target.llvm_triple()]);
+            if target.os == Os::IosCatalyst {
+                // The frameworks of iOS lie beside those of macOS there.
+                clang.args([
+                    "-iframework",
+                    "/System/iOSSupport/System/Library/Frameworks",
+                ]);
+            }
             clang
         }
     };
@@ -226,7 +234,9 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Macos | Os::Ios | Os::IosSimulator | Os::Windows => cc.arg(&native.lib),
+            Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst | Os::Windows => {
+                cc.arg(&native.lib)
+            }
             Os::Linux => cc.arg(with_weak_personality(&native.lib, &objects[0], i)?),
             Os::Browser => unreachable!("linked by `browser::link`"),
         };
@@ -240,7 +250,7 @@ pub(crate) fn link(
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
-        Os::Macos | Os::Ios | Os::IosSimulator => cc.arg("-Wl,-dead_strip"),
+        Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst => cc.arg("-Wl,-dead_strip"),
         // Without `--strip-debug` a Linux program carries the debug info of
         // the C library and of Rust's standard library, 6.5 MB of a hello
         // world's 7.6 MB, kept even for code `--gc-sections` drops (D148).
@@ -259,7 +269,7 @@ pub(crate) fn link(
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
         // (T122): programs that do not use it do not load the frameworks.
-        (Os::Macos | Os::Ios | Os::IosSimulator, _) => {
+        (Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst, _) => {
             cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
             cc.arg("-Wl,-dead_strip_dylibs");
         }
@@ -644,7 +654,7 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
             ));
         }
     }
-    if matches!(target.os, Os::Ios | Os::IosSimulator) {
+    if target.os.is_ios() {
         // For the C code of the crate; rustc's own is an older iOS.
         cmd.env("IPHONEOS_DEPLOYMENT_TARGET", "17.0");
         return xcode(target);
