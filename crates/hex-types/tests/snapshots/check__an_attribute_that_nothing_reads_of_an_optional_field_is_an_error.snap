@@ -1,0 +1,36 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: dump(source)
+---
+
+error: `@unit` does not go on an optional field
+  --> test.hex:16:15
+   |
+16 | type wrong = {@unit("kg") weight?: int}
+   |               ^^^^^^^^^^^ `weight` may be left out
+   |
+   = help: the derive of `Shown` reads it of required fields only: make `weight` one, or remove the attribute
+
+error: `@Json.default` does not go on an optional field
+  --> test.hex:18:45
+   |
+18 | type server = {@Json.default(80) port: int, @Json.default(Some(1)) limit?: int, @default(None) name: option<string>, @Json.key("h") host?: string}
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^ `limit` may be left out
+   |
+   = help: the derive of `Json.Codec` reads it of required fields only: make `limit` one, or remove the attribute
+
+error: `@default` does not go on an optional field
+  --> test.hex:18:81
+   |
+18 | type server = {@Json.default(80) port: int, @Json.default(Some(1)) limit?: int, @default(None) name: option<string>, @Json.key("h") host?: string}
+   |                                                                                 ^^^^^^^^^^^^^^ `name` is an `option`
+   |
+   = help: the derive of `Json.Codec` reads it of required fields only: make `name` one, or remove the attribute
+
+error: `@Json.default` does not go on an optional field
+  --> test.hex:22:31
+   |
+22 | type event = Closed | Opened({@Json.default(Some(1)) at?: int})
+   |                               ^^^^^^^^^^^^^^^^^^^^^^ `at` may be left out
+   |
+   = help: the derive of `Json.Codec` reads it of required fields only: make `at` one, or remove the attribute

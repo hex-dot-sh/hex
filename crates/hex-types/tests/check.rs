@@ -1292,6 +1292,35 @@ fn json_deriving_errors() {
 }
 
 #[test]
+fn an_attribute_that_nothing_reads_of_an_optional_field_is_an_error() {
+    // D476: `@Json.default` on one did nothing, without a word. So for an
+    // attribute of any derive that reads it only of required fields, and not
+    // for one that it reads of all, or through `~optional`.
+    let source = "trait Shown = { let shown: self => string }\n\
+         derive Shown for record = {\n\
+           @attribute(Field)\n  let label = (s: string): string => s\n\
+           @attribute(Field)\n  let unit = (s: string): string => s\n\
+           let shown = value => Fields.map(\n\
+             value,\n\
+             f => `${f.attrs.label->Option.getOr(f.name)}${f.attrs.unit->Option.getOr(\"\")}`,\n\
+             ~optional=f => f.attrs.label->Option.getOr(f.name),\n\
+           )->Array.join(\",\")\n\
+         }\n\
+         @deriving(Shown)\n\
+         type fine = {@Shown.label(\"A\") @Shown.unit(\"kg\") a: int, @label(\"B\") b?: int}\n\
+         @deriving(Shown)\n\
+         type wrong = {@unit(\"kg\") weight?: int}\n\
+         @deriving(Json)\n\
+         type server = {@Json.default(80) port: int, @Json.default(Some(1)) limit?: int, \
+         @default(None) name: option<string>, @Json.key(\"h\") host?: string}\n\
+         @deriving(Json)\n\
+         type copy = {...server, @Json.string id: u64}\n\
+         @deriving(Json)\n\
+         type event = Closed | Opened({@Json.default(Some(1)) at?: int})\n";
+    insta::assert_snapshot!(dump(source));
+}
+
+#[test]
 fn types_holding_functions_are_not_compared() {
     insta::assert_snapshot!(dump(
         "type withFn = {f: int => int}\n\

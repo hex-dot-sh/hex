@@ -14628,7 +14628,9 @@ dijawab D377 (`0.1.0-pre.1`).
   - **B:** field yang tidak ada di JSON menjadi `Some(x)`.
   - **C:** dibiarkan.
 - **Status:** nomor 1 dibuat, menunggu tinjauan Damaera; belum di `main`.
-  Nomor 2 terbuka.
+  Nomor 2 diputuskan Damaera (A, 2026-12-31) dan dibuat, dengan aturan yang
+  sama untuk atribut derive buatan pengguna: atribut field yang bloknya hanya
+  baca untuk field wajib adalah error di field opsional.
 
 ## [2026-12-31] D477. Runtime: yang hilang, tertahan atau berhenti karena keadaan di luar program
 - **Konteks:** temuan putaran kedua puluh dua di runtime, semuanya sudah ada

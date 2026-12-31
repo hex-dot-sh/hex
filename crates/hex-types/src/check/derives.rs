@@ -1969,6 +1969,34 @@ impl Checker<'_> {
                     _ if attr.places.contains(&AttrPlace::Field) => AttrPlace::Field,
                     _ => AttrPlace::OptionalField,
                 };
+                // Else it would be written and do nothing (D476).
+                if held.is_some() && self.derive_attr_optional.get(&attr.def) == Some(&false) {
+                    let written = &decorator.name;
+                    let shown: Vec<_> =
+                        (written.segments.iter()).map(|n| n.text.as_str()).collect();
+                    let shown = shown.join(".");
+                    let trait_name = self.res.trait_label(trait_def);
+                    let label = if found.optional {
+                        format!("`{field}` may be left out")
+                    } else {
+                        format!("`{field}` is an `option`")
+                    };
+                    let mut said = Diagnostic::error(
+                        format!("`@{shown}` does not go on an optional field"),
+                        decorator.span,
+                    )
+                    .with_label(label)
+                    .with_help(format!(
+                        "the derive of `{trait_name}` reads it of required fields only: make \
+                         `{field}` one, or remove the attribute"
+                    ));
+                    if copied {
+                        let whose = format!("`{}` copies the field", type_decl.name);
+                        said = said.with_secondary(request.span, whose);
+                    }
+                    self.report(said);
+                    continue;
+                }
                 field_ty = match (place, held) {
                     (AttrPlace::OptionalField, Some(held)) => Some(held),
                     (AttrPlace::OptionalField, None) => {
@@ -2519,6 +2547,9 @@ impl Checker<'_> {
             };
             fresh.insert(attr_var, seen);
             decided.push(attr_var);
+        }
+        if let (Some((_, sees)), None) = (field, other) {
+            *self.derive_attr_optional.entry(attr.def).or_default() |= sees != Sees::Others;
         }
         // Any other is a type each use of the attribute chose, which nothing
         // here tells: read as a type of its own, an `int` would be taken for
