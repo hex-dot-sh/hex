@@ -86,13 +86,20 @@ check_app() {
         return
     fi
     xcrun simctl install "$device" "$1"
-    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --console-pty "$device" \
-        "$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")" >app.out 2>&1 || true
+    # Not its console, which loses what an app says that ends at once.
+    rm -f app.out
+    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --stdout="$PWD/app.out" \
+        --stderr="$PWD/app.err" "$device" \
+        "$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")" >launch.txt 2>&1 || true
+    for _ in $(seq 60); do
+        ! grep '^0' app.out >/dev/null 2>&1 || break
+        sleep 0.5
+    done
     if grep '^0' app.out >/dev/null; then
         echo "ok      $2, opened as an app"
     else
         echo "FAILED  $2, opened as an app"
-        cat app.out
+        cat launch.txt app.out app.err
         return 1
     fi
 }
