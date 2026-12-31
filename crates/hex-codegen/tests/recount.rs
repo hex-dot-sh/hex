@@ -263,17 +263,7 @@ fn changes(stmts: &[Stmt], v: VarId) -> bool {
 const DAMAGES: &[Damage] = &[
     ("drops an inc", |_, stmts, at| again(stmts, at, false, inc)),
     ("doubles an inc", |_, stmts, at| again(stmts, at, true, inc)),
-    ("drops a dec", |_, stmts, at| {
-        // What is kept where the code cannot go on is no leak: the branch
-        // of a `switch` for a value that no case is for.
-        let ends = stmts[at..]
-            .iter()
-            .find(|stmt| !matches!(stmt, Stmt::Dec(_)));
-        if matches!(ends, Some(Stmt::Unreachable)) {
-            return None;
-        }
-        again(stmts, at, false, dec)
-    }),
+    ("drops a dec", |_, stmts, at| again(stmts, at, false, dec)),
     ("doubles a dec", |_, stmts, at| again(stmts, at, true, dec)),
     ("drops a dec of a place", |_, stmts, at| {
         again(stmts, at, false, dec_place)
@@ -397,20 +387,34 @@ const DAMAGED_HEADS: &[(&str, DamageHead)] = &[
 /// How many places of a function each kind of damage is tried at.
 const PLACES: usize = 4;
 
+/// Whether nothing runs after `stmts`, but for counting; `ends` says it for
+/// the end of the list.
+fn cannot_go_on(stmts: &[Stmt], ends: bool) -> bool {
+    let next = stmts.iter().find(|stmt| !matches!(stmt, Stmt::Dec(_)));
+    next.map_or(ends, |stmt| matches!(stmt, Stmt::Unreachable))
+}
+
+/// What [`at_statement`] calls.
+type Edit<'a> = dyn FnMut(&mut Vec<Stmt>, usize, bool) -> Option<VarId> + 'a;
+
 /// Calls `edit` with the list the statement number `at` is in, counting
-/// nested ones, and its place there. Gives what `edit` did, or nothing
-/// when there are not so many.
+/// nested ones, its place there, and whether the code cannot go on after
+/// the list (`ends`). Gives what `edit` did, or nothing when there are not
+/// so many.
 fn at_statement(
     stmts: &mut Vec<Stmt>,
     at: &mut usize,
-    edit: &mut dyn FnMut(&mut Vec<Stmt>, usize) -> Option<VarId>,
+    ends: bool,
+    edit: &mut Edit,
 ) -> Option<Option<VarId>> {
     let mut i = 0;
     while i < stmts.len() {
         if *at == 0 {
-            return Some(edit(stmts, i));
+            return Some(edit(stmts, i, ends));
         }
         *at -= 1;
+        // A branch goes on with what comes after its `if`.
+        let ends = matches!(stmts[i], Stmt::If { .. }) && cannot_go_on(&stmts[i + 1..], ends);
         let nested: Vec<&mut Vec<Stmt>> = match &mut stmts[i] {
             Stmt::If { then, else_, .. } => vec![then, else_],
             Stmt::Loop { body, step, .. } => vec![body, step],
@@ -418,7 +422,7 @@ fn at_statement(
             _ => Vec::new(),
         };
         for list in nested {
-            if let Some(done) = at_statement(list, at, edit) {
+            if let Some(done) = at_statement(list, at, ends, edit) {
                 return Some(done);
             }
         }
@@ -433,6 +437,10 @@ fn damaged_counts_are_found() {
     let mut programs = programs::programs(&root);
     programs.retain(|text| text.contains("pub let main"));
     let step = std::env::var("HEX_DAMAGE_STEP").map_or(97, |n| n.parse().unwrap());
+    // To look at one program again: a text that only it has.
+    if let Ok(text) = std::env::var("HEX_DAMAGE_IN") {
+        programs.retain(|program| program.contains(&text));
+    }
     let programs: Vec<String> = programs.into_iter().step_by(step).collect();
     // Each function once: the programs share much of the library.
     let seen = std::sync::Mutex::new(std::collections::HashSet::new());
@@ -476,15 +484,25 @@ fn damaged_counts_are_found() {
                     // hundreds alike.
                     while done < PLACES {
                         let mut line = String::new();
-                        let changed =
-                            at_statement(&mut damaged.body, &mut n.clone(), &mut |stmts, at| {
+                        let changed = at_statement(
+                            &mut damaged.body,
+                            &mut n.clone(),
+                            false,
+                            &mut |stmts, at, ends| {
+                                // What is kept where the code cannot go on
+                                // is no leak: the branch of a `switch` for
+                                // a value that no case is for.
+                                if *what == "drops a dec" && cannot_go_on(&stmts[at..], ends) {
+                                    return None;
+                                }
                                 let before = stmts[at].clone();
                                 let changed = damage(function, stmts, at);
                                 if changed.is_some() {
                                     line = show_stmt(&program, function, &before);
                                 }
                                 changed
-                            });
+                            },
+                        );
                         n += 1;
                         let v = match changed {
                             None => break,
