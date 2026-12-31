@@ -268,6 +268,8 @@ create index "byx" on "b" ("x");
 drop index "byx";
 alter table "x" rename to "n";
 create index "byx" on "b" ("x");
+-- SQLite builds `a` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_a" (
   "id" integer not null primary key,
   "x" real not null
@@ -275,6 +277,8 @@ create table "__hex_new_a" (
 insert into "__hex_new_a" ("id", "x") select "id", "x" from "a";
 drop table "a";
 alter table "__hex_new_a" rename to "a";
+-- SQLite builds `n_b` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_n_b" (
   "id" integer not null,
   "c" text not null
@@ -355,6 +359,8 @@ alter table "t" add constraint "t_c_key" unique ("c");
 -- loses t.b: drops the column `t.b` and its values
 alter table "t" rename column "b" to "__hex_gone_0";
 alter table "t" rename column "a" to "B";
+-- SQLite builds `t` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_t" (
   "B" integer not null,
   "c" integer not null unique
@@ -440,12 +446,16 @@ drop table "gone";
 create table "made" (
   "team" text not null references "teams" ("code")
 );
+-- SQLite builds `users` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_users" (
   "id" text not null primary key
 );
 insert into "__hex_new_users" ("id") select "id" from "users";
 drop table "users";
 alter table "__hex_new_users" rename to "users";
+-- SQLite builds `teams` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_teams" (
   "id" integer not null,
   "code" text not null primary key,
@@ -454,6 +464,8 @@ create table "__hex_new_teams" (
 insert into "__hex_new_teams" ("id", "code") select "id", "code" from "teams";
 drop table "teams";
 alter table "__hex_new_teams" rename to "teams";
+-- SQLite builds `posts` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_posts" (
   "user" text not null references "users" ("id"),
   "of" text references "teams" ("code")
@@ -500,6 +512,8 @@ alter table "t" alter column "raw" type text collate "C" using "raw"::text;
 -- loses t.x: changes the type of `t.x` from `text` to `integer`, which may change or refuse its values
 -- loses t.at: changes the type of `t.at` from `text` to `real`, which may change or refuse its values
 -- loses t.raw: changes the type of `t.raw` from `blob` to `text`, which may change or refuse its values
+-- SQLite builds `t` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_t" (
   "x" integer not null default 1,
   "at" real not null,
@@ -604,12 +618,16 @@ alter table "d" add column "y" text collate "C" not null;
 -- loses c.x: drops the column `c.x` and its values
 -- loses d.x: drops the column `d.x` and its values
 -- warning: the new column `d.y` is required and has no default, so adding it fails if the table has rows; give it `@default(...)`, make it optional, or fill it in the migration
+-- SQLite builds `a` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_a" (
   "y" text
 );
 insert into "__hex_new_a" ("y") select null from "a";
 drop table "a";
 alter table "__hex_new_a" rename to "a";
+-- SQLite builds `b` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_b" (
   "y" integer not null default 7,
   "z" text unique
@@ -617,12 +635,16 @@ create table "__hex_new_b" (
 insert into "__hex_new_b" ("y") select 7 from "b";
 drop table "b";
 alter table "__hex_new_b" rename to "b";
+-- SQLite builds `c` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_c" (
   "id" integer not null primary key
 );
 insert into "__hex_new_c" ("id") select null from "c";
 drop table "c";
 alter table "__hex_new_c" rename to "c";
+-- SQLite builds `d` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_d" (
   "y" text not null
 );
@@ -644,6 +666,8 @@ fn a_key_is_made_from_no_null() {
 alter table "t" alter column "n" set not null;
 alter table "t" add primary key ("n");
 -- SQLite
+-- SQLite builds `t` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_t" (
   "n" integer not null primary key,
   "x" integer not null
@@ -675,6 +699,8 @@ fn a_primary_key_that_is_unique_too() {
         ), @r#"
 -- Postgres
 -- SQLite
+-- SQLite builds `t` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_t" (
   "id" integer not null primary key,
   "n" integer not null
@@ -689,6 +715,8 @@ alter table "t" drop constraint "t_pkey";
 alter table "t" add constraint "t_id_key" unique ("id");
 alter table "t" add primary key ("n");
 -- SQLite
+-- SQLite builds `t` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again.
 create table "__hex_new_t" (
   "id" integer not null unique,
   "n" integer not null primary key
