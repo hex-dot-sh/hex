@@ -17,7 +17,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-export hex=$root/target/debug/hex
+export root hex=$root/target/debug/hex
 work=$(mktemp -d)
 cp "$root"/examples/m1/*.hex "$root"/crates/hex-cli/tests/many_parts.hex "$work"
 for file in "$root"/crates/hex-cli/tests/windows/*.hex; do
@@ -86,20 +86,25 @@ check_app() {
         return
     fi
     xcrun simctl install "$device" "$1"
-    # Not its console, which loses what an app says that ends at once.
-    rm -f app.out
-    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --stdout="$PWD/app.out" \
-        --stderr="$PWD/app.err" "$device" \
+    # A file outside of /var, as an app in a simulator has a /var of its own.
+    local said=$root/target/ios-$2
+    rm -f "$said".*
+    perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --stdout="$said.out" \
+        --stderr="$said.err" "$device" \
         "$(plutil -extract CFBundleIdentifier raw "$1/Info.plist")" >launch.txt 2>&1 || true
     for _ in $(seq 60); do
-        ! grep '^0' app.out >/dev/null 2>&1 || break
+        ! grep '^0' "$said.out" >/dev/null 2>&1 || break
         sleep 0.5
     done
-    if grep '^0' app.out >/dev/null; then
+    if grep '^0' "$said.out" >/dev/null; then
         echo "ok      $2, opened as an app"
     else
         echo "FAILED  $2, opened as an app"
-        cat launch.txt app.out app.err
+        cat launch.txt "$said.out" "$said.err" || true
+        # What the system says of it, and how it crashed.
+        perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn "$device" log show --last 2m \
+            --style compact --predicate 'process == "start"' | tail -40 || true
+        find ~/Library/Logs/DiagnosticReports -name 'start*' -mmin -5 -exec head -c 6000 {} + || true
         return 1
     fi
 }
