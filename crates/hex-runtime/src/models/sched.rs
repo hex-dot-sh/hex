@@ -249,3 +249,83 @@ fn a_task_is_cancelled_as_a_spare_is_free() {
         .unwrap();
     });
 }
+
+/// Tasks whose turn is over go to the queue of all (D477) while the workers
+/// fall asleep or look elsewhere: each runs on, once.
+#[test]
+fn tasks_whose_turn_is_over_run_on() {
+    model(2, || {
+        run(2, || {
+            let ends = Arc::new(AtomicUsize::new(0));
+            for _ in 0..2 {
+                let ends = ends.clone();
+                spawn(move || {
+                    for _ in 0..2 {
+                        crate::task::leave_budget(-crate::task::BUDGET);
+                        assert!(crate::task::give_way());
+                    }
+                    assert!(ends.fetch_add(1, Ordering::Relaxed) < 2);
+                })
+                .unwrap();
+            }
+        })
+        .unwrap();
+    });
+}
+
+/// A call that took as long as a turn, with another task queued: its task
+/// goes behind that one (D479), and is in one place only.
+#[test]
+fn a_task_goes_behind_the_others_after_a_long_call() {
+    model(2, || {
+        run(1, || {
+            let _shared = unwatched();
+            let ran = Arc::new(AtomicBool::new(false));
+            let runs = ran.clone();
+            spawn(move || runs.store(true, Ordering::Release)).unwrap();
+            // The time goes on by half a turn at each look.
+            crate::task::call_on_worker(Box::new(|| {
+                ticks();
+            }));
+            assert!(ran.load(Ordering::Acquire));
+        })
+        .unwrap();
+    });
+}
+
+/// Two tasks that go on waking each other, each into the slot, end their
+/// row after a turn: the one that is woken from elsewhere meanwhile runs.
+#[test]
+fn a_task_runs_beside_two_that_wake_each_other() {
+    model(2, || {
+        run(1, || {
+            let over = Arc::new(AtomicBool::new(false));
+            let me = Waker::current().unwrap();
+            let ends = over.clone();
+            let waking = elsewhere(move || {
+                ends.store(true, Ordering::Release);
+                me.wake();
+            });
+            let wakers = Arc::new(Mutex::new([None::<Waker>, None]));
+            for me in 0..2 {
+                let wakers = wakers.clone();
+                spawn(move || {
+                    wakers.lock().unwrap()[me] = Waker::current();
+                    for _ in 0..3 {
+                        let other = wakers.lock().unwrap()[1 - me];
+                        if let Some(other) = other {
+                            other.wake();
+                        }
+                        crate::task::yield_now();
+                    }
+                })
+                .unwrap();
+            }
+            while !over.load(Ordering::Acquire) {
+                park();
+            }
+            waking.join().unwrap();
+        })
+        .unwrap();
+    });
+}

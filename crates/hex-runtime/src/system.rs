@@ -241,10 +241,15 @@ pub(crate) fn ticks() -> u64 {
     now.max(1)
 }
 
-/// No time passes in a model.
+/// In a model, each look at the clock finds it half a turn on, so that the
+/// queues change places and turns end there too. Loom runs all threads of a
+/// model on one of the system's, so a cell of that one is each model's own.
 #[cfg(feature = "loom")]
 pub(crate) fn ticks() -> u64 {
-    0
+    std::thread_local! {
+        static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+    }
+    NOW.with(|now| now.replace(now.get() + crate::task::TURN / 2))
 }
 
 /// Turns TCP keep-alive probes of `stream` on or off, the first after

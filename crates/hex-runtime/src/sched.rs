@@ -173,8 +173,8 @@ struct Order {
     /// Whether the injector goes before its own deque, and since when.
     injector_first: bool,
     since: u64,
-    /// The task before went to the injector as its budget was spent: once,
-    /// the own deque goes first, or that task would run again before it.
+    /// The task before went to the injector as its turn was over: once, the
+    /// own deque goes first, or that task would run again before it.
     own_once: bool,
     /// How many tasks in a row it has taken from its slot, and since when.
     in_a_row: u32,
@@ -710,6 +710,7 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 // SAFETY: as above.
                 let took = unsafe { (*task).turn.took(ticks()) };
                 if took >= TURN && shared.queued.load(Ordering::Relaxed) > 0 {
+                    order.own_once = true;
                     shared.inject(task);
                     continue 'tasks;
                 }
