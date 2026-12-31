@@ -84,13 +84,13 @@ fn described(item: &syn::Item) -> Option<(&syn::Ident, String)> {
     };
     let (name, text) = match item {
         syn::Item::Struct(item) => {
-            let syn::Fields::Named(fields) = &item.fields else {
-                return None;
+            let fields = match &item.fields {
+                syn::Fields::Named(fields) => named(fields),
+                // `hex build` reads no struct like it, but there may be one of
+                // its name that it did read.
+                syn::Fields::Unnamed(_) | syn::Fields::Unit => "unnamed".to_string(),
             };
-            (
-                &item.ident,
-                format!("struct {}{{{}}}", item.ident, named(fields)),
-            )
+            (&item.ident, format!("struct {}{{{fields}}}", item.ident))
         }
         syn::Item::Enum(item) => {
             let cases = item.variants.iter().map(|case| match &case.fields {
@@ -155,6 +155,19 @@ mod tests {
             assert!(error
                 .to_string()
                 .starts_with("`hex build` did not read this"));
+        }
+        // Nor does it read a struct without named fields (D478).
+        for handle in [
+            quote!(
+                pub struct Point(Vec<String>);
+            ),
+            quote!(
+                pub struct Point;
+            ),
+        ] {
+            for kind in ["opaque", "record"] {
+                assert!(check_in(&read, &handle, kind).is_err());
+            }
         }
         let shape = quote!(
             pub enum Shape {

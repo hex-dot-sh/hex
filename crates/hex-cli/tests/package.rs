@@ -3120,7 +3120,8 @@ pub fn make() -> i32 {{ sqlite::make(c"create table t (x)") }}
              #[hex_ffi::export]\npub fn unset(name: String) -> i32 { std::env::remove_var(name); 0 }\n\
              #[hex_ffi::export]\npub fn write(text: String) -> i32 { print!(\"{text}\"); 0 }\n\
              #[hex_ffi::export]\npub fn lines(n: i32) -> i32 { (0..n).for_each(|i| println!(\"{i:0>99}\")); 0 }\n\
-             #[hex_ffi::export]\npub fn leave(text: String) -> i32 { print!(\"{text}\"); std::process::exit(3) }\n",
+             #[hex_ffi::export]\npub fn leave(text: String) -> i32 { print!(\"{text}\"); std::process::exit(3) }\n\
+             #[hex_ffi::export]\npub fn leave_soon() -> i32 { std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(200)); std::process::exit(3) }); 0 }\n",
         ),
     );
     write_native_crate(
@@ -3161,6 +3162,10 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = Native.lines(1000i32)
     let _ = Native.write(String.repeat("the end ", 110))
     return Ok()
+  }
+  if Array.at(args, 0) == Some("busy") {
+    let _ = Native.leaveSoon()
+    while true { Console.log("a line of a program that prints all the time") }
   }
   let made = Task.map([0, 1, 2], i => if i == 0 { Native.make() } else if i == 1 { Other.make() } else {
     if Result.isOk(connect()) { 0i32 } else { 7i32 }
@@ -3228,6 +3233,28 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         out.read_to_end(&mut all).unwrap();
         assert_eq!(slow.wait().unwrap().code(), Some(0));
         assert_eq!(all.len(), 1000 * 100 + 110 * 8, "{args:?}");
+        // A thread of the crate ends the program while Hex prints: nobody
+        // reads that (attack round 22), or one that is slow.
+        for reads in [false, true] {
+            let mut busy = Command::new(app.join("app"))
+                .arg("busy")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut out = busy.stdout.take().unwrap();
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = busy.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "{args:?}");
+                if reads {
+                    let _ = out.read(&mut [0; 300]).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert_eq!(status.code(), Some(3), "{args:?}");
+        }
     }
 }
 
@@ -6917,6 +6944,38 @@ mod read {
     let (status, _, stderr) = hex(&["build"]);
     assert_eq!(status, Some(1), "{stderr}");
     assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+
+    // Attack round 22: nor is a struct without named fields, which had no
+    // text to hold against that. Hex took the first for its own bytes, and
+    // the second for the record of its name in a file that is no module.
+    std::fs::write(
+        app.join("native/more/point.rs"),
+        "#[hex_ffi::opaque]\npub struct Bytes(pub Vec<u8>);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("native/src/old.rs"),
+        "#[hex_ffi::record]\npub struct Texts { pub n: i64 }\n",
+    )
+    .unwrap();
+    for (item, made) in [
+        (
+            "#[path = \"../more/point.rs\"]\nmod held;\nuse held::Bytes;\n",
+            "Bytes(vec![7])",
+        ),
+        (
+            "use hex_ffi::opaque as handle;\n#[handle]\npub struct Texts(Vec<String>);\n",
+            "Texts(Vec::new())",
+        ),
+    ] {
+        let of = made.split('(').next().unwrap();
+        let export = format!("#[hex_ffi::export]\npub fn make() -> {of} {{ {made} }}\n");
+        std::fs::write(app.join("native/src/lib.rs"), format!("{item}{export}")).unwrap();
+        let (status, _, stderr) = hex(&["build"]);
+        assert_eq!(status, Some(1), "{stderr}");
+        assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+    }
+    std::fs::remove_file(app.join("native/src/old.rs")).unwrap();
 
     // No crate is the runtime.
     for name in ["hex-runtime", "hex-runtime-core"] {

@@ -1993,7 +1993,8 @@ fn is_published(rel: &str, native: bool) -> bool {
 pub fn crate_digest(dir: &Path) -> Result<String, String> {
     let mut list = String::new();
     for rel in files_except(dir, &["target".to_string(), "prebuilt".to_string()])? {
-        if is_published(&rel, true) {
+        // Of a package that is its own crate, `hex build` writes this one.
+        if is_published(&rel, true) && rel != "src/native.hex" {
             let bytes = std::fs::read(dir.join(&rel))
                 .map_err(|e| format!("cannot read `{}`: {e}", dir.join(&rel).display()))?;
             list.push_str(&format!("{} {rel}\n", hex_encode(&sha256(&bytes))));

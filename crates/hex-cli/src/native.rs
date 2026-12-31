@@ -993,6 +993,13 @@ fn scan_exports(
                 display_at(path, clean, parsed.name_at)
             ));
         }
+        if !hex_name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') {
+            return Err(format!(
+                "`{}`: `{hex_name}` cannot be the name of a function in Hex, which starts \
+                 with a small letter; rename the function",
+                display_at(path, clean, parsed.name_at)
+            ));
+        }
         let types = parsed.params.iter().map(|ty| format!("{ty};"));
         let types: String = types.collect();
         exports.push(Export {
@@ -1152,19 +1159,12 @@ fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, S
         return Ok("bytes".to_string());
     }
     if ty.starts_with('&') {
-        let inner = reference(ty).unwrap_or("");
-        if inner == "str" && !ty.contains("mut") {
-            return Ok("string".to_string());
-        }
-        if inner == "[u8]" && !ty.contains("mut") {
-            return Ok("bytes".to_string());
-        }
-        if !ty.contains("mut") {
-            if let Some(hex) = known.get(inner) {
-                return Ok(hex.clone());
-            }
-        }
-        return Err(format!("`{ty}`"));
+        return match reference(ty) {
+            Some("str") => Ok("string".to_string()),
+            Some("[u8]") => Ok("bytes".to_string()),
+            Some(inner) if known.contains_key(inner) => Ok(known[inner].clone()),
+            _ => Err(format!("`{ty}`")),
+        };
     }
     let (name, args) = path_type(ty);
     let args: Vec<&str> = if args.trim().is_empty() {
@@ -1215,6 +1215,7 @@ fn one(args: &[String], ty: &str) -> Result<String, String> {
     args.first().cloned().ok_or_else(|| format!("`{ty}`"))
 }
 
+/// What `ty` lends, when it is a reference that is not `&mut`.
 fn reference(ty: &str) -> Option<&str> {
     let rest = ty.strip_prefix('&')?.trim_start();
     let rest = if let Some(rest) = rest.strip_prefix('\'') {
@@ -1223,14 +1224,7 @@ fn reference(ty: &str) -> Option<&str> {
     } else {
         rest
     };
-    if let Some(rest) = rest.strip_prefix("mut") {
-        let rest = rest.trim_start();
-        if rest.is_empty() {
-            return None;
-        }
-        return Some(rest);
-    }
-    Some(rest)
+    (!word_at(rest, 0, "mut")).then_some(rest)
 }
 
 /// `(name, inner args without the angle brackets)`.
@@ -1946,6 +1940,35 @@ pub struct User { pub name: String, #[allow(dead_code)] #[doc = "years"] pub age
         let gone = "#[record]\npub struct User { pub id: i64, #[cfg(unix)] pub uid: i64 }\n";
         let error = scan(gone).unwrap_err();
         assert!(error.contains("`#[cfg(...)]` on a field"), "{error}");
+    }
+
+    #[test]
+    fn a_name_with_mut_in_it_is_no_mut() {
+        let of = |ty: &str| {
+            scan(&format!(
+                "#[opaque]\npub struct Permutation {{ of: Vec<u8> }}\n\
+                 #[export]\npub fn size(of: {ty}) -> i64 {{ 0 }}"
+            ))
+        };
+        for ty in ["&Permutation", "&'a Permutation", "& Permutation"] {
+            let found = of(ty).unwrap();
+            assert!(
+                found.contains("pub let size: permutation => i64"),
+                "{found}"
+            );
+        }
+        for ty in ["&mut Permutation", "&'a mut Permutation", "&mut str"] {
+            assert!(of(ty).unwrap_err().contains("cannot cross the bridge"));
+        }
+    }
+
+    #[test]
+    fn an_export_starts_with_a_small_letter() {
+        let error = scan("#[export]\npub fn Mixed_case() -> i64 { 0 }").unwrap_err();
+        assert!(
+            error.contains("`lib.rs:2`: `MixedCase` cannot be the name of a function in Hex"),
+            "{error}"
+        );
     }
 
     #[test]

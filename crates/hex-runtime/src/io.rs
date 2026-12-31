@@ -11,7 +11,7 @@
 //! caller keeps its reference.
 
 use std::io::{ErrorKind, IsTerminal, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
 use std::time::Duration;
 
@@ -57,7 +57,11 @@ struct Stdout;
 
 impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        writing(|| patiently(1, || std::io::stdout().lock().write(bytes)))
+        // In pieces, so that `exit` sees that a slow reader still reads.
+        let piece = &bytes[..bytes.len().min(BUFFER)];
+        let taken = writing(|| patiently(1, || std::io::stdout().lock().write(piece)));
+        TAKEN.fetch_add(1, Ordering::Relaxed);
+        taken
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -68,6 +72,9 @@ impl Write for Stdout {
 /// Whether the thread that has [`STDOUT`] is handing bytes to the system,
 /// which may wait for whoever reads them.
 static WRITING: AtomicBool = AtomicBool::new(false);
+
+/// How many pieces of standard output the system has taken.
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
 
 fn writing<T>(write: impl FnOnce() -> T) -> T {
     WRITING.store(true, Ordering::Relaxed);
@@ -96,8 +103,21 @@ static STDOUT: Mutex<Buffered<Stdout>> = Mutex::new(Buffered {
 /// Told when [`STDOUT`] holds bytes again after it was empty.
 static HOLDS: Condvar = Condvar::new();
 
+/// Whether the program is ending, and what it printed until then goes out.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
 fn stdout() -> MutexGuard<'static, Buffered<Stdout>> {
-    STDOUT.lock().unwrap_or_else(|e| e.into_inner())
+    let out = STDOUT.lock().unwrap_or_else(|e| e.into_inner());
+    if ENDING.load(Ordering::Relaxed) {
+        // Another thread has called `exit`, and one that goes on printing
+        // would keep it from the lock for ever. This one ends with the
+        // program.
+        drop(out);
+        loop {
+            std::thread::park();
+        }
+    }
+    out
 }
 
 /// Ends a write to `out`, which was empty before it or not: what it holds
@@ -148,19 +168,23 @@ pub fn flush_stdout() {
 /// way than the end of `main`: a native crate may call `exit`.
 pub fn flush_at_exit() {
     extern "C" fn flush() {
+        ENDING.store(true, Ordering::Relaxed);
         let mut looks = 0;
+        let mut taken = TAKEN.load(Ordering::Relaxed);
         while looks < 100 {
             let mut out = match STDOUT.try_lock() {
                 Ok(out) => out,
                 Err(TryLockError::Poisoned(out)) => out.into_inner(),
                 Err(TryLockError::WouldBlock) => {
                     // A thread that is writing takes as long as whoever reads
-                    // the output does. This one may hold the lock itself, if
-                    // it ran out of memory with it.
-                    if !WRITING.load(Ordering::Relaxed) {
-                        looks += 1;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
+                    // the output does, who may be slow, or never read. And
+                    // this thread may hold the lock itself, if it ran out of
+                    // memory with it.
+                    let now = TAKEN.load(Ordering::Relaxed);
+                    looks = if now == taken { looks + 1 } else { 0 };
+                    taken = now;
+                    let writing = WRITING.load(Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(if writing { 20 } else { 10 }));
                     continue;
                 }
             };
