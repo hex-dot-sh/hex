@@ -19,7 +19,7 @@ engine-nya ada di repo game itu sendiri.
 | Program Windows, dengan crate native, jendela dan Direct3D | ada di `main` (D398, D403, D407) |
 | Program browser, dan JavaScript milik paket | ada di branch `wasm`, digabung sesudah v0.1.0 (D393) |
 | `bool` di jembatan Rust | ada di branch `wasm`, belum di `main` |
-| `Task` dan `Channel` di browser | belum ada; diputuskan di atas JSPI (lihat "Web") |
+| `Task` dan `Channel` di browser | belum ada; diputuskan di atas JSPI, untuk `Online` (lihat "Web") |
 | Panggilan yang tetap di main thread | ada di branch `game-native` (GE2) |
 | Program iOS dan Android | ada di branch `game-native` (GE8, GE9) |
 | Library sistem dari crate ikut di-link | ada di branch `game-native` (GE1) |
@@ -525,26 +525,64 @@ dan prototipenya sudah memakai itu.
 
 ## Web
 
-Damaera, 2026-12-29 (disampaikan lewat sesi lain): `Task` dan `Channel` di
-web dibuat di atas JSPI, dan browser tanpa JSPI tidak perlu didukung. Itu
-berarti Chrome 137, Firefox 153 dan Safari 27 ke atas. Keputusan ini mengubah
-D390 dan bagian browser di spec.
+**Diajukan 2026-12-31, menunggu Damaera.** Belum ada kode.
 
-- **Tetap satu thread.** `Task` bergantian, tidak bersamaan. Hitungan berat
-  tetap menahan gambar.
-- **Yang belum ada:** penjadwal task, stack per task dengan pengaman supaya
-  rekursi dalam tidak merusak memori task lain, dan JavaScript paket yang
-  boleh ditunggu dari Hex.
-- **Usulan: JSPI hanya diminta program yang memakainya.** Compiler sudah
-  tahu fungsi mana yang dicapai dari `main`. Dengan begitu program paket
-  `Ui`, yang memakai closure, tetap jalan di Safari 18.2.
-- **Di mana dan kapan:** branch baru dari `wasm`, dengan worktree sendiri,
-  sesudah game jalan di iOS dan Android (Damaera, 2026-12-29). Worktree `wasm` tidak disentuh.
-- **Mulai dari prototipe,** di luar repo: satu program Hex dengan beberapa
-  task yang menunggu bersamaan, rekursi dalam, dan panic, di Chrome, Firefox
-  dan Safari 27. Rencana web ditinjau lagi dari hasilnya.
-- Loop game sendiri hanya butuh satu tempat menunggu, jadi web untuk engine
-  tidak harus menunggu `Task` dan `Channel` selesai.
+Damaera, 2026-12-29 (disampaikan lewat sesi lain): `Task` dan `Channel` di
+web dibuat di atas JSPI, dan browser tanpa JSPI tidak perlu didukung.
+
+### Yang berubah sejak itu: loop game tidak butuh JSPI
+
+Branch `wasm` sekarang bisa memanggil balik ke Hex dari JavaScript (closure
+lewat `#[export]`, D390). Browser memanggil game di setiap frame, dan tidak ada
+yang perlu menunggu. JSPI hanya dibutuhkan `Task` dan `Channel`, yang baru
+dipakai `Online`. Usulannya: JSPI pindah ke `Online`. Dengan begitu game jalan
+di Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
+
+### Bentuknya
+
+- **Kode game tidak berubah.** `Game.run` yang sama; di browser ia mendaftar ke
+  frame browser lalu kembali.
+- **Dunia engine tetap Rust yang sama** (tempat, sentuhan, fisika, teks, peta):
+  18 dari 25 berkasnya tidak menyebut SDL. SDL sendiri tidak ikut, karena
+  butuh Emscripten; yang diganti hanya jendela, gambar, suara dan input, dalam
+  JavaScript milik paket.
+- **Gambar lewat WebGL2,** dengan shader dari sumber HLSL yang sama. WebGPU
+  belum ada di Firefox untuk Linux dan Android (status Mei 2026), dan 2D tidak
+  membutuhkannya.
+- **Suara lewat Web Audio,** satu simpul per suara, supaya tidak terputus saat
+  game sibuk.
+- **`hex build --release --target wasm32-browser` membuat folder `Hills/`** dari
+  `[app]` yang sama dengan iOS dan Android: `index.html`, ikon, program dan
+  berkasnya, siap ditaruh di server mana pun.
+- **Berkas di `files` diunduh sebelum game mulai,** dengan garis kemajuan,
+  karena `readMap` dibaca saat program mulai.
+
+### Yang dicek sebelum mengajukan (2026-12-31)
+
+- Rapier dibangun untuk browser: 337 KB dengan brotli. 1.000 benda 1,3 ms per
+  langkah di Node, 0,5 ms native, dan hasilnya sama.
+- Menggabungkan branch `wasm` ke sini: 25 berkas bentrok, sekitar 100 tempat.
+  Sebabnya terutama target iOS yang dibuat dua kali, dan panggilan di main
+  thread dengan dua nama (`#[export(main)]` di sana, `#[export(main_thread)]`
+  di sini).
+
+### Langkah
+
+| | Langkah | Di mana | Selesai kalau |
+| --- | --- | --- | --- |
+| Web 1 | Branch baru dari ini, digabung dengan `wasm`: satu target iOS, satu nama untuk main thread | repo Hex | test kedua branch hijau di CI |
+| Web 2 | Dunia dan gambar di browser | paket | tiga gambar uji sama di Chrome, Firefox dan WebKit |
+| Web 3 | Tombol, mouse, jari, gamepad, papan ketik, suara, simpanan | paket | `hills` dan `cave` dimainkan oleh skrip di browser |
+| Web 4 | `[app]` menjadi folder siap unggah | repo Hex, paket | folder `Hills` jalan dari server biasa |
+| Web 5 | Browser di HP | HP | Damaera memainkannya dari sebuah tautan |
+
+### Batas browser
+
+- Suara baru mulai sesudah sentuhan pertama.
+- Di iPhone, Safari tidak memberi layar penuh untuk game kecuali dibuka dari
+  ikon di layar utama.
+- Simpanan ada di browser itu, dan bisa dihapus oleh browser atau pemakainya.
+- Satu thread: `preload` memakai pembaca gambar milik browser.
 
 ## Paket
 
@@ -572,8 +610,9 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE7b | Fisika, cahaya, pemain, getar, pemuatan | paket | `cave` bisa dimainkan berdua (selesai, 2026-12-31) |
 | GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android (di emulator selesai, 2026-12-31) | repo Hex, paket | game pertama di emulator, lalu ponsel |
-| GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
-| GE11 | Web | paket, dan branch dari `wasm` | game pertama di browser |
+| GE10 | Web (diajukan 2026-12-31, lihat "Web") | paket, dan branch gabungan dengan `wasm` | game pertama di browser |
+| GE11 | 3D | paket | belum dirinci |
+| GE12 | `Online`, dan JSPI untuk `Task` di browser | paket, repo Hex | main bersama lewat jaringan |
 
 **GE1 dan GE2 dibuat 2026-12-29.** Program Hex dengan SDL 3.4.22 dibangun
 dengan `hex build` biasa. Jendela kecil yang terlihat, 300 frame berisi 2.000
