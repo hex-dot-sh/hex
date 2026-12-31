@@ -101,9 +101,13 @@ pub fn int_domain(suffix: Option<IntSuffix>) -> Domain {
 
 /// The value of a float literal, with NaN and `-0.0` made canonical so
 /// equal values (§8) have equal keys.
-pub fn float_key(digits: &str, negative: bool) -> Option<u64> {
+pub fn float_key(digits: &str, suffix: Option<FloatSuffix>, negative: bool) -> Option<u64> {
     let clean: String = digits.chars().filter(|c| *c != '_').collect();
     let value: f64 = clean.parse().ok()?;
+    let value = match suffix {
+        Some(FloatSuffix::F32) => f64::from(value as f32),
+        None => value,
+    };
     let value = if negative { -value } else { value };
     Some(if value.is_nan() {
         f64::NAN.to_bits()

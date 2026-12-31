@@ -4,5 +4,5 @@ expression: "calls.join(\"\\n\")"
 ---
   get(params: { name: string; at?: number }): Promise<Result<Shapes, CallError>>;
   put(body: Shapes | null): Promise<Result<Result<Shapes[], Kind>, CallError>>;
-      call<Shapes>("GET", `/shapes/${encodeURIComponent(String(params.name))}` + query([["at", params.at]]), undefined, false),
-      call<Result<Shapes[], Kind>>("POST", "/shapes", body, true),
+      call<Shapes>("GET", () => `/shapes/${segment(params.name)}` + query([["at", params.at]]), undefined, false),
+      call<Result<Shapes[], Kind>>("POST", () => "/shapes", body, true),

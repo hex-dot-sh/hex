@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hex_types::manifest::{self, ManifestFile, Member};
+use hex_types::manifest::{self, ManifestFile, Member, Workspace};
 use hex_types::suggest::closest;
 
 use crate::cli::{self, FAILED};
@@ -61,23 +61,7 @@ pub(crate) fn plan(command: &str, args: &[String], fan_out: bool) -> Result<Plan
     };
     let here = Path::new(".").canonicalize().unwrap_or_default();
     if let Some(name) = package {
-        let Some(member) = workspace
-            .members
-            .iter()
-            .find(|member| member.parsed.name == name)
-        else {
-            let names: Vec<&str> = workspace
-                .members
-                .iter()
-                .map(|member| member.parsed.name.as_str())
-                .collect();
-            let help = match closest(&name, names.iter().copied()) {
-                Some(near) => format!("did you mean `{near}`?"),
-                None => format!("the members are {}", list(&names)),
-            };
-            eprintln!("hex {command}: the workspace has no member `{name}`\n  = help: {help}");
-            return Err(ExitCode::from(FAILED));
-        };
+        let member = find_member(command, &workspace, &name)?;
         return Ok(Plan::Members {
             root: workspace.root.clone(),
             folders: vec![(name, member.dir.clone())],
@@ -101,6 +85,29 @@ pub(crate) fn plan(command: &str, args: &[String], fan_out: bool) -> Result<Plan
         folders,
         args: rest,
     })
+}
+
+/// The member of `workspace` whose package is `name`; one that is not
+/// there is reported.
+pub(crate) fn find_member<'a>(
+    command: &str,
+    workspace: &'a Workspace,
+    name: &str,
+) -> Result<&'a Member, ExitCode> {
+    let members = &workspace.members;
+    if let Some(member) = members.iter().find(|member| member.parsed.name == name) {
+        return Ok(member);
+    }
+    let names: Vec<&str> = members
+        .iter()
+        .map(|member| member.parsed.name.as_str())
+        .collect();
+    let help = match closest(name, names.iter().copied()) {
+        Some(near) => format!("did you mean `{near}`?"),
+        None => format!("the members are {}", list(&names)),
+    };
+    eprintln!("hex {command}: the workspace has no member `{name}`\n  = help: {help}");
+    Err(ExitCode::from(FAILED))
 }
 
 /// Runs `run` in each folder of `folders`, in order; the status is that of
@@ -129,7 +136,7 @@ pub(crate) fn each(
 
 /// `args` without `-p <name>`, `--package <name>` or `--package=<name>`,
 /// and the name.
-fn take_package(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+pub(crate) fn take_package(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
     let mut package = None;
     let mut rest = Vec::new();
     let mut args = args.iter();
@@ -152,7 +159,7 @@ fn take_package(args: &[String]) -> Result<(Option<String>, Vec<String>), String
     Ok((package, rest))
 }
 
-fn list(names: &[&str]) -> String {
+pub(crate) fn list(names: &[&str]) -> String {
     names
         .iter()
         .map(|name| format!("`{name}`"))

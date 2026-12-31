@@ -6,11 +6,15 @@
 //!   a cancellation wakes it.
 //! - [`Io`] is a socket, plain or TLS, as `h2` reads and writes it
 //!   (tokio's `AsyncRead` and `AsyncWrite`): a read or write that would
-//!   block leaves the running task with the reactor, which wakes it.
+//!   block leaves the running task with the reactor, which wakes it. One
+//!   after many others without a wait waits too, for a turn: `h2` reads for
+//!   as long as there is something, and a client may see to that for good.
 //! - The server ([`serve`]) drives each connection on the connection's
 //!   task, and runs each stream on a task of its own, as a request of
 //!   HTTP/1.1, with the same limits. A shutdown sends GOAWAY and lets the
-//!   streams in progress finish.
+//!   streams in progress finish. One without a stream may be asked to close
+//!   for a new connection ([`crate::conns`]). The connection counts as open
+//!   until its handlers have ended, also when the client has gone.
 //! - The client ([`Client`]) sends the streams of one host over one
 //!   connection. A task drives the connection while a request is in
 //!   flight, then stops, so a connection kept for later keeps no task (and
@@ -19,17 +23,18 @@
 use std::future::Future;
 use std::io::{self, ErrorKind, Read, Write};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use mio::net::TcpStream;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Handler, Limits, Request, Response, State};
-use crate::reactor::Registration;
+use crate::reactor::{may_go_on, Registration, Wait};
+use crate::task::{charge_io, is_spent};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -83,6 +88,12 @@ pub(crate) fn block_on<F: Future>(future: F, deadline: Option<Instant>) -> Run<F
         })
     });
     let result = loop {
+        // A future may have something to do each time, and never wait.
+        match may_go_on(deadline) {
+            Wait::Ready => {}
+            Wait::TimedOut => break Run::TimedOut,
+            Wait::Cancelled => break Run::Cancelled,
+        }
         signal.woken.store(false, Ordering::Release);
         if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
             break Run::Done(out);
@@ -109,11 +120,32 @@ pub(crate) fn block_on<F: Future>(future: F, deadline: Option<Instant>) -> Run<F
 
 /// A connection as `h2` reads and writes it.
 pub(crate) struct Io {
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
     registration: Arc<Registration>,
     tls: Option<rustls::Connection>,
     /// Plain bytes read before `h2` took the connection.
     early: Vec<u8>,
+    /// Something written waits for the socket to take it.
+    unsent: Arc<AtomicBool>,
+    moved: Arc<Moved>,
+}
+
+/// When a connection's socket last gave or took something, which shows that
+/// the other side still reads: in milliseconds since `from`.
+struct Moved {
+    from: Instant,
+    after: AtomicU64,
+}
+
+impl Moved {
+    fn now(&self) {
+        let after = u64::try_from(self.from.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.after.store(after, Ordering::Relaxed);
+    }
+
+    fn last(&self) -> Instant {
+        self.from + Duration::from_millis(self.after.load(Ordering::Relaxed))
+    }
 }
 
 impl Io {
@@ -124,10 +156,15 @@ impl Io {
         early: Vec<u8>,
     ) -> Io {
         Io {
-            stream,
+            stream: Arc::new(stream),
             registration,
             tls,
             early,
+            unsent: Arc::default(),
+            moved: Arc::new(Moved {
+                from: Instant::now(),
+                after: AtomicU64::new(0),
+            }),
         }
     }
 
@@ -139,7 +176,9 @@ impl Io {
             return Ok(n);
         }
         let Some(tls) = &mut self.tls else {
-            return (&self.stream).read(out);
+            let read = (&*self.stream).read(out);
+            charge_io(*read.as_ref().unwrap_or(&0));
+            return read;
         };
         loop {
             match tls.reader().read(out) {
@@ -155,7 +194,13 @@ impl Io {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                 Err(e) => return Err(e),
             }
-            match tls.read_tls(&mut &self.stream) {
+            // Records without plain bytes may come without end.
+            if is_spent() {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            let read = tls.read_tls(&mut &*self.stream);
+            charge_io(*read.as_ref().unwrap_or(&0));
+            match read {
                 Ok(0) => return Ok(0),
                 Ok(_) => {
                     if let Err(e) = tls.process_new_packets() {
@@ -167,6 +212,16 @@ impl Io {
             }
         }
     }
+}
+
+/// `Pending` once the running task has done much without a wait: its future
+/// is polled again at once, after [`block_on`] has let other tasks run.
+fn poll_turn(cx: &mut Context<'_>) -> Poll<()> {
+    if !is_spent() {
+        return Poll::Ready(());
+    }
+    cx.waker().wake_by_ref();
+    Poll::Pending
 }
 
 /// Writes what `tls` has to send.
@@ -181,13 +236,15 @@ fn flush_tls(tls: &mut rustls::Connection, stream: &TcpStream) -> io::Result<()>
 impl AsyncRead for Io {
     fn poll_read(
         self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         loop {
+            std::task::ready!(poll_turn(cx));
             match this.read_some(buf.initialize_unfilled()) {
                 Ok(n) => {
+                    this.moved.now();
                     buf.advance(n);
                     return Poll::Ready(Ok(()));
                 }
@@ -206,13 +263,16 @@ impl AsyncRead for Io {
 impl AsyncWrite for Io {
     fn poll_write(
         self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        // Until all is flushed, which `h2` does before it waits.
+        this.unsent.store(true, Ordering::Relaxed);
         loop {
+            std::task::ready!(poll_turn(cx));
             let tried = match &mut this.tls {
-                None => (&this.stream).write(buf),
+                None => (&*this.stream).write(buf),
                 Some(tls) => {
                     // Into rustls's buffer, then as much to the socket as
                     // it takes.
@@ -229,8 +289,12 @@ impl AsyncWrite for Io {
                     }
                 }
             };
+            charge_io(*tried.as_ref().unwrap_or(&0));
             match tried {
-                Ok(n) => return Poll::Ready(Ok(n)),
+                Ok(n) => {
+                    this.moved.now();
+                    return Poll::Ready(Ok(n));
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     if !this.registration.poll_ready(false) {
                         return Poll::Pending;
@@ -245,11 +309,15 @@ impl AsyncWrite for Io {
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         let Some(tls) = &mut this.tls else {
+            this.unsent.store(false, Ordering::Relaxed);
             return Poll::Ready(Ok(()));
         };
         loop {
             match flush_tls(tls, &this.stream) {
-                Ok(()) => return Poll::Ready(Ok(())),
+                Ok(()) => {
+                    this.unsent.store(false, Ordering::Relaxed);
+                    return Poll::Ready(Ok(()));
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     if !this.registration.poll_ready(false) {
                         return Poll::Pending;
@@ -280,6 +348,25 @@ impl AsyncWrite for Io {
 /// The most streams a client may have open on one connection.
 const MAX_STREAMS: u32 = 256;
 
+/// How many streams that this side ended, by an answer before the end of the
+/// request or by leaving a `fetch`, are remembered, and for how long. What
+/// still comes for one is passed over (D477).
+const REMEMBERED: usize = 1000;
+const REMEMBERED_FOR: Duration = Duration::from_secs(30);
+
+/// How many frames may come for streams that are forgotten, in the life of a
+/// connection. Each is answered with a reset, which waits in memory while
+/// the peer does not read; `h2` ends the connection past this, with all its
+/// streams, and its own 1,024 is soon reached on one that lives long.
+const MOST_LATE: usize = 20_000;
+
+/// What small frames of data may cost before the connection ends: 256 bytes
+/// each, less their own. `h2` gives it back when the program reads them, but
+/// never for a stream that this side ended, and by itself it allows 128 of
+/// them: an upload that writes line by line, or events that come while the
+/// program works on one, has more on the way.
+const SMALL_FRAMES: usize = MOST_LATE * 256;
+
 /// The headers of HTTP/1.1 that HTTP/2 does without (RFC 9113 §8.2.2).
 const CONNECTION_SPECIFIC: &[&str] = &[
     "connection",
@@ -290,28 +377,60 @@ const CONNECTION_SPECIFIC: &[&str] = &[
     "te",
 ];
 
-/// Serves HTTP/2 on a connection whose TLS handshake chose `h2`, with the
-/// bytes already read in `early`, until the client goes, the connection
-/// stays idle, or the server shuts down.
+/// How long a connection that closes for a new one has to say so.
+const GOODBYE: Duration = Duration::from_millis(500);
+/// How long after an answer went out some of it may be on its way, if the
+/// system does not say that some is ([`is_on_its_way`]).
+const ON_ITS_WAY: Duration = Duration::from_secs(5);
+/// How often a connection that closes looks whether it has waited enough for
+/// a client that says nothing.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// How far a connection is with closing.
+#[derive(Clone, Copy, PartialEq)]
+enum Closing {
+    No,
+    /// It was idle for long, and has said goodbye. Its client may be reading
+    /// its last answers still, and may have sent a request before it read
+    /// that: it closes once the client has answered, or neither took nor sent
+    /// anything for the idle time. It may be asked to close before, as any
+    /// idle connection.
+    Idle,
+    /// The server stops, since then.
+    Stops(Instant),
+}
+
+/// Serves HTTP/2 on a connection whose TLS handshake chose `h2`, until the
+/// client goes, the connection stays idle, it is asked to close for a new
+/// one while it is idle, or the server shuts down.
 pub(super) fn serve(
-    stream: TcpStream,
-    registration: Registration,
-    tls: rustls::Connection,
-    early: Vec<u8>,
+    io: Io,
     state: &Arc<State>,
     limits: &Arc<Limits>,
     handler: &Handler,
+    idle: &crate::conns::Idle,
 ) {
-    let io = Io::new(stream, Arc::new(registration), Some(tls), early);
+    let (stream, registration) = (io.stream.clone(), io.registration.clone());
+    let (unsent, moved) = (io.unsent.clone(), io.moved.clone());
     let mut builder = h2::server::Builder::new();
     builder
         .max_header_list_size(u32::try_from(limits.header_bytes).unwrap_or(u32::MAX))
-        .max_concurrent_streams(MAX_STREAMS);
+        .max_concurrent_streams(MAX_STREAMS)
+        // A client may reset as many as it may open before one is taken.
+        .max_pending_accept_reset_streams(MAX_STREAMS as usize)
+        .max_concurrent_reset_streams(REMEMBERED)
+        .reset_stream_duration(REMEMBERED_FOR)
+        .max_local_error_reset_streams(Some(MOST_LATE))
+        .data_frame_budget(SMALL_FRAMES);
     let deadline = Instant::now() + limits.header_time;
-    let handshake = state
-        .idle
-        .run(|| block_on(builder.handshake::<_, Bytes>(io), Some(deadline)));
-    let Run::Done(Ok(mut connection)) = handshake else {
+    let mut handshake = std::pin::pin!(builder.handshake::<_, Bytes>(io));
+    let mut done = (state.idle).run(|| block_on(handshake.as_mut(), Some(deadline)));
+    if matches!(done, Run::Cancelled) {
+        // The server stops: the client's first request may be here already.
+        let soon = deadline.min(Instant::now() + GOODBYE);
+        done = (state.work).run(|| block_on(handshake.as_mut(), Some(soon)));
+    }
+    let Run::Done(Ok(mut connection)) = done else {
         return;
     };
     // The streams whose handlers run, at most `MAX_STREAMS` (R9): the
@@ -320,35 +439,122 @@ pub(super) fn serve(
     // the client resets has its handler cancelled.
     let mut open: Vec<Open> = Vec::new();
     let wake = Arc::new(Mutex::new(None::<std::task::Waker>));
-    let mut closing = false;
+    let mut closing = Closing::No;
+    // Whether the grace time ended before the connection did.
+    let mut cut = false;
     // The first stream comes within the header time from the start, as
     // the first request of HTTP/1.1 (D120, R10).
     let mut first = Some(deadline);
+    // Whether no stream runs and every answer went out, and since when.
+    let mut is_idle = false;
+    let mut idle_from = Instant::now();
+    let mut ended = false;
+    // The server that stops waits for this connection while a stream runs or
+    // its answer goes out. What a handler gave to `h2` is not sent yet, and
+    // what is sent is not read yet: `rests` is since when there is nothing
+    // of the first, and `answered` whether there was a stream at all.
+    let mut busy: Option<super::Busy> = None;
+    let mut rests: Option<Instant> = None;
+    let mut answered = false;
+    // The handlers that have ended are no longer `open`.
+    let runs = |open: &mut Vec<Open>| {
+        open.retain(|stream| !lock(&stream.parts).done);
+        !open.is_empty()
+    };
     loop {
-        let (scope, deadline) = if closing {
-            (&state.work, Instant::now() + limits.grace_time)
-        } else if let Some(first) = first {
-            (&state.idle, first)
-        } else {
-            (&state.idle, Instant::now() + limits.idle_time)
+        // Once it was asked to close, its own scope is cancelled.
+        let scope = match (closing, idle.is_last()) {
+            (Closing::Stops(_), _) => &state.work,
+            (_, true) => &state.idle,
+            (_, false) => idle.scope(),
         };
-        let next = scope.run(|| {
+        // One that never sent a request is not waited for.
+        let patience = match answered {
+            true => limits.idle_time,
+            false => super::SETTLES,
+        };
+        let now = Instant::now();
+        // When to look again. What it waits for may begin only later: that is
+        // seen then.
+        let deadline = match (closing, first, rests) {
+            (Closing::Stops(_), _, _) => now + LOOKS,
+            (_, Some(first), _) => first,
+            (Closing::No, None, Some(since)) => since + limits.idle_time,
+            (Closing::No, None, None) => now + limits.idle_time,
+            (Closing::Idle, None, _) => (moved.last() + patience).max(now + LOOKS),
+        };
+        let mut next = scope.run(|| {
             block_on(
                 std::future::poll_fn(|cx| {
                     *lock(&wake) = Some(cx.waker().clone());
                     open.retain(|stream| stream.watch(cx));
-                    if open.len() >= MAX_STREAMS as usize {
+                    let next = if open.len() >= MAX_STREAMS as usize {
                         // Driven without taking a stream: answers still go.
-                        return connection.poll_closed(cx).map(|_| None);
+                        connection.poll_closed(cx).map(|_| None)
+                    } else {
+                        connection.poll_accept(cx)
+                    };
+                    let waits =
+                        next.is_pending() && open.is_empty() && !unsent.load(Ordering::Relaxed);
+                    match waits {
+                        true => _ = rests.get_or_insert_with(Instant::now),
+                        false => rests = None,
                     }
-                    connection.poll_accept(cx)
+                    let stops = matches!(closing, Closing::Stops(_));
+                    if waits && !stops {
+                        busy = None;
+                    }
+                    if waits && !is_idle && !stops {
+                        idle_from = Instant::now();
+                        if !idle.is_last() {
+                            is_idle = true;
+                            idle.begin();
+                        } else if first.is_none() {
+                            // Its last streams have ended, and it does not
+                            // stay for a client that never closes.
+                            ended = true;
+                            return Poll::Ready(None);
+                        }
+                    }
+                    next
                 }),
                 Some(deadline),
             )
         });
+        if ended {
+            return leave(connection, stream, registration, state, idle, idle_from);
+        }
+        if std::mem::take(&mut is_idle) {
+            idle.end();
+            if idle.asked() && !state.idle.is_cancelled() {
+                // To close for a new connection (D120), unless a stream came
+                // before the wait ended.
+                if !matches!(next, Run::Done(_)) {
+                    let look = std::future::poll_fn(|cx| Poll::Ready(connection.poll_accept(cx)));
+                    next = match block_on(look, None) {
+                        Run::Done(Poll::Ready(came)) => Run::Done(came),
+                        _ => {
+                            return leave(connection, stream, registration, state, idle, idle_from)
+                        }
+                    };
+                }
+                if matches!(next, Run::Done(Some(Ok(_)))) {
+                    idle.stay();
+                }
+            }
+        }
         match next {
             Run::Done(Some(Ok((request, respond)))) => {
                 first = None;
+                answered = true;
+                busy.get_or_insert_with(|| super::Busy::new(state));
+                if idle.closes() {
+                    // GOAWAY: the client opens its next streams elsewhere,
+                    // and the connection closes once these have ended.
+                    connection.graceful_shutdown();
+                }
+                // A stream costs as much as a small read, and starts a task.
+                charge_io(0);
                 let parts = Arc::new(Mutex::new(Parts {
                     respond: Some(respond),
                     send: None,
@@ -360,13 +566,9 @@ pub(super) fn serve(
                     parts: parts.clone(),
                     cancel: cancel.clone(),
                 });
-                let (state, limits, handler, wake) =
-                    (state.clone(), limits.clone(), handler.clone(), wake.clone());
+                let (limits, handler, wake) = (limits.clone(), handler.clone(), wake.clone());
                 let spawned = crate::sched::spawn(move || {
-                    {
-                        let _busy = super::Busy::new(&state);
-                        cancel.run(|| respond_to(request, &parts, &limits, &handler));
-                    }
+                    cancel.run(|| respond_to(request, &parts, &limits, &handler));
                     lock(&parts).done = true;
                     if let Some(waker) = lock(&wake).take() {
                         waker.wake();
@@ -380,21 +582,125 @@ pub(super) fn serve(
             }
             Run::Done(_) => break,
             // Idle with no stream open: GOAWAY, as the end of keep-alive.
-            Run::TimedOut if !closing => {
-                open.retain(|stream| !lock(&stream.parts).done);
-                if open.is_empty() {
+            Run::TimedOut if closing == Closing::No => {
+                let idle =
+                    first.is_some() || rests.is_some_and(|r| r.elapsed() >= limits.idle_time);
+                if !open.is_empty() {
+                    // Each has its own limits. One that has ended since the
+                    // last look has an answer that is not sent yet.
+                } else if idle {
                     connection.graceful_shutdown();
-                    closing = true;
+                    closing = Closing::Idle;
+                    first = None;
+                } else if rests.is_none() && moved.last().elapsed() >= limits.idle_time {
+                    // The client does not take its answers.
+                    break;
+                }
+            }
+            Run::TimedOut if closing == Closing::Idle => {
+                // Not `runs`, as above.
+                if open.is_empty() && moved.last().elapsed() >= patience {
+                    break;
                 }
             }
             // The server stops: GOAWAY, then the streams in progress
-            // finish within the grace time.
-            Run::Cancelled if !closing => {
+            // finish within the grace time. The client takes its leave once
+            // it has read the answers that are on their way.
+            Run::Cancelled if !matches!(closing, Closing::Stops(_)) => {
                 connection.graceful_shutdown();
-                closing = true;
+                closing = Closing::Stops(Instant::now());
+                if answered && rests.is_none_or(|since| is_on_its_way(since, &stream)) {
+                    busy.get_or_insert_with(|| super::Busy::new(state));
+                }
             }
-            Run::TimedOut | Run::Cancelled => break,
+            Run::TimedOut => {
+                let Closing::Stops(from) = closing else {
+                    continue;
+                };
+                let read = !answered || rests.is_some_and(|since| !is_on_its_way(since, &stream));
+                let long = from.elapsed();
+                if long >= limits.grace_time || (read && long >= super::SETTLES) {
+                    break;
+                }
+            }
+            Run::Cancelled => {
+                cut = true;
+                break;
+            }
         }
+    }
+    // The socket closes, but the connection keeps its place among the open
+    // ones until its handlers have ended, as in HTTP/1.1: a client that
+    // comes, asks and goes would otherwise start handlers without end. They
+    // go on as those of HTTP/1.1 do when the client has gone, and end with
+    // the server.
+    drop(connection);
+    if answered && !cut && !runs(&mut open) {
+        let stops = matches!(closing, Closing::Stops(_));
+        return linger(stream, registration, state, idle, stops);
+    }
+    drop(stream);
+    drop(registration);
+    block_on(
+        std::future::poll_fn(|cx| {
+            *lock(&wake) = Some(cx.waker().clone());
+            open.retain(|stream| !lock(&stream.parts).done);
+            match open.is_empty() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            }
+        }),
+        None,
+    );
+}
+
+/// Whether some of the last answer may be on its way, which the connection had
+/// written at `since`: for a moment, and as long as the client's side has not
+/// taken all of it, as over a slow line.
+fn is_on_its_way(since: Instant, stream: &TcpStream) -> bool {
+    since.elapsed() < ON_ITS_WAY || crate::system::unsent(stream) > 0
+}
+
+/// Closes a connection without a stream for a new one. GOAWAY names the last
+/// stream that was taken, so the client may send again one that is on its way.
+fn leave(
+    mut connection: h2::server::Connection<Io, Bytes>,
+    stream: Arc<TcpStream>,
+    registration: Arc<Registration>,
+    state: &State,
+    idle: &crate::conns::Idle,
+    idle_from: Instant,
+) {
+    connection.abrupt_shutdown(h2::Reason::NO_ERROR);
+    let closed = std::future::poll_fn(|cx| connection.poll_closed(cx));
+    let _ = block_on(closed, Some(Instant::now() + GOODBYE));
+    drop(connection);
+    if is_on_its_way(idle_from, &stream) {
+        linger(stream, registration, state, idle, false);
+    }
+}
+
+/// Closes the socket of a connection that has ended. A client that still
+/// reads its last answer gives back window meanwhile, and sending to a closed
+/// socket would cut the answer off. A slow client does so seldom: it is waited
+/// for longer where that holds up neither a new connection nor a stop.
+fn linger(
+    stream: Arc<TcpStream>,
+    registration: Arc<Registration>,
+    state: &State,
+    idle: &crate::conns::Idle,
+    stops: bool,
+) {
+    let owned = (Arc::into_inner(stream), Arc::into_inner(registration));
+    if let (Some(stream), Some(registration)) = owned {
+        let conn = super::Conn {
+            stream: Some(stream),
+            registration,
+            buf: Vec::new(),
+            tls: None,
+        };
+        let patient = idle.lingers() && !stops;
+        conn.close(&state.work, patient);
     }
 }
 
@@ -502,8 +808,15 @@ fn respond_to(
     } else {
         (Some(body), None)
     };
+    // As over HTTP/1.1, before any of it has come.
+    let announced = (head.headers.get(http::header::CONTENT_LENGTH))
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let too_large = unread.is_none() && announced.is_some_and(|n| n > limit as u64);
     let read = block_on(
         async move {
+            if too_large {
+                return Ok(None);
+            }
             let mut data = Vec::new();
             let Some(body) = body.as_mut() else {
                 return Ok(Some(data));
@@ -619,6 +932,7 @@ fn send_body(parts: &Mutex<Parts>, mut data: Bytes, end: bool, deadline: Instant
             Run::Done(Some(Ok(n))) => n.min(data.len()),
             _ => return false,
         };
+        charge_io(n);
         if n == 0 {
             continue;
         }
@@ -671,6 +985,7 @@ impl super::Stream for Chunks {
         let read = block_on(stream.data(), Some(deadline));
         match read {
             Run::Done(Some(Ok(piece))) => {
+                charge_io(piece.len());
                 let _ = stream.flow_control().release_capacity(piece.len());
                 Ok(Some(piece.to_vec()))
             }
@@ -682,10 +997,11 @@ impl super::Stream for Chunks {
                 self.unread = None;
                 Err(super::BodyStop::TimedOut)
             }
-            Run::Done(Some(Err(_))) | Run::Cancelled => {
+            Run::Done(Some(Err(_))) => {
                 self.unread = None;
                 Err(super::BodyStop::Closed)
             }
+            Run::Cancelled => Err(super::BodyStop::Cancelled),
         }
     }
 
@@ -833,6 +1149,8 @@ pub(crate) struct Client {
 struct Driver {
     connection: Option<h2::client::Connection<Io, Bytes>>,
     in_flight: usize,
+    /// When the last stream ended, or the connection was opened.
+    idle_since: Instant,
     running: bool,
     /// The driving task's, to stop it when the last stream ends.
     waker: Option<std::task::Waker>,
@@ -853,6 +1171,7 @@ impl Drop for Flight {
         let mut driver = lock(&self.0.driver);
         driver.in_flight -= 1;
         if driver.in_flight == 0 {
+            driver.idle_since = Instant::now();
             if let Some(waker) = driver.waker.take() {
                 waker.wake();
             }
@@ -880,7 +1199,15 @@ impl Client {
     ) -> Option<Arc<Client>> {
         let registration = Arc::new(registration);
         let io = Io::new(stream, registration.clone(), Some(tls), Vec::new());
-        let handshake = block_on(h2::client::handshake(io), deadline);
+        // Every `fetch` to a host shares the connection, so what one that was
+        // cancelled leaves behind may not end it for the others.
+        let mut builder = h2::client::Builder::new();
+        builder
+            .max_concurrent_reset_streams(REMEMBERED)
+            .reset_stream_duration(REMEMBERED_FOR)
+            .max_local_error_reset_streams(Some(MOST_LATE))
+            .data_frame_budget(SMALL_FRAMES);
+        let handshake = block_on(builder.handshake::<_, Bytes>(io), deadline);
         registration.forget_waiters();
         match handshake {
             Run::Done(Ok((send, connection))) => Some(Arc::new(Client {
@@ -888,6 +1215,7 @@ impl Client {
                 driver: Mutex::new(Driver {
                     connection: Some(connection),
                     in_flight: 0,
+                    idle_since: Instant::now(),
                     running: false,
                     waker: None,
                 }),
@@ -912,6 +1240,43 @@ impl Client {
     /// Whether the connection ended, or refused a stream.
     pub(crate) fn is_dead(&self) -> bool {
         self.dead.load(Ordering::Acquire)
+    }
+
+    /// Since when no stream is in flight; `None` while one is. Does not wait
+    /// for who drives the connection, as the reactor's thread asks.
+    pub(super) fn idle_since(&self) -> Option<Instant> {
+        let driver = self.driver.try_lock().ok()?;
+        (driver.in_flight == 0).then_some(driver.idle_since)
+    }
+
+    /// Reads what the server sent while no stream was in flight and no one
+    /// drove the connection: most close one that is idle for a while. Gives
+    /// whether it is still open.
+    fn still_open(&self) -> bool {
+        let looked = block_on(
+            std::future::poll_fn(|cx| {
+                let mut driver = lock(&self.driver);
+                if driver.running {
+                    return Poll::Ready(true);
+                }
+                let ended = match driver.connection.as_mut() {
+                    Some(connection) => Pin::new(connection).poll(cx).is_ready(),
+                    None => true,
+                };
+                if ended {
+                    driver.connection = None;
+                }
+                // As in `drive`.
+                self.registration.forget_waiters();
+                Poll::Ready(!ended)
+            }),
+            None,
+        );
+        let open = matches!(looked, Run::Done(true));
+        if !open {
+            self.dead.store(true, Ordering::Release);
+        }
+        open
     }
 
     fn begin(self: &Arc<Self>) -> Flight {
@@ -957,7 +1322,10 @@ impl Client {
         }
     }
 
-    /// Sends `ask` as one stream and reads the whole answer.
+    /// Sends `ask` as one stream and reads the whole answer. `Refused` when
+    /// it may be sent again on another connection: the server closed this
+    /// one before it answered, and did not take the request, or the method
+    /// may be sent twice (RFC 9113 §8.7).
     pub(crate) fn exchange(
         self: &Arc<Self>,
         ask: &super::client::Ask<'_>,
@@ -969,6 +1337,10 @@ impl Client {
             );
             return Err(Failed::Failed);
         };
+        if !self.still_open() {
+            crate::net::set_last(crate::net::RESET, "other side closed".to_string());
+            return Err(Failed::Refused);
+        }
         let _flight = self.begin();
         let send = self.send.clone();
         let body = Bytes::copy_from_slice(ask.body);
@@ -987,12 +1359,25 @@ impl Client {
             Ok::<_, (bool, h2::Error)>((response, head_by))
         };
         let peer = format!("{}:{}", ask.host, ask.port);
-        let started = match block_on(exchange, ask.deadline) {
+        let unanswered = |e: &h2::Error| {
+            let closed = e.is_io() || (e.is_go_away() && e.is_remote());
+            let refused = e.is_reset() && e.reason() == Some(h2::Reason::REFUSED_STREAM);
+            if closed {
+                self.dead.store(true, Ordering::Release);
+            }
+            if refused || (closed && super::client::idempotent(ask.method)) {
+                Failed::Refused
+            } else {
+                Failed::Failed
+            }
+        };
+        let start_by = super::client::sooner(ask.deadline, limits.head);
+        let started = match block_on(exchange, start_by) {
             Run::Done(Ok(started)) => started,
             Run::Done(Err((started, e))) => {
                 record_h2(&e, &peer);
                 return if started {
-                    Err(Failed::Failed)
+                    Err(unanswered(&e))
                 } else {
                     self.dead.store(true, Ordering::Release);
                     Err(Failed::Refused)
@@ -1012,15 +1397,28 @@ impl Client {
             (Some(d), Some(h)) => Some(d.min(h)),
             (d, h) => d.or(h),
         };
-        let exchange = async move {
-            let response = response.await.map_err(|e| (true, e))?;
-            Ok::<_, (bool, h2::Error)>(response.into_parts())
-        };
-        let (parts, mut received) = match block_on(exchange, head_deadline) {
-            Run::Done(Ok(parts)) => parts,
-            Run::Done(Err((_, e))) => {
-                record_h2(&e, &peer);
+        let mut response = response;
+        let mut informational = 0;
+        // The answer, past the informational ones before it, such as 103
+        // Early Hints; none when those are too many.
+        let answer = std::future::poll_fn(move |cx| {
+            while let Poll::Ready(Some(Ok(_))) = response.poll_informational(cx) {
+                informational += 1;
+                if informational > limits.informational {
+                    return Poll::Ready(Ok(None));
+                }
+            }
+            Pin::new(&mut response).poll(cx).map_ok(Some)
+        });
+        let (parts, mut received) = match block_on(answer, head_deadline) {
+            Run::Done(Ok(Some(response))) => response.into_parts(),
+            Run::Done(Ok(None)) => {
+                super::client::too_many_informational(limits.informational);
                 return Err(Failed::Failed);
+            }
+            Run::Done(Err(e)) => {
+                record_h2(&e, &peer);
+                return Err(unanswered(&e));
             }
             Run::TimedOut => {
                 super::client::timed_out();
@@ -1040,6 +1438,7 @@ impl Client {
             match next {
                 Run::Done(None) => break,
                 Run::Done(Some(Ok(chunk))) => {
+                    charge_io(chunk.len());
                     let _ = received.flow_control().release_capacity(chunk.len());
                     if data.len() + chunk.len() > limits.body {
                         super::client::too_large();
@@ -1133,6 +1532,19 @@ mod tests {
     const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
     const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
 
+    fn shake(tls: &mut rustls::Connection, stream: &TcpStream, registration: &Registration) {
+        loop {
+            match crate::tls::handshake(tls, stream) {
+                crate::tls::Step::Ready(_) => break,
+                crate::tls::Step::Again => {}
+                crate::tls::Step::Wait(readable) => {
+                    crate::net::wait_for(registration, readable, None);
+                }
+                _ => panic!("the TLS handshake failed"),
+            }
+        }
+    }
+
     /// A TLS connection to the test server on `port` that chose `h2`.
     fn tls_socket(port: u16) -> (TcpStream, Registration, rustls::Connection) {
         let config = crate::tls::client_config(CA, vec![b"h2".to_vec()], true).unwrap();
@@ -1147,15 +1559,7 @@ mod tests {
         let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
         let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
         let mut tls = rustls::Connection::Client(conn);
-        loop {
-            match crate::tls::handshake(&mut tls, &stream) {
-                crate::tls::Step::Ready(_) => break,
-                crate::tls::Step::Wait(readable) => {
-                    crate::net::wait_for(&registration, readable, None);
-                }
-                _ => panic!("the TLS handshake failed"),
-            }
-        }
+        shake(&mut tls, &stream, &registration);
         (stream, registration, tls)
     }
 
@@ -1200,15 +1604,7 @@ mod tests {
         let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
         let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
         let mut tls = rustls::Connection::Client(conn);
-        loop {
-            match crate::tls::handshake(&mut tls, &stream) {
-                crate::tls::Step::Ready(_) => break,
-                crate::tls::Step::Wait(readable) => {
-                    crate::net::wait_for(&registration, readable, None);
-                }
-                _ => panic!("the TLS handshake failed"),
-            }
-        }
+        shake(&mut tls, &stream, &registration);
         assert_eq!(tls.alpn_protocol(), Some(&b"h2"[..]));
         Client::start(stream, registration, tls, None, "test").unwrap()
     }
@@ -1484,6 +1880,327 @@ mod tests {
         });
     }
 
+    /// A bare `h2` client that asks for `path`: its connection, for the test
+    /// to drive, how it sends more, and how much of the answer has come.
+    #[allow(clippy::type_complexity)]
+    fn driven_client(
+        port: u16,
+        path: &str,
+    ) -> (
+        h2::client::Connection<Io, Bytes>,
+        h2::client::SendRequest<Bytes>,
+        Arc<AtomicUsize>,
+    ) {
+        let (stream, registration, tls) = tls_socket(port);
+        let io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+        let mut builder = h2::client::Builder::new();
+        builder.initial_window_size(16 << 20);
+        builder.initial_connection_window_size(16 << 20);
+        let Run::Done(Ok((mut send, connection))) =
+            block_on(builder.handshake::<_, Bytes>(io), None)
+        else {
+            panic!("no h2 handshake");
+        };
+        let got = counted(&mut send, path);
+        (connection, send, got)
+    }
+
+    /// Asks for `path`; gives how much of the answer has come.
+    fn counted(send: &mut h2::client::SendRequest<Bytes>, path: &str) -> Arc<AtomicUsize> {
+        let got = Arc::new(AtomicUsize::new(0));
+        let count = got.clone();
+        let (answer, _) = send.send_request(get(path), true).unwrap();
+        let body = async move {
+            let mut body = answer.await?.into_body();
+            while let Some(part) = body.data().await {
+                let part = part?;
+                count.fetch_add(part.len(), Ordering::AcqRel);
+                body.flow_control().release_capacity(part.len())?;
+            }
+            Ok::<_, h2::Error>(())
+        };
+        crate::sched::spawn(move || {
+            let _ = block_on(body, Some(Instant::now() + Duration::from_secs(10)));
+        })
+        .unwrap();
+        got
+    }
+
+    /// Drives `connection` for `time`; gives whether it has ended.
+    fn drive(connection: &mut h2::client::Connection<Io, Bytes>, time: Duration) -> bool {
+        !matches!(
+            block_on(connection, Some(Instant::now() + time)),
+            Run::TimedOut
+        )
+    }
+
+    /// Limits of a server that says goodbye after a second.
+    fn a_second_idle() -> Limits {
+        Limits {
+            idle_time: Duration::from_secs(1),
+            grace_time: Duration::from_millis(300),
+            ..Limits::default()
+        }
+    }
+
+    #[test]
+    fn a_connection_is_idle_from_its_last_answer() {
+        // It was from its last request: one that took long was followed by
+        // the goodbye at once.
+        let handler: Handler = Arc::new(|_| {
+            crate::reactor::sleep(Duration::from_millis(900));
+            Response::text(200, "slow")
+        });
+        serve_with(a_second_idle(), handler, |port, _| {
+            let (mut connection, _send, got) = driven_client(port, "/");
+            let started = Instant::now();
+            while got.load(Ordering::Acquire) < 4 {
+                assert!(!drive(&mut connection, Duration::from_millis(10)));
+                assert!(started.elapsed() < Duration::from_secs(5), "no answer");
+            }
+            let answered = Instant::now();
+            assert!(drive(&mut connection, Duration::from_secs(5)), "it stays");
+            let took = answered.elapsed();
+            assert!(took > Duration::from_millis(900), "after {took:?}");
+        });
+    }
+
+    #[test]
+    fn a_request_that_crosses_the_goodbye_has_its_time() {
+        // The connection ended when the grace time of a stop was over, though
+        // no stop was on.
+        let handler: Handler = Arc::new(|request: Request| {
+            if request.target == "/slow" {
+                crate::reactor::sleep(Duration::from_secs(1));
+            }
+            Response::text(200, "here")
+        });
+        serve_with(a_second_idle(), handler, |port, _| {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (stream, registration, tls) = tls_socket(port);
+            let mut io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+            let frame = |kind: u8, flags: u8, id: u8, payload: &[u8]| {
+                let head = [0, 0, payload.len() as u8, kind, flags, 0, 0, 0, id];
+                [&head, payload].concat()
+            };
+            // `GET` over `https`, of `/` and of `/slow`.
+            let first = frame(1, 5, 1, &[0x82, 0x87, 0x84]);
+            let second = frame(1, 5, 3, b"\x82\x87\x04\x05/slow");
+            let settings = frame(4, 0, 0, b"");
+            // The answer to the ping of the goodbye, which has not been read.
+            let pong = frame(6, 1, 0, &[0x0b, 0x7b, 0xa2, 0xf0, 0x8b, 0x9b, 0xfe, 0x54]);
+            let begin = [b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", &settings[..], &first].concat();
+            let (sent, _) = (
+                block_on(io.write_all(&begin), None),
+                block_on(io.flush(), None),
+            );
+            assert!(matches!(sent, Run::Done(Ok(()))));
+            crate::reactor::sleep(Duration::from_millis(1200));
+            let rest = [second, pong].concat();
+            let (sent, _) = (
+                block_on(io.write_all(&rest), None),
+                block_on(io.flush(), None),
+            );
+            assert!(matches!(sent, Run::Done(Ok(()))));
+            let mut came = Vec::new();
+            let until = Instant::now() + Duration::from_secs(5);
+            let ended = block_on(io.read_to_end(&mut came), Some(until));
+            assert!(!matches!(ended, Run::TimedOut), "it stays");
+            for id in [1, 3] {
+                let data = [&[0, 0, 4, 0, 1, 0, 0, 0, id], &b"here"[..]].concat();
+                let has = came.windows(data.len()).any(|part| part == data);
+                assert!(has, "no answer {id} in {came:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_slow_client_reads_all_after_the_goodbye() {
+        // The goodbye came a while after the last request, and the end soon
+        // after that, with much of the answer still on its way.
+        const SIZE: usize = 12 << 20;
+        let limits = Limits {
+            idle_time: Duration::from_millis(300),
+            ..a_second_idle()
+        };
+        let handler: Handler = Arc::new(|_| Response {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![b'x'; SIZE],
+        });
+        serve_with(limits, handler, |port, _| {
+            let (mut connection, _send, got) = driven_client(port, "/");
+            let started = Instant::now();
+            while !drive(&mut connection, Duration::from_millis(1)) {
+                crate::reactor::sleep(Duration::from_millis(50));
+                assert!(started.elapsed() < Duration::from_secs(20), "it stays");
+            }
+            let took = started.elapsed();
+            assert!(took > Duration::from_millis(700), "only {took:?}");
+            within(Duration::from_secs(1), || {
+                got.load(Ordering::Acquire) == SIZE
+            });
+            assert_eq!(got.load(Ordering::Acquire), SIZE);
+        });
+    }
+
+    #[test]
+    fn a_client_that_sends_nothing_is_not_waited_for() {
+        // Neither one that never asks, nor one that does not take its answer.
+        let limits = Limits {
+            header_time: Duration::from_millis(200),
+            idle_time: Duration::from_millis(300),
+            ..Limits::default()
+        };
+        serve_with(limits, echo(), |port, _| {
+            let (stream, registration, tls) = tls_socket(port);
+            let silent = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+            let (connection, _send, _got) = driven_client(port, "/big");
+            let free = || crate::conns::open_now() == 0;
+            assert!(within(Duration::from_secs(5), free), "the places are taken");
+            drop((silent, connection));
+        });
+    }
+
+    #[test]
+    fn a_stop_waits_until_the_answers_are_out() {
+        // The server was done once its handlers were, and the program ended
+        // with what was still on its way to a slow client.
+        stop_while_a_client_reads(12 << 20, Duration::ZERO, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_stop_waits_for_what_the_system_still_sends() {
+        // Written more than five seconds ago, and taken to have come.
+        let (before, after) = (Duration::from_millis(5300), Duration::from_millis(2500));
+        stop_while_a_client_reads(1200 << 10, before, after);
+    }
+
+    /// Stops a server `before` after its answer of `size` bytes was written, and
+    /// lets the client read only `after` that: it reads all of it.
+    fn stop_while_a_client_reads(size: usize, before: Duration, after: Duration) {
+        /// A client that fails stops the server too: the test then ends.
+        struct Stop(crate::http::Shutdown);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.shutdown();
+            }
+        }
+        let _lock = crate::object::test_lock();
+        let asked = Arc::new(AtomicBool::new(false));
+        let read = Arc::new(AtomicUsize::new(0));
+        let seen = (asked.clone(), read.clone());
+        crate::sched::run(4, move || {
+            let (asked, read) = seen;
+            let config = crate::tls::server_config(KEY, CERT, "").unwrap();
+            let server = bind(0).unwrap().with_tls(&config);
+            let (port, stop) = (server.port(), Stop(server.shutdown_handle()));
+            let (came, got) = (asked.clone(), read.clone());
+            crate::sched::spawn(move || {
+                let (stream, registration, tls) = tls_socket(port);
+                let io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+                let mut builder = h2::client::Builder::new();
+                // It tells of half a window: that the socket is closed then
+                // ends what is still on its way.
+                let window = (size + size / 3) as u32;
+                builder.initial_window_size(window);
+                builder.initial_connection_window_size(window);
+                let Run::Done(Ok((mut send, mut connection))) =
+                    block_on(builder.handshake::<_, Bytes>(io), None)
+                else {
+                    panic!("no h2 handshake");
+                };
+                let (answer, _) = send.send_request(get("/"), true).unwrap();
+                while !came.load(Ordering::Acquire) {
+                    let soon = Instant::now() + Duration::from_millis(1);
+                    let _ = block_on(&mut connection, Some(soon));
+                }
+                // The handler is done, and this client reads nothing.
+                crate::reactor::sleep(before);
+                stop.0.shutdown();
+                crate::reactor::sleep(after);
+                crate::sched::spawn(move || {
+                    let _ = block_on(connection, None);
+                })
+                .unwrap();
+                let body = async move {
+                    let mut body = answer.await?.into_body();
+                    while let Some(part) = body.data().await {
+                        let part = part?;
+                        got.fetch_add(part.len(), Ordering::AcqRel);
+                        body.flow_control().release_capacity(part.len())?;
+                    }
+                    Ok::<_, h2::Error>(())
+                };
+                let _ = block_on(body, Some(Instant::now() + Duration::from_secs(10)));
+            })
+            .unwrap();
+            let handler: Handler = Arc::new(move |_| {
+                asked.store(true, Ordering::Release);
+                Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: vec![b'x'; size],
+                }
+            });
+            server.serve(Limits::default(), handler).unwrap();
+            let whole = || read.load(Ordering::Acquire) == size;
+            within(Duration::from_secs(5), whole);
+        })
+        .unwrap();
+        assert_eq!(read.load(Ordering::Acquire), size);
+    }
+
+    #[test]
+    fn informational_answers_are_counted() {
+        // Over HTTP/1.1 only: here a server could send them without end.
+        let _lock = crate::object::test_lock();
+        crate::sched::run(4, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let mut config = crate::tls::server_config(KEY, CERT, "").unwrap();
+            config.alpn_protocols = vec![b"h2".to_vec()];
+            let config = Arc::new(config);
+            crate::sched::spawn(move || {
+                for count in [32, 33] {
+                    // The client is on another worker.
+                    let (stream, _) = listener.accept().unwrap();
+                    stream.set_nonblocking(true).unwrap();
+                    let mut stream = TcpStream::from_std(stream);
+                    let both = mio::Interest::READABLE | mio::Interest::WRITABLE;
+                    let registration = crate::reactor::register(&mut stream, both).unwrap();
+                    let server = rustls::ServerConnection::new(config.clone()).unwrap();
+                    let mut tls = rustls::Connection::Server(server);
+                    shake(&mut tls, &stream, &registration);
+                    let io = Io::new(stream, Arc::new(registration), Some(tls), Vec::new());
+                    let answers = async move {
+                        let status = |status: u16| {
+                            let answer = http::Response::builder().status(status);
+                            answer.body(()).unwrap()
+                        };
+                        let mut connection = h2::server::handshake(io).await.unwrap();
+                        let (_, mut respond) = connection.accept().await.unwrap().unwrap();
+                        for _ in 0..count {
+                            respond.send_informational(status(103)).unwrap();
+                        }
+                        respond.send_response(status(200), true).unwrap();
+                        while connection.accept().await.is_some() {}
+                    };
+                    let _ = block_on(answers, Some(Instant::now() + Duration::from_secs(10)));
+                }
+            })
+            .unwrap();
+            let fine = connect(port).exchange(&ask(port, "GET", "/", b""));
+            assert_eq!(fine.ok().unwrap().status, 200);
+            assert!(connect(port).exchange(&ask(port, "GET", "/", b"")).is_err());
+            assert_eq!(
+                crate::net::last().1,
+                "the server sent more than 32 informational answers"
+            );
+        })
+        .unwrap();
+    }
+
     #[test]
     fn answers_stream_in_data_frames() {
         // T129: a handler that writes as it goes sends the head, then each
@@ -1555,6 +2272,190 @@ mod tests {
             }
             let total = count.load(Ordering::Acquire);
             println!("h2 over TLS: {} requests/s", total / 5);
+        });
+    }
+
+    /// `h2` reads for as long as there is something: with a client that sends
+    /// without a pause no other task ran on the worker, and neither the
+    /// deadline nor a cancellation was seen.
+    #[test]
+    fn a_peer_that_sends_without_a_pause_does_not_hold_the_reader() {
+        let _lock = crate::object::test_lock();
+        /// A socket whose other side sends for 3 s without a pause.
+        fn flooded() -> Io {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            std::thread::spawn(move || {
+                let until = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < until && peer.write_all(&[0; 64 * 1024]).is_ok() {}
+            });
+            let mut stream = TcpStream::from_std(stream);
+            let interest = mio::Interest::READABLE | mio::Interest::WRITABLE;
+            let registration = crate::reactor::register(&mut stream, interest).unwrap();
+            Io::new(stream, Arc::new(registration), None, Vec::new())
+        }
+        /// Reads all of it in small pieces, so that there is always more.
+        async fn drained(mut io: Io) -> io::Result<()> {
+            use tokio::io::AsyncReadExt;
+            let mut out = [0; 16];
+            while io.read(&mut out).await? > 0 {}
+            Ok(())
+        }
+        crate::sched::run(1, || {
+            let started = Instant::now();
+            let deadline = started + Duration::from_millis(100);
+            assert!(matches!(
+                block_on(drained(flooded()), Some(deadline)),
+                Run::TimedOut
+            ));
+            let cancel = crate::scope::Cancel::inside();
+            let beside = cancel.clone();
+            crate::sched::spawn(move || {
+                crate::reactor::sleep(Duration::from_millis(100));
+                beside.cancel();
+            })
+            .unwrap();
+            let read = cancel.run(|| block_on(drained(flooded()), None));
+            assert!(matches!(read, Run::Cancelled));
+            assert!(started.elapsed() < Duration::from_secs(2));
+        })
+        .unwrap();
+    }
+
+    /// Handlers of `/stay` started, and whether they may end.
+    static STAYED: AtomicUsize = AtomicUsize::new(0);
+    static LEAVE: AtomicBool = AtomicBool::new(false);
+
+    /// A handler that does not see that it is cancelled, as in a system call,
+    /// until [`LEAVE`] is set.
+    fn stays() -> Handler {
+        Arc::new(|request: Request| {
+            if request.target == "/stay" {
+                STAYED.fetch_add(1, Ordering::AcqRel);
+                while !LEAVE.load(Ordering::Acquire) {
+                    crate::reactor::sleep(Duration::from_millis(5));
+                }
+            }
+            Response::text(200, "ok")
+        })
+    }
+
+    /// Waits until `done`; gives whether it was within `time`.
+    fn within(time: Duration, done: impl Fn() -> bool) -> bool {
+        let started = Instant::now();
+        while !done() {
+            if started.elapsed() > time {
+                return false;
+            }
+            crate::reactor::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
+    #[test]
+    fn handlers_count_until_they_have_ended() {
+        /// Lets the handlers end, also when the test fails.
+        struct Leave;
+        impl Drop for Leave {
+            fn drop(&mut self) {
+                LEAVE.store(true, Ordering::Release);
+            }
+        }
+        serve(stays(), |port, _| {
+            let leave = Leave;
+            // Streams reset at once count until their handlers have ended: no
+            // more than the limit run, however many the client opens.
+            let mut send = raw_client(port, 65535);
+            let most = MAX_STREAMS as usize;
+            for round in 1..=most + 1 {
+                let ready = block_on(std::future::poll_fn(|cx| send.poll_ready(cx)), None);
+                assert!(matches!(ready, Run::Done(Ok(()))), "round {round}");
+                let (_answer, mut stream) = send.send_request(get("/stay"), true).unwrap();
+                if round <= most {
+                    let started = || STAYED.load(Ordering::Acquire) >= round;
+                    assert!(within(Duration::from_secs(5), started), "round {round}");
+                    stream.send_reset(h2::Reason::CANCEL);
+                } else {
+                    let started = || STAYED.load(Ordering::Acquire) > most;
+                    assert!(!within(Duration::from_millis(200), started));
+                }
+            }
+            // The client goes, and its connection counts until its handlers
+            // have ended: it took a place no longer, and a client that comes
+            // and goes started handlers without end.
+            drop(send);
+            crate::reactor::sleep(Duration::from_millis(300));
+            assert!(crate::conns::open_now() > 0, "the place is free again");
+            drop(leave);
+            let free = || crate::conns::open_now() == 0;
+            assert!(within(Duration::from_secs(5), free), "the place is taken");
+        });
+    }
+
+    #[test]
+    fn a_connection_outlives_many_uploads_answered_early() {
+        // The rest of an upload whose answer came first is for a stream that
+        // has ended. `h2` allowed 1,024 frames of the kind in the life of a
+        // connection, which a proxy keeps for days (D477).
+        use std::io::{Read, Write};
+        let frame = |kind: u8, flags: u8, stream: u32, payload: &[u8]| {
+            let mut out = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+            out.extend([kind, flags]);
+            out.extend(stream.to_be_bytes());
+            out.extend(payload);
+            out
+        };
+        // `:method`, `:scheme https`, `:path /`, `:authority x`.
+        let head = |method: u8| vec![method, 0x87, 0x84, 0x41, 1, b'x'];
+        let mut upload = head(0x83);
+        upload.extend(b"\x00\x0ccontent-type\x1fmultipart/form-data; boundary=x");
+        let handler: Handler = Arc::new(|_| Response::text(200, "ok"));
+        serve(handler, move |port, _| {
+            let config = crate::tls::client_config(CA, vec![b"h2".to_vec()], true).unwrap();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+            let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            (socket.set_read_timeout(Some(Duration::from_secs(20)))).unwrap();
+            let mut wire = rustls::StreamOwned::new(conn, socket);
+            wire.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").unwrap();
+            wire.write_all(&frame(4, 0, 0, &[])).unwrap();
+            // Reads until `stream` has ended, and gives its body.
+            let ended =
+                |wire: &mut rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>,
+                 stream: u32| {
+                    let mut body: Vec<u8> = Vec::new();
+                    loop {
+                        let mut head = [0; 9];
+                        wire.read_exact(&mut head).unwrap();
+                        let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                        let mut payload = vec![0; length as usize];
+                        wire.read_exact(&mut payload).unwrap();
+                        let of = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+                        let text = String::from_utf8_lossy(&payload);
+                        assert_ne!(head[3], 7, "goodbye at stream {stream}: {text}");
+                        if of != stream {
+                            continue;
+                        }
+                        if head[3] == 0 {
+                            body.extend(&payload);
+                        }
+                        if head[3] == 3 || head[4] & 1 == 1 {
+                            return body;
+                        }
+                    }
+                };
+            for upload_nr in 0..2500 {
+                let stream = 2 * upload_nr + 1;
+                wire.write_all(&frame(1, 4, stream, &upload)).unwrap();
+                assert!(wire.flush().is_ok());
+                ended(&mut wire, stream);
+                wire.write_all(&frame(0, 0, stream, &[b'a'; 100])).unwrap();
+                wire.write_all(&frame(0, 1, stream, &[b'b'; 100])).unwrap();
+            }
+            wire.write_all(&frame(1, 5, 5001, &head(0x82))).unwrap();
+            assert_eq!(ended(&mut wire, 5001), b"ok");
         });
     }
 

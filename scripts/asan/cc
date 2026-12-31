@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# The `cc` that `hex build` finds when scripts/asan.sh puts this folder
+# first in PATH: the C compiler in HEX_ASAN_CC, and for a link, Rust's own
+# AddressSanitizer runtime (HEX_ASAN_RT) besides. Not `-fsanitize=address`:
+# that brings the C compiler's, which is another version than the one that
+# Rust's instrumented code expects.
+set -euo pipefail
+
+# Only a Hex program: `cargo` links the build scripts and proc macros of a
+# `[native]` crate with this `cc` too.
+program=0
+for arg in "$@"; do
+    [[ $arg == "$HEX_RUNTIME_LIB" ]] && program=1
+done
+[[ $program -eq 1 ]] || exec "$HEX_ASAN_CC" "$@"
+case "$HEX_ASAN_RT" in
+    *.dylib)
+        exec "$HEX_ASAN_CC" "$@" "$HEX_ASAN_RT" "-Wl,-rpath,$(dirname "$HEX_ASAN_RT")"
+        ;;
+    *)
+        # All of it: what replaces `memcpy` and `read` is in objects that
+        # nothing names.
+        exec "$HEX_ASAN_CC" "$@" -Wl,--whole-archive "$HEX_ASAN_RT" -Wl,--no-whole-archive \
+            -Wl,--export-dynamic -lpthread -ldl -lm -lrt -lresolv
+        ;;
+esac

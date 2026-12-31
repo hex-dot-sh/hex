@@ -39,6 +39,13 @@ pub trait Loader {
     fn twice(&mut self, _path: &[String]) -> Option<(String, String)> {
         None
     }
+    /// Whether the module at `path` is the bindings to the package's native
+    /// crate, `src/native.hex`, which `hex build` writes. No other file may
+    /// say that its functions are in Rust: what they take there is not
+    /// known, and Rust would read one value as another.
+    fn is_native(&mut self, _path: &[String]) -> bool {
+        false
+    }
     /// The folders the file of the module at `path` is in, below the
     /// root of its package: `["net"]` for `net/Http.hex`.
     fn folders(&mut self, _path: &[String]) -> Option<Vec<String>> {
@@ -317,6 +324,34 @@ impl Modules {
         errors
     }
 
+    /// What is wrong with a test file that has no module beside it and whose
+    /// name `mounts` gives to another package's module, or to a built-in one:
+    /// nothing would run its tests.
+    pub fn hidden_test_errors(&self, root: &Path, mounts: &Mounts) -> Vec<String> {
+        let named = |name: &str| {
+            (mounts.deps.iter())
+                .find(|dep| dep.imported.iter().any(|(by, as_)| *by == 0 && as_ == name))
+                .map(|dep| format!("the dependency `{}`", dep.key))
+                .or_else(|| {
+                    (mounts.built_in.iter())
+                        .find(|given| given.package == 0 && given.name == name)
+                        .map(|_| "a built-in module".to_string())
+                })
+        };
+        (self.tests.iter())
+            .filter(|(name, _)| !self.files.contains_key(*name))
+            .filter_map(|(name, files)| {
+                let (file, other) = (files.first()?, named(name)?);
+                let stem = file.strip_suffix(".test.hex").unwrap_or(file);
+                Some(format!(
+                    "the tests in `{}` do not run: `{name}` is {other}; give the file another \
+                     name, such as `{stem}_use.test.hex`",
+                    root.join(file).display()
+                ))
+            })
+            .collect()
+    }
+
     /// The module whose name is `name` but for case and `_`.
     fn similar(&self, name: &str) -> Option<String> {
         let plain = |name: &str| name.replace('_', "").to_ascii_lowercase();
@@ -419,6 +454,17 @@ fn shown_in(root: &Path, file: &str) -> String {
     }
 }
 
+/// Whether `file` of the modules under `root` is one that `hex build` writes
+/// for a `[native]` crate: only the package's `hex.toml` says that there is
+/// one.
+fn is_native_in(root: &Path, file: &str) -> bool {
+    let manifest = || {
+        let text = std::fs::read_to_string(root.parent()?.join("hex.toml")).ok()?;
+        crate::manifest::parse_dependency(&text).ok()?.native
+    };
+    file == crate::native::FILE && root.ends_with("src") && manifest().is_some()
+}
+
 /// Loads modules from a directory on disk.
 pub struct DirLoader {
     pub root: PathBuf,
@@ -479,6 +525,14 @@ impl Loader for DirLoader {
 
     fn dir(&mut self, _: &[String]) -> bool {
         false
+    }
+
+    fn is_native(&mut self, path: &[String]) -> bool {
+        let [name] = path else {
+            return false;
+        };
+        let file = self.modules().file(name).map(str::to_string);
+        !self.alone && file.is_some_and(|file| is_native_in(&self.root, &file))
     }
 
     fn shown_file(&mut self, path: &[String]) -> Option<String> {
@@ -779,6 +833,16 @@ impl Loader for PackageLoader {
             Some(dep) => path.len() == 1 && dep.src.is_dir(),
             None => false,
         }
+    }
+
+    fn is_native(&mut self, path: &[String]) -> bool {
+        if self.alone {
+            return false;
+        }
+        let Some((modules, root, name)) = self.place(path) else {
+            return false;
+        };
+        (modules.file(&name)).is_some_and(|file| is_native_in(&root, file))
     }
 
     fn test_file(&mut self, path: &[String]) -> Option<(String, String)> {

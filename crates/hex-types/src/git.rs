@@ -575,16 +575,17 @@ pub fn package_name(root: &Path, dir: Option<&str>, source: &Source) -> Result<S
             help,
         ));
     };
-    let parsed = crate::manifest::parse(text.trim_start_matches('\u{feff}')).map_err(|d| {
-        Problem::new(
-            ProblemKind::Request,
-            format!(
-                "the `hex.toml` of that package has a mistake: {}",
-                d.first().map_or("", |d| d.message.as_str())
-            ),
-            "the package has to be fixed by its author",
-        )
-    })?;
+    let parsed =
+        crate::manifest::parse_dependency(text.trim_start_matches('\u{feff}')).map_err(|d| {
+            Problem::new(
+                ProblemKind::Request,
+                format!(
+                    "the `hex.toml` of that package has a mistake: {}",
+                    d.first().map_or("", |d| d.message.as_str())
+                ),
+                "the package has to be fixed by its author",
+            )
+        })?;
     if parsed.name.is_empty() {
         return Err(Problem::new(
             ProblemKind::Request,

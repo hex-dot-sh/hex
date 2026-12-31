@@ -210,6 +210,17 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D422 | dibuat, menunggu tinjauan | `unsafe` runtime hanya di modul inti; fungsi yang dipanggil kode Hex ditulis aman dengan `#[abi]` |
+| D423 | dibuat, menunggu tinjauan | Hitungan referensi setiap fungsi diperiksa sekali lagi oleh modul terpisah; pemeriksaan batas yang dihapus bisa ditahan |
+| D424 | dibuat, menunggu tinjauan | Pemeriksa kedua untuk sisa aturan tipe: closure yang mengubah variabel, trait bawaan, `switch`, anotasi, dan pasangan yang tidak ditulis tipe |
+| D425 | dibuat, menunggu tinjauan | kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread (`scripts/loom.py`, `loom.yml`) |
+| D426 | dibuat, menunggu tinjauan | Aturan inti Hex ditulis dan dibuktikan di Lean (`proof/`): tipe, closure, dan hitungan referensi |
+| D427 | dibuat, menunggu tinjauan | Nilai top-level yang mungkin membaca nilai yang belum dihitung adalah error, bukan diurutkan ulang (melengkapi D15) |
+| D428 | dibuat, menunggu tinjauan | Fungsi yang butuh lebih dari 64 KB stack mengakhiri program dengan pesan, bukan hanya task-nya (melengkapi D46) |
+| D429 | dibuat, menunggu tinjauan | Library Rust yang butuh banyak stack berjalan di stack worker; transaksi SQLite antre sebagai task, paling lama 30 detik; batas kedalaman regex dan TOML; siklus lewat `Channel` disebut di spec |
+| D430 | dibuat, menunggu tinjauan | Statement yang meninggalkan transaksi terbuka, atau mengakhiri transaksi dari dalam, adalah `Error` (SQLite dan Postgres) |
+| D431 | dibuat, menunggu tinjauan | Server berhenti saat task-nya dibatalkan; cek yang gagal menghentikan task di sampingnya |
+| D432 | dibuat, menunggu tinjauan | Batas `Http.fetch` dan driver Postgres terhadap server yang diam atau jahat |
 
 ---
 
@@ -13267,6 +13278,1039 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
 
+
+## [2026-12-29] D421. Runtime dan program Hex di bawah AddressSanitizer
+- **Konteks:** runtime dan kode hasil compile mengelola memori sendiri:
+  hitungan referensi, arena, stack task. Test dan program acak hanya
+  melihat output yang salah atau program yang mati. Membaca memori yang
+  sudah dibebaskan sering tidak kelihatan sama sekali.
+- **Yang dibuat:** `scripts/asan.sh`, dengan empat bagian: test runtime,
+  test end-to-end dengan build debug, yang sama dengan `--release`, dan
+  program acak dari `scripts/fuzz`.
+  - Runtime dibangun dengan fitur `asan`: memori dari alokator sistem, blok
+    sendiri untuk setiap objek di arena, dan setiap pindah stack
+    diberitahukan ke sanitizer. Tanpa fitur itu runtime tidak berubah.
+  - Dengan `HEX_ASAN_CODE=1`, kode `--release` juga ditanyakan alamatnya.
+    Kode Cranelift tidak bisa, jadi di build debug hanya runtime yang
+    diperiksa.
+  - `HEX_ASAN_PROBE` membuat kesalahan dengan sengaja di stack sebuah task.
+    Skripnya berhenti kalau salah satunya tidak dilaporkan.
+- **Perubahan di compiler:** membaca `let mut` yang diubah closure menjadi
+  operasi sendiri di IR (`unbox`). Hasilnya hanya dipinjam selama tidak ada
+  yang bisa mengubah variabelnya; selain itu referensinya dihitung.
+- **CI:** `.github/workflows/asan.yml`, di push ke `main` dan pull request
+  yang menyentuh compiler, runtime atau stdlib.
+- **Tidak diperiksa:** kebocoran (itu tugas `HEX_LEAK_CHECK`), balapan data
+  antar-thread, dan kode C di SQLite.
+- **Status:** dibuat. Workflow-nya belum pernah berjalan di GitHub.
+
+## [2026-12-29] D422. `unsafe` runtime hanya di modul inti
+- **Konteks:** `unsafe` tersebar di 48 file `crates/hex-runtime/src`. Hampir
+  semuanya hanya membaca argumen dari kode Hex dan membuat hasilnya, dan
+  setiap salinan pola itu bisa salah sendiri.
+- **Keputusan:**
+  1. `value.rs` memberi nilai Hex sebagai tipe Rust yang aman: yang dipinjam,
+     yang dimiliki, closure, dan hasil. `node.rs` menyimpan bentuk `Json.t`,
+     `http/slot.rs` slot stream, `system.rs` panggilan sistem.
+  2. Fungsi yang dipanggil kode Hex ditulis sebagai fungsi aman dengan
+     `#[abi]` (`hex-ffi-macros`); macro itu membuat pintu masuk
+     `extern "C"`-nya. Nama, ABI dan kepemilikan tidak berubah.
+  3. `lib.rs` memakai `#![deny(unsafe_code)]`. Modul yang boleh ditandai di
+     sana dengan alasannya, dan setiap blok `unsafe` di dalamnya wajib punya
+     komentar `SAFETY`.
+- **Mengapa bukan `#[export]`:** ia mengganti nama simbol, menyalin string dan
+  array, dan membungkus setiap panggilan dengan penangkap panic. Itu cocok
+  untuk paket pengguna, tetapi mengubah ABI dan kecepatan fungsi inti. Yang
+  sudah memakainya (sqlite, toml, regex dan lain-lain) dibiarkan.
+- **Pengaman:** `tests/unsafe_code.rs` menyimpan daftar modulnya.
+  `tests/signatures.rs` mencocokkan setiap fungsi `#[abi]` dengan tabel
+  codegen, deklarasi di `lib/`, dan daftar argumen yang diambil alih.
+  Setiap tipe milik stdlib harus berpasangan dengan tepat satu tipe Rust, dan
+  fungsi tanpa deklarasi harus ada di daftar dengan alasannya.
+- **Kunci dan menunggu:** `std::sync::Mutex` tidak boleh dipegang selama task
+  menunggu, karena task bisa lanjut di thread lain. Yang dipakai sambil
+  menunggu memakai `gate.rs`.
+- **Batas:** kepemilikan di deklarasi `lib/` hanya sebenar daftarnya; test itu
+  tidak membuktikan bahwa codegen melepas nilai yang sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D423. Hitungan referensi diperiksa sekali lagi
+- **Konteks:** `rc.rs` menentukan di mana referensi diambil dan dilepas, apa
+  yang dipinjam, dan kapan sebuah objek boleh diubah di tempat. Kesalahannya
+  hanya kelihatan kalau ada program yang mati, bocor, atau salah output.
+  Itu sudah pernah terjadi, misalnya isi variabel yang diubah closure saat
+  masih dibaca.
+- **Yang dibuat:** `crates/hex-codegen/src/recount.rs`. Modul ini membaca
+  program setelah hitungannya disisipkan, mengikuti setiap objek di setiap
+  jalur, lalu melaporkan:
+  - objek yang dipakai setelah dilepas, dilepas dua kali, atau tidak pernah
+    dilepas;
+  - daftar pelepasan saat panic, pembatalan, atau stack penuh yang tidak
+    sama dengan yang dimiliki;
+  - jalur yang bertemu dengan kepemilikan berbeda, juga di loop;
+  - isi variabel yang bisa diubah closure, dipakai setelah kode lain jalan;
+  - objek yang diubah di tempat padahal mungkin masih dipegang yang lain;
+  - objek di stack yang bisa disimpan di luar fungsinya.
+- **Aturannya** ditulis di awal modul, dari arti IR dan kedua backend. Modul
+  ini tidak memakai fungsi bersama dengan `rc.rs`, supaya salah paham di sana
+  tidak terulang di sini.
+- **Kapan jalan:** seperti pemeriksa tipe kedua: di build debug compiler, atau
+  dengan `HEX_RECHECK=1`. Kegagalannya error internal yang menyebut fungsi,
+  variabel dan pernyataannya, dengan IR fungsi itu. Build rilis compiler
+  tidak menjalankannya.
+- **Tambahan di IR:** `Function.boxes` (variabel yang memegang kotak sebuah
+  `let mut`), tipe field di `free` dan `emptied`, dan `Program.uncounted`.
+  Kode yang dihasilkan tidak berubah.
+- **Pengaman:** `tests/recount.rs` merusak hitungan program sungguhan dengan
+  dua puluh cara, dan setiap kerusakan harus dilaporkan atau berada di tempat
+  yang hitungannya tidak pernah dilihat. Setiap kesalahan lama punya test
+  bentuk kecilnya.
+- **Pemeriksaan batas:** dengan `HEX_KEEP_CHECKS=1`, pemeriksaan indeks yang
+  dihapus `checks.rs` tetap ada sebagai pernyataan. Kalau gagal, program
+  menulis error internal dan berhenti. Tidak menyala sendiri di build debug
+  compiler, karena test di sana melihat hasil build rilis yang sebenarnya.
+- **Batas:** yang dipercaya begitu saja ditulis di modulnya: apa yang dilakukan
+  fungsi runtime, variabel mana yang memegang kotak, dan larangan pemeriksa
+  tipe untuk menyimpan closure yang mengubah variabel.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D424. Pemeriksa kedua untuk sisa aturan tipe
+- **Konteks:** `recheck.rs` memeriksa ulang tipe setiap ekspresi, tetapi lima
+  hal masih dipercaya begitu saja: closure mana yang boleh mengubah `let mut`,
+  trait bawaan, `switch` yang lengkap, anotasi, dan pasangan yang tidak
+  dikatakan tipe mana pun (`Query.insert`, `Http.contract`, `Sql.rows`,
+  `Flag.parse`, `Http.client`).
+- **Keputusan:** setiap aturan itu diputuskan sekali lagi dengan cara lain,
+  tanpa kode yang sama dengan yang pertama:
+  1. **Closure:** `spot.rs` di `hex-codegen` mengikuti setiap closure yang
+     mengubah variabel di IR, sampai ke fungsi runtime. Yang disimpan, dikirim
+     ke task lain, atau dipanggil sesudah fungsinya selesai adalah error.
+  2. **Trait bawaan** (`recheck/traits.rs`): tipenya ditelusuri sampai field
+     terakhir, dan `impl` ditanya apa yang dipakai operasinya sendiri.
+  3. **`switch`** (`recheck/arms.rs`): nilainya dibuat, dipecah hanya di
+     tempat pola bertanya, paling banyak 20.000 nilai.
+  4. **Anotasi** (`recheck/written.rs`): tipe yang ditulis dibaca ulang dari
+     sintaks. `'a` tidak boleh menjadi tipe tertentu atau `'b`, dan setiap
+     trait yang dibutuhkannya ada di `where`.
+  5. **Pasangan** (`recheck/ties.rs`): baris `insert` dicocokkan dengan kolom
+     tabelnya, handler dengan router dan kontraknya.
+- **Aturan yang diperketat di pemeriksa kedua:** `-x` dan template dengan
+  `${}` dihitung sekali, dan `let` yang membaca `let mut` tidak generik. Spec
+  belum menulis kedua aturan ini.
+- **Sakelar:** sama dengan `recheck.rs`: menyala di build debug compiler dan
+  dengan `HEX_RECHECK=1`. Yang gagal dilaporkan sebagai bug compiler.
+- **Batas:** fungsi runtime di daftar `ON_THE_SPOT` dan pemanggilan di dalam
+  modul `Iter` dipercaya. `spot.rs` hanya melihat kode yang dipakai program.
+  `switch` yang butuh lebih banyak nilai tidak diputuskan. Tipe baris
+  `Sql.rows` di fungsi generik baru ditolak saat kode dibuat. SQL sebuah
+  query dan isi derive bawaan compiler tidak diperiksa.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D425. Kode antar-task di runtime diperiksa dalam setiap urutan thread
+- **Konteks:** bangun, tidur, pembatalan dan hitungan referensi antar-thread
+  hanya salah dalam urutan yang jarang terjadi. Tiga balapan yang diperbaiki
+  2026-12-29 ditemukan dengan membaca, bukan oleh test. `docs/plan-model.md`
+  memeriksa desainnya, bukan kode Rust-nya.
+- **Yang dibuat:** `scripts/loom.py` menjalankan kode runtime yang sebenarnya
+  dengan `loom`, dalam setiap urutan thread yang diizinkan model memori.
+  - `src/sync.rs` memberi kunci, atomik dan jam: milik Rust, atau milik
+    `loom` dengan fitur `loom`. Tidak ada build Hex yang menyalakan fitur
+    itu; daftar lisensi dan dependency-nya tetap sama.
+  - Model ada di `src/models/`, satu file per modul: scheduler, reactor,
+    task, scope, `Channel`, `Shared`, gate, hitungan objek, nilai yang
+    dihitung sekali, dan koneksi.
+  - Task dan objek yang sudah berakhir tetap di memori dengan tanda, jadi
+    bangun yang terlambat atau pemakaian sesudahnya menjadi kegagalan.
+  - `scripts/loom.py weaken` melemahkan setiap atomik satu per satu menjadi
+    `Relaxed` dan menyebut model yang melihatnya. Tidak dijalankan CI.
+- **Yang diperbaiki di runtime:** dua urutan memori yang terlalu lemah. Bangun
+  kedua bisa hilang saat task sedang menuju tidur, dan nilai lama `Shared`
+  bisa dibebaskan saat masih dibaca. Keduanya salah menurut model memori;
+  belum pernah terlihat di program.
+- **CI:** `.github/workflows/loom.yml`, di push ke `main` dan pull request yang
+  menyentuh runtime.
+- **Batas:** sebagian model membatasi berapa kali thread saling menyela, dan
+  menyebut batasnya. `Arc` milik Rust, deque `crossbeam` dan poll `mio`
+  dipercaya. Loop pemantau scheduler tidak dijalankan, hanya satu lihatannya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+  Workflow-nya belum pernah berjalan di GitHub.
+
+## [2026-12-29] D426. Aturan inti Hex dibuktikan di Lean
+- **Konteks:** aturan tipe Hex hanya tertulis sebagai kalimat di reference dan
+  sebagai kode di compiler. Celah yang pernah ada (`let` yang generik padahal
+  nilainya memegang `Shared`) baru ketahuan dari program yang salah. Test tidak
+  bisa mengatakan bahwa celah lain tidak ada di aturannya.
+- **Yang dibuat:** folder `proof/`, proyek Lean 4 tanpa dependency (juga tanpa
+  Mathlib), dengan dua bagian:
+  1. Tipe. Program yang diberi tipe oleh aturan tidak pernah macet, dan tidak
+     ada closure yang memakai variabel setelah bloknya selesai. Isinya fungsi,
+     `let` generik, variant dan `switch`, rekursi, `Shared`, `let mut`,
+     closure yang mengubah variabel, array, dan `return`. Tiga aturan yang
+     dilonggarkan masing-masing punya program yang macet.
+  2. Hitungan referensi. Program yang diberi `inc` dan `dec` menurut aturan
+     `rc.rs` tidak pernah memakai objek yang sudah dibebaskan, tidak
+     meninggalkan objek, dan hasilnya sama seperti kalau setiap perubahan
+     membuat salinan.
+- **Mengapa hitungan referensi, bukan task:** bagian pertama menyalin array
+  setiap kali diubah. Hex mengubahnya di tempat kalau hitungannya 1, dan itu
+  hanya benar kalau hitungannya benar. Jadi janji "sama seperti salinan" baru
+  lengkap dengan bagian kedua.
+- **Pengaman:** `proof/check.sh` gagal kalau ada `sorry` atau aksioma selain
+  `propext`, `Classical.choice` dan `Quot.sound`.
+  `.github/workflows/proof.yml` menjalankannya kalau `proof/` berubah.
+  `crates/hex-types/tests/core_proof.rs` memberi program yang sama ke type
+  checker.
+- **Beda dengan Hex:** tidak ada celah yang ditemukan. Di beberapa tempat Hex
+  menolak lebih banyak dari yang perlu, dan `recheck.rs` memeriksa sedikit
+  lebih longgar daripada `check.rs`. Daftarnya di `proof/README.md`.
+- **Batas:** yang dibuktikan aturannya, bukan compiler-nya. Kedua bagian belum
+  disambung dengan teorema. Di luar bukti: task, trait, record, `float`, apa
+  yang dilepas saat panic, loop di bagian hitungan referensi, dan penghematan
+  di `rc.rs` (`reuse`, `specialize`, `lend_reads`). Daftar lengkapnya di
+  `proof/README.md`.
+- **Yang perlu dijaga:** kalau aturan tipe di `recheck.rs` atau `escape.rs`,
+  atau aturan `inc` dan `dec` di `rc.rs` berubah, `proof/` ikut diperiksa.
+  Tidak ada mesin yang mencocokkan keduanya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`. Workflow-nya
+  belum pernah berjalan di GitHub.
+
+## [2026-12-29] D427. Nilai top-level yang dibaca sebelum dihitung
+- **Konteks:** nilai top-level dihitung menurut urutan teks, dan modul yang
+  dipakai lebih dulu (D15). Nama yang dideklarasikan di bawah tidak dikenal,
+  jadi pembacaan terlalu awal lewat nama tidak mungkin. Tetapi `impl` dan
+  derive berjalan di tempat trait-nya dipakai, tanpa disebut di sana. `let
+  early = Go.go(3)` di atas `let later = ...` yang dibaca `impl Go for int`
+  membaca referensi null (segfault), atau angka 0 yang sesudahnya 42.
+- **Opsi:** (a) error yang menunjuk kedua nilai; (b) compiler mengurutkan ulang
+  nilainya; (c) nilai dihitung saat pertama kali dibaca.
+- **Yang dibuat:** (a). `crates/hex-codegen/src/order.rs` mengikuti setiap nilai
+  lewat semua fungsi yang mungkin ia jalankan. (b) mengubah urutan efek yang
+  ditulis pengguna, dan (c) menambah cek di setiap pembacaan.
+- **Batas:** fungsi yang hanya disimpan dianggap mungkin dipanggil, jadi
+  sebagian program yang sebenarnya benar juga ditolak. Tidak ada satu pun di
+  1.549 program repo ini yang ditolak karenanya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D428. Stack overflow di fungsi dengan frame besar
+- **Konteks:** setiap fungsi mengecek di awalnya bahwa masih ada 64 KB stack
+  (D46). Fungsi yang frame-nya sendiri lebih besar dari itu (ribuan nilai hidup
+  sekaligus, atau fungsi Rust yang rekursif) melewati cek itu dan menyentuh
+  penjaga di bawah stack: bus error tanpa pesan, dan stdout yang masih di
+  buffer hilang. Frame di atas 1 MB bahkan bisa melompati penjaganya dan
+  menulis di stack task lain; itu belum pernah terlihat, tetapi tidak ada yang
+  mencegahnya di macOS dan Linux.
+- **Yang dibuat:**
+  - Frame di atas 64 KB menyentuh stack setiap 64 KB sebelum dipakai, di
+    Cranelift dan LLVM. Sebesar apa pun, ia pasti menyentuh penjaga.
+  - Runtime menangkap SIGSEGV dan SIGBUS di stack cadangan setiap worker. Kalau
+    alamatnya di penjaga stack task yang sedang berjalan, ia menulis isi stdout,
+    `panic: stack overflow`, dan keluar dengan 101. Fault lain tetap seperti
+    sebelumnya.
+- **Yang berbeda dari D46:** seluruh program berakhir, bukan hanya task-nya,
+  karena tidak ada frame yang bisa di-unwind dari sana.
+- **Opsi lain:** ukuran frame dibaca setelah kode dibuat, lalu fungsi itu diberi
+  pembungkus yang mengecek ukuran sebenarnya. Panic-nya lalu tetap milik task,
+  dengan kompilasi kedua di kedua backend untuk kasus yang sangat jarang.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D429. Yang ditemukan serangan ke runtime
+- **Konteks:** satu putaran serangan ke runtime (task, scope, stack, database,
+  library Rust) menemukan program biasa yang berakhir dengan bus error, dua
+  program SQLite yang tidak pernah selesai, dan satu kebocoran yang tidak
+  disebut spec. Tidak ada nilai yang salah atau memori yang rusak.
+- **Yang dibuat:**
+  - **Library dengan frame besar atau rekursi** berjalan di stack worker
+    (`blocking::with_room`), bukan di stack task yang mungkin tinggal 64 KB:
+    kompilasi `Regex`, `Toml`, `Compress` dan jabat tangan TLS. Yang diperiksa:
+    50 fungsi stdlib dipanggil di setiap jarak dari ujung stack, dengan kedua
+    backend; semuanya selesai atau panic `stack overflow` di task-nya.
+  - **Kedalaman dibatasi** kalau library-nya rekursif menurut isi masukan:
+    grup regex 250 (batas crate-nya juga; lebih dari itu `Error`), nilai TOML
+    yang ditulis 500 (lebih dari itu panic; yang dibaca sudah 80).
+  - **Membatalkan scope** memakai daftar, bukan panggilan per scope: scope
+    bisa bersarang sebanyak jumlah task.
+  - **SQLite:** transaksi menunggu giliran menulis sebagai task, di luar
+    panggilan yang memakai thread. Dulu setiap yang menunggu memegang satu
+    thread, jadi dengan 60 transaksi sekaligus yang sedang menulis tidak
+    mendapat thread untuk selesai. Menunggu bisa dibatalkan, dan menjadi
+    `Error` setelah 30 detik tanpa giliran yang bergerak. Hal yang sama untuk
+    satu-satunya koneksi database di memori: perintah lewat `db` di dalam
+    transaksinya sendiri dulu menunggu selamanya. Yang di depan antrean
+    dibangunkan untuk mencoba lagi, dan paling lambat setiap 0,5 ms satu
+    diserahkan langsung: menyerahkan setiap koneksi membuat 100 task yang
+    membaca lewat 8 koneksi hampir tiga kali lebih lambat.
+- **Spec:** `Channel` yang dikirimi ujungnya sendiri juga membuat siklus dan
+  bocor, sama seperti `Shared`; kalimat di `overview.md` hanya menyebut
+  `Shared`. Kalimatnya yang diperbaiki, bukan bahasanya: melarangnya butuh
+  aturan tipe baru, dan bocornya tetap aman untuk memori.
+- **Yang bisa diubah Damaera:** angka 250, 500 dan 30 detik, dan apakah TOML
+  yang terlalu dalam sebaiknya `Error` (perlu varian baru di
+  `stringifyError`) daripada panic.
+- **Batas:** paket `turso` di luar repo ini menyalin antrean lama SQLite, jadi
+  kemungkinan punya masalah yang sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D430. Transaksi yang dibuka atau diakhiri oleh statement
+- **Konteks:** `db->Sql.execute("begin", [])`, atau teks `begin; ...; commit`
+  yang gagal di tengah, mengembalikan koneksinya ke pool dengan transaksi
+  masih terbuka. Task lain yang lalu mendapat koneksi itu menulis dan mendapat
+  `Ok`, dan tulisannya hilang saat program selesai (SQLite), atau semua
+  statement-nya ditolak (Postgres). Sebaliknya, setelah statement yang
+  mengakhiri transaksi dari dalam (`commit`, `rollback`, atau `insert or
+  rollback` yang gagal di SQLite), statement berikutnya dalam transaksi itu
+  tersimpan satu per satu.
+- **Yang dibuat:** setelah setiap statement, driver melihat apakah transaksi
+  masih terbuka (`sqlite3_get_autocommit`, `ReadyForQuery`). Di luar
+  `Sql.transaction`, transaksi yang tertinggal di-rollback dan statement-nya
+  menjadi `Error`. Di dalamnya, statement yang mengakhiri transaksi dan semua
+  yang sesudahnya menjadi `Error`.
+- **Opsi lain:** seperti node-postgres, yang membiarkannya dan hanya menulis di
+  dokumentasi bahwa transaksi tidak boleh lewat pool.
+- **Batas:** keadaan lain yang menempel di koneksi (`set`, `pragma`, tabel
+  sementara, `listen`) tetap menempel, seperti di pool lain. Driver di luar
+  repo ini (`turso`) harus menjaganya sendiri.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D431. Server dan pembatalan
+- **Konteks:** spec: pembatalan sampai ke task lain dalam satu `Task.scope`, dan
+  berlaku di titik tunggu. `Http.serve`, `Net.serve` dan `Tls.serve` memakai
+  scope sendiri di luar scope task-nya, jadi `Task.timeout` di sekelilingnya
+  tidak pernah kembali, dan panic di samping server (`Task.both`) tidak pernah
+  tampil. Hal serupa di `hex test`: cek yang gagal di satu task tidak
+  membatalkan task di sampingnya, dan `hex test` menggantung tanpa pesan.
+- **Yang dibuat:** scope server ada di dalam scope task-nya. Saat dibatalkan,
+  server berhenti menerima koneksi, koneksi yang menunggu ditutup, dan handler
+  yang berjalan dibatalkan di titik tunggu berikutnya; `serve` menunggu mereka
+  paling lama `graceTime` (10 detik). SIGTERM tetap seperti dulu: permintaan
+  yang berjalan boleh selesai. Cek yang gagal membatalkan scope-nya seperti
+  panic.
+- **Akibat lain:** handler ada di dalam scope yang memanggil `serve`, jadi
+  `Env.withVars`, `Time.withFixed` dan `Log.collect` di sekelilingnya berlaku
+  juga untuk handler, seperti untuk task lain yang dimulai di dalamnya.
+- **Opsi lain:** permintaan yang berjalan boleh selesai juga saat dibatalkan;
+  tetapi `Task.timeout` lalu bisa molor 10 detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D432. Batas terhadap server yang diam atau jahat
+- **Konteks:** D121 menjanjikan bahwa `Http.fetch` tanpa `~timeout` tidak
+  menunggu selamanya dan tidak membaca lebih dari 64 MB. Tidak dijaga: membuka
+  koneksi (server yang tidak menjawab handshake TLS), mengirim body (server
+  yang tidak membaca), dan body terkompresi (1 KB menjadi 600 MB). Koneksi yang
+  disimpan hanya ditutup oleh permintaan ke host yang sama, jadi program yang
+  memanggil banyak host kehabisan descriptor.
+- **Yang dibuat, `Http.fetch`:**
+  - membuka koneksi paling lama 300 detik, dan body yang dikirim tidak boleh
+    berhenti lebih dari 300 detik;
+  - batas 64 MB berlaku untuk body sesudah dibuka, dan paling banyak 5 encoding
+    bertumpuk, seperti undici;
+  - koneksi yang tidak dipakai selama 4 detik ditutup, HTTP/2 juga, dan yang
+    disimpan paling banyak seperdelapan dari descriptor yang boleh dibuka
+    (16 sampai 1024);
+  - koneksi HTTP/2 yang menganggur diperiksa dulu sebelum dipakai; kalau server
+    menutupnya, permintaan dikirim di koneksi baru. Kalau koneksi putus sebelum
+    ada jawaban, hanya metode yang boleh diulang (RFC 9110 §9.2.2) yang diulang,
+    seperti di HTTP/1.1;
+  - permintaan lain ke host yang sama menunggu koneksi pertama paling lama satu
+    detik, lalu membuka koneksinya sendiri.
+- **Yang dibuat, `Postgres`:** server yang memulai SCRAM tanpa memberi buktinya
+  ditolak; paling banyak 10 juta putaran SCRAM (Postgres memakai 4096);
+  `COPY ... FROM STDIN` menjadi `Error` karena driver tidak mengirim data; sampai
+  65535 argumen, dan lebih dari itu `Error`.
+- **Opsi lain:** batas-batas itu menjadi argumen `fetch`; bisa ditambah nanti
+  tanpa mengubah yang ada.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D433. Tempat yang tidak bisa ditinggalkan dengan `return`, `try`, `break`
+- **Konteks:** serangan putaran ketiga: tiga tempat dicek sebagai bagian dari
+  kode di sekelilingnya, tetapi dijalankan di tempat lain, sehingga nilai
+  bertipe lain dibaca sebagai alamat dan program rusak. Spec tidak menyebutnya.
+- **Yang dibuat:**
+  - default parameter (`~k=...`): `return`, `try`, `break` dan `continue`
+    adalah error compile. Default hanya memberi nilai parameter;
+  - kondisi `while`: `break` dan `continue` adalah error compile. Kepala `for`
+    dihitung sekali dan tetap bagian dari loop di luarnya;
+  - lambda `Query`: `return` dan `try` adalah error compile, karena lambda itu
+    menjadi SQL dan tidak pernah berjalan.
+  Di dalam fungsi atau loop yang ditulis di tempat-tempat itu, semuanya tetap
+  boleh.
+- **Juga ditutup, tanpa perubahan spec:** `Shared.modify` hanya bisa dipanggil
+  langsung (bukan sebagai nilai), `panic(_)` tidak dianggap berhenti, dan fungsi
+  lokal generik yang membaca `let mut` ditolak dengan pesan, bukan internal
+  error. Di `impl` untuk tipe berparameter dan di derive, nilai trait (`let
+  zero: self`) harus berupa fungsi, konstruktor atau literal, seperti binding
+  generik lain (D21.8), dan tidak boleh memakai dirinya sendiri; dulu compiler
+  memberi internal error atau kehabisan stack.
+- **Opsi lain:** `return` di default keluar dari fungsi luarnya; tetapi default
+  dihitung di dalam panggilan, sesudah fungsi luarnya mungkin selesai.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D434. Tanggal, teks ber-NUL, dan bilangan di `Query` untuk SQLite
+- **Konteks:** SQLite menyimpan `Date.t` sebagai teks ISO 8601. Tahun di luar 0
+  sampai 9999 ditulis dengan tanda, dan terurut sebelum angka, jadi filter dan
+  urutannya salah tanpa pesan. `length` dan `substr` berhenti di karakter NUL.
+- **Yang dibuat:** tanggal di luar tahun 0 sampai 9999 menjadi `Error` saat query
+  dijalankan, sebagai argumen maupun isi baris; `startsWith` dan `endsWith`
+  membandingkan byte; literal dengan NUL menjadi parameter, dan default kolom
+  dengan NUL ditolak saat compile.
+- **Dibiarkan, dan ditulis di spec:** `int` yang meluap di dalam SQL menjadi
+  `Error` di Postgres dan `float` di SQLite, sedangkan Hex panic.
+- **Opsi lain:** menyimpan tanggal sebagai bilangan; mengubah format kolom yang
+  sudah ada dan tidak terbaca oleh fungsi tanggal SQLite.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D435. `self.arguments` dan nama skema tipe generik
+- **Konteks:** `page<int>` dan `page<string>` berbagi satu skema `page` di dokumen
+  OpenAPI, dan `page<page<int>>` menunjuk dirinya sendiri. Derive tidak punya cara
+  mengetahui dengan tipe apa sebuah tipe dipakai.
+- **Yang dibuat:** `self.arguments` di dalam derive, seperti `<int>`, atau teks
+  kosong untuk tipe tanpa parameter. Skema bernama `page_int`, `page_string`,
+  dan untuk tipe buatan sendiri dengan modulnya: `page_Note.tag`.
+- **Opsi lain:** `self.name` memuat argumennya; itu mengubah derive yang sudah
+  ada, seperti nama tabel.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D436. Pembaca yang memberi giliran, dan tempat koneksi HTTP/2
+- **Konteks:** klien yang mengirim tanpa jeda menahan worker selamanya: pembaca
+  WebSocket dan HTTP/2 baru menunggu kalau tidak ada yang bisa dibaca, dan hanya
+  saat menunggu task lain berjalan serta pembatalan dan tenggat terlihat. Handler
+  HTTP/2 tetap berjalan sesudah kliennya pergi, sementara tempat koneksinya sudah
+  bebas. Panggilan berkas yang menunggu giliran tidak bisa dibatalkan.
+- **Yang dibuat:**
+  1. Baca dan tulis soket di runtime mengurangi jatah task yang sama dengan kode
+     Hex (D30): 250 per panggilan sistem ditambah satu per 8 byte. Saat habis,
+     task lain berjalan, lalu pembatalan dan tenggat dicek.
+  2. Koneksi HTTP/2 memegang tempatnya sampai semua handler-nya selesai. Handler
+     tidak dibatalkan saat klien pergi, sama seperti HTTP/1.1.
+  3. Panggilan yang masih menunggu giliran batal bersama task-nya. Export
+     `blocking` dari task yang sudah dibatalkan langsung dijalankan kalau
+     kodenya membatalkan sesuatu (`Task.steady`), seperti rollback sebuah
+     driver. Kode lain ikut antre, lalu batal: task yang belum melihat
+     pembatalannya mengambil worker terakhir yang menjalankan task.
+  4. Data deflate yang menyalin dari sebelum awalnya adalah `InvalidData`.
+     `miniz_oxide` tidak memeriksa jaraknya, jadi awal data dibuka dua kali kalau
+     32 KB pertama hasilnya berisi byte nol.
+- **Masih terbuka:** batas handler untuk seluruh server (sekarang tempat koneksi
+  kali 256).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-29] D437. SQLite: nama kolom yang tidak ada, NaN, dan pembagian dengan nol
+- **Konteks:** SQLite menganggap `"nama"` sebagai teks kalau tidak ada kolom
+  bernama itu, jadi kueri ke tabel yang migrasinya belum dijalankan memberi nama
+  kolomnya sebagai isi di setiap baris, tanpa pesan. NaN disimpannya sebagai
+  NULL, dan pembagian dengan nol juga NULL.
+- **Yang dibuat:** pilihan SQLite yang membaca `"nama"` sebagai teks dimatikan
+  untuk kueri dan untuk DDL (skema lama yang memakainya tetap terbaca), juga di
+  `Sql.execute`; dan argumen NaN adalah `Error`, juga di `Sql.execute`. Migrasi
+  yang sudah ditulis tidak berubah.
+- **Dibiarkan, dan ditulis di spec:** pembagian dengan nol adalah `Error` di
+  Postgres dan NULL di SQLite, yang tidak punya cara mudah untuk menolaknya;
+  dan cek `@maxLength` di SQLite menghitung sampai `\0`, karena `length`
+  berhenti di sana. Cek yang juga menolak `\0` bisa ditulis, tetapi setiap
+  skema SQLite yang sudah ada lalu perlu migrasi yang menulis ulang tabelnya.
+- **Opsi lain:** menyimpan NaN sebagai NULL seperti pustaka SQLite di JS; tetapi
+  `None` dan NaN lalu tidak terbedakan, dan kolom wajib gagal dengan pesan lain.
+- **Akibat:** SQL tulisan tangan yang memakai `"teks"` untuk teks sekarang error
+  di SQLite; teks ditulis `'teks'`. Paket Turso punya sambungan sendiri dan
+  belum berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D438. Yang terjadi pada hasil dan program anak saat tugas dibatalkan
+- **Konteks:** `Task.scope` yang tugas-tugasnya dibatalkan kembali seolah
+  semuanya selesai, jadi `Task.timeout` di sekelilingnya memberi `Ok`.
+  `Process.run` yang dibatalkan saat programnya baru dijalankan membiarkan
+  program itu hidup. Dan pembacaan yang sudah mendapat datanya tepat saat
+  waktunya habis membuang data itu tanpa pesan.
+- **Yang dibuat:** lingkup yang tugasnya terpotong ikut berhenti; `Process.run`
+  menjalankan dan menunggu programnya dalam satu panggilan, dan mematikannya
+  kalau tidak selesai; `Process.wait` yang dibatalkan menyimpan keluaran yang
+  sudah dibaca untuk `wait` atau `read` berikutnya; dan pembacaan (`Net`, `Tls`,
+  `Dgram`, `File`, `Process`, `Http.WebSocket`) serta `Net.Server.accept` dan
+  `Process.spawn` yang berhasil memberi hasilnya walaupun tugasnya dibatalkan:
+  tugas itu berhenti di titik berikutnya.
+- **Opsi lain:** `Process.spawn` juga mematikan programnya saat pegangannya
+  dilepas. Tidak dibuat, karena spec dan Node membiarkannya hidup.
+- **Akibat lain di perbaikan yang sama:** `Http.fetch` membaca jawaban sambil
+  mengirim, dan jawaban yang selesai sebelum permintaannya terkirim semua
+  menutup sambungannya, seperti `fetch` di Node; server menunggu klien yang
+  masih mengirim paling lama lima detik sesudah menjawab 413; program anak
+  tidak lagi mewarisi port server.
+- **Pertanyaan terpisah:** tabel stdlib menyebut file sementara dan pengawasan
+  folder untuk `Fs`, tetapi `Fs` tidak punya keduanya. Usulan: hapus dari tabel
+  untuk v0.1, sesuai D389 (isi stdlib cukup yang sekarang).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D439. Penjaga pola, `@deriving(From)`, dan `try` di file tipe `opaque`
+- **Konteks:** tiga hal yang tidak disebut spec, dan compiler menjawabnya
+  berbeda-beda menurut tempatnya.
+- **Yang dibuat:**
+  1. Penjaga (`if` sesudah pola) ditanya sekali, dengan nama dari alternatif
+     pertama yang cocok. Sebelumnya setiap alternatif yang cocok ditanya, jadi
+     penjaga yang punya efek bisa berjalan dua kali.
+  2. `@deriving(From)` ditolak kalau dua konstruktor membungkus tipe yang bisa
+     sama, misalnya `A('a) | B(string)`: tidak ada satu jawaban untuk `string`.
+     Sebelumnya konstruktor pertama dipakai tanpa pesan.
+  3. `try` di dalam file sebuah tipe `opaque` mengubah error menurut tipenya,
+     sama seperti di file lain. Isi tipe itu baru dilihat kalau menurut tipenya
+     tidak ada `From` yang cocok.
+- **Opsi lain:** (1) setiap alternatif dicoba lagi saat penjaganya gagal, seperti
+  Rust. Yang dipilih mengikuti OCaml dan ReScript.
+- **Akibat:** `| Pair(x, _) | Pair(_, x) if x > 0` untuk `Pair(0, 1)` sekarang
+  lanjut ke kasus berikutnya. Untuk mencoba keduanya, tulis dua kasus.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D440. Nama crate native, nama tipenya, dan `impl` di file tes
+- **Konteks:** dua crate native dengan `name` yang sama dalam satu program
+  memakai simbol yang sama, jadi fungsi crate yang satu dipanggil untuk yang
+  lain tanpa pesan. Tipe Rust bernama `Float` atau `Int` menjadi `float` dan
+  `int` di Hex dan menutupi tipe bawaan. Dan `impl` di file `.test.hex` untuk
+  tipe atau trait di file itu sendiri ditolak.
+- **Yang dibuat:** `hex build` menolak dua crate native dengan satu nama;
+  menolak tipe Rust yang namanya menjadi tipe bawaan, dan tipe atau field yang
+  namanya menjadi kata kunci Hex; menolak `#[cfg]` pada field atau case; dan file
+  tes dihitung sebagai modulnya untuk aturan letak `impl`.
+- **Opsi lain:** nama paket Hex ikut di dalam simbol, supaya dua paket boleh
+  memakai nama crate yang sama. Itu mengubah `hex-ffi` dan pustaka jadi yang
+  sudah diterbitkan, jadi tidak untuk v0.1.
+- **Akibat:** contoh di dokumentasi memakai `native` sebagai nama folder; paket
+  yang juga menamai crate-nya `native` akan bentrok dengan paket lain yang
+  begitu. Usulan: crate dinamai menurut paketnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D441. Nama variabel untuk field di `Env.load`
+- **Konteks:** `Env.load` hanya menemukan field camelCase biasa. `pool_size`,
+  `databaseURL`, `type_` dan field dengan `@Json.key` selalu dilaporkan
+  "missing" walaupun variabelnya ada, dan aturan `Validate` yang gagal menyebut
+  variabel yang salah. Angka dengan `@Json.string` tidak bisa dibaca dari
+  variabel maupun formulir.
+- **Yang dibuat:** nama variabel dihitung dari kunci JSON field itu, per kata:
+  `databaseUrl`, `databaseURL` dan `database_url` semuanya `DATABASE_URL`;
+  `@Json.key("appPort") port` adalah `APP_PORT`. Pesan error memakai hitungan
+  yang sama. Angka dengan `@Json.string` dibaca seperti angka biasa.
+- **Di perbaikan yang sama:** `@deriving(Flag)` menolak dua field yang salah
+  satunya mematikan yang lain (`cache: bool` dan `noCache`), karena `--no-cache`
+  tidak bisa berarti keduanya; kolom `i64` ditolak di tipenya dengan saran
+  `int`; dan `Compress.brotliDecompress` menolak format "large window", seperti
+  Node.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D442. Urutan langkah migrasi, dan nama yang bentrok di database
+- **Konteks:** beberapa migrasi yang sah ditolak database (default bersama
+  tipenya, kunci yang dirujuk tabel lain, nama index yang pindah tabel), dan satu
+  menghapus semua baris tanpa pesan: tabel SQLite yang semua kolomnya diganti.
+- **Yang dibuat:**
+  1. Urutannya selalu: hapus yang memakai nama lama, ganti nama, lalu tambah yang
+     baru, dengan rujukan (`references`) paling akhir. Ini mengganti butir 7 di
+     rincian `hex db` (D189).
+  2. Baris selalu disalin saat tabel SQLite dibangun ulang, juga kalau tidak ada
+     kolom lama yang tersisa; `@autoIncrement` di tabel Postgres yang sudah
+     berisi melanjutkan dari angka terbesar.
+  3. Dua constraint, index atau tabel yang mendapat nama sama di database adalah
+     error compile, begitu juga nama yang dipesan (`hex_migrations`, `hex_push`,
+     `__hex_…`, `sqlite_…`, kolom sistem Postgres seperti `xmin`).
+  4. `--rename` ke nama yang sudah dipakai ditolak, dan kolom SQLite yang
+     menjadi kunci ditolak kalau berisi NULL.
+- **Akibat:** database Postgres yang sudah punya dua constraint bentrok menyebut
+  yang kedua `…_key1`; nama itu mungkin perlu disunting tangan di file
+  migrasinya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D443. Ganti tipe yang tidak terlihat oleh SQLite
+- **Konteks:** `snapshot.json` hanya menyimpan tipe database. SQLite memakai satu
+  tipe untuk `int` dan `bool`, dan satu untuk `string`, tanggal, uuid dan varian.
+  Jadi `int` menjadi `bool`, atau `string` menjadi `Date.t`, tidak menghasilkan
+  migrasi, dan nilai lama baru gagal dibaca saat program berjalan. Sekarang hanya
+  ketahuan kalau default atau check kolom lamanya menunjukkan isinya.
+- **Usulan:** satu kunci tambahan per kolom SQLite di `snapshot.json` dan
+  `hex_push`, `"holds": "int"` (atau `bool`, `string`, `uuid`, `date`,
+  `variant`). `hexSnapshot` tetap 1: compiler lama mengabaikan kunci itu.
+- **Yang perlu dijawab:**
+  1. Kapan file lama mendapat kunci itu? Usulan: langsung di `hex db generate`
+     berikutnya, bukan menunggu migrasi baru.
+  2. Apa isi migrasinya, karena tabelnya sendiri tidak berubah? Usulan: file
+     berisi komentar, tempat orang menulis pengubahan nilainya.
+- **Status:** terbuka, menunggu jawaban Damaera.
+
+## [2026-12-30] D444. Halaman, `PageTest`, target fuzz, dan file di memori mengikuti yang ditirunya
+- **Konteks:** beberapa bagian stdlib berbeda dari browser, dari disk, atau dari
+  tipenya sendiri: teks di dalam `<script>` bisa menutup elemennya, teks CSS
+  dengan kurung terbuka menelan aturan sesudahnya, `PageTest` mengirim formulir
+  yang tidak dikirim browser, dan `Fs.withMemory` menerima yang ditolak disk.
+- **Yang dibuat, dan perlu disetujui:**
+  1. Masukan fuzz disimpan dengan nama field di Hex, bukan kunci JSON-nya.
+     Masukan yang sudah tersimpan untuk tipe dengan `@Json.key` perlu diganti
+     namanya. `Flag.parse` juga tidak lagi lewat `Json` milik record-nya.
+  2. Satu file di memori paling besar 1 GiB; menulis lebih jauh adalah `Error`.
+  3. `Fs.withMemory` panic kalau satu path di map-nya ada di dalam file lain.
+  4. Kurung atau tanda kutip yang dibiarkan terbuka di teks CSS ditutup di
+     akhir teks itu, bukan ditolak.
+  5. Di `PageTest`, tindakan pada field yang `disabled`, `fill` pada yang
+     `readonly`, dan memilih opsi yang `disabled` adalah kegagalan.
+  6. `PageTest.submit` bekerja seperti `requestSubmit()` di JavaScript, tanpa
+     tombol. Menekan Enter di browser mengirim tombol bawaannya.
+  7. `Http.test` menjawab 500 untuk jawaban yang tidak bisa dikirim server, dan
+     tanpa isi untuk `HEAD`, 204 dan 304.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D445. Build release: argumen tanpa register tidak lewat stack
+- **Konteks:** fungsi Hex di build release memanggil dengan `tailcc`, yang
+  membuat fungsi yang dipanggil membuang argumennya sendiri dari stack. Kalau
+  fungsi itu berhenti karena `panic` atau dibatalkan, tabel pembongkaran stack
+  tidak tahu berapa yang sudah dibuang, jadi program berhenti dengan
+  `SIGSEGV` atau membaca memori yang salah. Ini kena setiap fungsi dengan
+  argumen lebih banyak dari register: 8 bilangan bulat di arm64, 6 di x86-64.
+- **Yang dibuat:** argumen tanpa register ditulis pemanggil ke memori milik
+  thread (`task::ARGS`, 8.192 tempat), dan dibaca fungsi yang dipanggil di awal
+  sekali, sebelum ia memanggil apa pun. Stack tidak pernah berisi argumen.
+- **Akibatnya:** fungsi dengan lebih dari 8.192 argumen ditolak saat build.
+  Panggilan dengan argumen yang muat di register tidak berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D446. Kolom `Date.t` di Postgres menyimpan milidetik
+- **Konteks:** `now()` Postgres punya mikrodetik, sedangkan `Date.t` milidetik.
+  Kolom yang diisi `@defaultNow` dibandingkan dengan mikrodetiknya, tetapi
+  dibaca tanpa itu. Jadi `filter(m => m.at == row.at)` tidak menemukan barisnya
+  sendiri, dan `m.at > row.at` menemukannya: halaman sesudah satu baris
+  mengulang baris itu. Di SQLite dan di array tidak begitu.
+- **Yang dibuat:** tipe kolomnya `timestamptz(3)` (sebelumnya `timestamptz`),
+  sehingga nilai dari `now()` dan dari program lain ikut dibulatkan.
+- **Database lama:** `snapshot.json` mencatat tipe kolom, jadi `hex db generate`
+  berikutnya menulis `alter table ... type timestamptz(3)` untuk setiap kolom
+  tanggal, dengan nilai seperti yang selama ini terbaca. Postgres menulis ulang
+  tabelnya dan menguncinya selama itu.
+- **Pilihan lain:** memotong mikrodetik di setiap perbandingan (indeks kolomnya
+  tidak terpakai), atau hanya di `default` (nilai dari program lain tetap salah).
+- **Yang perlu dijawab:** cukupkah migrasi otomatis itu, atau perlu catatan
+  khusus di pengumuman rilis karena tabel besar terkunci selama ditulis ulang?
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D447. Record di dalam `Some`, `Ok`, array, dan tuple memakai tipe yang diharapkan
+- **Konteks:** dua tipe record boleh punya field yang sama. `let a: step = {x: 1,
+  y: 1}` memilih `step`, tetapi `let a: option<step> = Some({x: 1, y: 1})`,
+  `Ok({x: 1, y: 1})` di fungsi yang mengembalikan `result<step, string>`, dan
+  isi `array<step>` atau tuple ditolak dengan "cannot tell which record type this
+  is", padahal tipenya sudah ditulis. Spec bagian 7 menyebut aturan ini untuk
+  konstruktor (`Some(Center)`), tidak untuk record.
+- **Yang dibuat:** record mengikuti aturan konstruktor (D331, D367): isi
+  konstruktor, elemen array, dan tempat di tuple memakai tipe yang diharapkan di
+  situ. Tanpa tipe yang diharapkan, record dicari dari fieldnya seperti dulu.
+- **Pilihan lain:** tetap menolak, dan meminta `let x: step = {...}` lebih dulu.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D448. UUID di query dibandingkan sebagai teksnya
+- **Konteks:** kolom `@uuid` adalah `string` di Hex dan `uuid` di Postgres. Di
+  Postgres `u.id == teks` menjadi `Error` kalau `teks` bukan UUID, misalnya dari
+  alamat `/users/abc`, dan UUID berhuruf besar dianggap sama. Di SQLite dan di
+  array string itu tidak sama dengan UUID mana pun.
+- **Yang dibuat:** string dari program diperiksa dulu di SQL
+  (`case when $1 ~ '^[0-9a-f]{8}-...$' then $1::uuid end`). Kuncinya tetap
+  dibandingkan sebagai `uuid`, jadi indeksnya tetap dipakai. Kolom teks yang
+  dibandingkan dengan kolom UUID, di luar `Query.find`, memakai teks dari UUID
+  itu. `Query.insert` dan `Query.update` dengan string yang bukan UUID tetap
+  `Error`, karena tidak ada yang bisa disimpan.
+- **Akibatnya:** SQL untuk Postgres lebih panjang di setiap pencarian lewat
+  UUID. Lama satu pencarian tidak berubah di atas derau pengukuran.
+- **Pilihan lain:** tetap `Error` (program harus memeriksa sendiri), atau tipe
+  `Uuid` sendiri (fitur baru, di luar v0.1).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D449. Pemeriksa kedua di compiler yang dipakai pengguna
+- **Konteks:** pemeriksa kedua (`recheck.rs`, `recount.rs`, `spot.rs`) memeriksa
+  hasil pemeriksa tipe dan pembuat kode dengan cara lain. Sekarang ia hanya
+  menyala di build debug compiler, jadi di semua test dan di fuzzer, dan mati di
+  compiler yang dipasang pengguna (`HEX_RECHECK=1` menyalakannya). Di putaran
+  ke-8 pencarian celah, sepuluh program lolos pemeriksa tipe padahal salah: enam
+  crash, satu membaca alamat sebagai angka, dan tiga memakai trait yang tidak
+  ada. Pemeriksa kedua menolak sembilan di antaranya dengan "internal error"
+  (yang kesepuluh juga, sejak pemeriksaan `where` di tipe konkret ditambahkan).
+- **Biayanya**, dengan `hex` release di laptop: `examples/m7` (`api`) 0,23 menjadi
+  0,25 detik (CPU +9 %), `site/web` 0,51 menjadi 0,69 detik (CPU +18 %), dan
+  `api --release` 0,29 menjadi 0,31 detik (CPU +7 %).
+- **Opsi:** (a) menyala untuk semua, dan `HEX_RECHECK=0` mematikannya; (b)
+  menyala hanya untuk `hex build --release`; (c) tetap seperti sekarang.
+- **Usulan:** (a), paling tidak sampai Hex sudah lama dipakai. Celah di pemeriksa
+  tipe lalu menjadi pesan yang bisa dilaporkan, bukan data yang rusak.
+- **Keputusan (Damaera, 2026-12-30):** (c). Pemeriksa kedua tetap alat untuk
+  mengembangkan Hex: menyala di build debug compiler, di test dan di fuzzer, dan
+  mati di compiler pengguna. Yang jalan di semua build hanya pemeriksaan trait
+  di tipe konkret (D453).
+- **Status:** selesai, tidak ada yang perlu dibuat.
+
+## [2026-12-30] D450. Modul yang bernama sama dengan trait bawaan
+- **Konteks:** `Hash.hex` di paket sendiri tidak pernah terpakai: `Hash.hash(...)`
+  dan `open Hash` selalu berarti trait bawaan `Hash`, tanpa pesan apa pun. Spec
+  (bagian 9) mengatakan modul paket sendiri menutupi yang bawaan, tetapi hanya
+  menyebut modul, bukan trait.
+- **Yang dibuat:** memakai nama itu adalah error yang menyebut filenya dan
+  menyarankan nama lain. Trait bawaan tetap terlihat di setiap file. Berlaku
+  juga untuk dependency dan nama di `[modules]`.
+- **Pilihan lain:** modul paket sendiri menutupi trait itu. Lalu `Hash.hash`
+  berarti modulnya, sedangkan `where 'x: Hash` di file yang sama tetap berarti
+  trait-nya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D451. Giliran di `Channel`, pool database dan antrean runtime
+- **Konteks:** task yang menunggu nilai dari `Channel` dibangunkan, lalu mencoba
+  lagi. Task lain yang sedang berjalan bisa mengambil nilainya lebih dulu, dan
+  yang disalip kembali ke ujung antrean. Pekerjaan yang memakai `Sql.Pool` terus
+  menerus karena itu selalu menang: dengan `max=1`, sebuah permintaan menunggu
+  5,9 dari 6 detik selama pekerjaan itu mengirim 6.000 query.
+- **Yang dibuat:** aturan `Shared` (D321) berlaku juga di sini. Yang disalip
+  kembali ke kepala antrean, dan yang sudah menunggu 1 ms langsung diberi
+  nilainya. Sama untuk pengirim yang menunggu tempat dan untuk antrean di dalam
+  runtime (`gate.rs`). Jam hanya dibaca kalau ada yang disalip.
+- **Biayanya:** bolak-balik lewat `Channel` dan pool dengan 10 koneksi tidak
+  berubah. Pool dengan satu koneksi yang dipakai 8 task tanpa pekerjaan apa pun
+  di dalamnya 25 % lebih lama, karena gilirannya sekarang berpindah.
+- **Pilihan lain:** selalu berurutan ketat; lebih lambat setiap kali ada antrean.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D452. `Http.static` dan file yang tidak bisa dibuka
+- **Konteks:** kalau program kehabisan descriptor, file yang ada dijawab 404,
+  yang boleh disimpan browser dan proxy, tanpa baris di log.
+- **Yang dibuat:** jawabannya 500 dengan baris log `file not served` yang
+  menyebut alasannya. File yang tidak boleh dibaca (`PermissionDenied`) tetap
+  dianggap tidak ada, seperti sebelumnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D453. Trait yang diminta di tipe konkret, dan alias `opaque` di filenya sendiri
+- **Konteks:** di putaran ke-9 pencarian celah, lima program lolos pemeriksa
+  tipe lalu crash. Empat memakai `impl` yang hanya berlaku untuk sebagian tipe
+  (`impl Show for two<int, 'i> where 'i: Hash`) pada tipe yang tidak
+  memenuhinya; satu memakai `for` atas alias `opaque` yang punya `Iterable`
+  sendiri, di filenya sendiri.
+- **Yang dibuat:**
+  1. Bagian pemeriksa tipe yang memutuskan "apakah tipe ini pasti punya trait
+     itu" ditulis ulang sebagai pembuktian tersendiri (`holds.rs`): yang tidak
+     terbukti ditolak. Pencariannya dibatasi, jadi compiler selalu selesai.
+     Program buatan yang butuh lebih dari 10.000 langkah ditolak walau benar.
+  2. Di semua build, juga compiler pengguna, setiap fungsi generik diperiksa
+     sekali lagi di tipe konkretnya saat dibuat menjadi kode mesin. Kalau trait
+     yang dipakai tidak ada, hasilnya error, bukan program yang crash.
+     Bagian lain dari pemeriksa kedua tetap mati di sana (D449).
+  3. Error dari `main` dan dari sebuah test, dan baris `a == b` di contoh
+     dokumentasi, sekarang meminta `Show`.
+  4. Alias `opaque` di filenya sendiri: operator, `${}`, `compare` dan `hash`
+     memakai milik tipe yang diwakilinya, untuk semua tipe (dulu untuk `string`
+     begitu, untuk tuple tidak). `impl` milik alias dipakai kalau nilainya ada
+     di dalam tipe lain, dan oleh `for`. Alias dengan `Eq` sendiri butuh `Ord`
+     dan `Hash` sendiri juga di sana, seperti di file lain.
+  5. Di file itu pula, `Map.t<string, int>` bukan lagi `Map.t<name, int>` kalau
+     `name` punya `Eq` atau `Hash` sendiri. Dulu cocok, dan tidak ada kunci yang
+     bisa ditemukan.
+- **Pilihan lain untuk 4:** `impl` milik alias dipakai juga oleh operator di
+  filenya sendiri. Lebih seragam dengan file lain, tetapi `impl Eq for name`
+  yang ditulis `(a, b) => a == b` lalu memanggil dirinya sendiri tanpa akhir.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D454. Koneksi yang dikembalikan ke pool, `Sql.close` dan `connect_timeout`
+- **Konteks:** tiga hal di `Sql` dan `Postgres` yang tidak ditulis di dokumentasi.
+  1. `Sql.Pool.release` dua kali untuk satu koneksi menaruhnya dua kali di pool:
+     dua task memakai satu koneksi sekaligus, atau `release` menunggu selamanya.
+  2. `Sql.close` pada Postgres membiarkan koneksinya terbuka sampai nilainya
+     dibuang.
+  3. `connect_timeout` di URL hanya berlaku untuk sambungan TCP. Server yang
+     menerima sambungan lalu diam membuat `Postgres.connect` menunggu tanpa akhir.
+- **Yang dibuat:**
+  1. `release` yang kedua, dan `release` dari koneksi yang bukan milik pool itu,
+     adalah `panic` yang menyebut sebabnya.
+  2. `Sql.close` menutup koneksi yang menganggur saat itu juga, dan yang sedang
+     dipakai begitu kembali.
+  3. `connect_timeout` mencakup TLS dan masuk ke database juga.
+- **Pilihan lain untuk 1:** `release` kedua tidak berbuat apa-apa. Kesalahannya
+  jadi tidak terlihat, padahal bagian program yang satu lagi mungkin masih
+  memakai koneksinya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D455. Pamit HTTP/2, `close` WebSocket, dan alias di `Map`, `Query` dan filenya sendiri
+- **Konteks:** temuan putaran kesepuluh yang aturannya tidak ditulis di
+  dokumentasi.
+  1. Koneksi HTTP/2 yang menganggur diberi pamit 60 detik sesudah permintaan
+     terakhir *datang*, lalu ditutup 10 detik kemudian: unduhan yang lambat
+     terpotong, dan permintaan yang berpapasan dengan pamit itu tidak dijawab.
+  2. `Http.WebSocket.close` memotong pesan yang masih dikirim task lain.
+  3. `Map.t<string, int>` masih bisa menjadi `Map.t<name, int>` lewat tipe lain
+     yang menyimpan peta itu, atau lewat `SharedMap`.
+  4. `Query` membandingkan dan mengurutkan kolom menurut nama konstruktornya,
+     walau tipenya punya `Eq` atau `Ord` sendiri: barisnya lain dari lambda yang
+     sama atas array.
+  5. Di filenya sendiri, alias `opaque` sering tidak diterima sebagai tipe yang
+     diwakilinya, misalnya `let s: side = Center`.
+- **Yang dibuat:**
+  1. Waktu menganggur dihitung dari jawaban terakhir. Sesudah pamit, koneksi
+     tetap ada selama masih ada jawaban yang berjalan atau klien masih membaca;
+     batas 10 detik hanya untuk server yang berhenti.
+  2. `close` menunggu pesan yang sedang ditulis. Lima detik untuk klien menutup
+     dihitung dari saat frame `close` keluar.
+  3. Untuk setiap tipe dicari parameter mana yang menjadi kunci di dalamnya, dan
+     di situ alias dengan `Eq` atau `Hash` sendiri tidak cocok dengan tipe yang
+     diwakilinya.
+  4. Membandingkan atau mengurutkan kolom seperti itu adalah error yang
+     menyarankan melakukannya sesudah `Query.all`. `== None` tetap boleh.
+  5. Alias di sana menentukan konstruktor, rekor, dan parameter lambda, dan
+     berlaku di `for i in k to 9`, `~x: alias=?`, `??`, dan `Query`.
+- **Tetap ditolak:** memberikan nilai alias kepada fungsi yang meminta sebuah
+  trait, di filenya sendiri, kalau hanya aliasnya yang punya trait itu dan tipe
+  yang diwakilinya tidak. Di filenya sendiri operator memakai milik tipe yang
+  diwakili, jadi keduanya harus punya. `main` dan test juga tidak boleh
+  mengembalikan alias dari `result`.
+- **Pilihan lain untuk 4:** `Eq` sendiri diterjemahkan ke SQL. Tidak bisa untuk
+  fungsi sembarang.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D456. Alias di file test, variabel tipe yang tak terpilih, dan batas `Sql.Pool`
+- **Konteks:** temuan putaran kesebelas yang aturannya tidak ditulis di
+  dokumentasi.
+  1. File test sebuah modul melihat isi tipe `opaque` modulnya, tetapi alias
+     `opaque` di sana tetap tertutup bagi pemeriksa tipe, sementara generator
+     kode sudah menganggapnya terbuka.
+  2. Variabel tipe yang hanya disebut di anotasi sebuah lambda atau nilai
+     lokal, dan tidak dipilih siapa pun, menghentikan build dengan galat
+     internal.
+  3. `Map.t<string, int>` masih bisa menjadi `Map.t<name, int>` lewat argumen
+     sebuah trait, atau kalau `impl Hash` ditulis untuk tipe yang memuat
+     aliasnya (`box<name>`).
+  4. `Sql.Pool.release` yang kedua untuk koneksi yang sama masih diterima
+     kalau koneksi lain sedang dipinjam.
+  5. File dari formulir hilang sebelum dibaca kalau permintaannya tidak dibaca
+     server, dan di `Http.test` sebelum jawaban yang mengalir selesai.
+- **Yang dibuat:**
+  1. File test melihat alias modulnya seperti modul itu sendiri:
+     `Test.equal(cents(5) + 1, 6)`.
+  2. Variabel seperti itu menjadi `unit`, atau error yang jelas kalau ia
+     diminta punya trait yang tidak dimiliki `unit`.
+  3. Keduanya ditolak.
+  4. Tidak diubah, batasnya ditulis di dokumentasi `release`. Koneksi yang
+     dikembalikan boleh berupa salinan yang sudah berubah, jadi pool tidak bisa
+     membedakannya dari koneksi lain yang sedang dipinjam. Driver bawaan tidak
+     pernah mengembalikan dua kali.
+  5. File itu tetap di memori, karena badan permintaannya memang sudah di
+     memori.
+- **Pilihan lain untuk 4:** `Pool.connect` memberi tiket yang harus dibawa ke
+  `release`. Itu mengubah API semua driver, jadi tidak dilakukan tanpa
+  persetujuan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D457. Argumen atribut yang disalin, dan nilai generik di file lain
+- **Konteks:** temuan putaran kedua belas yang aturannya tidak ditulis di spec.
+  1. `{...base}` menyalin field beserta atributnya, dan argumennya diperiksa
+     untuk tiap tipe. Yang dicatat pemeriksa (konversi `try`, `{}`, nilai
+     generik yang dipecah) hanya satu untuk semua salinan, sehingga sebuah
+     `int` bisa dibaca sebagai `string`.
+  2. Nilai generik yang dipakai dari file lain dibuat dengan pandangan file
+     pemakainya, juga terhadap tipe `opaque`.
+  3. Fungsi di sebuah `let rec ... and` yang memanggil anggota lain dengan
+     variabel tipe yang tidak dipilih siapa pun menghentikan build.
+- **Yang dibuat:**
+  1. Tiap salinan menyimpan catatannya sendiri. Argumen atribut adalah kode file
+     tempat ia ditulis, juga di tipe file lain yang menyalinnya: alias `opaque`
+     dan operator di dalamnya berlaku seperti di sana.
+  2. Nilai generik, juga `compare`, `hash` dan `Console.log` sebagai nilai,
+     melihat tipe seperti file tempat ia ditulis, sama dengan fungsi.
+  3. Variabel seperti itu menjadi `unit`, sama dengan D456 nomor 2, atau error
+     yang jelas kalau ia diminta punya trait yang tidak dimiliki `unit`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D458. Atribut di field yang menjadi `option`, dan variabel tipe yang tersimpan di luar `impl`
+- **Konteks:** temuan putaran ketiga belas (khusus type system) yang aturannya
+  tidak ditulis di spec.
+  1. `type box<'a> = {@with(x => ...) item: 'a}` dipakai sebagai
+     `box<option<int>>`: derive membacanya sebagai field opsional (D335),
+     dengan `'field` tipe di dalam `option`, sedangkan atributnya dibuat untuk
+     seluruh `option`. Sebuah `int` terbaca sebagai `option`.
+  2. Atribut yang boleh di `Field` dan `OptionalField`, dengan `'field` di
+     hasilnya, dibaca di `Fields.map` tanpa `~optional`: di field opsional
+     `'field`-nya dua tipe sekaligus.
+  3. `let last = Shared.make(None)` bisa menerima `'a` milik sebuah `impl`,
+     derive atau atribut, sehingga satu nilai menyimpan tipe yang berbeda-beda.
+- **Yang dibuat:**
+  1. Atribut di field itu dibuat untuk tipe di dalam `option`-nya, sama
+     seperti kalau field-nya ditulis `item: option<int>`. Untuk `None` ia tidak
+     dipanggil. Kalau tipe di dalamnya tidak punya trait yang diminta derive,
+     build berhenti dengan error yang menyebut trait-nya.
+  2. Itu error, dengan saran memberi `~optional=f => ...`.
+  3. Itu error yang menunjuk nilainya dan tempat `'a`-nya.
+- **Pilihan lain untuk 1:** field bertipe `'a` tidak pernah opsional bagi
+  derive, apa pun `'a`-nya. Lebih sederhana dan tidak bisa kekurangan trait,
+  tetapi JSON `box<option<int>>` dengan `None` lalu menulis `null`, bukan
+  menghilangkan kuncinya (D335).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D459. `where` di dalam `impl`, atribut yang tipenya belum diketahui, dan field yang sedang dibuka
+- **Konteks:** temuan putaran keempat belas (type system) yang aturannya tidak
+  ditulis di spec.
+  1. Fungsi di dalam sebuah `impl` atau derive bisa menulis `where 'a: Num`
+     untuk `'a` milik `impl`-nya. Pemakainya tidak pernah diberi tahu, jadi dua
+     `string` dijumlahkan seperti angka.
+  2. `@attribute(Field) let hook = top`, dengan `top` yang tipenya baru
+     ditentukan di bawah derive: `hook` dibaca sebagai nilai dan ditulis
+     sebagai fungsi.
+  3. `Fields.map(value, (mut f) => ...)`: `f.name` dibaca sebagai field yang
+     sedang dibuka, juga sesudah `f` diberi nilai lain.
+  4. `{a: _, a: 1}` di sebuah pola: pemeriksa kelengkapan memakai yang satu,
+     kode yang dibuat memakai yang lain.
+  5. `derive All for record where 'field: Conv`, dengan `Conv<'k>` yang punya
+     parameter: setiap field ditolak, dengan saran menulis `impl` yang sudah
+     ada.
+  6. Jawaban sebuah kontrak HTTP yang tipenya `opaque` dan isinya `result`:
+     yang dikirim isinya (dengan 422 untuk `Error`), bukan `Json.Codec`
+     miliknya, jadi yang disembunyikan modulnya ikut terkirim.
+- **Yang dibuat:** yang pertama sampai kelima error yang jelas.
+  1. `where` di fungsi di dalamnya hanya boleh meminta yang sudah diminta
+     `impl` atau derive-nya. Di fungsi biasa tidak berubah: permintaannya
+     menjadi permintaan fungsi luarnya.
+  2. Tipe atribut harus diketahui di tempat ia ditulis; saran errornya menulis
+     tipenya.
+  3. Field dan constructor yang sedang dibuka tidak bisa `mut`; akumulator
+     `Fields.fold` tetap bisa. Sarannya `let mut other = f`.
+  4. Satu field sekali saja di sebuah pola, sama dengan di record.
+  5. `where` sebuah derive hanya menyebut trait tanpa parameter, sama dengan
+     trait yang diturunkannya.
+  6. Tipe `opaque` adalah tipenya sendiri di kontrak: dikirim dengan 200 lewat
+     `Json.Codec`-nya, dan `Http.Schema`-nya yang masuk dokumen.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-30] D461. Panggilan ekor di Windows dengan `--release` (melengkapi D398)
+- **Konteks:** `hex build --release --target x86_64-windows` bisa berhenti
+  dengan "Can't handle guaranteed tail call under win64 yet", juga untuk
+  program biasa. Pemicunya fungsi yang diakhiri panggilan ke fungsi dengan
+  parameter lebih banyak, kalau lebih dari empat: sisanya lewat stack, dan
+  LLVM tidak bisa meluaskan tempatnya di Windows. Build biasa (Cranelift)
+  tidak kena.
+- **Opsi:** (a) panggilan seperti itu menjadi panggilan biasa, jadi rekursi
+  yang panjang bisa menghabiskan stack hanya di Windows; (b) fungsi
+  pemanggil menerima parameter kosong secukupnya, sehingga tempatnya sudah
+  ada.
+- **Keputusan (2026-12-30):** (b), di `crates/hex-codegen/src/room.rs`, dan
+  hanya untuk Windows. Fungsi yang dipakai sebagai nilai semuanya mendapat
+  tempat yang sama, karena pemanggilnya tidak tahu fungsi mana yang
+  dipanggil. Panggilan ekor yang dibuat LLVM sendiri, dan tidak muat,
+  menjadi panggilan biasa lagi.
+- **Test:** `crates/hex-cli/tests/windows/tails.hex`, yang dijalankan
+  `scripts/windows.sh`, dan test LLVM yang membangunnya untuk Windows.
+- **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
+- **Diganti D445 (2026-12-30):** sejak argumen tanpa register lewat memori
+  milik thread, tidak ada fungsi yang menerima argumen di stack, juga di
+  Windows. Tempat kosong itu tidak dibutuhkan lagi, jadi `room.rs` dihapus.
+  Kedua test-nya tetap.
+- **Status:** diputuskan dan dibuat, lalu diganti D445.
+
+## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
+- **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,
+  seperti `scripts` di `package.json`. Fitur ini di luar spec: `hex.toml`
+  menolak `[scripts]` dengan "unknown section", dan `hex run` tidak ada.
+
+  ```toml
+  [scripts]
+  bundle = "cd bundle && hex build && ./bundle"
+  ```
+
+  ```
+  $ hex run bundle
+  ```
+- **Fakta (dicoba 2026-12-30 dengan `hex` 0.0.1 yang terpasang; parsernya
+  sama di `main`):** dependency yang `hex.toml`-nya punya `[scripts]`
+  menggagalkan build pemakainya. Jadi kalau v0.1.0 tidak mengenal bagian itu,
+  paket yang memakainya nanti tidak bisa dipakai siapa pun di v0.1.0.
+- **Pertanyaan 1, arti `hex run`:**
+  - (a) `hex run <nama>` hanya untuk script. Tanpa nama: daftar script.
+  - (b) seperti (a), dan `hex run main.hex` atau `hex run` tanpa nama
+    menjalankan program, seperti `go run` dan `cargo run`.
+  - (c) nama lain untuk script, misalnya `hex task <nama>`, supaya `hex run`
+    bisa berarti "jalankan program".
+  - **Usulan:** (a). `hex run main.hex` dijawab error yang menyebut `hex dev`
+    dan `hex build`, dan nama script tidak boleh memuat titik, jadi bentuk
+    itu masih bisa diberi arti nanti. Yang tertutup hanya `hex run` tanpa
+    nama sebagai "jalankan program"; draf paket `Ui` (T317 di
+    `docs/plan-m8.md`) memakainya dengan arti itu dan perlu disesuaikan.
+- **Pertanyaan 2, shell:**
+  - (a) `/bin/sh -c`, seperti npm di macOS dan Linux.
+  - (b) shell kecil buatan sendiri di dalam `hex`, sama di semua sistem,
+    seperti Deno dan Bun. Butuh dependency atau banyak kode.
+  - (c) tanpa shell: array program dan argumennya. Contoh di atas, dengan
+    `cd` dan `&&`, tidak bisa ditulis.
+  - **Usulan:** (a). `$SHELL` pengguna tidak dipakai, supaya script sama
+    untuk semua orang. Di Linux `sh` sering `dash`, jadi yang ditulis harus
+    POSIX, bukan khusus bash.
+  - **Windows:** ditunda bersama toolchain Windows (D113). Pilihannya waktu
+    itu `cmd` seperti npm (`./bundle` tidak jalan di sana) atau baris
+    tersendiri per sistem. Sekarang nilai script hanya string; bentuk lain
+    adalah error, jadi bisa ditambah nanti.
+- **Pertanyaan 3, kapan:**
+  - (a) lengkap di v0.1.0.
+  - (b) v0.1.0 hanya menerima bagian `[scripts]` tanpa memakainya, dan
+    `hex run` menyusul.
+  - (c) semuanya sesudah v0.1.0.
+  - **Usulan:** (a), tetapi tidak menahan rilis: kalau belum selesai saat
+    v0.1.0 siap, paling sedikit (b) ikut. (c) ditolak karena fakta di atas.
+- **Usulan rincian:**
+  1. **Nama:** huruf ASCII, angka, `-` dan `_`, diawali huruf atau angka.
+     Nilainya string satu baris yang tidak kosong; yang panjang ditulis di
+     file `.sh` atau program Hex. Nama ganda adalah error.
+  2. **Argumen tambahan** sesudah `--`, seperti `hex dev` dan `hex prof`:
+     `hex run bundle -- --sign "Nama Saya"`. Ditambahkan di akhir perintah,
+     masing-masing dikutip, jadi spasi dan `$` sampai apa adanya. Pada
+     `a && b` hanya `b` yang menerimanya. Tanpa `--` adalah error yang
+     menunjukkan bentuk benarnya.
+  3. **Folder kerja:** folder `hex.toml` yang memuat script. `hex run`
+     dipanggil dari folder itu, seperti `hex build`; folder di atasnya tidak
+     dicari.
+  4. **Workspace:** root boleh punya `[scripts]`, juga tanpa `[package]`.
+     Dari root, `hex run x` hanya menjalankan script root, sekali; tidak
+     untuk semua anggota seperti `hex build`. `hex run -p web x` menjalankan
+     script `web` di folder `web`. Anggota tidak mewarisi script root, tetapi
+     errornya menyebut kalau nama itu ada di root atau di anggota lain.
+  5. **Yang dicetak:** perintahnya lebih dulu, `$ cd bundle && ...`, ke
+     stderr, supaya stdout hanya milik script.
+  6. **Status dan sinyal:** proses `hex` digantikan oleh `sh` (`exec`). Jadi
+     status keluar, Ctrl-C, dan SIGTERM persis milik script, tanpa proses
+     `hex` di tengah. Status 1 kalau nama script tidak ada atau `sh` tidak
+     bisa dijalankan, 2 untuk baris perintah yang salah.
+  7. **`hex` di dalam script** adalah `hex` yang sedang jalan: foldernya
+     ditaruh paling depan di `PATH`. Kalau tidak, `target/debug/hex run x`
+     memanggil `hex` lain yang kebetulan terpasang. Akibatnya
+     `.hex-version` (D460) di folder lain yang dimasuki script tidak dibaca.
+     Selebihnya lingkungan diteruskan apa adanya.
+  8. **Tanpa nama:** daftar nama dan perintahnya menurut urutan di
+     `hex.toml`, ke stdout, status 0. Dari root workspace, script anggota
+     ikut ditampilkan dengan `-p`-nya. Tanpa script satu pun: kalimat yang
+     menunjukkan cara menulisnya, juga status 0.
+  9. **Tidak ada script otomatis.** Script hanya jalan lewat `hex run`
+     dengan namanya. Tidak ada `prebuild`, `postinstall` atau hook lain, dan
+     script bernama `build` tidak mengubah `hex build`.
+  10. **Dependency:** scriptnya tidak pernah dijalankan, tidak ditampilkan,
+      dan tidak bisa dipanggil; `-p` hanya menerima anggota workspace. Isi
+      `[scripts]` milik dependency dilewati tanpa diperiksa, jadi bentuk
+      baru di versi nanti tidak merusak pemakai versi lama. Ini tidak
+      mengubah `[native]`: crate Rust milik dependency tetap dibangun Cargo,
+      yang bisa menjalankan kode saat build (`SECURITY.md`).
+- **Batasnya:** paket tidak bisa memberi perintah kepada pemakainya lewat
+  `[scripts]`. Pembungkus aplikasi macOS dari paket `Ui` tetap butuh barisnya
+  di `hex.toml` tiap aplikasi, dan program pembungkusnya di sana juga atau
+  terpasang sendiri.
+- **Pesan error (contoh):**
+
+  ```
+  hex run: there is no script `bundel`
+    = help: did you mean `bundle`?
+
+  hex run: there is no script `bundle` in this folder
+    = help: the member `desktop` has it: `hex run -p desktop bundle`
+
+  hex run: `--sign` is not an option of `hex run`
+    = help: put arguments of the script after `--`: `hex run bundle -- --sign`
+  ```
+- **Pengerjaan:** `[scripts]` di parser `manifest.rs`,
+  `crates/hex-cli/src/run.rs`, bantuan, test, lalu spec (tabel `hex.toml` dan
+  tabel perintah) dan situs. Tanpa dependency baru. `-p` hanya boleh dibaca
+  sebelum `--`; `take_package` sekarang membaca semua argumen.
+- **Nomor:** D461 dipakai dua keputusan di dua branch, jadi D462 dikosongkan
+  untuk salah satunya (semua branch dan worktree diperiksa 2026-12-30).
+- **Keputusan (Damaera, 2026-12-30):** ketiga usulan disetujui: 1 (a), 2 (a),
+  3 (a).
+- **Dibuat:** seperti usulan, dengan test di `crates/hex-cli/tests/scripts.rs`.
+  `parse_dependency` di `manifest.rs` membaca `hex.toml` milik dependency.
+- **Status:** diputuskan dan dibuat; belum di `main`.
+
 ## [2026-12-30] D465. Pertukaran kunci TLS pasca-kuantum (mengubah D83 dan D85)
 - **Konteks:** Damaera meminta Hex aman dari komputer kuantum. TLS di atas
   `ring` hanya punya kurva klasik, jadi trafik yang direkam sekarang bisa
@@ -13294,3 +14338,348 @@ dijawab D377 (`0.1.0-pre.1`).
   Windows baru dicek sampai linking.
 - **Nomor:** D412 sampai D464 dipakai branch lain.
 - **Status:** dibuat di branch `post-quantum-tls`; belum digabung.
+
+## [2026-12-30] D466. Batas waktu server untuk klien lambat, dan tugas yang dibatalkan di tengah `Shared`, transaksi, dan form
+- **Konteks:** temuan putaran kedua belas (stdlib dan runtime) yang aturannya
+  tidak ditulis di spec.
+  1. Server yang penuh menutup koneksi yang menunggu permintaan berikutnya,
+     juga kalau permintaannya sudah terkirim: 5 dari 20 yang terjawab.
+  2. Jawaban HTTP/2 untuk klien yang membaca pelan terpotong lima detik
+     sesudah kata terakhir klien.
+  3. Transaksi Postgres yang dibatalkan saat menunggu `Shared` milik tugas
+     lain meninggalkan koneksinya di pool dengan transaksi terbuka.
+  4. `Shared.update` di dalam `update`-nya sendiri kadang dikira tugas lain,
+     jadi tugasnya menunggu dirinya sendiri.
+  5. Panic di dalam transaksi dilaporkan dengan tempat di `Task.hex`.
+  6. File sementara sebuah form tertinggal kalau servernya dibatalkan.
+- **Yang dibuat:**
+  1. Permintaan yang sudah terkirim dijawab dulu, paling lama 5 detik; klien
+     yang tidak berhenti mengirim tetap ditutup.
+  2. Koneksi ditutup kalau semuanya sudah diambil, atau kalau klien tidak
+     mengambil apa pun selama satu menit.
+  3. Kode stdlib yang membereskan sesuatu (`Task.steady`) tetap menunggu
+     `Shared` itu, bukan berhenti di sana.
+  4. Kunci sebuah `Shared` menyebut tugas pemegangnya, jadi `update` di dalam
+     `update`-nya sendiri selalu panic yang jelas.
+  5. Panic itu dilaporkan di tempat aslinya.
+  6. Server menghapusnya sendiri, juga saat dibatalkan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D467. `'field` di luar sebuah field, dan `'a` milik tipe di argumen atribut
+- **Konteks:** temuan putaran kelima belas (type system) yang aturannya tidak
+  ditulis di spec.
+  1. `let f = (x: 'field) => [x]` di sebuah derive, di luar fungsi yang
+     diberikan ke `Fields.map`: tidak ada field, jadi tipenya tidak pernah
+     diketahui. Compiler menjawab "internal error".
+  2. `type range<'a> = {@with((v: 'a) => ...) v: 'a}`: `'a` di argumen atribut
+     adalah variabel lain, jadi selalu ditolak ("expected `'a`, found `'a`").
+- **Yang dibuat:**
+  1. Error yang jelas: `'field` ada di fungsi yang diberikan ke `Fields` dan di
+     atribut. Untuk fungsi yang menerima tipe apa pun, sarannya `'a`.
+  2. `'a` di argumen atribut adalah `'a` milik tipenya. Di tipe yang menyalin
+     field itu lewat `...range<int>`, `'a` adalah `int`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D468. Tipe `opaque` yang ditanya di satu file dan ditemukan di file lain
+- **Konteks:** temuan putaran keenam belas (type system). Di filenya sendiri
+  sebuah tipe `opaque` yang menamai tipe lain adalah tipe itu juga, di file
+  lain tidak. Kalau modulnya meminta trait dari nilai yang tipenya belum
+  diketahui, lalu file lain (atau `try` ke tipe error fungsi) yang menemukan
+  tipenya, pemeriksa bertanya dengan satu aturan dan kode yang dibuat memakai
+  aturan lain: isi memori dibaca sebagai tipe yang salah.
+- **Yang dibuat:**
+  1. Tipe yang ditemukan file lain harus punya trait yang diminta, dan tipe
+     yang dinamainya juga (seperti D455). Kalau tidak, error di tempat
+     tipenya ditemukan: "this is a `t`, as another file says".
+  2. `'a` milik fungsi yang tipenya ditulis lewat alias (`box<'a>` di filenya
+     sendiri) memakai `impl` milik tipe `'a`, sama seperti `'a` biasa.
+  3. Variabel tipe bernama (`'n`) di dalam sebuah `let` milik `let` itu, di
+     mana pun pertama kali disebut.
+  4. File test sebuah modul melihat tipe `opaque`-nya seperti modulnya, juga
+     untuk operator: `+`, `==` dan `${}` adalah milik tipe yang dinamainya.
+  5. `@noShow` pada tipe seperti itu menyembunyikan isinya juga kalau tipe di
+     baliknya punya `impl Show`.
+  6. `try` ke `Error.t` menulis error `opaque` dengan `impl Show` miliknya di
+     setiap file, juga di file modulnya.
+  7. Kalau modul lain di program bernama sama, `self.moduleName` dan nama tipe
+     di skema OpenAPI dan TypeScript menyebut paketnya: `Utils.Kinds`.
+  8. Hitungan pada nilai yang bukan angka tidak pernah menjadi kode: compiler
+     berhenti dengan "internal error", juga di build milik pengguna.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D469. Kunci `Map` dengan `Hash` sendiri, dan batas dengan Rust
+- **Konteks:** temuan putaran ketujuh belas (type system dan pembuat kode)
+  yang aturannya belum ditulis di spec.
+  1. `Map` yang kuncinya punya `Hash` atau `Eq` buatan sendiri bisa dipakai
+     sebagai `Map` dengan tipe kunci lain, lalu `Map.get` menjawab `None`
+     untuk kunci yang ada.
+  2. `==` pada tipe `opaque` yang menamai tipe `@noEq` jalan di file tipenya.
+  3. Nilai `#[opaque]` milik Rust bisa dibuat dari angka di file test
+     `native.test.hex`; `native.hex` tulisan tangan bisa memanggil fungsi
+     runtime; crate native bernama `hex-runtime` menggantikan fungsi runtime;
+     dan tipe Rust yang atributnya tidak terbaca `hex build` tertukar dengan
+     tipe lain yang bernama sama. Semuanya membuat Rust membaca memori yang
+     salah.
+- **Yang dibuat:**
+  1. Di dalam kunci, tipe dengan `Eq` atau `Hash` sendiri tidak pernah melihat
+     lewat tipe `opaque`: `box<name>` dan `box<string>` adalah dua tipe,
+     untuk `impl` mana pun yang dipunyai `box`.
+  2. Operator di file tipe itu tetap milik tipe yang dinamainya, jadi `==`
+     di sana ditolak kalau tipe itu `@noEq`.
+  3. Tidak ada file Hex yang melihat isi nilai `#[opaque]`. Hanya
+     `src/native.hex` buatan `hex build`, di paket yang punya `[native]`, yang
+     fungsinya ada di Rust. Crate bernama `hex-runtime` ditolak. Atribut
+     Rust yang tidak terbaca `hex build` adalah error saat crate dibangun.
+  4. `hex test` menolak `utils.test.hex` kalau `Utils` adalah dependency (dulu
+     test-nya diam-diam tidak jalan), dan memberi tahu kalau program test mati
+     karena sinyal.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D471. Dua tipe Rust bernama sama, dan aturan yang jadi diperiksa
+- **Konteks:** temuan putaran kedelapan belas (type system dan pembuat kode)
+  yang aturannya belum tertulis, atau tertulis tetapi tidak diperiksa.
+  1. Macro Rust, atau satu file yang menjadi dua modul, membuat dua tipe
+     `#[opaque]` dengan nama dan teks yang sama tetapi arti berbeda. Hex
+     menganggapnya satu tipe, jadi Rust membaca angka sebagai teks.
+  2. `Sqlite.schema(_, [users, 1.5])`: tabelnya tidak diperiksa karena
+     namanya dikosongkan.
+  3. `pub let (a, b) = ...` mengeluarkan tipe privat tanpa error, padahal
+     `pub let a = ...` ditolak.
+- **Yang dibuat:**
+  1. Satu crate punya satu tipe untuk tiap nama; yang kedua adalah error saat
+     crate dibangun. `#[record]` dan `#[opaque]` dengan teks sama juga
+     dibedakan.
+  2. Nama dan tabel sebuah skema wajib ditulis, seperti yang sudah dikatakan
+     dokumentasinya; `_` dan `...` di sana adalah error.
+  3. Setiap nama di pola `pub let` diperiksa seperti nama biasa. Program yang
+     dulu diterima bisa ditolak; perbaikannya menandai tipenya `pub`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D472. Atribut tidak bertanya tentang tipenya, dan crate Rust bernama sama di dalam dependency
+- **Konteks:** temuan putaran kesembilan belas (type system dan pembuat
+  kode) yang aturannya belum tertulis, atau tertulis tetapi tidak diperiksa.
+  1. Fungsi sebuah atribut (`@attribute(Field)`) memakai `Fields.list`,
+     `Fields.build` atau `self`. Atribut dibuat sekali untuk semua tipe, jadi
+     tidak ada tipe yang bisa dijawab: program crash.
+  2. `where 'a: Eq` di argumen atribut, dengan `'a` milik tipenya, tidak
+     ditagih ke siapa pun: tipe `@noEq` dibandingkan juga.
+  3. Atribut yang dihitung (misalnya `Shared.make([])`) dan generik di
+     `'field` dibuat ulang tiap kali dibaca, jadi isinya hilang.
+  4. `let mk = Sqlite.schema` melewati aturan "skema ditulis langsung", lalu
+     `hex db` tidak melihat tabelnya.
+  5. `pub trait` boleh menyebut tipe privat, padahal `pub let` ditolak.
+  6. Crate Rust yang menjadi dependency boleh bernama sama dengan crate
+     native program ini. Fungsi atau tipenya bisa terambil sebagai milik
+     crate yang dibaca Hex: angka dibaca sebagai teks, lalu crash.
+  7. Linker memakai nama pertama yang ditemukannya. Dua crate native dengan
+     allocator berbeda memakai allocator crate pertama untuk sebagian
+     memori crate kedua (crash di `--release`), dan dua fungsi C bernama
+     sama menjadi satu.
+  8. Atribut pendek (`@maxLength`) di field yang disalin type spread dicari
+     ulang di derive tipe penyalinnya: hilang tanpa pesan, atau menjadi
+     milik derive lain. `Validate.check` lalu menerima nilai yang salah.
+  9. Atribut di tempat yang hanya dipunyai blok bentuk lain (record atau
+     variant) dibuang tanpa pesan: `@hide` di field sebuah constructor
+     tidak menyembunyikan apa pun.
+- **Yang dibuat:**
+  1. `self` dan intrinsic `Fields`/`Constructors` di dalam atribut adalah
+     error, dengan saran memindahkannya ke operasi derive.
+  2. `where` seperti itu adalah error di tempatnya.
+  3. Atribut yang dihitung punya satu tipe; yang generik di `'field` ditolak
+     dengan saran menjadikannya fungsi. `'field` di badan atribut untuk
+     `Constructor` juga ditolak kalau tidak terlihat di tipenya.
+  4. `Postgres.schema` dan `Sqlite.schema` hanya bisa dipanggil langsung.
+  5. Operasi `pub trait` diperiksa seperti `pub let`. Program yang dulu
+     diterima bisa ditolak; perbaikannya menandai tipenya `pub`.
+  6. Hanya crate yang dibaca `hex build` yang mendapat simbol C dan nama tipe
+     yang dikenal Hex. `cargo build` biasa tidak membuat simbol
+     `hex_export_...` lagi.
+  7. `hex build` memberi setiap nama di dalam library sebuah crate native
+     akhiran milik crate itu, kecuali fungsi yang dipanggil Hex. Jadi tiap
+     crate, dan runtime, memakai allocator, pustaka standar Rust dan kode C
+     miliknya sendiri. Dua pengecualian: `malloc` yang didefinisikan sebuah
+     crate tetap berlaku untuk seluruh program, dan di macOS hanya ada satu
+     mimalloc 3 (milik runtime), karena ia memakai slot thread yang tetap.
+     Ini menggantikan simbol lemah dari D379 dan pemisahan `std` untuk
+     Windows dari D398.
+  8. Atribut pendek tetap milik derive tempat ia ditulis, seperti sudah
+     berlaku untuk derive bawaan.
+  9. Atribut di tempat seperti itu adalah error, juga lewat type spread;
+     begitu juga dua atribut bernama sama di satu blok.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D473. Yang hanya ada satu di sebuah program, walau tiap crate Rust punya salinannya sendiri
+- **Konteks:** temuan putaran kedua puluh. Sejak D472 tiap crate native
+  memakai pustaka standar Rust dan kode C miliknya sendiri. Beberapa hal
+  ternyata milik proses, bukan milik crate:
+  1. SQLite di sebuah crate dan SQLite milik runtime membuka file yang sama:
+     kuncinya milik proses, jadi yang satu melepas kunci yang lain. Baris
+     hilang dan transaksi setengah jadi.
+  2. `std::env::set_var` di satu crate membebaskan teks yang sedang dibaca
+     crate lain: kunci pustaka standar Rust ada satu per salinan.
+  3. Yang ditulis crate ke standard output tanpa akhir baris tidak keluar
+     saat program selesai.
+  4. Penaut mengumpulkan section bernama sama dari semua crate menjadi satu
+     tabel (`section$start$...`, `__start_...`, crate `linkme`), jadi isi
+     satu crate dibaca sebagai tipe crate lain.
+  5. Di Linux, dua crate dengan C++ dan satu template yang sama: penaut
+     membuang grup milik crate kedua.
+  6. Data C yang dideklarasikan di satu file dan diisi di file lain
+     (`-fcommon`) menjadi nol.
+- **Yang dibuat:**
+  1. Satu SQLite per program, milik runtime. Crate yang meminta fungsi yang
+     tidak ada di sana (misalnya SQLCipher atau libSQL) tetap memakai
+     miliknya, dan spec melarang membuka satu file dengan keduanya. SQLite
+     milik runtime sekarang dibuat dengan `unlock_notify`, karena sqlx
+     memintanya.
+  2. `setenv`, `unsetenv` dan `putenv` di crate native diganti fungsi
+     runtime yang tidak pernah membebaskan yang mungkin sedang dibaca. Akibat
+     sampingnya: tiap teks `NAMA=nilai` yang baru tetap di memori.
+  3. Sisa standard output sebuah crate ditulis saat program selesai, juga
+     milik Hex kalau crate memanggil `exit`. Standard input tetap punya
+     buffer per crate, jadi hanya boleh dibaca oleh salah satu.
+  4. Nama section seperti itu, dan nama grup C++, ikut diberi akhiran milik
+     crate.
+  5. Objek dengan nilai awal diambil dari pustakanya seperti dilakukan
+     penaut.
+  6. Dua crate yang sama-sama mendefinisikan `malloc`, dan dua crate yang
+     membangun file pustaka yang sama, ditolak dengan pesan yang menyebut
+     keduanya.
+  7. Pustaka `prebuilt/` hanya dipakai kalau semua file crate masih sama
+     persis: juga kode C, `build.rs` dan `Cargo.lock`. Dulu yang dibandingkan
+     hanya `Cargo.toml` dan file `.rs`, tanpa spasi dan baris barunya.
+- **Alternatif:** memaketkan tiap crate sebagai pustaka dinamis. Ditolak:
+  program Hex adalah satu file.
+- **Belum dikerjakan:** dua crate dengan kelas Objective-C bernama sama
+  berjalan benar, tetapi macOS mencetak peringatan.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D474. Yang dibawa `open` dan `include` bersama, dan dua paket bernama sama di satu database
+- **Konteks:** temuan putaran kedua puluh satu di pemeriksa tipe. Tidak ada
+  yang menyangkut memori atau tipe nilai; semuanya sudah ada sejak lama.
+- **Yang dibuat:**
+  1. Yang dibawa `include` adalah anggota modulnya, juga kalau `open`
+     membawa hal yang sama. Dulu `include A` di samping `open A` membuat
+     `B.limit` tidak ada, dan program yang membuka `B` diam-diam membaca
+     `limit` lain.
+  2. `type` dan `trait` boleh bernama sama dengan yang dibawa `open`, seperti
+     nilai dan konstruktor: di bawah definisi itu, yang berlaku milik modul
+     sendiri. Yang dibawa `include` tetap tidak boleh didefinisikan lagi.
+  3. Folder paket dari git dibaca tanpa symbolic link, seperti folder
+     dependency `path`. Dulu satu paket yang disebut lewat git dan lewat
+     `path` masuk dua kali kalau cache-nya ada di balik symbolic link.
+  4. Dua paket bernama sama, masing-masing dengan skema dan migrasi bernama
+     sama, punya satu catatan di `hex_migrations`. `Query.migrate` untuk yang
+     kedua menjawab `Ok()` tanpa menjalankan apa pun. `hex build` sekarang
+     memberi peringatan yang menyebut kedua folder.
+  5. Dokumentasi menyebut bahwa nilai di lambda query yang tidak dipakai
+     SQL-nya tidak dihitung.
+- **Alternatif untuk nomor 4:** menolak programnya. Tidak dipilih: kalau
+  keduanya memakai database sendiri-sendiri, programnya benar, dan paket
+  orang lain tidak bisa diganti namanya. Mengganti kuncinya juga tidak: kunci
+  `<paket>/<nama>` sudah tercatat di database yang ada.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D475. Crate native: yang tetap terpisah di satu SQLite, dan tabel milik penaut
+- **Konteks:** temuan putaran kedua puluh satu, semuanya di jembatan ke crate
+  Rust. Dua di antaranya akibat D473.
+- **Yang dibuat:**
+  1. Sejak SQLite di sebuah program hanya satu, dua crate yang menamai
+     database di memori dengan cara yang sama (sqlx memakai
+     `file:sqlx-in-memory-0`) mendapat database yang sama. Tiap crate
+     sekarang membuka database lewat salinan sistem file SQLite dengan nama
+     sendiri. Kunci file tetap sama untuk semuanya. Paling banyak 16 crate
+     yang memakai SQLite di satu program.
+  2. Runtime mengatur kunci di dalam SQLite sebelum pemakaian pertama, dan
+     itu tidak aman kalau sebuah crate sedang memulai SQLite. Fungsi pertama
+     crate seperti itu sekarang menunggu pengaturan itu.
+  3. Akhir keluaran ditunggu selama yang membacanya masih membaca. Dulu
+     paling lama satu detik.
+  4. Nama section milik compiler dibandingkan utuh (`__constructors` bukan
+     `__const`), dan segmen sendiri di macOS ikut terpisah.
+  5. Kode Rust yang menambah isi tabel penaut atau fungsi yang jalan saat
+     program mulai selalu ikut ditautkan, seperti yang dilakukan rustc.
+  6. Untuk Windows, dari pustaka crate hanya bagian yang mewakili fungsi DLL
+     yang ditautkan lagi sesudah runtime. Dulu seluruhnya, dengan nama
+     lamanya, jadi `usleep` milik satu crate dipakai crate lain.
+- **Yang ditolak dengan pesan:** dua crate yang sama-sama mendefinisikan
+  `operator new` atau fungsi alokasi lain, dan dua crate dengan section
+  bernama sama kalau salah satunya mencari section lewat nama saat jalan.
+- **Batas yang tersisa:** pustaka lain yang menjaga file dengan daftar di
+  dalam prosesnya sendiri, seperti RocksDB, punya satu daftar per crate. Dua
+  crate tidak boleh membuka folder yang sama dengannya; spec menyebutnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D476. Parameter path yang tidak punya alamat, dan `@Json.default` di field opsional
+- **Konteks:** dua hal di library yang ditemukan penyerang pemeriksa tipe.
+  1. Parameter path `".."`, `"."` atau `""`: `fetch` dan browser membaca
+     `/users/..` sebagai `/`, juga kalau ditulis `%2E%2E`. Jadi
+     `api.dropUser({name: ".."})` mengirim `DELETE /`, route lain.
+  2. `@Json.default(x)` di field opsional (`port?: int`) lolos kompilasi dan
+     tidak berbuat apa pun. Spec menyebutnya hanya untuk field yang wajib.
+- **Yang dibuat untuk nomor 1:** klien kontrak (`Http.client`) memberi
+  `Transport(InvalidUrl(...))` tanpa mengirim apa pun, dan klien TypeScript
+  dari `hex api ts` memberi `kind: "transport"`. `Http.href` tetap memberi
+  string apa adanya, karena tidak bisa gagal; dokumentasinya menyebutnya.
+- **Pertanyaan (nomor 2):** apa yang dilakukan `@Json.default` di field
+  opsional?
+  - **A (usulan):** error saat kompilasi, seperti atribut lain yang tidak ada
+    di tempatnya: "a field that may be left out has no default".
+  - **B:** field yang tidak ada di JSON menjadi `Some(x)`.
+  - **C:** dibiarkan.
+- **Status:** nomor 1 dibuat, menunggu tinjauan Damaera; belum di `main`.
+  Nomor 2 terbuka.
+
+## [2026-12-31] D477. Runtime: yang hilang, tertahan atau berhenti karena keadaan di luar program
+- **Konteks:** temuan putaran kedua puluh dua di runtime, semuanya sudah ada
+  sejak lama.
+- **Yang dibuat:**
+  1. Body multipart yang tidak datang utuh bukan lagi body kosong.
+     `Http.Request.bytes`, `text` dan `json` panic kalau client pergi, terlalu
+     lama, atau jawabannya sudah dikirim. Kalau satu pembaca dibatalkan
+     (`Task.timeout`), pembaca lain tetap mendapat body utuh.
+  2. File sementara dari form yang dibaca setelah jawaban dikirim dihapus.
+  3. Task yang bekerja terus tidak lagi menahan task lain. Gilirannya
+     berakhir setelah kira-kira 10 ms, dan sesudah itu ia mengantre di antrean
+     bersama. Dulu, dengan task sibuk sebanyak worker, sebuah server tidak
+     menjawab siapa pun.
+  4. Di macOS program lain yang dijalankan tidak lagi mewarisi socket.
+  5. Batas ukuran file (`ulimit -f`), named pipe yang pembacanya sudah pergi,
+     dan descriptor yang habis sebelum `Task.sleep` pertama tidak lagi
+     mengakhiri program.
+  6. Program yang dimulai tanpa stdin, stdout atau stderr mendapat
+     `/dev/null`. Dulu isi `Console.log` masuk ke file pertama yang dibuka.
+  7. Argumen `main` yang bukan UTF-8 dibaca dengan U+FFFD, seperti `Env.get`.
+  8. HTTP/2: `h2` mengakhiri koneksi beserta semua stream-nya setelah 1.024
+     frame untuk stream yang sudah selesai, atau 128 frame kecil yang belum
+     dibaca. Batasnya sekarang 20.000 untuk keduanya, dan stream yang
+     dibatalkan diingat 30 detik. Batas itu ada supaya satu client tidak
+     menghabiskan memori: paling banyak kira-kira 5 MB per koneksi.
+     `content-length` di atas batas dijawab 413 saat itu juga.
+  9. Sertifikat dan zona waktu yang gagal dibaca karena descriptor habis
+     dibaca lagi lain kali. `Process.run` di Linux benar juga kalau program
+     dimulai dengan `SIGCHLD` diabaikan.
+- **Batas yang tersisa:** port server yang baru berhenti kadang masih terpakai
+  sesaat di macOS kalau pada saat yang sama program lain dijalankan (0,4%,
+  dulu 17%).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D478. Crate native: struct tanpa nama field, dan `exit` saat Hex mencetak
+- **Konteks:** temuan putaran kedua puluh dua di jembatan ke crate Rust.
+- **Yang dibuat:**
+  1. `#[opaque]` pada struct tanpa nama field (`struct Texts(Vec<String>)`)
+     yang tidak dibaca `hex build` sekarang ditolak, seperti struct lain
+     (D469). Dulu Hex bisa memakainya sebagai tipe lain yang bernama sama,
+     atau sebagai `bytes`.
+  2. `exit` yang dipanggil sebuah crate saat Hex masih mencetak selalu
+     mengakhiri program. Task yang mencetak berhenti, dan sisa keluaran
+     ditunggu selama masih ada yang membacanya; kalau dua detik tidak ada yang
+     membaca, program berakhir tanpa sisanya. Ini mengubah D475 nomor 3, yang
+     menunggu tanpa batas.
+  3. `&Permutation` dan nama lain yang berisi `mut` diterima, fungsi ekspor
+     berawalan huruf besar ditolak dengan pesan, dan paket yang juga menjadi
+     crate-nya sendiri tetap bisa memakai pustaka siap pakainya.
+- **Yang tidak diubah:** objek C yang hanya berisi fungsi awal
+  (`+whole-archive`) tidak ikut ditautkan, dan `Http.serve` mengganti penangan
+  `SIGTERM` milik crate.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

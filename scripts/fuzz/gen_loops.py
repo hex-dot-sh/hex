@@ -1,9 +1,9 @@
 """Random programs about loops over arrays, for scripts/fuzz/fuzz.py.
 
 Indexes in and out of range, arrays that change and grow inside the loop over
-them, and numbers that overflow: a release build leaves out the bounds and
-overflow checks it can prove, and a wrong proof shows as an output that
-differs. Each function runs in `Task.isolate`, twice: with two arrays, and
+them, also from a closure the loop calls, and numbers that overflow: a release
+build leaves out the bounds and overflow checks it can prove, and a wrong
+proof shows as an output that differs. Each function runs in `Task.isolate`, twice: with two arrays, and
 with one array given for both.
 
 Every piece of a program comes with a function that does the same in Python,
@@ -198,8 +198,10 @@ def statement(scope, depth):
         no, no_run = block(scope.inner(), 1, depth - 1)
         return (f"if {test} {{\n{yes}\n}} else {{\n{no}\n}}",
                 lambda env: (yes_run if holds(env) else no_run)(env))
-    if chosen < .90:
+    if chosen < .82:
         return for_loop(scope, depth)
+    if chosen < .90 and arrays:
+        return closure_loop(scope, depth)
     if chosen < .94:
         return while_loop(scope, depth)
     if scope.loop:
@@ -271,6 +273,26 @@ def for_loop(scope, depth):
     return f"for {index} in {bounds} {{\n{body}\n}}", run
 
 
+def closure_loop(scope, depth):
+    """A loop that calls a closure for each element of an array, which the
+    closure may change: the loop goes on over the array as it was."""
+    name, element = scope.any_array(), fresh("e")
+    inner = scope.body_of_loop(element)
+    inner.loop = False      # a `break` cannot leave a closure
+    body, body_run = block(inner, random.randint(1, 4), depth - 1)
+    closure = f"{element} => {{\n{body}\n}}"
+    text = random.choice([f"{name}->Array.forEach({closure})", f"closureFirst({closure}, {name})"])
+    if random.random() < .5:
+        text = f"within(() => {{\n{text}\n}})"
+
+    def run(env):
+        for value in env[name]:
+            step()
+            env[element] = value
+            body_run(env)
+    return text, run
+
+
 def while_loop(scope, depth):
     index = fresh("w")
     inner = scope.body_of_loop(index)
@@ -295,6 +317,26 @@ def while_loop(scope, depth):
             env[index] += by
     return (f"let mut {index} = {start}\nwhile {index} < {limit} {{\n{body}\n"
             f"{index} = {index} + {by}\n}}", run)
+
+
+# Too large to be put in place of a call, so that a closure stays one.
+HELPERS = """let many = (n: int): unit => {
+if n > 1000 { Console.log(`many ${n}`) }
+if n > 2000 { Console.log(`more ${n}`) }
+if n > 3000 { Console.log(`most ${n}`) }
+}
+let closureFirst = (f: int => unit, xs: array<int>): unit => {
+many(xs->Array.length)
+for i in 0 to xs->Array.length - 1 {
+f(xs->Array.unsafeGet(i))
+many(xs->Array.length + i)
+}
+}
+let within = (f: () => unit): unit => {
+many(1)
+f()
+many(2)
+}"""
 
 
 def function(i):
@@ -345,7 +387,8 @@ def program(seed, size):
         calls += called
         expected += printed
     source, calls = "\n".join(functions), "\n".join(calls)
-    return f"""{source}
+    return f"""{HELPERS}
+{source}
 let show = (k: int, r: result<(int, array<int>, int), Task.panic>): unit => switch r {{
 | Ok(v) => Console.log(`${{k}} Ok(${{v}})`)
 | Error(_) => Console.log(`${{k}} panic`)

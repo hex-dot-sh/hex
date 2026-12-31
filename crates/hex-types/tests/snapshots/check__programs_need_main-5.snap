@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "main_errors(\"let run = (_args: array<string>) => Ok()\\npub let main = run\\n\")"
+---
+error: `main` is not written as a function
+ --> main.hex:2:16
+  |
+2 | pub let main = run
+  |                ^^^ the program starts here
+  |
+  = help: write `pub let main = (args: array<string>): result<unit, Error.t> => { ... Ok() }`

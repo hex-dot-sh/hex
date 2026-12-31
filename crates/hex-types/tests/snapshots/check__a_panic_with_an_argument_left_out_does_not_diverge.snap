@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let show = (found: option<array<string>>): int => {\n  let Some(a) = found else { panic(_) }\n  let Some(b) = found else { panic(...) }\n  let Some(c) = found else { panic(\"none\") }\n  a->Array.length + b->Array.length + c->Array.length\n}\n\"#)"
+---
+show: option<array<string>> => int
+
+error: the `else` block of `let ... else` must not finish
+ --> test.hex:2:30
+  |
+2 |   let Some(a) = found else { panic(_) }
+  |                              ^^^^^^^^ the block can finish here
+  |
+  = help: end it with `return`, `panic(...)`, `break` or `continue`: the pattern's names have no value when it runs
+
+error: the `else` block of `let ... else` must not finish
+ --> test.hex:3:30
+  |
+3 |   let Some(b) = found else { panic(...) }
+  |                              ^^^^^^^^^^ the block can finish here
+  |
+  = help: end it with `return`, `panic(...)`, `break` or `continue`: the pattern's names have no value when it runs

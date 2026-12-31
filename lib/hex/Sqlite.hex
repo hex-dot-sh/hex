@@ -1,7 +1,7 @@
 // Sqlite (stdlib §6, T134, T226, D136, D140, D147): SQLite as a
 // `Sql.t<dialect>`. SQLite itself is in the runtime
 // (`crates/hex-runtime/src/sqlite.rs`, `rusqlite` with SQLite bundled),
-// and each call runs off the scheduler. Here the values are turned into
+// and what SQLite does runs off the scheduler. Here the values are turned into
 // `Sql`'s. A program that does not name `Sqlite` carries no SQLite.
 
 /***
@@ -47,6 +47,18 @@ module Native = {
   pub let finish: (transaction, i64) => result<i64, failure>
   pub let txExecute: (transaction, string, values, names, values) => found
   pub let txExecuteMultiple: (transaction, string) => result<i64, failure>
+}
+
+// Whether the task was cancelled (reference §12), and the unwinding it
+// then does (T69).
+let cancelled: () => bool
+let stop: () => unit
+
+// What a call that may wait for others gave: a task cancelled while it
+// waited stops here.
+let waited = (r: result<'a, Native.failure>): result<'a, Native.failure> => {
+  if Result.isError(r) && cancelled() { stop() }
+  r
 }
 
 let toNative = (v: Sql.value): Native.value =>
@@ -143,12 +155,14 @@ let begun = (
 let database = (db: Native.database): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
-    answered(Native.execute(db, sql, args(given), names(named), values(named))),
-  executeMultiple: sql => done(Native.executeMultiple(db, sql)),
-  begin: () => begun(Native.begin(db)),
+    answered(
+      waited(Native.execute(db, sql, args(given), names(named), values(named))),
+    ),
+  executeMultiple: sql => done(waited(Native.executeMultiple(db, sql))),
+  begin: () => begun(waited(Native.begin(db))),
   // Foreign keys off on the transaction's connection, and checked before
   // it commits, for a migration that builds a table again (T228).
-  beginMigration: () => begun(Native.beginMigration(db)),
+  beginMigration: () => begun(waited(Native.beginMigration(db))),
   close: () => {
     let _ = Native.close(db)
   },

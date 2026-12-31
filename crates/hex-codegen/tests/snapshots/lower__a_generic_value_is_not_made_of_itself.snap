@@ -1,0 +1,43 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "errors.join(\"\\n\")"
+---
+error: `zero` is read before it is computed
+ --> main.hex:5:38
+  |
+5 | impl Zero for two<'a> = { let zero = Zero.zero }
+  |                                      ^^^^^^^^^ this is the value that is being computed
+  |
+  = help: write what `zero` is, or make it a function, which may call itself
+
+error: `zero` is read before it is computed
+ --> main.hex:6:36
+  |
+6 | impl One for two<'a> = { let one = Zero.zero }
+  |                                    ^^^^^^^^^ this is the value that is being computed
+  |
+  = help: write what `zero` is, or make it a function, which may call itself
+
+error: `zero` is read before it is computed
+ --> main.hex:5:60
+  |
+5 | impl Zero for page<'a> = { let zero = {xs: [], make: () => Zero.zero} }
+  |                                                            ^^^^^^^^^ this is the value that is being computed
+  |
+  = help: write what `zero` is, or make it a function, which may call itself
+
+error: this needs code for types that grow without end, from the type `nest`
+ --> main.hex:5:52
+  |
+5 | impl Zero for nest<'a> = { let zero = {inner: Some(Zero.zero), xs: []} }
+  |                                                    ^^^^^^^^^ each type here needs the code for a larger one
+  |
+  = help: a type or a function that uses itself must do so with the same type arguments: `nest<'a>`, not `nest<('a, 'a)>` or `nest<array<'a>>`
+
+error: `look` is read before it is computed
+ --> main.hex:3:14
+  |
+3 |   let look = Look.look
+  |              ^^^^^^^^^ this is the value that is being computed
+  |
+  = help: write what `look` is, or make it a function, which may call itself

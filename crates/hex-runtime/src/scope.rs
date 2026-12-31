@@ -30,16 +30,18 @@
 //! belongs to, for the checks.
 
 use std::any::Any;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use crate::object::{hex_dec, hex_share, Header, HEADER_SIZE, STATIC_RC};
 use crate::panic::Failure;
 use crate::string::hex_string_new;
+use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::sync::{statics, HashMap, Mutex, MutexGuard};
 use crate::task::{park, TaskHeader, Waker};
 use crate::unwind::{current_header, enter, take_failure, Entry};
+use crate::value::{self, abi, Borrowed, Call, Own, Text};
 
 /// A constructor without fields of the stdlib's `outcome` type, never
 /// counted or freed.
@@ -95,6 +97,9 @@ struct State {
     running: usize,
     /// The first panic among the children.
     failure: Option<Failure>,
+    /// A child ended with neither a result nor a panic, and was not
+    /// cancelled: a check of its test failed ([`crate::test`]).
+    stopped: bool,
     /// The scope's own task, while it waits for its children.
     waiter: Option<Waker>,
     /// The tasks of this scope waiting in [`park_until`], which its
@@ -159,28 +164,42 @@ impl Scope {
     }
 
     /// Cancels the scope and those inside it, and wakes their tasks that
-    /// wait in [`park_until`].
+    /// wait in [`park_until`]. With a list and not a call for each: a scope
+    /// may be inside as many others as there are tasks, and this runs on the
+    /// stack of one (D429).
     fn cancel(&self) {
+        let mut next = self.cancel_this();
+        while let Some(scope) = next.pop() {
+            next.append(&mut scope.cancel_this());
+        }
+    }
+
+    /// Cancels this scope alone, and gives those directly inside it: none
+    /// when it was cancelled before, as they are then too, or will be.
+    fn cancel_this(&self) -> Vec<Arc<Scope>> {
         if self.cancelled.swap(true, Ordering::AcqRel) {
-            return;
+            return Vec::new();
         }
-        let inner: Vec<Arc<Scope>> = {
-            let state = self.lock();
-            // Under the lock, so each task is still waiting.
-            for waker in state.waiting.values() {
-                waker.wake();
-            }
-            state.inner.values().filter_map(Weak::upgrade).collect()
-        };
-        for scope in inner {
-            scope.cancel();
+        let state = self.lock();
+        // Under the lock, so each task is still waiting.
+        for waker in state.waiting.values() {
+            waker.wake();
         }
+        state.inner.values().filter_map(Weak::upgrade).collect()
     }
 
     /// Whether this scope, or one it is inside, is cancelled.
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-            || self.parent.as_ref().is_some_and(|p| p.is_cancelled())
+        let mut scope = self;
+        loop {
+            if scope.cancelled.load(Ordering::Acquire) {
+                return true;
+            }
+            match &scope.parent {
+                Some(parent) => scope = parent,
+                None => return false,
+            }
+        }
     }
 
     /// Waits on the scope's task until `ready` holds.
@@ -205,9 +224,11 @@ impl Drop for Scope {
     }
 }
 
-static SCOPES: OnceLock<Mutex<HashMap<u64, Arc<Scope>>>> = OnceLock::new();
-static NEXT: AtomicU64 = AtomicU64::new(1);
-static NEXT_WAIT: AtomicU64 = AtomicU64::new(0);
+statics! {
+    static SCOPES: OnceLock<Mutex<HashMap<u64, Arc<Scope>>>> = OnceLock::new();
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static NEXT_WAIT: AtomicU64 = AtomicU64::new(0);
+}
 
 fn scopes() -> MutexGuard<'static, HashMap<u64, Arc<Scope>>> {
     SCOPES
@@ -332,38 +353,22 @@ impl Overrides {
     /// (`Time.withFixed`, `Env.withVars`, `Log.collect`). Gives the
     /// closure's object, or `Failed` when it panicked or was cancelled;
     /// the context is let go either way.
-    ///
-    /// # Safety
-    ///
-    /// `closure` must be a live closure that `call` runs with no arguments
-    /// and that gives an object.
-    pub unsafe fn run(
+    pub fn run(
         &self,
         context: Arc<dyn Any + Send + Sync>,
-        closure: *mut Header,
-        call: u64,
-    ) -> *mut Header {
+        closure: Borrowed<'_, value::Func>,
+        call: Call,
+    ) -> Own<value::Any> {
         struct Running<'a>(&'a AtomicUsize);
         impl Drop for Running<'_> {
             fn drop(&mut self) {
                 self.0.fetch_sub(1, Ordering::AcqRel);
             }
         }
-        // SAFETY: the compiler gives the address of a function of
-        // `Entry`'s convention.
-        let call: Entry = unsafe { std::mem::transmute::<u64, Entry>(call) };
         self.0.fetch_add(1, Ordering::AcqRel);
         let _running = Running(&self.0);
         let scope = Cancel::with_context(context);
-        // SAFETY: the call takes over a reference to the closure.
-        let result = scope.run(|| unsafe {
-            crate::object::hex_inc(closure);
-            enter(call, closure as usize, 0)
-        });
-        match result {
-            Some(object) => object as *mut Header,
-            None => failed(),
-        }
+        value::or_failed(call.run_in(&scope, closure))
     }
 }
 
@@ -423,7 +428,7 @@ fn fail_with(failure: Failure) -> *mut Header {
 
 /// `Task.scope`: runs `closure` with a new scope through `call`, then
 /// waits for the scope's tasks. Gives the closure's `outcome`, or `Failed`
-/// when the closure or a task panicked, or the scope was cancelled. Takes
+/// when the closure or a task panicked, or one of them was cancelled. Takes
 /// over the closure, so what it holds is released before the wait (D31).
 ///
 /// # Safety
@@ -452,26 +457,32 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
     // scope's number cannot add one now.
     state.closed = true;
     scopes().remove(&id);
-    // Results no one asked for.
+    // A task that was cut short did not do what the code after the scope
+    // counts on. Without a panic it was cancelled from outside, and then so
+    // is the scope's own task, or a check of its test failed.
+    let mut cut = false;
     for child in std::mem::take(&mut state.children) {
-        if let Child::Done(object) = child {
+        match child {
+            // A result no one asked for.
             // SAFETY: the scope owned the result.
-            unsafe { hex_dec(object.0) };
+            Child::Done(object) => unsafe { hex_dec(object.0) },
+            Child::Failed => cut = true,
+            Child::Running | Child::Taken => {}
         }
     }
     let failure = own.or_else(|| state.failure.take());
     drop(state);
     match (outcome, failure) {
-        (_, Some(failure)) => {
-            if let Some(object) = outcome {
+        (Some(object), None) if !cut => object as *mut Header,
+        (object, failure) => {
+            if let Some(object) = object {
                 // SAFETY: the closure's result, which nothing else holds.
                 unsafe { hex_dec(object as *mut Header) };
             }
-            fail_with(failure)
+            // Without a failure, cancelled from outside or stopped by a
+            // failed check: the caller unwinds without a message.
+            failure.map_or_else(failed, fail_with)
         }
-        (Some(object), None) => object as *mut Header,
-        // Cancelled from outside: the caller unwinds without a message.
-        (None, None) => failed(),
     }
 }
 
@@ -541,7 +552,8 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
 
 /// Records how a task of `scope` ended, cancels the scope for the first
 /// panic, and wakes the scope's task. `outcome` is `None` and `failure` is
-/// too for a task that was cancelled.
+/// too for a task that was cancelled, and for one whose test's check
+/// failed, which cancels the scope as a panic does.
 fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Failure>) {
     let mut state = scope.lock();
     state.children[index] = match outcome {
@@ -549,8 +561,10 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
         None => Child::Failed,
     };
     state.running -= 1;
-    let first = outcome.is_none() && failure.is_some() && state.failure.is_none();
-    if first {
+    let ends = outcome.is_none() && (failure.is_some() || !scope.is_cancelled());
+    if ends && failure.is_none() {
+        state.stopped = true;
+    } else if ends && state.failure.is_none() {
         state.failure = failure;
     }
     // Under the lock: once `running` reaches 0 the scope's task may go on
@@ -559,7 +573,7 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
         waiter.wake();
     }
     drop(state);
-    if first {
+    if ends {
         scope.cancel();
     }
 }
@@ -578,11 +592,15 @@ fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Fai
 pub unsafe extern "C" fn hex_task_await(id: i64, index: i64) -> *mut Header {
     let scope = find(id as u64).expect("an open scope");
     let index = index as usize;
-    let mut state = scope
-        .wait(|state| state.failure.is_some() || !matches!(state.children[index], Child::Running));
+    let mut state = scope.wait(|state| {
+        state.failure.is_some() || state.stopped || !matches!(state.children[index], Child::Running)
+    });
     if let Some(failure) = state.failure.clone() {
         drop(state);
         return fail_with(failure);
+    }
+    if state.stopped {
+        return failed();
     }
     match std::mem::replace(&mut state.children[index], Child::Taken) {
         Child::Done(object) => object.0,
@@ -660,10 +678,41 @@ pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i
 /// compiler's function that calls one.
 #[no_mangle]
 pub unsafe extern "C" fn hex_task_isolate(closure: *mut Header, call: u64) -> *mut Header {
-    // SAFETY: `call` is the compiler's function for this closure.
+    // SAFETY: as this function's.
+    unsafe { caught(closure, call, false) }
+}
+
+/// [`hex_task_isolate`] for code that takes something of the program's,
+/// such as a place in a pool, and gives it back: when the task is cancelled
+/// it stops only where it waits, and not for a `Shared` that another task
+/// updates. Elsewhere, a task whose budget runs out between the two would
+/// keep for good what it took. A closure that it runs
+/// through [`hex_task_isolate`] stops as any other.
+///
+/// # Safety
+///
+/// As for [`hex_task_isolate`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_task_steady(closure: *mut Header, call: u64) -> *mut Header {
+    // SAFETY: as this function's.
+    unsafe { caught(closure, call, true) }
+}
+
+/// Runs `closure` through `call`, as steady code or not; see the two above.
+///
+/// # Safety
+///
+/// As for [`hex_task_isolate`].
+unsafe fn caught(closure: *mut Header, call: u64, steady: bool) -> *mut Header {
+    let header = header();
+    // SAFETY: the running task's header. `call` is the compiler's function
+    // for this closure, and gives back here also when it unwound.
     let outcome = unsafe {
         let call: Entry = std::mem::transmute(call as usize);
-        enter(call, closure as usize, 0)
+        let outer = std::mem::replace(&mut (*header).steady, steady);
+        let outcome = enter(call, closure as usize, 0);
+        (*header).steady = outer;
+        outcome
     };
     match outcome {
         Some(object) => object as *mut Header,
@@ -691,6 +740,25 @@ pub extern "C" fn hex_task_panic_message() -> *mut Header {
     unsafe { hex_string_new(message.as_ptr(), message.len() as u64) }
 }
 
+/// All that is printed of that panic, with where it happened, which stays the
+/// one the task unwinds for. For [`hex_task_panic_again`].
+#[abi]
+pub fn hex_task_panic_text() -> Own<Text> {
+    // SAFETY: the running task's header, whose failure is live while it is
+    // there.
+    let failure = unsafe { (*header()).failure.as_ref() };
+    value::text(failure.map_or("", |f| f.text.as_str()))
+}
+
+/// The task unwinds again for the panic that had this message and this text,
+/// once the stdlib has undone something (`Task.undoing`): it is reported
+/// where it happened, and not there.
+#[abi]
+pub fn hex_task_panic_again(message: &str, text: &str) {
+    let (message, text) = (message.to_string(), text.to_string());
+    fail_with(Failure { message, text });
+}
+
 /// Whether the running code was cancelled, for the stdlib to unwind after
 /// a call that cannot be stopped midway, such as a file call.
 #[no_mangle]
@@ -698,7 +766,11 @@ pub extern "C" fn hex_task_cancelled() -> bool {
     cancelled()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/scope.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use crate::object::{live_objects, test_lock};
@@ -747,5 +819,26 @@ mod tests {
         let kept = Scope::new(Some(outer.clone()));
         outer.cancel();
         assert!(kept.is_cancelled());
+    }
+
+    #[test]
+    fn scopes_inside_one_another_at_any_depth_are_cancelled() {
+        // D429: one call for each scope ended the program at the end of the
+        // stack, with 12,000 tasks that each wait in a scope of their own.
+        let nest = || {
+            let mut scopes = vec![Scope::new(None)];
+            for _ in 0..5_000 {
+                let around = scopes[scopes.len() - 1].clone();
+                scopes.push(Scope::new(Some(around)));
+            }
+            let (first, last) = (&scopes[0], &scopes[scopes.len() - 1]);
+            assert!(!last.is_cancelled());
+            first.cancel();
+            assert!(last.cancelled.load(Ordering::Acquire));
+            // The innermost first: none is then the last to hold those around.
+            while scopes.pop().is_some() {}
+        };
+        let small = std::thread::Builder::new().stack_size(128 * 1024);
+        small.spawn(nest).unwrap().join().unwrap();
     }
 }

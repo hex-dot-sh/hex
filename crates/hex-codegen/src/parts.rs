@@ -643,7 +643,7 @@ impl Rewrite<'_> {
                         .expect("every field read is in the layout");
                     out.push(Stmt::Assign(x, self.parts[&v][index + 1]));
                 }
-                Stmt::Shape(v, _) if self.parts.contains_key(&v) => {}
+                Stmt::Shape(v, ..) if self.parts.contains_key(&v) => {}
                 Stmt::Return(v) if self.parts.contains_key(&v) => {
                     let parts = self.parts[&v].clone();
                     if parts.len() > 1 {

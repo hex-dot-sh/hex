@@ -11,7 +11,7 @@ use crate::resolve::DefId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyVar(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Var(TyVar),
     /// A named type with its arguments: `int`, `array<string>`, `shape`.
@@ -27,7 +27,7 @@ pub enum Type {
 
 /// A parameter of a function type: positional, or labeled (`~name`),
 /// which a call may leave out when it is `optional` (§5, T32).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Param {
     pub label: Option<String>,
     /// Declared with a default (`~greeting="Hello"`) or `=?`.
@@ -247,7 +247,7 @@ impl Trait {
     }
 
     /// Whether a compound type has this trait when its parts do.
-    fn structural(self) -> bool {
+    pub fn structural(self) -> bool {
         matches!(self, Trait::Eq | Trait::Ord | Trait::Hash | Trait::Show)
     }
 }
@@ -321,7 +321,7 @@ fn first_missing(wanted: Traits, has: Traits) -> Option<Trait> {
 }
 
 /// The traits a built-in or declared type has, not counting its arguments.
-fn con_traits(con: TyCon) -> Traits {
+pub(crate) fn con_traits(con: TyCon) -> Traits {
     use Trait::*;
     use TyCon::*;
     match con {
@@ -502,6 +502,24 @@ pub fn flag_name(field: &str) -> String {
 }
 
 impl TypeDecl {
+    /// The types of what a value of this type holds, in its parameters.
+    pub fn holds(&self) -> Vec<Type> {
+        match &self.body {
+            DeclBody::Alias(ty) => vec![ty.clone()],
+            DeclBody::Record(fields) => fields.iter().map(|f| f.ty.clone()).collect(),
+            DeclBody::Variant(ctors) => (ctors.iter())
+                .flat_map(|ctor| match &ctor.payload {
+                    CtorPayload::None => Vec::new(),
+                    CtorPayload::Tuple(types) => types.clone(),
+                    CtorPayload::Record => {
+                        let args = self.params.iter().map(|v| Type::Var(*v)).collect();
+                        vec![Type::Con(TyCon::Named(ctor.id), args)]
+                    }
+                })
+                .collect(),
+        }
+    }
+
     /// The arguments in place of the parameters.
     pub fn args_map(&self, args: &[Type]) -> HashMap<TyVar, Type> {
         self.params
@@ -530,6 +548,14 @@ pub enum Mismatch {
     /// More than one `impl` of `missing` could cover `ty`, which inference
     /// left partly open.
     Ambiguous { ty: Type, missing: DefId },
+    /// `ty` implements `of` with the arguments `known`, and not with `args`,
+    /// which the code needs.
+    Args {
+        ty: Type,
+        of: DefId,
+        known: Vec<Type>,
+        args: Vec<Type>,
+    },
 }
 
 /// An `impl` of a declared trait as unification sees it (T100): the type
@@ -540,26 +566,174 @@ pub struct ImplHead {
     pub scheme: Scheme,
     /// The trait's type arguments, in the scheme's variables.
     pub args: Vec<Type>,
+    /// Where the `impl` is in [`crate::Checked::impls`].
+    pub record: usize,
 }
 
-/// Whether some type is both `a` and `b`, the variables of either being
-/// any type: two `impl`s of one trait for them would overlap (§8).
-pub fn overlaps(a: &Type, b: &Type) -> bool {
-    match (a, b) {
-        (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Error, _) | (_, Type::Error) => true,
-        (Type::Con(x, xs), Type::Con(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+/// Whether code is made at the type arguments `args`: not when they are
+/// nested deeper, or have more parts, than any program writes, as in
+/// `type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)`, where the code
+/// for a type needs the code for a larger one, and so on without end.
+pub fn code_fits(args: &[Type]) -> bool {
+    const DEPTH: usize = 64;
+    const PARTS: usize = 10_000;
+    fn fits(ty: &Type, depth: usize, parts: &mut usize) -> bool {
+        if depth == 0 || *parts == 0 {
+            return false;
         }
-        (Type::Tuple(xs), Type::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| overlaps(a, b))
+        *parts -= 1;
+        let mut fit = |ty: &Type| fits(ty, depth - 1, parts);
+        match ty {
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().all(fit),
+            Type::Fun(params, ret) => params.iter().all(|p| fit(&p.ty)) && fit(ret),
+            Type::Var(_) | Type::Error => true,
         }
-        (Type::Fun(xs, x), Type::Fun(ys, y)) => {
-            xs.len() == ys.len()
-                && xs.iter().zip(ys).all(|(a, b)| overlaps(&a.ty, &b.ty))
-                && overlaps(x, y)
+    }
+    let mut parts = PARTS;
+    args.iter().all(|ty| fits(ty, DEPTH, &mut parts))
+}
+
+/// Whether some types are at once the left and the right one of each of
+/// `pairs`: two `impl`s of one trait for them would overlap (§8). A variable
+/// is any type, and the same one everywhere on its side; the variables of
+/// the two sides are apart, also where they have one id.
+pub fn overlap<'t>(pairs: impl IntoIterator<Item = (&'t Type, &'t Type)>) -> bool {
+    let mut meeting = Meeting::default();
+    pairs.into_iter().all(|(a, b)| meeting.meet(a, b))
+}
+
+/// A type with the side it is from, which its variables belong to.
+type Sided<'t> = (Side, &'t Type);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// What the variables of two sides stand for so far, for [`overlap`].
+#[derive(Default)]
+struct Meeting<'t> {
+    known: HashMap<(Side, TyVar), Sided<'t>>,
+    /// The `opaque` aliases to see through where one side has two types for
+    /// one variable: the exact answer is [`Subst::unify`]'s.
+    transparent: Option<&'t Transparent>,
+}
+
+impl<'t> Meeting<'t> {
+    fn meet(&mut self, left: &'t Type, right: &'t Type) -> bool {
+        self.unify((Side::Left, left), (Side::Right, right))
+    }
+
+    fn unify(&mut self, a: Sided<'t>, b: Sided<'t>) -> bool {
+        let (a, b) = (self.shallow(a), self.shallow(b));
+        match (a.1, b.1) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Var(x), Type::Var(y)) if (a.0, x) == (b.0, y) => true,
+            (Type::Var(var), _) => self.bind((a.0, *var), b),
+            (_, Type::Var(var)) => self.bind((b.0, *var), a),
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => self.all((a.0, xs), (b.0, ys)),
+            (Type::Tuple(xs), Type::Tuple(ys)) => self.all((a.0, xs), (b.0, ys)),
+            (Type::Fun(xs, x), Type::Fun(ys, y)) => {
+                pair_params(xs, ys).is_some_and(|pairs| {
+                    (pairs.into_iter()).all(|(x, y)| self.unify((a.0, x), (b.0, y)))
+                }) && self.unify((a.0, x), (b.0, y))
+            }
+            // Two types for one variable, which are one where an `opaque`
+            // alias is seen through.
+            (x, y) => match (a.0 == b.0, self.body(x), self.body(y)) {
+                (false, ..) | (_, None, None) => false,
+                (_, Some(Some(x)), _) => self.unify((a.0, x), b),
+                (_, _, Some(Some(y))) => self.unify(a, (b.0, y)),
+                // One with parameters: [`Subst::unify`] has the answer.
+                _ => true,
+            },
+        }
+    }
+
+    fn all(&mut self, (a, xs): (Side, &'t [Type]), (b, ys): (Side, &'t [Type])) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify((a, x), (b, y)))
+    }
+
+    /// Follows the variables that stand for a type.
+    fn shallow(&self, mut ty: Sided<'t>) -> Sided<'t> {
+        while let Type::Var(var) = ty.1 {
+            match self.known.get(&(ty.0, *var)) {
+                Some(known) => ty = *known,
+                None => break,
+            }
+        }
+        ty
+    }
+
+    /// No type holds itself: `'a` is not `box<'a>`.
+    fn bind(&mut self, var: (Side, TyVar), ty: Sided<'t>) -> bool {
+        if self.occurs(var, ty) {
+            return false;
+        }
+        self.known.insert(var, ty);
+        true
+    }
+
+    fn occurs(&self, var: (Side, TyVar), ty: Sided<'t>) -> bool {
+        let (side, ty) = self.shallow(ty);
+        let within = |ty: &'t Type| self.occurs(var, (side, ty));
+        match ty {
+            Type::Var(other) => (side, *other) == var,
+            Type::Con(_, args) | Type::Tuple(args) => args.iter().any(within),
+            Type::Fun(params, ret) => params.iter().any(|p| within(&p.ty)) || within(ret),
+            Type::Error => false,
+        }
+    }
+
+    /// What `ty`, an `opaque` alias that is seen through, stands for, when it
+    /// has no parameters.
+    fn body(&self, ty: &Type) -> Option<Option<&'t Type>> {
+        let Type::Con(con, _) = ty else {
+            return None;
+        };
+        let (params, body) = self.transparent?.get(con)?;
+        Some(params.is_empty().then_some(body))
+    }
+}
+
+/// Whether `ty` is `general` with a type in place of each of its variables,
+/// the same one everywhere, which `map` gets.
+pub fn covers<'t>(general: &Type, ty: &'t Type, map: &mut HashMap<TyVar, &'t Type>) -> bool {
+    let mut all = |xs: &[Type], ys: &'t [Type]| {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| covers(x, y, map))
+    };
+    match (general, ty) {
+        (Type::Var(var), _) => *map.entry(*var).or_insert(ty) == ty,
+        (Type::Error, _) | (_, Type::Error) => true,
+        (Type::Con(x, xs), Type::Con(y, ys)) => x == y && all(xs, ys),
+        (Type::Tuple(xs), Type::Tuple(ys)) => all(xs, ys),
+        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+            ps.len() == qs.len()
+                && (ps.iter().zip(qs)).all(|(p, q)| covers(&p.ty, &q.ty, map))
+                && covers(r, s, map)
         }
         _ => false,
     }
+}
+
+/// The most `impl`s of declared traits that ask for each other, as those
+/// for a type nested that deep do: twice as deep as code is made for
+/// ([`code_fits`]).
+const MOST_ASKING: usize = 128;
+
+/// What [`Subst::through_body`] is doing.
+#[derive(Clone, Default)]
+struct Look {
+    /// The types it has looked through.
+    looked: HashSet<(DefId, Vec<Type>, u8)>,
+    /// Whether it is looking, and what it has still to look at, the next
+    /// one last.
+    looking: bool,
+    to_look: Vec<(Type, Traits)>,
+    /// Whether it is for a guess ([`Subst::instantiate_impls`]), within
+    /// another that goes on with what this one has looked through.
+    guess: bool,
 }
 
 /// What [`Subst`] knows about one variable.
@@ -585,6 +759,9 @@ struct VarInfo {
     declared: Vec<(DefId, Vec<Type>)>,
 }
 
+/// `opaque` aliases, with their parameters and body.
+pub(crate) type Transparent = HashMap<TyCon, (Vec<TyVar>, Type)>;
+
 /// The bindings of unification variables (a union-find with the
 /// representative's type stored at each root), and the current `let` level.
 #[derive(Clone, Default)]
@@ -594,7 +771,12 @@ pub struct Subst {
     /// The `opaque` aliases of the file being checked, with their parameters
     /// and body: there, and only there, they match their representation
     /// (D29).
-    pub transparent: HashMap<TyCon, (Vec<TyVar>, Type)>,
+    pub transparent: Transparent,
+    /// Whether those are types of their own for now, as they are in every
+    /// other file: none is unified with what it stands for. What is asked of
+    /// one is asked of that too all the same, as an operator on it is that
+    /// type's ([`Subst::stands_for`]).
+    pub apart: bool,
     /// Declared types that hold a function somewhere in their body. Like a
     /// function they can be shown, but never compared or hashed (§8).
     pub incomparable: HashSet<DefId>,
@@ -612,11 +794,68 @@ pub struct Subst {
     /// `Num` (T101): the type each is for, generic in the `impl`'s
     /// variables with their bounds. One replaces the structural trait.
     pub builtin_impls: Vec<(Trait, Scheme)>,
+    /// The declared types with an `impl` of a built-in trait that is not for
+    /// all of them, as `impl Eq for box<'a> where 'a: Num`, and those whose
+    /// body holds one: the structural trait of such a type needs that
+    /// `impl` for what it holds, so its body is looked through.
+    pub conditional: HashMap<DefId, Held>,
+    /// The types whose values are laid out by the `Hash` and `Eq` of some of
+    /// their arguments, and how each argument is a key: the first of `Map.t`
+    /// and of `Set.t`, and those that a declared type has as a key in what
+    /// it holds. A map of an `opaque` alias is one of what the alias stands
+    /// for, in the alias's file, only where the two hash alike.
+    hashed: HashMap<DefId, Vec<Key>>,
+    /// The same for the declared traits: whether the type that has the trait
+    /// is a key in what its operations take or give, and each argument.
+    hashed_by: HashMap<DefId, (Key, Vec<Key>)>,
+    /// The types with an `impl` of `Eq` or `Hash` of their own. An `opaque`
+    /// alias in it hashes in its own way, and one that is not hashes as what
+    /// it stands for.
+    own_hash: HashSet<DefId>,
+    /// The types with a value that such an `impl` may see a part of: those
+    /// of [`Subst::own_hash`] and all that hold one. The code of an `impl`
+    /// can tell an alias from what it stands for in more ways than by their
+    /// `impl`s (by the text of a `@noShow` type, or the name a derive
+    /// reads), and may be for one of the two alone, so in a key of such a
+    /// type they are two types.
+    looks_inside: HashSet<DefId>,
+    /// Where [`Subst::unify`] is.
+    key: Key,
+    look: Look,
+    /// How many `impl`s of declared traits [`Subst::require_declared`] is
+    /// in, each for what the one before asks.
+    asking: usize,
+    /// How many times it is inside an `impl` that was taken for all of a
+    /// type it is only for some of, and how many of these the outermost has
+    /// led to.
+    narrowing: usize,
+    steps: usize,
     /// While a [`Snapshot`] is open, each variable as it was before a
     /// change, to put back on [`Subst::rollback`].
     journal: Vec<(u32, VarInfo)>,
     /// How many snapshots are open.
     open: u32,
+}
+
+/// Whether a type is where the `Hash` and `Eq` of it lay out a value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    #[default]
+    No,
+    /// The key of a `Map` or `Set`, or a part of one that is hashed and
+    /// compared as what it is.
+    Structural,
+    /// A part of a key that an `impl` of `Eq` or `Hash` may look at.
+    Seen,
+}
+
+/// What a declared type holds, for [`Subst::conditional`].
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub params: Vec<TyVar>,
+    pub types: Vec<Type>,
+    /// `@noShow`: what it holds is not shown.
+    pub no_show: bool,
 }
 
 /// What [`Subst::rollback`] puts back: a trial unification that is undone
@@ -626,6 +865,19 @@ pub struct Snapshot {
     vars: usize,
     journal: usize,
     level: u32,
+}
+
+impl VarInfo {
+    fn new(level: u32, rigid: Option<String>) -> VarInfo {
+        VarInfo {
+            binding: None,
+            level,
+            rigid,
+            traits: Traits::default(),
+            origin: None,
+            declared: Vec::new(),
+        }
+    }
 }
 
 impl Subst {
@@ -641,13 +893,19 @@ impl Subst {
 
     /// Whether `ty` is a named type whose Eq, Ord and Hash were removed
     /// by `@noEq`, directly or because it holds such a type (T102).
-    fn no_eq_type(&self, ty: &Type) -> bool {
+    pub(crate) fn no_eq_type(&self, ty: &Type) -> bool {
         matches!(ty, Type::Con(TyCon::Named(id), _) if self.no_eq.contains(id))
     }
 
     /// The representation of `ty` if it is an `opaque` alias that is
-    /// transparent here.
-    fn unfold(&self, ty: &Type) -> Option<Type> {
+    /// transparent here, and not a type of its own for now
+    /// ([`Subst::apart`]).
+    pub(crate) fn unfold(&self, ty: &Type) -> Option<Type> {
+        (!self.apart).then(|| self.stands_for(ty))?
+    }
+
+    /// The representation of `ty` if it is an `opaque` alias of this file.
+    pub(crate) fn stands_for(&self, ty: &Type) -> Option<Type> {
         let Type::Con(con, args) = ty else {
             return None;
         };
@@ -658,6 +916,11 @@ impl Subst {
 
     pub fn fresh(&mut self) -> Type {
         self.new_var(self.level, None)
+    }
+
+    /// [`Subst::fresh`], as if made at `level`.
+    pub fn fresh_at(&mut self, level: u32) -> Type {
+        self.new_var(level, None)
     }
 
     /// A variable for `'name` in an annotation, generalized by the `let` at
@@ -693,8 +956,12 @@ impl Subst {
                 *slot = info;
             }
         }
-        self.vars.truncate(snapshot.vars);
+        // A number is not given twice: a type that comes out of a trial with
+        // a variable made in it does not name the next one that is made.
         self.level = snapshot.level;
+        for info in &mut self.vars[snapshot.vars..] {
+            *info = VarInfo::new(snapshot.level, None);
+        }
         self.close();
     }
 
@@ -713,14 +980,7 @@ impl Subst {
 
     fn new_var(&mut self, level: u32, rigid: Option<String>) -> Type {
         let var = TyVar(self.vars.len() as u32);
-        self.vars.push(VarInfo {
-            binding: None,
-            level,
-            rigid,
-            traits: Traits::default(),
-            origin: None,
-            declared: Vec::new(),
-        });
+        self.vars.push(VarInfo::new(level, rigid));
         Type::Var(var)
     }
 
@@ -770,6 +1030,11 @@ impl Subst {
         self.vars[var.0 as usize].traits
     }
 
+    /// Whether what is asked of `var` gives it the built-in trait `t`.
+    pub fn has(&self, var: TyVar, t: Trait) -> bool {
+        first_missing(Traits::of(&[t]), self.traits(var)).is_none()
+    }
+
     /// Records that the annotation variable `var` implements the declared
     /// trait `t`, as its `where` says (T100).
     pub fn add_declared(&mut self, var: TyVar, t: DefId, args: Vec<Type>) {
@@ -782,6 +1047,18 @@ impl Subst {
     /// The declared traits `var` must implement (T100).
     pub fn declared(&self, var: TyVar) -> &[(DefId, Vec<Type>)] {
         &self.vars[var.0 as usize].declared
+    }
+
+    /// Whether the `impl` `head` can be the one for `ty` with the trait's
+    /// arguments `args`, by what is known of them: a variable still to be
+    /// found is any type.
+    pub fn can_be_for(&self, head: &ImplHead, ty: &Type, args: &[Type]) -> bool {
+        let mut meeting = Meeting {
+            transparent: (!self.apart).then_some(&self.transparent),
+            ..Meeting::default()
+        };
+        meeting.meet(&head.scheme.ty, ty)
+            && (head.args.iter().zip(args)).all(|(a, b)| meeting.meet(a, b))
     }
 
     /// Requires `ty` to implement the declared trait `missing` (T100). A
@@ -802,7 +1079,7 @@ impl Subst {
                 let info = self.var_mut(var.0 as usize);
                 if let Some((_, known)) = info.declared.iter().find(|(d, _)| *d == missing) {
                     let known = known.clone();
-                    return self.unify_all(&known, args);
+                    return self.unify_args(&ty, missing, &known, args);
                 }
                 if info.rigid.is_some() {
                     return Err(Mismatch::Declared { ty, missing });
@@ -819,7 +1096,7 @@ impl Subst {
                 let resolved = self.resolve(&ty);
                 let mut covering: Vec<ImplHead> = (self.impls.iter())
                     .filter(|head| {
-                        head.trait_def == missing && overlaps(&head.scheme.ty, &resolved)
+                        head.trait_def == missing && self.can_be_for(head, &resolved, &[])
                     })
                     .cloned()
                     .collect();
@@ -827,17 +1104,28 @@ impl Subst {
                 // the arguments choose.
                 if covering.len() > 1 {
                     let args: Vec<Type> = args.iter().map(|a| self.resolve(a)).collect();
-                    covering
-                        .retain(|head| head.args.iter().zip(&args).all(|(a, b)| overlaps(a, b)));
+                    covering.retain(|head| self.can_be_for(head, &resolved, &args));
                 }
                 let head = match covering.as_slice() {
                     [] => return Err(Mismatch::Declared { ty, missing }),
                     [head] => head.clone(),
                     _ => return Err(Mismatch::Ambiguous { ty, missing }),
                 };
+                // One `impl` that asks for what another gives, and so on
+                // without end, is for no type.
+                if self.asking == MOST_ASKING {
+                    return Err(Mismatch::Declared { ty, missing });
+                }
+                self.asking += 1;
                 let (instance, known) = self.instantiate_head(&head, origin);
-                self.unify(&instance, &ty)?;
-                self.unify_all(&known, args)
+                let before = std::mem::take(&mut self.key);
+                let key = (self.hashed_by.get(&missing)).map_or(Key::No, |(key, _)| *key);
+                let result = self
+                    .unify_at(key, &instance, &ty)
+                    .and_then(|()| self.unify_args(&ty, missing, &known, args));
+                self.key = before;
+                self.asking -= 1;
+                result
             }
         }
     }
@@ -850,9 +1138,29 @@ impl Subst {
         (substitute(&head.scheme.ty, &fresh), args)
     }
 
-    fn unify_all(&mut self, xs: &[Type], ys: &[Type]) -> Result<(), Mismatch> {
-        for (x, y) in xs.iter().zip(ys) {
-            self.unify(x, y)?;
+    /// Makes `args` the arguments `known` of the trait `of`, as `ty`
+    /// implements it.
+    fn unify_args(
+        &mut self,
+        ty: &Type,
+        of: DefId,
+        known: &[Type],
+        args: &[Type],
+    ) -> Result<(), Mismatch> {
+        for (i, (x, y)) in known.iter().zip(args).enumerate() {
+            let key = (self.hashed_by.get(&of)).map_or(Key::No, |(_, keys)| keys[i]);
+            self.unify_at(key, x, y)
+                .map_err(|mismatch| match mismatch {
+                    // As they are now: a variable that was to be `ty` is
+                    // `Error` after this.
+                    Mismatch::Types => Mismatch::Args {
+                        ty: ty.clone(),
+                        of,
+                        known: known.to_vec(),
+                        args: args.iter().map(|a| self.resolve(a)).collect(),
+                    },
+                    mismatch => mismatch,
+                })?;
         }
         Ok(())
     }
@@ -863,13 +1171,29 @@ impl Subst {
 
     /// The variables that are still unbound and not from annotations.
     pub fn unbound(&self) -> Vec<TyVar> {
-        (0..self.vars.len())
+        self.unbound_since(0)
+    }
+
+    /// The variables made since there were `made` that are still unbound and
+    /// not from annotations.
+    pub fn unbound_since(&self, made: usize) -> Vec<TyVar> {
+        (made..self.vars.len())
             .map(|i| TyVar(i as u32))
-            .filter(|var| {
-                let info = &self.vars[var.0 as usize];
-                info.binding.is_none() && info.rigid.is_none()
-            })
+            .filter(|var| self.is_open(*var))
             .collect()
+    }
+
+    /// Whether the type of `var` is still to be found.
+    pub fn is_open(&self, var: TyVar) -> bool {
+        let info = &self.vars[var.0 as usize];
+        info.binding.is_none() && info.rigid.is_none()
+    }
+
+    /// Makes `var`, which nothing decides, `ty`.
+    pub fn settle(&mut self, var: TyVar, ty: Type) {
+        if self.vars[var.0 as usize].binding.is_none() {
+            self.var_mut(var.0 as usize).binding = Some(ty);
+        }
     }
 
     /// Binds the open variables in `ty` to [`Type::Error`]: `ty` flows into
@@ -881,6 +1205,21 @@ impl Subst {
         for var in vars {
             if !self.is_rigid(var) {
                 self.var_mut(var.0 as usize).binding = Some(Type::Error);
+            }
+        }
+    }
+
+    /// How many variables there are, for [`Subst::poison_since`].
+    pub fn made(&self) -> usize {
+        self.vars.len()
+    }
+
+    /// Binds the variables made since there were `made`, and still open, to
+    /// [`Type::Error`]: what made them failed, and was reported.
+    pub fn poison_since(&mut self, made: usize) {
+        for index in made..self.vars.len() {
+            if self.vars[index].binding.is_none() {
+                self.var_mut(index).binding = Some(Type::Error);
             }
         }
     }
@@ -913,11 +1252,21 @@ impl Subst {
                 return Ok(());
             }
             Type::Error => return Ok(()),
-            // `@noEq` stays on the named type even where an `opaque` alias
-            // is transparent, so the representation's traits do not leak
-            // back in (T102).
-            Type::Con(..) if self.unfold(&ty).is_some() && !self.no_eq_type(&ty) => {
-                let body = self.unfold(&ty).expect("checked");
+            Type::Con(..) if self.stands_for(&ty).is_some() => {
+                let body = self.stands_for(&ty).expect("checked");
+                // An operator here is the representation's, and a function
+                // elsewhere runs the `impl`: both have to do.
+                let rest = self.through_impls(&ty, traits, origin)?;
+                // `@noEq` stays on the named type even where an `opaque`
+                // alias is transparent, so the representation's traits do
+                // not leak back in (T102).
+                let mut removed = Traits::default();
+                (rest.iter())
+                    .filter(|t| matches!(t, Trait::Eq | Trait::Ord | Trait::Hash))
+                    .for_each(|t| removed.insert(t));
+                if self.no_eq_type(&ty) {
+                    self.structural(&ty, removed, origin)?;
+                }
                 return self.satisfy(&body, traits, origin);
             }
             Type::Con(TyCon::Named(_), _) if !self.builtin_impls.is_empty() => {
@@ -977,15 +1326,7 @@ impl Subst {
         origin: Option<Span>,
     ) -> Result<Traits, Mismatch> {
         let resolved = self.resolve(ty);
-        let mut rest = traits;
-        for t in traits.iter() {
-            let Some(scheme) = self.builtin_impl(t, &resolved) else {
-                continue;
-            };
-            let fresh = self.fresh_map(&scheme, origin);
-            self.unify(&substitute(&scheme.ty, &fresh), ty)?;
-            rest.remove(t);
-        }
+        let rest = self.instantiate_impls(ty, traits, origin)?;
         if self.builtin_impl(Trait::Eq, &resolved).is_some() {
             if let Some(missing) = [Trait::Ord, Trait::Hash]
                 .into_iter()
@@ -1000,11 +1341,135 @@ impl Subst {
         Ok(rest)
     }
 
+    /// Requires what each `impl` for `ty` of a trait in `traits` needs of
+    /// the parts of `ty`, giving the traits without one.
+    fn instantiate_impls(
+        &mut self,
+        ty: &Type,
+        traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<Traits, Mismatch> {
+        let resolved = self.resolve(ty);
+        let mut rest = traits;
+        // The traits without an `impl` are asked of the parts of `ty` anyway,
+        // unless it stands for another type. Asked before the others, the
+        // parts are known to have them.
+        let mut others = Traits::default();
+        if self.stands_for(ty).is_none() {
+            (traits.iter())
+                .filter(|t| t.structural() && self.builtin_impl(*t, &resolved).is_none())
+                .for_each(|t| others.insert(t));
+        }
+        for t in traits.iter() {
+            let Some(scheme) = self.builtin_impl(t, &resolved) else {
+                continue;
+            };
+            // One for `box<int>` says nothing yet of `box<'a>`, with an `'a`
+            // still to be found: what the structural trait asks for does for
+            // it too, when the `impl` asks for no more than that.
+            if self.for_some(t, &resolved) {
+                if self.unlike_eq(t, &resolved) {
+                    return Err(Mismatch::Trait {
+                        ty: ty.clone(),
+                        missing: t,
+                    });
+                }
+                if self.holds(ty, t) || self.holds_when_asked(ty, others, t, origin) {
+                    rest.remove(t);
+                    continue;
+                }
+                if self.too_far() {
+                    return Err(Mismatch::Infinite);
+                }
+                // The error for one without end names the type as it was.
+                let saved = self.snapshot();
+                self.narrowing += 1;
+                let fresh = self.fresh_map(&scheme, origin);
+                let narrowed = self.unify(&substitute(&scheme.ty, &fresh), ty);
+                self.narrowing -= 1;
+                match narrowed {
+                    Err(Mismatch::Infinite) => self.rollback(saved),
+                    _ => self.commit(saved),
+                }
+                narrowed?;
+            } else {
+                let fresh = self.fresh_map(&scheme, origin);
+                self.unify(&substitute(&scheme.ty, &fresh), ty)?;
+            }
+            rest.remove(t);
+        }
+        Ok(rest)
+    }
+
+    /// Whether each type that `ty` can be has the built-in trait `t` once
+    /// `t` and `others` are asked of its variables, which they then are.
+    fn holds_when_asked(
+        &mut self,
+        ty: &Type,
+        others: Traits,
+        t: Trait,
+        origin: Option<Span>,
+    ) -> bool {
+        let saved = self.snapshot();
+        // An answer of its own, all of it now: what is left to look at may
+        // have variables that are gone after the rollback.
+        let guess = Look {
+            looked: self.look.looked.clone(),
+            guess: true,
+            ..Look::default()
+        };
+        let before = std::mem::replace(&mut self.look, guess);
+        let asked = others.union(Traits::of(&[t]));
+        let holds = self.structural(ty, asked, origin).is_ok() && self.holds(ty, t);
+        let guess = std::mem::replace(&mut self.look, before);
+        if !holds {
+            self.rollback(saved);
+            return false;
+        }
+        // Not again for each type that holds one of them.
+        if self.look.looking || self.look.guess {
+            self.look.looked = guess.looked;
+        }
+        self.commit(saved);
+        true
+    }
+
+    /// Whether types are narrowed to those that an `impl` is for without
+    /// end: one for `box<(w<'a>, 'b)>` makes a larger type of `'a`, for which
+    /// the same is asked again.
+    fn too_far(&mut self) -> bool {
+        const DEEPEST: usize = 32;
+        const MOST: usize = 200;
+        if self.narrowing == 0 && !self.look.looking && !self.look.guess {
+            self.steps = 0;
+        }
+        self.steps += 1;
+        self.narrowing >= DEEPEST || self.steps >= MOST
+    }
+
+    /// Whether the `impl`s of the built-in trait `t` that could be for `ty`
+    /// are each only for some of what `ty` can still be.
+    fn for_some(&self, t: Trait, ty: &Type) -> bool {
+        !(self.builtin_impls.iter()).any(|(of, scheme)| {
+            *of == t && overlap([(&scheme.ty, ty)]) && covers(&scheme.ty, ty, &mut HashMap::new())
+        })
+    }
+
+    /// Whether `ty` can become a type with an `Eq` of its own and no `t`,
+    /// `Ord` or `Hash`, of its own: the structural one is not for it (§8).
+    pub(crate) fn unlike_eq(&self, t: Trait, ty: &Type) -> bool {
+        let of = |t: Trait| (self.builtin_impls.iter()).filter(move |(of, _)| *of == t);
+        matches!(t, Trait::Ord | Trait::Hash)
+            && (of(Trait::Eq))
+                .filter(|(_, eq)| overlap([(&eq.ty, ty)]))
+                .any(|(_, eq)| !of(t).any(|(_, own)| covers(&own.ty, &eq.ty, &mut HashMap::new())))
+    }
+
     /// The `impl` of the built-in trait `t` that covers `ty`, if any.
     pub fn builtin_impl(&self, t: Trait, ty: &Type) -> Option<Scheme> {
         self.builtin_impls
             .iter()
-            .find(|(of, scheme)| *of == t && overlaps(&scheme.ty, ty))
+            .find(|(of, scheme)| *of == t && overlap([(&scheme.ty, ty)]))
             .map(|(_, scheme)| scheme.clone())
     }
 
@@ -1023,7 +1488,78 @@ impl Subst {
             unreachable!("a declared type");
         };
         let has = con_traits(*con).without(self.lacks.get(id).copied().unwrap_or_default());
-        self.satisfy_parts(ty, traits, has, args, origin)
+        self.satisfy_parts(ty, traits, has, args, origin)?;
+        self.through_body(*id, args, traits, origin)
+    }
+
+    /// Requires `traits` of what the declared type `id` holds at `args`,
+    /// where an `impl` in it is not for every type ([`Subst::conditional`]).
+    /// Elsewhere its arguments and [`Subst::lacks`] say it all.
+    fn through_body(
+        &mut self,
+        id: DefId,
+        args: &[Type],
+        mut traits: Traits,
+        origin: Option<Span>,
+    ) -> Result<(), Mismatch> {
+        // More types than any program has, in one: refused, as a trait that
+        // was not looked for to the end may be missing.
+        const MOST: usize = 10_000;
+        let Some(held) = self.conditional.get(&id) else {
+            return Ok(());
+        };
+        if held.no_show {
+            traits.remove(Trait::Show);
+        }
+        if traits.is_empty() {
+            return Ok(());
+        }
+        let map = (held.params.iter().copied())
+            .zip(args.iter().cloned())
+            .collect();
+        let types: Vec<Type> = held.types.iter().map(|t| substitute(t, &map)).collect();
+        let args: Vec<Type> = args.iter().map(|arg| self.resolve(arg)).collect();
+        // A type that holds itself at ever larger types has no end. No code
+        // is made for one this large, which is an error of its own.
+        if !code_fits(&args) {
+            return Ok(());
+        }
+        if self.look.looked.len() >= MOST {
+            let ty = Type::Con(TyCon::Named(id), args);
+            let missing = traits.iter().next().expect("asked for one");
+            return Err(Mismatch::Trait { ty, missing });
+        }
+        if !self.look.looked.insert((id, args, traits.0)) {
+            return Ok(());
+        }
+        // One after the other and not inside each other: a type can hold
+        // thousands, one in the next.
+        self.look
+            .to_look
+            .extend(types.into_iter().rev().map(|ty| (ty, traits)));
+        if self.look.looking {
+            return Ok(());
+        }
+        self.look.looking = true;
+        let saved = self.snapshot();
+        let mut result = Ok(());
+        while let Some((ty, traits)) = self.look.to_look.pop() {
+            result = self.satisfy(&ty, traits, origin);
+            if result.is_err() {
+                break;
+            }
+        }
+        self.look.looking = false;
+        self.look.to_look.clear();
+        if !self.look.guess {
+            self.look.looked.clear();
+        }
+        // The error for a type without end names it as it was.
+        match result {
+            Err(Mismatch::Infinite) => self.rollback(saved),
+            _ => self.commit(saved),
+        }
+        result
     }
 
     /// `ty` with its outermost variables followed, compressing paths.
@@ -1063,37 +1599,60 @@ impl Subst {
             (Type::Error, _) | (_, Type::Error) => Ok(()),
             (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
             (Type::Var(var), other) | (other, Type::Var(var)) if !self.is_rigid(*var) => {
-                let info = &self.vars[var.0 as usize];
-                let (level, traits, origin) = (info.level, info.traits, info.origin);
-                let declared = info.declared.clone();
+                // As a `box<'a>` is an `'a` in the file of `opaque type box<'a>
+                // = 'a`.
+                let mut same = other.clone();
+                while let Some(body) = self.unfold_here(&same) {
+                    same = self.shallow(&body);
+                }
+                if same == Type::Var(*var) {
+                    return Ok(());
+                }
+                if self.represent(&same) == Type::Var(*var) {
+                    return Err(Mismatch::Types);
+                }
+                let level = self.vars[var.0 as usize].level;
                 if self.occurs(*var, level, other) {
                     return Err(Mismatch::Infinite);
                 }
-                // After an error the variable becomes `Error`, so the same
-                // mistake is not reported again at each use.
+                let info = &self.vars[var.0 as usize];
+                let (traits, declared) = (info.traits, info.declared.clone());
+                let origin = info.origin;
+                // The variable is `other` before `other` is asked for what
+                // the variable must have. What is asked can come back to it:
+                // `Into.into(x) == x` asks for `'a: Into<'a>`, and one `impl
+                // Num` for `box<int>` makes the `'b` of `box<'b>` an `int`,
+                // which is what an `impl` of `'b` waited for. Bound after
+                // that, it could have become another type in the meantime.
+                self.var_mut(var.0 as usize).binding = Some(other.clone());
+                // What is asked of a key is not itself a key.
+                let key = std::mem::take(&mut self.key);
                 let mut result = self.satisfy(other, traits, origin);
                 for (missing, args) in declared {
                     if result.is_ok() {
                         result = self.require_declared(other, missing, &args, origin);
                     }
                 }
-                let ty = if result.is_ok() {
-                    other.clone()
-                } else {
-                    Type::Error
-                };
-                self.var_mut(var.0 as usize).binding = Some(ty);
+                self.key = key;
+                // After an error the variable becomes `Error`, so the same
+                // mistake is not reported again at each use.
+                if result.is_err() {
+                    self.var_mut(var.0 as usize).binding = Some(Type::Error);
+                }
                 result
             }
-            (Type::Var(var), other) | (other, Type::Var(var)) => Err(Mismatch::Rigid {
-                var: *var,
-                other: other.clone(),
-            }),
+            (Type::Var(var), other) | (other, Type::Var(var)) => match self.unfold_here(other) {
+                Some(body) => self.unify(&Type::Var(*var), &body),
+                None => Err(Mismatch::Rigid {
+                    var: *var,
+                    other: other.clone(),
+                }),
+            },
             (Type::Con(c1, args1), Type::Con(c2, args2))
                 if c1 == c2 && args1.len() == args2.len() =>
             {
-                for (x, y) in args1.iter().zip(args2) {
-                    self.unify(x, y)?;
+                for (i, (x, y)) in args1.iter().zip(args2).enumerate() {
+                    self.unify_at(self.key_in(self.key, c1, i), x, y)?;
                 }
                 Ok(())
             }
@@ -1109,12 +1668,184 @@ impl Subst {
                 }
                 self.unify(r1, r2)
             }
-            _ => match (self.unfold(&a), self.unfold(&b)) {
+            _ => match (self.unfold_here(&a), self.unfold_here(&b)) {
                 (Some(a), _) => self.unify(&a, &b),
                 (None, Some(b)) => self.unify(&a, &b),
                 (None, None) => Err(Mismatch::Types),
             },
         }
+    }
+
+    /// What `ty` stands for in this file, unless it is in a key that would
+    /// be hashed or compared otherwise as that.
+    fn unfold_here(&self, ty: &Type) -> Option<Type> {
+        let own = matches!(ty, Type::Con(TyCon::Named(id), _) if self.own_hash.contains(id));
+        match self.key {
+            Key::Seen => None,
+            Key::Structural if own => None,
+            _ => self.unfold(ty),
+        }
+    }
+
+    /// [`Subst::unify`] of two arguments that are a `key` or not.
+    fn unify_at(&mut self, key: Key, x: &Type, y: &Type) -> Result<(), Mismatch> {
+        let before = std::mem::replace(&mut self.key, key);
+        let fits = self.unify(x, y);
+        self.key = before;
+        fits
+    }
+
+    /// How the argument `i` of `con` is a key, where the type itself is
+    /// `key`.
+    fn key_in(&self, key: Key, con: &TyCon, i: usize) -> Key {
+        let TyCon::Named(id) = con else {
+            return key;
+        };
+        if key != Key::No && self.looks_inside.contains(id) {
+            return Key::Seen;
+        }
+        let here = (self.hashed.get(id)).and_then(|keys| keys.get(i).copied());
+        key.max(here.unwrap_or_default())
+    }
+
+    /// Finds which types of all files hash and compare in their own way, and
+    /// which arguments of `types` and of the `traits` are a key: the first of
+    /// each of `tables` (`Map.t` and `Set.t`), and what is one of those in
+    /// what the type holds. Each of `traits` has its type, its parameters and
+    /// its operations.
+    pub fn mark_keys(
+        &mut self,
+        types: &HashMap<DefId, TypeDecl>,
+        traits: &[(DefId, TyVar, &[TyVar], Vec<&Type>)],
+        tables: &[DefId],
+    ) {
+        self.own_hash = (self.builtin_impls.iter())
+            .filter(|(t, _)| matches!(t, Trait::Eq | Trait::Hash))
+            .filter_map(|(_, scheme)| match &scheme.ty {
+                Type::Con(TyCon::Named(id), _) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        self.looks_inside = self.own_hash.clone();
+        loop {
+            let before = self.looks_inside.len();
+            for (id, decl) in types {
+                let mut named = HashSet::new();
+                (decl.holds().iter()).for_each(|ty| named_in(ty, &mut named));
+                if !self.looks_inside.is_disjoint(&named) {
+                    self.looks_inside.insert(*id);
+                }
+            }
+            if self.looks_inside.len() == before {
+                break;
+            }
+        }
+        self.mark_hashed(types, tables);
+        self.mark_hashed_by(traits);
+    }
+
+    /// Finds [`Subst::hashed`].
+    fn mark_hashed(&mut self, types: &HashMap<DefId, TypeDecl>, tables: &[DefId]) {
+        self.hashed = (types.iter())
+            .filter(|(_, decl)| !decl.params.is_empty())
+            .map(|(id, decl)| (*id, vec![Key::No; decl.params.len()]))
+            .collect();
+        for table in tables {
+            if let Some(key) = (self.hashed.get_mut(table)).and_then(|keys| keys.first_mut()) {
+                *key = Key::Structural;
+            }
+        }
+        let holds: Vec<_> = (self.hashed.keys())
+            .map(|id| (*id, &types[id].params, types[id].holds()))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (id, params, held) in &holds {
+                let mut vars = Vec::new();
+                (held.iter()).for_each(|ty| self.key_vars(ty, Key::No, &mut vars));
+                let keys = self.hashed.get_mut(id).expect("in it from the start");
+                changed |= raise(keys, params, &vars);
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// Collects the variables of `ty` that are in a key, and how, where `ty`
+    /// itself is `key`.
+    fn key_vars(&self, ty: &Type, key: Key, out: &mut Vec<(TyVar, Key)>) {
+        match ty {
+            Type::Var(var) if key != Key::No => out.push((*var, key)),
+            Type::Con(con, args) => {
+                for (i, arg) in args.iter().enumerate() {
+                    self.key_vars(arg, self.key_in(key, con, i), out);
+                }
+            }
+            Type::Tuple(items) => items.iter().for_each(|ty| self.key_vars(ty, key, out)),
+            Type::Fun(params, ret) => {
+                (params.iter()).for_each(|param| self.key_vars(&param.ty, key, out));
+                self.key_vars(ret, key, out);
+            }
+            Type::Var(_) | Type::Error => {}
+        }
+    }
+
+    /// Finds [`Subst::hashed_by`].
+    fn mark_hashed_by(&mut self, traits: &[(DefId, TyVar, &[TyVar], Vec<&Type>)]) {
+        self.hashed_by = (traits.iter())
+            .map(|(id, _, params, _)| (*id, (Key::No, vec![Key::No; params.len()])))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (id, of, params, operations) in traits {
+                let mut vars = Vec::new();
+                (operations.iter()).for_each(|ty| self.key_vars(ty, Key::No, &mut vars));
+                // A trait that an operation asks of a type of its own.
+                for ty in operations {
+                    let mut asked = Vec::new();
+                    collect_vars(ty, &mut asked);
+                    for var in asked {
+                        for (t, args) in self.declared(var) {
+                            let Some((own, keys)) = self.hashed_by.get(t) else {
+                                continue;
+                            };
+                            vars.push((var, *own));
+                            for (arg, key) in args.iter().zip(keys) {
+                                self.key_vars(arg, *key, &mut vars);
+                            }
+                        }
+                    }
+                }
+                let (own, keys) = self.hashed_by.get_mut(id).expect("in it from the start");
+                changed |= raise(std::slice::from_mut(own), &[*of], &vars);
+                changed |= raise(keys, params, &vars);
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// The `opaque` alias of this file that keeps `xs` and `ys` apart only
+    /// because it is in a key of theirs ([`Subst::unfold_here`]).
+    pub fn kept_apart(&mut self, xs: &[Type], ys: &[Type]) -> Option<DefId> {
+        let mut named = HashSet::new();
+        for ty in xs.iter().chain(ys) {
+            named_in(&self.resolve(ty), &mut named);
+        }
+        named.retain(|id| self.transparent.contains_key(&TyCon::Named(*id)));
+        // The one with an `impl` of its own, where there is one.
+        let first = named
+            .into_iter()
+            .min_by_key(|id| (!self.own_hash.contains(id), *id))?;
+        let hashed = std::mem::take(&mut self.hashed);
+        let hashed_by = std::mem::take(&mut self.hashed_by);
+        let saved = self.snapshot();
+        let fit = xs.iter().zip(ys).all(|(x, y)| self.unify(x, y).is_ok());
+        self.rollback(saved);
+        (self.hashed, self.hashed_by) = (hashed, hashed_by);
+        fit.then_some(first)
     }
 
     /// Whether `var` occurs in `ty`. Also lowers the level of every
@@ -1163,16 +1894,11 @@ impl Subst {
         }
     }
 
-    /// The scheme of a `let` whose value had type `ty`: every unbound
-    /// variable made inside the `let` becomes a parameter.
-    pub fn generalize(&mut self, ty: &Type) -> Scheme {
-        let ty = self.resolve(ty);
-        let mut vars = Vec::new();
-        collect_vars(&ty, &mut vars);
-        vars.retain(|var| self.vars[var.0 as usize].level > self.level);
-        // A trait's parameter that only a declared trait mentions, as `'a`
-        // in `size: self => int` of `trait Sized<'a>`, is a parameter too:
-        // the `impl` found for each use decides it (B7).
+    /// Adds to `vars` the parameters that only the declared traits of one of
+    /// them mention, as the `'a` of `size: self => int` in `trait
+    /// Sized<'a>`, where `new` says so: the `impl` found for each use
+    /// decides them (B7).
+    fn with_trait_params(&mut self, vars: &mut Vec<TyVar>, new: impl Fn(&VarInfo) -> bool) {
         let mut i = 0;
         while i < vars.len() {
             for (_, args) in self.declared(vars[i]).to_vec() {
@@ -1181,13 +1907,47 @@ impl Subst {
                     collect_vars(&self.resolve(arg), &mut more);
                 }
                 for var in more {
-                    if self.vars[var.0 as usize].level > self.level && !vars.contains(&var) {
+                    if new(&self.vars[var.0 as usize]) && !vars.contains(&var) {
                         vars.push(var);
                     }
                 }
             }
             i += 1;
         }
+    }
+
+    /// What an `impl` for `ty` with the trait arguments `args` is generic
+    /// in, with the bounds of its `where`.
+    pub fn impl_scheme(&mut self, ty: &Type, args: &[Type]) -> Scheme {
+        let mut vars = Vec::new();
+        collect_vars(ty, &mut vars);
+        args.iter().for_each(|arg| collect_vars(arg, &mut vars));
+        self.with_trait_params(&mut vars, |_| true);
+        Scheme {
+            bounds: (vars.iter())
+                .map(|v| (*v, self.traits(*v)))
+                .filter(|(_, traits)| !traits.is_empty())
+                .collect(),
+            declared: (vars.iter())
+                .flat_map(|v| {
+                    let declared = self.declared(*v).iter();
+                    declared.map(move |(t, args)| (*v, *t, args.clone()))
+                })
+                .collect(),
+            vars,
+            ty: ty.clone(),
+        }
+    }
+
+    /// The scheme of a `let` whose value had type `ty`: every unbound
+    /// variable made inside the `let` becomes a parameter.
+    pub fn generalize(&mut self, ty: &Type) -> Scheme {
+        let ty = self.resolve(ty);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        vars.retain(|var| self.vars[var.0 as usize].level > self.level);
+        let level = self.level;
+        self.with_trait_params(&mut vars, |info| info.level > level);
         let bounds = vars
             .iter()
             .map(|var| (*var, self.traits(*var)))
@@ -1205,6 +1965,16 @@ impl Subst {
             bounds,
             declared,
             ty,
+        }
+    }
+
+    /// Puts what has been found of the variables that `scheme` is not
+    /// generic in where it names them. The argument of a trait can be one:
+    /// what a function keeps in a top-level `Shared` is of one type.
+    pub fn resolve_scheme(&mut self, scheme: &mut Scheme) {
+        scheme.ty = self.resolve(&scheme.ty);
+        for (_, _, args) in &mut scheme.declared {
+            args.iter_mut().for_each(|arg| *arg = self.resolve(arg));
         }
     }
 
@@ -1386,6 +2156,35 @@ impl<'a> Printer<'a> {
             }
             Type::Error => "_".to_string(),
         }
+    }
+}
+
+/// Raises `keys`, those of `params`, to what `vars` say; whether one changed.
+fn raise(keys: &mut [Key], params: &[TyVar], vars: &[(TyVar, Key)]) -> bool {
+    let mut changed = false;
+    for (key, param) in keys.iter_mut().zip(params) {
+        let found = vars.iter().filter(|(var, _)| var == param).map(|(_, k)| *k);
+        let most = found.fold(*key, Key::max);
+        changed |= std::mem::replace(key, most) != most;
+    }
+    changed
+}
+
+/// Collects the declared types that `ty` names.
+fn named_in(ty: &Type, out: &mut HashSet<DefId>) {
+    match ty {
+        Type::Con(con, args) => {
+            if let TyCon::Named(id) = con {
+                out.insert(*id);
+            }
+            args.iter().for_each(|ty| named_in(ty, out));
+        }
+        Type::Tuple(items) => items.iter().for_each(|ty| named_in(ty, out)),
+        Type::Fun(params, ret) => {
+            params.iter().for_each(|param| named_in(&param.ty, out));
+            named_in(ret, out);
+        }
+        Type::Var(_) | Type::Error => {}
     }
 }
 

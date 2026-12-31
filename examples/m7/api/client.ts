@@ -44,6 +44,18 @@ export type Client = {
 
 type Scalar = string | number | boolean | undefined;
 
+/**
+ * `value` in a path. An empty one, `.` and `..` have no address: `fetch`
+ * reads `/users/..` as `/`, also percent-encoded, which is another route.
+ */
+function segment(value: Scalar): string {
+  const text = String(value);
+  if (text === "" || text === "." || text === "..") {
+    throw new TypeError(`the path of a route cannot carry the parameter "${text}"`);
+  }
+  return encodeURIComponent(text);
+}
+
 /** The query string of `pairs`, without those that are `undefined`. */
 function query(pairs: [string, Scalar][]): string {
   const search = new URLSearchParams();
@@ -67,7 +79,7 @@ export function createClient(
   const base = baseUrl.replace(/\/+$/, "");
   async function call<T>(
     method: string,
-    path: string,
+    path: () => string,
     body: unknown,
     refusable: boolean,
   ): Promise<Result<T, CallError>> {
@@ -75,7 +87,7 @@ export function createClient(
     let text: string;
     try {
       const response = await fetchFn(
-        base + path,
+        base + path(),
         body === undefined
           ? { method }
           : {
@@ -109,8 +121,8 @@ export function createClient(
   }
   return {
     list: () =>
-      call<Expense[]>("GET", "/api/expenses", undefined, false),
+      call<Expense[]>("GET", () => "/api/expenses", undefined, false),
     create: (body) =>
-      call<Result<Expense, Error[]>>("POST", "/api/expenses", body, true),
+      call<Result<Expense, Error[]>>("POST", () => "/api/expenses", body, true),
   };
 }

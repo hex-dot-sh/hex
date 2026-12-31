@@ -1,0 +1,89 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let rec poly = (x: 'a, n: int): int => if n == 0 { 0 } else { poly(\"s\", n - 1) }\nlet rec deeper = (x: 'a, n: int): int => if n == 0 { 0 } else { deeper([x], n - 1) }\nlet rec one = (x: 'a): int => other(x)\nand other = (y: 'b): int => one(\"s\")\nlet outer = (n: int): int => {\n  let rec inner = (x: 'c, n: int): int => if n == 0 { 0 } else { inner(\"s\", n - 1) }\n  inner(1, n)\n}\nlet rec equal = (x: 'a, y: 'a): bool => x == y || equal(y, x)\nlet rec text = (n: int): string => text(\"a\")\nlet rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)\n\"#)"
+---
+poly: ('a, int) => int
+deeper: ('a, int) => int
+one: 'a => int
+other: 'b => int
+outer: int => int
+equal: ('a, 'a) => bool
+text: int => string
+wrong: (_, ~o?: _) => int
+
+error: mismatched types
+ --> test.hex:1:68
+  |
+1 | let rec poly = (x: 'a, n: int): int => if n == 0 { 0 } else { poly("s", n - 1) }
+  |                                                               ---- the parameter's type comes from here
+  |                                                                    ^^^ expected `'a`, found `string`
+  |
+  = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `string`; write `string` instead of `'a` if only `string` is meant
+
+error: mismatched types
+ --> test.hex:2:72
+  |
+2 | let rec deeper = (x: 'a, n: int): int => if n == 0 { 0 } else { deeper([x], n - 1) }
+  |                                                                 ------ the parameter's type comes from here
+  |                                                                        ^^^ expected `'a`, found `array<'a>`
+  |
+  = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `array<'a>`; write `array<'a>` instead of `'a` if only `array<'a>` is meant
+
+error: mismatched types
+ --> test.hex:3:37
+  |
+3 | let rec one = (x: 'a): int => other(x)
+  |                               ----- the parameter's type comes from here
+  |                                     ^ expected `'b`, found `'a`
+  |
+  = help: `'b` and `'a` can be different types; use one name if they must be the same
+
+error: mismatched types
+ --> test.hex:4:33
+  |
+4 | and other = (y: 'b): int => one("s")
+  |                             --- the parameter's type comes from here
+  |                                 ^^^ expected `'a`, found `string`
+  |
+  = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `string`; write `string` instead of `'a` if only `string` is meant
+
+error: mismatched types
+ --> test.hex:6:72
+  |
+6 |   let rec inner = (x: 'c, n: int): int => if n == 0 { 0 } else { inner("s", n - 1) }
+  |                                                                  ----- the parameter's type comes from here
+  |                                                                        ^^^ expected `'c`, found `string`
+  |
+  = help: `'c` stands for any type the caller chooses, so the code cannot assume it is `string`; write `string` instead of `'c` if only `string` is meant
+
+error: cannot use `==` on `'a`
+ --> test.hex:9:41
+  |
+9 | let rec equal = (x: 'a, y: 'a): bool => x == y || equal(y, x)
+  |                                         ^ `'a` might not implement `Eq`
+  |                                           -- `==` needs `Eq`
+  |
+  = help: add `where 'a: Eq` to the function's signature
+
+error: mismatched types
+  --> test.hex:10:41
+   |
+10 | let rec text = (n: int): string => text("a")
+   |                                    ---- the parameter's type comes from here
+   |                                         ^^^ expected `int`, found `string`
+
+error: `array` takes 1 type argument, but 2 were given
+  --> test.hex:11:21
+   |
+11 | let rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)
+   |                     ^^^^^^^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `array<'a>`
+
+error: `~o=?` arrives as an `option`
+  --> test.hex:11:42
+   |
+11 | let rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)
+   |                                          ^^^ `int` is not an `option`
+   |
+   = help: write `~o: option<int>=?`, or give a default: `~o: int=...`

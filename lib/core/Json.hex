@@ -29,10 +29,13 @@ type rec node =
   | Unsigned(u64)
   // A text not read yet: an environment variable or a form field, which
   // the readers of the basic types read strictly (D156 (3), T417). Only
-  // `unread` and `unreadObject` make one, and it never leaves this module:
-  // the reader of `t` gives it as `Text`, so the runtime's printer never
-  // sees it.
+  // `unread`, `unreadObject` and `variables` make one. The reader of `t`
+  // gives it as `Text`, and so does the runtime's printer, for a codec that
+  // keeps the value it was given.
   | Unread(string)
+  // The first member of the object that `variables` makes: the names of the
+  // environment variables that the others are. The printer leaves it out.
+  | Variables(array<string>)
 
 /** A JSON value. Make one with `null`, `bool`, `int`, `float`, `string`, `array` and `object`, or read one with `parse`. */
 pub opaque type t = node
@@ -640,7 +643,7 @@ let kind = (json: node): string =>
   | Integer(_) | Number(_) | Unsigned(_) => "number"
   | Text(_) => "string"
   | List(_) => "array"
-  | Fields(_) => "object"
+  | Fields(_) | Variables(_) => "object"
   | Unread(_) => "text, from which only a number, a bool or a string is read"
   }
 
@@ -659,6 +662,84 @@ pub(package) let unreadObject = (pairs: array<(string, string)>): t =>
   Fields(Array.map(pairs, ((key, text)) => (key, Unread(text))))
 
 let isDigit = (c: char): bool => c >= '0' && c <= '9'
+let isUpper = (c: char): bool => c >= 'A' && c <= 'Z'
+let isLower = (c: char): bool => c >= 'a' && c <= 'z'
+
+// The key that a variable is most often for: `databaseUrl` for
+// `DATABASE_URL`.
+let keyOf = (name: string): string => {
+  let parts = String.split(String.toLowerCase(name), "_")
+  let mut out = parts->Array.unsafeGet(0)
+  for i in 1 to Array.length(parts) - 1 {
+    let part = parts->Array.unsafeGet(i)
+    if part != "" {
+      let head = String.toUpperCase(String.unsafeSlice(part, 0, 1))
+      out = `${out}${head}${String.unsafeSlice(part, 1, String.length(part))}`
+    }
+  }
+  out
+}
+
+// The names of the variables that an object made by `variables` holds.
+let variablesOf = (fields: array<(string, node)>): option<array<string>> =>
+  switch fields->Array.get(0) {
+  | Some((_, Variables(names))) => Some(names)
+  | _ => None
+  }
+
+/** `variables(pairs)` is the object of the environment variables `pairs`,
+for `Env.load`: a member is found by the `variableOf` of its key. */
+pub(package) let variables = (pairs: array<(string, string)>): t => {
+  let names = Array.map(pairs, ((name, _)) => name)
+  let mut fields = [("\u{0}", Variables(names))]
+  for (name, text) in pairs { fields->Array.push((keyOf(name), Unread(text))) }
+  Fields(fields)
+}
+
+/** `variableOf(key)` is the name of the environment variable of a key: its
+words, in capitals, with `_` between. A word starts at a capital after a
+small letter or a digit, at the last of several capitals before a small
+letter, and after what is no letter or digit. */
+pub(package) let variableOf = (key: string): string => {
+  let cs = String.chars(key)
+  let n = Array.length(cs)
+  let mut out = ""
+  let mut apart = false
+  for i in 0 to n - 1 {
+    let c = cs->Array.unsafeGet(i)
+    if isUpper(c) || isLower(c) || isDigit(c) || c > '\u{7F}' {
+      if i > 0 && isUpper(c) {
+        let before = cs->Array.unsafeGet(i - 1)
+        let last = i + 1 < n && isLower(cs->Array.unsafeGet(i + 1))
+        if isLower(before) || isDigit(before) || isUpper(before) && last { apart = true }
+      }
+      if apart && out != "" { out = `${out}_` }
+      out = `${out}${c}`
+      apart = false
+    } else {
+      apart = true
+    }
+  }
+  String.toUpperCase(out)
+}
+
+// The members of an object, for who asks for all of them.
+let membersOf = (fields: array<(string, node)>): array<(string, node)> =>
+  switch variablesOf(fields) {
+  | None => fields
+  | Some(_) => Array.slice(fields, 1, Array.length(fields))
+  }
+
+// The place of the member that is the variable of `key`, or -1.
+let findVariable = (names: array<string>, key: string): int => {
+  let variable = variableOf(key)
+  let mut i = 1
+  for name in names {
+    if name == variable { return i }
+    i = i + 1
+  }
+  return -1
+}
 
 // A whole number as plain decimal: an optional `-`, then `0` or a digit
 // from 1 to 9 and more digits. `"08080"`, `"+1"`, `"1e3"` and `"8080 "`
@@ -776,7 +857,19 @@ let objectOf = (json: t): result<array<(string, node)>, decodeError> =>
   | other => Error(wrong("object", other))
   }
 
+let valueAt = (fields: array<(string, node)>, index: int): node => {
+  let (_, value) = fields->Array.unsafeGet(index)
+  value
+}
+
 let lookup = (fields: array<(string, node)>, key: string): option<node> => {
+  switch variablesOf(fields) {
+  | None => {}
+  | Some(names) => {
+      let found = findVariable(names, key)
+      return if found < 0 { None } else { Some(valueAt(fields, found)) }
+    }
+  }
   for field in fields {
     let (name, value) = field
     if name == key { return Some(value) }
@@ -796,6 +889,10 @@ let find = (fields: array<(string, node)>, key: string, cursor: int): int => {
   if cursor >= 0 && cursor < n {
     let (name, _) = fields->Array.unsafeGet(cursor)
     if name == key { return cursor }
+  }
+  switch variablesOf(fields) {
+  | None => {}
+  | Some(names) => return findVariable(names, key)
   }
   let mut i = 0
   for field in fields {
@@ -817,11 +914,6 @@ let advance = (found: int, cursor: int): int =>
   } else {
     -1
   }
-
-let valueAt = (fields: array<(string, node)>, index: int): node => {
-  let (_, value) = fields->Array.unsafeGet(index)
-  value
-}
 
 // An optional field: a missing key or `null` is `None`. `index` is where
 // `find` found `key`.
@@ -898,6 +990,7 @@ let anyAt = (json: t): result<t, decodeError> => Ok(json)
 
 let intTextAt = (json: t): result<int, decodeError> =>
   switch json {
+  | Unread(_) => intAt(json)
   | Text(text) =>
     switch Int.parse(text) {
     | Some(value) => Ok(value)
@@ -909,6 +1002,7 @@ let intTextAt = (json: t): result<int, decodeError> =>
 
 let floatTextAt = (json: t): result<float, decodeError> =>
   switch json {
+  | Unread(_) => floatAt(json)
   | Text(text) =>
     switch Float.parse(text) {
     | Some(value) => Ok(value)
@@ -947,10 +1041,28 @@ let wholeAt = (
   | other => Error(wrong(expected, other))
   }
 
-// A number in a string: `@Json.string`, and `i128` and `u128` always.
+// A whole number of a type that an `int` does not hold, from a text that is
+// not read yet.
+let decimalAt = (
+  json: t,
+  expected: string,
+  from: string => option<'a>,
+): result<'a, decodeError> =>
+  switch json {
+  | Unread(text) =>
+    switch if isDecimal(text) { from(text) } else { None } {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path: "", expected, found: quoted(text)}))
+    }
+  | other => Error(wrong(expected, other))
+  }
+
+// A number in a string: `@Json.string`, and `i128` and `u128` always. A
+// text not read yet is a string either way, and read as `plain` does.
 let parsedAt = (
   json: t,
   expected: string,
+  plain: t => result<'a, decodeError>,
   from: string => option<'a>,
 ): result<'a, decodeError> =>
   switch json {
@@ -959,24 +1071,26 @@ let parsedAt = (
     | Some(x) => Ok(x)
     | None => Error(WrongType({path: "", expected, found: "string"}))
     }
-  | Unread(text) =>
-    switch from(text) {
-    | Some(x) => Ok(x)
-    | None => Error(WrongType({path: "", expected, found: quoted(text)}))
-    }
+  | Unread(_) => plain(json)
   | other => Error(wrong(expected, other))
   }
 
 let i8At = (json: t): result<i8, decodeError> =>
   wholeAt(json, "i8 (-128 to 127)", x => I8.fromInt(x))
 let i8TextAt = (json: t): result<i8, decodeError> =>
-  parsedAt(json, "an i8 (-128 to 127) in a string", text => I8.parse(text))
+  parsedAt(
+    json,
+    "an i8 (-128 to 127) in a string",
+    i8At,
+    text => I8.parse(text),
+  )
 let i16At = (json: t): result<i16, decodeError> =>
   wholeAt(json, "i16 (-32768 to 32767)", x => I16.fromInt(x))
 let i16TextAt = (json: t): result<i16, decodeError> =>
   parsedAt(
     json,
     "an i16 (-32768 to 32767) in a string",
+    i16At,
     text => I16.parse(text),
   )
 let i32At = (json: t): result<i32, decodeError> =>
@@ -985,54 +1099,57 @@ let i32TextAt = (json: t): result<i32, decodeError> =>
   parsedAt(
     json,
     "an i32 (-2147483648 to 2147483647) in a string",
+    i32At,
     text => I32.parse(text),
   )
 let i64At = (json: t): result<i64, decodeError> =>
   wholeAt(json, "i64", x => Some(I64.fromInt(x)))
 let i64TextAt = (json: t): result<i64, decodeError> =>
-  parsedAt(json, "an i64 in a string", text => I64.parse(text))
+  parsedAt(json, "an i64 in a string", i64At, text => I64.parse(text))
 let u8At = (json: t): result<u8, decodeError> =>
   wholeAt(json, "u8 (0 to 255)", x => U8.fromInt(x))
 let u8TextAt = (json: t): result<u8, decodeError> =>
-  parsedAt(json, "a u8 (0 to 255) in a string", text => U8.parse(text))
+  parsedAt(json, "a u8 (0 to 255) in a string", u8At, text => U8.parse(text))
 let u16At = (json: t): result<u16, decodeError> =>
   wholeAt(json, "u16 (0 to 65535)", x => U16.fromInt(x))
 let u16TextAt = (json: t): result<u16, decodeError> =>
-  parsedAt(json, "a u16 (0 to 65535) in a string", text => U16.parse(text))
+  parsedAt(
+    json,
+    "a u16 (0 to 65535) in a string",
+    u16At,
+    text => U16.parse(text),
+  )
 let u32At = (json: t): result<u32, decodeError> =>
   wholeAt(json, "u32 (0 to 4294967295)", x => U32.fromInt(x))
 let u32TextAt = (json: t): result<u32, decodeError> =>
   parsedAt(
     json,
     "a u32 (0 to 4294967295) in a string",
+    u32At,
     text => U32.parse(text),
   )
 let u64At = (json: t): result<u64, decodeError> =>
   switch json {
   | Unsigned(value) => Ok(value)
-  | Unread(text) if isDecimal(text) =>
-    switch U64.parse(text) {
-    | Some(x) => Ok(x)
-    | None => Error(WrongType({path: "", expected: "u64", found: quoted(text)}))
-    }
+  | Unread(_) => decimalAt(json, "u64", text => U64.parse(text))
   | other => wholeAt(other, "u64", x => U64.fromInt(x))
   }
 let u64TextAt = (json: t): result<u64, decodeError> =>
-  parsedAt(json, "a u64 in a string", text => U64.parse(text))
+  parsedAt(json, "a u64 in a string", u64At, text => U64.parse(text))
 let i128At = (json: t): result<i128, decodeError> =>
-  switch json {
-  | Unread(text) if !isDecimal(text) =>
-    Error(WrongType({path: "", expected: "i128", found: quoted(text)}))
-  | Unread(text) => parsedAt(json, "i128", t => I128.parse(t))
-  | _ => parsedAt(json, "an i128 in a string", text => I128.parse(text))
-  }
+  parsedAt(
+    json,
+    "an i128 in a string",
+    json => decimalAt(json, "i128", text => I128.parse(text)),
+    text => I128.parse(text),
+  )
 let u128At = (json: t): result<u128, decodeError> =>
-  switch json {
-  | Unread(text) if !isDecimal(text) =>
-    Error(WrongType({path: "", expected: "u128", found: quoted(text)}))
-  | Unread(text) => parsedAt(json, "u128", t => U128.parse(t))
-  | _ => parsedAt(json, "a u128 in a string", text => U128.parse(text))
-  }
+  parsedAt(
+    json,
+    "a u128 in a string",
+    json => decimalAt(json, "u128", text => U128.parse(text)),
+    text => U128.parse(text),
+  )
 
 // The `f32` nearest the number; one beyond the range of `f32` is an error.
 let f32At = (json: t): result<f32, decodeError> =>
@@ -1063,7 +1180,7 @@ let f32At = (json: t): result<f32, decodeError> =>
   | other => Error(wrong("f32", other))
   }
 let f32TextAt = (json: t): result<f32, decodeError> =>
-  parsedAt(json, "an f32 in a string", text => F32.parse(text))
+  parsedAt(json, "an f32 in a string", f32At, text => F32.parse(text))
 
 let optionAt = (
   json: t,
@@ -1122,8 +1239,9 @@ let payloadAt = (
   }
 
 // The forms a fuzz target's values take besides those of `@deriving(Json)`
-// (T138, D124): `bytes` in base64, a `char` as a one-char string, a
-// tuple as an array, and a `result` as the variant `Ok` or `Error`.
+// (T138, D124): `bytes` in base64, a `char` as a one-char string, `unit`
+// as `null`, a tuple as an array, and a `result` as the variant `Ok` or
+// `Error`.
 let bytesAt = (json: t): result<bytes, decodeError> =>
   switch json {
   | Text(text) =>
@@ -1146,6 +1264,12 @@ let charAt = (json: t): result<char, decodeError> =>
       }
     }
   | other => Error(wrong("one char", other))
+  }
+
+let unitAt = (json: t): result<unit, decodeError> =>
+  switch json {
+  | Null => Ok()
+  | other => Error(wrong("null", other))
   }
 
 // The `count` elements of a tuple.
@@ -1213,7 +1337,8 @@ let unknownTag = (tag: string): decodeError => UnknownVariant({path: "", tag})
 let rec settled = (json: node): node =>
   switch json {
   | Unread(text) => Text(text)
-  | Fields(pairs) => Fields(Array.map(pairs, ((key, value)) => (key, settled(value))))
+  | Fields(pairs) =>
+    Fields(Array.map(membersOf(pairs), ((key, value)) => (key, settled(value))))
   | other => other
   }
 
@@ -1306,7 +1431,7 @@ impl Codec for Map.t<string, 'a> where 'a: Codec = {
   let fromJson = (json: t): result<Map.t<string, 'a>, decodeError> => {
     let Fields(fields) = json else { return Error(wrong("object", json)) }
     let mut out = Map.make()
-    for field in fields {
+    for field in membersOf(fields) {
       let (key, value) = field
       switch Codec.fromJson(value) {
       | Ok(x) => out->Map.set(key, x)

@@ -33,7 +33,10 @@
 //! nothing: each consuming use of it gets an `inc`, and it is never
 //! released, nor listed for a panic, which the caller's own list covers.
 //! So is a field or element read from a borrowed variable ([`borrowed`]),
-//! read with `peek`: it stays valid while the parameter does.
+//! read with `peek`: it stays valid while the parameter does. Not what is
+//! read from a box ([`Value::Unbox`]), where a closure called meanwhile may
+//! put another value: [`lend_reads`] lends that only while nothing runs
+//! that could.
 //!
 //! [`Modes::infer`] starts with every parameter borrowed and makes one
 //! owned when its function, given what it knows so far, consumes it,
@@ -323,7 +326,9 @@ fn sets_at_start(params: &[VarId], vars: usize) -> Vec<u32> {
 /// `switch` binds them.
 /// Such an object stays valid while the parameter does, as the caller
 /// holds it and nothing changes it in place, so long as the variable is
-/// set only there and is not itself changed in place.
+/// set only there and is not itself changed in place. Not what a box holds
+/// ([`Value::Unbox`]), which a closure called meanwhile may change:
+/// [`lend_reads`] looks at those.
 ///
 /// A parameter is set as the function starts ([`sets_at_start`]).
 fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
@@ -391,6 +396,13 @@ fn borrowed(function: &Function, params: impl Iterator<Item = VarId>) -> Live {
 /// as long as `y` is used, and is released where it was before: nothing
 /// lives longer for it. `x` may itself be lent: the owner is then the
 /// one it was read from.
+///
+/// What a box holds ([`Value::Unbox`]) can change through another name of
+/// the box: the closure that has it, which any call may run, or a second
+/// variable for it here. So a variable read from a box, or from what one
+/// holds, qualifies only while nothing runs other code or stores in an
+/// object (D421). Its owner may then be borrowed itself: a borrowed box
+/// stays for the whole function.
 fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
     let is_obj = |v: &VarId| vars[v.0 as usize] == Ty::Obj;
     let mut sets = sets_at_start(params, vars.len());
@@ -399,19 +411,35 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
     // of them that are copies.
     let mut reads: BTreeMap<VarId, VarId> = BTreeMap::new();
     let mut copies = Live::new();
+    // Those read from a box, and the addresses of functions.
+    let mut unboxed = Live::new();
+    let mut code = Live::new();
     each_block(body, &mut |stmts| {
         for stmt in stmts {
             match stmt {
                 Stmt::Let(y, value) => {
                     sets[y.0 as usize] += 1;
-                    if let Value::Field(x, _) | Value::Element(x, _) = value {
-                        reads.insert(*y, *x);
+                    match value {
+                        Value::Field(x, _) | Value::Element(x, _) => {
+                            reads.insert(*y, *x);
+                        }
+                        Value::Unbox(x) => {
+                            reads.insert(*y, *x);
+                            unboxed.insert(*y);
+                        }
+                        Value::FuncAddr(_) => {
+                            code.insert(*y);
+                        }
+                        _ => {}
                     }
                 }
                 Stmt::Assign(y, x) => {
                     sets[y.0 as usize] += 1;
                     reads.insert(*y, *x);
                     copies.insert(*y);
+                    if code.contains(x) {
+                        code.insert(*y);
+                    }
                 }
                 _ => {}
             }
@@ -462,8 +490,21 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
             }
             x
         };
+        // Whether it is, or was read from, what a box holds.
+        let from_box = |y: &VarId| {
+            let mut y = *y;
+            loop {
+                if unboxed.contains(&y) {
+                    return true;
+                }
+                match lent.get(&y) {
+                    Some(x) => y = *x,
+                    None => return false,
+                }
+            }
+        };
         let mut refused: Live = (lent.keys())
-            .filter(|y| borrowed.contains(&owner(y)))
+            .filter(|y| borrowed.contains(&owner(y)) && !from_box(y))
             .copied()
             .collect();
         each_after(body, &flow, &mut |stmt, after| {
@@ -473,13 +514,15 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
                 _ => None,
             };
             let changed = changes(stmt);
+            let may_change_a_box = may_change_a_box(stmt, &code);
             for y in lent.keys() {
                 let uses_it = used.iter().any(|(v, _)| v == y);
                 if !after.contains(y) && !uses_it {
                     continue;
                 }
                 let x = owner(y);
-                if (uses_it && !after.contains(&x))
+                if (uses_it && !after.contains(&x) && !borrowed.contains(&x))
+                    || (may_change_a_box && from_box(y))
                     || set == Some(x)
                     || changed.contains(&x)
                     || used.iter().any(|(v, consumed)| *v == x && *consumed)
@@ -513,6 +556,37 @@ fn lend_reads(body: &[Stmt], params: &[VarId], vars: &[Ty], modes: &Modes, borro
     borrowed.extend(lent.keys().copied());
 }
 
+/// How the names of the runtime functions start that run no code of the
+/// program: they read and write text, arrays and numbers. The others may
+/// be given a closure in any argument; a test compares this list with what
+/// the runtime's functions take.
+const RUNS_NO_CODE: &[&str] = &[
+    "hex_array_",
+    "hex_buf_",
+    "hex_bytes_",
+    "hex_console_",
+    "hex_hash_",
+    "hex_int_",
+    "hex_string_",
+];
+
+/// Whether `stmt` may put another value in a box, whose variable it need
+/// not name, or change what one holds in place: it runs other code of the
+/// program, a closure that has the box among it, or changes an object. A
+/// runtime function counts unless it is one of [`RUNS_NO_CODE`] and is not
+/// given the address of a function either, one of those in `code`.
+fn may_change_a_box(stmt: &Stmt, code: &Live) -> bool {
+    match stmt {
+        Stmt::Let(_, Value::Call(..) | Value::CallClosure(..) | Value::Borrow(..)) => true,
+        Stmt::Let(_, Value::Runtime(symbol, args)) => {
+            !RUNS_NO_CODE.iter().any(|start| symbol.starts_with(start))
+                || args.iter().any(|v| code.contains(v))
+                || !changes(stmt).is_empty()
+        }
+        _ => !changes(stmt).is_empty(),
+    }
+}
+
 /// The variables whose object `stmt` changes in place, or may: it stores
 /// in it, releases one of its fields, or asks whether it is unique, as
 /// copy-on-write does before it changes it.
@@ -525,7 +599,7 @@ fn changes(stmt: &Stmt) -> Vec<VarId> {
         Stmt::Let(_, Value::Runtime(symbol, args)) if symbol.ends_with("_is_unique") => {
             args.clone()
         }
-        Stmt::Let(_, Value::Reset(x) | Value::Emptied(x)) => vec![*x],
+        Stmt::Let(_, Value::Reset(x) | Value::Emptied(x, _)) => vec![*x],
         _ => Vec::new(),
     }
 }
@@ -569,7 +643,10 @@ fn each_after(stmts: &[Stmt], flow: &Flow, f: &mut impl FnMut(&Stmt, &Live)) {
 /// function, puts the objects that stay in their function on the stack
 /// (T86, [`crate::escape`]), then adds `inc` and `dec` to all but the
 /// uncounted functions.
-pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
+///
+/// `told` leaves each [`Stmt::Shape`] where it was, for [`crate::recount`]
+/// to hold what is released against; [`untell`] takes them away again.
+pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>, told: bool) {
     crate::threads::each(&mut program.functions, |id, function| {
         if !uncounted.contains(&id) {
             drop_self_copies(&mut function.body);
@@ -584,9 +661,35 @@ pub fn insert_all(program: &mut Program, uncounted: &HashSet<FuncId>) {
             .map(|(_, p)| *p)
             .collect();
         if !uncounted.contains(&id) {
-            insert(function, &modes);
+            count(function, &modes, told);
         }
         lend(&mut function.body, &function.vars, &modes, uncounted);
+    });
+}
+
+/// Takes away the shapes that [`insert_all`] left.
+pub fn untell(program: &mut Program, uncounted: &HashSet<FuncId>) {
+    fn block(stmts: &mut Vec<Stmt>) {
+        stmts.retain(|stmt| !matches!(stmt, Stmt::Shape(..)));
+        for stmt in stmts {
+            match stmt {
+                Stmt::If { then, else_, .. } => {
+                    block(then);
+                    block(else_);
+                }
+                Stmt::Loop { body, step, .. } => {
+                    block(body);
+                    block(step);
+                }
+                Stmt::Block { body, .. } => block(body),
+                _ => {}
+            }
+        }
+    }
+    crate::threads::each(&mut program.functions, |id, function| {
+        if !uncounted.contains(&id) {
+            block(&mut function.body);
+        }
     });
 }
 
@@ -670,6 +773,10 @@ impl Cx<'_> {
 /// Adds `inc` and `dec` to a function that has none, whose borrowed
 /// parameters are set, with the modes of the functions it calls.
 pub fn insert(function: &mut Function, modes: &Modes) {
+    count(function, modes, false);
+}
+
+fn count(function: &mut Function, modes: &Modes, told: bool) {
     let mut globals = Vec::new();
     each_block(&function.body, &mut |stmts| {
         for stmt in stmts {
@@ -717,7 +824,15 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         .copied()
         .filter(|p| cx.owns(p))
         .collect();
-    function.body = specialize(out, &Shapes::new(), &mut function.vars);
+    function.body = specialize(
+        out,
+        &Shapes::new(),
+        &mut function.vars,
+        &mut Sets {
+            told,
+            ..Sets::default()
+        },
+    );
     take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
 }
@@ -741,7 +856,10 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
             Stmt::Block { body, .. } => take_over_parts(body, vars),
             _ => {}
         }
-        let taken = match (&stmts[i], stmts.get(i + 1)) {
+        // A shape that is told in between changes nothing.
+        let told = |stmt: &&Stmt| matches!(stmt, Stmt::Shape(..));
+        let next = i + 1 + stmts[i + 1..].iter().take_while(told).count();
+        let taken = match (&stmts[i], stmts.get(next)) {
             (Stmt::Let(p, Value::Element(a, k)), Some(Stmt::DecElement(b, l)))
                 if a == b && k == l && p != a && vars[p.0 as usize] == Ty::Obj =>
             {
@@ -756,7 +874,7 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
         };
         if let Some(stmt) = taken {
             stmts[i] = stmt;
-            stmts.remove(i + 1);
+            stmts.remove(next);
         }
         i += 1;
     }
@@ -764,6 +882,31 @@ fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
 
 /// The variables whose shape is known (T83): how their fields are stored.
 type Shapes = BTreeMap<VarId, Vec<Ty>>;
+
+/// When each variable was last set, as a pass goes through a function: after
+/// a branch or a block that sets `x`, `x` may hold an object of another
+/// constructor than the one a `switch` or a `try` found before it.
+#[derive(Default)]
+struct Sets {
+    now: usize,
+    last: BTreeMap<VarId, usize>,
+    /// Whether each [`Stmt::Shape`] stays, for [`insert_all`].
+    told: bool,
+}
+
+impl Sets {
+    fn set(&mut self, x: VarId) {
+        self.now += 1;
+        self.last.insert(x, self.now);
+    }
+
+    /// Forgets the shapes of the variables set after `start`. It looks at the
+    /// shapes only, not at what is in the branch: an `else if` chain would be
+    /// looked at once for each of its levels.
+    fn forget_since(&self, start: usize, shapes: &mut Shapes) {
+        shapes.retain(|x, _| self.last.get(x).is_none_or(|at| *at <= start));
+    }
+}
 
 /// Adds `reset` for each object of known shape where it dies, when a
 /// constructor of fields stored the same way comes after it, and has that constructor
@@ -786,7 +929,7 @@ pub fn reuse(function: &mut Function) {
             match stmt {
                 Stmt::Let(x, value) => {
                     sets[x.0 as usize] += 1;
-                    if let Value::Field(y, _) | Value::Element(y, _) = value {
+                    if let Value::Field(y, _) | Value::Unbox(y) | Value::Element(y, _) = value {
                         parents.insert(*x, *y);
                     }
                 }
@@ -800,7 +943,15 @@ pub fn reuse(function: &mut Function) {
         kept: &kept,
         parents: &parents,
     };
-    function.body = reuse_block(body, &flow, &Shapes::new(), None, &cx, &mut function.vars);
+    function.body = reuse_block(
+        body,
+        &flow,
+        &Shapes::new(),
+        None,
+        &cx,
+        &mut function.vars,
+        &mut Sets::default(),
+    );
 }
 
 /// What [`reuse_block`] knows of the whole function.
@@ -841,6 +992,7 @@ fn reuse_block(
     inside: Option<&Live>,
     cx: &Reuse,
     vars: &mut Vec<Ty>,
+    sets: &mut Sets,
 ) -> Vec<Stmt> {
     let before = &flow.before;
     let mut shapes = shapes.clone();
@@ -863,11 +1015,11 @@ fn reuse_block(
         }
         let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
         result.push(match stmt {
-            Stmt::Shape(x, fields) => {
+            Stmt::Shape(x, tag, fields) => {
                 if vars[x.0 as usize] == Ty::Obj && !cx.kept.contains(&x) {
                     shapes.insert(x, fields.clone());
                 }
-                Stmt::Shape(x, fields)
+                Stmt::Shape(x, tag, fields)
             }
             Stmt::If { cond, then, else_ } => {
                 // Where copy-on-write found an object shared, it is not
@@ -885,17 +1037,19 @@ fn reuse_block(
                 let Inside::If { then: t, else_: e } = &flow.inside[i] else {
                     unreachable!("the flow of an `if` has its branches")
                 };
-                Stmt::If {
-                    cond,
-                    then: reuse_block(then, t, &shapes, inside, cx, vars),
-                    else_: reuse_block(else_, e, &shared, inside, cx, vars),
-                }
+                let start = sets.now;
+                let then = reuse_block(then, t, &shapes, inside, cx, vars, sets);
+                let else_ = reuse_block(else_, e, &shared, inside, cx, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                Stmt::If { cond, then, else_ }
             }
             Stmt::Block { label, body } => {
                 let Inside::Block(b) = &flow.inside[i] else {
                     unreachable!("the flow of a block has its body")
                 };
-                let body = reuse_block(body, b, &shapes, inside, cx, vars);
+                let start = sets.now;
+                let body = reuse_block(body, b, &shapes, inside, cx, vars, sets);
+                sets.forget_since(start, &mut shapes);
                 Stmt::Block { label, body }
             }
             Stmt::Loop {
@@ -923,8 +1077,8 @@ fn reuse_block(
                 // Only what the loop sets may be reset in it, and that has
                 // no shape yet at its start.
                 let none = Shapes::new();
-                let body = reuse_block(body, b, &none, Some(&set), cx, vars);
-                let step = reuse_block(step, st, &none, Some(&set), cx, vars);
+                let body = reuse_block(body, b, &none, Some(&set), cx, vars, sets);
+                let step = reuse_block(step, st, &none, Some(&set), cx, vars, sets);
                 shapes.retain(|x, _| !set.contains(x));
                 Stmt::Loop {
                     body,
@@ -936,6 +1090,7 @@ fn reuse_block(
             stmt => {
                 if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
                     shapes.remove(x);
+                    sets.set(*x);
                 }
                 stmt
             }
@@ -1050,16 +1205,19 @@ fn build_anew(stmts: &mut [Stmt], tokens: &Live) {
 /// with nothing in between that could see `y`'s count: then `y` is read
 /// with `peek`, and owns the field's reference when `x` is unique, so the
 /// `inc` of the read and the `dec` of the drop function cancel. The
-/// `shape` statements are removed.
+/// `shape` statements are removed, but where [`Sets::told`] says otherwise.
 ///
 /// A `w = reset x` (T84) becomes the same, with `w = emptied x` in place
 /// of `free x`, and `w = no memory` after `dec x`.
-fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt> {
+fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>, sets: &mut Sets) -> Vec<Stmt> {
     let mut shapes = shapes.clone();
     let mut out: Vec<Stmt> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Shape(x, fields) => {
+            Stmt::Shape(x, tag, fields) => {
+                if sets.told {
+                    out.push(Stmt::Shape(x, tag, fields.clone()));
+                }
                 shapes.insert(x, fields);
             }
             // A constructor without fields is no object (D132): there is
@@ -1071,22 +1229,24 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                     x,
                     &objects,
                     vars,
-                    Stmt::Free(x),
+                    Stmt::Free(x, shapes[&x].clone()),
                     vec![Stmt::Dec(x)],
                 );
             }
             Stmt::Let(token, Value::Reset(x)) => {
                 let fields = shapes.remove(&x).expect("a reset of a known shape");
                 let objects = object_slots(&fields);
-                let unique = Stmt::Let(token, Value::Emptied(x));
+                let unique = Stmt::Let(token, Value::Emptied(x, fields));
                 let shared = vec![Stmt::Dec(x), Stmt::Let(token, Value::NoReuse)];
                 release(&mut out, x, &objects, vars, unique, shared);
             }
-            Stmt::If { cond, then, else_ } => out.push(Stmt::If {
-                cond,
-                then: specialize(then, &shapes, vars),
-                else_: specialize(else_, &shapes, vars),
-            }),
+            Stmt::If { cond, then, else_ } => {
+                let start = sets.now;
+                let then = specialize(then, &shapes, vars, sets);
+                let else_ = specialize(else_, &shapes, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                out.push(Stmt::If { cond, then, else_ });
+            }
             Stmt::Loop {
                 body,
                 step,
@@ -1099,20 +1259,23 @@ fn specialize(stmts: Vec<Stmt>, shapes: &Shapes, vars: &mut Vec<Ty>) -> Vec<Stmt
                 each_block(&body, &mut |stmts| forget_set(stmts, &mut inner));
                 each_block(&step, &mut |stmts| forget_set(stmts, &mut inner));
                 out.push(Stmt::Loop {
-                    body: specialize(body, &inner, vars),
-                    step: specialize(step, &inner, vars),
+                    body: specialize(body, &inner, vars, sets),
+                    step: specialize(step, &inner, vars, sets),
                     held,
                     charge,
                 });
                 shapes = inner;
             }
-            Stmt::Block { label, body } => out.push(Stmt::Block {
-                label,
-                body: specialize(body, &shapes, vars),
-            }),
+            Stmt::Block { label, body } => {
+                let start = sets.now;
+                let body = specialize(body, &shapes, vars, sets);
+                sets.forget_since(start, &mut shapes);
+                out.push(Stmt::Block { label, body });
+            }
             stmt => {
                 if let Stmt::Let(x, _) | Stmt::Assign(x, _) = &stmt {
                     shapes.remove(x);
+                    sets.set(*x);
                 }
                 out.push(stmt);
             }
@@ -1193,8 +1356,16 @@ fn taken_fields(out: &[Stmt], x: VarId, objects: &[u32], vars: &[Ty]) -> Vec<(us
             | Stmt::OnPanic(_)
             | Stmt::Inc(_)
             | Stmt::Dec(_)
-            | Stmt::Free(_) => break,
+            | Stmt::Free(..) => break,
             Stmt::Let(_, Value::Runtime("hex_is_unique" | "hex_array_is_unique", _)) => break,
+            Stmt::Let(y, Value::Unbox(object))
+                if *object == x
+                    && objects.contains(&0)
+                    && !taken.iter().any(|(_, _, s)| *s == 0)
+                    && !after.iter().any(|(v, more)| v == y && *more) =>
+            {
+                taken.push((at, *y, 0));
+            }
             _ => {}
         }
         if matches!(stmt, Stmt::Let(v, _) | Stmt::Assign(v, _) if *v == x) {
@@ -1243,7 +1414,7 @@ pub(crate) fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
             .map(|(i, v)| (*v, modes.owns(*callee, i)))
             .collect(),
         Stmt::Let(_, value) => value.uses(),
-        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v) => {
+        Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v, _) => {
             vec![(*v, true)]
         }
         Stmt::Results(vars) => vars.iter().map(|v| (*v, true)).collect(),
@@ -1404,7 +1575,7 @@ pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::StoreElement(..)
         | Stmt::SetGlobal(..)
         | Stmt::Shape(..)
-        | Stmt::Free(_)
+        | Stmt::Free(..)
         | Stmt::OnPanic(_)
         | Stmt::Results(_)
         | Stmt::Cover(_) => {}
@@ -1583,6 +1754,9 @@ fn insert_block(stmts: &[Stmt], flow: &Flow, cx: &Cx) -> Vec<Stmt> {
             Stmt::Let(y, Value::Field(x, slot)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::Peek(*x, *slot))
             }
+            Stmt::Let(y, Value::Unbox(x)) if cx.borrowed.contains(y) => {
+                Stmt::Let(*y, Value::Peek(*x, 0))
+            }
             Stmt::Let(y, Value::Element(x, i)) if cx.borrowed.contains(y) => {
                 Stmt::Let(*y, Value::PeekElement(*x, *i))
             }
@@ -1615,6 +1789,7 @@ mod tests {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         }
     }
 
@@ -1826,7 +2001,7 @@ mod tests {
             strings: vec![b"s".to_vec()],
             ..Program::default()
         };
-        insert_all(&mut program, &HashSet::new());
+        insert_all(&mut program, &HashSet::new(), false);
         program.to_string()
     }
 
@@ -2039,6 +2214,169 @@ mod tests {
     }
 
     #[test]
+    fn what_a_box_holds_is_lent_while_nothing_changes_it() {
+        // `text` prints an element of what the box in its parameter holds,
+        // which the runtime does without other code of the program.
+        // `call` calls a closure meanwhile, `give` a function, and `run`
+        // has the runtime call one: those may put another value in the
+        // box, so what was read gets a reference.
+        let (v, o, i, u) = (
+            VarId,
+            Ty::Obj,
+            Ty::Int {
+                bits: 64,
+                signed: true,
+            },
+            Ty::Unit,
+        );
+        let read = || {
+            vec![
+                Stmt::Let(v(2), Value::Unbox(v(0))),
+                Stmt::Let(v(3), Value::Const(Const::Int(0))),
+                Stmt::Let(v(4), Value::Element(v(2), v(3))),
+            ]
+        };
+        let body = |middle: Value| {
+            let mut body = read();
+            body.push(Stmt::Let(v(5), middle));
+            body.push(Stmt::Let(
+                v(6),
+                Value::Runtime("hex_console_log_string", vec![v(4)]),
+            ));
+            body.push(Stmt::Return(v(6)));
+            body
+        };
+        let functions = vec![
+            named(
+                "both",
+                &[o, o],
+                &[i],
+                vec![Stmt::Let(v(2), Value::Length(v(0))), Stmt::Return(v(2))],
+            ),
+            named("text", &[o, o], &[o, i, o, i, u], body(Value::Length(v(2)))),
+            named(
+                "call",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::CallClosure(v(1), vec![])),
+            ),
+            named(
+                "give",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::Call(FuncId(0), vec![v(1), v(2)])),
+            ),
+            named(
+                "run",
+                &[o, o],
+                &[o, i, o, i, u],
+                body(Value::Runtime("hex_task_isolate", vec![v(1), v(3)])),
+            ),
+        ];
+        insta::assert_snapshot!(counted(functions), @r#"
+        str0 = "s"
+
+        fn both(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: i64 = length v0
+          return v2
+        }
+
+        fn text(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = peek v2[v3]
+          v5: i64 = length v2
+          v6: unit = runtime hex_console_log_string(v4)
+          return v6
+        }
+
+        fn call(v0: borrowed obj, v1: obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          on panic dec v4
+          v5: i64 = call closure v1()
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
+        }
+
+        fn give(v0: borrowed obj, v1: borrowed obj) -> unit {
+          v2: obj = unbox v0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          on panic dec v2, v4
+          v5: i64 = call both(v1, v2)
+          dec v2
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
+        }
+
+        fn run(v0: borrowed obj, v1: obj) -> unit {
+          v2: obj = peek v0.0
+          v3: i64 = 0
+          v4: obj = element v2[v3]
+          v5: i64 = runtime hex_task_isolate(v1, v3)
+          v6: unit = runtime hex_console_log_string(v4)
+          dec v4
+          return v6
+        }
+        "#);
+    }
+
+    #[test]
+    fn what_the_runtime_runs_is_not_in_the_list_of_what_runs_no_code() {
+        // Every function of the runtime whose name starts as one in the
+        // list: none takes a closure or the address of a function.
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../hex-runtime/src");
+        let mut texts = Vec::new();
+        walk(std::path::Path::new(root), &mut texts);
+        let (mut quiet, mut run) = (0, Vec::new());
+        for text in &texts {
+            for (at, _) in text.match_indices("fn hex_") {
+                let rest = &text[at + 3..];
+                let name = rest.split(['(', '<']).next().unwrap();
+                let Some(end) = rest.find('{') else { continue };
+                // For the bridge to Rust alone: what it takes frees the
+                // buffer of a `Vec<u8>`, and is no code of a program.
+                if name == "hex_bytes_take" {
+                    continue;
+                }
+                let takes = &rest[name.len()..end];
+                let runs = ["Func", "Call", "DropFn", "Opaque", "Main", "Release", "fn("]
+                    .iter()
+                    .any(|ty| takes.contains(ty))
+                    || ["code:", "call:", "run:"]
+                        .iter()
+                        .any(|arg| takes.contains(arg));
+                if runs {
+                    run.push(name);
+                }
+                if RUNS_NO_CODE.iter().any(|start| name.starts_with(start)) {
+                    quiet += 1;
+                    assert!(!runs, "{name} takes code to run, and is in RUNS_NO_CODE");
+                }
+            }
+        }
+        // The patterns find what they are for.
+        assert!(quiet > 50, "{quiet}");
+        for name in ["hex_task_isolate", "hex_fs_memory_run", "hex_test_add"] {
+            assert!(run.contains(&name), "{name} is not among {run:?}");
+        }
+    }
+
+    #[test]
     fn fields_of_borrowed_values_are_peeked() {
         // `walk` reads the fields of its borrowed parameter without a new
         // reference, and a copy of one is borrowed too; `change` checks
@@ -2153,7 +2491,7 @@ mod tests {
             &[o, b],
             &[o, i, o, o],
             vec![
-                Stmt::Shape(v(0), vec![o, i]),
+                Stmt::Shape(v(0), None, vec![o, i]),
                 Stmt::Let(v(2), Value::Field(v(0), 0)),
                 Stmt::Let(v(3), Value::Field(v(0), 1)),
                 Stmt::If {
@@ -2173,7 +2511,7 @@ mod tests {
             &[o, o, o],
             vec![
                 Stmt::Let(v(1), Value::Field(v(0), 0)),
-                Stmt::Shape(v(1), vec![o]),
+                Stmt::Shape(v(1), None, vec![o]),
                 Stmt::Let(v(2), Value::Field(v(1), 0)),
                 Stmt::Let(v(3), construct(vec![v(2)])),
                 Stmt::Return(v(3)),
@@ -2187,7 +2525,7 @@ mod tests {
                 Stmt::Loop {
                     body: vec![
                         Stmt::Let(v(0), Value::Call(FuncId(3), Vec::new())),
-                        Stmt::Shape(v(0), vec![i]),
+                        Stmt::Shape(v(0), None, vec![i]),
                         Stmt::Let(v(1), Value::Field(v(0), 0)),
                         Stmt::Let(v(2), construct(vec![v(1)])),
                         Stmt::Let(v(3), Value::Runtime("log", vec![v(2)])),
@@ -2271,6 +2609,107 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_is_forgotten_after_a_branch_that_sets_the_variable() {
+        // Each of the three is set again where it may not be the last thing
+        // that happens to it: none is released, nor its memory used again, as
+        // the object it was before.
+        let (v, o) = (VarId, Ty::Obj);
+        let build = |x: u32| {
+            let value = Value::Construct {
+                tag: 0,
+                fields: vec![v(3)],
+                drop: None,
+                alloc: Alloc::Heap,
+            };
+            Stmt::Let(v(x), value)
+        };
+        let another = |x: u32| vec![Stmt::Assign(v(x), v(4))];
+        let body = vec![
+            Stmt::Shape(v(0), None, vec![o]),
+            Stmt::Shape(v(1), None, vec![o]),
+            Stmt::Shape(v(2), None, vec![o]),
+            Stmt::If {
+                cond: v(5),
+                then: another(0),
+                else_: Vec::new(),
+            },
+            Stmt::Block {
+                label: 0,
+                body: vec![Stmt::If {
+                    cond: v(5),
+                    then: vec![Stmt::Exit(0)],
+                    else_: another(1),
+                }],
+            },
+            Stmt::Let(v(6), Value::Runtime("log", vec![v(0)])),
+            Stmt::Let(v(7), Value::Runtime("log", vec![v(1)])),
+            Stmt::Let(v(8), Value::Runtime("log", vec![v(2)])),
+            build(9),
+            build(10),
+            Stmt::Let(v(11), Value::Runtime("log", vec![v(10)])),
+            Stmt::Return(v(9)),
+        ];
+        let u = Ty::Unit;
+        let vars = vec![o, o, o, o, o, Ty::Bool, u, u, u, o, o, u];
+        let mut f = function((0..6).map(v).collect(), vars, body);
+        reuse(&mut f);
+        insert(&mut f, &Modes::default());
+        let program = Program {
+            functions: vec![f],
+            ..Program::default()
+        };
+        insta::assert_snapshot!(program.to_string(), @r#"
+fn f(v0: obj, v1: obj, v2: obj, v3: obj, v4: obj, v5: bool) -> unit {
+  if v5 {
+    v13: bool = runtime hex_is_unique(v0)
+    if v13 {
+      dec v0.0
+      free v0
+    } else {
+      dec v0
+    }
+    inc v4
+    v0 = v4
+  }
+  b0: {
+    if v5 {
+      dec v4
+      exit b0
+    } else {
+      v14: bool = runtime hex_is_unique(v1)
+      if v14 {
+        dec v1.0
+        free v1
+      } else {
+        dec v1
+      }
+      v1 = v4
+    }
+  }
+  v6: unit = runtime log(v0)
+  dec v0
+  v7: unit = runtime log(v1)
+  dec v1
+  v8: unit = runtime log(v2)
+  v15: bool = runtime hex_is_unique(v2)
+  if v15 {
+    dec v2.0
+    v12: obj = emptied v2
+  } else {
+    dec v2
+    v12: obj = no memory
+  }
+  inc v3
+  v9: obj = construct #0(v3) in v12
+  v10: obj = construct #0(v3)
+  v11: unit = runtime log(v10)
+  dec v10
+  return v9
+}
+"#);
+    }
+
+    #[test]
     fn releases_of_known_shapes_skip_the_drop_function() {
         // `x` is a pair of objects: reading its first field just before
         // its last use moves the field out when `x` is unique; `w`, whose
@@ -2278,12 +2717,12 @@ mod tests {
         // the usual way for its shape; `z` is set again in the loop, so
         // its shape is forgotten there.
         let (v, o) = (VarId, Ty::Obj);
-        let pair = || Stmt::Shape(v(0), vec![o, o]);
+        let pair = || Stmt::Shape(v(0), None, vec![o, o]);
         let body = vec![
             pair(),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Runtime("log", vec![v(1)])),
-            Stmt::Shape(v(3), vec![o]),
+            Stmt::Shape(v(3), None, vec![o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(
                 v(5),
@@ -2295,7 +2734,7 @@ mod tests {
                 },
             ),
             Stmt::Let(v(6), Value::Runtime("log", vec![v(3)])),
-            Stmt::Shape(v(7), Vec::new()),
+            Stmt::Shape(v(7), None, Vec::new()),
             Stmt::Loop {
                 body: vec![
                     Stmt::Let(v(8), Value::Runtime("log", vec![v(7)])),
@@ -2364,10 +2803,10 @@ mod tests {
         // with `field`; only `v4` is moved.
         let (v, o, u) = (VarId, Ty::Obj, Ty::Unit);
         let body = vec![
-            Stmt::Shape(v(0), vec![o]),
+            Stmt::Shape(v(0), None, vec![o]),
             Stmt::Let(v(1), Value::Field(v(0), 0)),
             Stmt::Let(v(2), Value::Borrow(FuncId(0), vec![v(0)])),
-            Stmt::Shape(v(3), vec![o, o]),
+            Stmt::Shape(v(3), None, vec![o, o]),
             Stmt::Let(v(4), Value::Field(v(3), 0)),
             Stmt::Let(v(5), Value::Field(v(3), 1)),
             Stmt::Assign(v(6), v(5)),

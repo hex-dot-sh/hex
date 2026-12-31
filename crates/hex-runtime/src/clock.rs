@@ -16,16 +16,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use hex_ffi::{export, opaque, HexOpaque};
+use hex_ffi::{export, opaque};
 
-use crate::object::Header;
 use crate::scope::Overrides;
-use crate::string::hex_string_new;
+use crate::value::{abi, text, Any, Borrowed, Call, Func, Opaque, Own, Text};
 
 /// Nanoseconds since 1970-01-01 UTC, negative before it; the frozen
 /// clock's inside `Time.withFixed`.
-#[no_mangle]
-pub extern "C" fn hex_time_wall() -> i64 {
+#[abi]
+pub fn hex_time_wall() -> i64 {
     if let Some(clock) = fixed() {
         return clock.now().1;
     }
@@ -37,8 +36,8 @@ pub extern "C" fn hex_time_wall() -> i64 {
 
 /// Nanoseconds on the monotonic clock; the frozen clock's inside
 /// `Time.withFixed`.
-#[no_mangle]
-pub extern "C" fn hex_time_mono() -> i64 {
+#[abi]
+pub fn hex_time_mono() -> i64 {
     if let Some(clock) = fixed() {
         return clock.now().0;
     }
@@ -199,28 +198,20 @@ pub fn time_fixed_new(mono: i64, wall: i64) -> TimeFixed {
 
 /// Runs `closure`, through `call`, with `fixed` as the clock of the code
 /// it runs and the tasks it starts.
-///
-/// # Safety
-///
-/// `fixed` must be a live frozen clock, and `closure` a live closure that
-/// `call` runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_time_fixed_run(
-    fixed: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: a live clock, held by the caller during the call.
-    let clock = unsafe { TimeFixed::borrow(fixed.cast()) }.clock.clone();
-    // SAFETY: as the caller promised.
-    unsafe { FIXED.run(clock, closure, call) }
+#[abi]
+pub fn hex_time_fixed_run(
+    fixed: Opaque<'_, TimeFixed>,
+    closure: Borrowed<'_, Func>,
+    call: Call,
+) -> Own<Any> {
+    FIXED.run(fixed.clock.clone(), closure, call)
 }
 
 /// `Time.advance`: moves the frozen clock `ns` forward. Gives 0, or 1
 /// outside `Time.withFixed`, and 2 for a negative `ns`, for the stdlib to
 /// panic with.
-#[no_mangle]
-pub extern "C" fn hex_time_advance(ns: i64) -> i64 {
+#[abi]
+pub fn hex_time_advance(ns: i64) -> i64 {
     match fixed() {
         None => 1,
         Some(_) if ns < 0 => 2,
@@ -231,22 +222,17 @@ pub extern "C" fn hex_time_advance(ns: i64) -> i64 {
     }
 }
 
-fn text(s: &str) -> *mut Header {
-    // SAFETY: `s` is valid UTF-8 of that length.
-    unsafe { hex_string_new(s.as_ptr(), s.len() as u64) }
-}
-
 /// The wall time `ns` as RFC 3339 in UTC, with milliseconds:
 /// `2026-11-05T10:15:02.123Z` (D48).
-#[no_mangle]
-pub extern "C" fn hex_time_text(ns: i64) -> *mut Header {
+#[abi]
+pub fn hex_time_text(ns: i64) -> Own<Text> {
     text(&rfc3339(ns))
 }
 
 /// The text of a duration of `ns` nanoseconds, as Go writes it: `350µs`,
 /// `1.24ms`, `2.5s`, `1m30s`, `0s` (D48).
-#[no_mangle]
-pub extern "C" fn hex_duration_text(ns: i64) -> *mut Header {
+#[abi]
+pub fn hex_duration_text(ns: i64) -> Own<Text> {
     text(&duration(ns))
 }
 

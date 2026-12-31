@@ -17,14 +17,17 @@
 //! A local binding with a generic type (`let pair = x => (x, x)`, `let cmp
 //! = compare`) is lowered where it is used, once per use, with that use's
 //! types; a local `let rec` function calls itself through its own closure.
+//! The functions of `let rec f = ... and g = ...` all capture what any of
+//! them uses, so each can make the closures of the others from its own:
+//! none holds another, which would be a cycle that nothing releases.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use hex_syntax::ast::*;
-use hex_syntax::Span;
+use hex_syntax::{Diagnostic, Span};
 use hex_types::types::substitute;
-use hex_types::{DefId, DefKind, Type};
+use hex_types::{DefId, DefKind, TyVar, Type};
 
 use super::{slots, Builder, Lowerer};
 use crate::ir::{Alloc, Conv, FuncId, Function as IrFunction, Stmt, Ty, Value, VarId};
@@ -42,6 +45,54 @@ pub(super) struct Lazy {
     pub value: Rc<Expr>,
     /// Its own name, for a `let rec` function.
     pub itself: Option<DefId>,
+    /// The functions of its `let rec`, itself too, when they are several.
+    pub group: Rc<[(DefId, Rc<Expr>)]>,
+    /// The pattern that binds the name, when it takes the value apart, and
+    /// the types of what the name does not decide.
+    pub part_of: Option<Rc<PartOf>>,
+}
+
+/// How a generic name takes its value from a larger one.
+pub(super) struct PartOf {
+    pub pattern: Pattern,
+    pub others: Vec<(TyVar, Type)>,
+}
+
+impl Lazy {
+    /// `value`, which is not part of a `let rec`.
+    pub(super) fn new(value: Rc<Expr>, part_of: Option<Rc<PartOf>>) -> Self {
+        Self {
+            value,
+            itself: None,
+            group: Rc::new([]),
+            part_of,
+        }
+    }
+}
+
+/// A function that a closure is made for: the name it calls itself by, if
+/// it is a local `let rec` function, and where it is written.
+#[derive(Clone, Copy)]
+pub(super) struct Member<'e> {
+    pub itself: Option<DefId>,
+    pub span: Span,
+    pub function: &'e hex_syntax::ast::Function,
+}
+
+/// The functions of a local `let rec`, or `None` for what the checker has
+/// refused already.
+pub(super) fn members(group: &[(DefId, Rc<Expr>)]) -> Option<Vec<Member<'_>>> {
+    group
+        .iter()
+        .map(|(id, value)| match &value.kind {
+            ExprKind::Function(function) => Some(Member {
+                itself: Some(*id),
+                span: value.span,
+                function,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What [`walk`] visits.
@@ -106,16 +157,9 @@ pub(super) fn walk<'e>(expr: &'e Expr, f: &mut dyn FnMut(Node<'e>)) {
             }
         }
         ExprKind::Function(function) => {
-            for param in &function.params {
-                if let ParamKind::Labeled {
-                    default: Some(ParamDefault::Value(e)),
-                    ..
-                } = &param.kind
-                {
-                    walk(e, f);
-                }
+            for e in function.runs() {
+                walk(e, f);
             }
-            walk(&function.body, f);
         }
         ExprKind::Tuple(elements) | ExprKind::Array(elements) => {
             for e in elements {
@@ -209,8 +253,15 @@ impl Lowerer<'_> {
         // The functions given to intrinsics are inlined, so what they
         // change needs no box (F1).
         let unrolled = self.unrolled();
-        for (function, _) in self.bodies.values() {
-            walk(&function.body, &mut |node| {
+        // Top-level values run code too: `let n = { let mut n = 0 ... }`.
+        let functions = self.bodies.values().flat_map(|(f, _)| f.runs());
+        let values = (self.values.iter()).flat_map(|(binding, _)| {
+            std::iter::once(&binding.value).chain(binding.else_block.as_deref())
+        });
+        let attributes = (self.checked.derive_attrs.values().flatten())
+            .flat_map(|record| (record.args.iter()).chain(record.labeled.iter().map(|(_, e)| e)));
+        for expr in functions.chain(values).chain(attributes) {
+            walk(expr, &mut |node| {
                 if let Node::Expr(
                     closure @ Expr {
                         kind: ExprKind::Function(f),
@@ -221,7 +272,7 @@ impl Lowerer<'_> {
                     if unrolled.contains(&closure.span) {
                         return;
                     }
-                    for id in self.changed(&f.body) {
+                    for id in self.changed(f) {
                         let outside = self
                             .res
                             .def(id)
@@ -237,11 +288,11 @@ impl Lowerer<'_> {
         self.boxed = boxed;
     }
 
-    /// The variables `body` changes: assigned to, or passed as an inout
-    /// argument (D9), as a whole or in part.
-    fn changed(&self, body: &Expr) -> HashSet<DefId> {
+    /// The variables `function` changes: assigned to, or passed as an
+    /// inout argument (D9), as a whole or in part.
+    fn changed(&self, function: &hex_syntax::ast::Function) -> HashSet<DefId> {
         let mut changed = HashSet::new();
-        walk(body, &mut |node| {
+        let mut visit = |node: Node| {
             let Node::Expr(e) = node else {
                 return;
             };
@@ -271,7 +322,8 @@ impl Lowerer<'_> {
                     changed.extend(self.root(arg));
                 }
             }
-        });
+        };
+        function.runs().for_each(|e| walk(e, &mut visit));
         changed
     }
 
@@ -373,6 +425,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key.to_string(), code);
         code
@@ -400,27 +453,37 @@ impl Builder<'_, '_> {
         itself: Option<DefId>,
         subst: HashMap<hex_types::TyVar, Type>,
     ) -> VarId {
-        let ty = self
-            .cx
-            .unfold(&substitute(&self.cx.expr_type(span), &subst));
-        let Type::Fun(param_types, ret) = ty else {
-            self.cx.unsupported("this closure", "T45", span);
-            return self.unit();
+        let member = Member {
+            itself,
+            span,
+            function,
         };
-        let ret_type = *ret;
-        // A closure given to `Shared.modify` returns a pair: its result and
-        // its parameter's last value (D56).
-        let gives_back = self.cx.checked.gives_back.contains(&span);
-        let ret = if gives_back {
-            Ty::Obj
-        } else {
-            self.cx.ty(&ret_type, span)
-        };
+        self.closures(&[member], subst)[0]
+    }
 
-        // The values to capture, in the order they are first used.
+    /// New closures for the functions of `group`, which know each other by
+    /// name: one function, or those of a local `let rec` with `and`.
+    pub(super) fn closures(
+        &mut self,
+        group: &[Member],
+        subst: HashMap<hex_types::TyVar, Type>,
+    ) -> Vec<VarId> {
+        // After a `panic` nothing makes them, and what they would capture
+        // has no code either: it is not stored as its type says.
+        if self.dead {
+            return group.iter().map(|_| self.var(Ty::Obj)).collect();
+        }
+        // The values to capture, in the order they are first used: what any
+        // of the functions uses, for each of them.
         let mut ids = Vec::new();
-        self.captures(&function.body, itself, &mut ids, &mut HashSet::new());
-        let changed = self.cx.changed(&function.body);
+        let mut seen: HashSet<DefId> = group.iter().filter_map(|m| m.itself).collect();
+        let mut changed = HashSet::new();
+        for member in group {
+            for expr in member.function.runs() {
+                self.captures(expr, None, &mut ids, &mut seen);
+            }
+            changed.extend(self.cx.changed(member.function));
+        }
         let mut values = Vec::new();
         let mut captured = Vec::new();
         for id in ids {
@@ -434,21 +497,87 @@ impl Builder<'_, '_> {
             captured.push((id, self.vars[value.0 as usize], shared));
             values.push(value);
         }
+        let codes: Vec<FuncId> = group.iter().map(|m| self.declare_closure(m)).collect();
+        for (i, member) in group.iter().enumerate() {
+            self.closure_code(i, group, &codes, &captured, subst.clone(), member);
+        }
+        codes
+            .into_iter()
+            .map(|code| self.closure_holding(code, &values))
+            .collect()
+    }
 
-        let (line, col) = self.cx.line_col(span);
-        let name = format!("{}.closure@{line}:{col}", self.name);
-        let code = self.cx.add(IrFunction {
-            name: name.clone(),
+    /// The closure whose code is `code`, with what it captured.
+    fn closure_holding(&mut self, code: FuncId, captured: &[VarId]) -> VarId {
+        let address = self.let_(U64, Value::FuncAddr(code));
+        let mut parts = vec![address];
+        parts.extend(captured);
+        self.construct_fields(0, parts)
+    }
+
+    /// The code of the closure `member`, without a body yet.
+    fn declare_closure(&mut self, member: &Member) -> FuncId {
+        let (line, col) = self.cx.line_col(member.span);
+        self.cx.add(IrFunction {
+            name: format!("{}.closure@{line}:{col}", self.name),
             export: None,
             conv: Conv::Hex,
             params: Vec::new(),
-            ret,
+            ret: Ty::Unit,
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
-        });
+            boxes: Vec::new(),
+        })
+    }
+
+    /// The body of `codes[at]`, the code of `member`, which is `group[at]`.
+    fn closure_code(
+        &mut self,
+        at: usize,
+        group: &[Member],
+        codes: &[FuncId],
+        captured: &[(DefId, Ty, bool)],
+        subst: HashMap<hex_types::TyVar, Type>,
+        member: &Member,
+    ) {
+        let Member {
+            itself,
+            span,
+            function,
+        } = *member;
+        let code = codes[at];
+        let ty = self
+            .cx
+            .unfold(&substitute(&self.cx.expr_type(span), &subst));
+        let Type::Fun(param_types, ret) = ty else {
+            return self.cx.unsupported("this closure", "T45", span);
+        };
+        let ret_type = *ret;
+        // A closure given to `Shared.modify` returns a pair: its result and
+        // its parameter's last value (D56).
+        let gives_back = self.cx.checked.gives_back.contains(&span);
+        let ret = if gives_back {
+            Ty::Obj
+        } else {
+            self.cx.ty(&ret_type, span)
+        };
+        self.cx.program.functions[code.0 as usize].ret = ret;
+
+        let name = self.cx.program.functions[code.0 as usize].name.clone();
+        if self.file.is_some() && self.file == self.cx.iter_file {
+            self.cx.iterators.inside.insert(code);
+            // `('a => bool) => bool`: what an `Iter.t<'a>` is.
+            let written = self.cx.unfold(&self.cx.expr_type(span));
+            if let Type::Fun(params, ret) = &written {
+                let takes_one = matches!(params.as_slice(), [p] if matches!(p.ty, Type::Fun(..)));
+                if takes_one && **ret == Type::bool() {
+                    self.cx.iterators.made.push(code);
+                }
+            }
+        }
         let mut inner = Builder::new(self.cx, name, subst);
         inner.file = self.file;
         inner.lazy = self.lazy.clone();
@@ -457,16 +586,31 @@ impl Builder<'_, '_> {
         let mut stored = vec![U64];
         stored.extend(captured.iter().map(|(_, ty, _)| *ty));
         let slots = slots(&stored);
-        inner.shape(env, &stored);
-        for (i, (id, ty, shared)) in captured.into_iter().enumerate() {
-            let var = inner.field(env, slots[i + 1], ty);
-            inner.locals.insert(id, var);
-            if shared {
-                inner.boxes.insert(id);
+        inner.shape(env, 0, &stored);
+        let mut held = Vec::new();
+        for (i, (id, ty, shared)) in captured.iter().enumerate() {
+            let var = inner.field(env, slots[i + 1], *ty);
+            held.push(var);
+            inner.locals.insert(*id, var);
+            if *shared {
+                inner.boxes.insert(*id);
+                inner.box_vars.push(var);
             }
         }
         if let Some(id) = itself {
             inner.locals.insert(id, env);
+        }
+        if group.len() > 1 {
+            let used: Vec<DefId> = function.runs().flat_map(|e| inner.used(e)).collect();
+            for (other, code) in group.iter().zip(codes) {
+                match other.itself {
+                    Some(id) if other.itself != itself && used.contains(&id) => {
+                        let closure = inner.closure_holding(*code, &held);
+                        inner.locals.insert(id, closure);
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut params = vec![env];
         params.extend(inner.params(function, &param_types, &[]));
@@ -489,27 +633,16 @@ impl Builder<'_, '_> {
         }
         inner.cover_body(&function.body);
         inner.tail(&function.body);
-        let (vars, body) = inner.into_parts();
+        let (vars, body, boxes) = inner.into_parts_and_boxes();
         let target = &mut self.cx.program.functions[code.0 as usize];
         target.params = params;
+        target.boxes = boxes;
         target.vars = vars;
         target.body = body;
-
-        let address = self.let_(U64, Value::FuncAddr(code));
-        let mut parts = vec![address];
-        parts.extend(values);
-        self.construct_fields(0, parts)
     }
 
-    /// Adds to `ids` the variables of this function that `body` uses,
-    /// through the local generic functions it uses too.
-    fn captures(
-        &self,
-        body: &Expr,
-        itself: Option<DefId>,
-        ids: &mut Vec<DefId>,
-        seen: &mut HashSet<DefId>,
-    ) {
+    /// The variables and functions `body` names, in the order it does.
+    fn used(&self, body: &Expr) -> Vec<DefId> {
         let mut found = Vec::new();
         walk(body, &mut |node| {
             let span = match node {
@@ -524,7 +657,19 @@ impl Builder<'_, '_> {
                 found.push(*id);
             }
         });
-        for id in found {
+        found
+    }
+
+    /// Adds to `ids` the variables of this function that `body` uses,
+    /// through the local generic functions it uses too.
+    fn captures(
+        &self,
+        body: &Expr,
+        itself: Option<DefId>,
+        ids: &mut Vec<DefId>,
+        seen: &mut HashSet<DefId>,
+    ) {
+        for id in self.used(body) {
             if Some(id) == itself || !seen.insert(id) {
                 continue;
             }
@@ -532,15 +677,30 @@ impl Builder<'_, '_> {
                 ids.push(id);
             } else if let Some(lazy) = self.lazy.get(&id) {
                 let lazy = lazy.clone();
-                self.captures(&lazy.value, lazy.itself, ids, seen);
+                self.captures_of(&lazy, ids, seen);
             }
+        }
+    }
+
+    /// [`Self::captures`] for a generic function, and those of its `let
+    /// rec`.
+    fn captures_of(&self, lazy: &Lazy, ids: &mut Vec<DefId>, seen: &mut HashSet<DefId>) {
+        if lazy.group.is_empty() {
+            return self.captures(&lazy.value, lazy.itself, ids, seen);
+        }
+        seen.extend(lazy.group.iter().map(|(id, _)| *id));
+        for (_, value) in lazy.group.iter() {
+            self.captures(value, None, ids, seen);
         }
     }
 
     /// The value in the box `var` of the variable `id`.
     pub(super) fn read_box(&mut self, var: VarId, id: DefId) -> VarId {
         let stored = self.box_type(id);
-        self.field(var, slots(&[stored])[0], stored)
+        match slots(&[stored])[0] {
+            Some(_) => self.let_(stored, Value::Unbox(var)),
+            None => self.unit(),
+        }
     }
 
     /// How the variable `id`, which lives in a box, is stored.
@@ -556,18 +716,128 @@ impl Builder<'_, '_> {
     /// `name` bound to `var`, in a box when a closure changes it.
     pub(super) fn bind_local(&mut self, id: DefId, var: VarId) {
         if self.cx.boxed.contains(&id) {
-            let boxed = self.construct_fields(0, vec![var]);
+            // The tag says whose box it is, for [`crate::spot`].
+            let tag = crate::spot::BOX + self.cx.box_names.len() as u32;
+            self.cx.box_names.push(id);
+            let boxed = self.construct_fields(tag, vec![var]);
             self.boxes.insert(id);
+            self.box_vars.push(boxed);
             self.locals.insert(id, boxed);
         } else {
             self.locals.insert(id, var);
         }
     }
 
+    /// When types are checked again ([`hex_types::recheck`]): the variable
+    /// `id` holds one value, so the type of its use at `expr` must be the
+    /// one it was made at. A name with a type for each use has no variable.
+    fn made_at(&mut self, id: DefId, expr: &Expr) {
+        if !self.cx.recheck {
+            return;
+        }
+        if let Some(scheme) = self.cx.local_type(id) {
+            let made = substitute(&scheme.ty, &self.subst);
+            let used = self.type_at(expr.span);
+            self.cx.same_type(&made, &used, expr.span);
+        }
+    }
+
+    /// Whether the generic value `id` can be made at the type `used`, where
+    /// `expr` uses it, which then ends with `making.pop()`. Not inside the
+    /// value itself, as in `let zero = Zero.zero`, nor at types that grow.
+    fn begins(&mut self, id: DefId, used: &Type, expr: &Expr) -> bool {
+        let made = (id, format!("{used:?}"));
+        if self.cx.making.contains(&made) {
+            let name = &self.cx.res.def(id).name;
+            let error =
+                Diagnostic::error(format!("`{name}` is read before it is computed"), expr.span)
+                    .with_label("this is the value that is being computed")
+                    .with_help(format!(
+                        "write what `{name}` is, or make it a function, which may call itself"
+                    ));
+            // Once, at however many types it is used.
+            if !self.cx.diagnostics.contains(&error) {
+                self.cx.diagnostics.push(error);
+            }
+            return false;
+        }
+        if self
+            .cx
+            .endless(std::slice::from_ref(used), expr.span)
+            .is_some()
+        {
+            return false;
+        }
+        self.cx.making.push(made);
+        true
+    }
+
+    /// The value of the generic binding `id`, made here with the types of its
+    /// use at `expr`, in the file `user`.
+    fn lazy_value(&mut self, expr: &Expr, id: DefId, lazy: &Lazy, user: Option<u32>) -> VarId {
+        let mut subst = self.subst.clone();
+        let used = self.type_at(expr.span);
+        if let Some(scheme) = self.cx.local_type(id) {
+            // Inside another one of itself, as in the `zero` of
+            // `page<page<int>>`, its variables are other types here.
+            scheme.vars.iter().for_each(|v| drop(subst.remove(v)));
+            let at = (expr.span, user);
+            self.cx.bind_scheme(scheme, &used, &mut subst, at);
+        }
+        let mut uses = Vec::new();
+        self.captures_of(lazy, &mut uses, &mut HashSet::new());
+        if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
+            let name = self.cx.res.def(*id).name.clone();
+            self.cx.unsupported(
+                &format!("a generic local function that uses `let mut` variable `{name}`"),
+                "a later milestone",
+                expr.span,
+            );
+            return self.unit();
+        }
+        if !matches!(lazy.value.kind, ExprKind::Function(_)) && !self.begins(id, &used, expr) {
+            return self.unit();
+        }
+        if let Some(part_of) = &lazy.part_of {
+            let PartOf { pattern, others } = &**part_of;
+            for (var, ty) in others {
+                subst.entry(*var).or_insert_with(|| ty.clone());
+            }
+            let outer = std::mem::replace(&mut self.subst, subst);
+            let locals = self.locals.clone();
+            let made = self.expr(&lazy.value);
+            self.bind_value(pattern, &lazy.value, made, false);
+            let value = self.locals.get(&id).copied();
+            self.locals = locals;
+            self.subst = outer;
+            self.cx.making.pop();
+            return value.unwrap_or_else(|| self.unit());
+        }
+        if let Some(at) = lazy.group.iter().position(|(other, _)| *other == id) {
+            let body = lazy.value.span;
+            if !self.cx.group_vars(id, body, &mut subst, expr.span) {
+                return self.unit();
+            }
+            return match members(&lazy.group) {
+                Some(group) => self.closures(&group, subst)[at],
+                None => self.unit(),
+            };
+        }
+        if let ExprKind::Function(function) = &lazy.value.kind {
+            return self.closure(lazy.value.span, function, lazy.itself, subst);
+        }
+        let outer = std::mem::replace(&mut self.subst, subst);
+        let value = self.expr(&lazy.value);
+        self.subst = outer;
+        self.cx.making.pop();
+        value
+    }
+
     /// The value of the variable or function `id`, used at `expr`.
     pub(super) fn value_of(&mut self, expr: &Expr, id: DefId) -> VarId {
         let id = self.through_trait(id, expr.span);
         if let Some(&var) = self.locals.get(&id) {
+            self.made_at(id, expr);
             return if self.boxes.contains(&id) {
                 self.read_box(var, id)
             } else if self.mutable(id) {
@@ -577,32 +847,16 @@ impl Builder<'_, '_> {
             };
         }
         if let Some(lazy) = self.lazy.get(&id).cloned() {
-            // A local generic binding: lowered here with this use's types.
-            let mut subst = self.subst.clone();
-            let used = self.type_at(expr.span);
-            if let Some(scheme) = self.cx.local_type(id) {
-                self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
-            }
-            let mut uses = Vec::new();
-            self.captures(&lazy.value, lazy.itself, &mut uses, &mut HashSet::new());
-            if let Some(id) = uses.iter().find(|id| self.mutable(**id)) {
-                let name = self.cx.res.def(*id).name.clone();
-                self.cx.unsupported(
-                    &format!("a generic local function that uses `let mut` variable `{name}`"),
-                    "a later milestone",
-                    expr.span,
-                );
-                return self.unit();
-            }
-            if let ExprKind::Function(function) = &lazy.value.kind {
-                return self.closure(lazy.value.span, function, lazy.itself, subst);
-            }
-            let outer = std::mem::replace(&mut self.subst, subst);
-            let value = self.expr(&lazy.value);
-            self.subst = outer;
+            // Its code is that of its own file, which may see through other
+            // `opaque` aliases than this one ([`Builder::seen`]).
+            let written = Some(self.cx.res.def(id).file);
+            let user = std::mem::replace(&mut self.file, written);
+            let value = self.lazy_value(expr, id, &lazy, user);
+            self.file = user;
             return value;
         }
         if let Some(&global) = self.cx.globals.get(&id) {
+            self.made_at(id, expr);
             let stored = self.ty_at(expr.span);
             return self.let_(stored, Value::Global(global));
         }
@@ -613,12 +867,16 @@ impl Builder<'_, '_> {
             let ty = self.type_at(expr.span);
             return self.computed_value(&function, &ty, expr.span);
         }
-        if self.cx.bodies.contains_key(&id) {
-            let scheme = self.cx.checked.def_types[&id].clone();
+        let constructs = self.cx.tags.contains_key(&id);
+        if constructs || self.cx.bodies.contains_key(&id) {
             let used = self.type_at(expr.span);
-            let mut subst = HashMap::new();
-            self.cx.bind_at(&scheme.ty, &used, &mut subst, expr.span);
-            let func = self.cx.instance(id, subst, expr.span);
+            let func = if constructs {
+                // `From.from` of `@deriving(From)`: the constructor.
+                (self.cx).operation_function(id, HashMap::new(), &used, expr.span)
+            } else {
+                let subst = self.types_of(id, &used, expr.span);
+                self.cx.instance(id, subst, expr.span)
+            };
             let Type::Fun(params, ret) = self.cx.unfold(&used) else {
                 return self.unit();
             };
@@ -646,7 +904,16 @@ impl Builder<'_, '_> {
         if self.cx.res.stdlib_files.contains(&self.cx.res.def(id).file) {
             return self.intrinsic_value(expr, id);
         }
+        let def = self.cx.res.def(id);
+        if def.span.is_none() && def.name == "panic" {
+            return self.panic_value(expr);
+        }
+        if let Some(symbol) = self.cx.native_symbol(id) {
+            return self.native_value(expr, symbol);
+        }
         match self.cx.res.def(id).kind {
+            // An operation that no `impl` has for the type here.
+            _ if self.lacks_impl(id, expr.span) => {}
             DefKind::Value {
                 top_level: true, ..
             } => self

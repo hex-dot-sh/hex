@@ -91,8 +91,29 @@ pub let writeText = (path: string, text: string): result<unit, fsError> => {
   if code == 0 { Ok() } else { Error(failure(path, code, problem())) }
 }
 
+// The first of `paths` that is inside another one, with that one.
+let misplaced = (paths: array<string>): option<(string, string)> => {
+  let all = Set.fromArray(paths)
+  for path in paths {
+    let mut folder = path
+    let mut more = true
+    while more {
+      switch folder->String.lastIndexOf("/") {
+      | Some(i) if i > 0 => {
+          folder = folder->String.unsafeSlice(0, i)
+          if all->Set.has(folder) { return Some((path, folder)) }
+        }
+      | _ => more = false
+      }
+    }
+  }
+  None
+}
+
 /**
-`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: `readText`, `writeText`, `readBytes`, `writeBytes` and `openFile` use them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
+`withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: every function of `Fs` and `File` but `embedText` and `embedBytes` uses them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
+
+They act as files on the disk do, with the same errors, but for this: a file is written though the folder of its path is not there, and a folder that was not made with `mkdir` is there for as long as something is in it. A write that would make an open file larger than 1 GiB is an error, as one that is too large for the disk. Panics when `files` has a path inside another one, which cannot be a file and a folder.
 
 ## Examples
 
@@ -101,6 +122,8 @@ let files = Map.fromEntries([("a.txt", "hi")])
 let (text, after) = Fs.withMemory(files, () => Fs.readText("a.txt"))
 text == Ok("hi")
 Map.size(after) == 1
+let (over, _) = Fs.withMemory(Map.fromEntries([("logs/a.txt", "")]), () => Fs.writeText("logs", "x"))
+over == Error(Fs.Other("logs: Is a directory"))
 ```
 */
 pub let withMemory = (
@@ -108,6 +131,11 @@ pub let withMemory = (
   f: () => 'a,
 ): ('a, Map.t<string, string>) => {
   let memory = memoryNew(files->Map.keys, files->Map.values)
+  switch misplaced(memoryPaths(memory)) {
+  | Some((path, file)) =>
+    panic(`Fs.withMemory: "${path}" cannot be there, since "${file}" is a file`)
+  | None => ()
+  }
   let value = switch memoryRun(memory, () => Ran(f())) {
   | Ran(v) => v
   | Stopped => unwind()
@@ -157,13 +185,15 @@ module Native = {
   pub type entry = {name: string, dir: int}
 }
 
-// What `statRaw` gives: the size, the time of the last change in
-// milliseconds since the epoch, and 1 for a folder.
+// What `statRaw` and `fileStat` give: the size, the time of the last change
+// in milliseconds since the epoch, and 0 for a file, 1 for a folder and 2
+// for anything else, such as a pipe.
 module NativeStat = {
   pub type stat = {size: int, modified: int, dir: int}
 }
 
 let statRaw: string => result<NativeStat.stat, nativeFailure>
+let fileStat: native => result<NativeStat.stat, nativeFailure>
 let realPathRaw: string => result<string, nativeFailure>
 let mkdirRaw: (string, int) => result<int, nativeFailure>
 let readDirRaw: string => result<array<Native.entry>, nativeFailure>
@@ -339,14 +369,17 @@ pub let readDir = (path: string): result<array<entry>, fsError> => {
 // The size in bytes, the time of the last change (milliseconds since the
 // epoch; 0 for a file of `Fs.withMemory`) and whether `path` is a folder,
 // following symlinks (T216, D223). Package-private: `Http.static` reads it.
-pub(package) type metadata = {size: int, modified: int, isDir: bool}
+pub(package) type metadata = {size: int, modified: int, isDir: bool, isFile: bool}
+
+let metadataOf = (s: NativeStat.stat): metadata => {
+  size: s.size,
+  modified: s.modified,
+  isDir: s.dir == 1,
+  isFile: s.dir == 0,
+}
 
 pub(package) let stat = (path: string): result<metadata, fsError> =>
-  finish(statRaw(path))->Result.map(s => {
-    size: s.size,
-    modified: s.modified,
-    isDir: s.dir == 1,
-  })
+  finish(statRaw(path))->Result.map(metadataOf)
 
 // `path` with symlinks, `.` and `..` resolved; it must be there (T216,
 // D223). Under `Fs.withMemory` it is the path as the memory names it.
@@ -382,7 +415,7 @@ pub let remove = (
 `destination`, as Node's `fs.cp` with `recursive`: a folder is copied with
 all that is in it, files already there are replaced, folders are merged,
 and the parents of `destination` are made. Symlinks are copied as
-symlinks. Copying a folder into itself is an error.
+symlinks. Copying a file onto itself, or a folder into itself, is an error.
 
 ## Examples
 
@@ -430,9 +463,24 @@ pub let openFile = (path: string, ~mode: mode=Read): result<file, fsError> => {
 pub(package) let openPrivate = (path: string): result<file, fsError> =>
   finish(fileOpen(path, 4))->Result.map(native => {path, native})
 
+// An ordinary file, open for reading, with what `stat` says of the one that
+// is open, also when another takes its place at the path. A pipe is not
+// opened, which would wait for somebody to write to it: `NotFound`.
+// `Http.static` serves a file with it.
+pub(package) let openRegular = (path: string): result<(file, metadata), fsError> => {
+  let native = try finish(fileOpen(path, 5))
+  let info = try finish(fileStat(native))
+  Ok(({path, native}, metadataOf(info)))
+}
+
 // What `File` calls; see there.
 pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>
-  finish(fileRead(f.native, n))
+  switch fileRead(f.native, n) {
+  // Also when the task was cancelled meanwhile: the next read goes on after
+  // these bytes.
+  | Ok(b) => Ok(b)
+  | r => finish(r)
+  }
 
 pub(package) let writeTo = (f: file, text: string): result<unit, fsError> =>
   finish(fileWriteText(f.native, text))->Result.map(_ => ())

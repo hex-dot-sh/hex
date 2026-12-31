@@ -266,24 +266,25 @@ fn inlay_hints_show_inferred_types() {
 }
 
 #[test]
-fn occurrences_are_found_across_files() {
+fn a_rename_reaches_the_uses_in_other_files() {
     // T115: the uses of `Geometry.distance` in this file and its binding
     // in `geometry.hex`, by file name and a span inside that file.
     let text = "let a = Geometry.distance(Geometry.origin, Geometry.origin)\n\
                 let b = Geometry.distance\n";
     let analysis = analysis(text);
     let offset = text.find("distance").unwrap() as u32;
-    let target = hex_types::definition_place(&analysis, offset).expect("a definition");
-    assert_eq!(target.file, "geometry.hex");
-    let found: Vec<(String, u32)> = hex_types::occurrences(&analysis, &target)
+    let target = hex_types::rename_target(&analysis, offset).expect("a definition");
+    assert_eq!(target.name, "distance");
+    assert_eq!(target.place.file, "geometry.hex");
+    let found: Vec<(String, u32)> = hex_types::renames(&analysis, &target.place, "far")
         .into_iter()
-        .map(|p| (p.file, p.span.start))
+        .map(|edit| (edit.place.file, edit.place.span.start))
         .collect();
     let second = text.rfind("distance").unwrap() as u32;
     assert_eq!(
         found,
         [
-            ("geometry.hex".to_string(), target.span.start),
+            ("geometry.hex".to_string(), target.place.span.start),
             ("main.hex".to_string(), offset),
             ("main.hex".to_string(), second),
         ]
@@ -292,7 +293,142 @@ fn occurrences_are_found_across_files() {
     let text = "let n = Array.length([1])\n";
     let analysis = self::analysis(text);
     let offset = text.find("length").unwrap() as u32;
-    assert_eq!(hex_types::definition_place(&analysis, offset), None);
+    assert!(hex_types::rename_target(&analysis, offset).is_err());
+}
+
+/// Renames the name at the first `needle` of `main.hex`, a user of
+/// `shapes.hex`: the lines that change, as they are then. Neither the old
+/// nor the new program has an error.
+fn renamed(needle: &str, new: &str) -> String {
+    let shapes = "\
+pub type rect = {w: int, h: int}
+pub trait Named = {
+  let label: self => string
+}
+impl Named for rect = {
+  let label = _ => \"rect\"
+}
+pub let rect = (w: int, ~h: int=1): rect => {w, h}
+";
+    let main = "\
+type user = {name: string, age: int}
+impl Shapes.Named for user = {
+  let label = ({name}) => name
+}
+let make = (name: string, ~age: int=3, ~extra: int=0): user => {name, age: age + extra}
+let rec down = (n: int, ~by: int): int => if n <= 0 { n } else { down(n - by, ~by) }
+let older = ({name, age}: user): user => {name, age: age + 1}
+let area = (r: Shapes.rect): int => switch r { | {w: 0} => 0 | {w, h} => w * h }
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let extra = 2
+  let user = \"a\"->make(~age=5, ~extra)
+  let h = 4
+  let shape = Shapes.rect(3, ~h)
+  Console.log(`${Shapes.Named.label(older(user))} ${user->Shapes.Named.label}`)
+  Console.log(`${area(shape)} ${down(7, ~by=2)}`)
+  Ok()
+}
+";
+    let sources = [("main.hex", main), ("shapes.hex", shapes)];
+    let analyzed = |texts: &[(&str, String)]| {
+        let files = texts.iter().map(|(n, t)| (n.to_string(), t.clone()));
+        let mut loader = MemoryLoader {
+            files: files.collect(),
+        };
+        let file = hex_syntax::SourceFile::new("main.hex", texts[0].1.clone());
+        let analysis = hex_types::analyze(file, &mut loader);
+        let errors: Vec<&String> = analysis.diagnostics.iter().map(|d| &d.message).collect();
+        assert_eq!(errors, [] as [&String; 0]);
+        analysis
+    };
+    let mut texts = sources.map(|(name, text)| (name, text.to_string()));
+    let analysis = analyzed(&texts);
+    let offset = main.find(needle).expect("the needle") as u32;
+    let target = match hex_types::rename_target(&analysis, offset) {
+        Ok(target) => target,
+        Err(message) => return message,
+    };
+    for edit in (hex_types::renames(&analysis, &target.place, new).iter()).rev() {
+        let (_, text) = (texts.iter_mut())
+            .find(|(name, _)| *name == edit.place.file)
+            .expect("a file of the program");
+        let span = edit.place.span;
+        text.replace_range(span.start as usize..span.end as usize, &edit.text);
+    }
+    analyzed(&texts);
+    let mut out = String::new();
+    for ((_, old), (name, new)) in sources.iter().zip(&texts) {
+        for (_, line) in (old.lines().zip(new.lines())).filter(|(old, new)| old != new) {
+            out.push_str(&format!("{name}: {}\n", line.trim()));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_rename_keeps_the_other_name_of_a_short_form() {
+    // `{name}` stands for a field and a variable: the field stays.
+    insta::assert_snapshot!(renamed("name}) => name", "who"), @"main.hex: let label = ({name: who}) => who");
+    insta::assert_snapshot!(renamed("name, age}: user", "who"), @"main.hex: let older = ({name: who, age}: user): user => {name: who, age: age + 1}");
+    insta::assert_snapshot!(renamed("name: string, ~age", "who"), @"main.hex: let make = (who: string, ~age: int=3, ~extra: int=0): user => {name: who, age: age + extra}");
+    insta::assert_snapshot!(renamed("w, h} => w", "wide"), @"main.hex: let area = (r: Shapes.rect): int => switch r { | {w: 0} => 0 | {w: wide, h} => wide * h }");
+    // `~extra` stands for a parameter and a variable: one of them stays.
+    insta::assert_snapshot!(renamed("extra: int=0", "more"), @r#"
+main.hex: let make = (name: string, ~age: int=3, ~more: int=0): user => {name, age: age + more}
+main.hex: let user = "a"->make(~age=5, ~more=extra)
+"#);
+    insta::assert_snapshot!(renamed("extra = 2", "more"), @r#"
+main.hex: let more = 2
+main.hex: let user = "a"->make(~age=5, ~extra=more)
+"#);
+    insta::assert_snapshot!(renamed("h = 4", "high"), @r"
+main.hex: let high = 4
+main.hex: let shape = Shapes.rect(3, ~h=high)
+");
+    // A label at a call is written out, and both names of `~by` change
+    // where the function calls itself.
+    insta::assert_snapshot!(renamed("age: int=3", "years"), @r#"
+main.hex: let make = (name: string, ~years: int=3, ~extra: int=0): user => {name, age: years + extra}
+main.hex: let user = "a"->make(~years=5, ~extra)
+"#);
+    insta::assert_snapshot!(renamed("by: int", "step"), @r"
+main.hex: let rec down = (n: int, ~step: int): int => if n <= 0 { n } else { down(n - step, ~step) }
+main.hex: Console.log(`${area(shape)} ${down(7, ~step=2)}`)
+");
+}
+
+#[test]
+fn a_trait_is_renamed_with_its_operations() {
+    insta::assert_snapshot!(renamed("Named for user", "Titled"), @r"
+main.hex: impl Shapes.Titled for user = {
+main.hex: Console.log(`${Shapes.Titled.label(older(user))} ${user->Shapes.Titled.label}`)
+shapes.hex: pub trait Titled = {
+shapes.hex: impl Titled for rect = {
+");
+    // From an `impl`, from a use, and one of another file's trait.
+    let from_impl = renamed("label = ({", "title");
+    insta::assert_snapshot!(from_impl, @r#"
+main.hex: let title = ({name}) => name
+main.hex: Console.log(`${Shapes.Named.title(older(user))} ${user->Shapes.Named.title}`)
+shapes.hex: let title: self => string
+shapes.hex: let title = _ => "rect"
+"#);
+    assert_eq!(renamed("label(older", "title"), from_impl);
+}
+
+#[test]
+fn what_a_rename_refuses() {
+    insta::assert_snapshot!(renamed("main = ", "start"), @"the program starts at `main`, so its name cannot change");
+    insta::assert_snapshot!(renamed("log(", "write"), @"there is no name of the program here to rename");
+    insta::assert_snapshot!(renamed("age: int}", "years"), @"there is no name of the program here to rename");
+    // An operation of a trait of the stdlib, where the program defines it.
+    let text = "type user = {name: string}\nimpl Show for user = {\n  let show = u => u.name\n}\n";
+    let analysis = analysis(text);
+    let offset = text.find("show =").unwrap() as u32;
+    insta::assert_snapshot!(
+        hex_types::rename_target(&analysis, offset).unwrap_err(),
+        @"`show` is an operation of a trait that comes with Hex, so its name cannot change"
+    );
 }
 
 #[test]

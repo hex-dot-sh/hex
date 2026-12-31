@@ -61,6 +61,25 @@ It links with [`zig`](https://ziglang.org/download/), which you install yourself
 windows-console = false
 ```
 
+## Scripts
+
+A command you type often gets a name in `hex.toml`:
+
+```toml
+[scripts]
+release = "hex test && hex build --release"
+```
+
+```text
+$ hex run release
+$ hex test && hex build --release
+```
+
+- It runs with `/bin/sh`, in the folder of that `hex.toml`.
+- `hex run release -- --target aarch64-linux` adds what comes after `--` to the end of the command.
+- `hex run` lists the scripts. In a workspace, `-p web` takes those of one member.
+- Nothing else runs a script. There are no hooks, and the scripts of your dependencies never run.
+
 ## Where the time goes
 
 `hex prof` builds the program, runs it, and looks 1000 times a second at what it is doing. This program does two slow things:
@@ -152,6 +171,7 @@ The Hex extension for VS Code, Cursor, VSCodium and Windsurf starts it for you a
 | `hex new`, `hex init` | make a package |
 | `hex build` | build a binary |
 | `hex dev` | run, and again on every save |
+| `hex run` | run a script of `hex.toml` |
 | `hex test` | run the tests |
 | `hex fmt` | format the files |
 | `hex doc` | write the pages of the docs |

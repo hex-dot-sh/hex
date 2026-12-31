@@ -93,6 +93,7 @@ unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool) -> *mut Header 
 /// compiler fills; `objects` tells whether the elements are objects.
 #[no_mangle]
 pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header {
+    // SAFETY: an array of its own, whose elements the compiler writes.
     unsafe { owning(len, len, size as usize, objects) }
 }
 
@@ -124,6 +125,7 @@ pub unsafe extern "C" fn hex_array_from(
 /// not grow it (`Array.withCapacity`, T46); a negative `cap` is 0.
 #[no_mangle]
 pub extern "C" fn hex_array_with_capacity(cap: i64, size: u64, objects: bool) -> *mut Header {
+    // SAFETY: an array of its own, with no elements yet.
     unsafe { owning(0, cap.max(0) as u64, size as usize, objects) }
 }
 
@@ -295,6 +297,10 @@ pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
     let (count, cap, size) = (len(object), field::<u64>(object, CAP).read(), size(object));
     if count == cap {
         let bigger = cap.saturating_mul(2).max(4);
+        // No room to spare in a small array, so that AddressSanitizer sees
+        // a read past its elements, not only past its buffer (D421).
+        #[cfg(feature = "asan")]
+        let bigger = if cap < 1024 { cap + 1 } else { bigger };
         let old = data(object);
         let new = buffer(bigger, size);
         if count > 0 && size > 0 {
@@ -359,12 +365,15 @@ pub unsafe extern "C" fn hex_array_remove(object: *mut Header, index: i64) {
 #[no_mangle]
 pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
     let text = format!("index {index} out of bounds for array of length {len}");
+    // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
 /// A new array of objects that takes over the references in `items`.
 pub fn of_objects(items: &[*mut Header]) -> *mut Header {
     let size = std::mem::size_of::<*mut Header>();
+    // SAFETY: a new array with room for the elements, which are copied in before
+    // anything reads them.
     unsafe {
         let object = owning(items.len() as u64, items.len() as u64, size, true);
         let elements = data(object) as *mut *mut Header;

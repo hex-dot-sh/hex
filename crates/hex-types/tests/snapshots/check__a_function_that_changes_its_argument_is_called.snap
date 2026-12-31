@@ -1,0 +1,37 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let f = () => {\n  let mut xs = [1]\n  xs->Array.push(2)\n  Array.push(xs, 3)\n  let push = Array.push\n  let nine = Array.push(_, 9)\n  let more = Array.push(xs, ...)\n  let read = Array.length\n  [[1]]->Array.forEach(Array.reverse)\n  read(xs)\n}\n\"#)"
+---
+f: () => int
+
+error: `Array.push` must be called directly
+ --> test.hex:5:14
+  |
+5 |   let push = Array.push
+  |              ^^^^^^^^^^ used here as a value
+  |
+  = help: it changes the variable it is given, which a value does not have: write the call where it is needed, as in `xs->Array.push(...)`
+
+error: `Array.push` must be called directly
+ --> test.hex:6:14
+  |
+6 |   let nine = Array.push(_, 9)
+  |              ^^^^^^^^^^ used here as a value
+  |
+  = help: it changes the variable it is given, which a value does not have: write the call where it is needed, as in `xs->Array.push(...)`
+
+error: `Array.push` must be called directly
+ --> test.hex:7:14
+  |
+7 |   let more = Array.push(xs, ...)
+  |              ^^^^^^^^^^ used here as a value
+  |
+  = help: it changes the variable it is given, which a value does not have: write the call where it is needed, as in `xs->Array.push(...)`
+
+error: `Array.reverse` must be called directly
+ --> test.hex:9:24
+  |
+9 |   [[1]]->Array.forEach(Array.reverse)
+  |                        ^^^^^^^^^^^^^ used here as a value
+  |
+  = help: it changes the variable it is given, which a value does not have: write the call where it is needed, as in `xs->Array.reverse(...)`

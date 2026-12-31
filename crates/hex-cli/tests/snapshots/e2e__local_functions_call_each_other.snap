@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+true true false true
+(7, "a/bcd")
+["abbb3a[1, 2, 3]a[1, 2, 3]", "babb3a[1, 2, 3]a[1, 2, 3]", "bbb3a[1, 2, 3]a[1, 2, 3]"]
+["ab3,ba[1, 2, 3]a[1, 2, 3],b3", "aba[1, 2, 3]a[1, 2, 3],bb3a[1, 2, 3],ab3", "abb3a[1, 2, 3],bab3a[1, 2, 3],bb3a[1, 2, 3]", "abab3a[1, 2, 3],bbb3a[1, 2, 3]a[1, 2, 3],abb3a[1, 2, 3]"]
+[2, 4, 3, 1]
+["b", "c", "a"]
+["d5", "u4", "d3", "u2", "d1", "u2", "d1"]
+[2, 2, 10, 10]
+[2, 2, 10, 10]

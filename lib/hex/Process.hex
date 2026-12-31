@@ -94,6 +94,7 @@ type nativeFailure = {code: int, message: string}
 
 type strings = array<string>
 type started = result<native, nativeFailure>
+type ended = result<output, nativeFailure>
 
 let spawnRaw: (string, strings, string, int, strings, strings) => started
 let pidRaw: native => int
@@ -101,30 +102,28 @@ let killRaw: (native, int) => int
 let writeRaw: (native, bytes) => result<int, nativeFailure>
 let endRaw: native => int
 let readRaw: (native, int) => result<option<bytes>, nativeFailure>
-let waitRaw: (native, bytes, int) => result<output, nativeFailure>
+let waitRaw: (native, bytes) => ended
+// Starts a program as `spawnRaw` and waits for it as `waitRaw`, in one call:
+// a task cancelled meanwhile does not leave the program running.
+let runRaw: (string, strings, string, int, strings, strings, bytes) => ended
 
 // Whether the task was cancelled during the call (reference §12), and the
 // unwinding it then does (T69).
 let cancelled: () => bool
 let stop: () => unit
 
-// The result of a runtime call, after which a cancelled task unwinds.
-let finish = (r: result<'a, nativeFailure>): result<'a, processError> => {
+// Why a runtime call failed, or the unwinding of a cancelled task that the
+// call stopped for. What a call gave is used where it is called, without a
+// call of a function between: a cancelled task could stop there, and nothing
+// gives again a program that was started, or the output that was read.
+let failed = (f: nativeFailure): processError => {
   if cancelled() { stop() }
-  switch r {
-  | Ok(v) => Ok(v)
-  | Error(f) =>
-    switch f.code {
-    | 1 => Error(NotFound(f.message))
-    | 2 => Error(PermissionDenied(f.message))
-    | _ => Error(Other(f.message))
-    }
+  switch f.code {
+  | 1 => NotFound(f.message)
+  | 2 => PermissionDenied(f.message)
+  | _ => Other(f.message)
   }
 }
-
-// `Ok` for a process that exited with 0, `Failed` otherwise.
-let checked = (o: output): result<output, processError> =>
-  if o.status == Some(0) { Ok(o) } else { Error(Failed(o)) }
 
 /**
 A running process, from `spawn`: its stdin, stdout and stderr are pipes
@@ -148,20 +147,14 @@ impl Show for child = {
   let show = c => `Process(${Json.print(Json.string(c.program))})`
 }
 
-let start = (
-  cmd: string,
-  args: array<string>,
-  cwd: option<string>,
+// `~env` for the runtime: whether it is given, its names and its values.
+let variables = (
   env: option<Map.t<string, string>>,
-): result<child, processError> => {
-  let (replace, names, values) = switch env {
+): (int, strings, strings) =>
+  switch env {
   | Some(vars) => (1, vars->Map.keys, vars->Map.values)
   | None => (0, [], [])
   }
-  let place = cwd->Option.getOr("")
-  finish(spawnRaw(cmd, args, place, replace, names, values))
-  ->Result.map(native => {program: cmd, native})
-}
 
 /**
 `run(cmd, args, ~cwd=?, ~env=?, ~stdin=?)` runs the program `cmd` with
@@ -193,8 +186,14 @@ pub let run = (
   ~env: option<Map.t<string, string>>=?,
   ~stdin: string="",
 ): result<output, processError> => {
-  let c = try start(cmd, args, cwd, env)
-  finish(waitRaw(c.native, Bytes.fromString(stdin), 1))->Result.flatMap(checked)
+  let (replace, names, values) = variables(env)
+  let place = cwd->Option.getOr("")
+  let input = Bytes.fromString(stdin)
+  switch runRaw(cmd, args, place, replace, names, values, input) {
+  | Ok({status: Some(0)} as o) => Ok(o)
+  | Ok(o) => Error(Failed(o))
+  | Error(f) => Error(failed(f))
+  }
 }
 
 /**
@@ -222,7 +221,14 @@ pub let spawn = (
   args: array<string>,
   ~cwd: option<string>=?,
   ~env: option<Map.t<string, string>>=?,
-): result<child, processError> => start(cmd, args, cwd, env)
+): result<child, processError> => {
+  let (replace, names, values) = variables(env)
+  let place = cwd->Option.getOr("")
+  switch spawnRaw(cmd, args, place, replace, names, values) {
+  | Ok(native) => Ok({program: cmd, native})
+  | Error(f) => Error(failed(f))
+  }
+}
 
 /**
 `pid(c)` returns the process id of `c`; 0 for one of `withMock`.
@@ -253,7 +259,10 @@ calls->Array.unsafeGet(0).stdin == "hello"
 ```
 */
 pub let write = (c: child, text: string): result<unit, processError> =>
-  finish(writeRaw(c.native, Bytes.fromString(text)))->Result.map(_ => ())
+  switch writeRaw(c.native, Bytes.fromString(text)) {
+  | Ok(_) => Ok()
+  | Error(f) => Error(failed(f))
+  }
 
 /**
 `writeBytes(c, b)` writes all of `b` to the stdin of `c`, as `write`
@@ -271,7 +280,10 @@ calls->Array.unsafeGet(0).stdin == "hi"
 ```
 */
 pub let writeBytes = (c: child, b: bytes): result<unit, processError> =>
-  finish(writeRaw(c.native, b))->Result.map(_ => ())
+  switch writeRaw(c.native, b) {
+  | Ok(_) => Ok()
+  | Error(f) => Error(failed(f))
+  }
 
 /**
 `end(c)` closes the stdin of `c`, so that it reads the end of its input,
@@ -310,7 +322,10 @@ got == Ok((Some(Bytes.fromString("abc\n")), None))
 ```
 */
 pub let read = (c: child): result<option<bytes>, processError> =>
-  finish(readRaw(c.native, 1))
+  switch readRaw(c.native, 1) {
+  | Ok(b) => Ok(b)
+  | Error(f) => Error(failed(f))
+  }
 
 /**
 `readStderr(c)` returns what `c` wrote to its stderr next, as `read`
@@ -325,7 +340,10 @@ got == Ok(Some(Bytes.fromString("oops\n")))
 ```
 */
 pub let readStderr = (c: child): result<option<bytes>, processError> =>
-  finish(readRaw(c.native, 2))
+  switch readRaw(c.native, 2) {
+  | Ok(b) => Ok(b)
+  | Error(f) => Error(failed(f))
+  }
 
 let signalNumber = (s: signal): int =>
   switch s {
@@ -371,7 +389,8 @@ pub let kill = (c: child, ~signal: signal=SIGTERM): bool =>
 `wait(c)` closes the stdin of `c`, reads the rest of its stdout and
 stderr, and waits for it to end. It returns the `output` when `c` exited
 with 0, or `Failed` with the output when not, as `run` does. What `read`
-took already is not in the output.
+took already is not in the output. When the task is cancelled, `c` runs on,
+and another `wait` gives all of the output.
 
 ## Examples
 
@@ -386,7 +405,11 @@ out == "out\n"
 ```
 */
 pub let wait = (c: child): result<output, processError> =>
-  finish(waitRaw(c.native, Bytes.alloc(0), 0))->Result.flatMap(checked)
+  switch waitRaw(c.native, Bytes.alloc(0)) {
+  | Ok({status: Some(0)} as o) => Ok(o)
+  | Ok(o) => Error(Failed(o))
+  | Error(f) => Error(failed(f))
+  }
 
 /**
 `output(stdout, ~stderr=?, ~status=?)` is the output of a process that

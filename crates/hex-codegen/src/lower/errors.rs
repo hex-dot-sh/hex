@@ -15,8 +15,8 @@ use std::collections::HashMap;
 
 use hex_syntax::ast::Expr;
 use hex_syntax::Span;
-use hex_types::types::Param;
-use hex_types::{DefId, TyCon, Type};
+use hex_types::types::{substitute, Param};
+use hex_types::{Conversion, DefId, TyCon, TyVar, Type};
 
 use super::arrays::{I64, U64};
 use super::{Builder, Lowerer};
@@ -53,9 +53,10 @@ impl Lowerer<'_> {
     /// its `result` as the exit status,
     /// 0 for `Ok` and 1 for `Error`, after writing an error to stderr as
     /// `error: <Show>` (D7).
-    pub(super) fn entry(&mut self, main: FuncId, main_id: DefId) {
-        let error_type = match &self.checked.def_types[&main_id].ty {
-            Type::Fun(_, ret) => match self.unfold(ret) {
+    /// `main` is used at the types `at` ([`hex_types::main_at`]).
+    pub(super) fn entry(&mut self, main: FuncId, main_id: DefId, at: &HashMap<TyVar, Type>) {
+        let error_type = match substitute(&self.checked.def_types[&main_id].ty, at) {
+            Type::Fun(_, ret) => match self.unfold(&ret) {
                 Type::Con(TyCon::Result, args) => args[1].clone(),
                 _ => Type::Error,
             },
@@ -72,6 +73,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let init = self.init_function();
         let release = self.release_function();
@@ -90,7 +92,7 @@ impl Lowerer<'_> {
             b.cx.stdlib_instance("Flag", "reportMain", &Type::Error, Span::empty(0));
         let (report, _) = b.nested(|s| {
             let stored = s.cx.ty(&error_type, Span::empty(0));
-            s.shape(result, &[stored]);
+            s.shape(result, 1, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let Some(text) = s.show(error, &error_type, Span::empty(0)) else {
                 return;
@@ -151,13 +153,13 @@ impl Builder<'_, '_> {
         let tag = self.let_(I32, Value::Tag(tried));
         let zero = self.let_(I32, Value::Const(Const::Int(0)));
         let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
-        let payload = |s: &mut Self, ty: &Type| {
+        let payload = |s: &mut Self, tag: u32, ty: &Type| {
             let stored = s.cx.ty(ty, value.span);
-            s.shape(tried, &[stored]);
+            s.shape(tried, tag, &[stored]);
             s.field(tried, (stored != Ty::Unit).then_some(0), stored)
         };
         let (then, _) = self.nested(|s| {
-            let value = payload(s, &ok_type);
+            let value = payload(s, 0, &ok_type);
             if tail {
                 s.return_(value);
             } else {
@@ -165,7 +167,7 @@ impl Builder<'_, '_> {
             }
         });
         let (else_, _) = self.nested(|s| {
-            let error = payload(s, &error_type);
+            let error = payload(s, 1, &error_type);
             s.arms(error, &error_type, arms, (!tail).then_some(result));
         });
         self.push(Stmt::If {
@@ -193,7 +195,7 @@ impl Builder<'_, '_> {
         let ok = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
         let (failed, _) = self.nested(|s| {
             let stored = s.cx.ty(&from, value.span);
-            s.shape(result, &[stored]);
+            s.shape(result, 1, &[stored]);
             let error = s.field(result, (stored != Ty::Unit).then_some(0), stored);
             let converted = s.convert_error(error, &from, &to, expr.span);
             let returned = s.construct_fields(1, vec![converted]);
@@ -205,39 +207,42 @@ impl Builder<'_, '_> {
             else_: failed,
         });
         let stored = self.cx.ty(&ok_type, expr.span);
-        self.shape(result, &[stored]);
+        self.shape(result, 0, &[stored]);
         self.field(result, (stored != Ty::Unit).then_some(0), stored)
     }
 
-    /// `error`, of type `from`, as an error of type `to` (D16).
+    /// `error`, of type `from`, as an error of type `to` (D16), the way the
+    /// type checker chose for the `try` at `at`.
     fn convert_error(&mut self, error: VarId, from: &Type, to: &Type, at: Span) -> VarId {
-        let same = |s: &Self, a: &Type, b: &Type| {
-            format!("{:?}", s.cx.unfold(a)) == format!("{:?}", s.cx.unfold(b))
-        };
-        if same(self, from, to) {
-            return error;
-        }
-        if self.cx.is_error_t(to) {
-            return self.as_error_value(error, from, at);
-        }
-        // An `impl From<from> for to` (§11, T101).
-        if let Some(func) = self.cx.conversion_impl(from, to, at) {
-            return self.let_(Ty::Obj, Value::Call(func, vec![error]));
-        }
-        // The constructor `@deriving(From)` made: the one whose only
-        // payload is the error's type.
-        for ctor in self.cx.constructors(to) {
-            let payload = self.payload_types(ctor, to);
-            if let [only] = &payload[..] {
-                if same(self, only, from) {
-                    let tag = self.cx.tags[&ctor];
+        let checked = self.cx.checked;
+        match self.cx.notes(at).conversions.get(&at) {
+            Some(Conversion::Same) => error,
+            Some(Conversion::Show) => self.as_error_value(error, from, at),
+            // An `impl From<from> for to` (§11, T101).
+            Some(Conversion::Impl(index)) => {
+                let record = &checked.impls[*index];
+                let (_, operation) = record.members[0];
+                // A constructor, in one `@deriving(From)` gives.
+                if let Some(&tag) = self.cx.tags.get(&operation) {
                     return self.construct_fields(tag, vec![error]);
                 }
+                let Some(mut subst) = self.cx.head_at(record, to, &[Some(from)], self.file) else {
+                    unreachable!("the type checker found the `impl` that fits");
+                };
+                let scheme = &checked.def_types[&operation];
+                self.cx.bind_declared(scheme, &mut subst, self.file);
+                let concrete = substitute(&scheme.ty, &subst);
+                let func = (self.cx).operation_function(operation, subst, &concrete, at);
+                // An `opaque` type of a number is stored as one.
+                let stored = self.cx.ty(to, at);
+                self.let_(stored, Value::Call(func, vec![error]))
+            }
+            None => {
+                self.cx
+                    .unsupported("this conversion of an error", "a later milestone", at);
+                error
             }
         }
-        self.cx
-            .unsupported("this conversion of an error", "a later milestone", at);
-        error
     }
 
     /// `error`, of type `from`, as an `Error.t`: itself, or an `Error.t`
@@ -246,7 +251,12 @@ impl Builder<'_, '_> {
         if self.cx.is_error_t(from) {
             return error;
         }
-        let Some(text) = self.show(error, from, at) else {
+        // `try` does the same in every file, and for an `'e` too: an
+        // `opaque` type is shown by its own `impl`.
+        let outer = std::mem::replace(&mut self.variable, true);
+        let text = self.show(error, from, at);
+        self.variable = outer;
+        let Some(text) = text else {
             return error;
         };
         let Some(make) = self.cx.error_function("make", at) else {
@@ -295,6 +305,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let init = self.init_function();
         let release = self.release_function();
@@ -335,12 +346,16 @@ impl Lowerer<'_> {
             let Some(scheme) = b.cx.checked.def_types.get(&id) else {
                 continue;
             };
-            let Type::Fun(_, ret) = b.cx.unfold(&scheme.ty.clone()) else {
+            // The error of a test that ends in `Ok()` may be any type: it
+            // is `unit`, as that of `main` is.
+            let at: HashMap<TyVar, Type> =
+                (scheme.vars.iter().map(|var| (*var, Type::unit()))).collect();
+            let Type::Fun(_, ret) = b.cx.unfold(&substitute(&scheme.ty, &at)) else {
                 continue;
             };
             let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
             // The test as a closure, as when it is named as a value.
-            let instance = b.cx.instance(id, HashMap::new(), span);
+            let instance = b.cx.instance(id, at, span);
             let stored = b.cx.ty(&ret, span);
             let code = b.cx.function_code(instance, &[], stored);
             let address = b.let_(U64, Value::FuncAddr(code));

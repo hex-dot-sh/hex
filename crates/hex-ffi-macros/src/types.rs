@@ -226,8 +226,8 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
         }
 
         impl ::hex_ffi::HexOpaque for #name {
-            unsafe fn borrow<'a>(object: *mut ::hex_ffi::Header) -> &'a Self {
-                unsafe { &*(::hex_ffi::read_ptr(object, 0) as *const Self) }
+            unsafe fn borrow(value: &*mut ::hex_ffi::Header) -> &Self {
+                unsafe { &*(::hex_ffi::read_ptr(*value, 0) as *const Self) }
             }
         }
 
@@ -265,10 +265,13 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
 }
 
 /// The name a type declared here has in its shape (`HexValue::SHAPE`): with
-/// the package, whose types `hex build` knows by name.
+/// the package, whose types `hex build` knows by name, and another one in
+/// the crate that it builds than in one of the same name which that crate
+/// depends on.
 fn shape_name(name: &syn::Ident) -> String {
     let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
-    format!("{package}::{name}")
+    let read = if crate::read::builds() { "read " } else { "" };
+    format!("{read}{package}::{name}")
 }
 
 /// The shape of `ty` as `hex build` reads it: by the last name of its path.
@@ -316,7 +319,7 @@ pub(crate) fn shape_check(ty: &syn::Type) -> TokenStream {
     let expected = expected_shape(ty);
     quote::quote_spanned! {syn::spanned::Spanned::span(ty)=>
         const _: () = if <#ty as ::hex_ffi::HexValue>::SHAPE != #expected {
-            panic!("a name in this type stands for another type here, by a `type` or a `use ... as`, and Hex reads types by name: write the type's own name");
+            panic!("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
         };
     }
 }

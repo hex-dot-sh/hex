@@ -72,6 +72,10 @@ module Scram = {
   */
   pub type proof = {message: string, serverSignature: bytes}
 
+  // The most rounds of PBKDF2 a server may ask for: about two seconds, and
+  // nothing stops them once they run. Postgres asks for 4096 by default.
+  let mostRounds = 10000000
+
   pub let prove = (
     s: start,
     serverFirst: string,
@@ -83,6 +87,11 @@ module Scram = {
       part(serverFirst, "i")->Option.flatMap(Int.parse(_))->Option.getOr(0)
     if !nonce->String.startsWith(s.nonce) || rounds < 1 {
       return Error("the server's SCRAM-SHA-256 message is not valid")
+    }
+    if rounds > mostRounds {
+      return Error(
+        `the server asks for ${rounds} rounds of SCRAM-SHA-256, more than ${mostRounds}`,
+      )
     }
     let salt = switch Bytes.fromBase64(salt) {
     | Ok(b) => b
@@ -151,9 +160,10 @@ module Wire = {
     b
   }
 
+  /** A format, or how many there are of something: up to 65535. */
   pub let int16 = (n: int): bytes => {
     let mut b = Bytes.alloc(2)
-    b->Bytes.writeInt16BE(0, n)
+    b->Bytes.writeUInt16BE(0, n)
     b
   }
 
@@ -246,6 +256,10 @@ module Wire = {
 
   pub let terminate = (): bytes => message(88, Bytes.alloc(0))
 
+  /** Ends a `COPY ... FROM STDIN`, which waits for data, as failed. */
+  pub let copyFail = (): bytes =>
+    message(102, cstring("hex/postgres sends no data for COPY FROM STDIN"))
+
   /** A password, or a SASL response. */
   pub let password = (body: bytes): bytes => message(112, body)
 
@@ -270,19 +284,21 @@ module Wire = {
     } else if have >= 5 && length < 4 {
       Error(`the server sent a message of length ${length}`)
     } else {
-      let rest = box.data->Bytes.slice(box.at, size)
-      switch read(box.stream) {
-      | Ok(Some(more)) =>
-        next(
-          {
-            ...box,
-            data: if have == 0 { more } else { Bytes.concat([rest, more]) },
-            at: 0,
-          },
-        )
-      | Ok(None) => Error("the server closed the connection")
-      | Error(m) => Error(m)
+      // The parts of a long message are put together once, when all of it
+      // is there.
+      let mut parts = [box.data->Bytes.slice(box.at, size)]
+      let mut missing = if have >= 5 { length + 1 - have } else { 5 - have }
+      while missing > 0 {
+        switch read(box.stream) {
+        | Ok(Some(more)) => {
+          missing = missing - Bytes.length(more)
+          parts->Array.push(more)
+        }
+        | Ok(None) => return Error("the server closed the connection")
+        | Error(m) => return Error(m)
+        }
       }
+      next({...box, data: Bytes.concat(parts), at: 0})
     }
   }
 
@@ -345,19 +361,83 @@ module Named = {
 
   let isNamePart = (c: int): bool => isNameStart(c) || c >= 48 && c <= 57
 
+  // Postgres takes every character beyond ASCII as a letter.
+  let isWordStart = (c: int): bool => isNameStart(c) || c >= 128
+
+  let isWordPart = (c: int): bool => isNamePart(c) || c >= 128
+
   let at = (b: bytes, i: int): int => b->Bytes.get(i)->Option.getOr(-1)
 
   // Where the quoted text that starts at `i` with `quote` ends; a doubled
-  // quote stays inside.
-  let rec quoted = (b: bytes, i: int, quote: int): int => {
+  // quote stays inside, and with `escapes` what a `\\` stands before.
+  let quoted = (b: bytes, i: int, quote: int, ~escapes: bool): int => {
     let n = Bytes.length(b)
-    if i >= n {
-      n
-    } else if at(b, i) == quote {
-      if at(b, i + 1) == quote { quoted(b, i + 2, quote) } else { i + 1 }
-    } else {
-      quoted(b, i + 1, quote)
+    let mut i = i
+    while i < n {
+      if escapes && at(b, i) == 92 {
+        i = i + 2
+      } else if at(b, i) != quote {
+        i = i + 1
+      } else if at(b, i + 1) == quote {
+        i = i + 2
+      } else {
+        return i + 1
+      }
     }
+    n
+  }
+
+  // Where the comment ends that starts at `i` with `--`.
+  let lineEnd = (b: bytes, i: int): int => {
+    let mut i = i
+    while i < Bytes.length(b) && at(b, i) != 10 && at(b, i) != 13 { i = i + 1 }
+    i
+  }
+
+  // Where the comment ends that starts at `i` with `/*`: comments nest.
+  let commentEnd = (b: bytes, i: int): int => {
+    let n = Bytes.length(b)
+    let mut depth = 1
+    let mut i = i + 2
+    while i < n && depth > 0 {
+      if at(b, i) == 47 && at(b, i + 1) == 42 {
+        depth = depth + 1
+        i = i + 2
+      } else if at(b, i) == 42 && at(b, i + 1) == 47 {
+        depth = depth - 1
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+    }
+    Math.min(i, n)
+  }
+
+  // Where the text of `E'...'` ends whose first character is at `i`. After
+  // white space and `--` comments with a new line, another quote goes on
+  // with it.
+  let escaped = (b: bytes, i: int): int => {
+    let mut end = quoted(b, i, 39, ~escapes=true)
+    while true {
+      let mut next = end
+      let mut lines = false
+      while true {
+        let c = at(b, next)
+        if c == 10 || c == 13 {
+          lines = true
+          next = next + 1
+        } else if c == 32 || c == 9 || c == 11 || c == 12 {
+          next = next + 1
+        } else if c == 45 && at(b, next + 1) == 45 {
+          next = lineEnd(b, next)
+        } else {
+          break
+        }
+      }
+      if !lines || at(b, next) != 39 { break }
+      end = quoted(b, next + 1, 39, ~escapes=true)
+    }
+    end
   }
 
   // The end of a dollar quote such as `$tag$...$tag$` that starts at `i`, or
@@ -366,7 +446,7 @@ module Named = {
     let n = Bytes.length(b)
     let mut j = i + 1
     while j < n
-      && isNamePart(at(b, j))
+      && isWordPart(at(b, j))
       && !(j == i + 1 && at(b, j) >= 48 && at(b, j) <= 57) { j = j + 1 }
     if at(b, j) != 36 { return None }
     let tag = b->Bytes.slice(i, j + 1)
@@ -396,17 +476,18 @@ module Named = {
     while i < n {
       let c = at(b, i)
       if c == 39 || c == 34 {
-        i = quoted(b, i + 1, c)
+        i = quoted(b, i + 1, c, ~escapes=false)
       } else if c == 45 && at(b, i + 1) == 45 {
-        i = switch b->Bytes.slice(i, n)->Bytes.indexOf(Bytes.fromString("\n")) {
-        | Some(k) => i + k + 1
-        | None => n
-        }
+        i = lineEnd(b, i)
       } else if c == 47 && at(b, i + 1) == 42 {
-        let rest = b->Bytes.slice(i + 2, n)
-        i = switch rest->Bytes.indexOf(Bytes.fromString("*/")) {
-        | Some(k) => i + 2 + k + 2
-        | None => n
+        i = commentEnd(b, i)
+      } else if isWordStart(c) {
+        // A name may hold a `$`, which then starts no quote. `E` alone
+        // before one does: the text after it has escapes.
+        let start = i
+        while isWordPart(at(b, i)) || at(b, i) == 36 { i = i + 1 }
+        if i == start + 1 && (c == 101 || c == 69) && at(b, i) == 39 {
+          i = escaped(b, i + 1)
         }
       } else if c == 36 {
         i = dollarQuote(b, i)->Option.getOr(i + 1)
@@ -483,7 +564,13 @@ module Config = {
     let user = if user == "" { "postgres" } else { user }
     let path = u->Url.pathname
     let database = decoded(path->String.unsafeSlice(1, String.length(path)))
+    // An IPv6 address stands in brackets in a URL.
     let host = decoded(u->Url.hostname)
+    let host = if host->String.startsWith("[") && host->String.endsWith("]") {
+      host->String.unsafeSlice(1, String.length(host) - 1)
+    } else {
+      host
+    }
     let ca = switch param("sslrootcert") {
     | Some(file) =>
       switch Fs.readText(file) {
@@ -512,22 +599,37 @@ module Config = {
     let connectTimeout = switch param("connect_timeout") {
     | Some(text) =>
       switch Int.parse(text) {
-      | Some(n) if n > 0 => Some(Duration.seconds(n))
-      | Some(_) => None
-      | None =>
+      | Some(n) if n <= 0 => None
+      // As libpq, whose number is of 32 bits.
+      | Some(n) if n <= 2_147_483_647 => Some(Duration.seconds(n))
+      | _ =>
         return Error(`connect_timeout=${text} is not a number of seconds`)
       }
     | None => None
+    }
+    let password = decoded(u->Url.password)
+    let applicationName = param("application_name")->Option.getOr("")
+    // Each is written with a zero byte after it: what follows one inside
+    // would be read as other parameters.
+    for (what, text) in [
+      ("user", user),
+      ("password", password),
+      ("database", database),
+      ("application_name", applicationName),
+    ] {
+      if text->String.includes("\u{0}") {
+        return Error(`the ${what} in the URL has U+0000 in it, which PostgreSQL does not take`)
+      }
     }
     let config: t = {
       host: if host == "" { "localhost" } else { host },
       port: u->Url.port->Option.getOr(5432),
       user,
-      password: decoded(u->Url.password),
+      password,
       database: if database == "" { user } else { database },
       tls,
       max,
-      applicationName: param("application_name")->Option.getOr(""),
+      applicationName,
       connectTimeout,
     }
     Ok(config)
@@ -554,6 +656,8 @@ module Connection = {
   pub type t = {
     stream: Wire.stream,
     pending: Shared.t<bytes>,
+    // What the server last said of the transaction: `I` when none is open.
+    block: Shared.t<int>,
     statements: Shared.t<Map.t<string, prepared>>,
     made: Shared.t<int>,
   }
@@ -563,6 +667,21 @@ module Connection = {
     columns: array<string>,
     rows: array<array<Sql.value>>,
     affected: int,
+  }
+
+  // `I`, the last byte of a `ReadyForQuery` outside a transaction.
+  let idle = 73
+
+  /** Whether a transaction is open on the connection. */
+  pub let inTransaction = (conn: t): bool => conn.block->Shared.get != idle
+
+  // After an answer: what the server sent past it, and how `ReadyForQuery`
+  // says the transaction stands.
+  let settle = (conn: t, rest: bytes, block: int): unit => {
+    let _ = conn.pending->Shared.update(_ => rest)
+    if conn.block->Shared.get != block {
+      let _ = conn.block->Shared.update(_ => block)
+    }
   }
 
   // How many statements a connection keeps prepared; past that, a statement
@@ -643,13 +762,11 @@ module Connection = {
   let afterCode = (body: bytes): string =>
     body->Bytes.slice(4, Bytes.length(body))->Bytes.toString->Result.getOr("")
 
-  /** Opens a connection and signs in. */
-  pub let connect = (c: Config.t): result<t, Sql.sqlError> => {
-    let net = switch c.connectTimeout {
-    | Some(wait) => Net.connect(~host=c.host, ~port=c.port, ~timeout=wait)
-    | None => Net.connect(~host=c.host, ~port=c.port)
-    }
-    let net = switch net {
+  let unproved = (): Sql.sqlError =>
+    Sql.Connection("the server could not prove it knows the password")
+
+  let signIn = (c: Config.t): result<t, Sql.sqlError> => {
+    let net = switch Net.connect(~host=c.host, ~port=c.port) {
     | Ok(s) => s
     | Error(e) =>
       return Error(
@@ -675,6 +792,7 @@ module Connection = {
     let mut box = Wire.inbox(stream, Bytes.alloc(0))
     let mut scram = None
     let mut proof = None
+    let mut proved = false
     let mut ready = false
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
@@ -712,18 +830,16 @@ module Connection = {
           proof = Some(p)
           try send(stream, Wire.password(Bytes.fromString(p.message)))
         } else if code == 12 {
-          let trusted = switch proof {
+          proved = switch proof {
           | Some(p) => Scram.verify(p, afterCode(body))
           | None => false
           }
-          if !trusted {
-            return Error(
-              Sql.Connection(
-                "the server could not prove it knows the password",
-              ),
-            )
-          }
-        } else if code != 0 {
+          if !proved { return Error(unproved()) }
+        } else if code == 0 {
+          // One that began SCRAM and then lets the client in without its
+          // own proof may be anyone.
+          if scram->Option.isSome && !proved { return Error(unproved()) }
+        } else {
           return Error(
             Sql.Connection(
               `the server asks for authentication ${code}, which hex/postgres does not support`,
@@ -741,10 +857,25 @@ module Connection = {
       {
         stream,
         pending: Shared.make(Wire.rest(box)),
+        block: Shared.make(idle),
         statements: Shared.make(Map.make()),
         made: Shared.make(0),
       },
     )
+  }
+
+  /** Opens a connection and signs in, all of it within `connect_timeout`. */
+  pub let connect = (c: Config.t): result<t, Sql.sqlError> => {
+    let Some(wait) = c.connectTimeout else { return signIn(c) }
+    switch Task.timeout(~ms=Duration.nanoseconds(wait) / 1_000_000, () => signIn(c)) {
+    | Ok(signed) => signed
+    | Error(Timeout) =>
+      Error(
+        Sql.Connection(
+          `cannot connect to ${c.host}:${c.port}: no answer within connect_timeout=${Duration.nanoseconds(wait) / 1_000_000_000}`,
+        ),
+      )
+    }
   }
 
   /** Says goodbye and closes the stream. */
@@ -779,6 +910,30 @@ module Connection = {
     | _ => 0
     }
 
+  // The bytes of a `bytea` as a server with `bytea_output = 'escape'`
+  // writes them: as they are, but for `\\` and `\ooo`, a byte in octal.
+  let unescaped = (text: bytes): bytes => {
+    let n = Bytes.length(text)
+    let at = (i: int): int => text->Bytes.get(i)->Option.getOr(0)
+    let mut out = Bytes.withCapacity(n)
+    let mut i = 0
+    while i < n {
+      if at(i) != 92 {
+        out->Bytes.push(at(i))
+        i = i + 1
+      } else if at(i + 1) == 92 {
+        out->Bytes.push(92)
+        i = i + 2
+      } else {
+        let byte = (at(i + 1) - 48) * 64 + (at(i + 2) - 48) * 8 + at(i + 3) - 48
+        // No server writes another one.
+        out->Bytes.push(Math.max(0, Math.min(byte, 255)))
+        i = i + 4
+      }
+    }
+    out
+  }
+
   // A value of a column, from its text.
   let decode = (oid: int, text: bytes): Sql.value => {
     let s = text->Bytes.toString->Result.getOr("")
@@ -799,6 +954,8 @@ module Connection = {
       | Ok(b) => Sql.Blob(b)
       | Error(_) => Sql.Text(s)
       }
+    } else if oid == 17 {
+      Sql.Blob(unescaped(text))
     } else {
       Sql.Text(s)
     }
@@ -869,6 +1026,16 @@ module Connection = {
     sql: string,
     args: array<Sql.value>,
   ): result<outcome, Sql.sqlError> => {
+    if Array.length(args) > 65535 {
+      return Error(
+        Sql.Database(
+          {
+            code: "54023",
+            message: `a statement takes at most 65535 arguments, not ${Array.length(args)}`,
+          },
+        ),
+      )
+    }
     let types = args->Array.map(oidOf)
     let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
     let cached = conn.statements->Shared.get->Map.get(key)
@@ -899,6 +1066,7 @@ module Connection = {
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
+    let mut block = idle
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
       box = after
@@ -911,11 +1079,15 @@ module Connection = {
         count = affected(tag)
       } else if kind == 69 {
         failed = Some(Wire.failure(body))
+      } else if kind == 71 {
+        // The server passed over the `Sync` that came with the statement.
+        try send(conn.stream, Bytes.concat([Wire.copyFail(), Wire.sync()]))
       } else if kind == 90 {
+        block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true
       }
     }
-    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    conn->settle(Wire.rest(box), block)
     switch failed {
     | Some(e) => {
       if !fresh && stale(e) {
@@ -940,30 +1112,42 @@ module Connection = {
     }
   }
 
-  /**
-  Runs statements in one text with no arguments, by the simple query
-  protocol, such as a schema or `BEGIN`.
-  */
-  pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> => {
+  // `simple`, with what the last statement did, such as `COMMIT`.
+  let command = (conn: t, sql: string): result<string, Sql.sqlError> => {
     try send(conn.stream, Wire.query(sql))
+    let mut tag = ""
     let mut failed = None
     let mut box = Wire.inbox(conn.stream, conn.pending->Shared.get)
     let mut ready = false
+    let mut block = idle
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
       box = after
       if kind == 69 && failed->Option.isNone {
         failed = Some(Wire.failure(body))
+      } else if kind == 67 {
+        let (text, _) = Wire.textAt(body, 0)
+        tag = text
+      } else if kind == 71 {
+        try send(conn.stream, Wire.copyFail())
       } else if kind == 90 {
+        block = body->Bytes.get(0)->Option.getOr(idle)
         ready = true
       }
     }
-    let _ = conn.pending->Shared.update(_ => Wire.rest(box))
+    conn->settle(Wire.rest(box), block)
     switch failed {
     | Some(e) => Error(e)
-    | None => Ok()
+    | None => Ok(tag)
     }
   }
+
+  /**
+  Runs statements in one text with no arguments, by the simple query
+  protocol, such as a schema or `BEGIN`.
+  */
+  pub let simple = (conn: t, sql: string): result<unit, Sql.sqlError> =>
+    command(conn, sql)->Result.map(_ => ())
 }
 
 let resultSet = (o: Connection.outcome): Sql.resultSet => {
@@ -998,35 +1182,90 @@ let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
   | _ => false
   }
 
-// A statement of a transaction, unless a conflict (`40001`, `40P01`)
-// ended it: Postgres refuses the statements after one, and `finish` gives
-// it, so that `Sql.transaction(~retries)` sees it whatever the
-// transaction's function made of it (D201).
+// What a statement outside a transaction gave. One that left a transaction
+// open is rolled back, and is an error: `begin`, or a text with it whose next
+// statement failed. Its connection goes back to the pool, where what the next
+// tasks write would be lost with that transaction (D430).
+let alone = (
+  conn: Connection.t,
+  answer: result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> => {
+  if brokenBy(answer) || !Connection.inTransaction(conn) { return answer }
+  try Connection.simple(conn, "ROLLBACK")
+  let _ = try answer
+  Error(
+    Sql.Database(
+      {
+        code: "25001",
+        message: "the statement left a transaction open, which was rolled back; use Sql.transaction",
+      },
+    ),
+  )
+}
+
+// Where a transaction stands. `Cut` while a statement of it runs, and from
+// then on when the statement stopped before its whole answer was read, as
+// its task was cancelled or the connection failed: the next statement
+// would read the rest of that answer as its own. `Lost` when a conflict
+// (`40001`, `40P01`) ended it: Postgres refuses the statements after one,
+// and `finish` gives it, so that `Sql.transaction(~retries)` sees it
+// whatever the transaction's function made of it (D201).
+type state = Open | Cut | Lost(Sql.sqlError) | Ended
+
+// A transaction on a connection of the pool. Whoever holds `turn` uses the
+// connection: tasks of one transaction wait for each other's answers.
+type tx = {conn: Connection.t, turn: Shared.t<int>, state: Shared.t<state>}
+
+let become = (t: tx, state: state): unit => {
+  let _ = t.state->Shared.update(_ => state)
+}
+
+let cutShort = (): Sql.sqlError =>
+  Sql.Connection(
+    "a statement of this transaction was stopped before its answer came, so the transaction is rolled back",
+  )
+
+let endedInside = (): Sql.sqlError =>
+  Sql.Database(
+    {
+      code: "25P01",
+      message: "a statement ended the transaction, which Sql.transaction does itself",
+    },
+  )
+
+// A statement of a transaction that is open still.
 let inside = (
-  lost: Shared.t<option<Sql.sqlError>>,
-  ran: () => result<'a, Sql.sqlError>,
-): result<'a, Sql.sqlError> =>
-  switch lost->Shared.get {
-  | Some(e) => Error(e)
-  | None =>
-    switch ran() {
-    | Error(e) if Sql.isConflict(e) => {
-      let _ = lost->Shared.update(_ => Some(e))
-      Error(e)
+  t: tx,
+  ran: Connection.t => result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> => t.turn->Shared.modify((mut _turn) =>
+  switch t.state->Shared.get {
+  | Lost(e) => Error(e)
+  | Cut => Error(cutShort())
+  // Its connection is another's now.
+  | Ended => Error(Sql.Connection("the transaction has ended"))
+  | Open => {
+    t->become(Cut)
+    let answer = ran(t.conn)
+    switch answer {
+    | Error(e) if Sql.isConflict(e) => t->become(Lost(e))
+    | Error(Sql.Connection(_)) => ()
+    | _ if Connection.inTransaction(t.conn) => t->become(Open)
+    // `commit` or `rollback`: what ran next would run outside it (D430).
+    | _ => {
+      t->become(Lost(endedInside()))
+      let _ = try answer
+      return Error(endedInside())
     }
-    | other => other
     }
+    answer
   }
+  })
 
 // The database of one transaction's connection.
-let inTransaction = (
-  conn: Connection.t,
-  lost: Shared.t<option<Sql.sqlError>>,
-): t => {
+let inTransaction = (t: tx): t => {
   dialect: "postgres",
-  execute: (sql, args, named) =>
-    inside(lost, () => run(conn, sql, args, named)),
-  executeMultiple: sql => inside(lost, () => Connection.simple(conn, sql)),
+  execute: (sql, args, named) => t->inside(conn => run(conn, sql, args, named)),
+  executeMultiple: sql => t->inside(conn => Connection.simple(conn, sql)),
   begin: () =>
     Error(
       Sql.Database(
@@ -1039,51 +1278,106 @@ let inTransaction = (
   close: () => (),
 }
 
+// Ends the transaction; also whether its connection is of no more use.
+let ending = (t: tx, commit: bool): (result<unit, Sql.sqlError>, bool) =>
+  t.turn->Shared.modify((mut _turn) => {
+    let before = t.state->Shared.get
+    t->become(Ended)
+    switch before {
+    | Cut | Ended => (if commit { Error(cutShort()) } else { Ok() }, true)
+    | Lost(e) => {
+      let ended = Connection.simple(t.conn, "ROLLBACK")
+      (Error(e), brokenBy(ended))
+    }
+    | Open => {
+      let last = if commit { "COMMIT" } else { "ROLLBACK" }
+      let ended = Connection.command(t.conn, last)
+      let outcome = switch ended {
+      // Postgres's answer to `COMMIT` after a statement failed.
+      | Ok("ROLLBACK") if commit =>
+        Error(
+          Sql.Database(
+            {
+              code: "25P02",
+              message: "the transaction was rolled back, not committed: a statement in it failed",
+            },
+          ),
+        )
+      | Ok(_) => Ok()
+      | Error(e) => Error(e)
+      }
+      (outcome, brokenBy(ended))
+    }
+    }
+  })
+
 let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
-  dialect: "postgres",
-  execute: (sql, args, named) =>
+  // Closes the connections in the pool once `close` was called: then, and
+  // as each that was in use comes back.
+  let settle = () => Task.steady(() => {
     if shut->Shared.get {
-      Error(closed())
-    } else {
-      pool->Sql.Pool.use(conn => run(conn, sql, args, named))
-    },
-  executeMultiple: sql =>
-    if shut->Shared.get {
-      Error(closed())
-    } else {
-      pool->Sql.Pool.use(conn => Connection.simple(conn, sql))
-    },
-  begin: () => {
+      let idle = pool->Sql.Pool.drain
+      // A cancelled task closes them all without a goodbye.
+      Task.undoing(
+        () => idle->Array.forEach(Connection.close),
+        () => idle->Array.forEach(conn => Wire.end(conn.stream)),
+      )
+    }
+  })
+  // Ends the use of a connection that is of no more use. Closed, not only
+  // dropped: a `tx` kept somewhere may hold it still.
+  let drop = (conn: Connection.t): unit => {
+    Wire.end(conn.stream)
+    pool->Sql.Pool.release(conn, ~broken=true)
+  }
+  let using = (
+    f: Connection.t => result<'a, Sql.sqlError>,
+  ): result<'a, Sql.sqlError> => Task.steady(() => {
     if shut->Shared.get { return Error(closed()) }
     let conn = try pool->Sql.Pool.connect
-    let started = Connection.simple(conn, "BEGIN")
-    switch started {
-    | Ok() => {
-      let lost = Shared.make(None)
-      let finish = (commit: bool): result<unit, Sql.sqlError> => {
-        let conflict = lost->Shared.get
-        let commit = commit && conflict == None
-        let ended = Connection.simple(
-          conn,
-          if commit { "COMMIT" } else { "ROLLBACK" },
-        )
-        pool->Sql.Pool.release(conn, ~broken=brokenBy(ended))
-        switch conflict {
-        | Some(e) => Error(e)
-        | None => ended
+    let answer = Task.undoing(() => conn->alone(f(conn)), () => drop(conn))
+    if brokenBy(answer) { drop(conn) } else { pool->Sql.Pool.release(conn) }
+    settle()
+    answer
+  })
+  {
+    dialect: "postgres",
+    execute: (sql, args, named) => using(conn => run(conn, sql, args, named)),
+    executeMultiple: sql => using(conn => Connection.simple(conn, sql)),
+    begin: () => {
+      if shut->Shared.get { return Error(closed()) }
+      let conn = try pool->Sql.Pool.connect
+      switch Task.undoing(() => Connection.simple(conn, "BEGIN"), () => drop(conn)) {
+      | Ok() => {
+        let t = {conn, turn: Shared.make(0), state: Shared.make(Open)}
+        let ended = Shared.make(false)
+        let finish = (commit: bool): result<unit, Sql.sqlError> => {
+          // The connection is given back once, and may be another's by now.
+          let again = ended->Shared.modify((mut done) => {
+            let was = done
+            done = true
+            was
+          })
+          if again { return Error(Sql.Connection("the transaction has ended")) }
+          let (outcome, broken) = Task.undoing(() => t->ending(commit), () => drop(conn))
+          if broken { drop(conn) } else { pool->Sql.Pool.release(conn) }
+          settle()
+          outcome
         }
+        Ok((inTransaction(t), finish))
       }
-      Ok((inTransaction(conn, lost), finish))
-    }
-    | Error(e) => {
-      pool->Sql.Pool.release(conn, ~broken=brokenBy(started))
-      Error(e)
-    }
-    }
-  },
-  close: () => {
-    let _ = shut->Shared.update(_ => true)
-  },
+      | Error(e) => {
+        if brokenBy(Error(e)) { drop(conn) } else { pool->Sql.Pool.release(conn) }
+        settle()
+        Error(e)
+      }
+      }
+    },
+    close: () => {
+      let _ = shut->Shared.update(_ => true)
+      settle()
+    },
+  }
 }
 
 /**
@@ -1104,10 +1398,14 @@ pub let connect = (url: string): result<t, Sql.sqlError> => {
   | Ok(c) => c
   | Error(m) => return Error(Sql.Connection(m))
   }
-  let pool = Sql.Pool.make(~max=config.max, () => Connection.connect(config))
+  let shut = Shared.make(false)
+  // A task that waited for a connection as the database was closed gets none.
+  let pool = Sql.Pool.make(~max=config.max, () =>
+    if shut->Shared.get { Error(closed()) } else { Connection.connect(config) }
+  )
   let first = try pool->Sql.Pool.connect
   pool->Sql.Pool.release(first)
-  Ok(database(pool, Shared.make(false)))
+  Ok(database(pool, shut))
 }
 
 /**

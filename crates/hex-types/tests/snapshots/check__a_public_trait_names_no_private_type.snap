@@ -1,0 +1,26 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type hidden = {a: int}\npub trait Tr = {\n  let op: self => hidden\n  let fine: self => int\n}\ntrait Own = { let op: self => hidden }\npub(package) trait Mid = { let other: hidden => self }\n\"#)"
+---
+
+error: `op` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:3:7
+  |
+1 | type hidden = {a: int}
+  |      ------ `hidden` is declared here
+...
+3 |   let op: self => hidden
+  |       ^^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `op`
+
+error: `other` is `pub(package)`, but its type names `hidden`, which is private to this file
+ --> test.hex:7:32
+  |
+1 | type hidden = {a: int}
+  |      ------ `hidden` is declared here
+...
+7 | pub(package) trait Mid = { let other: hidden => self }
+  |                                ^^^^^ other files would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub(package)` too, or as `pub(package) opaque` to keep what it is made of to this file; or take `pub(package)` off `other`

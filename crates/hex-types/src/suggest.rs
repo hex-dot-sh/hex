@@ -9,7 +9,9 @@ pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         .filter(|candidate| *candidate != name)
         .map(|candidate| (distance(name, candidate), candidate))
         .filter(|(distance, _)| *distance <= limit)
-        .min_by_key(|(distance, _)| *distance)
+        // Of two as close, the same one in every run: they may come from a hash
+        // table.
+        .min()
         .map(|(_, candidate)| candidate)
 }
 

@@ -40,6 +40,14 @@ error: mismatched types
    |          ---------- expected because of this annotation
    |                       ^^ expected `array<int>`, found `array<string>`
 
+error: `s` is not written as a function
+  --> test.hex:30:15
+   |
+30 |   let rec s = Shared.make([])
+   |               ^^^^^^^^^^^^^^^ `let rec` and its `and` define functions
+   |
+   = help: write a function, as in `let rec s = n => ...`, or use `let` for a value that does not need itself
+
 error: mismatched types
   --> test.hex:33:26
    |

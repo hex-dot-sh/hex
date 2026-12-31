@@ -12,6 +12,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::value::abi;
+
 /// How long, or how many times, a benchmark runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BenchTime {
@@ -103,8 +105,8 @@ fn predict(n: u64, elapsed: Duration, goal: Duration) -> u64 {
 
 /// `Bench.loop`'s question: how many iterations the next round runs. 0
 /// when the round that just ended is the measure, -1 outside a benchmark.
-#[no_mangle]
-pub extern "C" fn hex_bench_next() -> i64 {
+#[abi]
+pub fn hex_bench_next() -> i64 {
     let mut round = ROUND.lock().unwrap_or_else(|e| e.into_inner());
     let Some(round) = round.as_mut() else {
         return -1;

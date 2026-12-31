@@ -9,19 +9,25 @@
 //! - the target as a function of those values: itself, or an adapter that
 //!   takes the tuple apart.
 //!
-//! The description is `{"args": [..], "types": [..]}`. A type is `"int"`,
-//! `"float"`, `"bool"`, `"char"`, `"string"`, `"bytes"`, `{"option": t}`,
-//! `{"array": t}`, `{"tuple": [..]}`, `{"result": [ok, error]}`, or
+//! The description is `{"args": [..], "types": [..]}`. A type is the name
+//! of a number type (`"int"`, `"float"`, `"u8"`), `"bool"`, `"char"`,
+//! `"string"`, `"bytes"`, `"unit"`, `{"option": t}`, `{"array": t}`,
+//! `{"tuple": [..]}`, `{"result": [ok, error]}`, or
 //! `{"ref": i}`, the `i`th of `types`: `{"record": [field..]}` with each
 //! field `{"key", "type", "optional"}`, or `{"variant": [case..]}` with
 //! each case `{"name", "payload"}`, the payload `null`, `{"one": t}`,
 //! `{"many": [..]}` or `{"record": [field..]}`. Recursive types refer to
 //! themselves by number.
+//!
+//! A record is written and read by its fields' own names, whatever its
+//! `Json` attributes or its `Json.Codec` say: an input is a value of the
+//! type, also in a field that its JSON leaves out or writes in another
+//! form.
 
 use std::collections::HashMap;
 
 use hex_syntax::Span;
-use hex_types::types::Param;
+use hex_types::types::{substitute, Param};
 use hex_types::{CtorPayload, DeclBody, DefId, TyCon, Type};
 
 use super::{slots, Builder, Lowerer};
@@ -45,7 +51,7 @@ fn quoted(text: &str) -> String {
 /// The types of a description, numbered as they are first met.
 #[derive(Default)]
 struct Schema {
-    numbers: HashMap<DefId, usize>,
+    numbers: HashMap<Type, usize>,
     types: Vec<String>,
 }
 
@@ -70,12 +76,14 @@ impl Lowerer<'_> {
             inner.map_or("\"int\"".to_string(), |t| s.schema_of(t, schema))
         };
         match &ty {
-            Type::Con(TyCon::Int, _) => "\"int\"".to_string(),
-            Type::Con(TyCon::Float, _) => "\"float\"".to_string(),
+            Type::Con(con, _) if con.is_integer() || con.is_float() => {
+                format!("\"{}\"", con.name())
+            }
             Type::Con(TyCon::Bool, _) => "\"bool\"".to_string(),
             Type::Con(TyCon::Char, _) => "\"char\"".to_string(),
             Type::Con(TyCon::String, _) => "\"string\"".to_string(),
             Type::Con(TyCon::Bytes, _) => "\"bytes\"".to_string(),
+            Type::Con(TyCon::Unit, _) => "\"unit\"".to_string(),
             Type::Con(TyCon::Option, args) => {
                 format!("{{\"option\":{}}}", one(self, args.first(), schema))
             }
@@ -91,16 +99,21 @@ impl Lowerer<'_> {
                 let items: Vec<String> = items.iter().map(|t| self.schema_of(t, schema)).collect();
                 format!("{{\"tuple\":[{}]}}", items.join(","))
             }
-            Type::Con(TyCon::Named(id), _) => {
-                if let Some(n) = schema.numbers.get(id) {
+            Type::Con(TyCon::Named(id), args) => {
+                if let Some(n) = schema.numbers.get(&ty) {
                     return format!("{{\"ref\":{n}}}");
                 }
                 let n = schema.types.len();
-                schema.numbers.insert(*id, n);
+                schema.numbers.insert(ty.clone(), n);
                 schema.types.push(String::new());
-                let described = match self.checked.types.get(id).map(|d| &d.body) {
+                // A type that grows without end is reported where its
+                // reader is made; its description only has to end.
+                let decl = (self.checked.types.get(id))
+                    .filter(|_| hex_types::types::code_fits(std::slice::from_ref(&ty)));
+                let given = decl.map(|d| d.args_map(args)).unwrap_or_default();
+                let described = match decl.map(|d| &d.body) {
                     Some(DeclBody::Record(_)) => {
-                        format!("{{\"record\":{}}}", self.schema_fields(*id, schema))
+                        format!("{{\"record\":{}}}", self.schema_fields(&ty, schema))
                     }
                     Some(DeclBody::Variant(ctors)) => {
                         let cases: Vec<String> = ctors
@@ -109,18 +122,22 @@ impl Lowerer<'_> {
                                 let payload = match &ctor.payload {
                                     CtorPayload::None => "null".to_string(),
                                     CtorPayload::Tuple(types) if types.len() == 1 => {
-                                        format!("{{\"one\":{}}}", self.schema_of(&types[0], schema))
+                                        let one = substitute(&types[0], &given);
+                                        format!("{{\"one\":{}}}", self.schema_of(&one, schema))
                                     }
                                     CtorPayload::Tuple(types) => {
                                         let parts: Vec<String> = types
                                             .iter()
-                                            .map(|t| self.schema_of(t, schema))
+                                            .map(|t| self.schema_of(&substitute(t, &given), schema))
                                             .collect();
                                         format!("{{\"many\":[{}]}}", parts.join(","))
                                     }
                                     CtorPayload::Record => format!(
                                         "{{\"record\":{}}}",
-                                        self.schema_fields(ctor.id, schema)
+                                        self.schema_fields(
+                                            &Type::Con(TyCon::Named(ctor.id), args.clone()),
+                                            schema
+                                        )
                                     ),
                                 };
                                 format!("{{\"name\":{},\"payload\":{payload}}}", quoted(&ctor.name))
@@ -137,28 +154,24 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The fields of the record type `id`, by their JSON keys (after
-    /// `@Json.key` when it derives `Json`), without `@Json.skip` ones.
-    fn schema_fields(&self, id: DefId, schema: &mut Schema) -> String {
-        let Some(DeclBody::Record(fields)) = self.checked.types.get(&id).map(|d| &d.body) else {
-            return "[]".to_string();
-        };
-        let config = self.checked.json.get(&id);
-        let mut out = Vec::new();
-        for field in fields {
-            let json = config.and_then(|c| c.iter().find(|j| j.name == field.name));
-            if json.is_some_and(|j| j.skip) {
-                continue;
-            }
-            let key = json.map_or(field.name.as_str(), |j| j.key.as_str());
-            out.push(format!(
-                "{{\"key\":{},\"type\":{},\"optional\":{}}}",
-                quoted(key),
-                self.schema_of(&field.ty, schema),
-                field.optional
-            ));
-        }
-        format!("[{}]", out.join(","))
+    /// The fields of the record type `ty`, by their own names.
+    fn schema_fields(&self, ty: &Type, schema: &mut Schema) -> String {
+        let fields = self.record(ty).map(|(_, fields)| fields);
+        let fields: Vec<String> = (fields.unwrap_or_default().iter())
+            .map(|field| {
+                let ty = match field.optional {
+                    true => super::json::inner_of(&field.ty),
+                    false => field.ty.clone(),
+                };
+                format!(
+                    "{{\"key\":{},\"type\":{},\"optional\":{}}}",
+                    quoted(&field.name),
+                    self.schema_of(&ty, schema),
+                    field.optional
+                )
+            })
+            .collect();
+        format!("[{}]", fields.join(","))
     }
 }
 
@@ -255,6 +268,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let fn_name = self.program.functions[func.0 as usize].name.clone();
         let mut b = Builder::new(self, fn_name, HashMap::new());

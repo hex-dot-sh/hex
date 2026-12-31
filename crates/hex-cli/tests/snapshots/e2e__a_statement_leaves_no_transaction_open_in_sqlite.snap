@@ -1,0 +1,19 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+no such table: nosuch (SQLITE_ERROR)
+the statement left a transaction open, which was rolled back; use Sql.transaction (SQLITE_MISUSE)
+begin: the statement left a transaction open, which was rolled back; use Sql.transaction (SQLITE_MISUSE)
+begin immediate: cannot start a transaction within a transaction (SQLITE_ERROR)
+savepoint a: the statement left a transaction open, which was rolled back; use Sql.transaction (SQLITE_MISUSE)
+commit: cannot commit - no transaction is active (SQLITE_ERROR)
+ok
+ok
+ok
+UNIQUE constraint failed: t.k (SQLITE_CONSTRAINT_UNIQUE)
+a statement ended the transaction, or failed and rolled it back (SQLITE_MISUSE)
+a statement ended the transaction, or failed and rolled it back (SQLITE_MISUSE)
+a statement ended the transaction, or failed and rolled it back (SQLITE_MISUSE)
+ok
+[[Int(2)], [Int(3)]]

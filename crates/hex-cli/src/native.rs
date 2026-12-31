@@ -24,15 +24,52 @@ pub(crate) fn prepare(
     release: bool,
     target: Target,
 ) -> Result<Vec<PathBuf>, String> {
-    let mut libs = Vec::new();
-    libs.extend(prepare_one(package_dir, release, target)?);
-    for dep in deps {
-        let Some(dir) = dep.src.parent() else {
+    let mut built: Vec<(PathBuf, NativeCrate)> = Vec::new();
+    for (found, dir) in crates(package_dir, deps)? {
+        let library = build(&found, dir, release, target)?;
+        // In a Cargo workspace, or with `CARGO_TARGET_DIR`, they have one
+        // folder for what they build, and the second takes the place of the
+        // first.
+        if let Some((_, other)) = built.iter().find(|(path, _)| *path == library) {
+            return Err(format!(
+                "`{}` and `{}` both build the library `{}`; give one of them another `name` \
+                 under `[lib]` in its `Cargo.toml`",
+                other.manifest.display(),
+                found.manifest.display(),
+                library.display()
+            ));
+        }
+        built.push((library, found));
+    }
+    Ok(built.into_iter().map(|(library, _)| library).collect())
+}
+
+/// The native crates of the package and of its dependencies, each with the
+/// directory of its package.
+///
+/// No two have one name: it is part of each symbol, so one crate's functions
+/// would be called for the other's, and the linker says nothing.
+fn crates<'a>(
+    package_dir: &'a Path,
+    deps: &'a [DepRoot],
+) -> Result<Vec<(NativeCrate, &'a Path)>, String> {
+    let mut crates: Vec<(NativeCrate, &Path)> = Vec::new();
+    for dir in std::iter::once(package_dir).chain(deps.iter().filter_map(|dep| dep.src.parent())) {
+        let Some(found) = NativeCrate::read(dir)? else {
             continue;
         };
-        libs.extend(prepare_one(dir, release, target)?);
+        if let Some((other, _)) = crates.iter().find(|(c, _)| c.symbol == found.symbol) {
+            return Err(format!(
+                "two native crates of this program have the name `{}`: `{}` and `{}`; give one \
+                 another `name` in its `Cargo.toml`, such as the name of its package",
+                found.symbol,
+                other.manifest.display(),
+                found.manifest.display()
+            ));
+        }
+        crates.push((found, dir));
     }
-    Ok(libs)
+    Ok(crates)
 }
 
 /// Writes `src/native.hex` of the package and of each dependency that has
@@ -40,20 +77,21 @@ pub(crate) fn prepare(
 /// makes no program of it, such as `hex db`, which may be the first to run
 /// after a package was added.
 pub(crate) fn write_bindings(package_dir: &Path, deps: &[DepRoot]) -> Result<(), String> {
-    let dirs = deps.iter().filter_map(|dep| dep.src.parent());
-    for dir in std::iter::once(package_dir).chain(dirs) {
-        if let Some(found) = NativeCrate::read(dir)? {
-            found.write(dir)?;
-        }
-    }
-    Ok(())
+    (crates(package_dir, deps)?.iter()).try_for_each(|(found, dir)| found.write(dir))
 }
+
+/// The runtime's name in the symbols of its exports.
+const RUNTIME: &str = "hex_runtime";
 
 /// The crate `[native]` of a package names, and the bindings to it.
 struct NativeCrate {
     dir: PathBuf,
     manifest: PathBuf,
+    /// Its name as it is in the symbols of its functions.
+    symbol: String,
     bindings: String,
+    /// What was read of it, for its macros to hold against what Rust has.
+    read: String,
 }
 
 impl NativeCrate {
@@ -72,12 +110,27 @@ impl NativeCrate {
                 dir.display()
             ));
         }
-        let symbol = native::package_symbol(&cargo_package_name(&manifest)?);
-        let bindings = bindings(&symbol, &scan_crate(&dir)?);
+        let name = cargo_package_name(&manifest)?;
+        let symbol = native::package_symbol(&name);
+        // Those of the runtime are `hex_export_hex_runtime_...`, and the
+        // linker would take the crate's for them without a word.
+        if symbol == RUNTIME || symbol == format!("{RUNTIME}_core") {
+            return Err(format!(
+                "`{}` has the name `{name}`, which is that of Hex's own runtime; give it another \
+                 `name`, such as the name of its package",
+                manifest.display()
+            ));
+        }
+        let scanned = scan_crate(&dir)?;
+        let whole = dir
+            .canonicalize()
+            .map_err(|e| format!("cannot read `{}`: {}", dir.display(), cli::io_text(&e)))?;
         Ok(Some(NativeCrate {
             dir,
             manifest,
-            bindings,
+            symbol: symbol.clone(),
+            bindings: bindings(&symbol, &scanned),
+            read: format!("{}={}", scanned.read.join(","), whole.display()),
         }))
     }
 
@@ -105,16 +158,16 @@ fn crate_dir(package_dir: &Path) -> Option<PathBuf> {
     Some(package_dir.join(spec))
 }
 
-fn prepare_one(
+/// Builds the crate `found` of the package in `package_dir`, or finds the
+/// library that came with it, and writes its bindings.
+fn build(
+    found: &NativeCrate,
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<Option<PathBuf>, String> {
-    let Some(found) = NativeCrate::read(package_dir)? else {
-        return Ok(None);
-    };
+) -> Result<PathBuf, String> {
     let crate_dir = &found.dir;
-    let lib = match prebuilt(crate_dir, target) {
+    let lib = match prebuilt(found, target) {
         Ok(lib) => lib,
         Err(why) if in_path("cargo").is_none() => {
             return Err(format!(
@@ -139,36 +192,46 @@ fn prepare_one(
                 }
                 None => false,
             };
-            cargo_staticlib(&found.manifest, release, target, locked)?
+            cargo_staticlib(&found.manifest, &found.read, release, target, locked)?
         }
     };
     found.write(package_dir)?;
-    Ok(Some(lib))
+    Ok(lib)
 }
 
 /// Where a native crate keeps its prebuilt libraries (D89, D128):
 /// `prebuilt/<target>/lib.a`, and `prebuilt/hex.toml`, which names the
-/// `hex` that built them.
+/// `hex` that built them and has the digest of the source they are of: of
+/// every file of the crate, so that a library is not used after a change of
+/// its C code or of `Cargo.lock`.
 const PREBUILT: &str = "prebuilt";
 
-/// The prebuilt library of the crate in `crate_dir` for `target`, when it
-/// has one built by this `hex`; otherwise why not.
-fn prebuilt(crate_dir: &Path, target: Target) -> Result<PathBuf, String> {
-    let dir = crate_dir.join(PREBUILT);
+/// The prebuilt library of the crate `found` for `target`, when it has one
+/// built by this `hex` of the source that is there; otherwise why not. The
+/// bindings are of that source: a library of another would take one value
+/// for another.
+fn prebuilt(found: &NativeCrate, target: Target) -> Result<PathBuf, String> {
+    let dir = found.dir.join(PREBUILT);
     let name = target.prebuilt_name();
     let Ok(info) = std::fs::read_to_string(dir.join("hex.toml")) else {
         return Err("has no prebuilt libraries".to_string());
     };
-    let built_by = info.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        (key.trim() == "hex").then(|| value.trim().trim_matches('"').to_string())
-    });
+    let said = |name: &str| {
+        info.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == name).then(|| value.trim().trim_matches('"').to_string())
+        })
+    };
+    let built_by = said("hex");
     let ours = env!("CARGO_PKG_VERSION");
     if built_by.as_deref() != Some(ours) {
         return Err(format!(
             "has prebuilt libraries from hex {}, not this hex {ours}",
             built_by.unwrap_or_else(|| "of another version".to_string())
         ));
+    }
+    if said("source") != Some(hex_types::registry::crate_digest(&found.dir)?) {
+        return Err("has prebuilt libraries of other source than it has now".to_string());
     }
     let lib = dir.join(name).join("lib.a");
     if lib.is_file() {
@@ -214,6 +277,9 @@ pub(crate) fn build_prebuilt(
             "`[native] crate = \"{spec}\"` has no `Cargo.toml` to build"
         ));
     }
+    let Some(found) = NativeCrate::read(package_dir)? else {
+        return Err(format!("`[native] crate = \"{spec}\"` has no crate"));
+    };
     let root = format!("{spec}/{PREBUILT}");
     let _ = std::fs::remove_dir_all(stage.join(&root));
     let mut files = Vec::new();
@@ -228,7 +294,7 @@ pub(crate) fn build_prebuilt(
         // Not with link-time optimization: that merges the crate's copy of
         // Rust's standard library into one object, whose symbols then
         // clash with the runtime's on Linux.
-        let lib = cargo_staticlib(&manifest_path, true, target, false)?;
+        let lib = cargo_staticlib(&manifest_path, &found.read, true, target, false)?;
         let rel = format!("{root}/{name}/lib.a");
         let dest = stage.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
@@ -236,10 +302,13 @@ pub(crate) fn build_prebuilt(
             .map_err(|e| format!("cannot copy `{}`: {}", lib.display(), cli::io_text(&e)))?;
         files.push(rel);
     }
+    // After the builds: cargo may have written `Cargo.lock`.
+    let source = hex_types::registry::crate_digest(&package_dir.join(&spec))?;
     let info = format!(
         "# Written by `hex publish --native-targets`: the libraries in this\n\
-         # directory were built by this version of hex.\nhex = \"{}\"\n",
-        env!("CARGO_PKG_VERSION")
+         # directory were built by this version of hex, of the source that\n\
+         # has this digest.\nhex = \"{}\"\nsource = \"{source}\"\n",
+        env!("CARGO_PKG_VERSION"),
     );
     let rel = format!("{root}/hex.toml");
     std::fs::write(stage.join(&rel), info).map_err(|e| cli::io_text(&e))?;
@@ -255,7 +324,7 @@ fn read_spec(dir: &Path) -> Result<Option<String>, String> {
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
-    match manifest::parse(&text) {
+    match manifest::parse_dependency(&text) {
         Ok(parsed) => Ok(parsed.native),
         Err(diagnostics) => Err(diagnostics
             .first()
@@ -332,11 +401,27 @@ struct Export {
     params: Vec<String>,
     ret: String,
     at: String,
+    /// The function as Rust has it, for [`digest`].
+    described: String,
 }
 
 struct Scanned {
     types: Vec<String>,
     exports: Vec<Export>,
+    /// The digest of each type and function, as the macros of `hex-ffi` find
+    /// it from what Rust reads.
+    read: Vec<String>,
+}
+
+/// A number for `text`, without its spaces and the `r#` of its names: that
+/// of `hex-ffi-macros/src/read.rs`.
+fn digest(text: &str) -> String {
+    let text = text.replace("r#", "");
+    let bytes = text.bytes().filter(|b| !b.is_ascii_whitespace());
+    let hash = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:x}")
 }
 
 fn scan_crate(dir: &Path) -> Result<Scanned, String> {
@@ -350,7 +435,7 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     for file in &files {
         let text = std::fs::read_to_string(file)
             .map_err(|e| format!("cannot read `{}`: {}", file.display(), cli::io_text(&e)))?;
-        let clean = strip_noise(&text);
+        let clean = short_attributes(strip_noise(&text));
         raw_types.extend(parse_types(file, &clean)?);
         texts.push((file.clone(), clean));
     }
@@ -370,10 +455,27 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
         seen.push(export);
     }
     exports.sort_by(|a, b| a.hex_name.cmp(&b.hex_name));
+    let read = (raw_types.iter().map(RawType::described))
+        .chain(exports.iter().map(|export| export.described.clone()))
+        .map(|text| digest(&text))
+        .collect();
     Ok(Scanned {
         types: known.lines,
         exports,
+        read,
     })
+}
+
+/// `text` with `#[hex_ffi::record]` as `#[record]`, and the others so too,
+/// each at the place where it ends.
+fn short_attributes(mut text: String) -> String {
+    for long in ["#[::hex_ffi::", "#[hex_ffi::"] {
+        for name in ["export", "record", "variant", "opaque"] {
+            let spaces = " ".repeat(long.len() - "#[".len());
+            text = text.replace(&format!("{long}{name}"), &format!("{spaces}#[{name}"));
+        }
+    }
+    text
 }
 
 fn walk_rs(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -405,7 +507,46 @@ enum RawType {
     },
     Opaque {
         name: String,
+        fields: Vec<(String, String)>,
     },
+}
+
+impl RawType {
+    fn name(&self) -> &String {
+        match self {
+            RawType::Record { name, .. }
+            | RawType::Variant { name, .. }
+            | RawType::Opaque { name, .. } => name,
+        }
+    }
+
+    /// The type as Rust has it, for [`digest`].
+    fn described(&self) -> String {
+        let named = |fields: &[(String, String)]| -> String {
+            (fields.iter())
+                .map(|(name, ty)| format!("{name}:{ty};"))
+                .collect()
+        };
+        match self {
+            RawType::Record { name, fields } => {
+                format!("record struct {name}{{{}}}", named(fields))
+            }
+            RawType::Opaque { name, fields } => {
+                format!("opaque struct {name}{{{}}}", named(fields))
+            }
+            RawType::Variant { name, cases } => {
+                let cases = cases.iter().map(|case| match case {
+                    RawCase::Unit(case) => format!("{case};"),
+                    RawCase::Tuple(case, types) => {
+                        let types = types.iter().map(|ty| format!("{ty};"));
+                        format!("{case}({});", types.collect::<String>())
+                    }
+                    RawCase::Fields(case, fields) => format!("{case}{{{}}};", named(fields)),
+                });
+                format!("variant enum {name}{{{}}}", cases.collect::<String>())
+            }
+        }
+    }
 }
 
 enum RawCase {
@@ -429,11 +570,12 @@ fn parse_types(path: &Path, clean: &str) -> Result<Vec<RawType>, String> {
             TypeAttr::Record | TypeAttr::Opaque => parse_struct(clean, header),
             TypeAttr::Variant => parse_enum(clean, header),
         }
+        .and_then(|ty| check_type_name(ty.name()).map(|()| ty))
         .map_err(|message| format!("`{}`: {message}", display_at(path, clean, at)))?;
         let typed = match kind {
             TypeAttr::Record | TypeAttr::Variant => parsed,
             TypeAttr::Opaque => match parsed {
-                RawType::Record { name, .. } => RawType::Opaque { name },
+                RawType::Record { name, fields } => RawType::Opaque { name, fields },
                 other => other,
             },
         };
@@ -460,9 +602,6 @@ fn find_type_attr(text: &str, from: usize) -> Option<(TypeAttr, usize, &'static 
     let rest = &text[from..];
     let mut best: Option<(usize, TypeAttr, usize, &'static str)> = None;
     for (token, kind) in [
-        ("#[hex_ffi::record]", TypeAttr::Record),
-        ("#[hex_ffi::variant]", TypeAttr::Variant),
-        ("#[hex_ffi::opaque]", TypeAttr::Opaque),
         ("#[record]", TypeAttr::Record),
         ("#[variant]", TypeAttr::Variant),
         ("#[opaque]", TypeAttr::Opaque),
@@ -533,7 +672,22 @@ fn parse_enum(text: &str, mut i: usize) -> Result<RawType, String> {
     Ok(RawType::Variant { name, cases })
 }
 
+/// `part`, a field or a case, without the attributes before it. One that
+/// may leave it out of the crate leaves the bindings wrong.
+fn without_attrs<'t>(part: &'t str, what: &str) -> Result<&'t str, String> {
+    let start = skip_ws_and_attrs(part, 0);
+    let attrs = &part[..start];
+    if attrs.contains("cfg") {
+        return Err(format!(
+            "`#[cfg(...)]` on a {what} is not read here, so Hex would see one that is not \
+             there; put it on the whole type or leave it out"
+        ));
+    }
+    Ok(part[start..].trim())
+}
+
 fn parse_case(part: &str) -> Result<RawCase, String> {
+    let part = without_attrs(part, "case")?;
     let name_len = part
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .unwrap_or(part.len());
@@ -553,12 +707,13 @@ fn parse_case(part: &str) -> Result<RawCase, String> {
                 "`{name}` should be written `{{ fields }}`, not `({{ fields }})`"
             ));
         }
-        let types = split_top(inner, ',')
-            .into_iter()
-            .map(str::trim)
-            .filter(|ty| !ty.is_empty())
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let mut types = Vec::new();
+        for ty in split_top(inner, ',') {
+            let ty = without_attrs(ty, "field")?;
+            if !ty.is_empty() {
+                types.push(ty.to_string());
+            }
+        }
         if types.is_empty() {
             return Err(format!(
                 "`{name}` has an empty payload; leave out the parentheses"
@@ -577,12 +732,12 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
     let end = close_at(text, open, '{', '}')?;
     let mut fields = Vec::new();
     for part in split_top(&text[open + 1..end], ',') {
-        let mut part = part.trim();
+        let mut part = without_attrs(part, "field")?;
         if part.is_empty() {
             continue;
         }
-        if let Some(rest) = part.strip_prefix("pub") {
-            let rest = rest.trim_start();
+        if word_at(part, 0, "pub") {
+            let rest = part["pub".len()..].trim_start();
             if rest.starts_with('(') {
                 return Err("mark the field `pub` or leave it private".to_string());
             }
@@ -602,6 +757,7 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
                 "`{name}` is not a field name; use a lowercase name such as `x`"
             ));
         }
+        check_word(name, name, "field")?;
         fields.push((name.to_string(), ty.trim().to_string()));
     }
     Ok((fields, end + 1))
@@ -618,18 +774,53 @@ fn expect_pub(text: &str, i: usize) -> Result<usize, String> {
     Ok(i)
 }
 
+/// The types the bindings are written with ([`hex_type_known`]): one of the
+/// crate's own under such a name would be meant wherever they are.
+const WRITTEN: [&str; 21] = [
+    "int", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "float", "f32",
+    "bool", "char", "string", "bytes", "unit", "array", "option", "result",
+];
+
+/// Refuses the type `rust` when Hex cannot have one of its name.
+fn check_type_name(rust: &str) -> Result<(), String> {
+    let hex = hex_type_name(rust);
+    if WRITTEN.contains(&hex.as_str()) {
+        return Err(format!(
+            "`{rust}` becomes `{hex}`, a type that Hex has already; rename it, such as `My{rust}`"
+        ));
+    }
+    check_word(&hex, rust, "type")
+}
+
+/// Refuses `hex`, what the `what` (`type`, `field`) `rust` becomes, when it
+/// is a word of Hex's syntax.
+fn check_word(hex: &str, rust: &str, what: &str) -> Result<(), String> {
+    if hex_syntax::TokenKind::keyword(hex).is_none() {
+        return Ok(());
+    }
+    let becomes = if hex == rust {
+        format!("`{hex}` is")
+    } else {
+        format!("`{rust}` becomes `{hex}`,")
+    };
+    Err(format!(
+        "{becomes} a word of Hex's syntax, so Hex cannot name it; rename the {what}"
+    ))
+}
+
 fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
     let mut names = HashMap::new();
     for ty in raw {
-        let rust = match ty {
-            RawType::Record { name, .. }
-            | RawType::Variant { name, .. }
-            | RawType::Opaque { name } => name,
-        };
+        let rust = ty.name();
         let hex = hex_type_name(rust);
-        if names.insert(rust.clone(), hex.clone()).is_some() {
-            return Err(format!("`{rust}` is declared twice"));
+        if let Some((other, _)) = names.iter().find(|(_, name)| **name == hex) {
+            return Err(if other == rust {
+                format!("`{rust}` is declared twice")
+            } else {
+                format!("`{other}` and `{rust}` both become `{hex}`; rename one of them")
+            });
         }
+        names.insert(rust.clone(), hex);
     }
     let mut lines = Vec::new();
     let mut pending: Vec<&RawType> = raw.iter().collect();
@@ -647,11 +838,7 @@ fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
             );
         };
         let ty = pending.remove(index);
-        let rust = match ty {
-            RawType::Record { name, .. }
-            | RawType::Variant { name, .. }
-            | RawType::Opaque { name } => name.clone(),
-        };
+        let rust = ty.name().clone();
         lines.push(emit_type(ty, &names)?);
         emitted.insert(rust);
     }
@@ -702,10 +889,19 @@ fn idents(ty: &str, out: &mut Vec<String>) {
     }
 }
 
+/// What to use for a type that has no Hex one.
+const CAN_CROSS: &str = "use `String`, `Vec<T>`, `Option<T>`, `Result<T, E>`, a number, or a \
+                         type with `#[record]`, `#[variant]` or `#[opaque]`";
+
 fn emit_type(ty: &RawType, names: &HashMap<String, String>) -> Result<String, String> {
-    let hex_of = |rust: &str| hex_type_known(rust, names);
+    let owner = ty.name();
+    let hex_of = |rust: &str| {
+        hex_type_known(rust, names).map_err(|message| {
+            format!("a field of `{owner}` cannot cross the bridge ({message}); {CAN_CROSS}")
+        })
+    };
     match ty {
-        RawType::Opaque { name } => {
+        RawType::Opaque { name, .. } => {
             let hex = names[name].as_str();
             Ok(format!("pub opaque type {hex} = {{ handle: int }}\n"))
         }
@@ -776,7 +972,7 @@ fn scan_exports(
             .map_err(|message| format!("`{}`: {message}", display_at(path, clean, abs)))?;
         let ret = hex_type_known(&parsed.ret, known).map_err(|message| {
             format!(
-                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                "`{}` cannot cross the bridge ({message}); {CAN_CROSS}",
                 display_at(path, clean, parsed.name_at)
             )
         })?;
@@ -784,7 +980,7 @@ fn scan_exports(
         for ty in &parsed.params {
             params.push(hex_type_known(ty, known).map_err(|message| {
                 format!(
-                    "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                    "`{}` cannot cross the bridge ({message}); {CAN_CROSS}",
                     display_at(path, clean, parsed.name_at)
                 )
             })?);
@@ -797,7 +993,17 @@ fn scan_exports(
                 display_at(path, clean, parsed.name_at)
             ));
         }
+        if !hex_name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') {
+            return Err(format!(
+                "`{}`: `{hex_name}` cannot be the name of a function in Hex, which starts \
+                 with a small letter; rename the function",
+                display_at(path, clean, parsed.name_at)
+            ));
+        }
+        let types = parsed.params.iter().map(|ty| format!("{ty};"));
+        let types: String = types.collect();
         exports.push(Export {
+            described: format!("export fn {}({types})->{}", parsed.name, parsed.ret),
             rust_name: parsed.name.clone(),
             hex_name,
             params,
@@ -925,7 +1131,7 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
     }
     let mut params = Vec::new();
     for part in split_top(list, ',') {
-        let part = part.trim();
+        let part = without_attrs(part, "parameter")?;
         // The comma after the last parameter, as rustfmt writes a list
         // that does not fit on one line.
         if part.is_empty() {
@@ -953,19 +1159,12 @@ fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, S
         return Ok("bytes".to_string());
     }
     if ty.starts_with('&') {
-        let inner = reference(ty).unwrap_or("");
-        if inner == "str" && !ty.contains("mut") {
-            return Ok("string".to_string());
-        }
-        if inner == "[u8]" && !ty.contains("mut") {
-            return Ok("bytes".to_string());
-        }
-        if !ty.contains("mut") {
-            if let Some(hex) = known.get(inner) {
-                return Ok(hex.clone());
-            }
-        }
-        return Err(format!("`{ty}`"));
+        return match reference(ty) {
+            Some("str") => Ok("string".to_string()),
+            Some("[u8]") => Ok("bytes".to_string()),
+            Some(inner) if known.contains_key(inner) => Ok(known[inner].clone()),
+            _ => Err(format!("`{ty}`")),
+        };
     }
     let (name, args) = path_type(ty);
     let args: Vec<&str> = if args.trim().is_empty() {
@@ -1016,6 +1215,7 @@ fn one(args: &[String], ty: &str) -> Result<String, String> {
     args.first().cloned().ok_or_else(|| format!("`{ty}`"))
 }
 
+/// What `ty` lends, when it is a reference that is not `&mut`.
 fn reference(ty: &str) -> Option<&str> {
     let rest = ty.strip_prefix('&')?.trim_start();
     let rest = if let Some(rest) = rest.strip_prefix('\'') {
@@ -1024,14 +1224,7 @@ fn reference(ty: &str) -> Option<&str> {
     } else {
         rest
     };
-    if let Some(rest) = rest.strip_prefix("mut") {
-        let rest = rest.trim_start();
-        if rest.is_empty() {
-            return None;
-        }
-        return Some(rest);
-    }
-    Some(rest)
+    (!word_at(rest, 0, "mut")).then_some(rest)
 }
 
 /// `(name, inner args without the angle brackets)`.
@@ -1162,6 +1355,7 @@ fn hex_ffi_patch(dir: &Path) -> String {
 /// `locked`, only with the versions in its `Cargo.lock`.
 fn cargo_staticlib(
     manifest: &Path,
+    read: &str,
     release: bool,
     target: Target,
     locked: bool,
@@ -1180,7 +1374,8 @@ fn cargo_staticlib(
         .arg("--crate-type")
         .arg("staticlib")
         .arg("--message-format=json")
-        .arg("--color=never");
+        .arg("--color=never")
+        .env("HEX_NATIVE_READ", read);
     if wants_hex_ffi_by_version(manifest) {
         if let Some(dir) = hex_ffi_dir()? {
             cmd.arg("--config").arg(hex_ffi_patch(&dir));
@@ -1351,12 +1546,18 @@ fn strip_noise(text: &str) -> String {
             out.push(' ');
             chars.next();
             out.push(' ');
+            // Rust's comments hold each other.
+            let mut depth = 1;
             while let Some(n) = chars.next() {
-                if n == '*' && chars.peek() == Some(&'/') {
+                let ends = n == '*' && chars.peek() == Some(&'/');
+                if ends || (n == '/' && chars.peek() == Some(&'*')) {
                     chars.next();
-                    out.push(' ');
-                    out.push(' ');
-                    break;
+                    out.push_str("  ");
+                    depth = if ends { depth - 1 } else { depth + 1 };
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
                 }
                 out.push(if n == '\n' { '\n' } else { ' ' });
             }
@@ -1393,11 +1594,16 @@ fn strip_noise(text: &str) -> String {
     out
 }
 
+/// Whether an `r` after `out` starts a raw string or a raw name: it is no
+/// part of a name, but may follow the `b` or `c` of `br"..."` and `cr"..."`.
 fn starts_raw(out: &str, next: Option<char>) -> bool {
-    let ident = out
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut before = out.chars().rev();
+    let last = before.next();
+    let ident = match last {
+        Some('b' | 'c') => before.next().is_some_and(part),
+        last => last.is_some_and(part),
+    };
     !ident && matches!(next, Some('"' | '#'))
 }
 
@@ -1430,23 +1636,18 @@ fn skip_raw(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut Stri
     }
     chars.next();
     out.push(' ');
-    let mut seen = 0;
+    // It ends at a quote with as many `#` behind it, and holds others.
+    let mut seen = None;
     for c in chars.by_ref() {
-        if c == '"' {
-            seen = 0;
-            out.push(' ');
-            continue;
-        }
-        if c == '#' {
-            seen += 1;
-            out.push(' ');
-            if seen == hashes {
-                return;
-            }
-            continue;
-        }
-        seen = 0;
+        seen = match (c, seen) {
+            ('"', _) => Some(0),
+            ('#', Some(n)) => Some(n + 1),
+            _ => None,
+        };
         out.push(if c == '\n' { '\n' } else { ' ' });
+        if seen == Some(hashes) {
+            return;
+        }
     }
 }
 
@@ -1482,7 +1683,7 @@ fn close_at(text: &str, open: usize, left: char, right: char) -> Result<usize, S
             }
         }
     }
-    Err("this `#[export]` function is missing its closing `)`".to_string())
+    Err(format!("a `{left}` is missing its closing `{right}`"))
 }
 
 fn word_at(text: &str, i: usize, word: &str) -> bool {
@@ -1516,8 +1717,8 @@ fn type_end(text: &str, start: usize) -> usize {
     let mut depth: i32 = 0;
     for (offset, c) in text[start..].char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = (depth - 1).max(0),
             '{' | ';' if depth == 0 => return start + offset,
             _ => {}
         }
@@ -1531,8 +1732,8 @@ fn split_top(text: &str, sep: char) -> Vec<&str> {
     let mut depth: i32 = 0;
     for (offset, c) in text.char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth = (depth - 1).max(0),
             _ if c == sep && depth == 0 => {
                 parts.push(&text[start..offset]);
                 start = offset + c.len_utf8();
@@ -1548,8 +1749,8 @@ fn split_once_top(text: &str, sep: char) -> Option<(&str, &str)> {
     let mut depth: i32 = 0;
     for (offset, c) in text.char_indices() {
         match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth = (depth - 1).max(0),
             _ if c == sep && depth == 0 => {
                 return Some((&text[..offset], &text[offset + c.len_utf8()..]));
             }
@@ -1681,5 +1882,122 @@ pub fn after(text: String) -> String { text + "\"" }
             staticlib_path(lines).unwrap(),
             PathBuf::from("/tmp/libnative.a")
         );
+    }
+
+    /// The bindings of a crate whose `src/lib.rs` is `text`, or what is
+    /// wrong with it.
+    fn scan(text: &str) -> Result<String, String> {
+        let clean = strip_noise(text);
+        assert_eq!(clean.lines().count(), text.lines().count(), "{clean}");
+        let path = Path::new("lib.rs");
+        let known = resolve_types(&parse_types(path, &clean)?)?;
+        let exports = scan_exports(path, &clean, &known.names)?;
+        Ok(bindings(
+            "native",
+            &Scanned {
+                types: known.lines,
+                exports,
+                read: Vec::new(),
+            },
+        ))
+    }
+
+    #[test]
+    fn strings_and_comments_hold_no_exports() {
+        let found = scan(
+            r###"
+/* an older one /* with a note */
+#[export]
+pub fn old(x: i32) -> i32 { x }
+*/
+const WORDS: &str = r"[a-z]+\";
+const BYTES: &[u8] = br"\";
+const COLOR: &str = r##"the color "#fff" #[export] pub fn no(a: i64) -> i64 "##;
+#[export]
+pub fn words() -> String { WORDS.to_string() }
+"###,
+        );
+        let found = found.unwrap();
+        assert!(found.contains("pub let words: () => string\n"), "{found}");
+        assert!(!found.contains("old") && !found.contains("no:"), "{found}");
+    }
+
+    #[test]
+    fn attributes_of_fields_and_cases_are_passed_over() {
+        let found = scan(
+            r#"
+#[variant]
+#[derive(Default)]
+pub enum State { #[default] Idle, #[allow(unused)] Busy(#[allow(unused)] i32) }
+#[record]
+pub struct User { pub name: String, #[allow(dead_code)] #[doc = "years"] pub age: u32 }
+"#,
+        )
+        .unwrap();
+        assert!(found.contains("  | Idle\n  | Busy(i32)\n"), "{found}");
+        assert!(found.contains("{ name: string, age: u32 }"), "{found}");
+        // Hex would see a field that the crate may not have.
+        let gone = "#[record]\npub struct User { pub id: i64, #[cfg(unix)] pub uid: i64 }\n";
+        let error = scan(gone).unwrap_err();
+        assert!(error.contains("`#[cfg(...)]` on a field"), "{error}");
+    }
+
+    #[test]
+    fn a_name_with_mut_in_it_is_no_mut() {
+        let of = |ty: &str| {
+            scan(&format!(
+                "#[opaque]\npub struct Permutation {{ of: Vec<u8> }}\n\
+                 #[export]\npub fn size(of: {ty}) -> i64 {{ 0 }}"
+            ))
+        };
+        for ty in ["&Permutation", "&'a Permutation", "& Permutation"] {
+            let found = of(ty).unwrap();
+            assert!(
+                found.contains("pub let size: permutation => i64"),
+                "{found}"
+            );
+        }
+        for ty in ["&mut Permutation", "&'a mut Permutation", "&mut str"] {
+            assert!(of(ty).unwrap_err().contains("cannot cross the bridge"));
+        }
+    }
+
+    #[test]
+    fn an_export_starts_with_a_small_letter() {
+        let error = scan("#[export]\npub fn Mixed_case() -> i64 { 0 }").unwrap_err();
+        assert!(
+            error.contains("`lib.rs:2`: `MixedCase` cannot be the name of a function in Hex"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_type_does_not_take_the_name_of_a_built_in_one() {
+        // `f64` was then the crate's own type, and read as an object.
+        for (text, says) in [
+            (
+                "#[opaque]\npub struct Float { digits: String }",
+                "`lib.rs:1`: `Float` becomes `float`, a type that Hex has already",
+            ),
+            (
+                "\n#[record]\npub struct Int { value: i64 }",
+                "`lib.rs:2`: `Int` becomes `int`, a type that Hex has already",
+            ),
+            (
+                "#[record]\npub struct Type { id: i64 }",
+                "`Type` becomes `type`, a word of Hex's syntax",
+            ),
+            (
+                "#[record]\npub struct Candle { pub open: f64 }",
+                "`open` is a word of Hex's syntax, so Hex cannot name it; rename the field",
+            ),
+            (
+                "#[record]\npub struct Dot { x: i64 }\n#[record]\npub struct dot { x: i64 }",
+                "`Dot` and `dot` both become `dot`",
+            ),
+        ] {
+            let error = scan(text).unwrap_err();
+            assert!(error.contains(says), "{error}");
+        }
     }
 }

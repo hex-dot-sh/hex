@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "main_errors(&format!(\"{boxes}pub let main = (_: array<string>): result<unit, box<{error}>> => Ok()\\n\"))"
+---
+error: the error of `main` cannot be shown
+ --> main.hex:3:9
+  |
+3 | pub let main = (_: array<string>): result<unit, box<string>> => Ok()
+  |         ^^^^ `box<string>` has no `Show`: `string` has no `Num`
+  |
+  = help: a program whose `main` returns `Error(e)` writes `${e}` before it ends: write an `impl Show` for the type, or use another error type, such as `Error.t`

@@ -467,8 +467,9 @@ pub struct Resolution {
     /// `@deriving(Query.Table)`, which the checker gives their types.
     pub derived_names: HashMap<DefId, DerivedName>,
     /// The type variables first named in the annotations of a local
-    /// `let`, which are that `let`'s own and generic with it (D220).
-    pub local_type_vars: HashSet<DefId>,
+    /// `let`, which are that `let`'s own and generic with it (D220), each
+    /// with where the (first) value of the `let` is.
+    pub local_type_vars: HashMap<DefId, Span>,
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -705,6 +706,27 @@ const _: () = {
 };
 
 impl Resolution {
+    /// The file whose text is at `at`; 0 is the main file.
+    pub fn file_at(&self, at: Span) -> u32 {
+        (self.files.iter())
+            .find(|loaded| loaded.file.contains(at.start))
+            .map_or(0, |loaded| loaded.id)
+    }
+
+    /// The file that what is defined at `at` is of, as in [`Def::file`]: for
+    /// a test file read with its module, the module's.
+    pub fn home_at(&self, at: Span) -> u32 {
+        let id = self.file_at(at);
+        let Some(test) =
+            (self.files.iter()).find(|f| f.id == id && crate::loader::is_test_file(f.file.name()))
+        else {
+            return id;
+        };
+        (self.files.iter())
+            .find(|f| f.def == test.def && f.id != id)
+            .map_or(id, |module| module.id)
+    }
+
     /// The derive that `id` declares: the stdlib's own trait `From` and
     /// modules `Json`, `Sql` and `Flag`, and the traits `Http.Route` (T172)
     /// and `Query.Table` (T179), whatever name a program gives them
@@ -944,6 +966,44 @@ impl Resolution {
             .map_or("", |module| module.rsplit('.').next().unwrap_or_default())
     }
 
+    /// Whether `file` sees inside the `opaque` types declared in `other`: it
+    /// is that file, or the test file of its module, which sees its private
+    /// items (§9, stdlib §7, D268). What an `opaque` type of a native crate
+    /// is made of is in Rust, so nobody sees inside one.
+    pub fn sees_inside(&self, file: u32, other: u32) -> bool {
+        if other == file {
+            return true;
+        }
+        if self.native_crate(other).is_some() {
+            return false;
+        }
+        let tests = (self.file_names.get(file as usize))
+            .is_some_and(|name| crate::loader::is_test_file(name));
+        let module = |id: u32| self.files.iter().find(|f| f.id == id).map(|f| f.def);
+        // A test file that is the main file (the editor's) has no entry in
+        // `files`: `tested` is the module it tests.
+        let own = |id: u32| match id == 0 {
+            true => self.tested,
+            false => module(id),
+        };
+        tests && own(file).is_some_and(|tested| own(other) == Some(tested))
+    }
+
+    /// The native crate whose functions `file` names, as it is in their
+    /// symbols, when it is the bindings to one.
+    pub fn native_crate(&self, file: u32) -> Option<&str> {
+        let loaded = self.files.iter().find(|loaded| loaded.id == file)?;
+        loaded.native.as_deref()
+    }
+
+    /// Whether a file of the program other than `file` is the module `own`
+    /// of its package too, as two packages may each have a `Kinds`.
+    pub fn has_other_module(&self, own: &str, file: u32) -> bool {
+        !own.is_empty()
+            && (0..self.file_modules.len() as u32)
+                .any(|other| other != file && self.own_module(other) == own)
+    }
+
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }
@@ -974,6 +1034,9 @@ pub struct LoadedFile {
     pub module: SourceModule,
     /// The module's definition.
     pub def: DefId,
+    /// The native crate, as it is in symbols, when this is the bindings that
+    /// `hex build` wrote for one ([`crate::loader::Loader::is_native`]).
+    pub native: Option<String>,
 }
 
 /// The items of a module, in order; a later item with the same name hides
@@ -1012,7 +1075,7 @@ pub fn resolve(module: &SourceModule) -> Resolution {
     resolver.res.file_modules.push(String::new());
     resolver.prelude();
     resolver.items(&module.items, true);
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves the program whose main file is `root`, loading the files of
@@ -1079,7 +1142,7 @@ pub fn resolve_program_at(
     }
     resolver.items(&module.items, true);
     resolver.loading_prelude = false;
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves every module in `modules` without its tests, and every module
@@ -1103,7 +1166,7 @@ pub fn resolve_modules(
     for module in stdlib::names() {
         resolver.stdlib_module(module, at);
     }
-    resolver.res
+    resolver.done()
 }
 
 /// Resolves the modules at `modules` for `hex test`, each with its tests
@@ -1166,7 +1229,7 @@ pub fn resolve_tests_with(
     }
     // A test opens a database through the package's drivers, as the
     // program does.
-    resolver.res
+    resolver.done()
 }
 
 /// Whether `name` names a test: `test`, then nothing or an uppercase
@@ -1210,7 +1273,7 @@ fn prefixed(name: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_ascii_lowercase()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {
     Value,
     Type,
@@ -1271,9 +1334,11 @@ struct Scope {
     modules: Vec<(String, DefId)>,
     later: Vec<Later>,
     /// The names brought in by `open`, which are not members of the module
-    /// this scope belongs to, each with the number of its `open` in the
-    /// scope: a later `open` wins over an earlier one (D331 (2) (ii)).
-    opened_names: HashMap<DefId, u32>,
+    /// this scope belongs to, by their place in the list of their namespace,
+    /// each with the number of its `open` in the scope: a later `open` wins
+    /// over an earlier one (D331 (2) (ii)). By place and not by definition:
+    /// `include` may bring the same one, which is a member then.
+    opened_names: HashMap<(Ns, usize), u32>,
     /// How many `open`s this scope has seen.
     opens: u32,
     /// The path of each `open` here, in order: that of number `n` is at
@@ -1303,20 +1368,39 @@ impl Scope {
         }
     }
 
+    /// The definitions of `name`, in order, each with the number of the
+    /// `open` that brought it, if one did.
+    fn all<'s>(
+        &'s self,
+        ns: Ns,
+        name: &'s str,
+    ) -> impl DoubleEndedIterator<Item = (DefId, Option<u32>)> + 's {
+        (self.get(ns).iter().enumerate())
+            .filter(move |(_, (n, _))| n == name)
+            .map(move |(at, (_, id))| (*id, self.opened_names.get(&(ns, at)).copied()))
+    }
+
+    /// The first definition of `name` that is of this module: written here
+    /// or included, not one that `open` brought.
+    fn own(&self, ns: Ns, name: &str) -> Option<DefId> {
+        self.all(ns, name)
+            .find(|(_, opened)| opened.is_none())
+            .map(|(id, _)| id)
+    }
+
     /// The names defined or included here, without those `open` brought.
     fn members(&self) -> Members {
-        let own = |names: &Vec<(String, DefId)>| {
-            names
-                .iter()
-                .filter(|(_, id)| !self.opened_names.contains_key(id))
-                .cloned()
+        let own = |ns: Ns| {
+            (self.get(ns).iter().enumerate())
+                .filter(|(at, _)| !self.opened_names.contains_key(&(ns, *at)))
+                .map(|(_, name)| name.clone())
                 .collect()
         };
         Members {
-            values: own(&self.values),
-            types: own(&self.types),
-            constructors: own(&self.constructors),
-            modules: own(&self.modules),
+            values: own(Ns::Value),
+            types: own(Ns::Type),
+            constructors: own(Ns::Constructor),
+            modules: own(Ns::Module),
         }
     }
 }
@@ -1334,6 +1418,8 @@ enum TypeVars {
 #[derive(Default)]
 struct Binder {
     names: Vec<(String, DefId, Span)>,
+    /// Where a later alternative of an or-pattern binds one of them again.
+    later: Vec<(Span, DefId)>,
 }
 
 struct Resolver<'a> {
@@ -1413,6 +1499,21 @@ struct Resolver<'a> {
     /// attribute of a derive written in Hex (T458); any other decorator
     /// with one is an error.
     labeled_ok: HashSet<Span>,
+    /// The short attributes that no derive had when their type was read:
+    /// the block that has them may be declared below it, or in a file read
+    /// later ([`Resolver::done`]).
+    late_attributes: Vec<LateAttribute>,
+}
+
+/// A short attribute, as `@key`, whose derive is not known yet.
+struct LateAttribute {
+    /// The names in `@deriving(...)` of its type, and what each names.
+    derives: Vec<(DefId, Span)>,
+    name: Name,
+    /// The whole attribute.
+    span: Span,
+    /// Whether it is in the file being analyzed.
+    root: bool,
 }
 
 /// What `self` names in a type.
@@ -1468,6 +1569,7 @@ impl<'a> Resolver<'a> {
         };
         Resolver {
             labeled_ok: HashSet::new(),
+            late_attributes: Vec::new(),
             res,
             scopes: Vec::new(),
             type_vars: TypeVars::Implicit(Vec::new()),
@@ -1584,12 +1686,7 @@ impl<'a> Resolver<'a> {
     /// that still uses it. Constructors are unique per type instead (D331
     /// (2)), which [`Resolver::type_item`] checks.
     fn define_unique(&mut self, ns: Ns, name: &Name, kind: DefKind) -> DefId {
-        let earlier = self
-            .scope()
-            .names(ns)
-            .iter()
-            .find(|(n, _)| *n == name.text)
-            .map(|(_, id)| *id);
+        let earlier = self.scope().own(ns, &name.text);
         if let Some(derived) = earlier.and_then(|id| self.res.derived_names.get(&id)) {
             let by = derived.derive.name();
             let text = &name.text;
@@ -1656,27 +1753,24 @@ impl<'a> Resolver<'a> {
     /// the scope's own hide, and the path of the last such `open`.
     fn ctor_candidates(&self, name: &str) -> (Vec<DefId>, Option<(Vec<DefId>, OpenPath)>) {
         for scope in self.scopes.iter().rev() {
-            let mut found: Vec<DefId> = Vec::new();
-            for (n, id) in &scope.constructors {
-                if n == name && !found.contains(id) {
-                    found.push(*id);
+            let found: Vec<_> = scope.all(Ns::Constructor, name).collect();
+            // Those the scope has itself (`None`), else of the last `open`.
+            let of = |open: Option<u32>| {
+                let mut ids: Vec<DefId> = Vec::new();
+                for (id, _) in found.iter().filter(|(_, opened)| *opened == open) {
+                    if !ids.contains(id) {
+                        ids.push(*id);
+                    }
                 }
-            }
-            if found.is_empty() {
-                continue;
-            }
-            let own: Vec<DefId> = (found.iter().copied())
-                .filter(|id| !scope.opened_names.contains_key(id))
-                .collect();
+                ids
+            };
+            let own = of(None);
             if !own.is_empty() {
                 return (own, shadowed_by(scope, &found));
             }
-            let last = found.iter().map(|id| scope.opened_names[id]).max();
-            let last = found
-                .into_iter()
-                .filter(|id| Some(scope.opened_names[id]) == last)
-                .collect();
-            return (last, None);
+            if let Some(last) = found.iter().map(|(_, opened)| *opened).max() {
+                return (of(last), None);
+            }
         }
         (Vec::new(), None)
     }
@@ -1686,9 +1780,11 @@ impl<'a> Resolver<'a> {
     /// is defining it around the use: the span of the `open`'s path and of
     /// the own name (T449).
     fn open_before_own(&self, name: &str, id: DefId, span: Span) -> Option<(OpenPath, Span)> {
-        let scope = (self.scopes.iter().rev())
-            .find(|scope| scope.values.iter().any(|(n, i)| n == name && *i == id))?;
-        let seq = *scope.opened_names.get(&id)?;
+        let (scope, seq) = (self.scopes.iter().rev()).find_map(|scope| {
+            let (_, seq) = (scope.all(Ns::Value, name).rev()).find(|(i, _)| *i == id)?;
+            Some((scope, seq))
+        })?;
+        let seq = seq?;
         let open = scope.open_paths.get(seq as usize - 1)?.clone();
         let own = scope.later.iter().find(|l| {
             let inside = l.item.start <= span.start && span.end <= l.item.end;
@@ -1792,7 +1888,9 @@ impl<'a> Resolver<'a> {
         let first = segments.first()?;
         let (mut module, consumed) = match self.find(Ns::Module, &first.text) {
             Some(id) => {
-                if let Some(diagnostic) = self.test_item(id, Ns::Module, &first.text, first.span) {
+                let diagnostic = (self.test_item(id, Ns::Module, &first.text, first.span))
+                    .or_else(|| self.trait_or_module(id, first));
+                if let Some(diagnostic) = diagnostic {
                     self.report(diagnostic);
                     return None;
                 }
@@ -1806,11 +1904,54 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
+            // The members of modules below are used as names already.
+            if self.res.def(module).kind == DefKind::Trait {
+                self.res.uses.insert(first.span, module);
+            }
         }
         for (index, name) in segments.iter().enumerate().skip(consumed) {
             module = self.member(module, &segments[..index], Ns::Module, name)?;
         }
         Some(module)
+    }
+
+    /// The error for `name`, found as a trait of the prelude, when a module
+    /// of the package or a dependency has the name too. Every file sees the
+    /// trait without naming its module, so `Hash.hash` would be the trait's
+    /// in spite of a `Hash.hex` beside the file, and nothing would say so.
+    fn trait_or_module(&mut self, id: DefId, name: &Name) -> Option<Diagnostic> {
+        let importer = self.package_of(self.file);
+        let prelude = self.scopes.first()?.modules.iter().any(|(_, m)| *m == id);
+        if !prelude || importer == STDLIB_PACKAGE {
+            return None;
+        }
+        let named = self.loader.dependency(importer, &name.text).is_some()
+            || self.loader.built_in(importer, &name.text).is_some();
+        let (label, help) = if named {
+            (
+                "a dependency or a module in `hex.toml` has this name too".to_string(),
+                "give it another name in `hex.toml`".to_string(),
+            )
+        } else {
+            let path: Vec<String> = (self.package_prefix().into_iter())
+                .chain([name.text.clone()])
+                .collect();
+            let (file, _) = self.loader.file(&path)?;
+            if stdlib::is_source(&file) {
+                return None;
+            }
+            let file = file.strip_prefix("./").unwrap_or(&file).to_string();
+            (
+                format!("`{file}` has this name too"),
+                "rename the file: every file sees the trait by this name".to_string(),
+            )
+        };
+        let message = format!("`{}` is both a built-in trait and a module", name.text);
+        Some(
+            Diagnostic::error(message, name.span)
+                .with_label(label)
+                .with_help(help),
+        )
     }
 
     /// Records what the module name `name` stands for, for an editor. Only
@@ -2701,6 +2842,8 @@ impl<'a> Resolver<'a> {
         stdlib: bool,
     ) -> DefId {
         let id = self.res.file_names.len() as u32;
+        let native = (crate::native::package_of(&text).map(str::to_string))
+            .filter(|_| !stdlib && self.loader.is_native(path));
         let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
@@ -2830,6 +2973,7 @@ impl<'a> Resolver<'a> {
             file,
             module: parsed.module,
             def,
+            native,
         });
         if let Some((test_id, test_file, module)) = tests {
             let comments = hex_syntax::lex(&test_file).comments;
@@ -2870,6 +3014,7 @@ impl<'a> Resolver<'a> {
                 file: test_file,
                 module,
                 def,
+                native: None,
             });
         }
         if !path.is_empty() {
@@ -2953,6 +3098,7 @@ impl<'a> Resolver<'a> {
                 items: found.items,
             },
             def,
+            native: None,
         });
     }
 
@@ -3378,7 +3524,16 @@ impl<'a> Resolver<'a> {
                 // D368).
                 for view in item.type_views() {
                     if let ItemKind::Type(type_item) = &view.kind {
+                        // An argument of an attribute may name the type's
+                        // own `'a`.
+                        let params = (type_item.defs.iter().flat_map(|def| &def.params))
+                            .filter_map(|p| {
+                                Some((p.text.clone(), *self.res.bindings.get(&p.span)?))
+                            })
+                            .collect();
+                        self.type_vars = TypeVars::Implicit(params);
                         self.derive_names(&view, type_item);
+                        self.type_vars = TypeVars::Implicit(Vec::new());
                         self.derived_values(&view, type_item);
                     }
                 }
@@ -3734,11 +3889,41 @@ impl<'a> Resolver<'a> {
                 if self.file == 0 {
                     self.res.short_attributes.insert(name.span, id);
                 }
+            } else if owners.is_empty() {
+                self.late_attributes.push(LateAttribute {
+                    derives: (deriving_paths(&item.decorators))
+                        .filter_map(|path| {
+                            Some((*self.res.derive_uses.get(&path.span)?, path.span))
+                        })
+                        .collect(),
+                    name: name.clone(),
+                    span: decorator.span,
+                    root: self.file == 0,
+                });
             }
             if user && !builtin {
                 self.attribute_args(decorator);
             }
         }
+    }
+
+    /// What was resolved, once every file is read: the derives written in
+    /// Hex are all known then, so each short attribute that had no owner
+    /// where its type is gets the one the checker will find.
+    fn done(mut self) -> Resolution {
+        for late in std::mem::take(&mut self.late_attributes) {
+            let derives: Vec<_> = (late.derives.iter())
+                .filter_map(|(id, at)| Some((*id, self.res.derive_of(*id)?, *at)))
+                .collect();
+            let owners = self.res.short_owners(&derives, &late.name.text);
+            if let [(id, _, _)] = owners[..] {
+                self.res.attribute_uses.insert(late.span, id);
+                if late.root {
+                    self.res.short_attributes.insert(late.name.span, id);
+                }
+            }
+        }
+        self.res
     }
 
     /// The arguments of an attribute of a derive written in Hex, which is
@@ -4232,10 +4417,11 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 let scope = self.scope();
-                scope.names(ns).push((name, id));
                 if !include {
-                    scope.opened_names.insert(id, seq);
+                    let at = scope.names(ns).len();
+                    scope.opened_names.insert((ns, at), seq);
                 }
+                scope.names(ns).push((name, id));
             }
         }
     }
@@ -4466,12 +4652,7 @@ impl<'a> Resolver<'a> {
     /// with its operations as members, as a module has, and its own type
     /// variables: its parameters and `self`. The checker checks the rest.
     fn trait_item(&mut self, name: &Name, params: &[Name], members: &[Item]) {
-        let earlier = self
-            .scope()
-            .modules
-            .iter()
-            .find(|(n, _)| *n == name.text)
-            .map(|(_, id)| *id);
+        let earlier = self.scope().own(Ns::Module, &name.text);
         let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
         if let Some(first) = earlier {
             let text = &name.text;
@@ -4762,7 +4943,7 @@ impl<'a> Resolver<'a> {
     /// Resolves a local `let` (D220): a type variable its annotations name
     /// first is its own, and goes out of scope after it; one an enclosing
     /// annotation named is the enclosing one's.
-    fn local_type_vars(&mut self, resolve: impl FnOnce(&mut Self)) {
+    fn local_type_vars(&mut self, value: Span, resolve: impl FnOnce(&mut Self)) {
         let known = match &self.type_vars {
             TypeVars::Declared(vars) | TypeVars::Implicit(vars) => vars.len(),
         };
@@ -4771,7 +4952,7 @@ impl<'a> Resolver<'a> {
             let own: Vec<(String, DefId)> = vars.drain(known.min(vars.len())..).collect();
             self.res
                 .local_type_vars
-                .extend(own.into_iter().map(|(_, id)| id));
+                .extend(own.into_iter().map(|(_, id)| (id, value)));
         }
     }
 
@@ -4806,9 +4987,13 @@ impl<'a> Resolver<'a> {
         for stmt in stmts {
             match &stmt.kind {
                 StmtKind::Let(binding) => {
-                    self.local_type_vars(|r| r.let_binding(binding, false, None))
+                    let value = binding.value.span;
+                    self.local_type_vars(value, |r| r.let_binding(binding, false, None))
                 }
-                StmtKind::LetRec(bindings) => self.local_type_vars(|r| r.let_rec(bindings, false)),
+                StmtKind::LetRec(bindings) => {
+                    let value = bindings[0].value.span;
+                    self.local_type_vars(value, |r| r.let_rec(bindings, false))
+                }
                 StmtKind::Open(path) => self.open(path, false),
                 StmtKind::Expr(e) => self.expr(e),
             }
@@ -5016,16 +5201,22 @@ impl<'a> Resolver<'a> {
         for alternative in rest {
             let mut other = Binder::default();
             self.pattern(alternative, mutable, top_level, &mut other);
-            for (name, _, span) in &other.names {
+            // This occurrence binds the same variable as the first
+            // alternative's, and so do those of an or-pattern inside this
+            // one that bind the same as it.
+            let mut same: Vec<(Span, DefId)> = Vec::new();
+            for (name, id, span) in &other.names {
                 match first_names.iter().find(|(n, ..)| n == name) {
-                    // This occurrence binds the same variable as the first
-                    // alternative's.
                     Some((_, first_id, _)) => {
-                        self.res.bindings.insert(*span, *first_id);
+                        same.push((*span, *first_id));
+                        let later = other.later.iter().filter(|(_, of)| of == id);
+                        same.extend(later.map(|(span, _)| (*span, *first_id)));
                     }
                     None => self.missing_in_alternative(name, *span, first.span),
                 }
             }
+            self.res.bindings.extend(same.iter().copied());
+            binder.later.extend(same);
             for (name, _, span) in &first_names {
                 if !other.names.iter().any(|(n, ..)| n == name) {
                     self.missing_in_alternative(name, *span, alternative.span);
@@ -5175,13 +5366,21 @@ fn closes_function(file: &SourceFile, from: u32, to: u32) -> bool {
 /// Whether `binding` binds a function, as in `let f = x => ...`.
 /// The constructors among `found` that an `open` of `scope` brought, and
 /// the path of the last such `open`, when there are any (T449).
-fn shadowed_by(scope: &Scope, found: &[DefId]) -> Option<(Vec<DefId>, OpenPath)> {
-    let opened: Vec<DefId> = (found.iter().copied())
-        .filter(|id| scope.opened_names.contains_key(id))
+fn shadowed_by(scope: &Scope, found: &[(DefId, Option<u32>)]) -> Option<(Vec<DefId>, OpenPath)> {
+    let own = |id: DefId| found.iter().any(|&(i, opened)| i == id && opened.is_none());
+    let hidden: Vec<(DefId, u32)> = (found.iter())
+        .filter_map(|&(id, opened)| Some((id, opened?)))
+        .filter(|(id, _)| !own(*id))
         .collect();
-    let last = opened.iter().map(|id| scope.opened_names[id]).max()?;
+    let last = hidden.iter().map(|(_, open)| *open).max()?;
     let path = scope.open_paths.get(last as usize - 1)?.clone();
-    Some((opened, path))
+    let mut ids: Vec<DefId> = Vec::new();
+    for (id, _) in hidden {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some((ids, path))
 }
 
 fn is_function(binding: &Let) -> bool {
@@ -5189,7 +5388,7 @@ fn is_function(binding: &Let) -> bool {
 }
 
 /// The names a pattern binds, in order.
-fn pattern_names(pattern: &Pattern) -> Vec<Name> {
+pub(crate) fn pattern_names(pattern: &Pattern) -> Vec<Name> {
     let mut names = Vec::new();
     collect_names(pattern, &mut names);
     names

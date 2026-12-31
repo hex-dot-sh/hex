@@ -24,10 +24,15 @@ use std::time::{Duration, Instant};
 use mio::net::{TcpListener, TcpStream, UdpSocket};
 use mio::Interest;
 
-use crate::object::{alloc_heap, hex_dec, hex_inc, Header, RELEASE};
-use crate::reactor::{register, Registration, Wait};
+use crate::gate::Gate;
+use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
-use crate::unwind::{enter, take_failure, Entry};
+use crate::system::make_socket;
+use crate::task::charge_io;
+use crate::unwind::take_failure;
+use crate::value::{
+    abi, blob, holding, text, texts, Array, Blob, Call, Func, Holding, Own, Shared, Text,
+};
 
 /// Worked.
 pub(crate) const OK: i64 = 0;
@@ -59,6 +64,12 @@ pub(crate) fn set_last(code: i64, message: String) {
 
 pub(crate) fn ok() {
     set_last(OK, String::new());
+}
+
+/// The outcome of the last call, as [`set_last`] took it.
+#[inline(never)]
+pub(crate) fn last() -> (i64, String) {
+    LAST.with(|l| l.borrow().clone())
 }
 
 /// Records `error` from `call` on `address`, as Node writes it.
@@ -117,17 +128,28 @@ pub(crate) fn record_wait(call: &str, wait: Wait, address: &str) {
     }
 }
 
-pub(crate) fn text(s: &str) -> *mut Header {
-    crate::string::string_of(s.as_bytes())
+/// The address without its port, as Node writes it: with its interface when
+/// it is of one network only (`fe80::1%en0`), as nothing could be sent to it
+/// otherwise.
+pub(crate) fn host_of(addr: &SocketAddr) -> String {
+    match addr {
+        SocketAddr::V6(v6) if v6.scope_id() != 0 && of_one_network(v6.ip()) => {
+            format!("{}%{}", v6.ip(), crate::system::interface(v6.scope_id()))
+        }
+        _ => addr.ip().to_string(),
+    }
 }
 
-pub(crate) unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
-    std::str::from_utf8_unchecked(crate::string::bytes(s))
+/// Whether `ip` says nothing without the network it is of: `fe80::1`, and
+/// the groups of one machine or one link, such as `ff02::1`.
+fn of_one_network(ip: &std::net::Ipv6Addr) -> bool {
+    let [first, ..] = ip.segments();
+    ip.is_unicast_link_local() || matches!(first & 0xff0f, 0xff01 | 0xff02)
 }
 
 /// How Node writes an address and port: `127.0.0.1:80`, `::1:80`.
 pub(crate) fn shown(addr: &SocketAddr) -> String {
-    format!("{}:{}", addr.ip(), addr.port())
+    format!("{}:{}", host_of(addr), addr.port())
 }
 
 /// No deadline.
@@ -159,98 +181,67 @@ pub(crate) fn wait_for(registration: &Registration, read: bool, deadline: Option
     }
 }
 
-/// Writing to a socket the peer closed must give `EPIPE`, not end the
-/// program, as in Node.
-///
-/// Windows has no such signal.
-#[cfg(windows)]
-pub(crate) fn ignore_sigpipe() {}
-
-/// Writing to a socket the peer closed must give `EPIPE`, not end the
-/// program, as in Node.
-#[cfg(unix)]
-pub(crate) fn ignore_sigpipe() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    // SAFETY: setting a signal's disposition to ignore.
-    ONCE.call_once(|| unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-    });
-}
-
-/// The addresses of `host` and `port`, from the system's resolver, as a
-/// blocking call; a failure is recorded as Node's `ENOTFOUND`.
-pub(crate) fn resolve(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+/// The addresses of `host` and `port`: an address is its own, and a name is
+/// asked of the system's resolver, as a blocking call. On failure, records it
+/// as Node's `ENOTFOUND` and gives `None`, or the wait that stopped it:
+/// `deadline` ends the wait until it is this call's turn; the resolver takes
+/// as long as it takes.
+pub(crate) fn resolve_until(
+    host: &str,
+    port: u16,
+    deadline: Option<Instant>,
+) -> Result<Vec<SocketAddr>, Option<Wait>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
     let name = host.to_string();
-    let found = crate::blocking::blocking(move || {
+    let found = crate::blocking::blocking_until(deadline, move || {
         (name.as_str(), port)
             .to_socket_addrs()
             .map(|addrs| addrs.collect::<Vec<_>>())
     });
     match found {
-        Ok(addrs) if !addrs.is_empty() => Some(addrs),
+        Err(wait) => Err(Some(wait)),
+        Ok(Ok(addrs)) if !addrs.is_empty() => Ok(addrs),
         _ => {
             set_last(NOT_FOUND, format!("getaddrinfo ENOTFOUND {host}"));
-            None
+            Err(None)
         }
     }
 }
 
-/// An object holding `inner`, which its drop function `drop` frees.
-pub(crate) fn handle<T>(
-    inner: Arc<T>,
-    drop: unsafe extern "C" fn(*mut Header, u64),
-) -> *mut Header {
-    #[repr(C)]
-    struct Handle {
-        header: Header,
-        inner: *const (),
-    }
-    // SAFETY: the size of a `Handle`, whose drop function frees `inner`.
-    unsafe {
-        let object = alloc_heap(std::mem::size_of::<Handle>() as u64, Some(drop));
-        (&raw mut (*object.cast::<Handle>()).inner).write(Arc::into_raw(inner).cast());
-        object
-    }
-}
-
-/// The `T` of a handle, which stays alive while the caller holds it.
-///
-/// # Safety
-///
-/// `object` must be a live handle made with a `T`.
-pub(crate) unsafe fn inner_of<T>(object: *const Header) -> Arc<T> {
-    let raw = object.cast::<u8>().add(std::mem::size_of::<Header>()) as *const *const T;
-    let raw = raw.read();
-    Arc::increment_strong_count(raw);
-    Arc::from_raw(raw)
-}
-
-/// Frees the `T` of a handle.
-///
-/// # Safety
-///
-/// `object` must be a handle made with a `T`, being freed.
-pub(crate) unsafe fn release<T>(object: *mut Header, mode: u64) {
-    if mode == RELEASE {
-        let raw = object.cast::<u8>().add(std::mem::size_of::<Header>()) as *const *const T;
-        drop(Arc::from_raw(raw.read()));
-    }
+/// [`resolve_until`], with a wait that stopped it recorded too.
+fn resolve(host: &str, port: u16, deadline: Option<Instant>) -> Option<Vec<SocketAddr>> {
+    resolve_until(host, port, deadline)
+        .map_err(|wait| {
+            if let Some(wait) = wait {
+                record_wait("getaddrinfo", wait, host);
+            }
+        })
+        .ok()
 }
 
 /// A listening TCP server, or the empty one a failed `listen` gives.
-pub(crate) struct Server {
-    // Dropped first: the reactor stops reporting before the socket closes.
+pub struct Server {
     registration: Option<Registration>,
     listener: Option<TcpListener>,
     local: Option<SocketAddr>,
+    /// Held by the task that accepts, see [`accept_in_turn`].
+    turn: Gate,
 }
 
-unsafe extern "C" fn drop_server(object: *mut Header, mode: u64) {
-    release::<Server>(object, mode);
+impl Drop for Server {
+    fn drop(&mut self) {
+        // The reactor stops reporting before the socket closes.
+        drop(self.registration.take());
+        if let Some(listener) = self.listener.take() {
+            crate::system::close_listener(listener);
+        }
+    }
 }
 
 /// A TCP connection, or the empty one a failed call gives.
-pub(crate) struct Socket {
+pub struct Socket {
     pub(crate) registration: Option<Registration>,
     pub(crate) stream: Option<TcpStream>,
     pub(crate) local: Option<SocketAddr>,
@@ -259,10 +250,6 @@ pub(crate) struct Socket {
     pub(crate) timeout: AtomicI64,
     pub(crate) reading: AtomicBool,
     pub(crate) writing: AtomicBool,
-}
-
-pub(crate) unsafe extern "C" fn drop_socket(object: *mut Header, mode: u64) {
-    release::<Socket>(object, mode);
 }
 
 impl Socket {
@@ -303,14 +290,19 @@ pub(crate) struct Busy<'a>(&'a AtomicBool);
 
 impl<'a> Busy<'a> {
     pub(crate) fn take(flag: &'a AtomicBool, call: &str) -> Option<Busy<'a>> {
-        if flag.swap(true, Ordering::AcqRel) {
+        let taken = Busy::try_take(flag);
+        if taken.is_none() {
             set_last(
                 OTHER,
                 format!("{call} EBUSY: another task is already doing this on the socket"),
             );
-            return None;
         }
-        Some(Busy(flag))
+        taken
+    }
+
+    /// [`Busy::take`] for a caller that does something else instead.
+    pub(crate) fn try_take(flag: &'a AtomicBool) -> Option<Busy<'a>> {
+        (!flag.swap(true, Ordering::AcqRel)).then(|| Busy(flag))
     }
 }
 
@@ -322,24 +314,17 @@ impl Drop for Busy<'_> {
 
 /// Listens on `host` (every address when empty, as Node's `::`) and
 /// `port`; 0 picks a free port.
-///
-/// # Safety
-///
-/// `host` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_listen(host: *const Header, port: i64) -> *mut Header {
-    ignore_sigpipe();
+#[abi]
+pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
+    crate::system::ignore_sigpipe();
     let empty = || {
-        handle(
-            Arc::new(Server {
-                registration: None,
-                listener: None,
-                local: None,
-            }),
-            drop_server,
-        )
+        holding(Arc::new(Server {
+            registration: None,
+            listener: None,
+            local: None,
+            turn: Gate::default(),
+        }))
     };
-    let host = str_of(&host).to_string();
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("listen ERR_SOCKET_BAD_PORT {port}"));
         return empty();
@@ -347,10 +332,10 @@ pub unsafe extern "C" fn hex_net_listen(host: *const Header, port: i64) -> *mut 
     let bound = if host.is_empty() {
         crate::http::listen_any(port)
     } else {
-        let Some(addrs) = resolve(&host, port) else {
+        let Some(addrs) = resolve(host, port, None) else {
             return empty();
         };
-        TcpListener::bind(addrs[0])
+        make_socket(|| TcpListener::bind(addrs[0]))
     };
     let place = if host.is_empty() {
         format!(":::{port}")
@@ -372,56 +357,40 @@ pub unsafe extern "C" fn hex_net_listen(host: *const Header, port: i64) -> *mut 
         }
     };
     ok();
-    handle(
-        Arc::new(Server {
-            local: listener.local_addr().ok(),
-            registration: Some(registration),
-            listener: Some(listener),
-        }),
-        drop_server,
-    )
+    holding(Arc::new(Server {
+        local: listener.local_addr().ok(),
+        registration: Some(registration),
+        listener: Some(listener),
+        turn: Gate::default(),
+    }))
 }
 
 /// The address `server` listens on, as text (`::` for every address).
-///
-/// # Safety
-///
-/// `server` must be a live server.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_server_host(server: *const Header) -> *mut Header {
-    let server = inner_of::<Server>(server);
-    text(&server.local.map(|a| a.ip().to_string()).unwrap_or_default())
+#[abi]
+pub fn hex_net_server_host(server: &Arc<Server>) -> Own<Text> {
+    text(&server.local.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The port `server` listens on.
-///
-/// # Safety
-///
-/// `server` must be a live server.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_server_port(server: *const Header) -> i64 {
-    let server = inner_of::<Server>(server);
+#[abi]
+pub fn hex_net_server_port(server: &Arc<Server>) -> i64 {
     server.local.map_or(0, |a| a.port() as i64)
 }
 
-/// The next connection to `server`, waiting for one.
-///
-/// # Safety
-///
-/// `server` must be a live server.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_accept(server: *const Header) -> *mut Header {
-    let server = inner_of::<Server>(server);
-    let empty = || handle(Arc::new(Socket::empty()), drop_socket);
+/// The next connection to `server`, waiting for one. Several tasks may wait:
+/// each connection goes to one of them.
+#[abi]
+pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
+    let empty = || holding(Arc::new(Socket::empty()));
     let (Some(listener), Some(registration)) = (&server.listener, &server.registration) else {
         set_last(OTHER, "accept EBADF".to_string());
         return empty();
     };
     loop {
-        match accept_one(listener, registration, forever()) {
+        match accept_one(&server.turn, listener, registration) {
             Ok(Some(socket)) => {
                 ok();
-                return handle(Arc::new(socket), drop_socket);
+                return holding(Arc::new(socket));
             }
             Ok(None) => {}
             Err(wait) => {
@@ -433,28 +402,50 @@ pub unsafe extern "C" fn hex_net_accept(server: *const Header) -> *mut Header {
 }
 
 /// One connection, or `None` for a failure worth trying again after.
-pub(crate) fn accept_one(
+fn accept_one(
+    turn: &Gate,
     listener: &TcpListener,
     registration: &Registration,
-    deadline: Option<Instant>,
 ) -> Result<Option<Socket>, Wait> {
-    match listener.accept() {
-        Ok((stream, _)) => Ok(Socket::open(stream).ok()),
-        Err(e) if e.kind() == ErrorKind::WouldBlock => {
-            match wait_for(registration, true, deadline) {
-                Wait::Ready => Ok(None),
-                wait => Err(wait),
+    let accepted = accept_in_turn(turn, registration, || make_socket(|| listener.accept()))?;
+    Ok(accepted.and_then(|(stream, _)| Socket::open(stream).ok()))
+}
+
+/// What `accept` gives once there is a connection, or `None` for a failure
+/// worth trying again after.
+///
+/// A registration wakes one task. So of the tasks that accept on one server
+/// one at a time does it, which holds `turn`, and the others wait for that.
+/// The next one tries before it waits: what came while the one before it was
+/// taking its connection, or giving up, is there for it.
+fn accept_in_turn<T>(
+    turn: &Gate,
+    registration: &Registration,
+    accept: impl Fn() -> io::Result<T>,
+) -> Result<Option<T>, Wait> {
+    let Some(_held) = turn.enter() else {
+        return Err(Wait::Cancelled);
+    };
+    loop {
+        let accepted = accept();
+        charge_io(0);
+        match accepted {
+            Ok(accepted) => return Ok(Some(accepted)),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                match wait_for(registration, true, forever()) {
+                    Wait::Ready => {}
+                    wait => return Err(wait),
+                }
             }
-        }
-        Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
-        Err(e) if e.kind() == ErrorKind::ConnectionAborted => Ok(None),
-        // Out of descriptors: again once a connection closes, or after a
-        // second (R10).
-        Err(_) => {
-            if crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
-                Ok(None)
-            } else {
-                Err(Wait::Cancelled)
+            Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::ConnectionAborted => return Ok(None),
+            // Out of descriptors: again once a connection closes, or after a
+            // second (R10).
+            Err(_) => {
+                return match crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                    true => Ok(None),
+                    false => Err(Wait::Cancelled),
+                }
             }
         }
     }
@@ -471,6 +462,23 @@ struct Serving {
     work: Cancel,
     stopping: AtomicBool,
     open: AtomicUsize,
+}
+
+/// A connection the server waits for when it stops, until this is dropped:
+/// with the connection's task, also one that could not start.
+struct Open(Arc<Serving>);
+
+impl Open {
+    fn new(serving: &Arc<Serving>) -> Open {
+        serving.open.fetch_add(1, Ordering::AcqRel);
+        Open(serving.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Starts a graceful shutdown of every `Net.serve`; gives whether there
@@ -492,67 +500,47 @@ pub fn shutdown_all() -> bool {
     any
 }
 
-#[derive(Clone, Copy)]
-struct Closure(*mut Header, Entry);
-
-// SAFETY: the closure is shared (D41) before any other task gets it.
-unsafe impl Send for Closure {}
-unsafe impl Sync for Closure {}
+/// How long a server that stops waits for its open connections.
+const GRACE: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(10)
+};
 
 /// `Net.serve`: runs `closure` with each connection to `server`, each on a
 /// task of its own, until SIGTERM or SIGINT; then waits up to 10 s for
 /// open connections and cancels what is left. Takes over `server` and
 /// `closure`. Gives 0, or a status when the server cannot serve.
-///
-/// # Safety
-///
-/// `server` must be a live server, and `closure` a closure that `call`
-/// runs with one object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_serve(
-    server: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> i64 {
+#[abi]
+pub fn hex_net_serve(server: Own<Holding<Server>>, closure: Own<Func>, call: Call) -> i64 {
     serve_with(server, closure, call, |socket| {
-        Some(handle(Arc::new(socket), drop_socket))
+        Some(holding(Arc::new(socket)))
     })
 }
 
 /// `hex_net_serve`, where `open` turns each connection into the object the
 /// closure gets, on the connection's task; `None` drops the connection
 /// (`Tls.serve`, whose handshake failed).
-///
-/// # Safety
-///
-/// As for [`hex_net_serve`].
-pub(crate) unsafe fn serve_with(
-    server: *mut Header,
-    closure: *mut Header,
-    call: u64,
-    open: impl Fn(Socket) -> Option<*mut Header> + Clone + Send + 'static,
+pub(crate) fn serve_with<T: Send + Sync + 'static>(
+    server: Own<Holding<Server>>,
+    closure: Own<Func>,
+    call: Call,
+    open: impl Fn(Socket) -> Option<Own<Holding<T>>> + Clone + Send + 'static,
 ) -> i64 {
     crate::io::flush_stdout();
-    let inner = inner_of::<Server>(server);
-    hex_dec(server);
-    // Shared between the connection tasks (D41), out of any arena first.
-    let closure = {
-        let out = crate::arena::out_of_arenas(closure);
-        hex_dec(closure);
-        crate::object::hex_share(out);
-        out
-    };
-    let call: Entry = std::mem::transmute::<u64, Entry>(call);
-    let shared = Closure(closure, call);
+    let inner = server.held().clone();
+    drop(server);
+    let closure = Shared::new(closure, call);
     let (Some(listener), Some(registration)) = (&inner.listener, &inner.registration) else {
-        hex_dec(closure);
         set_last(OTHER, "accept EBADF".to_string());
         return OTHER;
     };
     crate::signal::install();
     let serving = Arc::new(Serving {
-        accept: Cancel::default(),
-        work: Cancel::default(),
+        // Inside the caller's scope: a server whose task is cancelled stops
+        // with its connections (D431).
+        accept: Cancel::inside(),
+        work: Cancel::inside(),
         stopping: AtomicBool::new(false),
         open: AtomicUsize::new(0),
     });
@@ -562,26 +550,30 @@ pub(crate) unsafe fn serve_with(
         all.push(Arc::downgrade(&serving));
     }
     serving.accept.run(|| loop {
-        // At the limit of connections, new ones wait in the kernel's
-        // backlog (D120, R10).
-        if !crate::conns::wait_for_room(false) {
+        // Connections may come without a pause.
+        if may_go_on(None) == Wait::Cancelled {
             break;
         }
-        match accept_one(listener, registration, forever()) {
+        // At the limit of connections, new ones wait in the kernel's
+        // backlog (D120, R10).
+        if !crate::conns::wait_for_room() {
+            break;
+        }
+        match accept_one(&inner.turn, listener, registration) {
             Ok(Some(socket)) => {
-                let serving = serving.clone();
+                let counted = Open::new(&serving);
                 let open = open.clone();
-                serving.open.fetch_add(1, Ordering::AcqRel);
+                // Its own reference: the connection may outlive the server's.
+                let closure = closure.clone();
                 let slot = crate::conns::open();
                 let spawned = crate::sched::spawn(move || {
                     let _slot = slot;
-                    serving.work.run(|| {
+                    counted.0.work.run(|| {
                         let peer = socket.peer_text();
                         if let Some(object) = open(socket) {
-                            connection(shared, object, peer);
+                            connection(&closure, object, peer);
                         }
                     });
-                    serving.open.fetch_sub(1, Ordering::AcqRel);
                 });
                 if spawned.is_err() {
                     // No memory for a task: the socket was dropped with it.
@@ -591,26 +583,20 @@ pub(crate) unsafe fn serve_with(
             Err(_) => break,
         }
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Also when no signal stopped it, but its task was cancelled.
+    serving.stopping.store(true, Ordering::Release);
+    let deadline = Instant::now() + GRACE;
     while serving.open.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
         crate::reactor::sleep(Duration::from_millis(10));
     }
     serving.work.cancel();
-    hex_dec(closure);
     ok();
     OK
 }
 
 /// Runs the closure for one connection; a panic is logged.
-fn connection(closure: Closure, object: *mut Header, peer: String) {
-    let Closure(closure, call) = closure;
-    // SAFETY: the call takes over a reference to the closure and to the
-    // socket.
-    let finished = unsafe {
-        hex_inc(closure);
-        enter(call, closure as usize, object as usize)
-    };
-    if finished.is_some() {
+fn connection<T>(closure: &Shared, object: Own<Holding<T>>, peer: String) {
+    if closure.run_with(object) {
         return;
     }
     let mut fields = vec![("remote", peer)];
@@ -625,30 +611,22 @@ fn connection(closure: Closure, object: *mut Header, peer: String) {
 
 /// A connection to `host` and `port`, trying each of its addresses in
 /// turn, each until `timeout` nanoseconds have passed (none for 0).
-///
-/// # Safety
-///
-/// `host` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_connect(
-    host: *const Header,
-    port: i64,
-    timeout: i64,
-) -> *mut Header {
-    let socket = connect_to(str_of(&host), port, timeout).unwrap_or_else(Socket::empty);
-    handle(Arc::new(socket), drop_socket)
+#[abi]
+pub fn hex_net_connect(host: &str, port: i64, timeout: i64) -> Own<Holding<Socket>> {
+    let socket = connect_to(host, port, timeout).unwrap_or_else(Socket::empty);
+    holding(Arc::new(socket))
 }
 
 /// A connection to `host` and `port`, trying each of its addresses in
 /// turn, each until `timeout` nanoseconds have passed (none for 0); `None`
 /// once the failure is recorded.
 pub(crate) fn connect_to(host: &str, port: i64, timeout: i64) -> Option<Socket> {
-    ignore_sigpipe();
+    crate::system::ignore_sigpipe();
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("connect ERR_SOCKET_BAD_PORT {port}"));
         return None;
     };
-    let addrs = resolve(host, port)?;
+    let addrs = resolve(host, port, deadline_in(timeout))?;
     let deadline = deadline_in(timeout);
     for (i, addr) in addrs.iter().enumerate() {
         let last = i + 1 == addrs.len();
@@ -702,7 +680,7 @@ pub(crate) fn connect_one(
         record("connect", &error, &shown(&addr));
         None
     };
-    let stream = TcpStream::connect(addr).map_err(fail)?;
+    let stream = make_socket(|| TcpStream::connect(addr)).map_err(fail)?;
     let mut socket = Socket::open(stream).map_err(fail)?;
     let (peer, local) = {
         let registration = socket.registration.as_ref().expect("an open socket");
@@ -729,14 +707,9 @@ pub(crate) fn connect_one(
 
 /// Up to 64 KiB that `socket` received, waiting for some; empty with the
 /// status `END` at the end of the stream.
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_read(socket: *const Header) -> *mut Header {
-    let socket = inner_of::<Socket>(socket);
-    let none = || crate::bytes::hex_bytes_new(std::ptr::null(), 0);
+#[abi]
+pub fn hex_net_read(socket: &Arc<Socket>) -> Own<Blob> {
+    let none = || blob(&[]);
     let (Some(mut stream), Some(registration)) = (socket.stream.as_ref(), &socket.registration)
     else {
         set_last(OTHER, "read EBADF".to_string());
@@ -748,14 +721,17 @@ pub unsafe extern "C" fn hex_net_read(socket: *const Header) -> *mut Header {
     let deadline = socket.deadline();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
-        match stream.read(&mut chunk) {
+        let read = stream.read(&mut chunk);
+        // Compiled code lets other tasks run once the budget is spent.
+        charge_io(*read.as_ref().unwrap_or(&0));
+        match read {
             Ok(0) => {
                 set_last(END, String::new());
                 return none();
             }
             Ok(n) => {
                 ok();
-                return crate::bytes::hex_bytes_new(chunk.as_ptr(), n as u64);
+                return blob(&chunk[..n]);
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 match wait_for(registration, true, deadline) {
@@ -776,13 +752,8 @@ pub unsafe extern "C" fn hex_net_read(socket: *const Header) -> *mut Header {
 }
 
 /// Writes all of `data` to `socket`, waiting as it must.
-///
-/// # Safety
-///
-/// `socket` must be a live socket and `data` live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_write(socket: *const Header, data: *const Header) {
-    let socket = inner_of::<Socket>(socket);
+#[abi]
+pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
     let (Some(mut stream), Some(registration)) = (socket.stream.as_ref(), &socket.registration)
     else {
         set_last(OTHER, "write EBADF".to_string());
@@ -792,9 +763,11 @@ pub unsafe extern "C" fn hex_net_write(socket: *const Header, data: *const Heade
         return;
     };
     let deadline = socket.deadline();
-    let mut rest = crate::bytes::bytes(data);
+    let mut rest = data;
     while !rest.is_empty() {
-        match stream.write(rest) {
+        let wrote = stream.write(rest);
+        charge_io(*wrote.as_ref().unwrap_or(&0));
+        match wrote {
             Ok(0) => {
                 record(
                     "write",
@@ -803,7 +776,17 @@ pub unsafe extern "C" fn hex_net_write(socket: *const Header, data: *const Heade
                 );
                 return;
             }
-            Ok(n) => rest = &rest[n..],
+            Ok(n) if n < rest.len() => {
+                rest = &rest[n..];
+                match may_go_on(deadline) {
+                    Wait::Ready => {}
+                    wait => {
+                        record_wait("write", wait, &socket.peer_text());
+                        return;
+                    }
+                }
+            }
+            Ok(_) => break,
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 match wait_for(registration, false, deadline) {
                     Wait::Ready => {}
@@ -825,160 +808,88 @@ pub unsafe extern "C" fn hex_net_write(socket: *const Header, data: *const Heade
 
 /// Stops writing to `socket`: the peer reads the end of the stream, and
 /// can still send (Node's `socket.end()`).
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_end(socket: *const Header) {
-    let socket = inner_of::<Socket>(socket);
+#[abi]
+pub fn hex_net_end(socket: &Arc<Socket>) {
     if let Some(stream) = &socket.stream {
         let _ = stream.shutdown(Shutdown::Write);
     }
 }
 
 /// The remote (`remote`) or local address of `socket`, as text.
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_socket_host(socket: *const Header, remote: bool) -> *mut Header {
-    let socket = inner_of::<Socket>(socket);
+#[abi]
+pub fn hex_net_socket_host(socket: &Arc<Socket>, remote: bool) -> Own<Text> {
     let addr = if remote { socket.peer } else { socket.local };
-    text(&addr.map(|a| a.ip().to_string()).unwrap_or_default())
+    text(&addr.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The remote (`remote`) or local port of `socket`.
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_socket_port(socket: *const Header, remote: bool) -> i64 {
-    let socket = inner_of::<Socket>(socket);
+#[abi]
+pub fn hex_net_socket_port(socket: &Arc<Socket>, remote: bool) -> i64 {
     let addr = if remote { socket.peer } else { socket.local };
     addr.map_or(0, |a| a.port() as i64)
 }
 
 /// `setTimeout`: a read or write of `socket` that waits longer than `ns`
 /// nanoseconds fails with `ETIMEDOUT`; 0 waits for ever.
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_set_timeout(socket: *const Header, ns: i64) {
-    inner_of::<Socket>(socket)
-        .timeout
-        .store(ns.max(0), Ordering::Release);
+#[abi]
+pub fn hex_net_set_timeout(socket: &Arc<Socket>, ns: i64) {
+    socket.timeout.store(ns.max(0), Ordering::Release);
 }
 
 /// `setNoDelay`: whether small writes go out at once (no Nagle).
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_set_no_delay(socket: *const Header, on: bool) {
-    if let Some(stream) = &inner_of::<Socket>(socket).stream {
+#[abi]
+pub fn hex_net_set_no_delay(socket: &Arc<Socket>, on: bool) {
+    if let Some(stream) = &socket.stream {
         let _ = stream.set_nodelay(on);
     }
 }
 
 /// `setKeepAlive`: TCP keep-alive probes, the first after `delay_ns`
 /// nanoseconds idle when it is more than 0.
-///
-/// # Safety
-///
-/// `socket` must be a live socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_net_set_keep_alive(socket: *const Header, on: bool, delay_ns: i64) {
-    let socket = inner_of::<Socket>(socket);
+#[abi]
+pub fn hex_net_set_keep_alive(socket: &Arc<Socket>, on: bool, delay_ns: i64) {
     let Some(stream) = &socket.stream else {
         return;
     };
-    set_keep_alive(stream, on, delay_ns);
-}
-
-#[cfg(windows)]
-fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
-    use std::os::windows::io::AsRawSocket;
     let seconds = (on && delay_ns > 0).then(|| (delay_ns / 1_000_000_000).max(1) as i32);
-    crate::windows::socket::keep_alive(stream.as_raw_socket(), on, seconds);
-}
-
-#[cfg(unix)]
-fn set_keep_alive(stream: &TcpStream, on: bool, delay_ns: i64) {
-    use std::os::fd::AsRawFd;
-    let fd = stream.as_raw_fd();
-    let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| {
-        // SAFETY: an int option on the socket of a live stream.
-        unsafe {
-            libc::setsockopt(
-                fd,
-                level,
-                name,
-                (&raw const value).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            )
-        };
-    };
-    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, on as libc::c_int);
-    if on && delay_ns > 0 {
-        let seconds = (delay_ns / 1_000_000_000).max(1) as libc::c_int;
-        #[cfg(target_os = "macos")]
-        set(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, seconds);
-        #[cfg(not(target_os = "macos"))]
-        set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, seconds);
-    }
+    crate::system::keep_alive(stream, on, seconds);
 }
 
 /// How the last `Net`, `Dns` or `Dgram` call went.
-#[no_mangle]
-pub extern "C" fn hex_net_status() -> i64 {
+#[abi]
+pub fn hex_net_status() -> i64 {
     LAST.with(|l| l.borrow().0)
 }
 
 /// Node's message for the last call that failed.
-#[no_mangle]
-pub extern "C" fn hex_net_problem() -> *mut Header {
+#[abi]
+pub fn hex_net_problem() -> Own<Text> {
     LAST.with(|l| text(&l.borrow().1))
 }
 
 /// `Dns.lookupAll`: the addresses of `host`, as text, in the order the
 /// system's resolver gives them, without repeats.
-///
-/// # Safety
-///
-/// `host` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dns_lookup(host: *const Header) -> *mut Header {
-    let host = str_of(&host).to_string();
+#[abi]
+pub fn hex_dns_lookup(host: &str) -> Own<Array<Text>> {
     let mut found: Vec<String> = Vec::new();
-    if let Some(addrs) = resolve(&host, 0) {
+    if let Some(addrs) = resolve(host, 0, None) {
         for addr in addrs {
-            let ip = addr.ip().to_string();
+            let ip = host_of(&addr);
             if !found.contains(&ip) {
                 found.push(ip);
             }
         }
         ok();
     }
-    let texts: Vec<*mut Header> = found.iter().map(|s| text(s)).collect();
-    crate::array::of_objects(&texts)
+    texts(found.iter().map(String::as_str))
 }
 
 /// A UDP socket: its family, and once bound, the socket.
-struct Datagram {
+pub struct Datagram {
     v6: bool,
     bound: OnceLock<(UdpSocket, Registration)>,
     receiving: AtomicBool,
     sending: AtomicBool,
-}
-
-unsafe extern "C" fn drop_datagram(object: *mut Header, mode: u64) {
-    release::<Datagram>(object, mode);
 }
 
 impl Datagram {
@@ -997,7 +908,7 @@ impl Datagram {
             set_last(OTHER, format!("{call} ERR_SOCKET_ALREADY_BOUND"));
             return None;
         }
-        let made = UdpSocket::bind(addr).and_then(|mut socket| {
+        let made = make_socket(|| UdpSocket::bind(addr)).and_then(|mut socket| {
             let registration = register(&mut socket, Interest::READABLE | Interest::WRITABLE)?;
             Ok((socket, registration))
         });
@@ -1024,7 +935,7 @@ impl Datagram {
         } else {
             host
         };
-        let addrs = resolve(host, port)?;
+        let addrs = resolve(host, port, None)?;
         let found = addrs.into_iter().find(|a| a.is_ipv6() == self.v6);
         if found.is_none() {
             set_last(NOT_FOUND, format!("getaddrinfo ENOTFOUND {host}"));
@@ -1035,29 +946,20 @@ impl Datagram {
 
 /// `Dgram.createSocket`: a UDP socket of IPv6 (`v6`) or IPv4, not bound
 /// yet.
-#[no_mangle]
-pub extern "C" fn hex_dgram_create(v6: bool) -> *mut Header {
-    ignore_sigpipe();
-    handle(
-        Arc::new(Datagram {
-            v6,
-            bound: OnceLock::new(),
-            receiving: AtomicBool::new(false),
-            sending: AtomicBool::new(false),
-        }),
-        drop_datagram,
-    )
+#[abi]
+pub fn hex_dgram_create(v6: bool) -> Own<Holding<Datagram>> {
+    crate::system::ignore_sigpipe();
+    holding(Arc::new(Datagram {
+        v6,
+        bound: OnceLock::new(),
+        receiving: AtomicBool::new(false),
+        sending: AtomicBool::new(false),
+    }))
 }
 
 /// Binds `socket` to `host` (every address when empty) and `port`.
-///
-/// # Safety
-///
-/// `socket` must be a live UDP socket and `host` a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dgram_bind(socket: *const Header, host: *const Header, port: i64) {
-    let socket = inner_of::<Datagram>(socket);
-    let host = str_of(&host);
+#[abi]
+pub fn hex_dgram_bind(socket: &Arc<Datagram>, host: &str, port: i64) {
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("bind ERR_SOCKET_BAD_PORT {port}"));
         return;
@@ -1065,7 +967,7 @@ pub unsafe extern "C" fn hex_dgram_bind(socket: *const Header, host: *const Head
     let addr = if host.is_empty() {
         socket.any(port)
     } else {
-        let Some(addrs) = resolve(host, port) else {
+        let Some(addrs) = resolve(host, port, None) else {
             return;
         };
         addrs[0]
@@ -1077,24 +979,13 @@ pub unsafe extern "C" fn hex_dgram_bind(socket: *const Header, host: *const Head
 
 /// Sends `data` to `host` and `port`, binding `socket` to a free port
 /// first when it is not bound, as Node does.
-///
-/// # Safety
-///
-/// `socket` must be a live UDP socket, `data` live `bytes` and `host` a
-/// live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dgram_send(
-    socket: *const Header,
-    data: *const Header,
-    host: *const Header,
-    port: i64,
-) {
-    let socket = inner_of::<Datagram>(socket);
+#[abi]
+pub fn hex_dgram_send(socket: &Arc<Datagram>, data: &[u8], host: &str, port: i64) {
     let Ok(port) = u16::try_from(port) else {
         set_last(OTHER, format!("send ERR_SOCKET_BAD_PORT {port}"));
         return;
     };
-    let Some(target) = socket.target(str_of(&host), port) else {
+    let Some(target) = socket.target(host, port) else {
         return;
     };
     let pair = match socket.bound.get() {
@@ -1107,9 +998,11 @@ pub unsafe extern "C" fn hex_dgram_send(
     let Some(_busy) = Busy::take(&socket.sending, "send") else {
         return;
     };
-    let message = crate::bytes::bytes(data);
+    let message = data;
     loop {
-        match pair.0.send_to(message, target) {
+        let sent = pair.0.send_to(message, target);
+        charge_io(*sent.as_ref().unwrap_or(&0));
+        match sent {
             Ok(_) => {
                 ok();
                 return;
@@ -1143,16 +1036,12 @@ fn set_sender(addr: Option<SocketAddr>) {
 }
 
 /// The next datagram `socket` receives, waiting for one; who sent it is
-/// read right after with [`hex_dgram_sender_host`] and
+/// read right after with [`hex_dgram_sender_host`],
+/// [`hex_dgram_sender_family`] and
 /// [`hex_dgram_sender_port`].
-///
-/// # Safety
-///
-/// `socket` must be a live UDP socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dgram_receive(socket: *const Header) -> *mut Header {
-    let socket = inner_of::<Datagram>(socket);
-    let none = || crate::bytes::hex_bytes_new(std::ptr::null(), 0);
+#[abi]
+pub fn hex_dgram_receive(socket: &Arc<Datagram>) -> Own<Blob> {
+    let none = || blob(&[]);
     set_sender(None);
     let Some(pair) = socket.bound.get() else {
         set_last(OTHER, "recvmsg ERR_SOCKET_DGRAM_NOT_RUNNING".to_string());
@@ -1163,11 +1052,13 @@ pub unsafe extern "C" fn hex_dgram_receive(socket: *const Header) -> *mut Header
     };
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        match pair.0.recv_from(&mut buf) {
+        let received = pair.0.recv_from(&mut buf);
+        charge_io(received.as_ref().map_or(0, |(n, _)| *n));
+        match received {
             Ok((n, from)) => {
                 set_sender(Some(from));
                 ok();
-                return crate::bytes::hex_bytes_new(buf.as_ptr(), n as u64);
+                return blob(&buf[..n]);
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 match wait_for(&pair.1, true, forever()) {
@@ -1188,44 +1079,131 @@ pub unsafe extern "C" fn hex_dgram_receive(socket: *const Header) -> *mut Header
 }
 
 /// The address the last datagram came from, as text.
-#[no_mangle]
-pub extern "C" fn hex_dgram_sender_host() -> *mut Header {
-    SENDER.with(|s| text(&s.borrow().map(|a| a.ip().to_string()).unwrap_or_default()))
+#[abi]
+pub fn hex_dgram_sender_host() -> Own<Text> {
+    SENDER.with(|s| text(&s.borrow().map(|a| host_of(&a)).unwrap_or_default()))
+}
+
+/// The family of the address the last datagram came from: 4 or 6.
+#[abi]
+pub fn hex_dgram_sender_family() -> i64 {
+    SENDER.with(|s| {
+        if s.borrow().is_some_and(|a| a.is_ipv6()) {
+            6
+        } else {
+            4
+        }
+    })
 }
 
 /// The port the last datagram came from.
-#[no_mangle]
-pub extern "C" fn hex_dgram_sender_port() -> i64 {
+#[abi]
+pub fn hex_dgram_sender_port() -> i64 {
     SENDER.with(|s| s.borrow().map_or(0, |a| a.port() as i64))
 }
 
 /// The address `socket` is bound to, as text; empty when it is not.
-///
-/// # Safety
-///
-/// `socket` must be a live UDP socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dgram_host(socket: *const Header) -> *mut Header {
-    let socket = inner_of::<Datagram>(socket);
+#[abi]
+pub fn hex_dgram_host(socket: &Arc<Datagram>) -> Own<Text> {
     let local = socket.bound.get().and_then(|p| p.0.local_addr().ok());
-    text(&local.map(|a| a.ip().to_string()).unwrap_or_default())
+    text(&local.map(|a| host_of(&a)).unwrap_or_default())
 }
 
 /// The port `socket` is bound to; 0 when it is not.
-///
-/// # Safety
-///
-/// `socket` must be a live UDP socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_dgram_port(socket: *const Header) -> i64 {
-    let socket = inner_of::<Datagram>(socket);
+#[abi]
+pub fn hex_dgram_port(socket: &Arc<Datagram>) -> i64 {
     let local = socket.bound.get().and_then(|p| p.0.local_addr().ok());
     local.map_or(0, |a| a.port() as i64)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/net.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_of_one_network_says_which() {
+        let of = |ip: &str, scope| {
+            let ip = ip.parse().unwrap();
+            host_of(&std::net::SocketAddrV6::new(ip, 80, 0, scope).into())
+        };
+        assert_eq!(of("fe80::1", 0), "fe80::1");
+        assert_eq!(of("2001:db8::1", 1), "2001:db8::1");
+        // No interface has this number, and the system takes it as it is.
+        assert_eq!(of("fe80::1", 987_654), "fe80::1%987654");
+        // The first is the loopback one, `lo0` or `lo`, on Unix.
+        assert!(of("fe80::1", 1).starts_with("fe80::1%"));
+        // The groups of one machine and of one link, and one of any size.
+        assert!(of("ff01::1", 1).starts_with("ff01::1%"));
+        assert!(of("ff02::1", 1).starts_with("ff02::1%"));
+        assert_eq!(of("ff0e::1", 1), "ff0e::1");
+        #[cfg(unix)]
+        assert!(of("fe80::1", 1).starts_with("fe80::1%lo"));
+    }
+
+    /// A connection still being opened when the grace time ends, such as a
+    /// TLS handshake about to finish, calls the closure after the server
+    /// has given up its own reference.
+    #[test]
+    fn a_connection_that_outlives_the_server_keeps_the_closure() {
+        use crate::value::testing::closure;
+        let _lock = crate::object::test_lock();
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        crate::sched::run(2, || {
+            let server = hex_net_listen("127.0.0.1", 0);
+            let port = hex_net_server_port(server.held()) as u16;
+            let (run, call) = closure(|| CALLED.store(true, Ordering::Release));
+            let client = std::thread::spawn(move || {
+                std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()
+            });
+            let open = |socket| {
+                shutdown_all();
+                // Longer than the grace time, whatever is cancelled.
+                let until = Instant::now() + GRACE * 3;
+                while Instant::now() < until {
+                    crate::reactor::sleep(Duration::from_millis(10));
+                }
+                Some(holding(Arc::new(socket)))
+            };
+            assert_eq!(serve_with(server, run, call, open), OK);
+            drop(client.join().unwrap());
+        })
+        .unwrap();
+        assert!(CALLED.load(Ordering::Acquire));
+    }
+
+    /// A connection whose task cannot start, for want of memory, is not one
+    /// the server waits for when it stops.
+    #[test]
+    fn a_connection_that_cannot_start_is_not_waited_for() {
+        use crate::value::testing::closure;
+        let _lock = crate::object::test_lock();
+        static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+        // One worker, as the failure is asked for on its thread.
+        crate::sched::run(1, || {
+            let server = hex_net_listen("127.0.0.1", 0);
+            let port = hex_net_server_port(server.held()) as u16;
+            let (run, call) = closure(|| panic!("the connection's task started"));
+            let client = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                // Until the server drops the connection.
+                let _ = stream.read(&mut [0]);
+                let serving = SERVING.lock().unwrap().last().unwrap().upgrade().unwrap();
+                shutdown_all();
+                serving
+            });
+            crate::sched::FAIL_SPAWN.set(true);
+            assert_eq!(hex_net_serve(server, run, call), OK);
+            assert!(!crate::sched::FAIL_SPAWN.get(), "no task was refused");
+            let serving = client.join().unwrap();
+            LEFT.store(serving.open.load(Ordering::Acquire), Ordering::Release);
+        })
+        .unwrap();
+        assert_eq!(LEFT.load(Ordering::Acquire), 0);
+    }
 
     #[test]
     fn errors_read_as_node_writes_them() {

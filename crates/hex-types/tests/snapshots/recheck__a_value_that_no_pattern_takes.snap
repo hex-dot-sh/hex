@@ -1,0 +1,43 @@
+---
+source: crates/hex-types/tests/recheck.rs
+expression: "reports.join(\"\\n\")"
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:3:7
+  |
+3 |   let Red = c
+  |       ^^^ this pattern does not take `Blue`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:6:15
+  |
+6 | let second = ((Some(n), _): (option<int>, int)) => n
+  |               ^^^^^^^^^^^^ this pattern does not take `(None, _)`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:8:7
+  |
+8 |   for Some(x) in xs { Console.log(x) }
+  |       ^^^^^^^ this pattern does not take `None`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+  --> test.hex:10:45
+   |
+10 | let fourth = (r: result<int, color>) => try r catch {
+   |                                             ^ no case here takes `Blue`
+   |
+   = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+  --> test.hex:15:45
+   |
+15 | let fifth = (x: float, s: string) => switch (x, s) {
+   |                                             ^^^^^^ no case here takes `(_, _)`
+   |
+   = help: this is a bug in Hex, not in your program: please report it with the code that shows it

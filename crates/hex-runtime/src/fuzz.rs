@@ -1,15 +1,16 @@
 //! Inputs of fuzz targets (stdlib §7, D91, D124, T138), as Hypothesis
 //! makes them: every value is built from a sequence of choices, numbers
 //! that a [`Source`] draws at random or replays. Choice 0 always gives the
-//! simplest value (0, `false`, `""`, `[]`, `None`, the first case of a
-//! variant that needs no more of itself), and a smaller choice a simpler
-//! value, so an input that fails is shrunk by shortening and lowering its
-//! choices ([`shrink`]), whatever its types.
+//! simplest value (0, `false`, `""`, `[]`, `None`, the case of a variant
+//! that ends soonest), and a smaller choice a simpler value, so an input
+//! that fails is shrunk by shortening and lowering its choices
+//! ([`shrink`]), whatever its types.
 //!
-//! The values are written as JSON, as `@deriving(Json)` reads them, from
-//! the description of the target's parameters the compiler gives (see
-//! `hex-codegen/src/lower/fuzz.rs`): one text per parameter. That text is
-//! what the target runs on, and what `testdata/fuzz/` keeps (D124):
+//! The values are written as JSON, in the form of `@deriving(Json)` with
+//! each field by its own name, from the description of the target's
+//! parameters the compiler gives (see `hex-codegen/src/lower/fuzz.rs`):
+//! one text per parameter. That text is what the target runs on, and what
+//! `testdata/fuzz/` keeps (D124):
 //!
 //! ```text
 //! hex fuzz v1
@@ -22,8 +23,11 @@ use std::time::{Duration, Instant};
 /// The type of a value to generate.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    Int,
+    /// A whole number of so many bits, with a sign or without.
+    Int(u32, bool),
     Float,
+    F32,
+    Unit,
     Bool,
     Char,
     Str,
@@ -60,8 +64,8 @@ pub struct Case {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Def {
     Record(Vec<Field>),
-    /// The cases, and their order for choices: those that need no more of
-    /// the type first, so choice 0 ends a recursive value.
+    /// The cases, and their order for choices: those that end soonest
+    /// first, so choice 0 ends a recursive value.
     Variant(Vec<Case>, Vec<usize>),
 }
 
@@ -70,7 +74,14 @@ pub enum Def {
 pub struct Schema {
     pub args: Vec<Shape>,
     pub types: Vec<Def>,
+    /// How many of `types` lie inside each other in the smallest value of
+    /// each, or [`ENDLESS`].
+    heights: Vec<usize>,
 }
+
+/// The height of a type without a value, such as a record that holds
+/// itself.
+const ENDLESS: usize = usize::MAX;
 
 type Json = sonic_rs::Value;
 
@@ -78,8 +89,19 @@ fn shape_of(json: &Json) -> Result<Shape, String> {
     use sonic_rs::{JsonContainerTrait, JsonValueTrait};
     if let Some(name) = json.as_str() {
         return Ok(match name {
-            "int" => Shape::Int,
+            "int" | "i64" => Shape::Int(64, true),
+            "i8" => Shape::Int(8, true),
+            "i16" => Shape::Int(16, true),
+            "i32" => Shape::Int(32, true),
+            "i128" => Shape::Int(128, true),
+            "u8" => Shape::Int(8, false),
+            "u16" => Shape::Int(16, false),
+            "u32" => Shape::Int(32, false),
+            "u64" => Shape::Int(64, false),
+            "u128" => Shape::Int(128, false),
             "float" => Shape::Float,
+            "f32" => Shape::F32,
+            "unit" => Shape::Unit,
             "bool" => Shape::Bool,
             "char" => Shape::Char,
             "string" => Shape::Str,
@@ -128,13 +150,50 @@ fn fields_of(json: &Json) -> Result<Vec<Field>, String> {
         .collect()
 }
 
-/// Whether a value of `shape` always holds another of type `def`, so it
-/// cannot end a value of it (an `option` or `array` of it can be empty).
-fn needs(shape: &Shape, def: usize) -> bool {
+/// The height of the smallest value of `shape`, given those of the types
+/// (see [`Schema::heights`]). An `option` or an `array` can be empty.
+fn height(shape: &Shape, heights: &[usize]) -> usize {
     match shape {
-        Shape::Ref(n) => *n == def,
-        Shape::Tuple(items) => items.iter().any(|s| needs(s, def)),
-        _ => false,
+        Shape::Ref(n) => heights.get(*n).copied().unwrap_or(ENDLESS),
+        Shape::Tuple(items) => items.iter().map(|s| height(s, heights)).max().unwrap_or(0),
+        Shape::Result(ok, error) => height(ok, heights).min(height(error, heights)),
+        _ => 0,
+    }
+}
+
+fn fields_height(fields: &[Field], heights: &[usize]) -> usize {
+    let needed = fields.iter().filter(|f| !f.optional);
+    (needed.map(|f| height(&f.shape, heights)).max()).unwrap_or(0)
+}
+
+fn case_height(case: &Case, heights: &[usize]) -> usize {
+    match &case.payload {
+        Payload::None => 0,
+        Payload::One(shape) => height(shape, heights),
+        Payload::Many(shapes) => (shapes.iter().map(|s| height(s, heights)).max()).unwrap_or(0),
+        Payload::Record(fields) => fields_height(fields, heights),
+    }
+}
+
+/// The heights of `types`. Each round finds the types whose smallest value
+/// holds one type more, so one that is never found has no value.
+fn heights(types: &[Def]) -> Vec<usize> {
+    let mut heights = vec![ENDLESS; types.len()];
+    loop {
+        let mut found = heights.clone();
+        for (at, def) in types.iter().enumerate() {
+            let inside = match def {
+                Def::Record(fields) => fields_height(fields, &heights),
+                Def::Variant(cases, _) => (cases.iter().map(|c| case_height(c, &heights)))
+                    .min()
+                    .unwrap_or(ENDLESS),
+            };
+            found[at] = inside.saturating_add(1);
+        }
+        if found == heights {
+            return heights;
+        }
+        heights = found;
     }
 }
 
@@ -149,12 +208,7 @@ impl Schema {
             .map(shape_of)
             .collect::<Result<Vec<_>, _>>()?;
         let mut types = Vec::new();
-        for (n, def) in json["types"]
-            .as_array()
-            .ok_or("no types")?
-            .iter()
-            .enumerate()
-        {
+        for def in json["types"].as_array().ok_or("no types")?.iter() {
             if let Some(fields) = def.get("record") {
                 types.push(Def::Record(fields_of(fields)?));
                 continue;
@@ -187,20 +241,23 @@ impl Schema {
                     Ok(Case { name, payload })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let weight = |case: &Case| -> u8 {
-                let recursive = match &case.payload {
-                    Payload::None => false,
-                    Payload::One(s) => needs(s, n),
-                    Payload::Many(ss) => ss.iter().any(|s| needs(s, n)),
-                    Payload::Record(fs) => fs.iter().any(|f| !f.optional && needs(&f.shape, n)),
-                };
-                u8::from(recursive)
-            };
-            let mut order: Vec<usize> = (0..cases.len()).collect();
-            order.sort_by_key(|i| weight(&cases[*i]));
-            types.push(Def::Variant(cases, order));
+            types.push(Def::Variant(cases, Vec::new()));
         }
-        Ok(Schema { args, types })
+        let heights = heights(&types);
+        for def in &mut types {
+            if let Def::Variant(cases, order) = def {
+                *order = (0..cases.len()).collect();
+                order.sort_by_key(|i| case_height(&cases[*i], &heights));
+            }
+        }
+        if args.iter().any(|arg| height(arg, &heights) == ENDLESS) {
+            return Err("a value of a parameter's type never ends".to_string());
+        }
+        Ok(Schema {
+            args,
+            types,
+            heights,
+        })
     }
 }
 
@@ -373,14 +430,13 @@ impl Writer<'_> {
 
     fn value(&mut self, shape: &Shape, depth: usize, out: &mut String) {
         match shape {
-            Shape::Int => {
-                let c = self.source.draw(|r| match r.below(10) {
-                    0..=4 => zigzag(r.below(21) as i64 - 10),
-                    5..=7 => zigzag(r.below(2001) as i64 - 1000),
-                    8 => r.draw(),
-                    _ => zigzag([0, 1, -1, i64::MAX, i64::MIN][r.below(5) as usize]),
-                });
-                out.push_str(&unzigzag(c).to_string());
+            Shape::Int(bits, signed) => {
+                let text = self.whole(*bits, *signed);
+                // JSON has them as digits in a string, as `Json.Codec` does.
+                match bits {
+                    128 => json_string(out, &text),
+                    _ => out.push_str(&text),
+                }
             }
             Shape::Float => {
                 let c = self.source.draw(|r| match r.below(4) {
@@ -392,6 +448,14 @@ impl Writer<'_> {
                 let value = if c & 1 == 0 { n } else { n / 1024.0 };
                 out.push_str(&format!("{value:?}"));
             }
+            Shape::F32 => {
+                // The same numbers; `f32` has the nearest one it can hold.
+                let mut text = String::new();
+                self.value(&Shape::Float, depth, &mut text);
+                let value: f32 = text.parse().unwrap_or(0.0);
+                out.push_str(&format!("{value:?}"));
+            }
+            Shape::Unit => out.push_str("null"),
             Shape::Bool => {
                 let c = self.source.draw(|r| r.below(2));
                 out.push_str(if c == 0 { "false" } else { "true" });
@@ -448,7 +512,14 @@ impl Writer<'_> {
             }
             Shape::Result(ok, error) => {
                 let c = self.source.draw(|r| r.below(2));
-                let (tag, inner) = if c == 0 { ("Ok", ok) } else { ("Error", error) };
+                // Past the depth, and for a side without a value, the side
+                // that ends.
+                let heights = [ok, error].map(|s| height(s, &self.schema.heights));
+                let is_ok = match depth > DEEPEST || heights.contains(&ENDLESS) {
+                    true => heights[0] <= heights[1],
+                    false => c == 0,
+                };
+                let (tag, inner) = if is_ok { ("Ok", ok) } else { ("Error", error) };
                 out.push_str(&format!("{{\"tag\":\"{tag}\",\"value\":"));
                 self.value(inner, depth + 1, out);
                 out.push('}');
@@ -482,6 +553,36 @@ impl Writer<'_> {
                     }
                 }
             },
+        }
+    }
+
+    /// A whole number of `bits` bits, in digits. The choice is the number,
+    /// zigzagged when it has a sign, so 0, -1, 1, -2… or 0, 1, 2…; one of
+    /// 128 bits takes a choice more, for its upper half, before it.
+    fn whole(&mut self, bits: u32, signed: bool) -> String {
+        let upper = match bits {
+            128 => self.source.draw(|r| match r.below(4) {
+                0 | 1 => 0,
+                2 => r.draw() >> r.below(64),
+                _ => u64::MAX,
+            }),
+            _ => 0,
+        };
+        let lower = self.source.draw(|r| match (r.below(10), signed) {
+            (0..=4, true) => zigzag(r.below(21) as i64 - 10),
+            (5..=7, true) => zigzag(r.below(2001) as i64 - 1000),
+            (0..=4, false) => r.below(21),
+            (5..=7, false) => r.below(2001),
+            (8, _) => r.draw(),
+            // 0, 1, -1 and the ends of the range: the choices of `max`
+            // and `min` are the largest two.
+            _ => [0, 1, 2, u64::MAX, u64::MAX - 1][r.below(5) as usize],
+        });
+        let mask = u128::MAX >> (128 - bits);
+        let choice = ((u128::from(upper) << 64) | u128::from(lower)) & mask;
+        match signed {
+            true => (((choice >> 1) as i128) ^ -((choice & 1) as i128)).to_string(),
+            false => choice.to_string(),
         }
     }
 
@@ -760,6 +861,80 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn numbers_fit_their_type() {
+        let names = [
+            "int", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
+        ];
+        for name in names {
+            let schema = Schema::parse(&format!(r#"{{"args":["{name}"],"types":[]}}"#)).unwrap();
+            let Shape::Int(bits, signed) = schema.args[0] else {
+                panic!("{name}");
+            };
+            let zero = generate(&schema, &mut Source::replay(Vec::new()));
+            assert_eq!(zero[0].trim_matches('"'), "0", "{name}");
+            let most = u128::MAX >> (128 - bits);
+            let (low, high) = match signed {
+                true => {
+                    let half = (most >> 1) as i128;
+                    ((-half - 1).to_string(), half.to_string())
+                }
+                false => ("0".to_string(), most.to_string()),
+            };
+            let (mut lowest, mut highest) = (false, false);
+            let mut rng = Rng::new(11);
+            for _ in 0..3000 {
+                let mut source = Source::random(Rng::new(rng.draw()));
+                let value = generate(&schema, &mut source).remove(0);
+                assert_eq!(value.starts_with('"'), bits == 128, "{name}: {value}");
+                let digits = value.trim_matches('"');
+                match signed {
+                    true => {
+                        let above = digits.parse::<i128>().unwrap() >> (bits - 1);
+                        assert!(matches!(above, 0 | -1), "{name}: {value}");
+                    }
+                    false => assert!(digits.parse::<u128>().unwrap() <= most),
+                }
+                lowest |= digits == low;
+                highest |= digits == high;
+            }
+            assert!(lowest && highest, "{name}");
+        }
+        let schema = Schema::parse(r#"{"args":["f32","unit"],"types":[]}"#).unwrap();
+        let values = generate(&schema, &mut Source::replay(vec![7]));
+        assert_eq!(values, vec!["-0.001953125", "null"]);
+    }
+
+    #[test]
+    fn a_value_ends_by_the_shortest_way() {
+        // `Add` holds itself through a record, and a `result` can be ended
+        // on one side only: choice 0 takes the way out, wherever it is.
+        let expr = r#"{"args":[{"ref":0}],"types":[
+            {"variant":[
+                {"name":"Add","payload":{"one":{"ref":1}}},
+                {"name":"Try","payload":{"one":{"result":[{"ref":0},{"ref":2}]}}},
+                {"name":"Num","payload":{"one":"u8"}}]},
+            {"record":[
+                {"key":"left","type":{"ref":0},"optional":false},
+                {"key":"right","type":{"ref":0},"optional":false}]},
+            {"variant":[
+                {"name":"Again","payload":{"one":{"result":[{"ref":2},"int"]}}}]}]}"#;
+        let schema = Schema::parse(expr).unwrap();
+        let values = generate(&schema, &mut Source::replay(Vec::new()));
+        assert_eq!(values, vec![r#"{"tag":"Num","value":0}"#]);
+        let mut rng = Rng::new(5);
+        for _ in 0..500 {
+            let mut source = Source::random(Rng::new(rng.draw()));
+            for value in generate(&schema, &mut source) {
+                assert!(sonic_rs::from_str::<Json>(&value).is_ok(), "{value}");
+            }
+        }
+        // A record that holds itself has no value at all.
+        let endless = r#"{"args":[{"ref":0}],"types":[{"record":[
+            {"key":"next","type":{"ref":0},"optional":false}]}]}"#;
+        assert!(Schema::parse(endless).is_err());
     }
 
     #[test]

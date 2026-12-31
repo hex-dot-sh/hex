@@ -13,7 +13,9 @@
 //!
 //! Connections are kept per scheme, host and port once an answer is read
 //! to its end (Node's keep-alive agent): at most [`MAX_IDLE`] of them, for
-//! [`IDLE_TIME`] each, unless the request says `connection: close`. A
+//! [`Patience::idle`] each, unless the request says `connection: close`, and
+//! no more than [`most_kept`] in all. [`sweep`] closes those no request
+//! asked for in that time, also when the program fetches no more. A
 //! kept connection the server closed meanwhile is noticed before it is
 //! used; one that fails before any byte of the answer is replaced once,
 //! for a method that may be sent twice.
@@ -29,20 +31,25 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 
 use super::parse::Chunked;
 use super::Limits;
+use crate::blocking::with_room;
 use crate::net::{
-    connect_one, handle, ignore_sigpipe, inner_of, record, release, resolve, set_last, shown,
-    str_of, text, wait_for, Socket, CANCELLED, OTHER, RESET,
+    connect_one, record, resolve_until, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
 };
-use crate::object::Header;
-use crate::reactor::Wait;
+use crate::reactor::{may_go_on, Wait};
+use crate::task::charge_io;
 use crate::tls::Step;
+use crate::value::{
+    abi, blob, holding, or_failed, text, texts, Any, Array, Blob, Borrowed, Call, Func, Holding,
+    Items, Own, Text,
+};
 
 /// The deadline of `~timeout` passed.
 pub(crate) const TIMEOUT: i64 = 16;
@@ -62,11 +69,16 @@ const TIMEOUT_MESSAGE: &str = "The operation was aborted due to timeout";
 /// `headersTimeout` and `bodyTimeout`: the head within 300 s of the
 /// request, the body with no pause longer than 300 s, at most 64 MB, and
 /// at most 32 informational answers (1xx) before the real one. Tests make
-/// them shorter with `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS` and
-/// `HEX_FETCH_MAX_BODY`.
+/// them shorter with `HEX_FETCH_HEAD_MS`, `HEX_FETCH_GAP_MS`,
+/// `HEX_FETCH_IDLE_MS` and `HEX_FETCH_MAX_BODY`.
 pub(crate) struct Patience {
+    /// To connect, handshake included, and for the head after the request
+    /// was sent.
     pub head: Duration,
+    /// For the next part of the request to go, or of the body to come.
     pub gap: Duration,
+    /// How long a kept connection waits for a request, as Node's agent.
+    pub idle: Duration,
     pub body: usize,
     pub informational: usize,
 }
@@ -78,6 +90,7 @@ pub(crate) fn patience() -> &'static Patience {
         Patience {
             head: Duration::from_millis(number("HEX_FETCH_HEAD_MS").unwrap_or(300_000)),
             gap: Duration::from_millis(number("HEX_FETCH_GAP_MS").unwrap_or(300_000)),
+            idle: Duration::from_millis(number("HEX_FETCH_IDLE_MS").unwrap_or(4_000)),
             body: number("HEX_FETCH_MAX_BODY").map_or(64 << 20, |n| n as usize),
             informational: 32,
         }
@@ -104,15 +117,30 @@ pub(crate) fn too_large() {
     );
 }
 
+/// Records an answer with more than `most` informational ones before it.
+pub(crate) fn too_many_informational(most: usize) {
+    set_last(
+        INVALID_RESPONSE,
+        format!("the server sent more than {most} informational answers"),
+    );
+}
+
 /// How many connections are kept per scheme, host and port.
 pub(crate) const MAX_IDLE: usize = 16;
-/// How long a kept connection waits for a request, as Node's agent.
-pub(crate) const IDLE_TIME: Duration = Duration::from_secs(4);
+/// How long a request waits for another task's first connection to the same
+/// host, which tells whether it speaks HTTP/2, before it opens its own.
+const SLOW_OPEN: Duration = Duration::from_secs(1);
+
+/// How many connections are kept in all: an eighth of what the program may
+/// have open, so that its files and servers find descriptors left.
+fn most_kept() -> usize {
+    (crate::conns::limit() / 8).clamp(MAX_IDLE, 1024)
+}
 /// The longest head an answer may have.
 const MAX_HEAD: usize = 64 * 1024;
 
 /// The answer to one request.
-pub(crate) struct Answer {
+pub struct Answer {
     pub(crate) status: u16,
     pub(crate) reason: String,
     /// Names lowercased, in order.
@@ -156,6 +184,19 @@ pub(super) fn timed_out() {
     set_last(TIMEOUT, TIMEOUT_MESSAGE.to_string());
 }
 
+/// Lets other tasks run once this one has done much without a wait, as a
+/// server that sends without a pause makes it do ([`may_go_on`]); fails
+/// where a wait until `deadline` would.
+fn go_on(deadline: Option<Instant>) -> Result<(), ()> {
+    match may_go_on(deadline) {
+        Wait::Ready => Ok(()),
+        wait => {
+            waited(wait);
+            Err(())
+        }
+    }
+}
+
 /// Waits for `socket` as a step asks, until `deadline`.
 fn wait_on(socket: &Socket, readable: bool, deadline: Option<Instant>) -> Result<(), ()> {
     let registration = socket.registration.as_ref().ok_or(())?;
@@ -182,15 +223,17 @@ impl Transport {
         tls_failed(&self.peer, call, problem);
     }
 
-    /// Reads more into `buf`; 0 at the end of the stream.
-    fn fill(&mut self, deadline: Option<Instant>) -> Result<usize, ()> {
+    /// Reads what the socket has into `buf`: how many bytes, 0 at the end of
+    /// the stream, or `None` when there is nothing now.
+    fn read_some(&mut self, deadline: Option<Instant>) -> Result<Option<usize>, ()> {
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "read EBADF".to_string());
             return Err(());
         };
         loop {
+            go_on(deadline)?;
+            let buf = &mut self.buf;
             if let Some(tls) = self.tls.as_mut() {
-                let buf = &mut self.buf;
                 let step = super::with_read_buffer(|chunk| {
                     let step = crate::tls::read(tls, stream, chunk);
                     if let Step::Ready(n) = step {
@@ -198,18 +241,18 @@ impl Transport {
                     }
                     step
                 });
+                crate::tls::charge_step(&step);
                 match step {
-                    Step::Ready(n) => return Ok(n),
-                    Step::End => return Ok(0),
-                    Step::Wait(readable) => self.wait(readable, deadline)?,
+                    Step::Again => continue,
+                    Step::Ready(n) => return Ok(Some(n)),
+                    Step::End => return Ok(Some(0)),
+                    Step::Wait(_) => return Ok(None),
                     Step::Failed(problem) => {
                         self.tls_failed("read", &problem);
                         return Err(());
                     }
                 }
-                continue;
             }
-            let buf = &mut self.buf;
             let read = super::with_read_buffer(|chunk| {
                 let read = stream.read(chunk);
                 if let Ok(n) = read {
@@ -217,9 +260,10 @@ impl Transport {
                 }
                 read
             });
+            charge_io(*read.as_ref().unwrap_or(&0));
             match read {
-                Ok(n) => return Ok(n),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(true, deadline)?,
+                Ok(n) => return Ok(Some(n)),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => {
                     record("read", &e, &self.peer);
@@ -229,48 +273,68 @@ impl Transport {
         }
     }
 
-    fn write_all(&mut self, mut data: &[u8], deadline: Option<Instant>) -> Result<(), ()> {
+    /// Writes what the socket takes now of `rest`, off its front.
+    fn write_some(&mut self, rest: &mut &[u8]) -> Wrote {
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "write EBADF".to_string());
-            return Err(());
+            return Wrote::Failed;
         };
         if let Some(tls) = &mut self.tls {
-            loop {
-                match crate::tls::write(tls, stream, &mut data) {
-                    Step::Ready(_) => return Ok(()),
-                    Step::Wait(readable) => wait_on(&self.socket, readable, deadline)?,
-                    Step::End => {
-                        set_last(RESET, "other side closed".to_string());
-                        return Err(());
-                    }
-                    Step::Failed(problem) => {
-                        tls_failed(&self.peer, "write", &problem);
-                        return Err(());
-                    }
-                }
-            }
-        }
-        while !data.is_empty() {
-            match stream.write(data) {
-                Ok(0) => {
+            let step = crate::tls::write(tls, stream, rest);
+            crate::tls::charge_step(&step);
+            return match step {
+                Step::Again => Wrote::Some,
+                Step::Ready(_) => Wrote::All,
+                Step::Wait(_) => Wrote::Blocked,
+                Step::End => {
                     set_last(RESET, "other side closed".to_string());
-                    return Err(());
+                    Wrote::Failed
                 }
-                Ok(n) => data = &data[n..],
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(false, deadline)?,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => {
-                    record("write", &e, &self.peer);
-                    return Err(());
+                Step::Failed(problem) => {
+                    self.tls_failed("write", &problem);
+                    Wrote::Failed
+                }
+            };
+        }
+        if rest.is_empty() {
+            return Wrote::All;
+        }
+        let wrote = stream.write(rest);
+        charge_io(*wrote.as_ref().unwrap_or(&0));
+        match wrote {
+            Ok(0) => {
+                set_last(RESET, "other side closed".to_string());
+                Wrote::Failed
+            }
+            Ok(n) => {
+                *rest = &rest[n..];
+                match rest.is_empty() {
+                    true => Wrote::All,
+                    false => Wrote::Some,
                 }
             }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Wrote::Blocked,
+            Err(e) if e.kind() == ErrorKind::Interrupted => Wrote::Some,
+            Err(e) => {
+                record("write", &e, &self.peer);
+                Wrote::Failed
+            }
         }
-        Ok(())
     }
 
     /// Whether a kept connection is still open and quiet: the server sent
     /// nothing, not even the end of the stream.
-    fn quiet(&self) -> bool {
+    fn quiet(&mut self) -> bool {
+        // What came with the last answer and was not read, which `rustls`
+        // holds: it would be read as the answer to the next request.
+        if let Some(tls) = self.tls.as_mut() {
+            let Ok(state) = tls.process_new_packets() else {
+                return false;
+            };
+            if state.plaintext_bytes_to_read() > 0 || state.peer_has_closed() {
+                return false;
+            }
+        }
         let Some(stream) = self.socket.stream.as_ref() else {
             return false;
         };
@@ -288,7 +352,10 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
     }
     let alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     match crate::tls::client_config("", alpn, true) {
-        Ok(config) => Ok(CONFIG.get_or_init(|| Arc::new(config)).clone()),
+        Ok(config) if crate::tls::knows_roots() => {
+            Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
+        }
+        Ok(config) => Ok(Arc::new(config)),
         Err(message) => {
             set_last(crate::tls::INVALID, message);
             Err(())
@@ -296,13 +363,17 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
     }
 }
 
-/// A new connection for `ask`, after its TLS handshake.
-fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
-    ignore_sigpipe();
-    let addrs = resolve(ask.host, ask.port).ok_or(())?;
+/// A new connection for `ask`, after its TLS handshake, by `deadline`.
+fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
+    crate::system::ignore_sigpipe();
+    let addrs = resolve_until(ask.host, ask.port, deadline).map_err(|wait| {
+        if let Some(wait) = wait {
+            waited(wait);
+        }
+    })?;
     let mut socket = None;
     for (i, addr) in addrs.iter().enumerate() {
-        match connect_one(*addr, ask.deadline) {
+        match connect_one(*addr, deadline) {
             Ok(s) => {
                 socket = Some((s, *addr));
                 break;
@@ -336,7 +407,9 @@ fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
         );
         return Err(());
     };
-    let conn = match rustls::ClientConnection::new(config, name) {
+    // Checking the server's certificates takes more stack than a task may
+    // have left (D429).
+    let conn = match with_room(|| rustls::ClientConnection::new(config, name)) {
         Ok(conn) => conn,
         Err(e) => {
             set_last(crate::tls::HANDSHAKE, e.to_string());
@@ -346,9 +419,13 @@ fn open(ask: &Ask<'_>) -> Result<Transport, ()> {
     let mut conn = rustls::Connection::Client(conn);
     let stream = transport.socket.stream.as_ref().ok_or(())?;
     loop {
-        match crate::tls::handshake(&mut conn, stream) {
+        go_on(deadline)?;
+        let step = with_room(|| crate::tls::handshake(&mut conn, stream));
+        crate::tls::charge_step(&step);
+        match step {
+            Step::Again => {}
             Step::Ready(_) => break,
-            Step::Wait(readable) => transport.wait(readable, ask.deadline)?,
+            Step::Wait(readable) => transport.wait(readable, deadline)?,
             Step::End => {
                 transport.tls_failed("connect", &crate::tls::Problem::Closed);
                 return Err(());
@@ -367,37 +444,133 @@ type Key = (bool, String, u16);
 
 /// Kept connections by scheme, host and port, newest last, with when each
 /// was kept.
-type Kept = HashMap<Key, Vec<(Transport, Instant)>>;
+#[derive(Default)]
+struct Kept {
+    by_host: HashMap<Key, Vec<(Transport, Instant)>>,
+    count: usize,
+}
 
-static IDLE: Mutex<Option<Kept>> = Mutex::new(None);
+impl Kept {
+    fn take(&mut self, key: &Key) -> Option<(Transport, Instant)> {
+        let list = self.by_host.get_mut(key)?;
+        let last = list.pop();
+        if list.is_empty() {
+            self.by_host.remove(key);
+        }
+        self.count -= usize::from(last.is_some());
+        last
+    }
+
+    /// Takes out the oldest connection, to any host.
+    fn oldest(&mut self) -> Option<Transport> {
+        let first = |list: &Vec<(Transport, Instant)>| list.first().map(|(_, since)| *since);
+        let (key, _) = (self.by_host.iter())
+            .filter_map(|(key, list)| Some((key, first(list)?)))
+            .min_by_key(|(_, since)| *since)?;
+        let key = key.clone();
+        self.first(&key)
+    }
+
+    /// Takes out the oldest connection to `key`.
+    fn first(&mut self, key: &Key) -> Option<Transport> {
+        let list = self.by_host.get_mut(key)?;
+        let (transport, _) = list.remove(0);
+        if list.is_empty() {
+            self.by_host.remove(key);
+        }
+        self.count -= 1;
+        Some(transport)
+    }
+
+    /// Takes out those kept for `time` or longer.
+    fn older(&mut self, time: Duration) -> Vec<Transport> {
+        let mut old = Vec::new();
+        self.by_host.retain(|_, list| {
+            let n = list.partition_point(|(_, since)| since.elapsed() >= time);
+            old.extend(list.drain(..n).map(|(transport, _)| transport));
+            !list.is_empty()
+        });
+        self.count -= old.len();
+        old
+    }
+}
+
+static IDLE: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
+
+fn idle() -> MutexGuard<'static, Kept> {
+    IDLE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn kept(key: &Key) -> Option<Transport> {
-    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let list = idle.get_or_insert_with(HashMap::new).get_mut(key)?;
-    while let Some((transport, since)) = list.pop() {
-        if since.elapsed() < IDLE_TIME && transport.quiet() {
+    loop {
+        let (mut transport, since) = idle().take(key)?;
+        if since.elapsed() < patience().idle && transport.quiet() {
             return Some(transport);
         }
     }
-    None
 }
 
 fn keep(key: Key, transport: Transport) {
-    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let list = idle
-        .get_or_insert_with(HashMap::new)
-        .entry(key)
-        .or_default();
-    list.retain(|(_, since)| since.elapsed() < IDLE_TIME);
-    if list.len() >= MAX_IDLE {
-        list.remove(0);
-    }
+    let mut idle = idle();
+    let known = idle.by_host.get(&key).map_or(0, Vec::len);
+    let extra = if known >= MAX_IDLE {
+        idle.first(&key)
+    } else if idle.count >= most_kept() {
+        idle.oldest()
+    } else {
+        None
+    };
+    let list = idle.by_host.entry(key).or_default();
     list.push((transport, Instant::now()));
+    idle.count += 1;
+    drop(idle);
+    drop(extra);
+    sweep_later();
+}
+
+/// Whether [`sweep`] is going to run.
+static SWEEPING: AtomicBool = AtomicBool::new(false);
+
+/// Has [`sweep`] run in a while, on the reactor's thread.
+fn sweep_later() {
+    if !SWEEPING.swap(true, Ordering::AcqRel) {
+        crate::reactor::after(patience().idle / 2, sweep);
+    }
+}
+
+/// Closes the connections no request asked for in [`Patience::idle`], to
+/// any host: each holds a descriptor, which the program may need for
+/// something else. Runs again as long as something is left.
+fn sweep() {
+    SWEEPING.store(false, Ordering::Release);
+    let time = patience().idle;
+    let mut clients = Vec::new();
+    let mut idle = idle();
+    let old = idle.older(time);
+    let mut hosts = hosts();
+    hosts.retain(|key, speaks| match speaks {
+        Speaks::Opening => true,
+        Speaks::Http1 => idle.by_host.contains_key(key),
+        Speaks::Http2(client) => {
+            let stays = client.idle_since().is_none_or(|at| at.elapsed() < time);
+            if !stays {
+                clients.push(client.clone());
+            }
+            stays
+        }
+    });
+    let left = idle.count > 0 || !hosts.is_empty();
+    drop((hosts, idle));
+    // Closed once the locks are free.
+    drop((old, clients));
+    if left {
+        sweep_later();
+    }
 }
 
 /// Whether a request may be sent again after a kept connection failed
 /// (RFC 9110 §9.2.2).
-fn idempotent(method: &str) -> bool {
+pub(super) fn idempotent(method: &str) -> bool {
     matches!(
         method,
         "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" | "TRACE"
@@ -492,10 +665,29 @@ enum Speaks {
     Http1,
 }
 
-static HOSTS: Mutex<Option<HashMap<Key, Speaks>>> = Mutex::new(None);
+static HOSTS: LazyLock<Mutex<HashMap<Key, Speaks>>> = LazyLock::new(Mutex::default);
 
-fn hosts() -> std::sync::MutexGuard<'static, Option<HashMap<Key, Speaks>>> {
+fn hosts() -> MutexGuard<'static, HashMap<Key, Speaks>> {
     HOSTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps `client` for `key`; at [`most_kept`] hosts, the one that has had
+/// nothing to do for longest goes.
+fn keep_client(key: Key, client: Arc<super::h2::Client>) {
+    let mut hosts = hosts();
+    let extra = if hosts.len() >= most_kept() {
+        let idle = hosts.iter().filter_map(|(key, speaks)| match speaks {
+            Speaks::Http2(client) => Some((client.idle_since()?, key)),
+            _ => None,
+        });
+        let longest = idle.min_by_key(|(at, _)| *at).map(|(_, key)| key.clone());
+        longest.and_then(|key| hosts.remove(&key))
+    } else {
+        None
+    };
+    hosts.insert(key, Speaks::Http2(client));
+    drop(hosts);
+    drop(extra);
 }
 
 /// What is known of `key`: an HTTP/2 connection to use, or a wait.
@@ -507,7 +699,6 @@ enum Known {
 
 fn known(key: &Key) -> Known {
     let mut hosts = hosts();
-    let hosts = hosts.get_or_insert_with(HashMap::new);
     match hosts.get(key) {
         Some(Speaks::Http2(client)) if client.is_dead() => {
             hosts.remove(key);
@@ -527,7 +718,6 @@ impl Opening {
     /// marked it first.
     fn start(key: &Key) -> Option<Opening> {
         let mut hosts = hosts();
-        let hosts = hosts.get_or_insert_with(HashMap::new);
         match hosts.get(key) {
             Some(Speaks::Http1) => Some(Opening(None)),
             Some(Speaks::Opening) => None,
@@ -540,7 +730,11 @@ impl Opening {
 
     fn settle(mut self, speaks: Speaks) {
         if let Some(key) = self.0.take() {
-            hosts().get_or_insert_with(HashMap::new).insert(key, speaks);
+            match speaks {
+                Speaks::Http2(client) => keep_client(key, client),
+                speaks => drop(hosts().insert(key, speaks)),
+            }
+            sweep_later();
         }
     }
 }
@@ -549,10 +743,8 @@ impl Drop for Opening {
     fn drop(&mut self) {
         if let Some(key) = self.0.take() {
             let mut hosts = hosts();
-            if let Some(hosts) = hosts.as_mut() {
-                if matches!(hosts.get(&key), Some(Speaks::Opening)) {
-                    hosts.remove(&key);
-                }
+            if matches!(hosts.get(&key), Some(Speaks::Opening)) {
+                hosts.remove(&key);
             }
         }
     }
@@ -576,6 +768,7 @@ fn wait_a_moment(deadline: Option<Instant>) -> bool {
 pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     let key: Key = (ask.secure, ask.host.to_ascii_lowercase(), ask.port);
     let mut refused = false;
+    let slow = Instant::now() + SLOW_OPEN;
     // An HTTP/2 connection to the host, or one being opened.
     let opening = loop {
         if !ask.secure {
@@ -588,6 +781,8 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
                 Err(super::h2::Failed::Refused) if !refused => refused = true,
                 Err(_) => return None,
             },
+            // Its server may never answer the handshake.
+            Known::Opening if Instant::now() >= slow => break Opening(Some(key.clone())),
             Known::Opening => {
                 if !wait_a_moment(ask.deadline) {
                     return None;
@@ -618,7 +813,8 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             Err(_) => return None,
         }
     }
-    let mut transport = open(ask).ok()?;
+    let open_by = sooner(ask.deadline, patience().head);
+    let mut transport = open(ask, open_by).ok()?;
     let chose_h2 = transport
         .tls
         .as_ref()
@@ -631,8 +827,7 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
         ) else {
             return None;
         };
-        let client =
-            super::h2::Client::start(stream, registration, tls, ask.deadline, &transport.peer)?;
+        let client = super::h2::Client::start(stream, registration, tls, open_by, &transport.peer)?;
         opening.settle(Speaks::Http2(client.clone()));
         return client.exchange(ask).ok();
     }
@@ -647,6 +842,95 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             Some(answer)
         }
         Err(_) => None,
+    }
+}
+
+/// What [`Transport::write_some`] came to.
+enum Wrote {
+    /// Some of it: try again.
+    Some,
+    All,
+    /// The socket takes no more now.
+    Blocked,
+    /// As recorded.
+    Failed,
+}
+
+/// A request on its way and what came of its answer. The two overlap: a
+/// server may answer while it reads, as one that gives back what it gets
+/// does, and reads no more once nobody reads its answer.
+struct Exchange<'a> {
+    t: &'a mut Transport,
+    /// What is left of the request.
+    rest: &'a [u8],
+    /// All of the request is on its way.
+    sent: bool,
+    /// Why the rest of the request could not be sent: the status and the
+    /// message. What the server said before that still counts.
+    broken: Option<(i64, String)>,
+    /// The deadline of `~timeout`.
+    deadline: Option<Instant>,
+    /// By when the head of the answer must have come, from when the request
+    /// was sent.
+    head_by: Option<Instant>,
+}
+
+impl Exchange<'_> {
+    /// Reads more into the transport's `buf`, and sends the request
+    /// meanwhile; 0 at the end of the stream. No pause is longer than
+    /// [`Patience::gap`], or for the head of the answer, once the request is
+    /// sent, than [`Patience::head`] in all.
+    fn fill(&mut self, head: bool) -> Result<usize, ()> {
+        let mut until = self.until(head);
+        loop {
+            go_on(until)?;
+            let mut blocked = false;
+            if !self.sent {
+                match self.t.write_some(&mut self.rest) {
+                    Wrote::Blocked => blocked = true,
+                    Wrote::Some => {
+                        until = self.until(head);
+                        continue;
+                    }
+                    wrote => {
+                        self.sent = true;
+                        if let Wrote::Failed = wrote {
+                            self.broken = Some(crate::net::last());
+                        }
+                        until = self.until(head);
+                    }
+                }
+            }
+            match self.t.read_some(until) {
+                Ok(None) => {}
+                Ok(Some(n)) if n > 0 => return Ok(n),
+                end => {
+                    if let (true, Some((status, message))) = (head, self.broken.take()) {
+                        set_last(status, message);
+                        return Err(());
+                    }
+                    return end.map(|_| 0);
+                }
+            }
+            let registration = self.t.socket.registration.as_ref().ok_or(())?;
+            let wait = match blocked {
+                true => registration.wait_any_until(until),
+                false => wait_for(registration, true, until),
+            };
+            if !matches!(wait, Wait::Ready) {
+                waited(wait);
+                return Err(());
+            }
+        }
+    }
+
+    fn until(&mut self, head: bool) -> Option<Instant> {
+        if !(head && self.sent) {
+            return sooner(self.deadline, patience().gap);
+        }
+        let by = || sooner(self.deadline, patience().head);
+        self.head_by = self.head_by.or_else(by);
+        self.head_by
     }
 }
 
@@ -667,22 +951,21 @@ fn send(
 ) -> Result<(Answer, bool), Sent> {
     t.buf.clear();
     let quiet_failure = |code: i64| code == RESET || code == crate::net::BROKEN_PIPE;
-    if t.write_all(request, deadline).is_err() {
-        return Err(if quiet_failure(last_status()) {
-            Sent::Unanswered
-        } else {
-            Sent::Failed
-        });
-    }
     let limits = patience();
-    let head_deadline = sooner(deadline, limits.head);
-    let gap = |deadline: Option<Instant>| sooner(deadline, limits.gap);
+    let mut on = Exchange {
+        t,
+        rest: request,
+        sent: false,
+        broken: None,
+        deadline,
+        head_by: None,
+    };
     let mut informational = 0;
     loop {
         let parsed = {
             let mut headers = [httparse::EMPTY_HEADER; 100];
             let mut response = httparse::Response::new(&mut headers);
-            match response.parse(&t.buf) {
+            match response.parse(&on.t.buf) {
                 Ok(httparse::Status::Complete(used)) => Some((
                     response.code.unwrap_or(0),
                     response.reason.unwrap_or("").to_string(),
@@ -699,7 +982,7 @@ fn send(
                         .collect::<Vec<_>>(),
                     used,
                 )),
-                Ok(httparse::Status::Partial) if t.buf.len() <= MAX_HEAD => None,
+                Ok(httparse::Status::Partial) if on.t.buf.len() <= MAX_HEAD => None,
                 Ok(httparse::Status::Partial) => {
                     set_last(
                         INVALID_RESPONSE,
@@ -714,8 +997,8 @@ fn send(
             }
         };
         let Some((status, reason, minor, headers, used)) = parsed else {
-            let empty = t.buf.is_empty();
-            match t.fill(head_deadline) {
+            let empty = on.t.buf.is_empty();
+            match on.fill(true) {
                 Ok(0) => {
                     set_last(RESET, "other side closed".to_string());
                     return Err(if empty {
@@ -729,19 +1012,13 @@ fn send(
                 Err(()) => return Err(Sent::Failed),
             }
         };
-        t.buf.drain(..used);
+        on.t.buf.drain(..used);
         // An informational answer, such as 103 Early Hints: the real one
         // follows.
         if (100..200).contains(&status) && status != 101 {
             informational += 1;
             if informational > limits.informational {
-                set_last(
-                    INVALID_RESPONSE,
-                    format!(
-                        "the server sent more than {} informational answers",
-                        limits.informational
-                    ),
-                );
+                too_many_informational(limits.informational);
                 return Err(Sent::Failed);
             }
             continue;
@@ -759,7 +1036,7 @@ fn send(
         } else {
             !connection.contains("close")
         };
-        let bodiless = head_only || status == 204 || status == 304 || status < 200;
+        let bodiless = bodiless(head_only, status);
         let chunked = find("transfer-encoding")
             .last()
             .is_some_and(|te| te.to_ascii_lowercase().trim_end().ends_with("chunked"));
@@ -767,14 +1044,14 @@ fn send(
         let body = if bodiless {
             Vec::new()
         } else if chunked {
-            read_chunked(t, deadline)?
+            read_chunked(&mut on)?
         } else if let Some(first) = length.first() {
-            let Some(n) = first
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|n| length.iter().all(|l| l.trim().parse::<usize>() == Ok(*n)))
-            else {
+            // Digits alone (RFC 9110 §8.6): `parse` takes `+5` too.
+            let size = |l: &str| match l.trim() {
+                l if l.bytes().all(|b| b.is_ascii_digit()) => l.parse::<usize>().ok(),
+                _ => None,
+            };
+            let Some(n) = size(first).filter(|n| length.iter().all(|l| size(l) == Some(*n))) else {
                 set_last(
                     INVALID_RESPONSE,
                     format!(
@@ -788,8 +1065,8 @@ fn send(
                 too_large();
                 return Err(Sent::Failed);
             }
-            while t.buf.len() < n {
-                match t.fill(gap(deadline)) {
+            while on.t.buf.len() < n {
+                match on.fill(false) {
                     Ok(0) => {
                         set_last(RESET, "other side closed".to_string());
                         return Err(Sent::Failed);
@@ -798,14 +1075,14 @@ fn send(
                     Err(()) => return Err(Sent::Failed),
                 }
             }
-            t.buf.drain(..n).collect()
+            on.t.buf.drain(..n).collect()
         } else {
             // Until the server closes the connection.
             reusable = false;
             loop {
-                match t.fill(gap(deadline)) {
-                    Ok(0) => break std::mem::take(&mut t.buf),
-                    Ok(_) if t.buf.len() > limits.body => {
+                match on.fill(false) {
+                    Ok(0) => break std::mem::take(&mut on.t.buf),
+                    Ok(_) if on.t.buf.len() > limits.body => {
                         too_large();
                         return Err(Sent::Failed);
                     }
@@ -814,8 +1091,10 @@ fn send(
                 }
             }
         };
-        // Bytes past the answer: the server is not speaking in turn.
-        if !t.buf.is_empty() {
+        // Bytes past the answer: the server is not speaking in turn. Or it
+        // answered before it had the whole request, whose rest is not sent.
+        // Or it speaks another protocol from here on (101).
+        if !on.t.buf.is_empty() || !on.sent || on.broken.is_some() || status == 101 {
             reusable = false;
         }
         let answer = Answer {
@@ -828,8 +1107,7 @@ fn send(
     }
 }
 
-fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>, Sent> {
-    let gap = patience().gap;
+fn read_chunked(on: &mut Exchange<'_>) -> Result<Vec<u8>, Sent> {
     let limits = Limits {
         body_bytes: patience().body,
         ..Limits::default()
@@ -837,9 +1115,9 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
     let mut chunked = Chunked::default();
     let mut body = Vec::new();
     loop {
-        match chunked.feed(&t.buf, &mut body, &limits) {
+        match chunked.feed(&on.t.buf, &mut body, &limits) {
             Ok((used, done)) => {
-                t.buf.drain(..used);
+                on.t.buf.drain(..used);
                 if done {
                     return Ok(body);
                 }
@@ -856,7 +1134,7 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
                 return Err(Sent::Failed);
             }
         }
-        match t.fill(sooner(deadline, gap)) {
+        match on.fill(false) {
             Ok(0) => {
                 set_last(RESET, "other side closed".to_string());
                 return Err(Sent::Failed);
@@ -869,6 +1147,12 @@ fn read_chunked(t: &mut Transport, deadline: Option<Instant>) -> Result<Vec<u8>,
 
 fn last_status() -> i64 {
     crate::net::hex_net_status()
+}
+
+/// Whether an answer has no body, by its status or since the request asked
+/// for its head alone (RFC 9110 §6.4.1).
+fn bodiless(head_only: bool, status: u16) -> bool {
+    head_only || status == 204 || status == 304 || status < 200
 }
 
 // The mocks of `Http.withMock` (T125).
@@ -887,14 +1171,6 @@ struct Logged {
     body: Vec<u8>,
 }
 
-unsafe extern "C" fn drop_mock(object: *mut Header, mode: u64) {
-    release::<Mock>(object, mode);
-}
-
-unsafe extern "C" fn drop_answer(object: *mut Header, mode: u64) {
-    release::<Answer>(object, mode);
-}
-
 /// The answer of the running scope's mock to `url`; `None` with the
 /// failure recorded when it has none.
 fn mocked(mock: &Mock, method: &str, url: &str, ask: &Ask<'_>) -> Option<Arc<Answer>> {
@@ -910,6 +1186,15 @@ fn mocked(mock: &Mock, method: &str, url: &str, ask: &Ask<'_>) -> Option<Arc<Ans
     let routes = mock.routes.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, answer)) = routes.iter().find(|(u, _)| u == url) {
         crate::net::ok();
+        // What a server sends no body with has none here.
+        if bodiless(method == "HEAD", answer.status) && !answer.body.is_empty() {
+            return Some(Arc::new(Answer {
+                status: answer.status,
+                reason: answer.reason.clone(),
+                headers: answer.headers.clone(),
+                body: Vec::new(),
+            }));
+        }
         return Some(answer.clone());
     }
     let known = if routes.is_empty() {
@@ -936,8 +1221,8 @@ fn epoch() -> Instant {
 
 /// The deadline `ns` nanoseconds from now, as a number for
 /// [`hex_http_fetch`]; 0 for none when `ns` is 0 or less.
-#[no_mangle]
-pub extern "C" fn hex_http_deadline(ns: i64) -> i64 {
+#[abi]
+pub fn hex_http_deadline(ns: i64) -> i64 {
     if ns <= 0 {
         return 0;
     }
@@ -945,29 +1230,20 @@ pub extern "C" fn hex_http_deadline(ns: i64) -> i64 {
     (at.duration_since(epoch()).as_nanos() as i64).max(1)
 }
 
-/// The pairs of two arrays of strings.
-unsafe fn pairs(names: *const Header, values: *const Header) -> Vec<(String, String)> {
-    use crate::array::{len, object_at};
-    (0..len(names).min(len(values)))
-        .map(|i| {
-            (
-                str_of(&object_at(names, i)).to_string(),
-                str_of(&object_at(values, i)).to_string(),
-            )
-        })
-        .collect()
+/// The most bytes a body may have ([`Patience::body`]), for the stdlib,
+/// which opens the compressed ones.
+#[abi]
+pub fn hex_http_body_limit() -> i64 {
+    patience().body as i64
 }
 
-fn empty_answer() -> *mut Header {
-    handle(
-        Arc::new(Answer {
-            status: 0,
-            reason: String::new(),
-            headers: Vec::new(),
-            body: Vec::new(),
-        }),
-        drop_answer,
-    )
+fn empty_answer() -> Own<Holding<Answer>> {
+    holding(Arc::new(Answer {
+        status: 0,
+        reason: String::new(),
+        headers: Vec::new(),
+        body: Vec::new(),
+    }))
 }
 
 /// Whether `name` is a token (RFC 9110 §5.6.2): a method or header name.
@@ -1029,31 +1305,27 @@ fn split_url(url: &str) -> Option<(bool, &str, u16, &str)> {
 /// (see [`split_url`]), with the headers `names[i]: values[i]` and `body`,
 /// until `deadline` ([`hex_http_deadline`]). Gives the answer, or an empty
 /// one with the failure recorded.
-///
-/// # Safety
-///
-/// The strings, arrays of strings and bytes must be live.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_fetch(
-    method: *const Header,
-    url: *const Header,
-    names: *const Header,
-    values: *const Header,
-    body: *const Header,
+#[abi]
+pub fn hex_http_fetch(
+    method: &str,
+    url: &str,
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+    body: &[u8],
     deadline: i64,
-) -> *mut Header {
-    let Some((secure, host, port, target)) = split_url(str_of(&url)) else {
-        set_last(OTHER, format!("fetch cannot load {}", str_of(&url)));
+) -> Own<Holding<Answer>> {
+    let Some((secure, host, port, target)) = split_url(url) else {
+        set_last(OTHER, format!("fetch cannot load {}", url));
         return empty_answer();
     };
     let ask = Ask {
         secure,
         host,
         port,
-        method: str_of(&method),
+        method,
         target,
-        headers: pairs(names, values),
-        body: crate::bytes::bytes(body),
+        headers: super::hex::pairs(names, values),
+        body,
         deadline: (deadline > 0).then(|| epoch() + Duration::from_nanos(deadline as u64)),
     };
     if let Some(problem) = invalid(&ask) {
@@ -1061,8 +1333,8 @@ pub unsafe extern "C" fn hex_http_fetch(
         return empty_answer();
     }
     if let Some(mock) = crate::scope::context::<Mock>() {
-        return match mocked(&mock, ask.method, str_of(&url), &ask) {
-            Some(answer) => handle(answer, drop_answer),
+        return match mocked(&mock, ask.method, url, &ask) {
+            Some(answer) => holding(answer),
             None => empty_answer(),
         };
     }
@@ -1073,202 +1345,119 @@ pub unsafe extern "C" fn hex_http_fetch(
     match exchange(&ask) {
         Some(answer) => {
             crate::net::ok();
-            handle(Arc::new(answer), drop_answer)
+            holding(Arc::new(answer))
         }
         None => empty_answer(),
     }
 }
 
 /// The status of an answer.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_status(answer: *const Header) -> i64 {
-    i64::from(inner_of::<Answer>(answer).status)
+#[abi]
+pub fn hex_http_answer_status(answer: &Arc<Answer>) -> i64 {
+    i64::from(answer.status)
 }
 
 /// The reason phrase of an answer, its `statusText`.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_reason(answer: *const Header) -> *mut Header {
-    text(&inner_of::<Answer>(answer).reason)
+#[abi]
+pub fn hex_http_answer_reason(answer: &Arc<Answer>) -> Own<Text> {
+    text(&answer.reason)
 }
 
 /// The header names (`names`) or values of an answer, in order.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_headers(
-    answer: *const Header,
-    names: bool,
-) -> *mut Header {
-    let answer = inner_of::<Answer>(answer);
-    let items: Vec<*mut Header> = answer
-        .headers
-        .iter()
-        .map(|(n, v)| text(if names { n } else { v }))
-        .collect();
-    crate::array::of_objects(&items)
+#[abi]
+pub fn hex_http_answer_headers(answer: &Arc<Answer>, names: bool) -> Own<Array<Text>> {
+    let headers = answer.headers.iter();
+    texts(headers.map(|(n, v)| if names { n.as_str() } else { v }))
 }
 
 /// The body of an answer.
-///
-/// # Safety
-///
-/// `answer` must be a live answer.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_answer_body(answer: *const Header) -> *mut Header {
-    let answer = inner_of::<Answer>(answer);
-    crate::bytes::hex_bytes_new(answer.body.as_ptr(), answer.body.len() as u64)
+#[abi]
+pub fn hex_http_answer_body(answer: &Arc<Answer>) -> Own<Blob> {
+    blob(&answer.body)
 }
 
 /// `bytes` as text, with U+FFFD for what is not UTF-8, as JS's `text()`.
-///
-/// # Safety
-///
-/// `data` must be live bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_lossy(data: *const Header) -> *mut Header {
-    text(&String::from_utf8_lossy(crate::bytes::bytes(data)))
+#[abi]
+pub fn hex_http_lossy(data: &[u8]) -> Own<Text> {
+    text(&String::from_utf8_lossy(data))
 }
 
 /// A mock with no answers.
-#[no_mangle]
-pub extern "C" fn hex_http_mock_new() -> *mut Header {
-    handle(
-        Arc::new(Mock {
-            routes: Mutex::new(Vec::new()),
-            sent: Mutex::new(Vec::new()),
-        }),
-        drop_mock,
-    )
+#[abi]
+pub fn hex_http_mock_new() -> Own<Holding<Mock>> {
+    holding(Arc::new(Mock {
+        routes: Mutex::new(Vec::new()),
+        sent: Mutex::new(Vec::new()),
+    }))
 }
 
 /// Adds the answer to `url` to `mock`; the first for a URL wins.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, the others live strings, arrays of strings
-/// and bytes.
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn hex_http_mock_add(
-    mock: *const Header,
-    url: *const Header,
+#[abi]
+pub fn hex_http_mock_add(
+    mock: &Arc<Mock>,
+    url: &str,
     status: i64,
-    reason: *const Header,
-    names: *const Header,
-    values: *const Header,
-    body: *const Header,
+    reason: &str,
+    names: Items<'_, Text>,
+    values: Items<'_, Text>,
+    body: &[u8],
 ) {
-    let mock = inner_of::<Mock>(mock);
     let answer = Answer {
         status: u16::try_from(status).unwrap_or(0),
-        reason: str_of(&reason).to_string(),
-        headers: pairs(names, values)
+        reason: reason.to_string(),
+        headers: super::hex::pairs(names, values)
             .into_iter()
             .map(|(n, v)| (n.to_ascii_lowercase(), v))
             .collect(),
-        body: crate::bytes::bytes(body).to_vec(),
+        body: body.to_vec(),
     };
     mock.routes
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((str_of(&url).to_string(), Arc::new(answer)));
+        .push((url.to_string(), Arc::new(answer)));
 }
 
 /// Runs `closure`, through `call`, with `mock` answering its fetches, as
 /// `hex_fs_memory_run` does with files.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, and `closure` a live closure that `call`
-/// runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_run(
-    mock: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: crate::unwind::Entry =
-        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
-    let scope = crate::scope::Cancel::with_context(inner_of::<Mock>(mock));
-    // SAFETY: the call takes over a reference to the closure.
-    let result = scope.run(|| unsafe {
-        crate::object::hex_inc(closure);
-        crate::unwind::enter(call, closure as usize, 0)
-    });
-    match result {
-        Some(object) => object as *mut Header,
-        None => crate::scope::failed(),
-    }
+#[abi]
+pub fn hex_http_mock_run(mock: &Arc<Mock>, closure: Borrowed<'_, Func>, call: Call) -> Own<Any> {
+    let scope = crate::scope::Cancel::with_context(mock.clone());
+    or_failed(call.run_in(&scope, closure))
 }
 
 /// How many requests were made under `mock`.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_count(mock: *const Header) -> i64 {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_count(mock: &Arc<Mock>) -> i64 {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     sent.len() as i64
 }
 
 /// A text of the `i`th request made under `mock`: 0 its method, 1 its URL,
 /// 2 the names of its headers and 3 their values, joined by newlines.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_sent(
-    mock: *const Header,
-    i: i64,
-    field: i64,
-) -> *mut Header {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_sent(mock: &Arc<Mock>, i: i64, field: i64) -> Own<Any> {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     let Some(logged) = usize::try_from(i).ok().and_then(|i| sent.get(i)) else {
-        return text("");
+        return text("").any();
     };
     match field {
-        0 => text(&logged.method),
-        1 => text(&logged.url),
+        0 => text(&logged.method).any(),
+        1 => text(&logged.url).any(),
         2 | 3 => {
-            let items: Vec<*mut Header> = logged
-                .headers
-                .iter()
-                .map(|(n, v)| text(if field == 2 { n } else { v }))
-                .collect();
-            crate::array::of_objects(&items)
+            let headers = logged.headers.iter();
+            texts(headers.map(|(n, v)| if field == 2 { n.as_str() } else { v })).any()
         }
-        _ => text(""),
+        _ => text("").any(),
     }
 }
 
 /// The body of the `i`th request made under `mock`.
-///
-/// # Safety
-///
-/// `mock` must be a live mock.
-#[no_mangle]
-pub unsafe extern "C" fn hex_http_mock_body(mock: *const Header, i: i64) -> *mut Header {
-    let mock = inner_of::<Mock>(mock);
+#[abi]
+pub fn hex_http_mock_body(mock: &Arc<Mock>, i: i64) -> Own<Blob> {
     let sent = mock.sent.lock().unwrap_or_else(|e| e.into_inner());
     match usize::try_from(i).ok().and_then(|i| sent.get(i)) {
-        Some(logged) => crate::bytes::hex_bytes_new(logged.body.as_ptr(), logged.body.len() as u64),
-        None => crate::bytes::hex_bytes_new(std::ptr::null(), 0),
+        Some(logged) => blob(&logged.body),
+        None => blob(&[]),
     }
 }
 
@@ -1297,6 +1486,42 @@ mod tests {
         assert_eq!(split_url("http://[::1]/"), Some((false, "::1", 80, "/")));
         assert_eq!(split_url("ftp://example.com/"), None);
         assert_eq!(split_url("http://example.com:99999/"), None);
+    }
+
+    #[test]
+    fn kept_connections_are_counted_and_let_go_oldest_first() {
+        let transport = |peer: &str| Transport {
+            socket: Socket::empty(),
+            tls: None,
+            buf: Vec::new(),
+            peer: peer.to_string(),
+        };
+        let start = Instant::now();
+        let mut kept = Kept::default();
+        for (i, (host, peer)) in [("a", "a1"), ("b", "b1"), ("a", "a2"), ("c", "c1")]
+            .into_iter()
+            .enumerate()
+        {
+            let at = start - Duration::from_secs(40 - 10 * i as u64);
+            let list = kept.by_host.entry((false, host.to_string(), 80));
+            list.or_default().push((transport(peer), at));
+            kept.count += 1;
+        }
+        let key = |host: &str| (false, host.to_string(), 80);
+        assert_eq!(kept.oldest().unwrap().peer, "a1");
+        // Kept for 30, 20 and 10 seconds.
+        let old = kept.older(Duration::from_secs(25));
+        assert_eq!(
+            old.iter().map(|t| t.peer.as_str()).collect::<Vec<_>>(),
+            ["b1"]
+        );
+        assert!(!kept.by_host.contains_key(&key("b")));
+        assert_eq!(kept.count, 2);
+        assert_eq!(kept.take(&key("a")).unwrap().0.peer, "a2");
+        assert!(kept.take(&key("a")).is_none());
+        assert_eq!(kept.first(&key("c")).unwrap().peer, "c1");
+        assert!(kept.oldest().is_none());
+        assert_eq!((kept.count, kept.by_host.len()), (0, 0));
     }
 
     #[test]

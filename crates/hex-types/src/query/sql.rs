@@ -52,7 +52,7 @@ pub fn write(dialect: &dyn Dialect, query: &Query) -> Out {
         Query::Rows(select) => w.select(select, false),
         Query::Count(select) => w.count(select),
         Query::Exists(select) => {
-            let inner = w.select_with(select, vec!["1".to_string()])?;
+            let inner = w.body("1", select, true, false)?;
             Ok(dialect.exists(&inner))
         }
         Query::Write(write) => w.write(write),
@@ -77,7 +77,7 @@ pub fn write_inner(dialect: &dyn Dialect, query: &Query) -> Out {
         Query::Rows(select) => w.inner(select),
         Query::Count(select) => Ok(rank(w.count(select)?)),
         Query::Exists(select) => {
-            let inner = w.select_with(select, vec!["1".to_string()])?;
+            let inner = w.body("1", select, true, false)?;
             Ok(rank(dialect.exists(&inner)))
         }
         Query::Write(_) => Ok(String::new()),
@@ -132,14 +132,15 @@ impl<'d> Writer<'d> {
     /// select inside another.
     fn select(&self, select: &Select, aliased: bool) -> Out {
         let columns = self.columns(select, aliased)?;
-        self.select_with(select, columns)
+        self.select_with(select, columns, aliased)
     }
 
     fn columns(&self, select: &Select, aliased: bool) -> Result<Vec<String>, Unsupported> {
         self.scoped(select, || {
             let mut columns = Vec::new();
             for (path, expr, kind) in select.row.leaves() {
-                let column = self.column(expr, &path, aliased)?;
+                let written = self.alone(expr, kind, aliased)?;
+                let column = self.column(expr, written, &path, aliased);
                 // The program reads what the outermost select gives.
                 columns.push(if aliased {
                     column
@@ -148,7 +149,7 @@ impl<'d> Writer<'d> {
                 });
             }
             for (expr, alias) in &select.hidden {
-                columns.push(self.column(expr, alias, true)?);
+                columns.push(self.column(expr, self.expr(expr)?, alias, true));
             }
             Ok(columns)
         })
@@ -173,11 +174,11 @@ impl<'d> Writer<'d> {
         let rank = if select.order.is_empty() {
             "0".to_string()
         } else {
-            let keys = self.scoped(select, || self.order_keys(&select.order))?;
+            let keys = self.scoped(select, || self.order_keys(select, false))?;
             format!("row_number() over (order by {keys})")
         };
         columns.push(format!("{rank} as {}", self.d.quote(RANK)));
-        self.select_with(select, columns)
+        self.select_with(select, columns, true)
     }
 
     /// `select`, whose row is one leaf, giving that leaf alone, unnamed:
@@ -190,39 +191,61 @@ impl<'d> Writer<'d> {
             }
             Ok(())
         })?;
-        self.select_with(select, columns)
+        self.select_with(select, columns, false)
     }
 
     /// `count(*)` of the rows of `select`.
     fn count(&self, select: &Select) -> Out {
         if select.limit.is_some() || select.offset.is_some() {
-            let inner = self.select_with(select, vec!["1".to_string()])?;
+            let inner = self.body("1", select, true, false)?;
             Ok(format!(
                 "select count(*) from ({inner}) as {}",
                 self.d.quote("q")
             ))
         } else {
-            self.body("count(*)", select, false)
+            self.body("count(*)", select, false, false)
         }
     }
 
-    fn column(&self, expr: &Expr, name: &str, aliased: bool) -> Out {
-        let written = self.expr(expr)?;
-        Ok(match expr {
+    fn column(&self, expr: &Expr, written: String, name: &str, aliased: bool) -> String {
+        match expr {
             Expr::Column(c) if !aliased || c == name => written,
             _ if aliased && written == self.d.quote(name) => written,
             _ if aliased => format!("{written} as {}", self.d.quote(name)),
             _ => written,
-        })
+        }
     }
 
-    fn select_with(&self, select: &Select, columns: Vec<String>) -> Out {
-        self.body(&columns.join(", "), select, true)
+    /// A value of a row, which has nothing beside it that says its type.
+    /// Inside another select (`inner`), it is also what the queries around
+    /// it compare: a string by its bytes, as a column of a table.
+    fn alone(&self, expr: &Expr, kind: &Kind, inner: bool) -> Out {
+        let mut written = self.expr(expr)?;
+        let untyped = matches!(expr, Expr::Null | Expr::Literal(Literal::String(_)));
+        // The function that reads a date needs its type too.
+        let typed = inner || kind.base == Base::Date;
+        if number(expr).is_some() || (typed && untyped) {
+            written = self.d.typed(&written, &kind.base);
+        }
+        let text = kind.base == Base::String || matches!(expr, Expr::UuidText(_));
+        if inner && text && !matches!(expr, Expr::Column(_) | Expr::Joined { .. }) {
+            written = self.d.bytes_order(&written);
+        }
+        Ok(written)
+    }
+
+    /// `select` giving `columns`, those of its row, with their names when
+    /// `aliased`.
+    fn select_with(&self, select: &Select, columns: Vec<String>, aliased: bool) -> Out {
+        let hides = names_other_columns(select, aliased);
+        self.body(&columns.join(", "), select, true, hides)
     }
 
     /// `select <columns> from ...`, sorted, limited and offset when
-    /// `rows`.
-    fn body(&self, columns: &str, select: &Select, rows: bool) -> Out {
+    /// `rows`. A name alone in `order by` is a name `columns` gives when
+    /// there is one, before a column of `from`: when it may be the name of
+    /// something else (`hides`), the sort keys say that they are `from`'s.
+    fn body(&self, columns: &str, select: &Select, rows: bool, hides: bool) -> Out {
         let from = match &select.from {
             From::Table(name) => self.d.quote(name),
             From::Select(inner, name) => {
@@ -239,7 +262,7 @@ impl<'d> Writer<'d> {
                     if join.inner { "inner" } else { "left" },
                     self.d.quote(&join.table),
                     self.d.quote(&join.alias),
-                    self.expr(&join.on)?
+                    self.condition(&join.on)?
                 ));
             }
             sql.push_str(&self.filters(&select.filters)?);
@@ -248,7 +271,7 @@ impl<'d> Writer<'d> {
             }
             if !select.order.is_empty() {
                 sql.push_str(" order by ");
-                sql.push_str(&self.order_keys(&select.order)?);
+                sql.push_str(&self.order_keys(select, hides)?);
             }
             let limit = select.limit.as_ref().map(|e| self.expr(e)).transpose()?;
             let offset = select.offset.as_ref().map(|e| self.expr(e)).transpose()?;
@@ -263,11 +286,20 @@ impl<'d> Writer<'d> {
         Ok(sql)
     }
 
-    /// The keys of `order by`, in Hex's order.
-    fn order_keys(&self, order: &[Order]) -> Out {
+    /// The keys of `order by`, in Hex's order; `whole` writes a column with
+    /// the name of the `from` it is of.
+    fn order_keys(&self, select: &Select, whole: bool) -> Out {
         let mut keys = Vec::new();
-        for o in order {
-            let mut key = self.expr(&o.expr)?;
+        for o in &select.order {
+            let mut key = match &o.expr {
+                Expr::Column(name) if whole => {
+                    let from = self.d.quote(select.from.name());
+                    format!("{from}.{}", self.d.quote(name))
+                }
+                Expr::Column(_) | Expr::Joined { .. } => self.expr(&o.expr)?,
+                expr if o.truth => self.d.truth_order(&self.operand(expr)?),
+                expr => self.expr(expr)?,
+            };
             if o.bytes {
                 key = self.d.bytes_order(&key);
             }
@@ -295,12 +327,36 @@ impl<'d> Writer<'d> {
         let mut parts = Vec::new();
         for f in filters {
             parts.push(if filters.len() > 1 {
-                self.operand(f)?
+                self.condition_operand(f)?
             } else {
-                self.expr(f)?
+                self.condition(f)?
             });
         }
         Ok(format!(" where {}", parts.join(" and ")))
+    }
+
+    /// `expr` as the condition that chooses rows, where NULL chooses as few
+    /// as false does.
+    fn condition(&self, expr: &Expr) -> Out {
+        match expr {
+            Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), a, b) => Ok(format!(
+                "{} {} {}",
+                self.condition_operand(a)?,
+                written(*op),
+                self.condition_operand(b)?
+            )),
+            _ => match self.with_uuid(expr, true)? {
+                Some(written) => Ok(written),
+                None => self.expr(expr),
+            },
+        }
+    }
+
+    fn condition_operand(&self, expr: &Expr) -> Out {
+        match expr {
+            Expr::Binary(..) => Ok(format!("({})", self.condition(expr)?)),
+            _ => self.operand(expr),
+        }
     }
 
     /// A column the program reads, as the dialect gives a value of `kind`.
@@ -374,17 +430,73 @@ impl<'d> Writer<'d> {
             | Expr::AtLeastZero(_)
             | Expr::UuidText(_)
             | Expr::AsUuid(_)
+            | Expr::ToUuid(_)
             | Expr::Func {
                 func: Func::Lower, ..
             } => written,
             Expr::Literal(Literal::Int(n)) if *n >= 0 => written,
-            Expr::Literal(Literal::Float(x)) if *x >= 0.0 => written,
+            // Not `-0.0`, which has its sign and is no less than 0.0.
+            Expr::Literal(Literal::Float(x)) if !x.is_sign_negative() => written,
             Expr::Literal(Literal::String(_) | Literal::Bool(_)) => written,
             _ => format!("({written})"),
         })
     }
 
+    /// The comparison `expr` of a UUID with a parameter of the program, any
+    /// string, where the database has a type for UUIDs. As a UUID the
+    /// parameter is NULL when it is none, which finds a row by its index;
+    /// the rest of the condition is what the comparison is then, unless
+    /// NULL is as good as false there (`choosing`).
+    fn with_uuid(&self, expr: &Expr, choosing: bool) -> Result<Option<String>, Unsupported> {
+        let (Expr::Binary(_, a, b) | Expr::Same { a, b, .. }) = expr else {
+            return Ok(None);
+        };
+        let (n, uuid, first) = match (&**a, &**b) {
+            (Expr::Param(n, Base::Uuid), uuid) => (n, uuid, false),
+            (uuid, Expr::Param(n, Base::Uuid)) => (n, uuid, true),
+            _ => return Ok(None),
+        };
+        let text = self.expr(&Expr::Param(*n, Base::String))?;
+        let Some(is) = self.d.is_uuid(&text) else {
+            return Ok(None);
+        };
+        let uuid = self.operand(uuid)?;
+        let of_text = self.d.as_uuid(&text);
+        let pair = |uuid: &str, op: &str, text: &str| match first {
+            true => format!("{uuid} {op} {text}"),
+            false => format!("{text} {op} {uuid}"),
+        };
+        Ok(Some(match expr {
+            Expr::Binary(BinaryOp::Eq, ..) if choosing => pair(&uuid, "=", &of_text),
+            Expr::Binary(BinaryOp::Eq, ..) => {
+                format!("{} and {is}", pair(&uuid, "=", &of_text))
+            }
+            Expr::Binary(BinaryOp::Ne, ..) => {
+                format!("{} or not ({is})", pair(&uuid, "<>", &of_text))
+            }
+            Expr::Binary(op, ..) => {
+                let as_text = self.d.bytes_order(&self.d.uuid_text(&uuid));
+                format!(
+                    "({is} and {}) or (not ({is}) and {})",
+                    pair(&uuid, written(*op), &of_text),
+                    pair(&as_text, written(*op), &text)
+                )
+            }
+            Expr::Same { negated: false, .. } => format!(
+                "{} and ({text} is null or {is})",
+                self.d.same(&uuid, &of_text, false)
+            ),
+            _ => format!(
+                "{} or ({text} is not null and not ({is}))",
+                self.d.same(&uuid, &of_text, true)
+            ),
+        }))
+    }
+
     fn expr(&self, expr: &Expr) -> Out {
+        if let Some(written) = self.with_uuid(expr, false)? {
+            return Ok(written);
+        }
         Ok(match expr {
             Expr::Column(name) => match &*self.source.borrow() {
                 Some(source) => format!("{}.{}", self.d.quote(source), self.d.quote(name)),
@@ -406,36 +518,40 @@ impl<'d> Writer<'d> {
             Expr::Unary(UnaryOp::Not, value) => format!("not {}", self.operand(value)?),
             Expr::Unary(UnaryOp::Neg, value) => format!("-{}", self.operand(value)?),
             Expr::Binary(op, a, b) => {
-                let op = match op {
-                    BinaryOp::Add => "+",
-                    BinaryOp::Sub => "-",
-                    BinaryOp::Mul => "*",
-                    BinaryOp::Div => "/",
-                    BinaryOp::Rem => "%",
-                    BinaryOp::Eq => "=",
-                    BinaryOp::Ne => "<>",
-                    BinaryOp::Lt => "<",
-                    BinaryOp::Le => "<=",
-                    BinaryOp::Gt => ">",
-                    BinaryOp::Ge => ">=",
-                    BinaryOp::And => "and",
-                    BinaryOp::Or => "or",
-                };
-                format!("{} {op} {}", self.operand(a)?, self.operand(b)?)
+                let op = written(*op);
+                let mut left = self.operand(a)?;
+                if let (Some(base), Some(_)) = (number(a), number(b)) {
+                    left = self.d.typed(&self.expr(a)?, &base);
+                } else if free_text(a) && free_text(b) {
+                    left = self.d.bytes_order(&left);
+                }
+                format!("{left} {op} {}", self.operand(b)?)
             }
             Expr::Same { negated, a, b } => {
                 self.d.same(&self.operand(a)?, &self.operand(b)?, *negated)
             }
-            Expr::IsNull { negated, value } => format!(
-                "{} is {}null",
-                self.operand(value)?,
-                if *negated { "not " } else { "" }
-            ),
+            Expr::IsNull { negated, value } => {
+                let value = match &**value {
+                    // Any string of the program: one that is no UUID is not
+                    // NULL either ([`Writer::with_uuid`]).
+                    Expr::Param(n, Base::Uuid) => &Expr::Param(*n, Base::String),
+                    value => value,
+                };
+                format!(
+                    "{} is {}null",
+                    self.operand(value)?,
+                    if *negated { "not " } else { "" }
+                )
+            }
             Expr::Func { func, args, at } => {
                 let mut written = Vec::new();
                 let mut literals = Vec::new();
                 for arg in args {
-                    written.push(self.operand(arg)?);
+                    let mut one = self.operand(arg)?;
+                    if *func == Func::Lower && free_text(arg) {
+                        one = self.d.bytes_order(&one);
+                    }
+                    written.push(one);
                     literals.push(match arg {
                         Expr::Literal(Literal::String(s)) => Some(s.as_str()),
                         _ => None,
@@ -465,6 +581,7 @@ impl<'d> Writer<'d> {
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
             Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
+            Expr::ToUuid(value) => self.d.to_uuid(&self.operand(value)?),
             Expr::In { values, select } => {
                 let written = (values.iter())
                     .map(|v| self.operand(v))
@@ -482,6 +599,71 @@ impl<'d> Writer<'d> {
                 format!("{value} in ({})", inner?)
             }
         })
+    }
+}
+
+fn written(op: BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Rem => "%",
+        BinaryOp::Eq => "=",
+        BinaryOp::Ne => "<>",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
+        BinaryOp::And => "and",
+        BinaryOp::Or => "or",
+    }
+}
+
+/// Whether a column `select` gives may have the name of one of its sort keys
+/// without being it. With names of their own (`aliased`), that is seen.
+/// Without, a column has its own name, but what is worked out has one the
+/// database chooses: in Postgres `lower("title")` is called `lower`.
+fn names_other_columns(select: &Select, aliased: bool) -> bool {
+    let leaves = select.row.leaves();
+    if !aliased {
+        return leaves.iter().any(|(_, expr, kind)| {
+            !matches!(expr, Expr::Column(_) | Expr::Joined { .. }) || kind.base == Base::Date
+        });
+    }
+    let mut given = (leaves.iter().map(|(name, expr, _)| (name.as_str(), *expr)))
+        .chain((select.hidden.iter()).map(|(expr, name)| (name.as_str(), expr)));
+    given.any(|(name, expr)| {
+        select.order.iter().any(|o| match &o.expr {
+            Expr::Column(key) => name.eq_ignore_ascii_case(key) && *expr != o.expr,
+            _ => false,
+        })
+    })
+}
+
+/// The type of `expr` when it is a number written in the query.
+fn number(expr: &Expr) -> Option<Base> {
+    match expr {
+        Expr::Literal(Literal::Int(_)) => Some(Base::Int),
+        Expr::Literal(Literal::Float(_)) => Some(Base::Float),
+        Expr::Unary(UnaryOp::Neg, value) => number(value),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a string made from no column, which would compare in
+/// the order of the database's language.
+fn free_text(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(Literal::String(_)) | Expr::Param(_, Base::String) | Expr::UuidText(_) => {
+            true
+        }
+        Expr::Func {
+            func: Func::Lower,
+            args,
+            ..
+        } => args.iter().all(free_text),
+        _ => false,
     }
 }
 

@@ -462,6 +462,13 @@ fn strip(address: usize) -> usize {
     }
 }
 
+/// Whether the two words of a frame at `fp` lie in `[low, high)`. `fp` may
+/// be any number: code in C uses the register for others, and one just
+/// below zero must not pass by wrapping around.
+fn holds_frame(fp: usize, low: usize, high: usize) -> bool {
+    fp >= low && fp < high && high - fp >= 16 && fp.is_multiple_of(8)
+}
+
 /// Follows the chain of frame pointers from `fp`, adding each return
 /// address after `frames[..n]`; returns the new length. Only words in
 /// `[low, high)` are read, and each frame must lie above the one before,
@@ -477,7 +484,7 @@ unsafe fn walk(
     frames: &mut [usize; MAX_FRAMES],
     mut n: usize,
 ) -> usize {
-    while n < MAX_FRAMES && fp >= low && fp.is_multiple_of(8) && fp + 16 <= high {
+    while n < MAX_FRAMES && holds_frame(fp, low, high) {
         let next = *(fp as *const usize);
         let ret = strip(*((fp + 8) as *const usize));
         if ret == 0 {
@@ -532,7 +539,7 @@ unsafe fn record_sample(slot: &Slot, context: *mut c_void) {
         let lr = strip(lr);
         let fp = registers.fp;
         let framed =
-            fp >= registers.sp && fp + 16 <= high && strip(*((fp + 8) as *const usize)) == lr;
+            holds_frame(fp, registers.sp, high) && strip(*((fp + 8) as *const usize)) == lr;
         if lr != 0 && !framed && !crate::unwind::in_hex_code(registers.pc) {
             frames[1] = lr;
             n = 2;
@@ -689,6 +696,24 @@ mod tests {
         let mut again = HashMap::new();
         ring.drain(&mut again);
         assert_eq!(again[&frames.to_vec()], fits as u64);
+    }
+
+    #[test]
+    fn a_frame_pointer_that_is_no_address_ends_the_walk() {
+        // D421: -8 passed the check of the end of the stack, as adding the
+        // size of a frame wrapped around: the walk, in a signal handler,
+        // then read address 0.
+        let stack = [0usize; 4];
+        let low = stack.as_ptr() as usize;
+        let high = low + size_of_val(&stack);
+        let mut frames = [0usize; MAX_FRAMES];
+        for fp in [-1isize, -8, -16, 0, 1].map(|fp| fp as usize) {
+            // SAFETY: the array above.
+            assert_eq!(unsafe { walk(fp, low, high, &mut frames, 0) }, 0);
+        }
+        assert!(holds_frame(high - 16, low, high));
+        assert!(!holds_frame(high - 8, low, high));
+        assert!(!holds_frame(low + 4, low, high));
     }
 
     #[test]

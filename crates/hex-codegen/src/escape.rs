@@ -409,6 +409,7 @@ mod tests {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         }
     }
 
@@ -428,7 +429,7 @@ mod tests {
             functions,
             ..Program::default()
         };
-        crate::rc::insert_all(&mut program, &HashSet::new());
+        crate::rc::insert_all(&mut program, &HashSet::new(), false);
         let mut found = Vec::new();
         for function in &program.functions {
             each_block(&function.body, &mut |stmts| {

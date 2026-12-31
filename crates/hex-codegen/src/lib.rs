@@ -23,11 +23,15 @@ mod key;
 pub mod llvm;
 pub mod lower;
 pub mod once;
+pub mod order;
 pub mod parts;
 pub mod rc;
+pub mod recount;
+pub mod spot;
 pub mod target;
 pub mod threads;
 pub mod unique;
 pub mod units;
+mod wide;
 
 pub use lower::{lower, lower_release, lower_tests, lower_tests_with};

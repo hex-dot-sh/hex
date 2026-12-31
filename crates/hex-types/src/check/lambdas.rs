@@ -5,7 +5,7 @@
 //! their expressions. Nothing here knows what a reader does; `Query`'s is
 //! `crate::query::lambdas`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
@@ -17,8 +17,8 @@ use crate::reflect::lambda::{
 };
 use crate::reflect::{Const, TypeShape};
 use crate::resolve::DefId;
-use crate::types::DeclBody;
-use crate::{TyCon, Type};
+use crate::types::{DeclBody, Transparent};
+use crate::{Trait, TyCon, Type};
 
 /// A query read from a chain of `Query.*` calls (T180), with the span of
 /// each of its nodes, for the errors a dialect gives when the program is
@@ -51,8 +51,13 @@ struct Build {
 impl Checker<'_> {
     /// Reads the chains of `Query.*` calls of the program's files (T180),
     /// once their types are checked. The tables come first: the query of
-    /// all the rows of each is the value of its table.
-    pub(super) fn read_lambdas(&mut self, module: &SourceModule) {
+    /// all the rows of each is the value of its table. Each file is read
+    /// with the `opaque` aliases it sees through, in `aliases`.
+    pub(super) fn read_lambdas(
+        &mut self,
+        module: &SourceModule,
+        aliases: &HashMap<u32, Transparent>,
+    ) {
         let mut tables: Vec<(DefId, crate::query::Table)> = (self.out.tables.iter())
             .map(|(id, t)| (*id, t.clone()))
             .collect();
@@ -80,14 +85,48 @@ impl Checker<'_> {
         }
         let reader = QueryReader;
         for loaded in &self.res.files {
-            self.file = loaded.id;
+            self.see_as_at(loaded.file.full_span(), aliases);
             for item in &loaded.module.items {
                 self.lambdas_in_item(item, &reader);
             }
         }
-        self.file = 0;
         for item in &module.items {
+            self.see_as_at(item.span, aliases);
             self.lambdas_in_item(item, &reader);
+        }
+        self.lambdas_in_attributes(&reader, aliases);
+    }
+
+    /// Reads the calls in the arguments of attributes, at the types that
+    /// each type has them with: a type spread copies them (D28).
+    fn lambdas_in_attributes(&mut self, reader: &QueryReader, aliases: &HashMap<u32, Transparent>) {
+        let mut attributes = std::mem::take(&mut self.out.derive_attrs);
+        let mut types: Vec<DefId> = attributes.keys().copied().collect();
+        types.sort();
+        for id in types {
+            let mut records = attributes.remove(&id).unwrap_or_default();
+            for record in &mut records {
+                self.see_as_at(record.span, aliases);
+                std::mem::swap(&mut self.out.expr_types, &mut record.types);
+                let noted = std::mem::take(&mut self.out.notes.query_uses);
+                let names: Vec<_> = (record.names.iter())
+                    .map(|(id, scheme)| (*id, self.out.def_types.insert(*id, scheme.clone())))
+                    .collect();
+                let before = self.out.diagnostics.len();
+                for arg in (record.args.iter()).chain(record.labeled.iter().map(|(_, arg)| arg)) {
+                    self.lambdas_in(arg, reader);
+                }
+                self.once_from(before);
+                for (id, scheme) in names {
+                    match scheme {
+                        Some(scheme) => self.out.def_types.insert(id, scheme),
+                        None => self.out.def_types.remove(&id),
+                    };
+                }
+                record.notes.query_uses = std::mem::replace(&mut self.out.notes.query_uses, noted);
+                std::mem::swap(&mut self.out.expr_types, &mut record.types);
+            }
+            self.out.derive_attrs.insert(id, records);
         }
     }
 
@@ -109,7 +148,18 @@ impl Checker<'_> {
                     self.lambdas_in_item(item, reader);
                 }
             }
-            _ => {}
+            ItemKind::Derive(derive) => {
+                for item in &derive.items {
+                    self.lambdas_in_item(item, reader);
+                }
+            }
+            // The arguments of attributes are read with the types that have
+            // them ([`Checker::lambdas_in_attributes`]).
+            ItemKind::Type(_)
+            | ItemKind::LetDecl { .. }
+            | ItemKind::Trait { .. }
+            | ItemKind::Open(_)
+            | ItemKind::Include(_) => {}
         }
     }
 
@@ -173,10 +223,13 @@ impl Checker<'_> {
             places: Vec::new(),
             scopes: Vec::new(),
         };
+        let before = self.errors();
         let node = self.node(expr, &mut build, reader);
+        // What stands in the place of something refused is no query either.
+        let refused = self.errors() > before;
         let mut reports = Vec::new();
-        let read = reader.read(&node, &mut reports);
-        for report in &reports {
+        let read = (reader.read(&node, &mut reports)).filter(|_| !refused);
+        for report in reports.iter().filter(|_| !refused) {
             let span = build.places[report.at.0 as usize];
             self.layer_lambda_report(report, span);
         }
@@ -198,7 +251,7 @@ impl Checker<'_> {
                     .map(|taken| (build.places[taken.node.0 as usize], taken.path.clone()))
                     .collect();
                 let source = read.source.map(|id| build.places[id.0 as usize]);
-                self.out.query_uses.insert(
+                self.out.notes.query_uses.insert(
                     expr.span,
                     QueryUse {
                         query: index,
@@ -239,10 +292,26 @@ impl Checker<'_> {
             self.out.def_types.get(id).map(|s| s.ty.clone())
         });
         let ty = match known {
-            Some(ty) => self.type_shape(&ty),
+            Some(ty) => self.seen_shape(&ty),
             None => TypeShape::Unknown,
         };
         Node { id, ty, kind }
+    }
+
+    /// The type `ty` as the database has it: an `opaque` alias that this
+    /// file sees through is what it stands for.
+    fn seen_shape(&mut self, ty: &Type) -> TypeShape {
+        let seen = self.seen_through(ty);
+        self.type_shape(&seen)
+    }
+
+    fn seen_through(&mut self, ty: &Type) -> Type {
+        match self.subst.represent(ty) {
+            Type::Con(con @ (TyCon::Option | TyCon::Array), args) => {
+                Type::Con(con, args.iter().map(|ty| self.seen_through(ty)).collect())
+            }
+            ty => ty,
+        }
     }
 
     /// Whether `expr` names a parameter of the lambdas around.
@@ -296,7 +365,12 @@ impl Checker<'_> {
             if let Some(derived) = self.derived(expr) {
                 return derived;
             }
+            // A row that names no parameter is one of values that each are
+            // computed by the program: `_ => {kind: "user", limit}`.
+            let row = !build.scopes.is_empty()
+                && matches!(&expr.kind, ExprKind::Record { .. } | ExprKind::Tuple(_));
             if !matches!(&expr.kind, ExprKind::Function(_))
+                && !row
                 && !is_some_of_literal(expr, |e| self.literal(e).is_some())
             {
                 return self.outer(expr, reader);
@@ -345,6 +419,22 @@ impl Checker<'_> {
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 let op = binary(*op);
+                let asked = match op {
+                    Binary::Eq | Binary::Ne => Some(Trait::Eq),
+                    Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => Some(Trait::Ord),
+                    _ => None,
+                };
+                let compared = self.out.expr_types.get(&lhs.span).cloned();
+                let none =
+                    |e| matches!(self.literal(e), Some(lambda::Literal::Name(n)) if n == "None");
+                let to_none = none(lhs) || none(rhs);
+                if let (Some(t), Some(ty)) = (asked, compared) {
+                    // `x == None` asks nothing of what a `Some` holds.
+                    let option = matches!(self.subst.represent(&ty), Type::Con(TyCon::Option, _));
+                    if t != Trait::Eq || !to_none || !option {
+                        self.database_compares(&ty, t, expr.span);
+                    }
+                }
                 let (a, b) = (self.node(lhs, build, reader), self.node(rhs, build, reader));
                 NodeKind::Binary(op, Box::new(a), Box::new(b))
             }
@@ -370,13 +460,64 @@ impl Checker<'_> {
         }
     }
 
+    /// Reports a comparison at `at` of values of type `ty` that would run an
+    /// `impl` of `t` in the program: the database has its own, by the
+    /// constructors' names and order.
+    fn database_compares(&mut self, ty: &Type, t: Trait, at: Span) {
+        let Some(own) = self.own_comparison(ty, t, 0) else {
+            return;
+        };
+        let [shown] = self.show(&[&own]).try_into().expect("one");
+        let name = t.name();
+        self.report(
+            Diagnostic::error(
+                format!("the `{name}` of `{shown}` cannot be translated to SQL"),
+                at,
+            )
+            .with_label(format!(
+                "`{shown}` has an `impl {name}` of its own, which the database cannot run"
+            ))
+            .with_help(
+                "call it on the rows after `Query.all`, or compare another column in the query",
+            ),
+        );
+    }
+
+    /// The type in `ty` whose values are compared by an `impl` of `t`.
+    fn own_comparison(&mut self, ty: &Type, t: Trait, depth: usize) -> Option<Type> {
+        let ty = self.subst.resolve(ty);
+        // As in [`Checker::layout`].
+        if depth > 16 {
+            return None;
+        }
+        let inside = match &ty {
+            Type::Tuple(items) => items.clone(),
+            Type::Con(TyCon::Named(id), args) => {
+                if self.subst.builtin_impl(t, &ty).is_some() {
+                    return Some(ty);
+                }
+                match self.out.types.get(id) {
+                    Some(decl) if !matches!(decl.body, DeclBody::Variant(_)) => {
+                        let map = decl.args_map(args);
+                        let held = decl.holds();
+                        (held.iter().map(|ty| crate::types::substitute(ty, &map))).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Type::Con(_, args) => args.clone(),
+            _ => Vec::new(),
+        };
+        (inside.iter()).find_map(|ty| self.own_comparison(ty, t, depth + 1))
+    }
+
     /// A part the program computes: [`NodeKind::Built`] when it is a value
     /// of the reader module's own type, `Query.query<'a>` (T181).
     fn outer(&mut self, expr: &Expr, reader: &QueryReader) -> NodeKind {
         let Some(ty) = self.out.expr_types.get(&expr.span).cloned() else {
             return NodeKind::Outer;
         };
-        match self.subst.resolve(&ty) {
+        match self.subst.represent(&ty) {
             Type::Con(TyCon::Named(id), args) if args.len() == 1 => {
                 let def = self.res.def(id);
                 let own = def.name == "query"
@@ -399,7 +540,7 @@ impl Checker<'_> {
 
     /// What a value of `ty` holds, its records and tuples opened up.
     fn layout(&mut self, ty: &Type, depth: usize) -> Layout {
-        let ty = self.subst.resolve(ty);
+        let ty = self.subst.represent(ty);
         // A type that holds itself is not a row of a query.
         if depth > 16 {
             return Layout::Leaf(TypeShape::Unknown);
@@ -410,7 +551,7 @@ impl Checker<'_> {
             }
             Type::Con(TyCon::Option, args) if args.len() == 1 => {
                 match self.layout(&args[0], depth + 1) {
-                    Layout::Leaf(_) => Layout::Leaf(self.type_shape(&ty)),
+                    Layout::Leaf(_) => Layout::Leaf(self.seen_shape(&ty)),
                     inner => Layout::Option(Box::new(inner)),
                 }
             }
@@ -448,7 +589,7 @@ impl Checker<'_> {
                     _ => Layout::Leaf(self.type_shape(&ty)),
                 }
             }
-            _ => Layout::Leaf(self.type_shape(&ty)),
+            _ => Layout::Leaf(self.seen_shape(&ty)),
         }
     }
 
@@ -520,14 +661,25 @@ impl Checker<'_> {
                 },
                 // `_ => row`: a parameter nothing names.
                 PatternKind::Wildcard => ("_".to_string(), DefId(u32::MAX)),
-                _ => return NodeKind::Other("a lambda whose parameter is a pattern"),
+                _ => return NodeKind::Other(crate::query::lambdas::TAKEN_APART),
             };
             ids.push(id);
             let ty = match types.get(i) {
-                Some(ty) => self.type_shape(ty),
+                Some(ty) => self.seen_shape(ty),
                 None => TypeShape::Unknown,
             };
             params.push((name, ty));
+        }
+        if let Some((at, word)) = leaves(&function.body) {
+            self.report(
+                Diagnostic::error(format!("`{word}` in the lambda of a query"), at)
+                    .with_label("nothing runs this lambda, so there is nothing to leave")
+                    .with_help(format!(
+                        "it is translated to SQL; use `{word}` before the query, and name the \
+                         value it gives in the lambda"
+                    )),
+            );
+            return NodeKind::Other("a lambda that leaves early");
         }
         build.scopes.push(ids);
         let body = self.node(&function.body, build, reader);
@@ -550,7 +702,7 @@ impl Checker<'_> {
         // The fields in the order the record's type declares them.
         let declared: Vec<(String, bool, Type)> = match self.out.expr_types.get(&expr.span).cloned()
         {
-            Some(ty) => match self.subst.resolve(&ty) {
+            Some(ty) => match self.subst.represent(&ty) {
                 Type::Con(TyCon::Named(id), args) => match self.out.types.get(&id) {
                     Some(
                         decl @ crate::types::TypeDecl {
@@ -594,6 +746,23 @@ impl Checker<'_> {
                             self.node(&var, build, reader)
                         }
                     };
+                    // An optional field holds its value in a `Some`, which
+                    // counts where that value is an `option` too.
+                    let held =
+                        matches!(self.subst.represent(field_ty), Type::Con(TyCon::Option, _));
+                    let node = if *optional && !field.optional && held {
+                        let id = NodeId(build.places.len() as u32);
+                        build.places.push(field.span);
+                        let ty = Type::Con(TyCon::Option, vec![field_ty.clone()]);
+                        let kind = NodeKind::Constructor {
+                            name: "Some".to_string(),
+                            args: vec![node],
+                        };
+                        let ty = self.seen_shape(&ty);
+                        Node { id, ty, kind }
+                    } else {
+                        node
+                    };
                     out.push((name.clone(), node));
                 }
                 None => {
@@ -606,7 +775,7 @@ impl Checker<'_> {
                         // The field of the record after `...`.
                         let id = NodeId(build.places.len() as u32);
                         build.places.push(spread.span);
-                        let ty = self.type_shape(&full);
+                        let ty = self.seen_shape(&full);
                         let kind = NodeKind::Field(Box::new(base.clone()), name.clone());
                         out.push((name.clone(), Node { id, ty, kind }));
                         continue;
@@ -617,7 +786,7 @@ impl Checker<'_> {
                     let (ty, kind) = if *optional {
                         let ty = Type::Con(TyCon::Option, vec![field_ty.clone()]);
                         let none = lambda::Literal::Name("None".to_string());
-                        (self.type_shape(&ty), NodeKind::Literal(none))
+                        (self.seen_shape(&ty), NodeKind::Literal(none))
                     } else {
                         (TypeShape::Unknown, NodeKind::Other("a field left out"))
                     };
@@ -636,6 +805,24 @@ impl Checker<'_> {
         build: &mut Build,
         reader: &QueryReader,
     ) -> NodeKind {
+        if let Some(function) = self.reader_function(callee, reader) {
+            // With `_` or `...` nothing would read what it is called with.
+            let missing = (args.iter()).find(|arg| !matches!(arg.kind, ArgKind::Positional(_)));
+            if let Some(arg) = missing {
+                self.report(
+                    Diagnostic::error(
+                        format!("`Query.{function}` must be called with its arguments in order"),
+                        arg.span,
+                    )
+                    .with_label("an argument left out")
+                    .with_help(
+                        "write each argument in its place, or put the call in a function that takes \
+                         the one left out",
+                    ),
+                );
+                return NodeKind::Other("a call with an argument left out");
+            }
+        }
         let mut values: Vec<&Expr> = piped.into_iter().collect();
         for arg in args {
             match &arg.kind {
@@ -650,6 +837,12 @@ impl Checker<'_> {
             };
         }
         if let Some(function) = self.reader_function(callee, reader) {
+            if let ("sortBy", Some(key)) = (function, values.get(1)) {
+                let ty = self.out.expr_types.get(&key.span).cloned();
+                if let Some(Type::Fun(_, ty)) = ty.map(|ty| self.subst.resolve(&ty)) {
+                    self.database_compares(&ty, Trait::Ord, key.span);
+                }
+            }
             let args = values.iter().map(|v| self.node(v, build, reader)).collect();
             return NodeKind::Read { function, args };
         }
@@ -674,6 +867,17 @@ impl Checker<'_> {
             stdlib,
             args: values.iter().map(|v| self.node(v, build, reader)).collect(),
         }
+    }
+}
+
+/// The first `return` or `try` that would leave the lambda with this body,
+/// and not a function inside it.
+fn leaves(body: &Expr) -> Option<(Span, &'static str)> {
+    match &body.kind {
+        ExprKind::Return(_) => Some((body.span, "return")),
+        ExprKind::Try(_) => Some((body.span, "try")),
+        ExprKind::Function(_) => None,
+        _ => children(body).into_iter().find_map(leaves),
     }
 }
 
@@ -752,18 +956,7 @@ pub fn children(expr: &Expr) -> Vec<&Expr> {
             out.extend(spread.as_deref());
             out.extend(fields.iter().filter_map(|f| f.value.as_ref()));
         }
-        ExprKind::Function(function) => {
-            for param in &function.params {
-                if let ParamKind::Labeled {
-                    default: Some(ParamDefault::Value(e)),
-                    ..
-                } = &param.kind
-                {
-                    out.push(e);
-                }
-            }
-            out.push(&function.body);
-        }
+        ExprKind::Function(function) => out.extend(function.runs()),
         ExprKind::Tuple(items) | ExprKind::Array(items) => out.extend(items),
         ExprKind::Call { callee, args: a } => {
             out.push(callee);

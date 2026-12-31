@@ -79,7 +79,7 @@ unsafe extern "C" fn trampoline() {
 pub unsafe fn prepare(top: *mut u8, entry: *const u8, arg: *mut u8) -> *mut u8 {
     let base = region_of(top as usize);
     // SAFETY: the header `Stack::new` wrote.
-    let limit = unsafe { (*header_of(top as usize)).limit };
+    let limit = unsafe { (*header_of(top as usize)).args };
     let mut words = [0u64; 34];
     words[0] = 0x1f80 | (0x037f << 32);
     // After 176 bytes, in the order `hex_switch` pops them: the limits,

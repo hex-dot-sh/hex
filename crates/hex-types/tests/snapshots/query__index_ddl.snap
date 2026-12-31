@@ -11,8 +11,8 @@ create table "members" (
   "tenant_id" bigint not null,
   "email" text collate "C" not null,
   "nick_name" text collate "C" not null,
-  "seen_at" timestamptz,
-  "created_at" timestamptz not null
+  "seen_at" timestamptz(3),
+  "created_at" timestamptz(3) not null
 );
 create index "members_user_id_idx" on "members" ("user_id");
 create index "members_by_seen" on "members" ("seen_at");

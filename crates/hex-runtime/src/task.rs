@@ -21,12 +21,17 @@
 //! finish; each [`yield_now`] lets the next one run. The M:N scheduler of
 //! T64 builds on the same stacks and switch.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::io;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::sync::atomic::{AtomicU8, Ordering};
+use crate::sync::locals;
+#[cfg(feature = "loom")]
+use crate::sync::Alive;
 
 /// The stack each task reserves (reference §12).
 pub const STACK_SIZE: usize = 1 << 20;
@@ -48,6 +53,16 @@ pub const HEADER_AT: usize = STACK_ALIGN - HEADER_SIZE;
 /// The lowest usable byte of a stack, from the start of its region.
 pub const STACK_FLOOR: usize = STACK_ALIGN - STACK_SIZE;
 
+/// The bytes at the start of a region that may not be touched: all below
+/// the stack. Windows guards its stacks itself.
+#[cfg(all(unix, not(feature = "asan")))]
+const GUARD: usize = STACK_FLOOR;
+/// Less of them under AddressSanitizer (D421): the runtime's functions then
+/// have frames several times larger, for which [`RED_ZONE`], a constant in
+/// compiled code, is not enough.
+#[cfg(all(unix, feature = "asan"))]
+const GUARD: usize = 64 << 10;
+
 /// The room a function may still need when it starts (D46): its frame,
 /// the frame of a small function it calls that has no check of its own
 /// because it calls nothing (T197), and the runtime functions they reach.
@@ -55,12 +70,71 @@ pub const STACK_FLOOR: usize = STACK_ALIGN - STACK_SIZE;
 /// reaching the guard page.
 pub const RED_ZONE: usize = 64 << 10;
 
+/// A function whose frame is larger than this touches the stack once in
+/// every so many bytes before it uses it (D428). Its frame may be larger
+/// than [`RED_ZONE`], so its own check comes too late; it then touches the
+/// guard, however large it is, and [`crate::signal`] ends the program.
+pub const PROBE_STEP: usize = RED_ZONE;
+
 /// A stack pointer whose offset in its region is below this has overflowed.
 pub const STACK_CHECK: usize = STACK_FLOOR + RED_ZONE;
 
 /// The function entries and loop rounds a task runs before it lets others
-/// run (D30), like reductions in BEAM.
+/// run (D30), like reductions in BEAM. Fewer when they take longer than
+/// [`TURN`] ([`Turn`]).
 pub const BUDGET: i64 = 20_000;
+
+/// The same of a task's first turn, as nothing is known yet of how long its
+/// rounds take.
+pub const FIRST_BUDGET: i64 = 2_000;
+
+/// About the longest that a task should run before it lets others run: a
+/// round may be a call that goes over a long text.
+const TURN: Duration = Duration::from_millis(10);
+
+/// The fewest rounds of a turn.
+const FEWEST: i64 = 16;
+
+/// How long the turns of a task take, by which each gets its budget.
+pub(crate) struct Turn {
+    /// The budget it began with.
+    rounds: i64,
+    /// When it began, unless the task has waited since.
+    since: Option<Instant>,
+    /// The task lets others run as its budget is spent, so it goes behind
+    /// those that were woken meanwhile ([`crate::sched`]).
+    pub(crate) spent: bool,
+}
+
+impl Turn {
+    fn first() -> Turn {
+        Turn {
+            rounds: FIRST_BUDGET,
+            since: None,
+            spent: false,
+        }
+    }
+
+    /// The turn is over; gives the budget of the next one.
+    fn next(&mut self) -> i64 {
+        let took = self.since.map_or(Duration::ZERO, |since| since.elapsed());
+        self.rounds = self.after(took);
+        self.spent = true;
+        self.rounds
+    }
+
+    /// The budget of a turn after one that took so long.
+    fn after(&self, took: Duration) -> i64 {
+        if took > TURN {
+            let share = TURN.as_nanos() as f64 / took.as_nanos() as f64;
+            return ((self.rounds as f64 * share) as i64).max(FEWEST);
+        }
+        if took < TURN / 2 {
+            return (self.rounds * 2).min(BUDGET);
+        }
+        self.rounds
+    }
+}
 
 /// What compiled code reads and writes at the start of a task's region.
 #[repr(C)]
@@ -85,10 +159,19 @@ pub struct TaskHeader {
     /// ([`crate::arena`]); 0 without one. Compiled code reads it: only an
     /// object with this tag can change in place.
     pub arena_tag: u64,
-    /// The lowest committed byte of the stack, below which it grows
-    /// (`windows::stack`), while no task runs on it.
-    #[cfg(windows)]
-    pub limit: usize,
+    /// Whether the running code takes something or gives it back, which is
+    /// not left halfway: cancelled, it stops only where it waits, not at a
+    /// preemption point ([`crate::scope::hex_task_steady`]).
+    pub steady: bool,
+    /// Where a release build puts the arguments of a call for which there
+    /// is no register, up to [`ARGS`] of them: memory of the thread the task
+    /// runs on, set as it goes on ([`resume`]). The function called takes
+    /// them out before it does anything else, so no other use of it comes
+    /// between.
+    ///
+    /// On Windows it is the lowest committed byte of the stack, below which
+    /// it grows (`windows::stack`), while no task runs on it.
+    pub args: *mut u64,
 }
 
 const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
@@ -97,6 +180,10 @@ const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
 pub const BUDGET_AT: usize = std::mem::offset_of!(TaskHeader, budget);
 /// Where [`TaskHeader::arena_tag`] is, which compiled code reads.
 pub const ARENA_TAG: usize = std::mem::offset_of!(TaskHeader, arena_tag);
+/// Where [`TaskHeader::args`] is, which compiled code reads.
+pub const ARGS_AT: usize = std::mem::offset_of!(TaskHeader, args);
+/// How many arguments have room at [`TaskHeader::args`].
+pub const ARGS: usize = 8 << 10;
 
 /// Where compiled code finds the field of the header at `offset` (such as
 /// [`ARENA_TAG`]): from the region's last byte, `sp | (STACK_ALIGN - 1)`,
@@ -146,6 +233,11 @@ struct Kept(usize);
 
 impl Drop for Kept {
     fn drop(&mut self) {
+        // SAFETY: as below; what is mapped there next is not a stack.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::unpoison((self.0 + GUARD) as *const u8, STACK_ALIGN - GUARD)
+        };
         // SAFETY: a region `Stack::new` mapped; no task runs on it.
         unsafe {
             #[cfg(unix)]
@@ -242,7 +334,7 @@ unsafe fn shrink(base: usize) -> bool {
     use crate::windows::stack;
     // SAFETY: as the caller promises; the header is committed.
     unsafe {
-        (*((base + HEADER_AT) as *mut TaskHeader)).limit = base + stack::FRESH_LIMIT;
+        (*((base + HEADER_AT) as *mut TaskHeader)).args = (base + stack::FRESH_LIMIT) as *mut u64;
         stack::shrink(base)
     }
 }
@@ -270,21 +362,28 @@ impl Stack {
             }
             None => Stack::map()?,
         };
+        // SAFETY: a region of this stack's own, which no task uses yet.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::unpoison(stack.base.add(GUARD), STACK_ALIGN - GUARD)
+        };
+        #[cfg(not(windows))]
+        let args = ptr::null_mut();
         // SAFETY: the header of a kept or a fresh stack.
         #[cfg(windows)]
-        let limit = unsafe { (*stack.header()).limit };
+        let args = unsafe { (*stack.header()).args };
         // SAFETY: the header is at the end of the region, readable and
         // writable.
         unsafe {
             stack.header().write(TaskHeader {
-                budget: BUDGET,
+                budget: FIRST_BUDGET,
                 entry: 0,
                 failure: ptr::null_mut(),
                 scope: ptr::null(),
                 arena: ptr::null_mut(),
                 arena_tag: 0,
-                #[cfg(windows)]
-                limit,
+                steady: false,
+                args,
             })
         };
         Ok(stack)
@@ -298,7 +397,9 @@ impl Stack {
             base: base as *mut u8,
         };
         // SAFETY: the header of a fresh region, committed and zeroed.
-        unsafe { (*stack.header()).limit = base + crate::windows::stack::FRESH_LIMIT };
+        unsafe {
+            (*stack.header()).args = (base + crate::windows::stack::FRESH_LIMIT) as *mut u64;
+        }
         Ok(stack)
     }
 
@@ -341,8 +442,7 @@ impl Stack {
         };
         // SAFETY: the guard, everything below the floor, lies inside the
         // region kept above; the floor is a multiple of every page size.
-        let guarded =
-            unsafe { libc::mprotect(base as *mut libc::c_void, STACK_FLOOR, libc::PROT_NONE) };
+        let guarded = unsafe { libc::mprotect(base as *mut libc::c_void, GUARD, libc::PROT_NONE) };
         if guarded != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -367,6 +467,14 @@ impl Stack {
         unsafe { self.base.add(STACK_FLOOR) }
     }
 
+    /// What AddressSanitizer is told of it before a switch to it.
+    #[cfg(feature = "asan")]
+    fn bounds(&self) -> crate::asan::Bounds {
+        // SAFETY: inside the region.
+        let bottom = unsafe { self.base.add(GUARD) };
+        crate::asan::Bounds::new(bottom, STACK_ALIGN - GUARD)
+    }
+
     /// The usable bytes.
     pub fn size(&self) -> usize {
         STACK_SIZE - HEADER_SIZE
@@ -375,6 +483,11 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
+        // SAFETY: as below; the next task to have it unpoisons it.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::poison(self.base.add(GUARD), STACK_ALIGN - GUARD)
+        };
         // The region `new` kept; no task runs on it any more.
         keep(Kept(self.base as usize));
     }
@@ -573,7 +686,25 @@ pub(crate) struct Task {
     /// A call the task switched back to have its worker make, on the
     /// worker's own stack ([`call_on_worker`]).
     pub(crate) call: Option<Call>,
+    /// Its turn, which only the task itself changes, and the worker that
+    /// takes it back.
+    pub(crate) turn: Turn,
+    /// The stack it was last switched to from, to which it switches back.
+    #[cfg(feature = "asan")]
+    scheduler: crate::asan::Bounds,
+    /// Used by each wake, which must come before the task's end (D425).
+    #[cfg(feature = "loom")]
+    pub(crate) alive: Alive,
+    /// Changed by each worker that switches to it: they must be in order.
+    #[cfg(feature = "loom")]
+    runs: Alive,
+    /// The thread that is this task, in a model without workers.
+    #[cfg(feature = "loom")]
+    thread: Option<on_threads::Thread>,
 }
+
+#[cfg(feature = "loom")]
+pub(crate) mod on_threads;
 
 /// A call a task has its worker make ([`call_on_worker`]).
 pub(crate) type Call = Box<dyn FnOnce()>;
@@ -591,8 +722,11 @@ pub(crate) struct Running {
     pub(crate) task: *mut Task,
 }
 
-thread_local! {
+locals! {
     static RUNNING: Cell<Option<Running>> = const { Cell::new(None) };
+}
+
+thread_local! {
     // Boxed: a task's stack holds a pointer to it, so it must not move.
     #[allow(clippy::vec_box)]
     static SPAWNED: RefCell<Vec<Box<Task>>> = const { RefCell::new(Vec::new()) };
@@ -606,6 +740,18 @@ thread_local! {
 #[inline(never)]
 pub(crate) fn running() -> Option<Running> {
     RUNNING.with(Cell::get)
+}
+
+/// Whether `address` is in the guard below the stack of the task that runs
+/// on this thread. Only reads, so a signal handler may ask.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn in_guard(address: usize) -> bool {
+    running().is_some_and(|running| {
+        // SAFETY: the running task lives while it runs, and nothing moves
+        // its stack.
+        let base = unsafe { (*running.task).stack.base } as usize;
+        (base..base + GUARD).contains(&address)
+    })
 }
 
 /// The bytes of stack left below the caller before the red zone of its
@@ -628,6 +774,11 @@ pub(crate) fn set_running(running: Option<Running>) -> Option<Running> {
     RUNNING.with(|r| r.replace(running))
 }
 
+thread_local! {
+    /// The memory of this thread that [`TaskHeader::args`] names.
+    static ARGUMENTS: UnsafeCell<Box<[u64]>> = UnsafeCell::new(vec![0; ARGS].into());
+}
+
 /// Runs `task` on this thread until it switches back, and returns the state
 /// it left with.
 ///
@@ -640,11 +791,25 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         scheduler: &mut scheduler,
         task,
     }));
+    #[cfg(feature = "loom")]
+    task.runs.changed();
+    let args = ARGUMENTS.with(|args| args.get());
+    // SAFETY: only the task that runs on this thread uses the memory, and
+    // the header is of a task that no other thread runs.
+    unsafe { (*task.stack.header()).args = (*args).as_mut_ptr() };
     let profiled = crate::prof::enter_task(region_of(task.stack.header() as usize));
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
     // task switches back to it.
-    unsafe { switch(&mut scheduler, task.sp) };
+    unsafe {
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving(task.stack.bounds(), false);
+        switch(&mut scheduler, task.sp);
+        #[cfg(feature = "asan")]
+        crate::asan::arrived(fake);
+    };
+    #[cfg(feature = "loom")]
+    task.runs.changed();
     crate::prof::leave_task(profiled);
     set_running(outer);
     task.state.load(Ordering::Acquire)
@@ -701,6 +866,15 @@ pub(crate) fn new_task(
         panic: None,
         runtime,
         call: None,
+        turn: Turn::first(),
+        #[cfg(feature = "asan")]
+        scheduler: crate::asan::Bounds::NONE,
+        #[cfg(feature = "loom")]
+        alive: Alive::new(),
+        #[cfg(feature = "loom")]
+        runs: Alive::new(),
+        #[cfg(feature = "loom")]
+        thread: None,
     });
     let arg: *mut Task = &mut *task;
     // SAFETY: the stack lives in the boxed task, which is never moved out
@@ -726,13 +900,24 @@ fn leave(state: u8) {
     // context `resume` saved for it; the scheduler switches back here.
     unsafe {
         let task = running.task;
+        (*task).turn.since = None;
         if state != state::PARKING {
             // A swap, not a store: like every change of the state, it is a
             // read-modify-write, so this task sees what a waker did before
             // its `wake` (see `park`).
             (*task).state.swap(state, Ordering::AcqRel);
         }
+        #[cfg(feature = "loom")]
+        if let Some(thread) = &(*task).thread {
+            return thread.leave(&*task, state);
+        }
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving((*task).scheduler, state == state::DONE);
         switch(&mut (*task).sp, *running.scheduler);
+        #[cfg(feature = "asan")]
+        {
+            (*task).scheduler = crate::asan::arrived(fake);
+        }
     }
 }
 
@@ -753,8 +938,15 @@ pub(crate) fn call_on_worker(call: Call) {
     // it, and switches back here.
     unsafe {
         let task = running.task;
+        (*task).turn.since = None;
         (*task).call = Some(call);
+        #[cfg(feature = "asan")]
+        let fake = crate::asan::leaving((*task).scheduler, false);
         switch(&mut (*task).sp, *running.scheduler);
+        #[cfg(feature = "asan")]
+        {
+            (*task).scheduler = crate::asan::arrived(fake);
+        }
     }
 }
 
@@ -810,6 +1002,7 @@ pub struct Waker {
 // SAFETY: a waker only touches the task's atomic state, and hands the task
 // to its scheduler's queue, which is shared between threads.
 unsafe impl Send for Waker {}
+// SAFETY: as above.
 unsafe impl Sync for Waker {}
 
 impl Waker {
@@ -827,8 +1020,12 @@ impl Waker {
     /// Queues the task again if it is parked, or makes its next `park`
     /// return at once.
     pub fn wake(self) {
+        #[cfg(all(test, not(feature = "loom")))]
+        slow_wake::pause(self.id());
         // SAFETY: the task is alive, as `current` requires.
         let task = unsafe { &*self.task };
+        #[cfg(feature = "loom")]
+        task.alive.used();
         loop {
             let now = task.state.load(Ordering::Acquire);
             let next = match now {
@@ -845,6 +1042,10 @@ impl Waker {
                 .is_ok()
             {
                 if now == state::PARKED {
+                    #[cfg(feature = "loom")]
+                    if let Some(thread) = &task.thread {
+                        return thread.queue();
+                    }
                     // SAFETY: a parked task of a running scheduler.
                     unsafe { crate::sched::requeue(task.runtime, self.task) };
                 }
@@ -856,6 +1057,11 @@ impl Waker {
 
 extern "C" fn task_entry(arg: *mut u8) -> ! {
     let task = arg.cast::<Task>();
+    // SAFETY: the first switch to this stack just came here.
+    #[cfg(feature = "asan")]
+    unsafe {
+        (*task).scheduler = crate::asan::arrived(ptr::null_mut());
+    }
     // SAFETY: `arg` is the task `new_task` prepared, alive while it runs.
     let work = unsafe { (*task).work.take() };
     if let Some(work) = work {
@@ -870,16 +1076,91 @@ extern "C" fn task_entry(arg: *mut u8) -> ! {
     // SAFETY: this task's own header.
     #[cfg(windows)]
     unsafe {
-        (*(*task).stack.header()).limit = crate::windows::stack::limit();
+        (*(*task).stack.header()).args = crate::windows::stack::limit() as *mut u64;
     }
     leave(state::DONE);
     // The scheduler drops a finished task and never switches back to it.
     std::process::abort()
 }
 
+/// What a system call that reads or writes a socket counts for in the
+/// budget, beside a function entry; each 8 bytes it moves count for one
+/// more, as they are then looked at.
+const SYSTEM_CALL: i64 = 250;
+
+/// Counts `cost` function entries against the running task's budget, for a
+/// loop of the runtime that goes round for as long as someone else gives it
+/// something to do. Such a loop asks [`crate::reactor::may_go_on`]; and when
+/// it returns to compiled code, that finds the budget spent. Waits do not
+/// refill it. Does nothing outside a task.
+pub(crate) fn charge(cost: i64) {
+    if let Some(header) = crate::unwind::current_header() {
+        // SAFETY: the running task's header, which only the task uses.
+        unsafe { (*header).budget -= cost };
+    }
+}
+
+/// [`charge`] for a read or a write of `bytes` bytes.
+pub(crate) fn charge_io(bytes: usize) {
+    charge(SYSTEM_CALL + (bytes / 8) as i64);
+}
+
+/// Has the running task go on with `budget`.
+#[cfg(test)]
+pub(crate) fn leave_budget(budget: i64) {
+    let header = crate::unwind::current_header().expect("on a task");
+    // SAFETY: as in `charge`.
+    unsafe { (*header).budget = budget };
+}
+
+/// Whether the running task's budget is spent.
+pub(crate) fn is_spent() -> bool {
+    // SAFETY: as in `charge`.
+    crate::unwind::current_header().is_some_and(|header| unsafe { (*header).budget < 0 })
+}
+
+/// Lets the other tasks run if the running task's budget is spent, and
+/// refills it; gives whether it did.
+pub(crate) fn give_way() -> bool {
+    match crate::unwind::current_header() {
+        // SAFETY: as in `charge`.
+        Some(header) if unsafe { (*header).budget < 0 } => {
+            take_turns(header);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Lets the other tasks run, as the budget of the running task, whose
+/// header is `header`, is spent, and gives it that of its next turn.
+fn take_turns(header: *mut TaskHeader) {
+    // Called afresh after the switch, as the task may go on on another
+    // thread.
+    let turn = |then: &mut dyn FnMut(&mut Turn)| {
+        if let Some(running) = running() {
+            // SAFETY: the running task, whose turn nothing else touches
+            // while it runs.
+            then(unsafe { &mut (*running.task).turn });
+        }
+    };
+    let mut budget = BUDGET;
+    turn(&mut |turn| budget = turn.next());
+    // SAFETY: the running task's header, which only the task uses.
+    unsafe { (*header).budget = budget };
+    yield_now();
+    turn(&mut |turn| turn.since = Some(Instant::now()));
+}
+
+/// Whether the running code is steady ([`TaskHeader::steady`]).
+pub(crate) fn is_steady() -> bool {
+    // SAFETY: as in `charge`.
+    crate::unwind::current_header().is_some_and(|header| unsafe { (*header).steady })
+}
+
 /// Called by compiled code when the running task's budget is spent (D30):
 /// refills it and lets the other tasks run. Gives whether the task was
-/// cancelled, as it then unwinds (T69).
+/// cancelled, as it then unwinds (T69), unless its code is steady.
 #[no_mangle]
 pub extern "C" fn hex_preempt() -> bool {
     if running().is_none() {
@@ -887,11 +1168,11 @@ pub extern "C" fn hex_preempt() -> bool {
     }
     let marker = 0u8;
     let header = header_of(&marker as *const u8 as usize);
-    // SAFETY: a task is running, and this function runs on its stack, so
-    // `header` is the start of that task's region.
-    unsafe { (*header).budget = BUDGET };
-    yield_now();
-    crate::scope::cancelled()
+    // A task is running, and this function runs on its stack, so `header`
+    // is the start of that task's region.
+    take_turns(header);
+    // SAFETY: as above; the task keeps its region across the switch.
+    crate::scope::cancelled() && !unsafe { (*header).steady }
 }
 
 /// Called by compiled code when a function starts with less than
@@ -900,4 +1181,90 @@ pub extern "C" fn hex_preempt() -> bool {
 #[no_mangle]
 pub extern "C" fn hex_stack_overflow() {
     crate::panic::record("stack overflow", None)
+}
+
+/// For the tests that no task goes on, and may end and be freed, while
+/// something still wakes it: the first wake of a task takes long, so that a
+/// task that can go on meanwhile does.
+#[cfg(all(test, not(feature = "loom")))]
+pub(crate) mod slow_wake {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Duration;
+
+    static TASK: AtomicU64 = AtomicU64::new(0);
+    static WAKING: AtomicBool = AtomicBool::new(false);
+    static WENT_ON: AtomicBool = AtomicBool::new(false);
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Taken by each test that uses this.
+    pub fn test() -> MutexGuard<'static, ()> {
+        let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        WENT_ON.store(false, Ordering::SeqCst);
+        guard
+    }
+
+    /// Makes the next wake of the running task the slow one.
+    pub fn next() {
+        let task = super::Waker::current().expect("on a task");
+        TASK.store(task.id(), Ordering::SeqCst);
+    }
+
+    pub(super) fn pause(id: u64) {
+        if TASK
+            .compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            WAKING.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            WAKING.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Waits, on a plain thread, until the slow wake is under way.
+    pub fn until_waking() {
+        while !WAKING.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Called by the task once its wait is over; it stays alive a while, so
+    /// that a wake that comes too late finds it.
+    pub fn over() {
+        WENT_ON.store(WAKING.load(Ordering::SeqCst), Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Whether the task went on during the wake.
+    pub fn went_on() -> bool {
+        WENT_ON.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/task.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_of_slow_rounds_gets_shorter_and_of_quick_ones_longer() {
+        let ms = Duration::from_millis;
+        let mut turn = Turn::first();
+        turn.rounds = BUDGET;
+        // 840 ms for 20,000 rounds: 10 ms for 238.
+        assert_eq!(turn.after(ms(840)), 238);
+        turn.rounds = 238;
+        assert_eq!(turn.after(ms(10)), 238);
+        assert_eq!(turn.after(ms(5)), 238);
+        assert_eq!(turn.after(ms(1)), 476);
+        assert_eq!(turn.after(ms(100_000)), FEWEST);
+        turn.rounds = FEWEST;
+        assert_eq!(turn.after(Duration::MAX), FEWEST);
+        // As after a wait, when nobody knows.
+        turn.rounds = BUDGET - 1;
+        assert_eq!(turn.after(Duration::ZERO), BUDGET);
+    }
 }

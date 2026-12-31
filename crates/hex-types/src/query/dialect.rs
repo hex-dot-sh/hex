@@ -25,6 +25,11 @@ pub trait Dialect {
         format!("\"{}\"", name.replace('"', "\"\""))
     }
 
+    /// Whether `a` and `b` name one thing.
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        a == b
+    }
+
     /// The type of `column`, with its collation: `bigint`,
     /// `varchar(40) collate "C"`.
     fn column_type(&self, column: &Column) -> String;
@@ -54,6 +59,13 @@ pub trait Dialect {
             Literal::String(s) | Literal::Constructor(s) => string(s),
             Literal::Bool(b) => b.to_string(),
         }
+    }
+
+    /// `written`, a value the query writes itself, as a `base`, for where
+    /// nothing beside it says its type: a column of a select, or the
+    /// other side of another such value.
+    fn typed(&self, written: &str, _base: &Base) -> String {
+        written.to_string()
     }
 
     /// The clause that gives back `columns` (written already) of the rows
@@ -109,9 +121,26 @@ pub trait Dialect {
         value.to_string()
     }
 
-    /// Text as a UUID (T181).
+    /// Text as a UUID, NULL when it is none (T181).
     fn as_uuid(&self, value: &str) -> String {
         value.to_string()
+    }
+
+    /// Text as a UUID, an error when it is none.
+    fn to_uuid(&self, value: &str) -> String {
+        value.to_string()
+    }
+
+    /// Whether the text `value` is a UUID as [`Dialect::uuid_text`] writes
+    /// it, or `None` where a UUID is stored as that text and any other
+    /// compares with it.
+    fn is_uuid(&self, _value: &str) -> Option<String> {
+        None
+    }
+
+    /// The `bool` `written` as a key of `order by`.
+    fn truth_order(&self, written: &str) -> String {
+        written.to_string()
     }
 
     /// Whether the select `inner` has a row, as a select of one `bool`.
@@ -165,6 +194,19 @@ pub struct Postgres;
 /// SQLite (`hex/sqlite`).
 pub struct Sqlite;
 
+/// The type in Postgres of a value of `base` that is not a column's.
+fn value_type(base: &Base) -> &'static str {
+    match base {
+        Base::Int => "bigint",
+        Base::Float => "double precision",
+        Base::String | Base::Enum(_) => "text",
+        Base::Bool => "boolean",
+        Base::Bytes => "bytea",
+        Base::Date => "timestamptz",
+        Base::Uuid => "uuid",
+    }
+}
+
 impl Dialect for Postgres {
     fn name(&self) -> &'static str {
         "Postgres"
@@ -182,7 +224,10 @@ impl Dialect for Postgres {
             ColumnKind::Uuid => "uuid".to_string(),
             ColumnKind::Bool => "boolean".to_string(),
             ColumnKind::Bytes => "bytea".to_string(),
-            ColumnKind::Date => "timestamptz".to_string(),
+            // With the milliseconds a `Date.t` has: what `now()` and other
+            // programs write is rounded to them, so a column compares as
+            // the value that is read from it does.
+            ColumnKind::Date => "timestamptz(3)".to_string(),
             ColumnKind::Enum(_) => "text collate \"C\"".to_string(),
         }
     }
@@ -204,23 +249,35 @@ impl Dialect for Postgres {
         format!("{expr} collate \"C\"")
     }
 
+    fn typed(&self, written: &str, base: &Base) -> String {
+        // Alone, `0.5` is a `numeric` and `3` an `integer`, whose sums are
+        // worked out otherwise. The sign is part of the number: the
+        // smallest `bigint` without it is none.
+        if written.starts_with('-') {
+            format!("({written})::{}", value_type(base))
+        } else {
+            format!("{written}::{}", value_type(base))
+        }
+    }
+
     fn param(&self, n: &str, base: &Base) -> String {
         // Postgres cannot always tell the type of a parameter, as in
         // `$1 is null`, so each says it.
-        let ty = match base {
-            Base::Int => "bigint",
-            Base::Float => "double precision",
-            Base::String | Base::Enum(_) => "text",
-            Base::Bool => "boolean",
-            Base::Bytes => "bytea",
-            Base::Date => "timestamptz",
-            Base::Uuid => "uuid",
-        };
-        format!("${n}::{ty}")
+        format!("${n}::{}", value_type(base))
     }
 
     fn as_uuid(&self, value: &str) -> String {
+        let is = self.is_uuid(value).unwrap_or_default();
+        format!("case when {is} then {value}::uuid end")
+    }
+
+    fn to_uuid(&self, value: &str) -> String {
         format!("{value}::uuid")
+    }
+
+    fn is_uuid(&self, value: &str) -> Option<String> {
+        let uuid = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+        Some(format!("{value} ~ '{uuid}'"))
     }
 
     fn uuid_text(&self, value: &str) -> String {
@@ -229,7 +286,8 @@ impl Dialect for Postgres {
 
     fn read_date(&self, expr: &str) -> String {
         // The milliseconds since 1970, whatever the session's time zone
-        // and date style; `now()` has microseconds, which `Date.t` drops.
+        // and date style. A column of another program may have
+        // microseconds, which `Date.t` drops.
         format!("floor(extract(epoch from {expr}) * 1000)::bigint")
     }
 
@@ -255,7 +313,8 @@ impl Dialect for Postgres {
 }
 
 /// A UUID version 4, as text, from SQLite's own functions.
-const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) \
+pub(super) const SQLITE_UUID: &str =
+    "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) \
     || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' \
     || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) \
     || '-' || lower(hex(randomblob(6))))";
@@ -264,11 +323,22 @@ const SQLITE_UUID: &str = "(lower(hex(randomblob(4))) || '-' || lower(hex(random
 /// as a `Date.t` is stored (D102): `2026-11-25T10:00:00.000Z`. SQLite's
 /// `CURRENT_TIMESTAMP` is `2026-11-25 10:00:00`, which would sort before
 /// the same second written by the program.
-const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+pub(super) const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
 
 impl Dialect for Sqlite {
     fn name(&self) -> &'static str {
         "SQLite"
+    }
+
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        // Also between quotes, for the letters of ASCII.
+        a.eq_ignore_ascii_case(b)
+    }
+
+    fn truth_order(&self, written: &str) -> String {
+        // SQLite works out `1 is null` and `0 and x` as it reads them, and
+        // takes a number in `order by` for the place of a column.
+        format!("{written} + 0")
     }
 
     fn column_type(&self, column: &Column) -> String {
@@ -347,18 +417,20 @@ impl Dialect for Sqlite {
     }
 
     fn func(&self, func: Func, args: &[String], _literals: &[Option<&str>]) -> Option<String> {
-        // SQLite's `like` ignores the case of ASCII letters, so strings are
-        // compared by their characters instead, which `length` and
-        // `substr` count alike.
+        // SQLite's `like` ignores the case of ASCII letters, and `length`
+        // and `substr` stop at a `\0` in a string: so strings are compared
+        // by their bytes, which are those of their characters. `substr` of
+        // no bytes is null.
         let (s, p) = (&args[0], args.get(1));
+        let bytes = |text: &str| format!("cast({text} as blob)");
         Some(match func {
             Func::StartsWith => {
-                let p = p?;
-                format!("substr({s}, 1, length({p})) = {p}")
+                let (s, p) = (bytes(s), bytes(p?));
+                format!("ifnull(substr({s}, 1, length({p})), {s}) = {p}")
             }
             Func::EndsWith => {
-                let p = p?;
-                format!("length({s}) >= length({p}) and substr({s}, length({s}) - length({p}) + 1) = {p}")
+                let (s, p) = (bytes(s), bytes(p?));
+                format!("length({s}) >= length({p}) and ifnull(substr({s}, length({s}) - length({p}) + 1), {s}) = {p}")
             }
             Func::Includes => format!("instr({s}, {}) > 0", p?),
             Func::Lower => format!("lower({s})"),

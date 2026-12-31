@@ -1,0 +1,17 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+people->Query.filter(p => p.name == "a\u{0}b")
+  params:   "a\u{0}b"
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where "name" = $1::text
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where "name" = ?1
+
+people->Query.filter(p => String.endsWith(p.name, end))
+  params:   end
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where right("name", length($1::text)) = $1::text
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where length(cast("name" as blob)) >= length(cast(?1 as blob)) and ifnull(substr(cast("name" as blob), length(cast("name" as blob)) - length(cast(?1 as blob)) + 1), cast("name" as blob)) = cast(?1 as blob)
+
+people->Query.filter(p => String.startsWith(p.name, "a"))
+  Postgres: select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where "name" like 'a%' escape '\'
+  SQLite:   select "id", "name", "age", "score", "active", "nick", "level", "bonus" from "people" where ifnull(substr(cast("name" as blob), 1, length(cast('a' as blob))), cast("name" as blob)) = cast('a' as blob)

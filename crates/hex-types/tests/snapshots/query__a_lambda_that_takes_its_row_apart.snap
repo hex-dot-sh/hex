@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(&program)
+---
+error: this lambda takes its row apart, which has no SQL
+  --> test.hex:18:61
+   |
+18 | let a = people->Query.map(p => (p.id, p.age))->Query.filter(((_, age)) => age > 1)
+   |                                                             ^^^^^^^^^^^^^^^^^^^^^ a pattern for the row
+   |
+   = help: name the row and read its fields, as in `Query.filter(u => u.age > 18)`; the parts of a tuple have no names, so give a record in `Query.map`
+
+error: this lambda takes its row apart, which has no SQL
+  --> test.hex:19:30
+   |
+19 | let b = people->Query.filter(({age}) => age > 1)
+   |                              ^^^^^^^^^^^^^^^^^^ a pattern for the row
+   |
+   = help: name the row and read its fields, as in `Query.filter(u => u.age > 18)`; the parts of a tuple have no names, so give a record in `Query.map`

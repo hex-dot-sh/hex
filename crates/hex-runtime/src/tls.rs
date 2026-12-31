@@ -22,12 +22,12 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, Connection, DigitallySignedStruct, RootCertStore};
 use rustls::{ServerConfig, SignatureScheme};
 
+use crate::blocking::with_room;
 use crate::net::{
-    classify, connect_to, handle, inner_of, record_wait, release, set_last, str_of, text, wait_for,
-    Busy, Socket, END, OTHER, RESET,
+    classify, connect_to, record_wait, set_last, wait_for, Busy, Server, Socket, END, OTHER, RESET,
 };
-use crate::object::Header;
-use crate::reactor::Wait;
+use crate::reactor::{may_go_on, Wait};
+use crate::value::{abi, blob, holding, text, Blob, Call, Func, Holding, Items, Own, Text};
 
 /// The certificate's validity ended.
 pub(crate) const EXPIRED: i64 = 11;
@@ -47,6 +47,10 @@ pub(crate) enum Step {
     /// Wait for the socket to be readable (`true`) or writable, then try
     /// again.
     Wait(bool),
+    /// Try again at once: the step moved on, and is not done. The caller lets
+    /// other tasks run in between ([`may_go_on`]), which a step cannot do, as
+    /// it runs with a lock or with the thread's read buffer.
+    Again,
     /// The other side closed the connection.
     End,
     Failed(Problem),
@@ -92,43 +96,45 @@ fn receive(conn: &mut Connection, mut stream: impl Read + Write) -> Result<bool,
 
 /// Moves the handshake on; `Ready(0)` once it is done.
 pub(crate) fn handshake(conn: &mut Connection, stream: impl Read + Write + Copy) -> Step {
-    loop {
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if !conn.is_handshaking() {
-            return Step::Ready(0);
-        }
-        match receive(conn, stream) {
-            Ok(true) => return Step::Failed(Problem::Closed),
-            Ok(false) => {}
-            Err(step) => return step,
-        }
+    if let Some(step) = flush(conn, stream) {
+        return step;
+    }
+    if !conn.is_handshaking() {
+        return Step::Ready(0);
+    }
+    match receive(conn, stream) {
+        Ok(true) => Step::Failed(Problem::Closed),
+        Ok(false) => Step::Again,
+        Err(step) => step,
     }
 }
 
-/// Reads plain bytes into `out`.
+/// Reads plain bytes into `out`. `Again` after what the socket had, whose
+/// records need not hold any, and never a wait until the socket is writable:
+/// one task may read while another writes, and only the writer waits to
+/// write. Were the reader to wait for it too, both sides could wait for the
+/// other to read, and only one of the two tasks would be woken.
 pub(crate) fn read(
     conn: &mut Connection,
     stream: impl Read + Write + Copy,
     out: &mut [u8],
 ) -> Step {
-    loop {
-        match conn.reader().read(out) {
-            Ok(0) => return Step::End,
-            Ok(n) => return Step::Ready(n),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            // Closed without TLS's own end (`close_notify`): an end too, as
-            // most servers close that way.
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Step::End,
-            Err(e) => return Step::Failed(Problem::Io(e)),
-        }
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if let Err(step) = receive(conn, stream) {
-            return step;
-        }
+    match conn.reader().read(out) {
+        Ok(0) => return Step::End,
+        Ok(n) => return Step::Ready(n),
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+        // Closed without TLS's own end (`close_notify`): an end too, as
+        // most servers close that way.
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Step::End,
+        Err(e) => return Step::Failed(Problem::Io(e)),
+    }
+    // What the socket takes now of what TLS itself has to say, such as an
+    // answer to new keys. Whether that fails is the writer's to say: what
+    // the other side sent before it went away can still be read.
+    let _ = flush(conn, stream);
+    match receive(conn, stream) {
+        Ok(_) => Step::Again,
+        Err(step) => step,
     }
 }
 
@@ -138,20 +144,29 @@ pub(crate) fn write(
     stream: impl Read + Write + Copy,
     rest: &mut &[u8],
 ) -> Step {
-    loop {
-        if !rest.is_empty() {
-            match conn.writer().write(rest) {
-                Ok(n) => *rest = &rest[n..],
-                Err(e) => return Step::Failed(Problem::Io(e)),
-            }
-        }
-        if let Some(step) = flush(conn, stream) {
-            return step;
-        }
-        if rest.is_empty() {
-            return Step::Ready(0);
+    if !rest.is_empty() {
+        match conn.writer().write(rest) {
+            Ok(n) => *rest = &rest[n..],
+            Err(e) => return Step::Failed(Problem::Io(e)),
         }
     }
+    if let Some(step) = flush(conn, stream) {
+        return step;
+    }
+    match rest.is_empty() {
+        true => Step::Ready(0),
+        false => Step::Again,
+    }
+}
+
+/// Counts a step against the running task's budget. One that is not done
+/// read or wrote as much as `rustls` takes at a time.
+pub(crate) fn charge_step(step: &Step) {
+    crate::task::charge_io(match step {
+        Step::Ready(n) => *n,
+        Step::Again => 4096,
+        _ => 0,
+    });
 }
 
 /// Starts closing: TLS's `close_notify`, written by the next flush.
@@ -272,19 +287,34 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
         .clone()
 }
 
-/// The system's root certificates, read once, as a blocking call.
+static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
+
+/// The system's root certificates, read once, as a blocking call; also for
+/// a task that is cancelled, which then stops at its next wait. Read again
+/// the next time when they could not be read, as by a program that has too
+/// many files open at that moment.
 fn system_roots() -> Arc<RootCertStore> {
-    static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     if let Some(roots) = ROOTS.get() {
         return roots.clone();
     }
-    let roots = crate::blocking::blocking(|| {
+    let (roots, failed) = crate::blocking::blocking_always(|| {
         let mut store = RootCertStore::empty();
+        let short = crate::system::short_of_descriptors();
         let found = rustls_native_certs::load_native_certs();
+        let failed = !found.errors.is_empty()
+            && (short || found.certs.is_empty() || crate::system::short_of_descriptors());
         store.add_parsable_certificates(found.certs);
-        Arc::new(store)
+        (Arc::new(store), failed)
     });
+    if failed {
+        return roots;
+    }
     ROOTS.get_or_init(|| roots).clone()
+}
+
+/// Whether the system's root certificates have been read.
+pub(crate) fn knows_roots() -> bool {
+    ROOTS.get().is_some()
 }
 
 /// The certificates in a PEM text, or a message.
@@ -395,33 +425,18 @@ pub(crate) fn client_config(
     Ok(config)
 }
 
-/// The texts of an array of strings, as bytes.
-unsafe fn byte_strings(array: *const Header) -> Vec<Vec<u8>> {
-    use crate::array::{len, object_at};
-    (0..len(array))
-        .map(|i| crate::string::bytes(&object_at(array, i)).to_vec())
-        .collect()
-}
-
 /// A TLS connection over a `Net` socket, or the empty one a failed call
 /// gives.
-pub(crate) struct TlsSocket {
+pub struct TlsSocket {
     net: Arc<Socket>,
     conn: Option<Mutex<Connection>>,
 }
 
-unsafe extern "C" fn drop_tls(object: *mut Header, mode: u64) {
-    release::<TlsSocket>(object, mode);
-}
-
-fn empty_tls() -> *mut Header {
-    handle(
-        Arc::new(TlsSocket {
-            net: Arc::new(Socket::empty()),
-            conn: None,
-        }),
-        drop_tls,
-    )
+fn empty_tls() -> Own<Holding<TlsSocket>> {
+    holding(Arc::new(TlsSocket {
+        net: Arc::new(Socket::empty()),
+        conn: None,
+    }))
 }
 
 impl TlsSocket {
@@ -438,21 +453,48 @@ fn drive(
     tls: &TlsSocket,
     call: &str,
     deadline: Option<Instant>,
+    step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+) -> Step {
+    drive_with(tls, call, deadline, step, |step| step())
+}
+
+/// [`drive`] for the handshake, which checks the other side's certificates
+/// with more stack than a task may have left (D429). The connection is
+/// locked in there, not around it: a lock is not held across a wait.
+fn shake_hands(tls: &TlsSocket, call: &str, deadline: Option<Instant>) -> Step {
+    let step = |conn: &mut Connection, stream: &mio::net::TcpStream| handshake(conn, stream);
+    drive_with(tls, call, deadline, step, |step| with_room(step))
+}
+
+fn drive_with(
+    tls: &TlsSocket,
+    call: &str,
+    deadline: Option<Instant>,
     mut step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+    run: impl Fn(&mut dyn FnMut() -> Step) -> Step,
 ) -> Step {
     let (Some(stream), Some(registration)) = (&tls.net.stream, &tls.net.registration) else {
         set_last(OTHER, format!("{call} EBADF"));
         return Step::Failed(Problem::Closed);
     };
     loop {
-        let done = {
-            let Some(mut conn) = tls.lock() else {
-                set_last(OTHER, format!("{call} EBADF"));
-                return Step::Failed(Problem::Closed);
-            };
-            step(&mut conn, stream)
-        };
+        if tls.conn.is_none() {
+            set_last(OTHER, format!("{call} EBADF"));
+            return Step::Failed(Problem::Closed);
+        }
+        let done = run(&mut || match tls.lock() {
+            Some(mut conn) => step(&mut conn, stream),
+            None => Step::End,
+        });
+        charge_step(&done);
         match done {
+            Step::Again => match may_go_on(deadline) {
+                Wait::Ready => {}
+                wait => {
+                    record_wait(call, wait, &tls.net.peer_text());
+                    return Step::Wait(true);
+                }
+            },
             Step::Wait(readable) => match wait_for(registration, readable, deadline) {
                 Wait::Ready => {}
                 wait => {
@@ -471,7 +513,15 @@ fn drive(
 
 /// A TLS client over `net`, after its handshake; empty with the failure
 /// recorded otherwise.
-fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
+fn secure(net: &Arc<Socket>, name: &str, config: ClientConfig) -> Own<Holding<TlsSocket>> {
+    // The handshake reads and writes, and a socket wakes one task for each: a
+    // task of the program that does one of them now would wait for good.
+    let taken = (Busy::try_take(&net.reading), Busy::try_take(&net.writing));
+    let (Some(_reading), Some(_writing)) = taken else {
+        let message = "connect EBUSY: another task is reading from or writing to the socket";
+        set_last(OTHER, message.to_string());
+        return empty_tls();
+    };
     let server_name = match ServerName::try_from(name.to_string()) {
         Ok(n) => n,
         Err(_) => {
@@ -479,7 +529,8 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
             return empty_tls();
         }
     };
-    let conn = match rustls::ClientConnection::new(Arc::new(config), server_name) {
+    let conn = with_room(|| rustls::ClientConnection::new(Arc::new(config), server_name));
+    let conn = match conn {
         Ok(c) => Connection::Client(c),
         Err(e) => {
             set_last(HANDSHAKE, e.to_string());
@@ -487,24 +538,23 @@ fn secure(net: Arc<Socket>, name: &str, config: ClientConfig) -> *mut Header {
         }
     };
     let tls = TlsSocket {
-        net,
+        net: net.clone(),
         conn: Some(Mutex::new(conn)),
     };
     let deadline = tls.net.deadline();
-    match drive(&tls, "connect", deadline, |conn, stream| {
-        handshake(conn, stream)
-    }) {
+    match shake_hands(&tls, "connect", deadline) {
         Step::Ready(_) => {
             crate::net::ok();
-            handle(Arc::new(tls), drop_tls)
+            holding(Arc::new(tls))
         }
         _ => empty_tls(),
     }
 }
 
 /// The settings of a client call, or `None` with the problem recorded.
-unsafe fn settings(ca: *const Header, alpn: *const Header, reject: bool) -> Option<ClientConfig> {
-    match client_config(str_of(&ca), byte_strings(alpn), reject) {
+fn settings(ca: &str, alpn: Items<'_, Text>, reject: bool) -> Option<ClientConfig> {
+    let alpn = alpn.iter().map(|name| name.as_bytes().to_vec()).collect();
+    match client_config(ca, alpn, reject) {
         Ok(config) => Some(config),
         Err(message) => {
             set_last(INVALID, message);
@@ -516,83 +566,67 @@ unsafe fn settings(ca: *const Header, alpn: *const Header, reject: bool) -> Opti
 /// `Tls.connect`: a connection to `host` and `port`, checked against
 /// `servername` (`host` when empty), the authorities in `ca` (the system's
 /// when empty), offering `alpn`; `reject` false checks no certificate.
-///
-/// # Safety
-///
-/// `host`, `servername` and `ca` must be live strings, `alpn` a live array
-/// of strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_connect(
-    host: *const Header,
+#[abi]
+pub fn hex_tls_connect(
+    host: &str,
     port: i64,
-    servername: *const Header,
-    ca: *const Header,
-    alpn: *const Header,
+    servername: &str,
+    ca: &str,
+    alpn: Items<'_, Text>,
     reject: bool,
-) -> *mut Header {
+) -> Own<Holding<TlsSocket>> {
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let host = str_of(&host);
     let Some(net) = connect_to(host, port, 0) else {
         return empty_tls();
     };
-    let name = if str_of(&servername).is_empty() {
+    let name = if servername.is_empty() {
         host
     } else {
-        str_of(&servername)
+        servername
     };
-    secure(Arc::new(net), name, config)
+    secure(&Arc::new(net), name, config)
 }
 
 /// `Tls.connect(~socket)`: TLS over the open `Net` socket `socket`, as
 /// `hex_tls_connect` otherwise.
-///
-/// # Safety
-///
-/// `socket` must be a live `Net` socket, the others as for
-/// [`hex_tls_connect`].
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_upgrade(
-    socket: *const Header,
-    host: *const Header,
-    servername: *const Header,
-    ca: *const Header,
-    alpn: *const Header,
+#[abi]
+pub fn hex_tls_upgrade(
+    socket: &Arc<Socket>,
+    host: &str,
+    servername: &str,
+    ca: &str,
+    alpn: Items<'_, Text>,
     reject: bool,
-) -> *mut Header {
+) -> Own<Holding<TlsSocket>> {
     let Some(config) = settings(ca, alpn, reject) else {
         return empty_tls();
     };
-    let net = inner_of::<Socket>(socket);
-    let name = if str_of(&servername).is_empty() {
-        str_of(&host)
+    let name = if servername.is_empty() {
+        host
     } else {
-        str_of(&servername)
+        servername
     };
-    secure(net, name, config)
+    secure(socket, name, config)
 }
 
 /// Up to 64 KiB of plain bytes from `socket`, waiting for some; empty with
 /// the status `END` once the other side ended.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_read(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
-    let none = || crate::bytes::hex_bytes_new(std::ptr::null(), 0);
+#[abi]
+pub fn hex_tls_read(socket: &Arc<TlsSocket>) -> Own<Blob> {
+    let tls = socket;
+    let none = || blob(&[]);
     let Some(_busy) = Busy::take(&tls.net.reading, "read") else {
         return none();
     };
     let mut chunk = vec![0u8; 64 * 1024];
-    match drive(&tls, "read", tls.net.deadline(), |conn, stream| {
+    match drive(tls, "read", tls.net.deadline(), |conn, stream| {
         read(conn, stream, &mut chunk)
     }) {
         Step::Ready(n) => {
             crate::net::ok();
-            crate::bytes::hex_bytes_new(chunk.as_ptr(), n as u64)
+            blob(&chunk[..n])
         }
         Step::End => {
             set_last(END, String::new());
@@ -603,18 +637,14 @@ pub unsafe extern "C" fn hex_tls_read(socket: *const Header) -> *mut Header {
 }
 
 /// Sends all of `data` over `socket`.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket and `data` live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_write(socket: *const Header, data: *const Header) {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_write(socket: &Arc<TlsSocket>, data: &[u8]) {
+    let tls = socket;
     let Some(_busy) = Busy::take(&tls.net.writing, "write") else {
         return;
     };
-    let mut rest = crate::bytes::bytes(data);
-    if let Step::Ready(_) = drive(&tls, "write", tls.net.deadline(), |conn, stream| {
+    let mut rest = data;
+    if let Step::Ready(_) = drive(tls, "write", tls.net.deadline(), |conn, stream| {
         write(conn, stream, &mut rest)
     }) {
         crate::net::ok();
@@ -622,24 +652,24 @@ pub unsafe extern "C" fn hex_tls_write(socket: *const Header, data: *const Heade
 }
 
 /// Ends `socket`: TLS's `close_notify`, then the end of the stream.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_end(socket: *const Header) {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
+    let tls = socket;
     if tls.conn.is_some() {
+        // While another task writes, that one alone waits to write: this one
+        // sends what the socket takes, and the end below ends that write, as
+        // the end of a `Net` socket does.
+        let alone = Busy::try_take(&tls.net.writing);
         let deadline = Some(Instant::now() + std::time::Duration::from_secs(1));
         let mut started = false;
-        drive(&tls, "end", deadline, |conn, stream| {
+        drive(tls, "end", deadline, |conn, stream| {
             let step = if started {
                 flush(conn, stream)
             } else {
                 close(conn, stream)
             };
             started = true;
-            step.unwrap_or(Step::Ready(0))
+            step.filter(|_| alone.is_some()).unwrap_or(Step::Ready(0))
         });
     }
     if let Some(stream) = &tls.net.stream {
@@ -648,39 +678,27 @@ pub unsafe extern "C" fn hex_tls_end(socket: *const Header) {
 }
 
 /// The `Net` socket under `socket`, for its addresses and timeout.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_net_socket(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
-    handle(tls.net.clone(), crate::net::drop_socket)
+#[abi]
+pub fn hex_tls_net_socket(socket: &Arc<TlsSocket>) -> Own<Holding<Socket>> {
+    let tls = socket;
+    holding(tls.net.clone())
 }
 
 /// The protocol ALPN chose, or "".
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_alpn(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_alpn(socket: &Arc<TlsSocket>) -> Own<Text> {
+    let tls = socket;
     let chosen = tls
         .lock()
         .and_then(|c| c.alpn_protocol().map(|p| p.to_vec()))
         .unwrap_or_default();
-    crate::string::string_of(&chosen)
+    text(&String::from_utf8_lossy(&chosen))
 }
 
 /// The other side's certificate, DER, or empty bytes.
-///
-/// # Safety
-///
-/// `socket` must be a live TLS socket.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_peer_certificate(socket: *const Header) -> *mut Header {
-    let tls = inner_of::<TlsSocket>(socket);
+#[abi]
+pub fn hex_tls_peer_certificate(socket: &Arc<TlsSocket>) -> Own<Blob> {
+    let tls = socket;
     let der = tls
         .lock()
         .and_then(|c| {
@@ -688,20 +706,15 @@ pub unsafe extern "C" fn hex_tls_peer_certificate(socket: *const Header) -> *mut
                 .and_then(|certs| certs.first().map(|c| c.to_vec()))
         })
         .unwrap_or_default();
-    crate::codec::filled(&der)
+    blob(&der)
 }
 
 /// A field of the DER certificate `der`, as Node's `getPeerCertificate`
 /// gives it: 0 the subject and 1 the issuer, as `key=value` lines; 2 the
 /// `subjectaltname`; 3 `valid_from`; 4 `valid_to`; 5 the `serialNumber`;
 /// 6 `fingerprint256`. Empty when the certificate cannot be read.
-///
-/// # Safety
-///
-/// `der` must be live `bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_certificate_field(der: *const Header, field: i64) -> *mut Header {
-    let der = crate::bytes::bytes(der);
+#[abi]
+pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
     let value = if field == 6 {
         fingerprint(der)
     } else {
@@ -732,10 +745,6 @@ fn fingerprint(der: &[u8]) -> String {
 /// What a server answers with: its certificate chain and key.
 pub struct Context(pub(crate) Arc<ServerConfig>);
 
-unsafe extern "C" fn drop_context(object: *mut Header, mode: u64) {
-    release::<Context>(object, mode);
-}
-
 pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerConfig, String> {
     let mut chain = certificates(cert, "~cert")?;
     if !ca.is_empty() {
@@ -762,17 +771,9 @@ pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerCon
 /// `Tls.createSecureContext`: the server settings for the PEM texts `key`,
 /// `cert` and `ca` (none when empty); empty with the status `INVALID`
 /// when they cannot be used.
-///
-/// # Safety
-///
-/// All three must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_context(
-    key: *const Header,
-    cert: *const Header,
-    ca: *const Header,
-) -> *mut Header {
-    let config = match server_config(str_of(&key), str_of(&cert), str_of(&ca)) {
+#[abi]
+pub fn hex_tls_context(key: &str, cert: &str, ca: &str) -> Own<Holding<Context>> {
+    let config = match server_config(key, cert, ca) {
         Ok(config) => {
             crate::net::ok();
             config
@@ -781,10 +782,10 @@ pub unsafe extern "C" fn hex_tls_context(
             set_last(INVALID, message);
             // A context that refuses every handshake: it is never used,
             // since the stdlib gives an `Error`.
-            return handle(Arc::new(Context(Arc::new(fallback()))), drop_context);
+            return holding(Arc::new(Context(Arc::new(fallback()))));
         }
     };
-    handle(Arc::new(Context(Arc::new(config))), drop_context)
+    holding(Arc::new(Context(Arc::new(config))))
 }
 
 /// Server settings with no certificate, for a context that failed.
@@ -806,32 +807,19 @@ fn fallback() -> ServerConfig {
         .with_cert_resolver(Arc::new(NoCertificate))
 }
 
-/// The server settings of a context object.
-///
-/// # Safety
-///
-/// `context` must be a live context.
-pub(crate) unsafe fn config_of(context: *const Header) -> Arc<ServerConfig> {
-    inner_of::<Context>(context).0.clone()
-}
-
 /// `Tls.serve`: `Net.serve` where each connection first does the TLS
 /// handshake, on its own task, with `context`; a connection whose
 /// handshake fails is dropped. Takes over `server`, `context` and
 /// `closure`.
-///
-/// # Safety
-///
-/// As for [`crate::net::hex_net_serve`]; `context` must be a live context.
-#[no_mangle]
-pub unsafe extern "C" fn hex_tls_serve(
-    server: *mut Header,
-    context: *mut Header,
-    closure: *mut Header,
-    call: u64,
+#[abi]
+pub fn hex_tls_serve(
+    server: Own<Holding<Server>>,
+    context: Own<Holding<Context>>,
+    closure: Own<Func>,
+    call: Call,
 ) -> i64 {
-    let config = config_of(context);
-    crate::object::hex_dec(context);
+    let config = context.held().0.clone();
+    drop(context);
     crate::net::serve_with(server, closure, call, move |socket: Socket| {
         let conn = rustls::ServerConnection::new(config.clone()).ok()?;
         let tls = TlsSocket {
@@ -840,10 +828,8 @@ pub unsafe extern "C" fn hex_tls_serve(
         };
         // A client that never finishes its handshake is dropped.
         let deadline = Some(Instant::now() + std::time::Duration::from_secs(10));
-        match drive(&tls, "accept", deadline, |conn, stream| {
-            handshake(conn, stream)
-        }) {
-            Step::Ready(_) => Some(handle(Arc::new(tls), drop_tls)),
+        match shake_hands(&tls, "accept", deadline) {
+            Step::Ready(_) => Some(holding(Arc::new(tls))),
             _ => None,
         }
     })
@@ -1108,6 +1094,31 @@ mod tests {
         assert!(server_config(key, other, "")
             .unwrap_err()
             .starts_with("~key and ~cert cannot be used together"));
+    }
+
+    #[test]
+    fn a_socket_another_task_uses_is_not_upgraded() {
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let net = Arc::new(connect_to("127.0.0.1", i64::from(port), 0).unwrap());
+            // Nobody answers the handshake.
+            crate::net::hex_net_set_timeout(&net, 5_000_000_000);
+            let ca = include_str!("../../hex-cli/tests/tls/ca.pem");
+            let upgrade = || {
+                let config = client_config(ca, Vec::new(), true).unwrap();
+                drop(secure(&net, "localhost", config));
+                crate::net::last().1
+            };
+            for used in [&net.reading, &net.writing] {
+                let _busy = Busy::try_take(used).unwrap();
+                assert!(upgrade().starts_with("connect EBUSY"));
+            }
+            crate::net::hex_net_set_timeout(&net, 1_000_000);
+            assert!(upgrade().starts_with("connect ETIMEDOUT"));
+        })
+        .unwrap();
     }
 
     #[test]

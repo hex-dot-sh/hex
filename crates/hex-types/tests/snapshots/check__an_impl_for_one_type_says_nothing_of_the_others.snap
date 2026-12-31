@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type box<'a> = {v: 'a, f: () => int}\nimpl Eq for box<int> = { let equal = (a, b) => a.v == b.v }\ntype holder<'a> = {b: box<'a>}\nlet numbers = {b: {v: 1, f: () => 1}} == {b: {v: 1, f: () => 2}}\nlet names = {b: {v: \"x\", f: () => 1}} == {b: {v: \"x\", f: () => 2}}\n\"#)"
+---
+numbers: bool
+names: bool
+
+error: cannot use `==` on `holder<string>`
+ --> test.hex:5:13
+  |
+5 | let names = {b: {v: "x", f: () => 1}} == {b: {v: "x", f: () => 2}}
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^ it contains `box<string>`, which does not implement `Eq`
+  |                                       -- `==` needs `Eq`
+  |
+  = help: `box<string>` holds a function, which cannot be compared or hashed; write `impl Eq for box<string> = { ... }` to compare it another way

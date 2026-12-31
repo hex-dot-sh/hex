@@ -3,11 +3,83 @@
 //! runtime. On binary trees it halves the cycles of the system's
 //! allocator. The runtime's own Rust values use it through [`Mimalloc`].
 
+#[cfg(not(feature = "asan"))]
 use libmimalloc_sys::{
     mi_free, mi_malloc, mi_malloc_aligned, mi_realloc_aligned, mi_zalloc, mi_zalloc_aligned,
 };
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+// Still a dependency, only not called.
+#[cfg(feature = "asan")]
+use libmimalloc_sys as _;
+#[cfg(feature = "asan")]
+use system::{
+    mi_free, mi_malloc, mi_malloc_aligned, mi_realloc_aligned, mi_zalloc, mi_zalloc_aligned,
+};
+
+/// The C library's allocator under mimalloc's names, for a build with
+/// AddressSanitizer (D421), which watches that one: a block has poisoned
+/// bytes on both sides, and is not used again for a while once freed.
+#[cfg(feature = "asan")]
+mod system {
+    use std::ffi::c_void;
+
+    /// What `malloc` aligns to, on the 64-bit machines Hex runs on.
+    const MALLOC_ALIGN: usize = 16;
+
+    pub unsafe fn mi_malloc(size: usize) -> *mut c_void {
+        libc::malloc(size)
+    }
+
+    pub unsafe fn mi_zalloc(size: usize) -> *mut c_void {
+        libc::calloc(1, size)
+    }
+
+    pub unsafe fn mi_free(memory: *mut c_void) {
+        libc::free(memory)
+    }
+
+    pub unsafe fn mi_malloc_aligned(size: usize, align: usize) -> *mut c_void {
+        if align <= MALLOC_ALIGN {
+            return libc::malloc(size);
+        }
+        let mut memory = std::ptr::null_mut();
+        match libc::posix_memalign(&mut memory, align, size) {
+            0 => memory,
+            _ => std::ptr::null_mut(),
+        }
+    }
+
+    pub unsafe fn mi_zalloc_aligned(size: usize, align: usize) -> *mut c_void {
+        if align <= MALLOC_ALIGN {
+            return libc::calloc(1, size);
+        }
+        let memory = mi_malloc_aligned(size, align);
+        if !memory.is_null() {
+            memory.cast::<u8>().write_bytes(0, size);
+        }
+        memory
+    }
+
+    pub unsafe fn mi_realloc_aligned(
+        memory: *mut c_void,
+        size: usize,
+        align: usize,
+    ) -> *mut c_void {
+        let moved = libc::realloc(memory, size);
+        if moved.is_null() || moved as usize & (align - 1) == 0 {
+            return moved;
+        }
+        // Moved to where it is not aligned: once more, to where it is.
+        let aligned = mi_malloc_aligned(size, align);
+        if !aligned.is_null() {
+            std::ptr::copy_nonoverlapping(moved.cast::<u8>(), aligned.cast(), size);
+        }
+        libc::free(moved);
+        aligned
+    }
+}
 
 /// The alignment of an array's buffer, enough for any element.
 pub const BUFFER_ALIGN: usize = 16;
@@ -109,7 +181,23 @@ fn physical() -> usize {
 /// `memory` must come from [`object`], and not be used again.
 #[inline(always)]
 pub unsafe fn free_object(memory: *mut u8) {
+    // A model keeps it, for a use by mistake to find.
+    #[cfg(feature = "loom")]
+    return crate::sync::bury(Box::new(Kept(memory)));
+    #[cfg(not(feature = "loom"))]
     mi_free(memory.cast());
+}
+
+/// The memory of an object that a model keeps for a while.
+#[cfg(feature = "loom")]
+struct Kept(*mut u8);
+
+#[cfg(feature = "loom")]
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // SAFETY: what `free_object` was given; the model is over.
+        unsafe { mi_free(self.0.cast()) };
+    }
 }
 
 /// `size` zeroed bytes for an array's elements; null for none.

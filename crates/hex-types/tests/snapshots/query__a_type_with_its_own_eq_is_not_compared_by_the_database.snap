@@ -1,0 +1,43 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(program)
+---
+error: the `Eq` of `level` cannot be translated to SQL
+  --> test.hex:10:35
+   |
+10 | let a = alerts->Query.filter(a => a.level == Some(High))
+   |                                   ^^^^^^^^^^^^^^^^^^^^^ `level` has an `impl Eq` of its own, which the database cannot run
+   |
+   = help: call it on the rows after `Query.all`, or compare another column in the query
+
+error: the `Eq` of `level` cannot be translated to SQL
+  --> test.hex:11:49
+   |
+11 | let b = (l: level) => alerts->Query.filter(a => (a.level, a.id) != (Some(l), 1))
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `level` has an `impl Eq` of its own, which the database cannot run
+   |
+   = help: call it on the rows after `Query.all`, or compare another column in the query
+
+error: the `Ord` of `size` cannot be translated to SQL
+  --> test.hex:12:35
+   |
+12 | let c = alerts->Query.filter(a => a.size > Small)
+   |                                   ^^^^^^^^^^^^^^ `size` has an `impl Ord` of its own, which the database cannot run
+   |
+   = help: call it on the rows after `Query.all`, or compare another column in the query
+
+error: the `Ord` of `size` cannot be translated to SQL
+  --> test.hex:13:30
+   |
+13 | let d = alerts->Query.sortBy(a => a.size, Query.Asc)
+   |                              ^^^^^^^^^^^ `size` has an `impl Ord` of its own, which the database cannot run
+   |
+   = help: call it on the rows after `Query.all`, or compare another column in the query
+
+error: the `Ord` of `size` cannot be translated to SQL
+  --> test.hex:14:30
+   |
+14 | let e = alerts->Query.sortBy(a => (a.id, a.size), Query.Asc)
+   |                              ^^^^^^^^^^^^^^^^^^^ `size` has an `impl Ord` of its own, which the database cannot run
+   |
+   = help: call it on the rows after `Query.all`, or compare another column in the query

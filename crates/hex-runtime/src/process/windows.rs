@@ -39,12 +39,7 @@ impl Real {
         match *self {}
     }
 
-    pub fn wait(
-        &self,
-        _program: &str,
-        _input: &[u8],
-        _kill_on_cancel: bool,
-    ) -> Result<Finished, Failure> {
+    pub fn wait(&self, _program: &str, _input: &[u8]) -> Result<Finished, Failure> {
         match *self {}
     }
 }

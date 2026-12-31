@@ -267,6 +267,7 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
         "x86_64-macos",
         "aarch64-linux",
         "aarch64-macos",
+        "x86_64-windows",
     ] {
         let goal = hex_codegen::target::Target::parse(target).expect(target);
         hex_codegen::llvm::object_for(&program, "main", goal)
@@ -305,11 +306,11 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
 }
 
 #[test]
-fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
+fn a_128_bit_integer_goes_to_hex_code_in_two_halves() {
     // On the stack LLVM 19 aligns an `i128` to 16 bytes, and a `tailcc`
     // caller then counted 16 bytes more of arguments than the callee
-    // removed, so the program crashed after a few calls. arm64 has no such
-    // error, and keeps the integer whole.
+    // removed, so the program crashed after a few calls. On arm64 the
+    // registers are counted, and a whole one may leave one of them out.
     let text = "let mix = (a: i128, b: i16, c: i128, d: i128, xs: array<i128>): i128 => {\n  \
                 let mut sum = a + c\n  for x in xs { sum = sum + x * d }\n  sum\n}\n\
                 let apply = (f: (i128, i128) => i128, x: i128): i128 => f(x, x)\n\
@@ -329,11 +330,93 @@ fn a_128_bit_integer_goes_to_hex_code_in_two_halves_on_x86_64() {
             .partition(|params| !params.contains("i128"));
         (halved.len(), whole.len())
     };
-    let (halved, whole) = passed("x86_64-linux");
-    assert!(
-        halved >= 4 && whole == 0,
-        "{halved} in halves, {whole} whole"
-    );
-    let (_, whole) = passed("aarch64-linux");
-    assert!(whole >= 4, "{whole} whole");
+    for target in ["x86_64-linux", "aarch64-linux", "aarch64-macos"] {
+        let (halved, whole) = passed(target);
+        assert!(
+            halved >= 4 && whole == 0,
+            "{target}: {halved} in halves, {whole} whole"
+        );
+    }
+}
+
+#[test]
+fn a_large_frame_touches_the_guard_below_the_stack() {
+    // D428: a frame larger than the guard would pass it untouched and
+    // write over the stack of another task. LLVM touches each step of it.
+    let text = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let ir = ir(text);
+    let step = hex_runtime::task::PROBE_STEP;
+    for attribute in [
+        "\"probe-stack\"=\"inline-asm\"".to_string(),
+        format!("\"stack-probe-size\"=\"{step}\""),
+    ] {
+        assert!(ir.contains(&attribute), "{ir}");
+    }
+}
+
+#[test]
+fn a_tail_call_of_a_function_that_takes_more_compiles_for_windows() {
+    // Four parameters go in registers there. LLVM cannot make more room on
+    // the stack for a tail call that needs it (D461) and would end this
+    // process, so the others go through the thread's memory (D445). The
+    // calls are of functions, and of closures, and LLVM does not put one
+    // function into the other.
+    let text = r#"
+type rec step = {next: (step, int) => int, name: string}
+let rec few = (n: int, seen: array<string>): int => {
+  let name = `${n}`
+  if String.length(name) > 100 { Console.log(name) }
+  if n == 0 { Array.length(seen) } else { many(n, name, name, n + 1, n * 2, seen, 0.5) }
+}
+and many = (n: int, a: string, b: string, c: int, d: int, seen: array<string>, x: float): int => {
+  let all = `${a}${b}${c}${d}`
+  if String.includes(all, "x") { Console.log(all) }
+  if n % 7 == 6 && x < 0.7 { many(n - 1, b, a, d, c, seen, 0.9) } else { few(n - 1, seen) }
+}
+let rec wide = (step: step, n: int, a: float, b: string, c: int, d: array<int>): int => {
+  let text = `${b} ${n}`
+  if String.includes(text, "x") { Console.log(text) }
+  if n <= 0 { c + Array.length(d) } else { step.next(step, n - 1) }
+}
+pub let main = (_args: array<string>): result<unit, string> => {
+  let next = (step: step, n) => {
+    let name = `${step.name}${n}`
+    if String.includes(name, "x") { Console.log(name) }
+    wide(step, n, 0.5, name, 2, [1, 2, 3])
+  }
+  let step = {next, name: "four"}
+  Console.log(few(100, []) + step.next(step, 100))
+  Ok()
+}
+"#;
+    let target = hex_codegen::target::Target::parse("x86_64-windows").unwrap();
+    let object = hex_codegen::llvm::object_for(&program(text), "main", target);
+    assert!(object.is_ok_and(|object| !object.is_empty()));
+}
+
+#[test]
+fn a_tail_call_that_llvm_broke_is_made_again() {
+    // LLVM's own tail call pass makes a loop of `odd`, which calls itself
+    // and returns 1 whatever that gives, and then what it returns is no
+    // longer what `even` gives. LLVM ends the compiler for such a call.
+    let text = "let rec even = (n: int): int => {\n  \
+                if n <= 0 { return 1 }\n  \
+                if n % 3 == 0 { return odd(n - 1) }\n  \
+                even(n - 1)\n}\n\
+                and odd = (n: int): int => {\n  \
+                if n <= 0 { return 1 }\n  \
+                if n % 3 == 0 {\n    let _ = odd(n - 1)\n    return 1\n  }\n  \
+                even(n - 1)\n}\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                Console.log(Int.toString(even(Array.length(args))))\n  Ok()\n}\n";
+    let ir = hex_codegen::llvm::optimized_ir(&program(text), "main").expect("compiles");
+    let odd = body(&ir, "_Main_odd");
+    let calls: Vec<&str> = (odd.lines())
+        .filter(|line| line.contains("call tailcc"))
+        .collect();
+    assert_eq!(calls.len(), 2, "{odd}");
+    assert!(!calls[0].contains("musttail"), "{odd}");
+    assert!(calls[1].contains("musttail call tailcc"), "{odd}");
+    assert!(ir.contains("\"disable-tail-calls\"=\"true\""), "{ir}");
+    hex_codegen::llvm::object(&program(text), "main").expect("LLVM compiles it");
 }

@@ -497,7 +497,7 @@ fn at_offset(analysis: &Analysis, offset: u32, expressions: bool) -> Option<(Spa
 }
 
 /// The name at `offset`, and whether it is the binding rather than a use.
-fn name_at(analysis: &Analysis, offset: u32) -> Option<(Span, DefId, bool)> {
+pub(crate) fn name_at(analysis: &Analysis, offset: u32) -> Option<(Span, DefId, bool)> {
     match at_offset(analysis, offset, false)? {
         (span, Hit::Binding(id)) => Some((span, id, true)),
         (span, Hit::Use(id)) => Some((span, id, false)),
@@ -621,7 +621,7 @@ fn type_label(analysis: &Analysis, id: DefId) -> String {
     analysis.resolution.type_path(id, 0)
 }
 
-fn loc_of_def(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {
+pub(crate) fn loc_of_def(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {
     let def = analysis.resolution.def(id);
     if def.file == PRELUDE_FILE {
         return None;
@@ -633,7 +633,7 @@ fn loc_of_def(analysis: &Analysis, id: DefId) -> Option<SourceLoc> {
     })
 }
 
-fn loc_of_span(analysis: &Analysis, span: Span) -> Option<SourceLoc> {
+pub(crate) fn loc_of_span(analysis: &Analysis, span: Span) -> Option<SourceLoc> {
     Some(SourceLoc {
         file: analysis.file_of(span.start)?,
         span,
@@ -898,43 +898,6 @@ impl Analysis {
             span: Span::new(loc.span.start - base, loc.span.end - base),
         })
     }
-}
-
-/// Where the name at `offset` is defined, as a [`Place`], when the
-/// program defines it: not the prelude, the stdlib, or a file module.
-pub fn definition_place(analysis: &Analysis, offset: u32) -> Option<Place> {
-    let (_, id, _) = name_at(analysis, offset)?;
-    let def = analysis.resolution.def(id);
-    if analysis.resolution.stdlib_files.contains(&def.file) || def.kind == DefKind::Module {
-        return None;
-    }
-    analysis.place(loc_of_def(analysis, id)?)
-}
-
-/// Every place in `analysis` that names the definition at `target`: its
-/// binding and its uses, in any file the analysis loaded.
-pub fn occurrences(analysis: &Analysis, target: &Place) -> Vec<Place> {
-    let res = &analysis.resolution;
-    let ids: Vec<DefId> = (0..res.defs.len() as u32)
-        .map(DefId)
-        .filter(|id| {
-            loc_of_def(analysis, *id)
-                .and_then(|loc| analysis.place(loc))
-                .as_ref()
-                == Some(target)
-        })
-        .collect();
-    let mut out = Vec::new();
-    for (span, id) in res.uses.iter().chain(&res.bindings) {
-        if ids.contains(id) {
-            if let Some(place) = loc_of_span(analysis, *span).and_then(|loc| analysis.place(loc)) {
-                out.push(place);
-            }
-        }
-    }
-    out.sort_by(|a, b| (&a.file, a.span.start).cmp(&(&b.file, b.span.start)));
-    out.dedup();
-    out
 }
 
 /// A type an editor shows after a name whose type was inferred (T115).

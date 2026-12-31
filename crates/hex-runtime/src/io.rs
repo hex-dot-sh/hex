@@ -10,12 +10,12 @@
 //! Like every runtime function, these borrow their object arguments: the
 //! caller keeps its reference.
 
-use std::io::{IsTerminal, Write};
-use std::sync::{Condvar, Mutex, MutexGuard, Once};
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
 use std::time::Duration;
 
-use crate::object::Header;
-use crate::string;
+use crate::value::abi;
 
 /// Standard output is written once this much is buffered.
 const BUFFER: usize = 8 * 1024;
@@ -57,11 +57,40 @@ struct Stdout;
 
 impl Write for Stdout {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        std::io::stdout().lock().write(bytes)
+        // In pieces, so that `exit` sees that a slow reader still reads.
+        let piece = &bytes[..bytes.len().min(BUFFER)];
+        let taken = writing(|| patiently(1, || std::io::stdout().lock().write(piece)));
+        TAKEN.fetch_add(1, Ordering::Relaxed);
+        taken
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        std::io::stdout().lock().flush()
+        writing(|| patiently(1, || std::io::stdout().lock().flush()))
+    }
+}
+
+/// Whether the thread that has [`STDOUT`] is handing bytes to the system,
+/// which may wait for whoever reads them.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+/// How many pieces of standard output the system has taken.
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+fn writing<T>(write: impl FnOnce() -> T) -> T {
+    WRITING.store(true, Ordering::Relaxed);
+    let done = write();
+    WRITING.store(false, Ordering::Relaxed);
+    done
+}
+
+/// Writes to the descriptor `fd` with `write`, and waits while it is full:
+/// whoever made the pipe, or shares it, may have made it non-blocking.
+fn patiently<T>(fd: i32, mut write: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match write() {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => crate::system::wait_writable(fd),
+            done => return done,
+        }
     }
 }
 
@@ -74,8 +103,21 @@ static STDOUT: Mutex<Buffered<Stdout>> = Mutex::new(Buffered {
 /// Told when [`STDOUT`] holds bytes again after it was empty.
 static HOLDS: Condvar = Condvar::new();
 
+/// Whether the program is ending, and what it printed until then goes out.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
 fn stdout() -> MutexGuard<'static, Buffered<Stdout>> {
-    STDOUT.lock().unwrap_or_else(|e| e.into_inner())
+    let out = STDOUT.lock().unwrap_or_else(|e| e.into_inner());
+    if ENDING.load(Ordering::Relaxed) {
+        // Another thread has called `exit`, and one that goes on printing
+        // would keep it from the lock for ever. This one ends with the
+        // program.
+        drop(out);
+        loop {
+            std::thread::park();
+        }
+    }
+    out
 }
 
 /// Ends a write to `out`, which was empty before it or not: what it holds
@@ -122,22 +164,82 @@ pub fn flush_stdout() {
     stdout().flush();
 }
 
+/// Has what standard output holds written when the program ends in another
+/// way than the end of `main`: a native crate may call `exit`.
+pub fn flush_at_exit() {
+    extern "C" fn flush() {
+        ENDING.store(true, Ordering::Relaxed);
+        let mut looks = 0;
+        let mut taken = TAKEN.load(Ordering::Relaxed);
+        while looks < 100 {
+            let mut out = match STDOUT.try_lock() {
+                Ok(out) => out,
+                Err(TryLockError::Poisoned(out)) => out.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    // A thread that is writing takes as long as whoever reads
+                    // the output does, who may be slow, or never read. And
+                    // this thread may hold the lock itself, if it ran out of
+                    // memory with it.
+                    let now = TAKEN.load(Ordering::Relaxed);
+                    looks = if now == taken { looks + 1 } else { 0 };
+                    taken = now;
+                    let writing = WRITING.load(Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(if writing { 20 } else { 10 }));
+                    continue;
+                }
+            };
+            if !out.bytes.is_empty() {
+                out.flush();
+            }
+            return;
+        }
+    }
+    crate::system::at_exit(flush);
+}
+
+/// Writes what standard output has buffered and then `bytes` to standard
+/// error, from the handler of a fault: with nothing but `write`, and
+/// without what is buffered when the lock stays taken, as by the function
+/// that failed.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn last_words(bytes: &[u8]) {
+    for _ in 0..50 {
+        let out = match STDOUT.try_lock() {
+            Ok(out) => out,
+            Err(TryLockError::Poisoned(out)) => out.into_inner(),
+            // Another thread writes: a moment.
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
+        crate::system::write_all(1, &out.bytes);
+        break;
+    }
+    crate::system::write_all(2, bytes);
+}
+
 /// Writes `bytes` to standard error, after standard output.
 pub fn write_stderr(bytes: &[u8]) {
     flush_stdout();
-    let mut err = std::io::stderr();
-    let _ = err.write_all(bytes);
-    let _ = err.flush();
+    // What `Stdout` is, without a buffer of its own.
+    struct Stderr;
+    impl Write for Stderr {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            patiently(2, || std::io::stderr().write(bytes))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let _ = Stderr.write_all(bytes);
 }
 
 /// `Console.log` for a string: the text and a line break (D12).
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
-    let bytes = string::bytes(&text);
+#[abi]
+pub fn hex_console_log_string(text: &str) {
+    let bytes = text.as_bytes();
     if crate::test::capture_stdout(bytes) {
         return;
     }
@@ -149,13 +251,9 @@ pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
 }
 
 /// `Console.error` for a string, to standard error.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_console_error_string(text: *const Header) {
-    let bytes = string::bytes(&text);
+#[abi]
+pub fn hex_console_error_string(text: &str) {
+    let bytes = text.as_bytes();
     let mut line = Vec::with_capacity(bytes.len() + 1);
     line.extend_from_slice(bytes);
     line.push(b'\n');

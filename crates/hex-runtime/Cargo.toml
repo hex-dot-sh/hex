@@ -12,6 +12,16 @@ license.workspace = true
 name = "hex_runtime"
 crate-type = ["rlib"]
 
+[features]
+# For `scripts/asan.sh` alone, with `-Zsanitizer=address` (D421): memory
+# from the system's allocator, and switches between stacks that the
+# sanitizer knows of (`src/asan.rs`). Off, nothing of it is compiled.
+asan = []
+# For `scripts/loom.py` alone (D425): the locks and atomics between tasks
+# become those of `loom`, which runs a small test in every order of its
+# threads (`src/sync.rs`). A runtime built with it runs no program.
+loom = ["dep:loom"]
+
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).
 libmimalloc-sys = { version = "0.1", default-features = false }
@@ -49,8 +59,9 @@ tz-rs = "0.7"
 # `hex_tzdata_install`; otherwise the linker leaves the data out.
 jiff-tzdb = "1"
 # `Sqlite` (T226, D136 point 7, D147): SQLite itself, built with the
-# runtime. A program that does not call it does not hold it.
-rusqlite = { version = "0.42", features = ["bundled"] }
+# runtime. A program that does not call it does not hold it. A native crate
+# with SQLite uses this one (D473): `unlock_notify` is there for sqlx.
+rusqlite = { version = "0.42", features = ["bundled", "functions", "unlock_notify"] }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
 # One-byte `String.indexOf` and `includes` (T260): already here through
@@ -70,3 +81,7 @@ flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }
+# `#[abi]`, which writes the C entries of the runtime's own functions (D422).
+hex-ffi-macros = { path = "../hex-ffi-macros" }
+# Only with the feature `loom`, so never in a program or in `hex` (D425).
+loom = { version = "0.7.3", optional = true }

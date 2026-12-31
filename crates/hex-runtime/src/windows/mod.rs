@@ -67,6 +67,8 @@ pub fn error(code: i32) -> io::Error {
         libc::ENOTDIR => (NotADirectory, "Not a directory"),
         libc::EEXIST => (AlreadyExists, "File exists"),
         libc::EINVAL => (InvalidInput, "Invalid argument"),
+        libc::ENOENT => (NotFound, "No such file or directory"),
+        libc::EFBIG => (FileTooLarge, "File too large"),
         libc::EBADF => (Other, "Bad file descriptor"),
         _ => (Other, "Input/output error"),
     };
@@ -200,16 +202,6 @@ pub mod socket {
         if let Some(seconds) = seconds {
             let _ = set(s, IPPROTO_TCP, TCP_KEEPIDLE, seconds);
         }
-    }
-
-    /// The stream of `s` once more, for whoever takes the socket over.
-    ///
-    /// # Safety
-    ///
-    /// Only one of the two may be dropped.
-    pub unsafe fn again(s: RawSocket) -> mio::net::TcpStream {
-        // SAFETY: as the caller promises.
-        unsafe { mio::net::TcpStream::from_raw_socket(s) }
     }
 }
 

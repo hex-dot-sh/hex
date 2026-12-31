@@ -225,6 +225,7 @@ fn run_here(args: &[String]) -> ExitCode {
     let listed = Modules::read(&src);
     let mut misnamed = listed.old_test_errors(&src);
     misnamed.extend(listed.twice_errors(&src));
+    misnamed.extend(listed.hidden_test_errors(&src, &pkg.mounts));
     if !misnamed.is_empty() {
         for error in &misnamed {
             eprintln!("hex: {error}");
@@ -358,7 +359,11 @@ fn run_here(args: &[String]) -> ExitCode {
         Ok(status) => match status.code() {
             Some(0) => ExitCode::SUCCESS,
             Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
-            None => ExitCode::from(FAILED),
+            // It said nothing itself: a fault, or somebody stopped it.
+            None => {
+                eprintln!("hex: the test program did not end by itself: {status}");
+                ExitCode::from(FAILED)
+            }
         },
         Err(e) => {
             eprintln!("hex: cannot run the tests: {}", cli::io_text(&e));

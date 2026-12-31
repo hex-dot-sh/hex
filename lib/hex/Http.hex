@@ -407,12 +407,13 @@ let formIsFile: formReader => bool
 let formPiece: formReader => bytes
 let formFailure: formReader => int
 // A form's body the server left unread, read whole for `bytes` and
-// `text`, at most so many bytes: 0 done, 1 too large, 2 unreadable, 3
-// read by a form already.
+// `text`, at most so many bytes: 0 done, 1 too large, 2 the task was
+// cancelled, 3 read by a form already, 4 the client went away, 5 not in
+// time, 6 the answer is given.
 let bodyLoad: (raw, int) => int
-// The temporary files of a request: one more kept, or with "" all of
-// them, forgotten.
-let temps: (raw, string) => array<string>
+// Whether a temporary file is removed once the request is answered: not
+// for a request that no server read, or that has its answer.
+let keepsTemp: (raw, string) => bool
 // The status a refused body asks for (413, 415), recorded; 0 reads it.
 let refusal: (raw, int) => int
 // Writing an answer as it is made (T129, D104).
@@ -1001,7 +1002,7 @@ pub let routes = (
 }
 
 /**
-`href(route)` returns the path of a route of a type with `@deriving(Http.Route)`, with its parameters percent-encoded and its query string, for a link.
+`href(route)` returns the path of a route of a type with `@deriving(Http.Route)`, with its parameters percent-encoded and its query string, for a link. A parameter in the path that is empty, `.` or `..` has no link: browsers read `/users/..` as `/`, also percent-encoded, so refuse such names where they are made.
 
 ## Examples
 
@@ -1129,14 +1130,6 @@ let tempPath = (): string => {
   | _ => "/tmp"
   }
   Path.join([dir, `hex-upload-${Bytes.toHex(Crypto.randomBytes(16))}`])
-}
-
-// Removes the temporary files of a request's form, once its answer is
-// written (D205).
-let removeTemps = (raw: raw): unit => {
-  for path in temps(raw, "") {
-    let _ = Fs.remove(path)
-  }
 }
 
 let unmapped = (r: router<'e>, req: request, e: 'e): response where 'e: Show =>
@@ -1562,8 +1555,32 @@ let reply = (
   }
 }
 
+// Whether a character of the name of a header or a cookie is one of a
+// token's (RFC 6265, RFC 9110).
+let isTokenCode = (n: int): bool =>
+  (n >= 48 && n <= 57) ||
+  (n >= 65 && n <= 90) ||
+  (n >= 97 && n <= 122) ||
+  [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]->Array.includes(n)
+
+let isToken = (name: string): bool =>
+  String.length(name) > 0 &&
+  name->String.chars->Array.every(c => isTokenCode(Char.codePoint(c)))
+
+// Whether the server can send `res`: a status from 200 to 599 (the 101 of a
+// WebSocket is its own) and no header that could split the head. It sends a
+// plain 500 in place of any other.
+let sendable = (res: response): bool => {
+  let whole = ((name, value): (string, string)): bool =>
+    isToken(name) && !["\u{d}", "\n", "\u{0}"]->Array.some(c => value->String.includes(c))
+  switch res.body {
+  | Body.Upgrade(_) => true
+  | _ => res.status >= 200 && res.status <= 599 && pairsOf(res.headers)->Array.every(whole)
+  }
+}
+
 /**
-`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, a panic logged and turned into a 500, and the body of an answer to `HEAD` left out.
+`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, a panic logged and turned into a 500, and the body left out of an answer to `HEAD` and of a 204 or a 304. An answer the server cannot send, with a status that is not from 200 to 599 or a line break in a header, is a 500 there and here.
 
 ## Examples
 
@@ -1576,11 +1593,9 @@ Http.test(app, Http.Request.get("/none")).status == 404
 pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let handle = pipeline(app)
   let answered = Task.isolate(() => handle(req))
-  removeTemps(req.raw)
-  switch answered {
-  // To `HEAD` the server sends the head alone (T237).
-  | Ok(res) if req.method == "HEAD" => {...res, body: Body.Full(Bytes.alloc(0))}
-  | Ok(res) => res
+  let broken = text("internal server error", ~status=500)
+  let res = switch answered {
+  | Ok(res) => if sendable(res) { res } else { broken }
   | Error(failure) => {
     Log.error(
       "request panicked",
@@ -1590,9 +1605,13 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
         ("panic", failure.message),
       ],
     )
-    text("internal server error", ~status=500)
+    broken
   }
   }
+  // To `HEAD` the server sends the head alone (T237), whatever answers, and
+  // so it does for a status that has no body (RFC 9110 §8.6).
+  let bare = req.method == "HEAD" || res.status == 204 || res.status == 304
+  if bare { {...res, body: Body.Full(Bytes.alloc(0))} } else { res }
 }
 
 /**
@@ -1621,12 +1640,12 @@ pub let serve = (
     } else {
       reply(raw, req, res, None, head)
     }
-    removeTemps(raw)
   }
   let status = switch tls {
   | Some(context) => serveTlsRaw(port, context, respond)
   | None => serveRaw(port, respond)
   }
+  if cancelled() { stop() }
   switch status {
   | 0 => Ok()
   | 1 => Error(Bind({port, message: problem()}))
@@ -1655,7 +1674,6 @@ pub(package) let serveLocal = (
     }
     let res = handle(req)
     reply(raw, req, res, None, req.method == "HEAD")
-    removeTemps(raw)
   }
   let _ = serveLocalRaw(port, announce, respond)
 }
@@ -1695,6 +1713,8 @@ type strings = array<string>
 let fetchRaw: (string, string, strings, strings, bytes, int) => answer
 let deadlineRaw: Duration.t => int
 let fetchStatus: () => int
+// The most bytes the body of an answer may have, opened.
+let bodyLimit: () => int
 let fetchProblem: () => string
 let answerStatus: answer => int
 let answerReason: answer => string
@@ -1830,6 +1850,8 @@ let rec follow = (
   }
   let location = valuesOf(res.headers, "location")->Array.at(0)
   switch (isRedirect(res.status), location) {
+  // `Error` refuses one that says no address too, as `fetch` does.
+  | (true, None) if mode == Redirect.Error => Error(RedirectNotAllowed(href))
   | (true, Some(target)) =>
     switch mode {
     | Redirect.Manual => Ok(res)
@@ -1877,22 +1899,33 @@ let codingsOf = (h: headers): array<string> => {
 let opens = (name: string): bool =>
   name == "gzip" || name == "x-gzip" || name == "deflate" || name == "br"
 
-// `data` opened as `name` says; `deflate` is zlib's, and raw deflate when
-// that is not it, as undici reads the servers that send it so.
-let openedAs = (name: string, data: bytes): result<bytes, string> =>
+// `data` opened as `name` says, up to `limit` bytes; `deflate` is zlib's, and
+// raw deflate when that is not it, as undici reads the servers that send it
+// so.
+let openedAs = (
+  name: string,
+  data: bytes,
+  limit: int,
+): result<bytes, Compress.compressError> =>
   switch name {
-  | "br" => Compress.brotliDecompress(data)->Result.mapError(Compress.message)
+  | "br" => Compress.brotliDecompress(data, ~maxOutputLength=limit)
   | "deflate" =>
-    switch Compress.inflate(data) {
-    | Ok(opened) => Ok(opened)
-    | Error(first) =>
-      switch Compress.inflateRaw(data) {
-      | Ok(opened) => Ok(opened)
-      | Error(_) => Error(Compress.message(first))
-      }
+    switch Compress.inflate(data, ~maxOutputLength=limit) {
+    | Error(Compress.InvalidData(_) as first) =>
+      Compress.inflateRaw(data, ~maxOutputLength=limit)->Result.mapError(second =>
+        switch second {
+        | Compress.TooLarge(_) => second
+        | _ => first
+        }
+      )
+    | opened => opened
     }
-  | _ => Compress.gunzip(data)->Result.mapError(Compress.message)
+  | _ => Compress.gunzip(data, ~maxOutputLength=limit)
   }
+
+// The most encodings `fetch` undoes, one in the other: a few bytes may name
+// thousands. As many as undici takes.
+let mostCodings = 5
 
 // The answer with its body opened, as fetch in JS gives it (T234, D160):
 // the encodings of `content-encoding` undone, last one first. An answer with
@@ -1908,14 +1941,21 @@ let opened = (res: response): result<response, httpError> => {
   | _ => return Ok(res)
   }
   if Bytes.length(data) == 0 { return Ok(res) }
+  if n > mostCodings {
+    return Error(
+      InvalidResponse(
+        `the body of ${res.url} has ${n} encodings, more than ${mostCodings}`,
+      ),
+    )
+  }
   for i in 0 to n - 1 {
     let name = names->Array.unsafeGet(n - 1 - i)
-    data = switch openedAs(name, data) {
+    data = switch openedAs(name, data, bodyLimit()) {
     | Ok(d) => d
-    | Error(message) =>
+    | Error(e) =>
       return Error(
         InvalidResponse(
-          `the body of ${res.url} is not valid ${name}: ${message}`,
+          `the body of ${res.url} is not valid ${name}: ${Compress.message(e)}`,
         ),
       )
     }
@@ -1991,7 +2031,7 @@ let mockBody: (mock, int) => bytes
 let unwind: () => 'a
 
 /**
-`withMock(routes, f)` runs `f` with `routes` answering its `Http.fetch` calls, and those of the tasks it starts, instead of the network: each URL, as `fetch` writes it, gets its answer, and a redirect in one is followed. Other tasks still use the network. It returns what `f` returns and the requests it made, in order. A URL with no answer panics.
+`withMock(routes, f)` runs `f` with `routes` answering its `Http.fetch` calls, and those of the tasks it starts, instead of the network: each URL, as `fetch` writes it, gets its answer, and a redirect in one is followed. As from a server, an answer to `HEAD` comes without its body, and so does a 204 or a 304. Other tasks still use the network. It returns what `f` returns and the requests it made, in order. A URL with no answer panics.
 
 ## Examples
 
@@ -2094,17 +2134,12 @@ let mediaType = (contentType: string): string =>
 let textLimit = 1048576
 let inMemory = 65536
 
-// A form as a body for `Http.test` (D205): `multipart/form-data` with a
-// boundary of its own when it has files, else urlencoded, with its type.
-let formBody = (form: Form.t): (bytes, string) => {
-  if Array.length(Form.files(form)) == 0 {
-    let pairs = Form.entries(form)->Array.map(((n, v)) => {
-      let name = Url.encodeURIComponent(n)->String.replaceAll("%20", "+")
-      let value = Url.encodeURIComponent(v)->String.replaceAll("%20", "+")
-      `${name}=${value}`
-    })
-    return (Bytes.fromString(pairs->Array.join("&")), "application/x-www-form-urlencoded")
-  }
+// The parts of a form as the body of a request, in their order, and its
+// content type with a boundary of its own (D205): each a name with its text,
+// or with a file.
+pub(package) let multipartBody = (
+  parts: array<(string, string, option<Form.file>)>,
+): (bytes, string) => {
   // As a browser writes a name (WHATWG): `"`, CR and LF escaped.
   let quoted = (text: string): string =>
     text
@@ -2112,29 +2147,53 @@ let formBody = (form: Form.t): (bytes, string) => {
     ->String.replaceAll("\u{d}", "%0D")
     ->String.replaceAll("\n", "%0A")
   let boundary = `----hex${Bytes.toHex(Crypto.randomBytes(12))}`
-  let mut parts = []
-  for (name, value) in Form.entries(form) {
-    parts->Array.push(
+  let mut out = []
+  for (name, value, file) in parts {
+    out->Array.push(
       Bytes.fromString(
-        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(name)}"\u{d}\n\u{d}\n${value}\u{d}\n`,
+        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(name)}"`,
       ),
     )
-  }
-  for file in Form.files(form) {
-    let contents = switch Form.bytes(file) {
-    | Ok(contents) => contents
-    | Error(e) => panic(`Http.Request: cannot read the file ${file.filename} of the form: ${e}`)
+    switch file {
+    | Some(file) => {
+      let contents = switch Form.bytes(file) {
+      | Ok(contents) => contents
+      | Error(e) => panic(`Http.Request: cannot read the file ${file.filename} of the form: ${e}`)
+      }
+      out->Array.push(
+        Bytes.fromString(
+          `; filename="${quoted(file.filename)}"\u{d}\ncontent-type: ${file.contentType}\u{d}\n\u{d}\n`,
+        ),
+      )
+      out->Array.push(contents)
     }
-    parts->Array.push(
-      Bytes.fromString(
-        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(file.name)}"; filename="${quoted(file.filename)}"\u{d}\ncontent-type: ${file.contentType}\u{d}\n\u{d}\n`,
-      ),
-    )
-    parts->Array.push(contents)
-    parts->Array.push(Bytes.fromString("\u{d}\n"))
+    | None => out->Array.push(Bytes.fromString(`\u{d}\n\u{d}\n${value}`))
+    }
+    out->Array.push(Bytes.fromString("\u{d}\n"))
   }
-  parts->Array.push(Bytes.fromString(`--${boundary}--\u{d}\n`))
-  (Bytes.concat(parts), `multipart/form-data; boundary=${boundary}`)
+  out->Array.push(Bytes.fromString(`--${boundary}--\u{d}\n`))
+  (Bytes.concat(out), `multipart/form-data; boundary=${boundary}`)
+}
+
+// The fields of a form as the body of a request, or the query of its
+// address: what a browser writes, `URLSearchParams` too.
+pub(package) let urlencoded = (pairs: array<(string, string)>): string =>
+  Url.SearchParams.fromEntries(pairs)->Url.SearchParams.toString
+
+// A form as a body for `Http.test` (D205): `multipart/form-data` when it has
+// files, else urlencoded, with its type.
+let formBody = (form: Form.t): (bytes, string) => {
+  let files = Form.files(form)
+  if Array.length(files) == 0 {
+    return (
+      Bytes.fromString(urlencoded(Form.entries(form))),
+      "application/x-www-form-urlencoded",
+    )
+  }
+  let fields = Form.entries(form)->Array.map(((name, value)) => (name, value, None))
+  multipartBody(
+    Array.concat(fields, files->Array.map(file => (file.name, "", Some(file)))),
+  )
 }
 
 // A request for `Http.test` with `~body` or `~form`, not both; a form's
@@ -2160,6 +2219,20 @@ let madeWith = (
   | (body, None) => made(method, target, body->Option.getOr(""), headers)
   }
 
+// A request with a body and its content type, or with none, for `PageTest`,
+// which writes the body of a form itself.
+pub(package) let sent = (
+  method: string,
+  target: string,
+  body: option<(bytes, string)>,
+  headers: array<(string, string)>,
+): request =>
+  switch body {
+  | Some((bytes, contentType)) =>
+    madeBytes(method, target, bytes, Some(Array.concat(headers, [("content-type", contentType)])))
+  | None => madeBytes(method, target, Bytes.alloc(0), Some(headers))
+  }
+
 // The target of `req`, its path with its query, for `PageTest.fetch`.
 pub(package) let targetOf = (req: request): string => {
   let query = rawQuery(req.raw)
@@ -2183,7 +2256,8 @@ pub(package) let withHeader = (
 /** Reading a request, and making one for `Http.test`. */
 pub module Request = {
   // A form's body that the server left for the handler (T215) is read
-  // whole first, up to the server's limit of 1 MB.
+  // whole first, up to the server's limit of 1 MB. One that did not come
+  // whole is no body: `""` would pass for one that the client sent (D477).
   let loaded = (req: request, caller: string): unit =>
     switch bodyLoad(req.raw, 1048576) {
     | 1 =>
@@ -2194,11 +2268,18 @@ pub module Request = {
       panic(
         `Http.Request.${caller}: Http.Request.formData read this multipart body as it arrived, so it is gone; read the form or the body, not both`,
       )
+    | 2 => stop()
+    | 4 => panic(`Http.Request.${caller}: the client went away before the whole body had come`)
+    | 5 => panic(`Http.Request.${caller}: the whole body did not come in time`)
+    | 6 =>
+      panic(
+        `Http.Request.${caller}: the request has its answer, and its multipart body was not read before`,
+      )
     | _ => ()
     }
 
   /**
-  `json(req)` returns the request's body as JSON, or `InvalidJson`.
+  `json(req)` returns the request's body as JSON, read as by `bytes`, or `InvalidJson`.
 
   ## Examples
 
@@ -2216,7 +2297,7 @@ pub module Request = {
   }
 
   /**
-  `bytes(req)` returns the request's body.
+  `bytes(req)` returns the request's body. A multipart one is read here, up to 1 MB; a larger one, or one that does not come whole, panics (`formData` gives an error).
 
   ## Examples
 
@@ -2233,7 +2314,7 @@ pub module Request = {
   }
 
   /**
-  `text(req)` returns the request's body as text; bytes that are not UTF-8 read as U+FFFD.
+  `text(req)` returns the request's body as text, read as by `bytes`; bytes that are not UTF-8 read as U+FFFD.
 
   ## Examples
 
@@ -2365,6 +2446,7 @@ pub module Request = {
     let mut size = 0
     let mut pieces: array<bytes> = []
     let mut disk: option<(string, Fs.file)> = None
+    let mut spills = true
     let mut reading = true
     while reading {
       switch formNext(reader) {
@@ -2402,12 +2484,23 @@ pub module Request = {
             }
           | None => {
             pieces->Array.push(piece)
-            if size > inMemory {
+            if spills && size > inMemory {
               let path = tempPath()
-              let _ = temps(req.raw, path)
+              // A request that no server read has its body in memory, and
+              // its files stay there: no answer would end a temporary one.
+              if !keepsTemp(req.raw, path) {
+                spills = false
+                continue
+              }
               let file = switch Fs.openPrivate(path) {
               | Ok(file) => file
               | Error(e) => return Error(Io(`${e}`))
+              }
+              // The request may have had its answer meanwhile.
+              if !keepsTemp(req.raw, path) {
+                let _ = Fs.remove(path)
+                spills = false
+                continue
               }
               switch File.writeBytes(file, Bytes.concat(pieces)) {
               | Ok() => ()
@@ -2441,14 +2534,17 @@ pub module Request = {
         // Closes the temporary file.
         disk = None
       }
-      | _ =>
-        return switch formFailure(reader) {
+      | _ => {
+        let failure = formFailure(reader)
+        if failure == 5 && cancelled() { stop() }
+        return switch failure {
         | 1 => refused(req, 415, UnsupportedMediaType(formText(reader, 3)))
         | 2 => refused(req, 413, BodyTooLarge(maxBytes))
         | 4 => Error(ReadTimeout)
         | 5 => Error(ConnectionClosed)
         | _ => Error(InvalidForm(formText(reader, 3)))
         }
+      }
       }
     }
     Ok(form)
@@ -2544,7 +2640,8 @@ pub module Request = {
   @deriving(Json)
   type note = {count: int, note?: string}
 
-  let app = Http.router()->Http.post("/n", req => {
+  let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  let app = Http.router(~onError=answer)->Http.post("/n", req => {
     let n: note = try req->Http.Request.formAs
     Ok(Http.text(`${n.count} ${n.note}`))
   })
@@ -2846,9 +2943,42 @@ let schemaNamed = (moduleName: string, name: string, made: () => schema): schema
   refs: [{name, moduleName, made}],
 }
 
-// `members` with `key` added.
+// `members` with `key` added, or in the place of what it was: `@min` of a
+// `u8` says more than its type does.
 let schemaWith = (members: array<(string, Json.t)>, key: string, value: Json.t): array<(string, Json.t)> =>
-  Array.concat(members, [(key, value)])
+  if Array.some(members, ((k, _)) => k == key) {
+    Array.map(members, ((k, v)) => if k == key { (k, value) } else { (k, v) })
+  } else {
+    Array.concat(members, [(key, value)])
+  }
+
+// Whether the JSON of a field is a string.
+let schemaIsText = (members: array<(string, Json.t)>): bool =>
+  Array.some(members, ((k, v)) => k == "type" && v == Json.string("string"))
+
+let schemaIsNumber = (value: Json.t): bool => {
+  let read: result<float, Json.decodeError> = Json.Codec.fromJson(value)
+  Result.isOk(read)
+}
+
+// `members` with the bound `value` on a number. The bound of an `i128`, of
+// a number with `@Json.string` or of a text cannot be said: `minimum` is
+// for JSON numbers.
+let schemaLimit = (members: array<(string, Json.t)>, key: string, value: Json.t): array<(string, Json.t)> =>
+  if schemaIsText(members) || !schemaIsNumber(value) {
+    members
+  } else {
+    schemaWith(members, key, value)
+  }
+
+// The JSON of a value of the field: a number in a string with
+// `@Json.string`.
+let schemaValue = (members: array<(string, Json.t)>, value: Json.t): Json.t =>
+  if schemaIsText(members) && schemaIsNumber(value) {
+    Json.string(Json.print(value))
+  } else {
+    value
+  }
 
 // The key of a length: of items for an array, of characters otherwise.
 let schemaLength = (members: array<(string, Json.t)>, least: bool): string => {
@@ -2872,12 +3002,21 @@ let schemaBound = (
   | None => members
   | Some(r) =>
     switch (rule, r.bound) {
-    | ("min", Validate.Value(n)) => schemaWith(members, "minimum", Json.toJson(n))
-    | ("max", Validate.Value(n)) => schemaWith(members, "maximum", Json.toJson(n))
+    | ("min", Validate.Value(n)) => schemaLimit(members, "minimum", Json.toJson(n))
+    | ("max", Validate.Value(n)) => schemaLimit(members, "maximum", Json.toJson(n))
     | ("oneOf", Validate.Values(values)) =>
-      schemaWith(members, "enum", Json.array(values, Json.toJson))
-    | ("minLength", Validate.Count(n)) | ("nonEmpty", Validate.Count(n)) =>
+      schemaWith(members, "enum", Json.array(values, x => schemaValue(members, Json.toJson(x))))
+    | ("minLength", Validate.Count(n)) =>
       schemaWith(members, schemaLength(members, true), Json.int(n))
+    // Read after `@minLength`, which says as much unless it is 0.
+    | ("nonEmpty", Validate.Count(n)) => {
+        let key = schemaLength(members, true)
+        if Array.some(members, ((k, v)) => k == key && v != Json.int(0)) {
+          members
+        } else {
+          schemaWith(members, key, Json.int(n))
+        }
+      }
     | ("maxLength", Validate.Count(n)) => schemaWith(members, schemaLength(members, false), Json.int(n))
     | ("pattern", Validate.Text(source)) => schemaWith(members, "pattern", Json.string(source))
     | ("email", _) => schemaWith(members, "format", Json.string("email"))
@@ -3012,7 +3151,7 @@ type user = {id: int, @Validate.minLength(1) name: string}
 */
 pub derive Schema for record where 'field: Schema, 'field: Json.Codec = {
   let schema = _ =>
-    schemaNamed(self.moduleName, self.name, () =>
+    schemaNamed(self.moduleName, `${self.name}${self.arguments}`, () =>
       schemaObject(
         Fields.list(
           f => {
@@ -3083,7 +3222,7 @@ type shape = Circle(float) | Box({width: float, height: float})
 */
 pub derive Schema for variant where 'field: Schema, 'field: Json.Codec = {
   let schema = _ =>
-    schemaNamed(self.moduleName, self.name, () =>
+    schemaNamed(self.moduleName, `${self.name}${self.arguments}`, () =>
       schemaVariant(
         Constructors.list(c =>
           switch c.payload {
@@ -3280,11 +3419,26 @@ let docOperationOf = (
   }
 }
 
+// `text` with only the characters a key in `components` may have: `page<int>`
+// is `page_int`.
+let docPlain = (text: string): string =>
+  text
+  ->String.split("")
+  ->Array.map(c => if String.includes("<>(),= ~?", c) { " " } else { c })
+  ->Array.join("")
+  ->String.split(" ")
+  ->Array.filter(part => part != "")
+  ->Array.join("_")
+
 // The key in `components` of a named schema: the module of a type `t`,
 // the name of another, and the name with its module when two types would
-// have the same key (D347).
+// have the same key (D347). The types it is used with come after it.
 let docKey = (name: string, moduleName: string): string =>
-  if name == "t" && moduleName != "" { moduleName } else { name }
+  if moduleName != "" && (name == "t" || String.startsWith(name, "t<")) {
+    docPlain(String.replace(name, "t", moduleName))
+  } else {
+    docPlain(name)
+  }
 
 // The named schemas `start` refers to, and those they refer to, each made
 // once: the members of `components.schemas`, by key, and the keys of
@@ -3305,10 +3459,19 @@ let docComponents = (start: array<schemaRef>): (array<(string, Json.t)>, array<(
       found->Array.push((full, docKey(r.name, r.moduleName), docJson(made)))
     }
   }
-  let keyed = Array.map(found, ((full, key, json)) => {
+  let mut keyed = []
+  for (full, key, json) in found {
     let clash = Array.some(found, ((other, otherKey, _)) => other != full && otherKey == key)
-    (full, if clash { full } else { key }, json)
-  })
+    let first = if clash { docPlain(full) } else { key }
+    // `page<int>` and a type `page_int` of one module.
+    let mut unique = first
+    let mut n = 2
+    while Array.some(keyed, ((_, taken, _)) => taken == unique) {
+      unique = `${first}_${n}`
+      n = n + 1
+    }
+    keyed->Array.push((full, unique, json))
+  }
   let sorted = Array.toSorted(keyed, ((_, a, _), (_, b, _)) =>
     if a < b { -1 } else if a > b { 1 } else { 0 })
   (
@@ -3421,8 +3584,12 @@ pub module Contract = {
       members->Array.push(("components", Json.object([("schemas", Json.object(schemas))])))
     }
     let mut text = Json.print(Json.object(members))
-    for (full, key) in renamed {
-      text = String.replaceAll(text, `"#/components/schemas/${full}"`, `"#/components/schemas/${key}"`)
+    // By a number first, as the key of one may be the full name of another.
+    for (i, (full, _)) in renamed->Array.entries {
+      text = String.replaceAll(text, `"#/components/schemas/${full}"`, `"\u{0}${i}"`)
+    }
+    for (i, (_, key)) in renamed->Array.entries {
+      text = String.replaceAll(text, `"\u{0}${i}"`, `"#/components/schemas/${key}"`)
     }
     text
   }
@@ -3545,14 +3712,30 @@ pub type callError =
 let contractClient: string => 'c
 
 // The request of a client for `route`, without a body or with the JSON
-// `body`.
-let clientUrl = (base: string, route: 'r): string => {
+// `body`. A parameter in the path that no address can carry is an error:
+// an empty one, and `.` and `..`, which mean the folder and the one above
+// it, also percent-encoded, so the request would go to another route
+// (D476).
+let clientUrl = (base: string, route: 'r): result<string, callError> => {
   let root = if base->String.endsWith("/") {
     base->String.unsafeSlice(0, String.length(base) - 1)
   } else {
     base
   }
-  `${root}${routeHref(route)}`
+  let table = routeTable()
+  let entry = table.entries->Array.unsafeGet(table.byConstructor->Array.unsafeGet(constructorOf(table, route)))
+  let texts = toTexts(table, route)
+  for field in entry.params {
+    if field >= 0 {
+      let text = texts->Array.unsafeGet(field)->Option.getOr("")
+      if text == "" || text == "." || text == ".." {
+        return Error(
+          Transport(InvalidUrl(`the path of a route cannot carry the parameter "${text}"`)),
+        )
+      }
+    }
+  }
+  Ok(`${root}${routeHref(route)}`)
 }
 let clientSent = (sent: result<response, httpError>): result<response, callError> =>
   switch sent {
@@ -3562,12 +3745,12 @@ let clientSent = (sent: result<response, httpError>): result<response, callError
 let clientFetch = (base: string, route: 'r): result<response, callError> => {
   let method = routeMethod(route)
   let headers = [("accept", "application/json")]
-  clientSent(fetch(clientUrl(base, route), ~method, ~headers))
+  clientSent(fetch(try clientUrl(base, route), ~method, ~headers))
 }
 let clientFetchWith = (base: string, route: 'r, body: Json.t): result<response, callError> => {
   let method = routeMethod(route)
   let headers = [("accept", "application/json")]
-  clientSent(fetch(clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
+  clientSent(fetch(try clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
 }
 let clientBody = (body: 'b): Json.t where 'b: Json.Codec => Json.toJson(body)
 
@@ -3611,7 +3794,7 @@ let clientResultAnswer = (
 }
 
 /**
-`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422.
+`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422. A parameter in the path that is empty, `.` or `..` is an `InvalidUrl`: no address can carry it (D476).
 
 ## Examples
 
@@ -3947,17 +4130,6 @@ pub module Cookie = {
     }
   }
 
-  // Whether a name's character is one of a token's (RFC 6265, RFC 9110).
-  let isTokenCode = (n: int): bool =>
-    (n >= 48 && n <= 57) ||
-    (n >= 65 && n <= 90) ||
-    (n >= 97 && n <= 122) ||
-    [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]->Array.includes(n)
-
-  let isToken = (name: string): bool =>
-    String.length(name) > 0 &&
-    name->String.chars->Array.every(c => isTokenCode(Char.codePoint(c)))
-
   // Whether `text` has no control character and none of `bad`.
   let isPlain = (text: string, bad: string): bool =>
     text
@@ -3984,6 +4156,22 @@ pub module Cookie = {
     | Error(_) => text
     }
 
+  // `text[from, until)` without the spaces and tabs at either end. Not
+  // `String.trim`, which takes more: a site could then set a cookie named
+  // U+2000 and `__Host-id`, which the browser does not guard as it does
+  // `__Host-id`, and have it read as that one.
+  let trimmed = (text: string, from: int, until: int): string => {
+    let blank = (i: int): bool => {
+      let c = text->String.slice(i, i + 1)
+      c == Some(" ") || c == Some("\t")
+    }
+    let mut start = from
+    let mut end = until
+    while start < end && blank(start) { start = start + 1 }
+    while start < end && blank(end - 1) { end = end - 1 }
+    text->String.unsafeSlice(start, end)
+  }
+
   // The cookies of a request as they came: the first of a name wins, a
   // value in quotes loses them.
   let rawAll = (req: request): Map.t<string, string> => {
@@ -3993,9 +4181,8 @@ pub module Cookie = {
       switch pair->String.indexOf("=") {
       | None => ()
       | Some(i) => {
-        let name = pair->String.unsafeSlice(0, i)->String.trim
-        let value =
-          pair->String.unsafeSlice(i + 1, String.length(pair))->String.trim
+        let name = trimmed(pair, 0, i)
+        let value = trimmed(pair, i + 1, String.length(pair))
         let unquoted =
           if String.length(value) >= 2 &&
           value->String.startsWith("\"") &&
@@ -4027,6 +4214,8 @@ pub module Cookie = {
   Map.get(all, "theme") == Some("dark")
   Map.get(all, "q") == Some("a b")
   Map.size(Http.Cookie.all(Http.Request.get("/"))) == 0
+  let forged = Http.Request.get("/", ~headers=[("cookie", "a=1;\t\u{2000}__Host-id=x \t; b=é")])
+  Http.Cookie.all(forged)->Map.entries == [("a", "1"), ("\u{2000}__Host-id", "x"), ("b", "é")]
   ```
   */
   pub let all = (req: request): Map.t<string, string> => {
@@ -4060,12 +4249,11 @@ pub module Cookie = {
     | Some(i) => parts->Array.unsafeGet(0)->String.unsafeSlice(0, i)
     | None => parts->Array.unsafeGet(0)
     }
+    // The first part is the cookie itself, whatever its name.
     let attribute = (label: string): string =>
-      switch parts->Array.find(p => p->String.startsWith(label)) {
-      | Some(p) => String.toLowerCase(p)
-      | None => ""
-      }
-    `${name}\n${attribute("Domain=")}\n${attribute("Path=")}`
+      parts->Array.slice(1, Array.length(parts))->Array.find(p => p->String.startsWith(label))->Option.getOr("")
+    // A path is compared as it is written, a domain is not.
+    `${name}\n${String.toLowerCase(attribute("Domain="))}\n${attribute("Path=")}`
   }
 
   // The `set-cookie` header for a cookie, after the checks that panic.
@@ -4398,6 +4586,22 @@ pub let stream = (
 let headerOf = (req: request, name: string): option<string> =>
   Headers.get(Request.headers(req), name)
 
+// A number written in digits alone (no sign, no spaces), or `None`.
+let digitsOf = (text: string): option<int> =>
+  if text == "" || text->String.chars->Array.some(c => !Char.isDigit(c)) {
+    None
+  } else {
+    Int.parse(text)
+  }
+
+// The same, where a number no `int` holds is one past the end of any file.
+let bytesOf = (text: string): option<int> =>
+  if text != "" && text->String.chars->Array.every(Char.isDigit) {
+    Some(Int.parse(text)->Option.getOr(9223372036854775807))
+  } else {
+    None
+  }
+
 // Whether `text` holds a line break, which would end a line of a stream's
 // framing early.
 let breaksLine = (text: string): bool =>
@@ -4553,9 +4757,12 @@ pub module Sse = {
         | "event" => e = {...e, event: Some(value)}
         | "id" => e = {...e, id: Some(value)}
         | "retry" =>
-          switch Int.parse(value) {
-          | Some(ms) => e = {...e, retry: Some(Duration.milliseconds(ms))}
-          | None => ()
+          // A browser reads digits alone; more of them than a `Duration`
+          // holds say nothing of use.
+          switch digitsOf(value) {
+          | Some(ms) if ms <= 9223372036854775807 / 1000000 =>
+            e = {...e, retry: Some(Duration.milliseconds(ms))}
+          | _ => ()
           }
         | _ => ()
         }
@@ -4776,8 +4983,10 @@ pub module Multipart = {
           let start = at + 4
           let length = pairs
           ->Array.find(((name, _)) => name == "content-length")
-          ->Option.flatMap(((_, value)) => Int.parse(value))
+          ->Option.flatMap(((_, value)) => bytesOf(value))
           let bodyEnd = switch length {
+          // Not there yet, or never.
+          | Some(n) if n > Bytes.length(rest) => -1
           | Some(n) => start + n
           | None =>
             switch Bytes.indexOf(
@@ -4944,12 +5153,6 @@ pub module WebSocket = {
     | Bytes(b) => WsBytes(b)
     }
 
-  let messageOf = (f: wsFrame): message =>
-    switch f {
-    | WsText(s) => Text(s)
-    | WsBytes(b) => Bytes(b)
-    }
-
   // Ends both directions of a connection in memory: each channel ends once
   // the sender in its cell is let go.
   let shut = (ahead: wsCell, back: wsCell): unit => {
@@ -5047,7 +5250,13 @@ pub module WebSocket = {
   ```
   */
   pub let receive = (c: conn): option<message> =>
-    Channel.receive(c.link.incoming)->Option.map(messageOf)
+    // No function is called with the message: a cancelled task could stop
+    // there, and lose it.
+    switch Channel.receive(c.link.incoming) {
+    | Some(WsText(s)) => Some(Text(s))
+    | Some(WsBytes(b)) => Some(Bytes(b))
+    | None => None
+    }
 
   /**
   `send(conn, message)` sends a message, whole. Several tasks may send on one connection, as a task that passes on what a `Channel` brings while the handler reads; each message goes out whole. Once the connection has ended the message is dropped, as `Channel.send` drops one nobody receives: `receive` tells that it ended.
@@ -5280,16 +5489,9 @@ let httpDate = (ms: int): string => {
   `${day} ${date} ${clock} GMT`
 }
 
-// A number written in digits alone (no sign, no spaces), or `None`.
-let digitsOf = (text: string): option<int> =>
-  if text == "" || text->String.chars->Array.some(c => !Char.isDigit(c)) {
-    None
-  } else {
-    Int.parse(text)
-  }
-
 // The milliseconds of a date in the form `httpDate` writes, `None` for
-// another form (the two older ones of RFC 9110 are not read).
+// another form (the two older ones of RFC 9110 are not read) and for what
+// is no time of a day.
 let parseHttpDate = (text: string): option<int> => {
   let parts = text->String.trim->String.split(" ")
   if Array.length(parts) != 6 || parts->Array.unsafeGet(5) != "GMT" { return None }
@@ -5304,7 +5506,8 @@ let parseHttpDate = (text: string): option<int> => {
   for i in 0 to 11 {
     if httpMonth(i) == parts->Array.unsafeGet(2) { month = i }
   }
-  if month < 0 { return None }
+  if month < 0 || day < 1 || day > 31 || year > 9999 { return None }
+  if hours > 23 || minutes > 59 || seconds > 60 { return None }
   let date = Date.utc(year, month, ~day=day, ~hours=hours, ~minutes=minutes, ~seconds=seconds)
   Some(Date.getTime(date))
 }
@@ -5324,15 +5527,15 @@ let parseRange = (header: string, size: int): rangeAsked => {
   let first = spec->String.unsafeSlice(0, dash)->String.trim
   let last = spec->String.unsafeSlice(dash + 1, String.length(spec))->String.trim
   if first == "" {
-    let Some(n) = digitsOf(last) else { return WholeFile }
+    let Some(n) = bytesOf(last) else { return WholeFile }
     if n == 0 || size == 0 { return Unsatisfiable }
     Span(if n > size { 0 } else { size - n }, size - 1)
   } else {
-    let Some(start) = digitsOf(first) else { return WholeFile }
+    let Some(start) = bytesOf(first) else { return WholeFile }
     if last == "" {
       if start >= size { Unsatisfiable } else { Span(start, size - 1) }
     } else {
-      let Some(stop) = digitsOf(last) else { return WholeFile }
+      let Some(stop) = bytesOf(last) else { return WholeFile }
       if stop < start {
         WholeFile
       } else if start >= size {
@@ -5399,13 +5602,14 @@ let within = (root: string, real: string): bool =>
     real->String.startsWith(`${root}/`)
   }
 
-// The metadata of the file at `path` if it is a file and, with symlinks
-// resolved, inside `root` (the folder's own real path).
-let staticFile = (root: string, path: string): option<Fs.metadata> =>
-  switch Fs.stat(path) {
-  | Ok(info) if !info.isDir =>
-    switch Fs.realPath(path) {
-    | Ok(real) if within(root, real) => Some(info)
+// The real path of the file at `path` and when it was changed, if it is an
+// ordinary one and, with symlinks resolved, inside `root` (the folder's own
+// real path). A pipe or a device is none: opening one can wait for good.
+let staticFile = (root: string, path: string): option<(string, int)> =>
+  switch Fs.realPath(path) {
+  | Ok(real) if within(root, real) =>
+    switch Fs.stat(real) {
+    | Ok(info) if info.isFile => Some((real, info.modified))
     | _ => None
     }
   | _ => None
@@ -5416,10 +5620,10 @@ let staticFile = (root: string, path: string): option<Fs.metadata> =>
 let staticWhole = 1048576
 let staticPart = 65536
 
-// The bytes `count` of the file at `path` from `first`, as a stream: it
-// opens the file on its task, and sends 64 KB at a time.
+// The bytes `count` of the open `file` from `first`, as a stream, which
+// sends 64 KB at a time.
 let staticStream = (
-  path: string,
+  file: Fs.file,
   first: int,
   count: int,
   status: int,
@@ -5427,26 +5631,22 @@ let staticStream = (
 ): response => {
   let (tx, rx) = Channel.bounded(4)
   let feed = () => {
-    switch Fs.openFile(path) {
+    switch File.seek(file, first) {
     | Error(_) => ()
-    | Ok(file) =>
-      switch File.seek(file, first) {
-      | Error(_) => ()
-      | Ok(_) => {
-        let mut left = count
-        let mut more = true
-        while more && left > 0 {
-          let want = if left > staticPart { staticPart } else { left }
-          switch File.read(file, want) {
-          | Ok(part) if Bytes.length(part) > 0 => {
-            tx->Channel.send(part)
-            left = left - Bytes.length(part)
-          }
-          | _ => more = false
-          }
+    | Ok(_) => {
+      let mut left = count
+      let mut more = true
+      while more && left > 0 {
+        let want = if left > staticPart { staticPart } else { left }
+        switch File.read(file, want) {
+        | Ok(part) if Bytes.length(part) > 0 => {
+          tx->Channel.send(part)
+          left = left - Bytes.length(part)
+        }
+        | _ => more = false
         }
       }
-      }
+    }
     }
   }
   stream(rx, ~status=status, ~headers=headers, ~feed=feed)
@@ -5464,53 +5664,55 @@ let staticType = (path: string): string => {
   if text { `${mime}; charset=utf-8` } else { mime }
 }
 
-// The answer of `Http.static` for `req`, where `rest` is its path under the prefix.
-let staticAnswer = (
-  dir: string,
+// What there is to answer at a path. `Broken`: the file is there, but
+// could not be opened or read, for the reason given.
+type staticFound = Answered(response) | NotThere | Broken(string)
+
+// The answer of `Http.static` for `req`, for the file that `segments` names
+// in the folder `root`, a real path.
+let staticAnswerIn = (
+  root: string,
+  segments: array<string>,
   cacheControl: string,
-  rest: string,
   req: request,
-): option<response> => {
-  let Some(segments) = staticSegments(rest) else { return None }
-  let Ok(root) = Fs.realPath(dir) else { return None }
-  let base = Path.join(Array.concat([dir], segments))
+): staticFound => {
+  let base = Path.join(Array.concat([root], segments))
   // A folder is its `index.html`.
-  let found = switch Fs.stat(base) {
-  | Ok(info) if info.isDir => {
-    let index = Path.join([base, "index.html"])
-    switch staticFile(root, index) {
-    | Some(info) => Some((index, info))
-    | None => None
-    }
+  let path = switch Fs.stat(base) {
+  | Ok(info) if info.isDir => Path.join([base, "index.html"])
+  | _ => base
   }
-  | _ =>
-    switch staticFile(root, base) {
-    | Some(info) => Some((base, info))
-    | None => None
-    }
-  }
-  let Some((path, original)) = found else { return None }
+  let Some((original, changed)) = staticFile(root, path) else { return NotThere }
   // The file compressed beforehand, when it is as new as the file (D222).
-  let variant = (suffix: string): option<(string, Fs.metadata)> => {
-    let name = `${path}.${suffix}`
-    switch staticFile(root, name) {
-    | Some(info) if info.modified >= original.modified => Some((name, info))
+  let variant = (suffix: string): option<string> =>
+    switch staticFile(root, `${path}.${suffix}`) {
+    | Some((real, modified)) if modified >= changed => Some(real)
     | _ => None
     }
-  }
   let br = variant("br")
   let gz = variant("gz")
   let (brWeight, gzipWeight) = encodingWeights(req)
   let wantsBr = brWeight > 0.0 && br != None
   let wantsGz = gzipWeight > 0.0 && gz != None
-  let (served, file, encoding, suffix) = if wantsBr && (!wantsGz || brWeight >= gzipWeight) {
-    let Some((name, info)) = br else { return None }
-    (name, info, Some("br"), "-br")
+  let (real, encoding, suffix) = if wantsBr && (!wantsGz || brWeight >= gzipWeight) {
+    (br->Option.getOr(original), Some("br"), "-br")
   } else if wantsGz {
-    let Some((name, info)) = gz else { return None }
-    (name, info, Some("gzip"), "-gz")
+    (gz->Option.getOr(original), Some("gzip"), "-gz")
   } else {
-    (path, original, None, "")
+    (original, None, "")
+  }
+  // All that is said and sent from here on is of the file that is open:
+  // another may take its place at the path meanwhile.
+  let (opened, encoding, suffix) = switch Fs.openRegular(real) {
+  | Error(Fs.Other(why)) => (Error(Fs.Other(why)), encoding, suffix)
+  // The compressed one is gone since the look above.
+  | Error(_) if encoding != None => (Fs.openRegular(original), None, "")
+  | opened => (opened, encoding, suffix)
+  }
+  let (served, file) = switch opened {
+  | Ok(opened) => opened
+  | Error(Fs.Other(why)) => return Broken(why)
+  | Error(_) => return NotThere
   }
   let size = file.size
   let tag = `"${Int.toString(size, ~radix=16)}-${Int.toString(file.modified, ~radix=16)}${suffix}"`
@@ -5529,7 +5731,7 @@ let staticAnswer = (
     | None => false
     }
   }
-  if unchanged { return Some(staticAnswerOf(304, shared, Bytes.alloc(0))) }
+  if unchanged { return Answered(staticAnswerOf(304, shared, Bytes.alloc(0))) }
   let mut headers = Array.concat(
     [("content-type", staticType(path)), ("accept-ranges", "bytes")],
     shared,
@@ -5555,7 +5757,7 @@ let staticAnswer = (
   | _ => WholeFile
   }
   switch asked {
-  | Unsatisfiable => Some(staticAnswerOf(
+  | Unsatisfiable => Answered(staticAnswerOf(
     416,
     [("content-range", `bytes */${size}`), ("accept-ranges", "bytes")],
     Bytes.alloc(0),
@@ -5571,16 +5773,51 @@ let staticAnswer = (
     headers->Array.push(("content-length", `${count}`))
     // A `HEAD` is answered from the head alone, however large the file.
     if size > staticWhole || req.method == "HEAD" {
-      Some(staticStream(served, first, count, status, headers))
+      Answered(staticStream(served, first, count, status, headers))
     } else {
-      switch Fs.readBytes(served) {
+      switch File.read(served, size) {
       | Ok(data) if Bytes.length(data) == size =>
-        Some(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
-      | _ => None
+        Answered(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
+      | Error(Fs.Other(why)) => Broken(why)
+      | _ => Broken(`${real}: changed while it was read`)
       }
     }
   }
   }
+}
+
+// The answer of `Http.static` for `req`, where `rest` is its path under the
+// prefix. `dir` may be a link that is moved to a new version of the site as
+// the old one is removed: the file is in the new one then.
+let staticAnswer = (
+  dir: string,
+  cacheControl: string,
+  rest: string,
+  req: request,
+): option<response> => {
+  let Some(segments) = staticSegments(rest) else { return None }
+  let mut last = ""
+  let mut broken = None
+  for _ in 0 to 3 {
+    switch Fs.realPath(dir) {
+    | Ok(root) if root == last && broken == None => return None
+    | Ok(root) => {
+      last = root
+      switch staticAnswerIn(root, segments, cacheControl, req) {
+      | Answered(answer) => return Some(answer)
+      | NotThere => broken = None
+      | Broken(why) => broken = Some(why)
+      }
+    }
+    | Error(Fs.NotFound(_)) => return None
+    // As when the program has too many files open.
+    | Error(Fs.Other(why)) => broken = Some(why)
+    | Error(_) => ()
+    }
+  }
+  let Some(why) = broken else { return None }
+  Log.error("file not served", ~fields=[("method", req.method), ("path", req.path), ("error", why)])
+  Some(text("internal server error", ~status=500))
 }
 
 /**
@@ -5590,7 +5827,7 @@ An answer has `Content-Type` from `Mime.fromPath` (`charset=utf-8` for text, `ap
 
 A file `app.js.br` or `app.js.gz` beside `app.js`, as new as it, is sent as it is, with `Content-Encoding`, when `Accept-Encoding` takes it (brotli first on a tie); `Vary: Accept-Encoding` is on every answer for a file that has one. Other files are not compressed here: `Http.serve(app, ~compress=true)` does it for text of 1 KB or more, not for a range.
 
-A path is never served when a segment of it starts with a dot (`.git`, `..`, also written `%2e%2e`), holds a `/`, `\` or NUL (`%2f`), or is empty, or when the file, with its symlinks resolved, is outside `dir`. These get no 403: the request goes on, and a 404 is what a router gives. A `dir` that is not there serves nothing. The copy of `htmx.js` is no part of this (D191): put the file you use in `dir`. A second folder with the same `~prefix` panics, and so does a prefix that does not start with `/`. Inside `Fs.withMemory`, the files are those in memory, and their time of change is 0.
+A path is never served when a segment of it starts with a dot (`.git`, `..`, also written `%2e%2e`), holds a `/`, `\` or NUL (`%2f`), or is empty, or when the file, with its symlinks resolved, is outside `dir`. These get no 403: the request goes on, and a 404 is what a router gives. A `dir` that is not there serves nothing. A file that is there but cannot be opened, as when the program has too many files open, is a plain 500, with a line in the log that says why. The copy of `htmx.js` is no part of this (D191): put the file you use in `dir`. A second folder with the same `~prefix` panics, and so does a prefix that does not start with `/`. Inside `Fs.withMemory`, the files are those in memory, and their time of change is 0.
 
 ## Examples
 
@@ -5721,8 +5958,9 @@ let sentToken = (req: request, header: string, field: string): option<string> =>
   }
 
 // The keys a `rateLimit` counts in one window (D238 (d)), and the table
-// that counts them: the start of the window, the count of each key, and
-// whether the table filling up was logged in this window.
+// that counts them: the start of the window, in milliseconds since the
+// middleware was made, the count of each key, and whether the table filling
+// up was logged in this window.
 let rateKeys = 100000
 type rateTable = {mut start: int, mut counts: Map.t<string, int>, mut warned: bool}
 
@@ -5999,15 +6237,21 @@ pub module Middleware = {
     if ms < 1000 {
       panic("Http.Middleware.rateLimit: ~window is shorter than a second; give one of a second or more")
     }
-    let table = Shared.make({start: Date.now(), counts: Map.make(), warned: false})
+    let table = Shared.make({start: 0, counts: Map.make(), warned: false})
+    // Not the time of day, which may be set back, and a key would then be
+    // refused until the old time comes again.
+    let made = Time.now()
     (req: request, next: request => response): response => {
       let name = key(req)
-      let now = Date.now()
       // The count of this key with this request (0 for a key the full
       // table cannot take), when its window ends, and what to log.
-      let (count, ends, full) = table->Shared.modify((mut t) => {
-        if now - t.start >= ms {
-          t.start = t.start + (now - t.start) / ms * ms
+      let (count, ends, now, full) = table->Shared.modify((mut t) => {
+        // Read with the table held: with an older time than the last one, a
+        // request would start a window that has ended again.
+        let now = Duration.nanoseconds(Time.since(made)) / 1000000
+        // Before the start: only on another clock, of `Time.withFixed`.
+        if now - t.start >= ms || now < t.start {
+          t.start = if now < t.start { now } else { t.start + (now - t.start) / ms * ms }
           t.counts = Map.make()
           t.warned = false
         }
@@ -6015,16 +6259,16 @@ pub module Middleware = {
         switch t.counts->Map.get(name) {
         | Some(n) => {
           t.counts->Map.set(name, n + 1)
-          (n + 1, ends, false)
+          (n + 1, ends, now, false)
         }
         | None if Map.size(t.counts) >= rateKeys => {
           let first = !t.warned
           t.warned = true
-          (0, ends, first)
+          (0, ends, now, first)
         }
         | None => {
           t.counts->Map.set(name, 1)
-          (1, ends, false)
+          (1, ends, now, false)
         }
         }
       })
@@ -6192,6 +6436,10 @@ pub let prerender = (
   ~notFound: option<string>=?,
 ): result<unit, prerenderError> where 'e: Show => {
   let mut written = Map.make()
+  // The path of each file as the disk names it: one that ignores the case,
+  // or how a letter with an accent is spelled, has one file for `/about` and
+  // `/About`, and another has two.
+  let mut named = Map.make()
   let put = (path: string, file: string, res: response): result<unit, prerenderError> => {
     let folder = Path.dirname(file)
     switch Fs.mkdir(folder, ~recursive=true) {
@@ -6211,7 +6459,12 @@ pub let prerender = (
     }
     let res = test(app, made("GET", path, "", None))
     if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
+    switch named->Map.get(Fs.realPath(file)->Result.getOr("")) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => ()
+    }
     try put(path, file, res)
+    named->Map.set(Fs.realPath(file)->Result.getOr(file), path)
   }
   // The answer for paths no route takes (D239), asked of the same router
   // with no files and no routes, so that only `Http.notFound` answers it.
@@ -6232,6 +6485,10 @@ pub let prerender = (
     let bare = {...app, routes: [], typed: [], statics: []}
     let res = test(bare, made("GET", path, "", None))
     if res.status != 404 { return Error(NotFoundStatus({file: name, status: res.status})) }
+    switch named->Map.get(Fs.realPath(file)->Result.getOr("")) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => ()
+    }
     try put(path, file, res)
   }
   }

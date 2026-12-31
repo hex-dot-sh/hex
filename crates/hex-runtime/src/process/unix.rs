@@ -3,8 +3,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use hex_ffi::Bytes;
 use mio::unix::pipe::{Receiver, Sender};
@@ -14,6 +13,8 @@ use super::{cancelled, failure, lock, Failure, Finished};
 use super::{NOT_FOUND, OTHER, PERMISSION_DENIED};
 use crate::net::wait_for;
 use crate::reactor::{register, Registration, Wait};
+use crate::sync::atomic::{AtomicBool, Ordering};
+use crate::sync::Mutex;
 use crate::task::Waker;
 
 /// How much one read takes from a pipe, as a socket's (`Net`).
@@ -81,52 +82,98 @@ struct Pipe<T> {
     end: T,
 }
 
-/// One end of a pipe, held by the task using it: it is taken out of its
-/// place while a task waits on it, since a lock cannot be held across a
-/// park, and `busy` keeps a second task out meanwhile.
-struct Slot<T> {
-    pipe: Mutex<Option<Pipe<T>>>,
+/// One end of a pipe (`P`, a [`Pipe`]), held by the task using it: it is
+/// taken out of its place while a task waits on it, since a lock cannot be
+/// held across a park, and `busy` keeps a second task out meanwhile.
+struct Slot<P> {
+    place: Mutex<Place<P>>,
     busy: AtomicBool,
-    /// Set by `end` while a write has the pipe: the writer closes it.
-    closed: AtomicBool,
+    /// What a `wait` read that was cancelled before the end: the next bytes
+    /// of the child's output, before those in the pipe.
+    kept: Mutex<Vec<u8>>,
 }
 
-impl<T> Slot<T> {
-    fn new(pipe: Option<Pipe<T>>) -> Slot<T> {
+struct Place<P> {
+    pipe: Option<P>,
+    /// Whether the pipe is to close: a call that has it then drops it when
+    /// it is over, rather than put it back. Under one lock with `pipe`, so
+    /// that whichever comes second, [`Slot::close`] or the end of the call,
+    /// finds what the first one did.
+    closed: bool,
+}
+
+impl<P> Slot<P> {
+    fn new(pipe: Option<P>) -> Slot<P> {
         Slot {
-            pipe: Mutex::new(pipe),
+            place: Mutex::new(Place {
+                pipe,
+                closed: false,
+            }),
             busy: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
+            kept: Mutex::default(),
         }
     }
 
     /// Takes the pipe for one call, or says another task has it.
-    fn take(&self, what: &str, program: &str) -> Result<Taken<'_, T>, Failure> {
+    fn take(&self, what: &str, program: &str) -> Result<Taken<'_, P>, Failure> {
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err(failure(
                 OTHER,
                 format!("{program}: another task is already using its {what} (EBUSY)"),
             ));
         }
-        let pipe = lock(&self.pipe).take();
+        let pipe = lock(&self.place).pipe.take();
         Ok(Taken { slot: self, pipe })
+    }
+
+    /// Closes the pipe: now, or once the call that has it is over.
+    fn close(&self) {
+        let mut place = lock(&self.place);
+        place.closed = true;
+        let pipe = place.pipe.take();
+        drop(place);
+        drop(pipe);
     }
 }
 
 /// A pipe taken from its [`Slot`], put back when the call ends; `None`
 /// once it is closed.
-struct Taken<'a, T> {
-    slot: &'a Slot<T>,
-    pipe: Option<Pipe<T>>,
+struct Taken<'a, P> {
+    slot: &'a Slot<P>,
+    pipe: Option<P>,
 }
 
-impl<T> Drop for Taken<'_, T> {
+impl<P> Drop for Taken<'_, P> {
     fn drop(&mut self) {
-        let pipe = self.pipe.take();
-        if !self.slot.closed.load(Ordering::Acquire) {
-            *lock(&self.slot.pipe) = pipe;
+        {
+            let mut place = lock(&self.slot.place);
+            if !place.closed {
+                place.pipe = self.pipe.take();
+            }
         }
         self.slot.busy.store(false, Ordering::Release);
+    }
+}
+
+/// What a `wait` has read of a child's output; the child keeps it unless
+/// the wait comes to its end.
+struct Output<'a> {
+    child: &'a Real,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+impl Drop for Output<'_> {
+    fn drop(&mut self) {
+        let parts = [
+            (&self.child.stdout, &mut self.out),
+            (&self.child.stderr, &mut self.err),
+        ];
+        for (slot, read) in parts {
+            let mut kept = lock(&slot.kept);
+            read.append(&mut kept);
+            *kept = std::mem::take(read);
+        }
     }
 }
 
@@ -134,9 +181,9 @@ impl<T> Drop for Taken<'_, T> {
 pub struct Real {
     pid: libc::pid_t,
     pub(super) exit: Arc<Exit>,
-    stdin: Slot<Sender>,
-    stdout: Slot<Receiver>,
-    stderr: Slot<Receiver>,
+    stdin: Slot<Pipe<Sender>>,
+    stdout: Slot<Pipe<Receiver>>,
+    stderr: Slot<Pipe<Receiver>>,
 }
 
 /// How a child ended.
@@ -166,7 +213,7 @@ fn watch(pid: libc::pid_t, exit: &Exit) {
         // SAFETY: a zeroed `siginfo_t` for `waitid` to fill.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         // SAFETY: waiting for our own child, without reaping it.
-        let r = unsafe {
+        unsafe {
             libc::waitid(
                 libc::P_PID,
                 pid as libc::id_t,
@@ -174,32 +221,27 @@ fn watch(pid: libc::pid_t, exit: &Exit) {
                 libc::WEXITED | libc::WNOWAIT,
             )
         };
-        if r == 0 || std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
-            break;
-        }
-    }
-    // Reaped under the lock, so `kill` never signals the id once it is
-    // free to be given to another process.
-    let mut state = lock(&exit.state);
-    let mut raw = 0;
-    let status = loop {
-        // SAFETY: reaping our own child.
-        let r = unsafe { libc::waitpid(pid, &mut raw, 0) };
-        if r == pid {
-            break if libc::WIFSIGNALED(raw) {
-                Status::Signal(libc::WTERMSIG(raw))
-            } else {
-                Status::Code(libc::WEXITSTATUS(raw))
-            };
-        }
-        if r < 0 && std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
+        // Reaped under the lock, so `kill` never signals the id once it is
+        // free to be given to another process, and without waiting: macOS
+        // gives back from `waitid` for a child that only stopped too. Its
+        // stop is taken here, so that the next `waitid` waits.
+        let mut state = lock(&exit.state);
+        let mut raw = 0;
+        // SAFETY: asking about our own child, and reaping it if it ended.
+        let r = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG | libc::WUNTRACED) };
+        let interrupted = || std::io::Error::last_os_error().kind() == ErrorKind::Interrupted;
+        if r == 0 || (r == pid && libc::WIFSTOPPED(raw)) || (r < 0 && interrupted()) {
             continue;
         }
-        break Status::Unknown;
-    };
-    state.status = Some(status);
-    for waker in state.waiting.drain(..) {
-        waker.wake();
+        state.status = Some(match r == pid {
+            true if libc::WIFSIGNALED(raw) => Status::Signal(libc::WTERMSIG(raw)),
+            true => Status::Code(libc::WEXITSTATUS(raw)),
+            false => Status::Unknown,
+        });
+        for waker in state.waiting.drain(..) {
+            waker.wake();
+        }
+        return;
     }
 }
 
@@ -254,7 +296,8 @@ impl Real {
     ) -> Result<Real, Failure> {
         // A child that closed its stdin is `EPIPE` for a write, as in Node,
         // not the end of this program.
-        crate::net::ignore_sigpipe();
+        crate::system::ignore_sigpipe();
+        crate::system::remember_children();
         #[cfg(target_os = "macos")]
         let mut command = {
             let path = env.as_ref().map(|env| {
@@ -305,7 +348,8 @@ impl Real {
             command.env_clear();
             command.envs(env);
         }
-        let mut child = match command.spawn() {
+        let started = crate::system::start_child(|| command.spawn());
+        let mut child = match started {
             Ok(child) => child,
             Err(e) => {
                 return Err(match e.kind() {
@@ -416,8 +460,7 @@ impl Real {
 
     /// Closes its stdin.
     pub fn end(&self) {
-        self.stdin.closed.store(true, Ordering::Release);
-        drop(lock(&self.stdin.pipe).take());
+        self.stdin.close();
     }
 
     /// The next bytes of its stdout, or its stderr (`which` 2).
@@ -428,6 +471,14 @@ impl Real {
             (&self.stdout, "stdout")
         };
         let mut taken = slot.take(name, program)?;
+        {
+            let mut kept = lock(&slot.kept);
+            if !kept.is_empty() {
+                let next = kept.len().min(CHUNK);
+                let rest = kept.split_off(next);
+                return Ok(Some(Bytes::from(std::mem::replace(&mut *kept, rest))));
+            }
+        }
         let Some(pipe) = &taken.pipe else {
             return Ok(None);
         };
@@ -459,23 +510,15 @@ impl Real {
     }
 
     /// Writes `input`, reads the rest of its output, and waits for its end.
-    pub fn wait(
-        &self,
-        program: &str,
-        input: &[u8],
-        kill_on_cancel: bool,
-    ) -> Result<Finished, Failure> {
-        let stop = || {
-            if kill_on_cancel {
-                kill(&self.exit, self.pid, libc::SIGKILL);
-            }
-            cancelled()
-        };
+    pub fn wait(&self, program: &str, input: &[u8]) -> Result<Finished, Failure> {
         let mut stdin = self.stdin.take("stdin", program)?;
         let mut stdout = self.stdout.take("stdout", program)?;
         let mut stderr = self.stderr.take("stderr", program)?;
-        let mut out = Vec::new();
-        let mut err = Vec::new();
+        let mut output = Output {
+            child: self,
+            out: std::mem::take(&mut *lock(&self.stdout.kept)),
+            err: std::mem::take(&mut *lock(&self.stderr.kept)),
+        };
         let mut written = 0;
         loop {
             let mut moved = false;
@@ -502,8 +545,8 @@ impl Real {
                 }
             }
             for (taken, into, name) in [
-                (&mut stdout, &mut out, "stdout"),
-                (&mut stderr, &mut err, "stderr"),
+                (&mut stdout, &mut output.out, "stdout"),
+                (&mut stderr, &mut output.err, "stderr"),
             ] {
                 let Some(pipe) = &taken.pipe else { continue };
                 let mut chunk = [0; 16 * 1024];
@@ -551,14 +594,17 @@ impl Real {
                 pipe.forget_waiters();
             }
             if !going {
-                return Err(stop());
+                return Err(cancelled());
             }
         }
-        // The pipes are closed now: put back as closed.
-        self.stdin.closed.store(true, Ordering::Release);
-        drop((stdin, stdout, stderr));
+        // The pipes are closed now: put back as closed. Those of the output
+        // only once nothing can fail: were this to end before, a `read` in
+        // between would say that nothing is left, and then give what `output`
+        // puts back, which it does before they are.
+        self.stdin.close();
+        drop(stdin);
         let Some(status) = self.exit.wait() else {
-            return Err(stop());
+            return Err(cancelled());
         };
         let (status, signal) = match status {
             Status::Code(code) => (Some(code as i64), None),
@@ -570,9 +616,11 @@ impl Real {
                 ))
             }
         };
+        drop((stdout, stderr));
+        let text = |read: &mut Vec<u8>| String::from_utf8_lossy(&std::mem::take(read)).into_owned();
         Ok(Finished {
-            stdout: String::from_utf8_lossy(&out).into_owned(),
-            stderr: String::from_utf8_lossy(&err).into_owned(),
+            stdout: text(&mut output.out),
+            stderr: text(&mut output.err),
             status,
             signal,
         })
@@ -644,3 +692,7 @@ fn kill(exit: &Exit, pid: libc::pid_t, signal: libc::c_int) -> bool {
     drop(state);
     sent
 }
+
+#[cfg(all(test, feature = "loom"))]
+#[path = "../models/process.rs"]
+mod models;

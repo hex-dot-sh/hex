@@ -69,6 +69,8 @@ cargo test -p hex-cli --test package postgres_queries -- --nocapture
 # Conflicts a transaction gets, given by `Sql.transaction` and run again
 # with `~retries` (T247, D201).
 cargo test -p hex-cli --test package postgres_conflicts -- --nocapture
+# Answers read by the statement that asked for them, whatever is stopped.
+cargo test -p hex-cli --test package postgres_answers -- --nocapture
 # The same rows written on PostgreSQL and SQLite in one program (T182),
 # joined and built while the program runs (T181), written after
 # `sortBy`, `take` and `skip` (T240), and by another key than the primary

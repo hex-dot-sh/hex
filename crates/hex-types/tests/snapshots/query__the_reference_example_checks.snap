@@ -7,7 +7,7 @@ create table "users" (
   "id" uuid not null primary key default gen_random_uuid(),
   "email" text collate "C" not null unique,
   "name" varchar(40) collate "C",
-  "joined" timestamptz not null default now()
+  "joined" timestamptz(3) not null default now()
 );
 create table "posts" (
   "id" bigint not null primary key generated always as identity,

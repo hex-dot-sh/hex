@@ -9,7 +9,10 @@
 //! steals from another worker's, then sleeps until a task is queued.
 //! Every [`INJECTOR_EVERY`]th time it looks at the injector first, as Go
 //! does, so woken tasks run even while the tasks of its own deque keep
-//! yielding (T69). [`run`] returns when every task has finished.
+//! yielding (T69). A task whose budget is spent goes to the injector, behind
+//! the tasks that were woken meanwhile: in the deque of a worker that has no
+//! other, it would run again and again before them (D477). [`run`] returns
+//! when every task has finished.
 //!
 //! A slot holds one task, which only its worker runs: a task that wakes
 //! another and then waits, as one end of a channel or the holder of a
@@ -45,13 +48,14 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::panic::resume_unwind;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use crossbeam_deque::{Injector, Steal, Stealer, Worker};
-
-use crate::task::{new_task, park, resume, state, Call, Task, Waker};
+use crate::reactor::Wait;
+use crate::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use crate::sync::deque::{Injector, Steal, Stealer, Worker};
+use crate::sync::{locals, wait_a_while, Builder, Condvar, Mutex};
+use crate::task::{new_task, resume, state, Call, Task, Waker};
 
 /// How often a worker takes from the injector before its own deque.
 const INJECTOR_EVERY: u32 = 61;
@@ -62,7 +66,7 @@ const NEXT_MAX: u32 = INJECTOR_EVERY;
 
 /// The most spare workers, and so the most long blocking calls in
 /// progress before a new call waits its turn.
-const CALLS: usize = 16;
+const CALLS: usize = if cfg!(feature = "loom") { 1 } else { 16 };
 
 /// How long the monitor sleeps between two looks at first and after it
 /// put a spare to work, and at most, once it has had nothing to do for a
@@ -132,14 +136,16 @@ pub(crate) struct Shared {
     stuck: AtomicUsize,
     look: Mutex<()>,
     look_now: Condvar,
+    /// Whether the system gives no thread, as a test has it.
+    no_threads: AtomicBool,
     /// Whether every spare is at work, in place of a worker in a long
     /// call: a task then waits before its call, in `waiting`, until one
-    /// of those calls returns.
+    /// of those calls returns. Changed under the lock of `spares`.
     full: AtomicBool,
     waiting: Mutex<Vec<Waker>>,
 }
 
-thread_local! {
+locals! {
     /// The worker this thread is: its scheduler, its own deque, and its
     /// slot.
     static LOCAL: RefCell<Option<(*const Shared, Worker<Queued>, usize)>> = const { RefCell::new(None) };
@@ -261,7 +267,13 @@ impl Shared {
             let mut first = self.panic.lock().unwrap_or_else(|e| e.into_inner());
             first.get_or_insert(panic);
         }
+        #[cfg(not(feature = "loom"))]
         drop(task);
+        #[cfg(feature = "loom")]
+        {
+            task.alive.end();
+            crate::sync::bury(task);
+        }
         if self.live.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.stop.store(true, Ordering::SeqCst);
             {
@@ -296,7 +308,7 @@ impl Shared {
             return;
         }
         let shared = self.clone();
-        let started = std::thread::Builder::new()
+        let started = Builder::new()
             .name("hex-monitor".to_string())
             .spawn(move || shared.monitor());
         if started.is_err() {
@@ -315,7 +327,7 @@ impl Shared {
         while !self.stop.load(Ordering::Acquire) {
             {
                 let guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = self.look_now.wait_timeout(guard, delay);
+                wait_a_while(&self.look_now, guard, delay);
             }
             // Workers in a call that lasts, with no task waiting for a
             // worker yet; and whether a spare went to work.
@@ -368,7 +380,6 @@ impl Shared {
         let mut spares = self.spares.lock().unwrap_or_else(|e| e.into_inner());
         let parked = spares.parked > spares.wanted;
         if !parked && spares.unused.is_empty() {
-            self.full.store(true, Ordering::SeqCst);
             return false;
         }
         let replaced = slot.compare_exchange(seen, REPLACED, Ordering::AcqRel, Ordering::Acquire);
@@ -376,27 +387,48 @@ impl Shared {
             // The call returned meanwhile.
             return false;
         }
-        if parked {
+        let unused = if parked {
             spares.wanted += 1;
-            self.spare_wanted.notify_one();
+            None
         } else {
-            let (index, deque) = spares.unused.pop().expect("looked above");
+            spares.unused.pop()
+        };
+        // Set before the last spare goes to work, so that it finds this at
+        // its first task: a task looks here right before its call, on the
+        // worker that will make it. The last spare then makes no call until
+        // some worker is a spare again. So at every moment either there is a
+        // spare, for any worker whose call lasts, or the one sent last runs
+        // tasks, whatever calls the others have begun. This leaves out a
+        // system without a thread to give, and a call that must be made
+        // though its task is cancelled (`blocking_always`).
+        if spares.parked <= spares.wanted && spares.unused.is_empty() {
+            self.full.store(true, Ordering::SeqCst);
+        }
+        if let Some((index, deque)) = unused {
             // Before it runs: what it queues can be stolen at once.
             self.threads.store(index + 1, Ordering::SeqCst);
             let shared = self.clone();
-            let started = std::thread::Builder::new()
-                .name(format!("hex-spare-{index}"))
-                .spawn(move || work(&shared, deque, index));
-            if started.is_err() {
+            let deque = Arc::new(Mutex::new(Some(deque)));
+            let given = deque.clone();
+            let take = |deque: &Mutex<Option<Worker<Queued>>>| {
+                (deque.lock().unwrap_or_else(|e| e.into_inner()).take()).expect("taken once")
+            };
+            let started = !self.no_threads.load(Ordering::Relaxed)
+                && Builder::new()
+                    .name(format!("hex-spare-{index}"))
+                    .spawn(move || work(&shared, take(&given), index))
+                    .is_ok();
+            if !started {
                 // No thread to be had: the worker goes on itself when it
-                // steps aside.
+                // steps aside, and the next call that lasts tries again.
                 spares.wanted += 1;
+                spares.unused.push((index, take(&deque)));
+                if self.full.swap(false, Ordering::SeqCst) {
+                    self.wake_waiting();
+                }
             }
-        }
-        // With the last spare at work, new calls wait: the workers that
-        // run now stay out of calls, and go on running tasks.
-        if spares.parked <= spares.wanted && spares.unused.is_empty() {
-            self.full.store(true, Ordering::SeqCst);
+        } else {
+            self.spare_wanted.notify_one();
         }
         true
     }
@@ -418,11 +450,7 @@ impl Shared {
         spares.parked += 1;
         // A spare again: the calls that waited for one go on.
         if self.full.swap(false, Ordering::SeqCst) {
-            let waiting =
-                std::mem::take(&mut *self.waiting.lock().unwrap_or_else(|e| e.into_inner()));
-            for waker in waiting {
-                waker.wake();
-            }
+            self.wake_waiting();
             // Those it woke are in its slot.
             self.empty_next();
         }
@@ -437,38 +465,49 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// Wakes the tasks that wait for a spare worker: under the lock, which
+    /// each takes before it goes on, so none ends and is freed while it is
+    /// being woken (D421).
+    fn wake_waiting(&self) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        for waker in waiting.drain(..) {
+            waker.wake();
+        }
+    }
+}
+
 /// Before a blocking call of the running task: waits while [`CALLS`]
-/// long calls are in progress, each with a spare in its worker's place.
-pub(crate) fn wait_for_a_call() {
+/// long calls are in progress, each with a spare in its worker's place,
+/// until `deadline` if there is one. `Ready` when the call may be made.
+pub(crate) fn wait_for_a_call(deadline: Option<Instant>) -> Wait {
     let Some(shared) = scheduler() else {
-        return;
+        return Wait::Ready;
     };
     // SAFETY: a worker's scheduler lives while the worker runs.
     let shared = unsafe { &*shared };
     if !shared.full.load(Ordering::Relaxed) {
-        return;
+        return Wait::Ready;
     }
     let Some(waker) = Waker::current() else {
-        return;
+        return Wait::Ready;
     };
-    let mut listed = false;
-    loop {
-        {
-            let mut waiting = shared.waiting.lock().unwrap_or_else(|e| e.into_inner());
-            if !shared.full.load(Ordering::SeqCst) {
-                // Not left in the list, where it would be woken after
-                // the task has ended.
-                waiting.retain(|w| *w != waker);
-                return;
-            }
-            // The monitor takes the whole list when it wakes it.
-            if !listed || !waiting.contains(&waker) {
-                waiting.push(waker);
-                listed = true;
-            }
+    let waiting = || shared.waiting.lock().unwrap_or_else(|e| e.into_inner());
+    let wait = crate::reactor::park_until(deadline, || {
+        let mut waiting = waiting();
+        if !shared.full.load(Ordering::SeqCst) {
+            return true;
         }
-        park();
-    }
+        // The one that frees a spare takes the whole list when it wakes it.
+        if !waiting.contains(&waker) {
+            waiting.push(waker);
+        }
+        false
+    });
+    // Not left in the list, where it would be woken after the task has
+    // ended.
+    waiting().retain(|w| *w != waker);
+    wait
 }
 
 /// Puts `task` in the running worker's own deque. Not inlined: a task can
@@ -523,7 +562,40 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
     shared.inject(task);
 }
 
+/// For a task that switched back to park: gives whether it is parked now.
+/// Otherwise it was woken while it switched, and runs again.
+#[inline(always)]
+pub(crate) fn settle_parking(task: &Task) -> bool {
+    let parked = task.state.compare_exchange(
+        state::PARKING,
+        state::PARKED,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+    if parked.is_err() {
+        // A `swap`, not a `store`: another task may have woken this one since,
+        // which it finds queued already, and what that task did before must
+        // be seen here, or the wait it ends goes on for good (D425).
+        task.state.swap(state::RUNNABLE, Ordering::AcqRel);
+    }
+    parked.is_ok()
+}
+
+/// For a task that switched back to let others run, perhaps woken
+/// meanwhile: `NOTIFIED` stays, so the next `park` returns at once.
+#[inline(always)]
+pub(crate) fn settle_yielded(task: &Task) {
+    let _ = task.state.compare_exchange(
+        state::YIELDED,
+        state::RUNNABLE,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
+}
+
 fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
+    #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+    let _overflow = crate::signal::Alternate::new();
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), worker, index))));
     let mut tick = 0u32;
     // The blocking calls this worker has made.
@@ -541,6 +613,9 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         });
         let Some(task) = next else {
             shared.sleep();
+            // It may go round while a task is between a queue and its count.
+            #[cfg(feature = "loom")]
+            crate::sync::yield_now();
             continue;
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
@@ -579,28 +654,18 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 shared.finished(unsafe { Box::from_raw(task) });
             }
             state::PARKING => {
-                let parked = task_ref.state.compare_exchange(
-                    state::PARKING,
-                    state::PARKED,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
-                if parked.is_err() {
-                    // Woken while it switched: run it again.
-                    task_ref.state.store(state::RUNNABLE, Ordering::Release);
+                if !settle_parking(task_ref) {
                     push_local(task);
                 }
             }
             _ => {
-                // Yielded, perhaps woken meanwhile (NOTIFIED stays, so the
-                // next `park` returns at once).
-                let _ = task_ref.state.compare_exchange(
-                    state::YIELDED,
-                    state::RUNNABLE,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
-                push_local(task);
+                settle_yielded(task_ref);
+                // SAFETY: the task switched back, so nothing runs on it now.
+                if std::mem::take(unsafe { &mut (*task).turn.spent }) {
+                    shared.inject(task);
+                } else {
+                    push_local(task);
+                }
             }
         }
     }
@@ -651,6 +716,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         stuck: AtomicUsize::new(0),
         look: Mutex::new(()),
         look_now: Condvar::new(),
+        no_threads: AtomicBool::new(false),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
     });
@@ -662,7 +728,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         .map(|(i, deque)| {
             let shared = shared.clone();
             // A `Worker` is `Send`: each thread takes its own.
-            std::thread::Builder::new()
+            Builder::new()
                 .name(format!("hex-worker-{i}"))
                 .spawn(move || work(&shared, deque, i))
         })
@@ -682,12 +748,28 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Whether the next [`spawn`] on this thread fails, as it does without
+    /// memory for a task.
+    pub(crate) static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Starts a task of the running scheduler from inside one of its tasks; it
 /// may run on any worker.
 pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(feature = "loom")]
+    if crate::task::on_threads::here() {
+        crate::task::on_threads::spawn(work);
+        return Ok(());
+    }
     let Some(shared) = scheduler() else {
         return Err(io::Error::other("spawn outside a scheduler's task"));
     };
+    #[cfg(test)]
+    if FAIL_SPAWN.take() {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
     // SAFETY: a worker's scheduler lives while the worker runs.
     let shared = unsafe { &*shared };
     let task = new_task(Box::new(work), shared)?;
@@ -720,4 +802,108 @@ pub fn run_main(main: impl FnOnce() -> i32 + Send + 'static) -> i32 {
         return 1;
     }
     status.load(Ordering::Acquire)
+}
+
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/sched.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_does_not_go_on_while_a_spare_wakes_it() {
+        // D421: as in `reactor.rs`, for a task that waits before a blocking
+        // call and is woken by something else at the same time.
+        use crate::task::slow_wake;
+        let _test = slow_wake::test();
+        run(2, || {
+            // SAFETY: the scheduler lives while this task does, and the
+            // thread below is done with it before the task ends.
+            let shared = unsafe { &*scheduler().unwrap() };
+            shared.full.store(true, Ordering::SeqCst);
+            slow_wake::next();
+            let me = Waker::current().unwrap();
+            let freeing = std::thread::spawn(move || {
+                while shared.waiting.lock().unwrap().is_empty() {
+                    std::thread::yield_now();
+                }
+                shared.full.store(false, Ordering::SeqCst);
+                shared.wake_waiting();
+            });
+            let waking = std::thread::spawn(move || {
+                slow_wake::until_waking();
+                me.wake();
+            });
+            assert_eq!(wait_for_a_call(None), Wait::Ready);
+            slow_wake::over();
+            freeing.join().unwrap();
+            waking.join().unwrap();
+        })
+        .unwrap();
+        assert!(!slow_wake::went_on());
+    }
+
+    #[test]
+    fn a_spare_whose_thread_did_not_start_is_one_still() {
+        // Each time the system had no thread to give, a spare was gone for
+        // good, and after 16 of them no task ran while a call lasted.
+        run(1, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared = unsafe { &*scheduler().unwrap() };
+            let left = || shared.spares.lock().unwrap().unused.len();
+            // Whether another task ran while this one was in a call, which
+            // waits so long for it.
+            let runs_beside = |patience: Duration| {
+                let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let theirs = ran.clone();
+                spawn(move || theirs.store(true, Ordering::SeqCst)).unwrap();
+                let seen = crate::blocking::blocking(move || {
+                    let end = Instant::now() + patience;
+                    while !ran.load(Ordering::SeqCst) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    ran.load(Ordering::SeqCst)
+                });
+                seen.unwrap()
+            };
+            shared.no_threads.store(true, Ordering::Relaxed);
+            for _ in 0..3 {
+                assert!(!runs_beside(Duration::from_millis(50)));
+                assert_eq!(left(), CALLS);
+                assert!(!shared.full.load(Ordering::SeqCst));
+            }
+            shared.no_threads.store(false, Ordering::Relaxed);
+            assert!(runs_beside(Duration::from_secs(20)));
+            assert_eq!(left(), CALLS - 1);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_wait_for_a_call_ends_with_its_task_or_at_its_deadline() {
+        run(2, || {
+            // SAFETY: the scheduler lives while this task does.
+            let shared = unsafe { &*scheduler().unwrap() };
+            // As if every spare ran, and none came back.
+            shared.full.store(true, Ordering::SeqCst);
+            let scope = crate::scope::Cancel::default();
+            let alarm = {
+                let scope = scope.clone();
+                crate::reactor::after(Duration::from_millis(20), move || scope.cancel())
+            };
+            assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Cancelled);
+            // It is cancelled already: at once.
+            assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Cancelled);
+            alarm.stop();
+            let deadline = Instant::now() + Duration::from_millis(20);
+            assert_eq!(wait_for_a_call(Some(deadline)), Wait::TimedOut);
+            assert!(Instant::now() >= deadline);
+            assert!(shared.waiting.lock().unwrap().is_empty());
+            shared.full.store(false, Ordering::SeqCst);
+            assert_eq!(wait_for_a_call(Some(deadline)), Wait::Ready);
+        })
+        .unwrap();
+    }
 }

@@ -17,8 +17,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use hex_ffi::{export, opaque, record, Bytes};
 
-use crate::blocking::blocking;
-use crate::fs::{describe, key, Memory};
+use crate::blocking::blocking_io;
+use crate::dir::Stat;
+use crate::fs::{describe, key, Content, Memory};
 
 /// The modes, as `lib/hex/Fs.hex` numbers `Fs.mode`: Node's `'r'`, `'w'`,
 /// `'a'` and `'r+'`.
@@ -30,6 +31,10 @@ const READ_WRITE: i64 = 3;
 /// Go's `os.CreateTemp`: an upload's temporary file (T215, D205). It
 /// fails when the file is there already.
 const PRIVATE: i64 = 4;
+/// For reading, and only an ordinary file: a pipe, which would have to wait
+/// for somebody to write, and a device are as if they were not there.
+/// `Http.static` opens what it serves so.
+const REGULAR: i64 = 5;
 
 /// Where `File.seek` counts from, as `lib/hex/File.hex` numbers
 /// `File.seekFrom`.
@@ -66,10 +71,11 @@ enum Place {
     Memory(Mutex<MemoryFile>),
 }
 
-/// A file of `Fs.withMemory`, which other handles and `Fs.writeText` may
-/// change between calls: each call reads the bytes at `path` as they are.
+/// A file of `Fs.withMemory`, whose bytes other handles and `Fs.writeText`
+/// may change between calls. `None` is a folder, which the disk opens for
+/// reading too, and then does not read.
 struct MemoryFile {
-    memory: Arc<Memory>,
+    content: Option<Content>,
     position: u64,
     readable: bool,
     writable: bool,
@@ -99,6 +105,10 @@ fn bad_descriptor() -> std::io::Error {
     crate::dir::os(libc::EBADF)
 }
 
+/// How large a memory file may become. The disk has a limit too, but a far
+/// larger one: a file with a gap takes no room there, and here it does.
+const LARGEST: usize = 1 << 30;
+
 /// The error the system gives for a position before the start (`EINVAL`).
 fn invalid_argument() -> std::io::Error {
     crate::dir::os(libc::EINVAL)
@@ -123,11 +133,26 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             options.write(true).create_new(true)
         }
+        REGULAR => {
+            // Else opening a pipe waits for its other end.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+            options.read(true)
+        }
         _ => options.read(true),
     };
     let opened = {
         let path = path.clone();
-        blocking(move || options.open(path))
+        blocking_io(move || {
+            let file = crate::dir::past_links(|| options.open(&path))?;
+            if mode == REGULAR && !file.metadata()?.is_file() {
+                return Err(ErrorKind::NotFound.into());
+            }
+            if !matches!(mode, REGULAR | READ) {
+                crate::system::will_write(&file);
+            }
+            Ok(file)
+        })
     };
     match opened {
         Ok(file) => Ok(OpenFile {
@@ -139,35 +164,30 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
 }
 
 fn open_in_memory(path: String, mode: i64, memory: Arc<Memory>) -> Result<OpenFile, Failure> {
-    {
+    let opened = {
         let mut tree = memory.lock();
-        let files = &mut tree.files;
         let name = key(&path);
         match mode {
-            WRITE => {
-                files.insert(name, Vec::new());
+            WRITE => tree.file_to_write(name).map(|content| {
+                content.lock().clear();
+                Some(content)
+            }),
+            PRIVATE if tree.files.contains_key(&name) || tree.is_dir(&name) => {
+                Err(crate::dir::os(libc::EEXIST))
             }
-            PRIVATE if files.contains_key(&name) => {
-                return Err(failure(&path, &ErrorKind::AlreadyExists.into()));
-            }
-            PRIVATE => {
-                files.insert(name, Vec::new());
-            }
-            APPEND => {
-                files.entry(name).or_default();
-            }
-            _ if !files.contains_key(&name) => {
-                return Err(failure(&path, &ErrorKind::NotFound.into()));
-            }
-            _ => {}
+            PRIVATE | APPEND => tree.file_to_write(name).map(Some),
+            REGULAR if tree.is_dir(&name) => Err(ErrorKind::NotFound.into()),
+            READ if tree.is_dir(&name) => Ok(None),
+            _ => tree.file(&name).map(Some),
         }
-    }
+    };
+    let content = opened.map_err(|e| failure(&path, &e))?;
     Ok(OpenFile {
         place: Place::Memory(Mutex::new(MemoryFile {
-            memory,
+            content,
             position: 0,
-            readable: mode == READ || mode == READ_WRITE,
-            writable: mode != READ,
+            readable: matches!(mode, READ | READ_WRITE | REGULAR),
+            writable: !matches!(mode, READ | REGULAR),
             append: mode == APPEND,
         })),
         path,
@@ -184,16 +204,14 @@ fn with<R: Send + 'static>(
     let done = match &file.place {
         Place::Disk(shared) => {
             let shared = shared.clone();
-            blocking(move || disk(&mut lock(&shared)))
+            blocking_io(move || disk(&mut lock(&shared)))
         }
         Place::Memory(m) => {
             let mut m = lock(m);
-            let shared = m.memory.clone();
-            let mut tree = shared.lock();
-            // A file another call removed is made again, as a file written
-            // after its name was unlinked would still take the bytes.
-            let bytes = tree.files.entry(key(&file.path)).or_default();
-            memory(&mut m, bytes)
+            match m.content.clone() {
+                Some(content) => memory(&mut m, &mut content.lock()),
+                None => memory(&mut m, &mut Vec::new()),
+            }
         }
     };
     done.map_err(|e| failure(&file.path, &e))
@@ -212,11 +230,23 @@ pub fn file_read(file: &OpenFile, n: i64) -> Result<Bytes, Failure> {
             Ok(Bytes::from(out))
         },
         |m, bytes| {
+            // The disk is not asked for nothing, so any file gives it.
+            if n == 0 {
+                return Ok(Bytes::from(Vec::new()));
+            }
             if !m.readable {
                 return Err(bad_descriptor());
             }
-            let start = m.position.min(bytes.len() as u64) as usize;
-            let end = start + (n.min((bytes.len() - start) as u64) as usize);
+            if m.content.is_none() {
+                return Err(crate::dir::os(libc::EISDIR));
+            }
+            // Past the end there is nothing, and the position stays there.
+            let left = (bytes.len() as u64).saturating_sub(m.position);
+            if left == 0 {
+                return Ok(Bytes::from(Vec::new()));
+            }
+            let start = m.position as usize;
+            let end = start + n.min(left) as usize;
             m.position = end as u64;
             Ok(Bytes::from(bytes[start..end].to_vec()))
         },
@@ -235,6 +265,10 @@ pub fn file_write(file: &OpenFile, data: &[u8]) -> Result<i64, Failure> {
         file,
         move |f| f.write_all(&owned).map(|()| len),
         |m, bytes| {
+            // As with a read of nothing; and it fills no gap.
+            if data.is_empty() {
+                return Ok(0);
+            }
             if !m.writable {
                 return Err(bad_descriptor());
             }
@@ -242,8 +276,11 @@ pub fn file_write(file: &OpenFile, data: &[u8]) -> Result<i64, Failure> {
                 m.position = bytes.len() as u64;
             }
             let start = m.position as usize;
-            let end = start + data.len();
+            let end = start.saturating_add(data.len());
             if bytes.len() < end {
+                if end > LARGEST || bytes.try_reserve(end - bytes.len()).is_err() {
+                    return Err(crate::dir::os(libc::EFBIG));
+                }
                 bytes.resize(end, 0);
             }
             bytes[start..end].copy_from_slice(data);
@@ -298,6 +335,23 @@ pub fn file_seek(file: &OpenFile, offset: i64, from: i64) -> Result<i64, Failure
 #[export]
 pub fn file_sync(file: &OpenFile) -> Result<i64, Failure> {
     with(file, |f| f.sync_all().map(|()| 0), |_, _| Ok(0))
+}
+
+/// The size, time of change and kind of the open file, also when another one
+/// is at its path by now.
+#[export]
+pub fn file_stat(file: &OpenFile) -> Result<Stat, Failure> {
+    with(
+        file,
+        |f| f.metadata().map(|meta| Stat::of(&meta)),
+        |m, bytes| {
+            Ok(Stat {
+                size: bytes.len() as i64,
+                modified: 0,
+                dir: i64::from(m.content.is_none()),
+            })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -378,6 +432,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_to_serve_is_an_ordinary_one() {
+        let dir = dir("regular");
+        let path = dir.join("a.txt");
+        let p = path.to_str().unwrap();
+        std::fs::write(&path, b"first").unwrap();
+        let f = file_open(p, REGULAR).unwrap();
+        // Another file at the path is not the one that is open.
+        std::fs::write(dir.join("new"), b"the second").unwrap();
+        std::fs::rename(dir.join("new"), &path).unwrap();
+        let stat = file_stat(&f).unwrap();
+        assert_eq!((stat.size, stat.dir), (5, 0));
+        assert_eq!(read_all(&f), b"first");
+        assert_eq!(file_write(&f, b"x").err().unwrap().code, OTHER);
+
+        // Neither waits for the other end of the pipe.
+        let pipe = dir.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        for other in [pipe.as_path(), &dir, std::path::Path::new("/dev/null")] {
+            let refused = file_open(other.to_str().unwrap(), REGULAR).err();
+            assert_eq!(refused.unwrap().code, NOT_FOUND, "{other:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn memory_files_act_as_disk_files() {
         let memory = Arc::new(Memory::from_files([("a".to_string(), b"abc".to_vec())]));
@@ -398,8 +479,82 @@ mod tests {
         assert_eq!(file_seek(&w, -1, FROM_CURRENT).unwrap(), 2);
         assert_eq!(file_seek(&w, -4, FROM_CURRENT).err().unwrap().code, OTHER);
         assert_eq!(file_sync(&w).unwrap(), 0);
+        let served = open_in_memory("a".into(), REGULAR, memory.clone()).unwrap();
+        assert_eq!(file_stat(&served).unwrap().size, 5);
+        assert_eq!(read_all(&served), b"abcde");
+        assert_eq!(file_write(&served, b"x").err().unwrap().code, OTHER);
+        let folder = open_in_memory(".".into(), REGULAR, memory.clone());
+        assert_eq!(folder.err().unwrap().code, NOT_FOUND);
         let files = &memory.lock().files;
-        assert_eq!(files["a"], b"abcde");
-        assert_eq!(files["b"], b"\0\0z");
+        assert_eq!(*files["a"].lock(), b"abcde");
+        assert_eq!(*files["b"].lock(), b"\0\0z");
+    }
+
+    /// The same steps on the disk and in memory, with the same answers.
+    #[test]
+    fn a_folder_and_the_end_of_a_file_are_the_same_in_memory() {
+        let dir = dir("same");
+        let p = |s: &str| dir.join(s).to_string_lossy().into_owned();
+        std::fs::create_dir(p("folder")).unwrap();
+        std::fs::write(p("folder/in"), "").unwrap();
+        std::fs::write(p("a"), "abc").unwrap();
+        let memory = Arc::new(Memory::from_files([
+            (p("folder/in"), Vec::new()),
+            (p("a"), b"abc".to_vec()),
+        ]));
+        let both = |path: &str, mode: i64| {
+            let disk = file_open(&p(path), mode);
+            (disk, open_in_memory(p(path), mode, memory.clone()))
+        };
+        for path in ["folder", "a/below", "a/be/low"] {
+            for mode in [READ, WRITE, APPEND, READ_WRITE, PRIVATE] {
+                let (disk, inside) = both(path, mode);
+                assert_eq!(disk.err(), inside.err(), "{path} {mode}");
+            }
+        }
+        // The disk opens a folder for reading, and then does not read it.
+        let (disk, inside) = both("folder", READ);
+        for f in [disk.unwrap(), inside.unwrap()] {
+            assert!(file_read(&f, 0).unwrap().as_slice().is_empty());
+            let failed = file_read(&f, 1).err().unwrap();
+            assert!(failed.message.ends_with("folder: Is a directory"));
+            assert_eq!(file_write(&f, b"x").err().unwrap().code, OTHER);
+        }
+        let (disk, inside) = both("a", READ_WRITE);
+        for f in [disk.unwrap(), inside.unwrap()] {
+            // Past the end the position stays, and a write of nothing fills
+            // no gap.
+            file_seek(&f, 5, FROM_START).unwrap();
+            assert!(read_all(&f).is_empty());
+            assert_eq!(file_seek(&f, 0, FROM_CURRENT).unwrap(), 5);
+            file_write(&f, b"").unwrap();
+            assert_eq!(file_seek(&f, 0, 2).unwrap(), 3);
+            // Farther than any file goes.
+            for far in [1 << 62, i64::MAX] {
+                // The file systems of Linux say so already at the seek.
+                let failed = match file_seek(&f, far, FROM_START) {
+                    Ok(position) => {
+                        assert_eq!(position, far);
+                        file_write(&f, b"x").err().unwrap().message
+                    }
+                    Err(e) => e.message.replace("Invalid argument", "File too large"),
+                };
+                assert!(failed.ends_with("a: File too large"), "{failed}");
+            }
+            file_seek(&f, 5, FROM_START).unwrap();
+            file_write(&f, b"x").unwrap();
+            file_seek(&f, 0, FROM_START).unwrap();
+            assert_eq!(read_all(&f), b"abc\0\0x");
+        }
+        // Once its name is removed, an open file is no longer in the folder.
+        let (disk, inside) = both("a", READ_WRITE);
+        std::fs::remove_file(p("a")).unwrap();
+        memory.lock().files.remove(&p("a"));
+        for f in [disk.unwrap(), inside.unwrap()] {
+            file_write(&f, b"A").unwrap();
+            assert_eq!(read_all(&f), b"bc\0\0x");
+        }
+        assert!(!dir.join("a").exists() && !memory.lock().files.contains_key(&p("a")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

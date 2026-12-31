@@ -118,7 +118,7 @@ nestedHere
 trait
   hover: trait Bag
   def: main.hex:14:7-14:10
-  refs: 0
+  refs: 2
 withAnError
   hover: module Geometry
   is: module of this package, `shapes/Geometry.hex`

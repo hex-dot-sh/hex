@@ -662,7 +662,7 @@ const TREE: &str = ".hex-files";
 /// without one. A path that leaves the package (`..`, or absolute) is an
 /// error.
 fn native_dir(text: &str) -> Result<Option<String>, String> {
-    let Some(native) = crate::manifest::parse(text)
+    let Some(native) = crate::manifest::parse_dependency(text)
         .ok()
         .and_then(|parsed| parsed.native)
     else {
@@ -697,9 +697,11 @@ pub fn locked_native(dir: &Path) -> Option<bool> {
     // is at the repository's root (T190).
     let mut root = dir.to_path_buf();
     let mut below: Vec<String> = Vec::new();
-    let in_git = cache_dir()
-        .ok()
-        .is_some_and(|cache| dir.starts_with(cache.join("git")));
+    let in_git = cache_dir().is_ok_and(|cache| {
+        let git = cache.join("git");
+        let real = |path: &Path| path.canonicalize().unwrap_or(path.to_path_buf());
+        real(dir).starts_with(real(&git))
+    });
     while !root.join(TREE).is_file() {
         if !in_git || below.len() > 16 {
             return None;
@@ -1969,15 +1971,36 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     }
     for dir in dirs {
         for rel in files_under(&package.join(&dir))? {
-            let skipped = rel.split('/').any(|part| part.starts_with('.'))
-                || (dir != "src" && rel.starts_with("target/"));
-            if !skipped {
+            if is_published(&rel, dir != "src") {
                 files.push(format!("{dir}/{rel}"));
             }
         }
     }
     files.sort();
     Ok(files)
+}
+
+/// Whether `hex publish` puts the file `rel` of a package's `src`, or of its
+/// `native` crate, in the archive.
+fn is_published(rel: &str, native: bool) -> bool {
+    !rel.split('/').any(|part| part.starts_with('.')) && !(native && rel.starts_with("target/"))
+}
+
+/// The digest of all that is published of the native crate in `dir`, but for
+/// `prebuilt/`, whose libraries were made of it: of each file its name and
+/// its exact bytes. C code, `build.rs` and `Cargo.lock` make the library as
+/// much as Rust does.
+pub fn crate_digest(dir: &Path) -> Result<String, String> {
+    let mut list = String::new();
+    for rel in files_except(dir, &["target".to_string(), "prebuilt".to_string()])? {
+        // Of a package that is its own crate, `hex build` writes this one.
+        if is_published(&rel, true) && rel != "src/native.hex" {
+            let bytes = std::fs::read(dir.join(&rel))
+                .map_err(|e| format!("cannot read `{}`: {e}", dir.join(&rel).display()))?;
+            list.push_str(&format!("{} {rel}\n", hex_encode(&sha256(&bytes))));
+        }
+    }
+    Ok(hex_encode(&sha256(list.as_bytes())))
 }
 
 /// The files of the package in `dir` that its sources in `files` read

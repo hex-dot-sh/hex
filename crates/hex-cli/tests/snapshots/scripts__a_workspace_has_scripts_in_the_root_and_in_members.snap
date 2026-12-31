@@ -1,0 +1,66 @@
+---
+source: crates/hex-cli/tests/scripts.rs
+expression: "format!(\"{from_root}\\n== in api\\n{from_member}\")"
+---
+$ hex run
+status 0
+-- stdout
+all                pwd
+-p desktop bundle  pwd
+-- stderr
+
+$ hex run all
+status 0
+-- stdout
+<dir>
+-- stderr
+$ pwd
+
+$ hex run -p desktop bundle
+status 0
+-- stdout
+<dir>/apps/desktop
+-- stderr
+$ pwd
+
+$ hex run -p desktop
+status 0
+-- stdout
+bundle  pwd
+-- stderr
+
+$ hex run bundle
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `bundle`
+  = help: the member `desktop` has it: `hex run -p desktop bundle`
+
+$ hex run -p desk bundle
+status 1
+-- stdout
+-- stderr
+hex run: the workspace has no member `desk`
+  = help: the members are `desktop`, `api`
+
+== in api
+$ hex run
+status 0
+-- stdout
+-- stderr
+hex run: there are no scripts here
+  = help: write one in `hex.toml`: `[scripts]`, then `bundle = "./bundle.sh"` on the next line
+
+$ hex run all
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `all`
+  = help: the root of the workspace has it: run it in `<dir>`
+
+$ hex run bundle
+status 1
+-- stdout
+-- stderr
+hex run: there is no script `bundle`
+  = help: the member `desktop` has it: `hex run -p desktop bundle`

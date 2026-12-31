@@ -41,9 +41,11 @@ pub unsafe fn program_args(argc: i32, argv: *const *const std::ffi::c_char) -> *
             .collect()
     };
     #[cfg(not(windows))]
+    // Any bytes may come, as in the name of an old file, and a string of Hex
+    // is UTF-8: Rust code that takes one as `&str` counts on it.
     let items: Vec<*mut Header> = (1..argc.max(1) as usize)
         .map(|i| {
-            let arg = std::ffi::CStr::from_ptr(*argv.add(i)).to_bytes();
+            let arg = std::ffi::CStr::from_ptr(*argv.add(i)).to_string_lossy();
             hex_string_new(arg.as_ptr(), arg.len() as u64)
         })
         .collect();
@@ -105,8 +107,13 @@ pub unsafe extern "C" fn hex_start(
     release: Release,
     table: *const u64,
 ) -> i32 {
+    #[cfg(unix)]
+    crate::system::prepare();
+    #[cfg(not(feature = "loom"))]
+    crate::reactor::prepare();
     // SAFETY: the compiler's table, which lives as long as the program.
     unsafe { crate::unwind::register(table) };
+    crate::io::flush_at_exit();
     if argc > 0 && !argv.is_null() {
         // SAFETY: `argv` holds `argc` C strings, as the caller promises.
         let name = unsafe { std::ffi::CStr::from_ptr(*argv) };
@@ -130,6 +137,11 @@ pub unsafe extern "C" fn hex_start(
     let args = Args(program_args(argc, argv));
     let status = crate::sched::run_main(move || {
         let args = args;
+        // SAFETY: the array for `main`, which nothing else has yet.
+        #[cfg(feature = "asan")]
+        unsafe {
+            crate::asan::probe(args.0)
+        };
         // SAFETY: `main` is the program's `hex_main`, which takes over the
         // array, and this is the first task.
         unsafe {

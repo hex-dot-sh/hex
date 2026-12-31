@@ -92,9 +92,15 @@ impl Lowerer<'_> {
     }
 
     /// The stdlib module and function that write Show of `ty`, for the
-    /// types whose text is not the derived one (D48). Asked before an alias
-    /// is expanded, so Show can tell a set from the map it is stored as.
+    /// types whose text is not the derived one (D48), and for an alias of
+    /// one. An alias is expanded step by step, so Show can tell a set from
+    /// the map it is stored as.
     pub(super) fn show_function(&self, ty: &Type) -> Option<(String, &'static str)> {
+        let own = self.own_show_function(ty);
+        own.or_else(|| self.show_function(&self.named_by(ty)?))
+    }
+
+    fn own_show_function(&self, ty: &Type) -> Option<(String, &'static str)> {
         let Type::Con(TyCon::Named(id), _) = ty else {
             return None;
         };

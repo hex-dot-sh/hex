@@ -535,11 +535,11 @@ fn kind_of(ty: &TypeShape) -> Result<ColumnKind, (String, String)> {
         TypeShape::Bytes => ColumnKind::Bytes,
         TypeShape::Date => ColumnKind::Date,
         TypeShape::Enum { constructors, .. } => ColumnKind::Enum(constructors.clone()),
-        TypeShape::Int { .. } | TypeShape::Float { .. } => {
-            let wide = if matches!(ty, TypeShape::Int { .. }) {
-                "int"
-            } else {
+        TypeShape::Int { .. } | TypeShape::I64 | TypeShape::Float { .. } => {
+            let wide = if matches!(ty, TypeShape::Float { .. }) {
                 "float"
+            } else {
+                "int"
             };
             return Err((
                 format!("`{}` has no column", ty.shown()),
@@ -914,6 +914,14 @@ fn default_value(
             ));
         }
     };
+    if matches!(&literal, Literal::String(s) if s.contains('\0')) {
+        return Err(wrong(
+            true,
+            format!("the default of `{fname}` has the character `\\u{{0}}`"),
+            "no SQL text can hold it",
+            format!("remove it, or give `{fname}` its value when inserting a row"),
+        ));
+    }
     if let (Some(max), Literal::String(s)) = (column.max_length, &literal) {
         if s.chars().count() > max as usize {
             return Err(wrong(

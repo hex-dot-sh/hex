@@ -60,12 +60,19 @@ extern "C" {
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
-    fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header;
+    fn hex_bytes_take(
+        ptr: *mut u8,
+        len: u64,
+        cap: u64,
+        free: unsafe extern "C" fn(*mut u8, u64),
+    ) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
+    fn hex_native_drop_panic(message: *const u8, len: u64) -> !;
     fn hex_native_placeholder() -> *mut Header;
-    fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+    fn hex_native_ready();
+    fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) -> bool;
 }
 
 /// An immortal object returned when an exported function panics, so the
@@ -76,6 +83,46 @@ extern "C" {
 /// The pointer stays valid for the process. Releasing it does nothing.
 pub unsafe fn placeholder() -> *mut Header {
     unsafe { hex_native_placeholder() }
+}
+
+/// Before the first code of the crate in each call of it.
+#[inline]
+pub fn ready() {
+    // SAFETY: a function of the runtime. For a crate that uses SQLite
+    // `hex build` puts another in its place, which sets that up first.
+    unsafe { hex_native_ready() };
+    write_out_at_end();
+}
+
+/// Has what the crate leaves in its standard output, after the last line
+/// that ended, written when the program ends. Each crate has a standard
+/// library of its own, and Rust's does this only for a `main` in Rust.
+#[inline]
+fn write_out_at_end() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    extern "C" {
+        fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn write_out() {
+        // On another thread, as one that has not ended may hold the lock of
+        // standard output for good: the program ends all the same. Once the
+        // lock is had, it takes as long as whoever reads the output does.
+        let (tell, told) = std::sync::mpsc::channel();
+        let writer = std::thread::Builder::new().spawn(move || {
+            let mut out = std::io::stdout().lock();
+            let _ = tell.send(());
+            let _ = std::io::Write::flush(&mut out);
+            let _ = tell.send(());
+        });
+        if writer.is_ok() && told.recv_timeout(std::time::Duration::from_secs(1)).is_ok() {
+            let _ = told.recv();
+        }
+    }
+    // SAFETY: a function of the C library that runs `write_out`, which does
+    // not unwind, when the program ends.
+    ONCE.call_once(|| unsafe {
+        atexit(write_out);
+    });
 }
 
 /// Runs `work` on this thread. A panic is recorded as a Hex panic and this
@@ -90,15 +137,18 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
-/// Runs `work` as a blocking call of this Hex task. `true` means
-/// the call panicked and the message is already recorded on this thread.
+/// Runs `work` as a blocking call of this Hex task. `true` means that it
+/// gave nothing: it panicked, and the message is already recorded on this
+/// thread, or the task was cancelled before the call began. Either way the
+/// compiled code unwinds the task.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
     match run_blocking(work) {
-        Ok(()) => false,
-        Err(message) => {
+        Some(Ok(())) => false,
+        Some(Err(message)) => {
             fail(message);
             true
         }
+        None => true,
     }
 }
 
@@ -116,7 +166,10 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     "rust panic".to_string()
 }
 
-fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+/// `None` when the runtime did not make the call.
+fn run_blocking<R: Send + 'static>(
+    work: impl FnOnce() -> R + Send + 'static,
+) -> Option<Result<R, String>> {
     // The runtime makes the call before `hex_blocking` returns, so its
     // result is kept in the job itself.
     let mut job = Box::new(Job {
@@ -132,8 +185,8 @@ fn run_blocking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) ->
             Err(payload) => Err(panic_message(&payload)),
         });
     }
-    unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
-    job.result.take().expect("the runtime made the call")
+    let made = unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    made.then(|| job.result.take().expect("the runtime made the call"))
 }
 
 struct Job<R> {
@@ -221,13 +274,16 @@ pub unsafe fn str_of(value: &*mut Header) -> &str {
     std::str::from_utf8_unchecked(bytes)
 }
 
-/// The bytes of `object`, borrowed. The caller keeps the object alive for
-/// `'a` (D90). An empty buffer is an empty slice.
+/// The bytes of `value`, borrowed for as long as `value` (D90), which the
+/// entry of an export holds in a variable: an export that asks for
+/// `&'static [u8]`, to keep it after the call, does not build. An empty
+/// buffer is an empty slice.
 ///
 /// # Safety
 ///
-/// `object` is a live `bytes` value.
-pub unsafe fn bytes_of<'a>(object: *const Header) -> &'a [u8] {
+/// `value` holds a live `bytes` value.
+pub unsafe fn bytes_of(value: &*mut Header) -> &[u8] {
+    let object = *value;
     let len = read_u64(object, BYTES_LEN) as usize;
     if len == 0 {
         return &[];
@@ -392,9 +448,10 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
 pub trait HexOpaque: Sized + Send + Sync {
     /// # Safety
     ///
-    /// `object` is a live Hex value of this type, which the caller keeps
-    /// for as long as the reference is used.
-    unsafe fn borrow<'a>(object: *mut Header) -> &'a Self;
+    /// `value` holds a live Hex value of this type, which the caller keeps
+    /// for as long as the reference is used. The reference lives no longer
+    /// than `value`, as in [`bytes_of`].
+    unsafe fn borrow(value: &*mut Header) -> &Self;
 }
 
 /// Runs the `Drop` of an opaque value. A panic there cannot unwind into
@@ -403,8 +460,9 @@ pub trait HexOpaque: Sized + Send + Sync {
 pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
         let message = panic_message(&payload);
-        eprintln!("panic: {message} (in the `Drop` of `{type_name}`)");
-        std::process::exit(101);
+        let message = format!("{message} (in the `Drop` of `{type_name}`)");
+        // SAFETY: the bytes of a string that lives until the program ends.
+        unsafe { hex_native_drop_panic(message.as_ptr(), message.len() as u64) }
     }
 }
 
@@ -564,6 +622,12 @@ impl HexValue for String {
     }
 }
 
+/// Frees the allocation of a [`Bytes`] that Hex took over, in the crate that
+/// made it: the runtime may have another allocator.
+unsafe extern "C" fn free_vec(ptr: *mut u8, cap: u64) {
+    drop(unsafe { Vec::from_raw_parts(ptr, 0, cap as usize) });
+}
+
 impl HexValue for Bytes {
     type Abi = *mut Header;
     const SHAPE: u64 = shape("Bytes", &[]);
@@ -573,7 +637,7 @@ impl HexValue for Bytes {
 
     unsafe fn from_abi(value: *mut Header) -> Self {
         Self {
-            data: bytes_of(value).to_vec(),
+            data: bytes_of(&value).to_vec(),
         }
     }
 
@@ -583,7 +647,7 @@ impl HexValue for Bytes {
         let len = data.len() as u64;
         let cap = data.capacity() as u64;
         std::mem::forget(data);
-        unsafe { hex_bytes_adopt(ptr, len, cap) }
+        unsafe { hex_bytes_take(ptr, len, cap, free_vec) }
     }
 
     unsafe fn read_elem(ptr: *const u8) -> Self {
@@ -967,16 +1031,16 @@ mod tests {
         let mut data = vec![1u8, 2, 3, 4];
         let ptr = data.as_mut_ptr();
         let object = Bytes::from(data).into_abi();
-        let view = unsafe { bytes_of(object) };
+        let view = unsafe { bytes_of(&object) };
         assert_eq!(view.as_ptr(), ptr);
         assert_eq!(view, &[1, 2, 3, 4]);
         let back = unsafe { Bytes::from_abi(object) };
         assert_eq!(back.as_slice(), &[1, 2, 3, 4]);
         // Reading it back copied; the Hex value still owns the original.
-        assert_eq!(unsafe { bytes_of(object) }.as_ptr(), ptr);
+        assert_eq!(unsafe { bytes_of(&object) }.as_ptr(), ptr);
         unsafe { release(object) };
         let empty = Bytes::from(Vec::new()).into_abi();
-        assert!(unsafe { bytes_of(empty) }.is_empty());
+        assert!(unsafe { bytes_of(&empty) }.is_empty());
         unsafe { release(empty) };
         assert_eq!(live(), before);
     }

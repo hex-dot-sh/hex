@@ -1,0 +1,7 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(&program)
+---
+people->Query.map((p): row => {id: p.id, z: -0.0})->Query.map(r => (r.id, -r.z))
+  Postgres: select "id", (-(-0.0))::double precision from "people"
+  SQLite:   select "id", -(-0.0) from "people"

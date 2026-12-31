@@ -86,7 +86,7 @@ Memory is reclaimed by compile-time reference counting with in-place reuse, foll
 4. **Mutable value semantics.** `let mut` variables can be reassigned and changed in place. If the data is also held elsewhere, the first write copies it, so a change is never visible through another name; later writes are free.
 5. **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and `hex prof` reports unexpected heap allocations; there are no ownership annotations.
 
-Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
+Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these and through a `Channel` that is sent one of its own ends; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
 
 ## Errors
 
@@ -146,6 +146,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327) |
 | `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
 | `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
+| `hex run` | Runs a command that `hex.toml` names in `[scripts]`, and lists them without a name (D463); never `src/main.hex`, which is `hex dev`, and never by itself: there are no hooks |
 | `hex test` | Go-style tests, benchmarks, fuzzing, model checks and checked examples, also those in doc comments, run in parallel; `-release` builds them with LLVM |
 | `hex verify` | The spec page of each `Formal` model a package's tests check: rules and whether they hold, tables, diagrams and bounds; `--json` for programs to read; `--play` serves a page on localhost to click through each model with the real `step`; fails when a rule is broken (D267) |
 | `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |

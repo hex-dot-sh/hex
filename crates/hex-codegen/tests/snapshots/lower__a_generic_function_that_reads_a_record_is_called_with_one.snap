@@ -1,0 +1,43 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "errors.join(\"\\n\")"
+---
+error: Flag.parse needs a record with `@deriving(Flag)`
+ --> main.hex:7:35
+  |
+7 |   | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  |                                   ^^^^^^^^^^ a call of the function around it does not say which record
+  |
+  = help: write the type of the parameter that says which record it is
+
+error: Flag.parse needs a record with `@deriving(Flag)`
+ --> main.hex:7:35
+  |
+7 |   | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  |                                   ^^^^^^^^^^ the function around it is called with `plain`
+  |
+  = help: call it with a record that has `@deriving(Flag)`
+
+error: Flag.parse needs a record with `@deriving(Flag)`
+ --> main.hex:7:35
+  |
+7 |   | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  |                                   ^^^^^^^^^^ the function around it is called with `int`
+  |
+  = help: call it with a record that has `@deriving(Flag)`
+
+error: Sql.rows needs a record with `@deriving(Sql)`
+ --> main.hex:3:31
+  |
+3 | let same = (rs, row): bool => rs->Sql.rows == Ok([row])
+  |                               ^^^^^^^^^^^^ the function around it is called with `plain`
+  |
+  = help: call it with a record that has `@deriving(Sql)`
+
+error: Sql.rows needs a record with `@deriving(Sql)`
+ --> main.hex:3:31
+  |
+3 | let same = (rs, row): bool => rs->Sql.rows == Ok([row])
+  |                               ^^^^^^^^^^^^ a call of the function around it does not say which record
+  |
+  = help: write the type of the parameter that says which record it is

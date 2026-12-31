@@ -1,0 +1,41 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "errors.join(\"\\n\")"
+---
+error: `later` is read before it is computed
+ --> main.hex:2:5
+  |
+2 | let early = Go.go(3)
+  |     ^^^^^ this may run `Go[int].go`, which reads `later`
+3 | let later = [40, 2]->Array.reduce(0, (a, b) => a + b)
+  |     ----- this is computed later
+  |
+  = help: top-level values are computed in the order they are written, and those of a module after those of the modules it names: put `later` first, or make it a function
+
+error: `later` is read before it is computed
+ --> main.hex:2:5
+  |
+2 | let early = `${{a: 1}}`
+  |     ^^^^^ this may run `Show[t].show`, which reads `later`
+3 | let later = [40, 2]->Array.reduce(0, (a, b) => a + b)
+  |     ----- this is computed later
+  |
+  = help: top-level values are computed in the order they are written, and those of a module after those of the modules it names: put `later` first, or make it a function
+
+error: `Main.later` is read before it is computed
+ --> main.hex:4:5
+  |
+4 | let later = [40, 2]->Array.reduce(0, (a, b) => a + b)
+  |     ^^^^^ a value computed before this may run `Main.Go[int].go`, which reads it
+  |
+  = help: top-level values are computed in the order they are written, and those of a module after those of the modules it names: put `Main.later` first, or make it a function
+
+error: `later` is read before it is computed
+ --> main.hex:2:5
+  |
+2 | let early = [() => Go.go(3)]
+  |     ^^^^^ this may run `Go[int].go`, which reads `later`
+3 | let later = [40, 2]->Array.reduce(0, (a, b) => a + b)
+  |     ----- this is computed later
+  |
+  = help: top-level values are computed in the order they are written, and those of a module after those of the modules it names: put `later` first, or make it a function

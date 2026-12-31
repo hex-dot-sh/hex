@@ -136,6 +136,7 @@ impl Checker<'_> {
             trait_def: trait_id,
             scheme: Scheme::mono(for_type.clone()),
             args: Vec::new(),
+            record: self.out.impls.len(),
         });
         self.out.impls.push(ImplRecord {
             trait_def: trait_id,
@@ -433,8 +434,12 @@ impl Checker<'_> {
             places.spans.insert(At::Field(ctor, j), field.span);
             let attrs = self.attrs(&field.attributes, derive, Owner::Field(ctor, j), places, ok);
             let ty = self.subst.resolve(&field.ty);
+            // `n?: option<int>` holds an `option` in an `option`, which is
+            // not the same as `n: option<int>`.
             let (optional, ty) = match &ty {
-                Type::Con(TyCon::Option, args) if args.len() == 1 => (true, args[0].clone()),
+                Type::Con(TyCon::Option, args) if args.len() == 1 && !field.optional => {
+                    (true, args[0].clone())
+                }
                 _ => (field.optional, ty.clone()),
             };
             out.push(Field {
@@ -593,10 +598,20 @@ impl Checker<'_> {
             return Target::Itself;
         }
         // A table declared below, in the same file (D186).
-        let found = match self.type_items.get(&target).cloned() {
-            Some(found) => Some(found),
-            None => self.declare_later(target),
-        };
+        let declared = self.early.len();
+        let found = self.declared_or_later(target);
+        let read = self.target_shape(target, found, derive);
+        self.undeclare(declared);
+        read
+    }
+
+    /// [`Checker::target`] of the type `target`, as `found` declares it.
+    fn target_shape(
+        &mut self,
+        target: DefId,
+        found: Option<(TypeDef, Vec<Decorator>)>,
+        derive: Derive,
+    ) -> Target {
         let Some((def, decorators)) = found else {
             return Target::Other;
         };
@@ -644,10 +659,7 @@ impl Checker<'_> {
                     bits: 32,
                     signed: true,
                 },
-                TyCon::I64 => TypeShape::Int {
-                    bits: 64,
-                    signed: true,
-                },
+                TyCon::I64 => TypeShape::I64,
                 TyCon::I128 => TypeShape::Int {
                     bits: 128,
                     signed: true,

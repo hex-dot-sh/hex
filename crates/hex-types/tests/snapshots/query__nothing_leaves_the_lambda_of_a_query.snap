@@ -1,0 +1,35 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: errors(&program)
+---
+error: `try` needs the function to return a `result`
+  --> test.hex:24:40
+   |
+24 |   Ok(people->Query.filter(p => p.age > (try n)))
+   |                                        ^^^^^^^ this may return an error
+   |
+   = help: return `result<..., error>` from the function, or handle the error here with `try ... catch { ... }`
+
+error: `return` in the lambda of a query
+  --> test.hex:19:81
+   |
+19 |   let q = people->Query.map(p => (p.id, switch found { | Some(n) => n | None => return ("x", 2) }))
+   |                                                                                 ^^^^^^^^^^^^^^^ nothing runs this lambda, so there is nothing to leave
+   |
+   = help: it is translated to SQL; use `return` before the query, and name the value it gives in the lambda
+
+error: `return` in the lambda of a query
+  --> test.hex:20:65
+   |
+20 |   let r = people->Query.filter(p => p.age > (if found == None { return true } else { 1 }))
+   |                                                                 ^^^^^^^^^^^ nothing runs this lambda, so there is nothing to leave
+   |
+   = help: it is translated to SQL; use `return` before the query, and name the value it gives in the lambda
+
+error: `try` in the lambda of a query
+  --> test.hex:24:40
+   |
+24 |   Ok(people->Query.filter(p => p.age > (try n)))
+   |                                        ^^^^^^^ nothing runs this lambda, so there is nothing to leave
+   |
+   = help: it is translated to SQL; use `try` before the query, and name the value it gives in the lambda

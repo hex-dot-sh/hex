@@ -1,0 +1,505 @@
+//! The calls to the operating system that Rust's standard library has no
+//! safe form of, for the server and `Net` (D422).
+
+use std::io;
+
+use mio::net::{TcpListener, TcpStream};
+
+/// Writing to a socket the peer closed must give `EPIPE`, not end the
+/// program, as in Node. Windows has no such signal.
+pub(crate) fn ignore_sigpipe() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: setting a signal's disposition to ignore.
+        ONCE.call_once(|| unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        });
+    }
+}
+
+/// Before the program writes to `file`, which it opened by its name: that may
+/// be a pipe, whose reader may go, and then a write is `EPIPE` too. A program
+/// that has only files still ends when it prints to a pipe that is closed, as
+/// others do.
+pub(crate) fn will_write(file: &std::fs::File) {
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        ignore_sigpipe();
+    }
+}
+
+/// Has the first three descriptors open and the program live through a file
+/// that may not grow, as Rust's own start and Node do. Called before the
+/// program opens anything.
+#[cfg(unix)]
+pub(crate) fn prepare() {
+    for fd in 0..=2 {
+        // SAFETY: only asks about a descriptor.
+        let known = unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
+        if !known && io::Error::last_os_error().raw_os_error() == Some(libc::EBADF) {
+            // It is the lowest that is free, so `open` gives it. Else the
+            // first file that the program opens would be its standard output.
+            // SAFETY: a C string, and flags that need no mode.
+            unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
+        }
+    }
+    // A write past the size limit is `EFBIG`, not the end of the program.
+    // A handler and not `SIG_IGN`, which the programs that this one starts
+    // would have too.
+    extern "C" fn nothing(_: libc::c_int) {}
+    // SAFETY: a handler that does nothing, for a signal that has none.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        let asked = libc::sigaction(libc::SIGXFSZ, std::ptr::null(), &mut now);
+        if asked == 0 && now.sa_sigaction == libc::SIG_DFL {
+            now.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            now.sa_flags = libc::SA_RESTART | libc::SA_ONSTACK;
+            libc::sigaction(libc::SIGXFSZ, &now, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Whether the program cannot open one more file now: what was not found
+/// then may be there, so it is not remembered as missing.
+pub(crate) fn short_of_descriptors() -> bool {
+    #[cfg(unix)]
+    {
+        let error = std::fs::File::open("/dev/null").err();
+        let code = error.and_then(|e| e.raw_os_error());
+        matches!(code, Some(libc::EMFILE | libc::ENFILE))
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Before a child is started: how it ends is asked, which the system forgets
+/// at once for a program whose parent had it ignore `SIGCHLD`.
+#[cfg(unix)]
+pub(crate) fn remember_children() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: gives a signal its default disposition, if it is ignored.
+    ONCE.call_once(|| unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        let asked = libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut now);
+        if asked == 0 && now.sa_sigaction == libc::SIG_IGN {
+            libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+        }
+    });
+}
+
+/// Held while a child is started, and against that. A child has a copy of
+/// each descriptor of this program until it runs its own: see
+/// [`make_socket`] and [`close_listener`].
+#[cfg(unix)]
+static STARTING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Starts a child with `start`, which returns once it runs its program. On
+/// macOS one at a time: a pipe is made first and closed on `exec` next, so
+/// another child started between the two would keep it open: that of a
+/// program that reads its stdin to the end, which would then never come.
+#[cfg(unix)]
+pub(crate) fn start_child<T>(start: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
+    #[cfg(not(target_os = "macos"))]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    start()
+}
+
+/// Makes a socket with `make`. On macOS that is two steps too, and a child
+/// started between them would keep the socket open for as long as it lives:
+/// a client that reads to the end would wait for the child, and the port of
+/// a server that has ended would stay taken (D477).
+pub(crate) fn make_socket<T>(make: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    make()
+}
+
+/// Closes a listener while no child is being started: the child would keep
+/// it open for a moment, in which the port cannot be had again.
+pub(crate) fn close_listener(listener: TcpListener) {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
+    drop(listener);
+}
+
+/// Runs `work` when the program ends, also by a call of `exit` in C or Rust.
+pub(crate) fn at_exit(work: extern "C" fn()) {
+    extern "C" {
+        fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
+    }
+    // SAFETY: a function of the C library, and `work` does not unwind.
+    unsafe { atexit(work) };
+}
+
+/// Writes `bytes` to the descriptor `fd`, as far as it takes them; a signal
+/// handler may call it.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+pub(crate) fn write_all(fd: libc::c_int, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        // SAFETY: `bytes` is readable for its length.
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        match usize::try_from(n) {
+            Ok(n) if n > 0 => bytes = &bytes[n.min(bytes.len())..],
+            _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+}
+
+/// Waits until the descriptor `fd` may be written to.
+#[cfg(unix)]
+pub(crate) fn wait_writable(fd: i32) {
+    let mut wanted = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one `pollfd`, which lives through the call.
+    if unsafe { libc::poll(&mut wanted, 1, -1) } < 0 {
+        // Interrupted, or it cannot be asked: the caller tries again.
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn wait_writable(_fd: i32) {
+    std::thread::sleep(std::time::Duration::from_millis(1));
+}
+
+/// Turns TCP keep-alive probes of `stream` on or off, the first after
+/// `seconds` idle.
+#[cfg(windows)]
+pub(crate) fn keep_alive(stream: &TcpStream, on: bool, seconds: Option<i32>) {
+    use std::os::windows::io::AsRawSocket;
+    crate::windows::socket::keep_alive(stream.as_raw_socket(), on, seconds);
+}
+
+/// Turns TCP keep-alive probes of `stream` on or off, the first after
+/// `seconds` idle.
+#[cfg(unix)]
+pub(crate) fn keep_alive(stream: &TcpStream, on: bool, seconds: Option<i32>) {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| {
+        // SAFETY: an int option on the socket of a live stream.
+        unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                name,
+                (&raw const value).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+    };
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, on as libc::c_int);
+    if let Some(seconds) = seconds {
+        #[cfg(target_os = "macos")]
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, seconds);
+        #[cfg(not(target_os = "macos"))]
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, seconds);
+    }
+}
+
+/// How many bytes that were written to `stream` have not come to the other
+/// side yet, as far as the system tells.
+#[cfg(unix)]
+pub(crate) fn unsent(stream: &TcpStream) -> usize {
+    use std::os::fd::AsRawFd;
+    let mut left: libc::c_int = 0;
+    #[cfg(target_os = "macos")]
+    let asked = {
+        let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: an int option of the socket of a live stream, into `left`.
+        unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NWRITE,
+                (&raw mut left).cast(),
+                &raw mut size,
+            )
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    // SAFETY: asks the socket of a live stream for an int, into `left`.
+    let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut left) };
+    match asked {
+        0 => usize::try_from(left).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// How many bytes that were written to `stream` have not come to the other
+/// side yet: Windows does not tell.
+#[cfg(windows)]
+pub(crate) fn unsent(_stream: &TcpStream) -> usize {
+    0
+}
+
+/// The soft limit of open descriptors.
+#[cfg(unix)]
+pub(crate) fn descriptor_limit() -> libc::rlim_t {
+    let mut rlimit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: a plain call that fills `rlimit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlimit) } == 0 {
+        rlimit.rlim_cur
+    } else {
+        1024
+    }
+}
+
+/// A listener on `[::]` that takes IPv4 too.
+#[cfg(windows)]
+pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    let listener = crate::windows::socket::listen_v6(port)?;
+    listener.set_nonblocking(true)?;
+    Ok(TcpListener::from_std(listener))
+}
+
+/// A listener on `[::]` that takes IPv4 too.
+#[cfg(unix)]
+pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    make_socket(|| listen_on_all(port))
+}
+
+#[cfg(unix)]
+fn listen_on_all(port: u16) -> io::Result<TcpListener> {
+    use std::net::Ipv6Addr;
+    use std::os::fd::FromRawFd;
+    // SAFETY: plain socket calls on a socket this function owns until it
+    // hands it to `TcpListener`.
+    unsafe {
+        // Closed in the programs that this one starts: a child that outlives
+        // the server would keep the port, and answer no one on it.
+        #[cfg(target_os = "macos")]
+        let kind = libc::SOCK_STREAM;
+        #[cfg(not(target_os = "macos"))]
+        let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        let fd = libc::socket(libc::AF_INET6, kind, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let listener = std::net::TcpListener::from_raw_fd(fd);
+        #[cfg(target_os = "macos")]
+        if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let set = |option, value: libc::c_int| {
+            let ok = libc::setsockopt(
+                fd,
+                if option == libc::IPV6_V6ONLY {
+                    libc::IPPROTO_IPV6
+                } else {
+                    libc::SOL_SOCKET
+                },
+                option,
+                (&raw const value).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            if ok < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        };
+        set(libc::IPV6_V6ONLY, 0)?;
+        set(libc::SO_REUSEADDR, 1)?;
+        let mut address: libc::sockaddr_in6 = std::mem::zeroed();
+        address.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+        address.sin6_port = port.to_be();
+        address.sin6_addr.s6_addr = Ipv6Addr::UNSPECIFIED.octets();
+        let size = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+        if libc::bind(fd, (&raw const address).cast(), size) < 0 || libc::listen(fd, 1024) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        listener.set_nonblocking(true)?;
+        Ok(TcpListener::from_std(listener))
+    }
+}
+
+/// An open folder, whose entries are reached through it and not by path:
+/// someone else may put a symlink where a folder was a moment ago.
+#[cfg(unix)]
+pub(crate) struct Folder(std::fs::File);
+
+#[cfg(unix)]
+impl Folder {
+    /// The folder `name` in `parent`, or at the path `name` without one; a
+    /// symlink is an error (`ELOOP` or `ENOTDIR`).
+    pub(crate) fn open(parent: Option<&Folder>, name: &std::ffi::OsStr) -> io::Result<Folder> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let name = c_name(name)?;
+        let parent = parent.map_or(libc::AT_FDCWD, |p| p.0.as_raw_fd());
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        loop {
+            // SAFETY: a string that ends with NUL, and an open folder.
+            let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
+            if fd >= 0 {
+                // SAFETY: just opened, and nothing else has it.
+                return Ok(Folder(unsafe { std::fs::File::from_raw_fd(fd) }));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+
+    /// Its device and its number there: the same for the same folder, however
+    /// it is reached, for as long as the folder is there.
+    pub(crate) fn id(&self) -> io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.0.metadata()?;
+        Ok((meta.dev(), meta.ino()))
+    }
+
+    /// Makes the folder `name` in it.
+    #[cfg(test)]
+    pub(crate) fn make(&self, name: &str) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let name = c_name(name.as_ref())?;
+        // SAFETY: a string that ends with NUL, and an open folder.
+        match unsafe { libc::mkdirat(self.0.as_raw_fd(), name.as_ptr(), 0o755) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    /// The names in the folder, without `.` and `..`.
+    pub(crate) fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        let copy = self.0.try_clone()?;
+        // SAFETY: an open folder, which the stream takes over if it opens.
+        let stream = unsafe { libc::fdopendir(copy.as_raw_fd()) };
+        if stream.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let _ = copy.into_raw_fd();
+        let mut names = Vec::new();
+        let result = loop {
+            errno_clear();
+            // SAFETY: the open stream, which only this function reads.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                let error = io::Error::last_os_error();
+                break match error.raw_os_error() {
+                    None | Some(0) => Ok(names),
+                    Some(_) => Err(error),
+                };
+            }
+            // SAFETY: the entry's name ends with NUL, and stays until the
+            // next `readdir`.
+            let name = unsafe { std::ffi::CStr::from_ptr((&raw const (*entry).d_name).cast()) };
+            if name != c"." && name != c".." {
+                names.push(std::ffi::OsStr::from_bytes(name.to_bytes()).to_owned());
+            }
+        };
+        // SAFETY: opened above, and not used after.
+        unsafe { libc::closedir(stream) };
+        result
+    }
+
+    /// Removes the entry `name`: an empty folder with `folder`, else a file
+    /// or a symlink.
+    pub(crate) fn remove(&self, name: &std::ffi::OsStr, folder: bool) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let name = c_name(name)?;
+        let flags = if folder { libc::AT_REMOVEDIR } else { 0 };
+        // SAFETY: a string that ends with NUL, and an open folder.
+        match unsafe { libc::unlinkat(self.0.as_raw_fd(), name.as_ptr(), flags) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn c_name(name: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+/// The name of the interface `index`, or the number when it has none, which
+/// the system takes too.
+#[cfg(unix)]
+pub(crate) fn interface(index: u32) -> String {
+    let mut name = [0; libc::IF_NAMESIZE];
+    // SAFETY: room for the longest name and the NUL after it.
+    let found = unsafe { libc::if_indextoname(index, name.as_mut_ptr()) };
+    if found.is_null() {
+        return index.to_string();
+    }
+    // SAFETY: the system wrote a name that ends in NUL.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+    name.to_string_lossy().into_owned()
+}
+
+/// On Windows a zone is a number.
+#[cfg(not(unix))]
+pub(crate) fn interface(index: u32) -> String {
+    index.to_string()
+}
+
+/// Sets `errno` to 0: `readdir` gives a null at the end and for an error.
+#[cfg(unix)]
+fn errno_clear() {
+    // SAFETY: the calling thread's own `errno`.
+    unsafe {
+        #[cfg(target_os = "macos")]
+        let errno = libc::__error();
+        #[cfg(not(target_os = "macos"))]
+        let errno = libc::__errno_location();
+        *errno = 0;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A child has what this program has open as it starts (D477).
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn no_socket_is_made_while_a_child_starts() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        let maker = start_child(|| {
+            let maker = std::thread::spawn(|| make_socket(|| STARTED.load(Ordering::SeqCst)));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            STARTED.store(true, Ordering::SeqCst);
+            maker
+        });
+        assert!(maker.join().unwrap(), "made as the child started");
+    }
+
+    #[test]
+    fn a_stream_is_unsent_until_the_other_side_has_taken_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        taken.set_nonblocking(true).unwrap();
+        let mut stream = TcpStream::from_std(taken);
+        assert_eq!(unsent(&stream), 0);
+        let mut sent = 0;
+        while let Ok(n) = stream.write(&[b'x'; 65536]) {
+            sent += n;
+        }
+        assert!(unsent(&stream) > 0, "{sent} bytes and all have come");
+        client.read_exact(&mut vec![0; sent]).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while unsent(&stream) > 0 {
+            assert!(std::time::Instant::now() < until, "some never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}

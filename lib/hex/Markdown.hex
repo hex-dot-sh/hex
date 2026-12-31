@@ -838,45 +838,37 @@ html->String.includes("<hr>")
 ```
 */
 pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
-  let mut labels = []
-  let mut found = []
+  // The first definition of each label counts.
+  let mut bodies = Map.make()
   for (label, body) in definitionsIn(doc) {
-    if !labels->Array.includes(label) {
-      labels->Array.push(label)
-      found->Array.push(body)
-    }
+    if !(bodies->Map.has(label)) { bodies->Map.set(label, body) }
   }
-  // The footnotes in the order of their first reference, and how many
-  // references each has. A reference in a footnote counts after those in
-  // the text, in the order of the footnotes.
+  // The footnotes in the order of their first reference, where each stands
+  // there, and how many references it has. A reference in a footnote counts
+  // after those in the text, in the order of the footnotes.
   let mut pending = blockRefs(doc)
   let mut order = []
+  let mut places = Map.make()
   let mut counts = []
   let mut k = 0
   while k < Array.length(pending) {
     let label = pending->Array.unsafeGet(k)
-    switch labels->Array.indexOf(label) {
-    | None => ()
-    | Some(d) =>
-      switch order->Array.indexOf(label) {
-      | Some(i) => counts[i] = counts->Array.unsafeGet(i) + 1
-      | None => {
-        order->Array.push(label)
-        counts->Array.push(1)
-        pending = Array.concat(pending, blockRefs(found->Array.unsafeGet(d)))
-      }
-      }
+    switch (places->Map.get(label), bodies->Map.get(label)) {
+    | (Some(i), _) => counts[i] = counts->Array.unsafeGet(i) + 1
+    | (None, Some(body)) => {
+      places->Map.set(label, Array.length(order))
+      order->Array.push(label)
+      counts->Array.push(1)
+      for more in blockRefs(body) { pending->Array.push(more) }
+    }
+    | (None, None) => ()
     }
     k = k + 1
   }
-  let bodies = order->Array.map(label =>
-    switch labels->Array.indexOf(label) {
-    | Some(d) => found->Array.unsafeGet(d)
-    | None => []
-    })
+  let shown = order->Array.map(label => bodies->Map.get(label)->Option.getOr([]))
   let mut seen = Array.make(Array.length(order), 0)
-  renderAll(doc, order, bodies, counts, allowHtml, label =>
-    switch order->Array.indexOf(label) {
+  renderAll(doc, order, shown, counts, allowHtml, label =>
+    switch places->Map.get(label) {
     | None => Html.text(`[^${label}]`)
     | Some(i) => {
       seen[i] = seen->Array.unsafeGet(i) + 1
