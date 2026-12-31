@@ -18,6 +18,114 @@ pub(crate) fn ignore_sigpipe() {
     }
 }
 
+/// Before the program writes to `file`, which it opened by its name: that may
+/// be a pipe, whose reader may go, and then a write is `EPIPE` too. A program
+/// that has only files still ends when it prints to a pipe that is closed, as
+/// others do.
+pub(crate) fn will_write(file: &std::fs::File) {
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        ignore_sigpipe();
+    }
+}
+
+/// Has the first three descriptors open and the program live through a file
+/// that may not grow, as Rust's own start and Node do. Called before the
+/// program opens anything.
+#[cfg(unix)]
+pub(crate) fn prepare() {
+    for fd in 0..=2 {
+        // SAFETY: only asks about a descriptor.
+        let known = unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
+        if !known && io::Error::last_os_error().raw_os_error() == Some(libc::EBADF) {
+            // It is the lowest that is free, so `open` gives it. Else the
+            // first file that the program opens would be its standard output.
+            // SAFETY: a C string, and flags that need no mode.
+            unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
+        }
+    }
+    // A write past the size limit is `EFBIG`, not the end of the program.
+    // A handler and not `SIG_IGN`, which the programs that this one starts
+    // would have too.
+    extern "C" fn nothing(_: libc::c_int) {}
+    // SAFETY: a handler that does nothing, for a signal that has none.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        let asked = libc::sigaction(libc::SIGXFSZ, std::ptr::null(), &mut now);
+        if asked == 0 && now.sa_sigaction == libc::SIG_DFL {
+            now.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            now.sa_flags = libc::SA_RESTART | libc::SA_ONSTACK;
+            libc::sigaction(libc::SIGXFSZ, &now, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Whether the program cannot open one more file now: what was not found
+/// then may be there, so it is not remembered as missing.
+pub(crate) fn short_of_descriptors() -> bool {
+    #[cfg(unix)]
+    {
+        let error = std::fs::File::open("/dev/null").err();
+        let code = error.and_then(|e| e.raw_os_error());
+        matches!(code, Some(libc::EMFILE | libc::ENFILE))
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Before a child is started: how it ends is asked, which the system forgets
+/// at once for a program whose parent had it ignore `SIGCHLD`.
+#[cfg(unix)]
+pub(crate) fn remember_children() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: gives a signal its default disposition, if it is ignored.
+    ONCE.call_once(|| unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        let asked = libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut now);
+        if asked == 0 && now.sa_sigaction == libc::SIG_IGN {
+            libc::signal(libc::SIGCHLD, libc::SIG_DFL);
+        }
+    });
+}
+
+/// Held while a child is started, and against that. A child has a copy of
+/// each descriptor of this program until it runs its own: see
+/// [`make_socket`] and [`close_listener`].
+#[cfg(unix)]
+static STARTING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Starts a child with `start`, which returns once it runs its program. On
+/// macOS one at a time: a pipe is made first and closed on `exec` next, so
+/// another child started between the two would keep it open: that of a
+/// program that reads its stdin to the end, which would then never come.
+#[cfg(unix)]
+pub(crate) fn start_child<T>(start: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
+    #[cfg(not(target_os = "macos"))]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    start()
+}
+
+/// Makes a socket with `make`. On macOS that is two steps too, and a child
+/// started between them would keep the socket open for as long as it lives:
+/// a client that reads to the end would wait for the child, and the port of
+/// a server that has ended would stay taken (D477).
+pub(crate) fn make_socket<T>(make: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    make()
+}
+
+/// Closes a listener while no child is being started: the child would keep
+/// it open for a moment, in which the port cannot be had again.
+pub(crate) fn close_listener(listener: TcpListener) {
+    #[cfg(target_os = "macos")]
+    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
+    drop(listener);
+}
+
 /// Runs `work` when the program ends, also by a call of `exit` in C or Rust.
 pub(crate) fn at_exit(work: extern "C" fn()) {
     extern "C" {
@@ -159,6 +267,11 @@ pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
 /// A listener on `[::]` that takes IPv4 too.
 #[cfg(unix)]
 pub(crate) fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    make_socket(|| listen_on_all(port))
+}
+
+#[cfg(unix)]
+fn listen_on_all(port: u16) -> io::Result<TcpListener> {
     use std::net::Ipv6Addr;
     use std::os::fd::FromRawFd;
     // SAFETY: plain socket calls on a socket this function owns until it
@@ -353,6 +466,21 @@ fn errno_clear() {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// A child has what this program has open as it starts (D477).
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn no_socket_is_made_while_a_child_starts() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        let maker = start_child(|| {
+            let maker = std::thread::spawn(|| make_socket(|| STARTED.load(Ordering::SeqCst)));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            STARTED.store(true, Ordering::SeqCst);
+            maker
+        });
+        assert!(maker.join().unwrap(), "made as the child started");
+    }
 
     #[test]
     fn a_stream_is_unsent_until_the_other_side_has_taken_it() {

@@ -179,6 +179,44 @@ fn a_busy_task_does_not_hold_up_others() {
 }
 
 #[test]
+fn a_woken_task_runs_after_one_turn_of_a_busy_one() {
+    // One worker, whose own queue is never empty, as the one busy task goes
+    // back into it. What another thread wakes ran only at each 61st turn
+    // (D477).
+    let turns = Arc::new(AtomicUsize::new(0));
+    let ran_at = Arc::new(AtomicUsize::new(0));
+    let (t, r) = (turns.clone(), ran_at.clone());
+    run(1, move || {
+        let started = Arc::new(Mutex::new(None));
+        let (waiting, now) = (started.clone(), t.clone());
+        spawn(move || {
+            *waiting.lock().unwrap() = Some(Waker::current().unwrap());
+            park();
+            r.store(now.load(Ordering::SeqCst), Ordering::SeqCst);
+        })
+        .unwrap();
+        let marker = 0u8;
+        let header = header_of(&marker as *const u8 as usize);
+        let mut woken_at = 0;
+        for turn in 1..=30 {
+            t.store(turn, Ordering::SeqCst);
+            if turn == 5 {
+                let waker = started.lock().unwrap().take().unwrap();
+                // By a thread that is no worker, as the reactor's.
+                std::thread::spawn(move || waker.wake()).join().unwrap();
+                woken_at = turn;
+            }
+            // SAFETY: the header of this task's own region.
+            unsafe { (*header).budget = -1 };
+            hex_preempt();
+        }
+        assert_eq!(woken_at, 5);
+    })
+    .unwrap();
+    assert_eq!(ran_at.load(Ordering::SeqCst), 5);
+}
+
+#[test]
 fn a_panic_in_a_task_reaches_run() {
     let caught = std::panic::catch_unwind(|| {
         run(2, || {

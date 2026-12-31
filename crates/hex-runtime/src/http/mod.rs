@@ -110,6 +110,9 @@ pub enum BodyStop {
     TimedOut,
     /// The client went away, or sent a body that is not well framed.
     Closed,
+    /// The task that read was cancelled. What it did not read is still
+    /// there, for another task of the request.
+    Cancelled,
 }
 
 /// An answer.
@@ -368,9 +371,10 @@ impl Stream for Chunks<'_> {
         let deadline = *unread
             .deadline
             .get_or_insert_with(|| Instant::now() + unread.limits.body_time);
-        let stop = |stop: Stop| match stop {
-            Stop::TimedOut => BodyStop::TimedOut,
-            _ => BodyStop::Closed,
+        let failed = |chunks: &mut Self, stop: Stop| match stop {
+            Stop::Cancelled => Err(BodyStop::Cancelled),
+            Stop::TimedOut => fail(chunks, BodyStop::TimedOut),
+            _ => fail(chunks, BodyStop::Closed),
         };
         match &mut unread.left {
             Left::Length(left) => {
@@ -380,7 +384,7 @@ impl Stream for Chunks<'_> {
                 }
                 if self.conn.buf.is_empty() {
                     if let Err(e) = self.conn.fill(deadline) {
-                        return fail(self, stop(e));
+                        return failed(self, e);
                     }
                 }
                 let n = (*left).min(self.conn.buf.len());
@@ -406,7 +410,7 @@ impl Stream for Chunks<'_> {
                     return Ok(Some(piece));
                 }
                 if let Err(e) = self.conn.fill(deadline) {
-                    return fail(self, stop(e));
+                    return failed(self, e);
                 }
             },
         }
@@ -486,7 +490,10 @@ pub fn shutdown_all() -> bool {
 pub(crate) fn listen_any(port: u16) -> io::Result<TcpListener> {
     match crate::system::listen_v6(port) {
         Ok(listener) => Ok(listener),
-        Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))),
+        Err(_) => {
+            let every = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+            crate::system::make_socket(|| TcpListener::bind(every))
+        }
     }
 }
 
@@ -496,21 +503,15 @@ pub fn bind(port: u16) -> io::Result<Server> {
     // an event stream does, gives `EPIPE`; it must not end the server
     // (T213).
     crate::system::ignore_sigpipe();
-    let listener = match crate::system::listen_v6(port) {
-        Ok(listener) => listener,
-        Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?,
-    };
-    server_on(listener)
+    server_on(listen_any(port)?)
 }
 
 /// Listens on `port` on 127.0.0.1 alone, as `hex verify --play` does
 /// (stdlib §7); 0 picks a free port.
 pub fn bind_loopback(port: u16) -> io::Result<Server> {
     crate::system::ignore_sigpipe();
-    server_on(TcpListener::bind(SocketAddr::from((
-        Ipv4Addr::LOCALHOST,
-        port,
-    )))?)
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    server_on(crate::system::make_socket(|| TcpListener::bind(here))?)
 }
 
 /// A server on `listener`, not serving yet.
@@ -586,7 +587,7 @@ impl Server {
             if may_go_on(None) == Wait::Cancelled {
                 break;
             }
-            let accepted = self.listener.accept();
+            let accepted = crate::system::make_socket(|| self.listener.accept());
             charge_io(0);
             match accepted {
                 Ok((stream, _)) => {
@@ -629,7 +630,10 @@ impl Server {
         for _ in 0..WAITING {
             let next = match waiting.take() {
                 Some(stream) => Ok(stream),
-                None => self.listener.accept().map(|(stream, _)| stream),
+                None => {
+                    let accepted = crate::system::make_socket(|| self.listener.accept());
+                    accepted.map(|(stream, _)| stream)
+                }
             };
             match next {
                 Ok(stream) => {
@@ -645,7 +649,7 @@ impl Server {
             }
         }
         drop(registration);
-        drop(self.listener);
+        crate::system::close_listener(self.listener);
         loop {
             // A connection that was waiting has only been woken: it is busy
             // once its task has found a request that came before the stop,
@@ -1510,9 +1514,7 @@ mod tests {
                 asks.writer().write_all(b"GET").unwrap();
                 asks.write_tls(&mut client).unwrap();
                 std::thread::sleep(Duration::from_millis(5));
-                crate::task::charge(1 + crate::task::BUDGET);
-                assert!(crate::task::give_way());
-                crate::task::charge(crate::task::BUDGET - left);
+                crate::task::leave_budget(left);
                 assert!(conn.fill_now(), "with {left} left");
                 assert_eq!(conn.buf, b"GET");
                 conn.buf.clear();

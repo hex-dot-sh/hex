@@ -41,6 +41,12 @@ struct Inner {
     later: Option<Shared>,
     /// A body read as it arrived (T215) has been read, by a form or whole.
     taken: bool,
+    /// Of a body that a cancelled task was reading whole, what it had read.
+    begun: Vec<u8>,
+    /// Why such a body cannot be read whole, once that was tried.
+    unreadable: Option<i64>,
+    /// The answer is given: no one removes a temporary file made after it.
+    answered: bool,
     /// The temporary files of the request's form, removed once its answer
     /// is written, or its handler panicked or was cancelled (D205).
     temps: Vec<String>,
@@ -58,6 +64,9 @@ fn new_raw(request: Request, made: bool) -> Own<Holding<RawRequest>> {
         body: Vec::new(),
         later: None,
         taken: false,
+        begun: Vec::new(),
+        unreadable: None,
+        answered: false,
         temps: Vec::new(),
         refusal: 0,
     });
@@ -135,8 +144,9 @@ enum Failure {
 enum Source {
     /// Read before the handler ran, or made for `Http.test`.
     Memory { body: Vec<u8>, at: usize },
-    /// A multipart body read from the connection as the reader asks.
-    Stream,
+    /// A multipart body read from the connection as the reader asks, after
+    /// what a cancelled task had read of it.
+    Stream { begun: Vec<u8> },
 }
 
 enum Kind {
@@ -222,10 +232,11 @@ impl FormReader {
                 *at = end;
                 Ok((!piece.is_empty()).then_some(piece))
             }
-            Source::Stream => match super::stream_slot() {
+            Source::Stream { begun } if !begun.is_empty() => Ok(Some(std::mem::take(begun))),
+            Source::Stream { .. } => match super::stream_slot() {
                 Some(slot) => slot
                     .with(|stream| stream.read_body())
-                    .unwrap_or(Err(super::BodyStop::Closed)),
+                    .unwrap_or(Err(super::BodyStop::Cancelled)),
                 None => Err(super::BodyStop::Closed),
             },
         };
@@ -245,7 +256,8 @@ impl FormReader {
             Err(super::BodyStop::TimedOut) => {
                 self.failure = Some((Failure::TimedOut, String::new()));
             }
-            Err(super::BodyStop::Closed) => {
+            // The library unwinds a cancelled task.
+            Err(super::BodyStop::Closed | super::BodyStop::Cancelled) => {
                 self.failure = Some((Failure::Closed, String::new()));
             }
         }
@@ -313,7 +325,9 @@ pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Gated<FormReader>>
                             );
                         }
                         inner.taken = true;
-                        Source::Stream
+                        Source::Stream {
+                            begun: std::mem::take(&mut inner.begun),
+                        }
                     } else {
                         if inner.request.body.len() > max {
                             return FormReader::failed(Failure::TooLarge, String::new());
@@ -383,8 +397,10 @@ pub fn hex_http_form_failure(reader: &Arc<Gated<FormReader>>) -> i64 {
 
 /// Reads a body the server left for the handler (T215) whole, so
 /// `Http.Request.bytes` and `text` can give it: 0 once it is in the
-/// request, 1 when it is larger than `max` bytes, 2 when it cannot be
-/// read, 3 when a form read it already.
+/// request, 1 when it is larger than `max` bytes, 2 when the task was
+/// cancelled, 3 when a form read it already, 4 when the client went away
+/// before its end, 5 when it did not come in time, 6 when the answer is
+/// given, so that no one reads from the connection.
 #[abi]
 pub fn hex_http_body_load(raw: &Raw, max: i64) -> i64 {
     let max = usize::try_from(max).unwrap_or(0);
@@ -397,52 +413,69 @@ pub fn hex_http_body_load(raw: &Raw, max: i64) -> i64 {
     };
     let before = with(raw, |inner| {
         if !inner.request.streamed {
-            return Some(0);
+            return Err(0);
         }
-        std::mem::replace(&mut inner.taken, true).then_some(3)
+        match inner.unreadable {
+            Some(status) => Err(status),
+            None if inner.taken => Err(3),
+            None => Ok(std::mem::take(&mut inner.begun)),
+        }
     });
-    if let Some(status) = before {
-        return status;
-    }
-    let (status, body) = read_whole(max);
-    with(raw, |inner| {
-        inner.request.streamed = false;
-        inner.request.body = body;
+    let mut body = match before {
+        Ok(begun) => begun,
+        Err(status) => return status,
+    };
+    let status = read_whole(&mut body, max);
+    with(raw, |inner| match status {
+        0 => {
+            inner.request.streamed = false;
+            inner.request.body = body;
+        }
+        // The next that wants it goes on from here.
+        2 => inner.begun = body,
+        _ => inner.unreadable = Some(status),
     });
     status
 }
 
-/// The body the server left for the handler, with the status
-/// [`hex_http_body_load`] gives.
-fn read_whole(max: usize) -> (i64, Vec<u8>) {
+/// Reads the rest of the body the server left for the handler into `body`,
+/// which has its beginning; gives the status [`hex_http_body_load`] gives.
+fn read_whole(body: &mut Vec<u8>, max: usize) -> i64 {
     let Some(slot) = super::stream_slot() else {
-        return (2, Vec::new());
+        return 6;
     };
-    let mut body = Vec::new();
     loop {
         match slot.with(|stream| stream.read_body()) {
             Some(Ok(Some(piece))) => {
                 body.extend_from_slice(&piece);
                 if body.len() > max {
-                    return (1, Vec::new());
+                    return 1;
                 }
             }
-            Some(Ok(None)) => return (0, body),
-            _ => return (2, Vec::new()),
+            Some(Ok(None)) => return 0,
+            Some(Err(super::BodyStop::TimedOut)) => return 5,
+            Some(Err(super::BodyStop::Closed)) => return 4,
+            // Cancelled, or the stream of a request that has ended.
+            Some(Err(super::BodyStop::Cancelled)) => return 2,
+            None if crate::scope::cancelled() => return 2,
+            None => return 6,
         }
     }
 }
 
 /// Keeps `path`, a temporary file of the request's form, to be removed
 /// once its answer is written (D205); or gives `false` when no server read
-/// the request, so that nothing would remove the file.
+/// the request, or its answer is given, so that nothing would remove the
+/// file. Asked before the file is made and after, as the answer may be
+/// given in between.
 #[abi]
 pub fn hex_http_keeps_temp(raw: &Raw, path: &str) -> bool {
     with(raw, |inner| {
-        if !inner.made {
+        let keeps = !inner.made && !inner.answered;
+        if keeps && !inner.temps.iter().any(|kept| kept == path) {
             inner.temps.push(path.to_string());
         }
-        !inner.made
+        keeps
     })
 }
 
@@ -716,7 +749,10 @@ fn run(closure: &Shared, request: Request) -> Response {
         let finished = closure.run_with(raw.borrow().to_own());
         // The files of a form (D205): here, as a client that leaves cancels
         // the handler wherever it is, also as it removed them.
-        let temps = with(raw.held(), |inner| std::mem::take(&mut inner.temps));
+        let temps = with(raw.held(), |inner| {
+            inner.answered = true;
+            std::mem::take(&mut inner.temps)
+        });
         if !temps.is_empty() {
             crate::blocking::blocking_always(move || {
                 for path in temps {

@@ -25,7 +25,18 @@ const MS_PER_DAY: i64 = 86_400_000;
 
 fn zone() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();
-    ZONE.get_or_init(|| zone_of(std::env::var("TZ").ok().as_deref()))
+    static UTC: OnceLock<TimeZone> = OnceLock::new();
+    if let Some(zone) = ZONE.get() {
+        return zone;
+    }
+    let short = crate::system::short_of_descriptors();
+    let found = zone_of(std::env::var("TZ").ok().as_deref());
+    let utc = UTC.get_or_init(TimeZone::utc);
+    // Not found for want of a descriptor: looked for again the next time.
+    if found == *utc && (short || crate::system::short_of_descriptors()) {
+        return utc;
+    }
+    ZONE.get_or_init(|| found)
 }
 
 /// The time zone `TZ` names, as glibc and Node read it: a zone such as

@@ -284,20 +284,34 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
         .clone()
 }
 
+static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
+
 /// The system's root certificates, read once, as a blocking call; also for
-/// a task that is cancelled, which then stops at its next wait.
+/// a task that is cancelled, which then stops at its next wait. Read again
+/// the next time when they could not be read, as by a program that has too
+/// many files open at that moment.
 fn system_roots() -> Arc<RootCertStore> {
-    static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     if let Some(roots) = ROOTS.get() {
         return roots.clone();
     }
-    let roots = crate::blocking::blocking_always(|| {
+    let (roots, failed) = crate::blocking::blocking_always(|| {
         let mut store = RootCertStore::empty();
+        let short = crate::system::short_of_descriptors();
         let found = rustls_native_certs::load_native_certs();
+        let failed = !found.errors.is_empty()
+            && (short || found.certs.is_empty() || crate::system::short_of_descriptors());
         store.add_parsable_certificates(found.certs);
-        Arc::new(store)
+        (Arc::new(store), failed)
     });
+    if failed {
+        return roots;
+    }
     ROOTS.get_or_init(|| roots).clone()
+}
+
+/// Whether the system's root certificates have been read.
+pub(crate) fn knows_roots() -> bool {
+    ROOTS.get().is_some()
 }
 
 /// The certificates in a PEM text, or a message.

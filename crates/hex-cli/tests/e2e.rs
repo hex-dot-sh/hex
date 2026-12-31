@@ -17107,7 +17107,10 @@ fn server_sent_events_over_the_wire() {
     let body = |answer: &str| answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
 
     // Events as they come: the head first, then each event.
-    let mut events = Reading::get(port, "/events");
+    let mut events = Reading::open(
+        port,
+        "GET /events HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    );
     assert!(events.until("\r\n\r\n", 1), "{}", events.text());
     let first = events.text();
     assert!(first.starts_with("HTTP/1.1 200 OK\r\n"), "{first}");
@@ -36641,4 +36644,197 @@ pub let main = (_: array<string>): result<unit, Error.t> => {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn a_form_that_is_cut_or_read_late_loses_nothing() {
+    // Attack round 22 (D477): a multipart body of which a part came was read
+    // as an empty one, without a word, by the reader and by each one after
+    // it; and the temporary file of a form read after the answer stayed.
+    use std::io::{Read, Write};
+    let tmp = workdir("cutform_tmp");
+    let served = Served::start_with(
+        "cutform",
+        r#"let size = (req: Http.request): int => Bytes.length(Http.Request.bytes(req))
+let app = (tx: Channel.sender<Http.request>) =>
+  Http.router()
+  ->Http.post("/cut", req => {
+    Console.log(`cut: read ${size(req)} bytes`)
+    Ok(Http.text("saved"))
+  })
+  ->Http.post("/slow", req => {
+    let (limited, whole) = Task.both(
+      () => Task.timeout(~ms=200, () => size(req)),
+      () => {
+        Task.sleep(~ms=20)
+        size(req)
+      },
+    )
+    Ok(Http.text(`${limited} ${whole} ${size(req)}`))
+  })
+  ->Http.post("/later", req => {
+    let n = size(req)
+    tx->Channel.send(req)
+    Ok(Http.text(`${n}`))
+  })
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let (tx, rx) = Channel.bounded(10)
+  try Task.scope(s => {
+    s->Task.spawn(() => switch rx->Channel.receive {
+    | Some(req) => {
+        Task.sleep(~ms=100)
+        let form = Http.Request.formData(req)
+        Console.log(`later: ${form->Result.map(f => Form.files(f)->Array.map(x => x.size))}`)
+      }
+    | None => ()
+    })
+    Http.serve(app(tx), ~port)
+  })
+  Ok()
+}
+"#,
+        &[("TMPDIR", tmp.to_str().unwrap())],
+    );
+    let form = multipart(&[("docs", Some(("a", "a/b")), &vec![b'a'; 100_000])]);
+    let head = |path: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+             content-type: multipart/form-data; boundary=XyZ\r\ncontent-length: {}\r\n\r\n",
+            form.len()
+        )
+    };
+    // The client goes in the middle, and one whose rest comes after the time
+    // limit of one of two readers.
+    let half = form.len() / 2;
+    let mut cut = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+    cut.write_all(head("/cut").as_bytes()).unwrap();
+    cut.write_all(&form[..half]).unwrap();
+    drop(cut);
+    let mut slow = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+    slow.write_all(head("/slow").as_bytes()).unwrap();
+    slow.write_all(&form[..half]).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    slow.write_all(&form[half..]).unwrap();
+    let mut answer = String::new();
+    slow.read_to_string(&mut answer).unwrap();
+    let n = form.len();
+    assert!(
+        answer.ends_with(&format!("\r\n\r\nError(Timeout) {n} {n}")),
+        "{answer}"
+    );
+    let later = posted("/later", "multipart/form-data; boundary=XyZ", &form);
+    assert!(exchange(served.port, &later).ends_with(&format!("\n\n{n}")));
+    std::thread::sleep(Duration::from_millis(500));
+    let run = served.stop();
+    assert_eq!(run.stdout, "later: Ok([100000])\n", "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("request panicked").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("the client went away before"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_lives_through_how_it_is_started() {
+    // Attack round 22 (D477): arguments that are not UTF-8 were strings read
+    // past their end; what was printed without a standard output went into the
+    // first file opened; a file that may not grow, and a pipe whose reader has
+    // gone, ended the program, and so did the first wait of one that has all
+    // the files open that it may.
+    use std::os::unix::ffi::OsStrExt;
+    let dir = workdir("started");
+    let file = dir.join("started.hex");
+    let source = r#"let write = (path: string, first: string, rest: string): unit =>
+  switch Fs.openFile(path, ~mode=Write) {
+  | Ok(f) => {
+      let one = File.write(f, first)
+      Console.log("printed")
+      Console.error("an error")
+      Task.sleep(~ms=300)
+      Console.error(`${one} ${File.write(f, rest)}`)
+    }
+  | Error(e) => Console.error(`${e}`)
+  }
+let openAll = (): int => {
+  let mut held: array<Fs.file> = []
+  let mut more = true
+  while more {
+    switch Fs.openFile("/etc/hosts") {
+    | Ok(f) => held->Array.push(f)
+    | Error(_) => more = false
+    }
+  }
+  Task.sleep(~ms=1)
+  Array.length(held)
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let path = args->Array.at(1)->Option.getOr("")
+  switch args->Array.at(0)->Option.getOr("") {
+  | "write" => write(path, "one\n", "two\n")
+  | "large" => write(path, "one\n", String.repeat("x", 2_000_000))
+  | "open" => Console.log(openAll() > 10)
+  | other => Console.log((other, String.toUpperCase(other), String.length(other)))
+  }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    // Started by a shell, after `before`.
+    let sh = |before: &str, args: &str| {
+        let run = Command::new("sh")
+            .args(["-c", &format!("{before} exec ./started {args}")])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&run);
+        (run.status.code(), stdout, stderr)
+    };
+    for (bytes, printed) in [
+        (&b"caf\xe9"[..], "(\"caf\u{fffd}\", \"CAF\u{fffd}\", 6)\n"),
+        (&b"\xf0"[..], "(\"\u{fffd}\", \"\u{fffd}\", 3)\n"),
+    ] {
+        let run = Command::new(dir.join("started"))
+            .arg(std::ffi::OsStr::from_bytes(bytes))
+            .output()
+            .unwrap();
+        assert_eq!(text(&run), (printed.to_string(), String::new()));
+    }
+    let (status, _, stderr) = sh("exec 0<&- 1>&-;", "write data");
+    assert_eq!(
+        (status, stderr.as_str()),
+        (Some(0), "an error\nOk() Ok()\n")
+    );
+    let (status, stdout, _) = sh("exec 0<&- 2>&-;", "write more");
+    assert_eq!((status, stdout.as_str()), (Some(0), "printed\n"));
+    for name in ["data", "more"] {
+        let written = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(written, "one\ntwo\n");
+    }
+    let (status, stdout, stderr) = sh("ulimit -f 100;", "large large");
+    assert_eq!(
+        (status, stdout.as_str()),
+        (Some(0), "printed\n"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("File too large"), "{stderr}");
+    let (status, stdout, stderr) = sh("ulimit -n 64;", "open");
+    assert_eq!((status, stdout.as_str()), (Some(0), "true\n"), "{stderr}");
+    // `head` takes the first line and goes.
+    let (status, stdout, stderr) = sh("mkfifo pipe && { head -n 1 pipe & };", "write pipe");
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert!(stderr.contains("Broken pipe"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

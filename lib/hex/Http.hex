@@ -407,11 +407,12 @@ let formIsFile: formReader => bool
 let formPiece: formReader => bytes
 let formFailure: formReader => int
 // A form's body the server left unread, read whole for `bytes` and
-// `text`, at most so many bytes: 0 done, 1 too large, 2 unreadable, 3
-// read by a form already.
+// `text`, at most so many bytes: 0 done, 1 too large, 2 the task was
+// cancelled, 3 read by a form already, 4 the client went away, 5 not in
+// time, 6 the answer is given.
 let bodyLoad: (raw, int) => int
 // Whether a temporary file is removed once the request is answered: not
-// for a request that no server read.
+// for a request that no server read, or that has its answer.
 let keepsTemp: (raw, string) => bool
 // The status a refused body asks for (413, 415), recorded; 0 reads it.
 let refusal: (raw, int) => int
@@ -2255,7 +2256,8 @@ pub(package) let withHeader = (
 /** Reading a request, and making one for `Http.test`. */
 pub module Request = {
   // A form's body that the server left for the handler (T215) is read
-  // whole first, up to the server's limit of 1 MB.
+  // whole first, up to the server's limit of 1 MB. One that did not come
+  // whole is no body: `""` would pass for one that the client sent (D477).
   let loaded = (req: request, caller: string): unit =>
     switch bodyLoad(req.raw, 1048576) {
     | 1 =>
@@ -2266,11 +2268,18 @@ pub module Request = {
       panic(
         `Http.Request.${caller}: Http.Request.formData read this multipart body as it arrived, so it is gone; read the form or the body, not both`,
       )
+    | 2 => stop()
+    | 4 => panic(`Http.Request.${caller}: the client went away before the whole body had come`)
+    | 5 => panic(`Http.Request.${caller}: the whole body did not come in time`)
+    | 6 =>
+      panic(
+        `Http.Request.${caller}: the request has its answer, and its multipart body was not read before`,
+      )
     | _ => ()
     }
 
   /**
-  `json(req)` returns the request's body as JSON, or `InvalidJson`.
+  `json(req)` returns the request's body as JSON, read as by `bytes`, or `InvalidJson`.
 
   ## Examples
 
@@ -2288,7 +2297,7 @@ pub module Request = {
   }
 
   /**
-  `bytes(req)` returns the request's body.
+  `bytes(req)` returns the request's body. A multipart one is read here, up to 1 MB; a larger one, or one that does not come whole, panics (`formData` gives an error).
 
   ## Examples
 
@@ -2305,7 +2314,7 @@ pub module Request = {
   }
 
   /**
-  `text(req)` returns the request's body as text; bytes that are not UTF-8 read as U+FFFD.
+  `text(req)` returns the request's body as text, read as by `bytes`; bytes that are not UTF-8 read as U+FFFD.
 
   ## Examples
 
@@ -2487,6 +2496,12 @@ pub module Request = {
               | Ok(file) => file
               | Error(e) => return Error(Io(`${e}`))
               }
+              // The request may have had its answer meanwhile.
+              if !keepsTemp(req.raw, path) {
+                let _ = Fs.remove(path)
+                spills = false
+                continue
+              }
               switch File.writeBytes(file, Bytes.concat(pieces)) {
               | Ok() => ()
               | Error(e) => return Error(Io(`${e}`))
@@ -2519,14 +2534,17 @@ pub module Request = {
         // Closes the temporary file.
         disk = None
       }
-      | _ =>
-        return switch formFailure(reader) {
+      | _ => {
+        let failure = formFailure(reader)
+        if failure == 5 && cancelled() { stop() }
+        return switch failure {
         | 1 => refused(req, 415, UnsupportedMediaType(formText(reader, 3)))
         | 2 => refused(req, 413, BodyTooLarge(maxBytes))
         | 4 => Error(ReadTimeout)
         | 5 => Error(ConnectionClosed)
         | _ => Error(InvalidForm(formText(reader, 3)))
         }
+      }
       }
     }
     Ok(form)

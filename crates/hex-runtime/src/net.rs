@@ -27,6 +27,7 @@ use mio::Interest;
 use crate::gate::Gate;
 use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::system::make_socket;
 use crate::task::charge_io;
 use crate::unwind::take_failure;
 use crate::value::{
@@ -222,12 +223,21 @@ fn resolve(host: &str, port: u16, deadline: Option<Instant>) -> Option<Vec<Socke
 
 /// A listening TCP server, or the empty one a failed `listen` gives.
 pub struct Server {
-    // Dropped first: the reactor stops reporting before the socket closes.
     registration: Option<Registration>,
     listener: Option<TcpListener>,
     local: Option<SocketAddr>,
     /// Held by the task that accepts, see [`accept_in_turn`].
     turn: Gate,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // The reactor stops reporting before the socket closes.
+        drop(self.registration.take());
+        if let Some(listener) = self.listener.take() {
+            crate::system::close_listener(listener);
+        }
+    }
 }
 
 /// A TCP connection, or the empty one a failed call gives.
@@ -325,7 +335,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
         let Some(addrs) = resolve(host, port, None) else {
             return empty();
         };
-        TcpListener::bind(addrs[0])
+        make_socket(|| TcpListener::bind(addrs[0]))
     };
     let place = if host.is_empty() {
         format!(":::{port}")
@@ -397,7 +407,7 @@ fn accept_one(
     listener: &TcpListener,
     registration: &Registration,
 ) -> Result<Option<Socket>, Wait> {
-    let accepted = accept_in_turn(turn, registration, || listener.accept())?;
+    let accepted = accept_in_turn(turn, registration, || make_socket(|| listener.accept()))?;
     Ok(accepted.and_then(|(stream, _)| Socket::open(stream).ok()))
 }
 
@@ -670,7 +680,7 @@ pub(crate) fn connect_one(
         record("connect", &error, &shown(&addr));
         None
     };
-    let stream = TcpStream::connect(addr).map_err(fail)?;
+    let stream = make_socket(|| TcpStream::connect(addr)).map_err(fail)?;
     let mut socket = Socket::open(stream).map_err(fail)?;
     let (peer, local) = {
         let registration = socket.registration.as_ref().expect("an open socket");
@@ -898,7 +908,7 @@ impl Datagram {
             set_last(OTHER, format!("{call} ERR_SOCKET_ALREADY_BOUND"));
             return None;
         }
-        let made = UdpSocket::bind(addr).and_then(|mut socket| {
+        let made = make_socket(|| UdpSocket::bind(addr)).and_then(|mut socket| {
             let registration = register(&mut socket, Interest::READABLE | Interest::WRITABLE)?;
             Ok((socket, registration))
         });

@@ -101,6 +101,12 @@ pub fn hex_fs_read(path: &str) -> Own<Text> {
     }
 }
 
+fn write(path: &str, content: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    crate::system::will_write(&file);
+    std::io::Write::write_all(&mut file, content)
+}
+
 /// Writes `content` to the file at `path`, created or replaced; the
 /// outcome goes to [`hex_fs_status`]. The write is a blocking call.
 #[abi]
@@ -109,7 +115,7 @@ pub fn hex_fs_write(path: &str, content: &str) {
         Some(memory) => memory.write(path, content.as_bytes()),
         None => {
             let (path, content) = (path.to_string(), content.as_bytes().to_vec());
-            blocking_io(move || crate::dir::past_links(|| std::fs::write(&path, &content)))
+            blocking_io(move || crate::dir::past_links(|| write(&path, &content)))
         }
     };
     record(path, written);
@@ -138,7 +144,7 @@ pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
         Some(memory) => memory.write(path, content),
         None => {
             let (path, content) = (path.to_string(), content.to_vec());
-            blocking_io(move || crate::dir::past_links(|| std::fs::write(&path, &content)))
+            blocking_io(move || crate::dir::past_links(|| write(&path, &content)))
         }
     };
     written.map(|()| len).map_err(|e| failure(path, &e))

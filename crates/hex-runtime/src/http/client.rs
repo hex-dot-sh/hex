@@ -352,7 +352,10 @@ fn client_config() -> Result<Arc<rustls::ClientConfig>, ()> {
     }
     let alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     match crate::tls::client_config("", alpn, true) {
-        Ok(config) => Ok(CONFIG.get_or_init(|| Arc::new(config)).clone()),
+        Ok(config) if crate::tls::knows_roots() => {
+            Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
+        }
+        Ok(config) => Ok(Arc::new(config)),
         Err(message) => {
             set_last(crate::tls::INVALID, message);
             Err(())

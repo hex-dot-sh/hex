@@ -148,6 +148,9 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
             if mode == REGULAR && !file.metadata()?.is_file() {
                 return Err(ErrorKind::NotFound.into());
             }
+            if !matches!(mode, REGULAR | READ) {
+                crate::system::will_write(&file);
+            }
             Ok(file)
         })
     };

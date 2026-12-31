@@ -14,8 +14,6 @@ use super::{NOT_FOUND, OTHER, PERMISSION_DENIED};
 use crate::net::wait_for;
 use crate::reactor::{register, Registration, Wait};
 use crate::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "macos")]
-use crate::sync::statics;
 use crate::sync::Mutex;
 use crate::task::Waker;
 
@@ -299,6 +297,7 @@ impl Real {
         // A child that closed its stdin is `EPIPE` for a write, as in Node,
         // not the end of this program.
         crate::system::ignore_sigpipe();
+        crate::system::remember_children();
         #[cfg(target_os = "macos")]
         let mut command = {
             let path = env.as_ref().map(|env| {
@@ -349,19 +348,7 @@ impl Real {
             command.env_clear();
             command.envs(env);
         }
-        // On macOS a pipe is made first and closed on `exec` next, so another
-        // child started between the two would keep it open: that of a program
-        // that reads its stdin to the end, which would then never come.
-        #[cfg(target_os = "macos")]
-        let one_at_a_time = {
-            statics! {
-                static STARTING: Mutex<()> = Mutex::new(());
-            }
-            lock(&STARTING)
-        };
-        let started = command.spawn();
-        #[cfg(target_os = "macos")]
-        drop(one_at_a_time);
+        let started = crate::system::start_child(|| command.spawn());
         let mut child = match started {
             Ok(child) => child,
             Err(e) => {

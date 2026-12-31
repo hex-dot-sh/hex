@@ -348,6 +348,25 @@ impl AsyncWrite for Io {
 /// The most streams a client may have open on one connection.
 const MAX_STREAMS: u32 = 256;
 
+/// How many streams that this side ended, by an answer before the end of the
+/// request or by leaving a `fetch`, are remembered, and for how long. What
+/// still comes for one is passed over (D477).
+const REMEMBERED: usize = 1000;
+const REMEMBERED_FOR: Duration = Duration::from_secs(30);
+
+/// How many frames may come for streams that are forgotten, in the life of a
+/// connection. Each is answered with a reset, which waits in memory while
+/// the peer does not read; `h2` ends the connection past this, with all its
+/// streams, and its own 1,024 is soon reached on one that lives long.
+const MOST_LATE: usize = 20_000;
+
+/// What small frames of data may cost before the connection ends: 256 bytes
+/// each, less their own. `h2` gives it back when the program reads them, but
+/// never for a stream that this side ended, and by itself it allows 128 of
+/// them: an upload that writes line by line, or events that come while the
+/// program works on one, has more on the way.
+const SMALL_FRAMES: usize = MOST_LATE * 256;
+
 /// The headers of HTTP/1.1 that HTTP/2 does without (RFC 9113 §8.2.2).
 const CONNECTION_SPECIFIC: &[&str] = &[
     "connection",
@@ -396,7 +415,13 @@ pub(super) fn serve(
     let mut builder = h2::server::Builder::new();
     builder
         .max_header_list_size(u32::try_from(limits.header_bytes).unwrap_or(u32::MAX))
-        .max_concurrent_streams(MAX_STREAMS);
+        .max_concurrent_streams(MAX_STREAMS)
+        // A client may reset as many as it may open before one is taken.
+        .max_pending_accept_reset_streams(MAX_STREAMS as usize)
+        .max_concurrent_reset_streams(REMEMBERED)
+        .reset_stream_duration(REMEMBERED_FOR)
+        .max_local_error_reset_streams(Some(MOST_LATE))
+        .data_frame_budget(SMALL_FRAMES);
     let deadline = Instant::now() + limits.header_time;
     let mut handshake = std::pin::pin!(builder.handshake::<_, Bytes>(io));
     let mut done = (state.idle).run(|| block_on(handshake.as_mut(), Some(deadline)));
@@ -783,8 +808,15 @@ fn respond_to(
     } else {
         (Some(body), None)
     };
+    // As over HTTP/1.1, before any of it has come.
+    let announced = (head.headers.get(http::header::CONTENT_LENGTH))
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let too_large = unread.is_none() && announced.is_some_and(|n| n > limit as u64);
     let read = block_on(
         async move {
+            if too_large {
+                return Ok(None);
+            }
             let mut data = Vec::new();
             let Some(body) = body.as_mut() else {
                 return Ok(Some(data));
@@ -965,10 +997,11 @@ impl super::Stream for Chunks {
                 self.unread = None;
                 Err(super::BodyStop::TimedOut)
             }
-            Run::Done(Some(Err(_))) | Run::Cancelled => {
+            Run::Done(Some(Err(_))) => {
                 self.unread = None;
                 Err(super::BodyStop::Closed)
             }
+            Run::Cancelled => Err(super::BodyStop::Cancelled),
         }
     }
 
@@ -1166,7 +1199,15 @@ impl Client {
     ) -> Option<Arc<Client>> {
         let registration = Arc::new(registration);
         let io = Io::new(stream, registration.clone(), Some(tls), Vec::new());
-        let handshake = block_on(h2::client::handshake(io), deadline);
+        // Every `fetch` to a host shares the connection, so what one that was
+        // cancelled leaves behind may not end it for the others.
+        let mut builder = h2::client::Builder::new();
+        builder
+            .max_concurrent_reset_streams(REMEMBERED)
+            .reset_stream_duration(REMEMBERED_FOR)
+            .max_local_error_reset_streams(Some(MOST_LATE))
+            .data_frame_budget(SMALL_FRAMES);
+        let handshake = block_on(builder.handshake::<_, Bytes>(io), deadline);
         registration.forget_waiters();
         match handshake {
             Run::Done(Ok((send, connection))) => Some(Arc::new(Client {
@@ -2350,6 +2391,71 @@ mod tests {
             drop(leave);
             let free = || crate::conns::open_now() == 0;
             assert!(within(Duration::from_secs(5), free), "the place is taken");
+        });
+    }
+
+    #[test]
+    fn a_connection_outlives_many_uploads_answered_early() {
+        // The rest of an upload whose answer came first is for a stream that
+        // has ended. `h2` allowed 1,024 frames of the kind in the life of a
+        // connection, which a proxy keeps for days (D477).
+        use std::io::{Read, Write};
+        let frame = |kind: u8, flags: u8, stream: u32, payload: &[u8]| {
+            let mut out = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+            out.extend([kind, flags]);
+            out.extend(stream.to_be_bytes());
+            out.extend(payload);
+            out
+        };
+        // `:method`, `:scheme https`, `:path /`, `:authority x`.
+        let head = |method: u8| vec![method, 0x87, 0x84, 0x41, 1, b'x'];
+        let mut upload = head(0x83);
+        upload.extend(b"\x00\x0ccontent-type\x1fmultipart/form-data; boundary=x");
+        let handler: Handler = Arc::new(|_| Response::text(200, "ok"));
+        serve(handler, move |port, _| {
+            let config = crate::tls::client_config(CA, vec![b"h2".to_vec()], true).unwrap();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+            let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            (socket.set_read_timeout(Some(Duration::from_secs(20)))).unwrap();
+            let mut wire = rustls::StreamOwned::new(conn, socket);
+            wire.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").unwrap();
+            wire.write_all(&frame(4, 0, 0, &[])).unwrap();
+            // Reads until `stream` has ended, and gives its body.
+            let ended =
+                |wire: &mut rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>,
+                 stream: u32| {
+                    let mut body: Vec<u8> = Vec::new();
+                    loop {
+                        let mut head = [0; 9];
+                        wire.read_exact(&mut head).unwrap();
+                        let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                        let mut payload = vec![0; length as usize];
+                        wire.read_exact(&mut payload).unwrap();
+                        let of = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+                        let text = String::from_utf8_lossy(&payload);
+                        assert_ne!(head[3], 7, "goodbye at stream {stream}: {text}");
+                        if of != stream {
+                            continue;
+                        }
+                        if head[3] == 0 {
+                            body.extend(&payload);
+                        }
+                        if head[3] == 3 || head[4] & 1 == 1 {
+                            return body;
+                        }
+                    }
+                };
+            for upload_nr in 0..2500 {
+                let stream = 2 * upload_nr + 1;
+                wire.write_all(&frame(1, 4, stream, &upload)).unwrap();
+                assert!(wire.flush().is_ok());
+                ended(&mut wire, stream);
+                wire.write_all(&frame(0, 0, stream, &[b'a'; 100])).unwrap();
+                wire.write_all(&frame(0, 1, stream, &[b'b'; 100])).unwrap();
+            }
+            wire.write_all(&frame(1, 5, 5001, &head(0x82))).unwrap();
+            assert_eq!(ended(&mut wire, 5001), b"ok");
         });
     }
 

@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use hex_runtime::task::{
     header_field, header_of, hex_preempt, kept_stacks, spawn, yield_now, Local, Stack, TaskHeader,
-    BUDGET, BUDGET_AT, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR, STACK_SIZE,
+    BUDGET_AT, FIRST_BUDGET, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR,
+    STACK_SIZE,
 };
 
 #[test]
@@ -35,7 +36,7 @@ fn the_region_is_aligned_so_code_finds_its_header() {
     assert_eq!(header_of(stack.top() as usize - 1), stack.header());
     assert_eq!(header_of(stack.limit() as usize), stack.header());
     // SAFETY: the header of a live stack.
-    assert_eq!(unsafe { (*stack.header()).budget }, BUDGET);
+    assert_eq!(unsafe { (*stack.header()).budget }, FIRST_BUDGET);
     // What compiled code reads: the region's last byte, then back.
     let last = (stack.limit() as usize) | (STACK_ALIGN - 1);
     let budget = (last as isize + header_field(BUDGET_AT) as isize) as usize;
@@ -72,7 +73,7 @@ fn preempt_refills_the_budget_and_lets_others_run() {
                 // SAFETY: as above.
                 let budget = unsafe { (*header).budget };
                 busy.borrow_mut()
-                    .push(format!("busy{round}:{}", budget == BUDGET));
+                    .push(format!("busy{round}:{}", budget >= FIRST_BUDGET));
             }
         })
         .unwrap();
@@ -334,7 +335,7 @@ fn a_finished_tasks_stack_is_used_again_with_a_fresh_header() {
                     && (*header).scope.is_null()
                     && (*header).arena.is_null()
                     && (*header).arena_tag == 0
-                    && (*header).budget > BUDGET - 100
+                    && (*header).budget > FIRST_BUDGET - 100
             };
             out.set(Some((header as usize, fresh)));
         })

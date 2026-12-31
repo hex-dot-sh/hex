@@ -14601,3 +14601,57 @@ dijawab D377 (`0.1.0-pre.1`).
   - **C:** dibiarkan.
 - **Status:** nomor 1 dibuat, menunggu tinjauan Damaera; belum di `main`.
   Nomor 2 terbuka.
+
+## [2026-12-31] D477. Runtime: yang hilang, tertahan atau berhenti karena keadaan di luar program
+- **Konteks:** temuan putaran kedua puluh dua di runtime, semuanya sudah ada
+  sejak lama.
+- **Yang dibuat:**
+  1. Body multipart yang tidak datang utuh bukan lagi body kosong.
+     `Http.Request.bytes`, `text` dan `json` panic kalau client pergi, terlalu
+     lama, atau jawabannya sudah dikirim. Kalau satu pembaca dibatalkan
+     (`Task.timeout`), pembaca lain tetap mendapat body utuh.
+  2. File sementara dari form yang dibaca setelah jawaban dikirim dihapus.
+  3. Task yang bekerja terus tidak lagi menahan task lain. Gilirannya
+     berakhir setelah kira-kira 10 ms, dan sesudah itu ia mengantre di antrean
+     bersama. Dulu, dengan task sibuk sebanyak worker, sebuah server tidak
+     menjawab siapa pun.
+  4. Di macOS program lain yang dijalankan tidak lagi mewarisi socket.
+  5. Batas ukuran file (`ulimit -f`), named pipe yang pembacanya sudah pergi,
+     dan descriptor yang habis sebelum `Task.sleep` pertama tidak lagi
+     mengakhiri program.
+  6. Program yang dimulai tanpa stdin, stdout atau stderr mendapat
+     `/dev/null`. Dulu isi `Console.log` masuk ke file pertama yang dibuka.
+  7. Argumen `main` yang bukan UTF-8 dibaca dengan U+FFFD, seperti `Env.get`.
+  8. HTTP/2: `h2` mengakhiri koneksi beserta semua stream-nya setelah 1.024
+     frame untuk stream yang sudah selesai, atau 128 frame kecil yang belum
+     dibaca. Batasnya sekarang 20.000 untuk keduanya, dan stream yang
+     dibatalkan diingat 30 detik. Batas itu ada supaya satu client tidak
+     menghabiskan memori: paling banyak kira-kira 5 MB per koneksi.
+     `content-length` di atas batas dijawab 413 saat itu juga.
+  9. Sertifikat dan zona waktu yang gagal dibaca karena descriptor habis
+     dibaca lagi lain kali. `Process.run` di Linux benar juga kalau program
+     dimulai dengan `SIGCHLD` diabaikan.
+- **Batas yang tersisa:** port server yang baru berhenti kadang masih terpakai
+  sesaat di macOS kalau pada saat yang sama program lain dijalankan (0,4%,
+  dulu 17%).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D478. Crate native: struct tanpa nama field, dan `exit` saat Hex mencetak
+- **Konteks:** temuan putaran kedua puluh dua di jembatan ke crate Rust.
+- **Yang dibuat:**
+  1. `#[opaque]` pada struct tanpa nama field (`struct Texts(Vec<String>)`)
+     yang tidak dibaca `hex build` sekarang ditolak, seperti struct lain
+     (D469). Dulu Hex bisa memakainya sebagai tipe lain yang bernama sama,
+     atau sebagai `bytes`.
+  2. `exit` yang dipanggil sebuah crate saat Hex masih mencetak selalu
+     mengakhiri program. Task yang mencetak berhenti, dan sisa keluaran
+     ditunggu selama masih ada yang membacanya; kalau dua detik tidak ada yang
+     membaca, program berakhir tanpa sisanya. Ini mengubah D475 nomor 3, yang
+     menunggu tanpa batas.
+  3. `&Permutation` dan nama lain yang berisi `mut` diterima, fungsi ekspor
+     berawalan huruf besar ditolak dengan pesan, dan paket yang juga menjadi
+     crate-nya sendiri tetap bisa memakai pustaka siap pakainya.
+- **Yang tidak diubah:** objek C yang hanya berisi fungsi awal
+  (`+whole-archive`) tidak ikut ditautkan, dan `Http.serve` mengganti penangan
+  `SIGTERM` milik crate.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

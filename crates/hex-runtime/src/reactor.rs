@@ -94,12 +94,37 @@ statics! {
     static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
 }
 
+/// What the reactor takes from the system.
+type Parts = (Poll, Registry, mio::Waker);
+
+fn parts() -> io::Result<Parts> {
+    let poll = Poll::new()?;
+    let registry = poll.registry().try_clone()?;
+    let wake = mio::Waker::new(poll.registry(), WAKE)?;
+    Ok((poll, registry, wake))
+}
+
+/// [`parts`] as [`prepare`] made them, until the reactor starts.
+#[cfg(not(feature = "loom"))]
+static PREPARED: std::sync::Mutex<Option<Parts>> = std::sync::Mutex::new(None);
+
+/// Has what the reactor needs before the program opens anything: one that has
+/// all the files open that it may could else not wait, and `Task.sleep` has
+/// no way to say so. The thread starts when something waits.
+#[cfg(not(feature = "loom"))]
+pub fn prepare() {
+    *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = parts().ok();
+}
+
 /// The reactor, started the first time.
 fn reactor() -> &'static Reactor {
     REACTOR.get_or_init(|| {
-        let poll = Poll::new().expect("the system's poll is available");
-        let registry = poll.registry().try_clone().expect("a poll registry");
-        let wake = mio::Waker::new(poll.registry(), WAKE).expect("a poll waker");
+        #[cfg(not(feature = "loom"))]
+        let prepared = PREPARED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        #[cfg(feature = "loom")]
+        let prepared: Option<Parts> = None;
+        let made = prepared.map_or_else(parts, Ok);
+        let (poll, registry, wake) = made.unwrap_or_else(|e| cannot("wait for events", &e));
         start(poll);
         Reactor {
             registry,
@@ -122,7 +147,13 @@ fn start(poll: Poll) {
     std::thread::Builder::new()
         .name("hex-reactor".to_string())
         .spawn(move || run(poll))
-        .expect("the reactor thread starts");
+        .unwrap_or_else(|e| cannot("start the thread that waits for events", &e));
+}
+
+/// Ends the program, as when the scheduler cannot start.
+fn cannot<T>(what: &str, e: &io::Error) -> T {
+    crate::io::write_stderr(format!("hex: cannot {what}: {e}\n").as_bytes());
+    std::process::exit(1)
 }
 
 #[cfg(feature = "loom")]

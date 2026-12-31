@@ -9,7 +9,10 @@
 //! steals from another worker's, then sleeps until a task is queued.
 //! Every [`INJECTOR_EVERY`]th time it looks at the injector first, as Go
 //! does, so woken tasks run even while the tasks of its own deque keep
-//! yielding (T69). [`run`] returns when every task has finished.
+//! yielding (T69). A task whose budget is spent goes to the injector, behind
+//! the tasks that were woken meanwhile: in the deque of a worker that has no
+//! other, it would run again and again before them (D477). [`run`] returns
+//! when every task has finished.
 //!
 //! A slot holds one task, which only its worker runs: a task that wakes
 //! another and then waits, as one end of a channel or the holder of a
@@ -657,7 +660,12 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
             }
             _ => {
                 settle_yielded(task_ref);
-                push_local(task);
+                // SAFETY: the task switched back, so nothing runs on it now.
+                if std::mem::take(unsafe { &mut (*task).turn.spent }) {
+                    shared.inject(task);
+                } else {
+                    push_local(task);
+                }
             }
         }
     }
