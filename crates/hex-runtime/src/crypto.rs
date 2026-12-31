@@ -13,7 +13,6 @@
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
-use aws_lc_rs::rand::SecureRandom;
 use aws_lc_rs::{aead, digest, hmac, pbkdf2, signature};
 
 use crate::value::{
@@ -84,7 +83,7 @@ impl Seeded {
 fn fill(out: &mut [u8]) {
     if let Some(seeded) = crate::scope::context::<Seeded>() {
         seeded.fill(out);
-    } else if aws_lc_rs::rand::SystemRandom::new().fill(out).is_err() {
+    } else if getrandom::fill(out).is_err() {
         // The system has no random source; nothing secure can go on.
         crate::panic::panic_message("the system random source failed", None);
     }

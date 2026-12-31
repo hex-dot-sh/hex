@@ -1270,6 +1270,36 @@ fn several_at_once_in_a_new_checkout() {
     }
 }
 
+#[test]
+fn two_generates_at_once_write_one_migration() {
+    // Each read the snapshot before the other had written its own: two
+    // migrations with one number, of which a database then ran both.
+    let dir = TempDir::new("generate_twice");
+    let one = tables(&[("t", "@primary id: int")]);
+    package(dir.path(), "app", &[("src/tables.hex", &one)]);
+    let started: Vec<_> = (0..4)
+        .map(|n| {
+            Command::new(env!("CARGO_BIN_EXE_hex"))
+                .args(["db", "generate", "--name", &format!("by_{n}")])
+                .current_dir(dir.path())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("hex runs")
+        })
+        .collect();
+    for one in started {
+        let out = one.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    }
+    let written = std::fs::read_dir(dir.path().join("migrations/main")).unwrap();
+    let names: Vec<_> = written
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".sql"))
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+}
+
 /// The tables of a client's database in T228: the first version, and the
 /// second with a column added.
 const CLIENT_V1: &str = r#"@deriving(Query.Table)

@@ -40,6 +40,9 @@ serde = "1"
 # (T121, D85); TLS uses it too, for its post-quantum key exchange, which
 # `ring` does not have (D83, D465). Its C and assembly are built with `cc`.
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+# Random bytes for `Crypto` and all that is made of them, from the system:
+# the generator of `aws-lc` first gathers its own, for 22 ms (D480).
+getrandom = "0.4"
 # `Tls`, and HTTPS in `Http` (T122, T123, D83): rustls on aws-lc-rs, with
 # the system's root certificates. `prefer-post-quantum` puts
 # X25519MLKEM768 first (D465).

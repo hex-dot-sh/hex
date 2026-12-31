@@ -14829,12 +14829,15 @@ dijawab D377 (`0.1.0-pre.1`).
       kept". Berlaku di `hex db migrate` dan `Query.migrate`.
   14. `hex db migrate` memeriksa riwayat dan catatan `hex db push` lagi di
       dalam transaksinya, seperti `hex db push` di D479 nomor 10.
+  15. Dua `hex db generate` bersamaan di satu paket berjalan bergantian. Dulu
+      keduanya bisa menulis migrasi bernomor sama.
+- **`Crypto`:** byte acak diambil langsung dari sistem lewat crate kecil
+  `getrandom`. Sejak `aws-lc` (D465), yang pertama di setiap proses makan
+  22 ms, karena pustaka itu mengumpulkan keacakannya sendiri dulu. TLS tetap
+  memakai milik `aws-lc`.
 - **Batas yang diketahui:**
   - Statement yang disimpan sebelum sebuah kolom diperlebar masih memakai tipe
     lama sampai satu menit.
   - Koneksi menganggur yang diputus server menggagalkan satu statement.
-  - Dua `hex db generate` bersamaan di satu folder bisa saling menimpa.
   - Password Postgres di luar ASCII tidak dinormalkan (SASLprep).
-  - Byte acak pertama dari `Crypto` makan sekitar 24 ms sekali per proses
-    sejak `aws-lc` (D465), diukur di build debug.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

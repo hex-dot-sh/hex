@@ -954,10 +954,30 @@ fn label(diff: &Diff, first: bool) -> String {
     out
 }
 
+/// Waits until no other `hex db generate` writes migrations of this package,
+/// and keeps others waiting while it is held. `None` where the file system
+/// has no locks, or gives no file.
+fn only_one() -> Option<std::fs::File> {
+    let dir = Path::new("target").join("db");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::File::create(dir.join("generate.lock")).ok()?;
+    if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+        eprintln!("hex db: waiting for another `hex db generate` in this package");
+        file.lock().ok()?;
+    }
+    Some(file)
+}
+
 fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
     let schemas = package.chosen(options)?;
     package.warn_unlisted();
     let mut changed = Vec::new();
+    // From the snapshot that is read to the one that is written: two at once
+    // gave two migrations one number, and one of the two snapshots was lost.
+    let _alone = match options.check {
+        true => None,
+        false => only_one(),
+    };
     for schema in schemas {
         let dir = folder(schema);
         let old = read_snapshot(&dir, schema)?;
