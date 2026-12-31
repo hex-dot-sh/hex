@@ -667,7 +667,8 @@ pub module Rsa = {
   n->Bytes.writeUInt8(127, 1)
   Crypto.Rsa.publicKey(~n, ~e)->Result.isError == true
   Crypto.Rsa.legacyPublicKey(~n, ~e)->Result.isOk == true
-  Crypto.Rsa.legacyPublicKey(~n=Bytes.slice(n, 1, 128), ~e)->Result.isError == true
+  let short = Bytes.slice(n, 1, 128)
+  Crypto.Rsa.legacyPublicKey(~n=short, ~e)->Result.isError == true
   ```
   */
   pub let legacyPublicKey = (

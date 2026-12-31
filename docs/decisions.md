@@ -13436,4 +13436,4 @@ dijawab D377 (`0.1.0-pre.1`).
     tiba tanpa menunggu.
 - **Yang perlu diingat:** kalau `ring` diganti `aws-lc-rs`, dukungan RSA 1024
   bit perlu dicek; `rsa_verifies_a_key_of_1024_bits` menjaganya.
-- **Status:** dibuat di branch `feat/smtp-server-support`, belum ditinjau.
+- **Status:** dibuat; digabung ke `main` lokal 2026-12-31, belum di-push.
