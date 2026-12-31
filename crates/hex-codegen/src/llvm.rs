@@ -561,6 +561,28 @@ impl<'ctx> Gen<'ctx> {
         types.iter().map(&mut carry).collect()
     }
 
+    /// What a Hex function takes for `params`. On x86-64 a 128-bit integer
+    /// is two of 64: on the stack LLVM aligns a whole one to 16 bytes, and
+    /// where that leaves a gap, a caller and a function of `tailcc` differ
+    /// in how much the function gives back when it returns.
+    fn taken(&self, params: &[Ty]) -> Vec<Ty> {
+        let half = Ty::Int {
+            bits: 64,
+            signed: false,
+        };
+        (params.iter())
+            .flat_map(|ty| match self.halves(*ty) {
+                true => vec![half; 2],
+                false => vec![*ty],
+            })
+            .collect()
+    }
+
+    /// Whether [`Gen::taken`] makes two of a parameter of type `ty`.
+    fn halves(&self, ty: Ty) -> bool {
+        self.arch == Arch::X86_64 && matches!(ty, Ty::Int { bits: 128, .. })
+    }
+
     fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
         self.fn_type_parts(params, ret, &[])
     }
@@ -648,14 +670,16 @@ impl<'ctx> Gen<'ctx> {
         linkage: Linkage,
     ) -> FunctionValue<'ctx> {
         let function = &program.functions[index];
-        let params: Vec<Ty> = function
+        let mut taken: Vec<Ty> = function
             .params
             .iter()
             .map(|p| function.vars[p.0 as usize])
             .collect();
-        let mut taken = params.clone();
         if let Some(room) = units.room.as_ref().filter(|_| function.conv == Conv::Hex) {
             fill(&mut taken, room.for_function(index));
+        }
+        if function.conv == Conv::Hex {
+            taken = self.taken(&taken);
         }
         let fn_type = self.fn_type_parts(&taken, function.ret, &function.parts);
         let name = &units.symbols[index];
@@ -671,7 +695,7 @@ impl<'ctx> Gen<'ctx> {
             value.set_call_conventions(TAILCC);
             // Only these: what the runtime calls takes what the
             // runtime gives it.
-            let objects = (params.iter())
+            let objects = (taken.iter())
                 .filter(|ty| self.ty(**ty).is_some())
                 .enumerate()
                 .filter(|(_, ty)| **ty == Ty::Obj);
@@ -1039,12 +1063,17 @@ impl<'ctx> Gen<'ctx> {
         }
         let mut params = value.get_param_iter();
         for p in &function.params {
-            if let Some((slot, _)) = vars[p.0 as usize] {
-                let param = params.next().expect("a parameter per value");
-                builder
-                    .build_store(slot, param)
-                    .map_err(|e| e.to_string())?;
+            let Some((slot, whole)) = vars[p.0 as usize] else {
+                continue;
+            };
+            let mut next = || params.next().expect("a parameter per value");
+            let mut param = next();
+            if function.conv == Conv::Hex && self.halves(function.vars[p.0 as usize]) {
+                param = joined(&builder, whole.into_int_type(), param, next())?.into();
             }
+            builder
+                .build_store(slot, param)
+                .map_err(|e| e.to_string())?;
         }
         let mut emit = Emit {
             gen: self,
@@ -1509,6 +1538,28 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
+    /// `args` as [`Gen::taken`] has their types on x86-64.
+    fn in_halves(&self, args: &[BasicValueEnum<'ctx>]) -> Result<Vec<BasicValueEnum<'ctx>>> {
+        let half = self.gen.i64();
+        let mut all = Vec::with_capacity(args.len());
+        for arg in args {
+            if !is_128_bits(arg.get_type()) {
+                all.push(*arg);
+                continue;
+            }
+            let whole = arg.into_int_value();
+            let by = whole.get_type().const_int(64, false);
+            let high = (self.builder)
+                .build_right_shift(whole, by, false, "")
+                .map_err(err)?;
+            for part in [whole, high] {
+                let part = self.builder.build_int_truncate(part, half, "");
+                all.push(part.map_err(err)?.into());
+            }
+        }
+        Ok(all)
+    }
+
     /// A call to Hex code that may panic: while the statement holds
     /// objects, an `invoke` whose landing pad releases them and resumes the
     /// unwind (D68); else a plain call. Hex callees take `tailcc`.
@@ -1522,7 +1573,10 @@ impl<'ctx> Emit<'_, 'ctx> {
             Callee::Direct(f) => f.get_type().count_param_types(),
             Callee::Indirect(t, _) => t.count_param_types(),
         };
-        let mut args = args.to_vec();
+        let mut args = match self.gen.arch {
+            Arch::X86_64 => self.in_halves(args)?,
+            _ => args.to_vec(),
+        };
         args.resize(takes as usize, self.gen.i64().get_undef().into());
         let args = &args[..];
         if self.held.is_empty() {
@@ -1763,7 +1817,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             let taken = places(params.iter().copied());
             fill(&mut params, room.for_value(taken));
         }
-        let fn_type = self.gen.fn_type(&params, ret);
+        let fn_type = self.gen.fn_type(&self.gen.taken(&params), ret);
         let closure = self.get_ptr(closure)?;
         let code = self
             .load(self.gen.ptr().into(), closure, FIELDS_OFFSET)?
@@ -2964,6 +3018,22 @@ fn min_words(bits: u32) -> [u64; 2] {
 /// Whether `ty` is a 128-bit integer.
 fn is_128_bits(ty: BasicTypeEnum) -> bool {
     matches!(ty, BasicTypeEnum::IntType(int) if int.get_bit_width() == 128)
+}
+
+/// The integer of type `whole` whose halves are `low` and `high`.
+fn joined<'ctx>(
+    builder: &Builder<'ctx>,
+    whole: inkwell::types::IntType<'ctx>,
+    low: BasicValueEnum<'ctx>,
+    high: BasicValueEnum<'ctx>,
+) -> Result<IntValue<'ctx>> {
+    let wide = |half: BasicValueEnum<'ctx>| {
+        (builder.build_int_z_extend(half.into_int_value(), whole, "")).map_err(|e| e.to_string())
+    };
+    let (low, high) = (wide(low)?, wide(high)?);
+    let high = (builder.build_left_shift(high, whole.const_int(64, false), ""))
+        .map_err(|e| e.to_string())?;
+    builder.build_or(low, high, "").map_err(|e| e.to_string())
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a

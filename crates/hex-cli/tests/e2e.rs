@@ -19596,6 +19596,35 @@ fn tail_calls_return_many_parts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn wide_integers_that_go_on_the_stack() {
+    // D479: on x86-64 a release build gave some of the stack back twice, or
+    // not at all, when a 128-bit integer was among what a function takes
+    // there: calls crashed, and tail calls grew the stack.
+    let calls = "let rec sum = (n: int, all: i128, a: i128, b: i128, c: i128, text: string): i128 \
+                 => {\n  if String.includes(text, \"x\") { Console.log(text) }\n  \
+                 if n <= 0 {\n    all + a + b * 10i128 + c * 100i128\n  } else {\n    \
+                 let inner = sum(n - 1, all, c, b, a, `${text}.`)\n    inner + 1i128\n  }\n}\n\
+                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                 let n = Array.length(args)\n  \
+                 let first = sum(n + 1, 5i128, 1i128, -2i128, 3i128, \"one\")\n  \
+                 let by = (f: (i128, i128, i128, i128) => i128) => \
+                 f(first, 18446744073709551616i128, -1i128, 7i128)\n  \
+                 let second = by((a, b, c, d) => sum(n + 2, a, b, c, d, \"two\"))\n  \
+                 Console.log(`${first} ${second}`)\n  Ok()\n}\n";
+    let deep = include_str!("windows/tails.hex");
+    let wanted = "400\n3885230\n1200000\n";
+    for (name, source, wanted) in [
+        ("widecalls", calls, "89 18446744073709552397\n"),
+        ("widetails", deep, wanted),
+    ] {
+        for (build, ran) in runs(name, source, &[]) {
+            assert_eq!(ran.stdout, wanted, "{name} {build}: {}", ran.stderr);
+            assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{name}");
+        }
+    }
+}
+
 /// The sections of debug info in the program at `path`: `.debug_info` and
 /// the like in ELF, `__debug_info` in Mach-O.
 fn debug_sections(path: &Path) -> Vec<String> {
