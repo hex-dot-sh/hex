@@ -408,6 +408,7 @@ fn manifest(decl: &AppDecl, main: &str, release: bool) -> String {
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="{code}" android:versionName="{version}">
     <uses-sdk android:minSdkVersion="{OLDEST_ANDROID}" android:targetSdkVersion="{RULES}"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application {app} android:extractNativeLibs="false" android:enableOnBackInvokedCallback="false" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 {held}        <activity android:name="{main}" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:screenOrientation="{orientation}" android:configChanges="{TOLD}">

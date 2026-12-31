@@ -6,6 +6,7 @@ expression: "format!(\"{plain}\\n{held}\")"
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sh.hex.hills" android:versionCode="2000" android:versionName="0.2.0-pre.1">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application android:label="Hills" android:debuggable="true" android:extractNativeLibs="false" android:enableOnBackInvokedCallback="false" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity android:name="sh.hex.game.Main" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:screenOrientation="fullUser" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation">
@@ -21,6 +22,7 @@ expression: "format!(\"{plain}\\n{held}\")"
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sh.hex.my_hills" android:versionCode="2000" android:versionName="0.2.0-pre.1">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application android:label="\@Rock &amp; &quot;&lt;Roll&gt;&quot;" android:icon="@mipmap/icon" android:extractNativeLibs="false" android:enableOnBackInvokedCallback="false" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true"/>

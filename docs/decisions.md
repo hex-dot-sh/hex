@@ -13414,7 +13414,7 @@ dijawab D377 (`0.1.0-pre.1`).
     seperti tanpa `[app]`, supaya paket yang sama masih bisa dicoba lewat
     `adb`.
   - `id` dengan `-` memakai `_` di Android, yang tidak mengenal `-`.
-  - Izin: hanya internet, yang tidak ditanyakan ke pemain.
+  - Izin: hanya internet dan getar, yang tidak ditanyakan ke pemain.
   - Yang dicetak program masuk ke log sistem dengan tag `hex`. Kodenya di
     `hex-ffi`, jadi berlaku untuk semua paket, bukan hanya `game`.
 - **Bug lama yang ketemu:** di x86-64 dengan `--release`, fungsi yang
@@ -13430,6 +13430,25 @@ dijawab D377 (`0.1.0-pre.1`).
   sampai ke Java (simpanan) memakai `#[export(blocking)]`, karena Android
   menolak stack milik task.
 - **Status:** diputuskan; butir 1 sampai 4 dibuat, butir 5 menunggu v0.1.0.
+
+## [2026-12-31] D483. Fisika paket `game` memakai Rapier (melengkapi D418)
+- **Konteks:** Damaera meminta fisika sekalian, bersama cahaya, beberapa
+  pemain, getar dan pemuatan di latar belakang. Contoh penulisannya di
+  `docs/plan-game.md`.
+- **1. Mesin fisika:** (a) Rapier, ditulis dalam Rust; (b) Box2D 3, dalam C;
+  (c) tulis sendiri. **Usulan:** (a). Hasilnya sama di semua sistem
+  (`enhanced-determinism`), ia terbangun untuk semua target tanpa C, dan
+  punya versi 3D dengan bentuk yang sama.
+- **2. Letaknya:** (a) di engine, sebagai node di `view`; (b) di kode Hex
+  milik game, yang menyimpan setiap benda di model. **Usulan:** (a). Game
+  tidak perlu menyalin tempat ribuan benda tiap langkah; `Game.placeOf`
+  memberi tempat yang ditanya.
+- **3. Izin getar di Android:** (a) selalu ditulis di manifest, seperti
+  internet; (b) crate menyebut izinnya sendiri. **Usulan:** (a): ia tidak
+  ditanyakan ke pemain, dan tanpanya Android menghentikan aplikasinya.
+- **Jawaban Damaera (2026-12-31):** butir 1 dan 2 sesuai usulan. Butir 3
+  diambil saat membuatnya, dan disampaikan.
+- **Status:** dibuat di paket; perubahan di repo ini hanya butir 3.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,

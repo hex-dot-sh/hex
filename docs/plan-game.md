@@ -165,14 +165,14 @@ pub let view = (me: t) =>
   untuk gambar di dalamnya.
 - **`y` ke atas,** di 2D dan 3D, dengan (0, 0) di tengah layar.
 - **`Game.wall`** menahan, **`Game.body`** bergerak dengan `Game.slide`, dan
-  **`Game.area`** hanya merasakan. Bentuknya baru kotak. Lereng, benda yang
-  berputar dan benda yang saling dorong belum ada; yang terakhir butuh mesin
-  fisika, dan dependency besar ditanyakan dulu.
+  **`Game.area`** hanya merasakan. Bentuknya kotak, lingkaran dan `polygon`.
+  Benda yang jatuh, menggelinding dan saling dorong adalah **`Game.rigid`**
+  (lihat "Fisika, cahaya, pemain, getar dan pemuatan").
 - **Tombol** dibaca dari `game`: `game->Game.isDown(ArrowRight)`, dengan nama
   `KeyboardEvent.code` di browser. Tombol gamepad dibaca dengan cara yang
   sama (`PadSouth`), dan `Game.direction` menyatukan panah, WASD, d-pad dan
-  stik kiri. Pemetaan tombol ke aksi, dan beberapa pemain dengan gamepad
-  masing-masing, belum dirancang.
+  stik kiri. Beberapa pemain dengan gamepad masing-masing: `Game.player(2)`.
+  Pemetaan tombol ke aksi belum dirancang.
 - **Kekurangannya:** `update` tumbuh bersama game dan harus dipecah per file,
   seperti `Hero.step`; benda dalam daftar perlu `key`; dan `~by="hero"`
   adalah teks, jadi salah ketik tidak ditolak compiler.
@@ -186,15 +186,18 @@ Satu langkah punya 16,7 ms.
 Bagian 2D sudah ada semua di paket (2026-12-30): `sprite`, `animation`,
 `tiles`, `map`, `rect`, `circle`, `polygon`, `line`, `particles`, `label`,
 `button`, `menu`, `input`, `layer`, `camera`, `bounds`, `background`, `body`,
-`wall`, `area`, `group`, `music`, `sound`, `listener`, `every` dan `after`.
+`wall`, `area`, `group`, `music`, `sound`, `listener`, `every` dan `after`;
+sejak 2026-12-31 juga `rigid`, `gravity`, `rope`, `hinge`, `spring`, `light`,
+`darkness`, `glow` dan `preload`.
 Kolom 3D masih usulan nama.
 
 | | 2D, versi pertama | 3D, sesudahnya |
 | --- | --- | --- |
 | Tampilan | `sprite`, `animation`, `tiles`, `label`, `rect`, `circle`, `line`, `particles` | `model`, `mesh`, `sprite3d`, `particles3d` |
 | Kamera | `camera`: ikut node, zoom, batas, guncang | `camera3d`: sudut pandang, arah |
-| Cahaya | tidak ada | `sun`, `lamp`, `spot`, `sky` |
+| Cahaya | `darkness`, `light`, `glow` | `sun`, `lamp`, `spot`, `sky` |
 | Tabrakan | `body`, `wall`, `area` | bentuk 3D untuk ketiganya |
+| Fisika | `rigid`, `gravity`, `rope`, `hinge`, `spring` | sama, dengan `rapier3d` |
 | Layar | `layer`: tetap di layar, untuk skor dan menu | sama |
 | Suara | `sound`, `music`, `listener` | arah hadap telinga |
 
@@ -566,6 +569,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE5b | Bagian 2D sampai lengkap | paket, macOS | daftar "Isi engine" untuk 2D habis (selesai 2026-12-30) |
 | GE6 | Windows, dengan toolchain CMake dari `hex build` | repo Hex, paket dan CI | `.exe` game pertama jalan di Windows (selesai, 2026-12-30) |
 | GE7 | Benchmark frame: p50, p99, frame terlambat | paket | angka untuk ribuan sprite (selesai, 2026-12-30) |
+| GE7b | Fisika, cahaya, pemain, getar, pemuatan | paket | `cave` bisa dimainkan berdua (selesai, 2026-12-31) |
 | GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android (di emulator selesai, 2026-12-31) | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | JSPI: prototipe, lalu keputusan | di luar repo | ya atau tidak untuk penjadwal task |
@@ -662,8 +666,8 @@ langkah dan `view` 1,9 ms) dan 20.000 sprite 102; build biasa 2.000 sprite 117
 di build biasa juga.
 
 Belum ada: jarak antar-tile di gambar Tiled, tile Tiled yang bergerak, peta
-isometrik, peta Tiled selain CSV, benda yang saling mendorong, cahaya dan
-shader sendiri, dan kursor di tengah teks `input`. Belum dicoba dengan benda
+isometrik, peta Tiled selain CSV, shader sendiri, dan kursor di tengah teks
+`input`. (Benda yang saling mendorong dan cahaya menyusul 2026-12-31.) Belum dicoba dengan benda
 sungguhan: gamepad dan jari (test memakai tiruan).
 
 Pekerjaan pada gambar menemukan celah kecepatan di compiler: record yang diserahkan
@@ -720,6 +724,60 @@ sangat sibuk (jadi p99 lebih banyak berisi gangguan program lain):
 | 5.000 benda yang memantul di 200 dinding | 105 | 31 dari 500 | 4,5 ms | 33,8 ms |
 | 5.000 tulisan yang berubah tiap langkah | 116 | 11 dari 541 | 1,6 ms | 4,9 ms |
 | 20.000 partikel | 118 | 11 dari 563 | 0,11 ms | 9,4 ms |
+
+### Fisika, cahaya, pemain, getar dan pemuatan (2026-12-31)
+
+Urutan dan contoh penulisannya disetujui Damaera, 2026-12-31, juga Rapier
+sebagai dependency besar di paket (D483). Kelimanya dibuat hari itu:
+
+```rescript
+Game.gravity(600.0)
+Game.rigid(Box(20.0, 20.0), ~id="crate", ~at, ~nodes, ~bounce=0.3, ~onHit=speed => Thud(speed))
+Game.rope("lamp", 60.0, ~y=90.0)
+Game.darkness(Rgb(22, 24, 44))
+Game.light(80.0, ~color=warm, ~hasShadows=true)
+Game.preload(["images/cave"], ~onReady=Go)
+
+// di update
+game->Game.push("ball", ~x=200.0)
+game->Game.placeOf("ball")
+game->Game.player(2)->Game.isDown(Space)
+game->Game.rumble(~strength=0.4)
+```
+
+- **Fisika adalah bagian dari dunia engine, bukan dari model.** `view` menulis
+  bendanya sekali, engine yang menggerakkannya, dan `update` bertanya
+  tempatnya lewat `id`. Tokoh tetap digerakkan `Game.slide`: benda adalah
+  dinding baginya, bisa ia dorong dan naiki. Benda tidak bisa mendorong
+  tokoh, sama seperti di Godot.
+- **Hasilnya sama di semua sistem:** Rapier dengan `enhanced-determinism`.
+  Tempat lima benda sesudah dua detik dibandingkan angka demi angka oleh
+  `scripts/windows.sh`, `ios.sh` dan `android.sh`.
+- **Cahaya** dihitung di gambar tersendiri lalu dikalikan ke dunia; bayangan
+  datang dari `wall`, `body`, `rigid` dan peta.
+- **Pemain:** alat pertama yang dipakai adalah pemain 1, dan keyboard, mouse
+  dan jari dihitung satu alat. `Game.players` memberi jumlahnya.
+- **Getar:** gamepad, atau HP-nya sendiri. Belum dicoba di gamepad dan iPhone
+  sungguhan.
+- **Pemuatan:** empat thread, dan paling banyak 16 MB per frame ke GPU,
+  supaya gambarnya tetap jalan.
+
+Contohnya `examples/cave`: gua gelap untuk satu atau dua orang, dengan peti
+yang didorong, bola, papan pada engsel, dan lampu di talinya.
+
+Waktu di `scripts/frames.sh` (M3 Pro, `--release`, layar terkunci sehingga
+programnya jalan di inti yang lambat; tidak ada frame yang terlambat):
+
+| | game, p99 |
+| --- | --- |
+| 500 peti yang jatuh dan bertumpuk | 4,8 ms |
+| 1.000 peti | 5,4 ms |
+| 2.000 peti | 7,2 ms |
+| 10 lampu dengan bayangan | 0,7 ms |
+| 50 lampu dengan bayangan | 0,2 ms |
+
+Belum ada: gambar yang sudah tidak dipakai tidak pernah dilepas dari memori
+GPU, yang terasa di game panjang dengan banyak gambar besar.
 
 **Target pertama macOS** (mesin kerja Damaera, umpan baliknya paling cepat),
 **lalu Windows** (sudah didukung `main`), **lalu iOS, Android, dan terakhir
