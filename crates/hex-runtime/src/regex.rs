@@ -17,6 +17,8 @@
 //! `hex_export_hex_runtime_regexCompile`. A program that does not name
 //! `Regex` calls none of them, and the linker leaves the crate out.
 
+use std::sync::{Arc, Mutex};
+
 use hex_ffi::{export, opaque, variant};
 use regex::{CaptureLocations, Regex};
 
@@ -40,10 +42,11 @@ pub enum Problem {
 /// The crate cannot be asked: `CaptureLocations::len` leaves out the last
 /// groups that can never take part in a match, such as `(a){0}`.
 #[opaque]
+#[derive(Clone)]
 pub struct Compiled {
     regex: Regex,
     /// Per group, from group 1: its name, or `""`.
-    names: Vec<String>,
+    names: Arc<Vec<String>>,
 }
 
 /// The flags of `Regex.make`, as bits.
@@ -58,10 +61,31 @@ pub fn regex_compile(pattern: &str, flags: i64) -> Result<Compiled, Problem> {
     with_room(|| compile(pattern, flags))
 }
 
+/// The most patterns that [`regex_kept`] keeps: those of `@pattern`, which
+/// a program writes one by one.
+const KEPT: usize = 256;
+
+/// [`regex_compile`] for a pattern that stands in the program and is asked
+/// for again and again: compiled the first time only.
+#[export]
+pub fn regex_kept(pattern: &str) -> Result<Compiled, Problem> {
+    static ALL: Mutex<Vec<(String, Compiled)>> = Mutex::new(Vec::new());
+    let all = || ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, found)) = all().iter().find(|(p, _)| p == pattern) {
+        return Ok(found.clone());
+    }
+    let made = with_room(|| compile(pattern, 0))?;
+    let mut all = all();
+    if all.len() < KEPT {
+        all.push((pattern.to_string(), made.clone()));
+    }
+    Ok(made)
+}
+
 /// The names of the groups, from group 1; `""` for a group without one.
 #[export]
 pub fn regex_names(compiled: &Compiled) -> Vec<String> {
-    compiled.names.clone()
+    compiled.names.to_vec()
 }
 
 /// Whether `text` holds a match.
@@ -276,7 +300,7 @@ fn compile(pattern: &str, flags: i64) -> Result<Compiled, Problem> {
     match regex::RegexBuilder::new(&translated.source).build() {
         Ok(regex) => Ok(Compiled {
             regex,
-            names: translated.names,
+            names: Arc::new(translated.names),
         }),
         Err(regex::Error::CompiledTooBig(limit)) => Err(Problem::Unsupported(format!(
             "the pattern is too big: compiled, it would take more than {} MB. \
@@ -983,6 +1007,16 @@ mod tests {
             Err(Problem::InvalidPattern(m)) => format!("invalid: {m}"),
             Err(Problem::Unsupported(m)) => format!("unsupported: {m}"),
         }
+    }
+
+    #[test]
+    fn a_pattern_of_the_program_is_compiled_once() {
+        let first = regex_kept("^(?<a>x)\\d+$").ok().unwrap();
+        let again = regex_kept("^(?<a>x)\\d+$").ok().unwrap();
+        assert!(Arc::ptr_eq(&first.names, &again.names));
+        assert_eq!(regex_names(&again), ["a"]);
+        assert_eq!(regex_test(&again, "x12"), 1);
+        assert!(regex_kept("(").is_err());
     }
 
     fn compiled(pattern: &str, flags: i64) -> Compiled {

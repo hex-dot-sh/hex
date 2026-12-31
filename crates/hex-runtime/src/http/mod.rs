@@ -587,10 +587,10 @@ impl Server {
             if may_go_on(None) == Wait::Cancelled {
                 break;
             }
-            let accepted = crate::system::make_socket(|| self.listener.accept());
+            let accepted = crate::system::accept(&self.listener);
             charge_io(0);
             match accepted {
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     let _ = stream.set_nodelay(true);
                     // At the limit of connections (D120, R10) another closes
                     // for this one, and newer ones wait in the kernel's
@@ -630,10 +630,7 @@ impl Server {
         for _ in 0..WAITING {
             let next = match waiting.take() {
                 Some(stream) => Ok(stream),
-                None => {
-                    let accepted = crate::system::make_socket(|| self.listener.accept());
-                    accepted.map(|(stream, _)| stream)
-                }
+                None => crate::system::accept(&self.listener),
             };
             match next {
                 Ok(stream) => {

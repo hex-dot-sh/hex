@@ -447,6 +447,10 @@ pub mod deque {
             self.0.lock().unwrap().push_back(task);
         }
 
+        pub fn steal(&self) -> Steal<T> {
+            take(&self.0).map_or(Steal::Empty, Steal::Success)
+        }
+
         /// Takes one alone, which the real one may do too.
         pub fn steal_batch_and_pop(&self, _: &Worker<T>) -> Steal<T> {
             take(&self.0).map_or(Steal::Empty, Steal::Success)
@@ -470,6 +474,10 @@ pub mod deque {
 
         pub fn pop(&self) -> Option<T> {
             take(&self.0)
+        }
+
+        pub fn len(&self) -> usize {
+            self.0.lock().unwrap().len()
         }
     }
 

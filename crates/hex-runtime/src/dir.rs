@@ -486,8 +486,22 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), Failed> {
 }
 
 /// Copies a file, or a symlink as a symlink, over what is at `to`, unless
-/// that is a folder.
+/// that is a folder. A named pipe or a socket is refused, as Node does:
+/// reading a pipe that nobody writes to never ends (D479).
 fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Failed> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        for (is, what) in [
+            (kind.is_fifo(), "a named pipe"),
+            (kind.is_socket(), "a socket"),
+        ] {
+            if is {
+                let refused = format!("cannot copy {what}");
+                return Err(at(from)(std::io::Error::other(refused)));
+            }
+        }
+    }
     let there = past_links(|| std::fs::symlink_metadata(to));
     if there.as_ref().is_ok_and(|m| m.is_dir()) {
         return Err(at(to)(os(libc::EISDIR)));
@@ -513,9 +527,11 @@ fn copy_one(from: &Path, to: &Path, kind: std::fs::FileType) -> Result<(), Faile
         };
         return made.map_err(at(to));
     }
-    past_links(|| std::fs::copy(from, to))
-        .map(|_| ())
-        .map_err(at(to))
+    #[cfg(unix)]
+    if past_links(|| std::fs::metadata(to)).is_ok_and(|m| !m.is_file()) {
+        crate::system::ignore_sigpipe();
+    }
+    past_links(|| crate::held::copy(from, to)).map_err(at(to))
 }
 
 /// Whether two paths lead to one file, also by a symlink or a second name.

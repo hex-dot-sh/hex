@@ -26,7 +26,6 @@ use std::collections::VecDeque;
 use std::io;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::time::{Duration, Instant};
 
 use crate::sync::atomic::{AtomicU8, Ordering};
 use crate::sync::locals;
@@ -86,21 +85,34 @@ pub const BUDGET: i64 = 20_000;
 
 /// The same of a task's first turn, as nothing is known yet of how long its
 /// rounds take.
-pub const FIRST_BUDGET: i64 = 2_000;
+const FIRST_TURN: i64 = 2_000;
 
-/// About the longest that a task should run before it lets others run: a
-/// round may be a call that goes over a long text.
-const TURN: Duration = Duration::from_millis(10);
+/// A task gets its budget in pieces of at most this many rounds, and looks
+/// at the time between two: rounds that were quick may be slow from here on.
+const PIECE: i64 = 4_000;
+
+/// Its first piece; each after it is twice as large, up to [`PIECE`].
+pub const FIRST_BUDGET: i64 = 64;
+
+/// About the longest that a task should run before it lets others run, in
+/// nanoseconds: a round may be a call that goes over a long text.
+pub(crate) const TURN: u64 = 10_000_000;
 
 /// The fewest rounds of a turn.
 const FEWEST: i64 = 16;
 
 /// How long the turns of a task take, by which each gets its budget.
 pub(crate) struct Turn {
-    /// The budget it began with.
+    /// The budget of a whole turn.
     rounds: i64,
-    /// When it began, unless the task has waited since.
-    since: Option<Instant>,
+    /// What it has not been given of it yet, beside what its header says.
+    left: i64,
+    /// The size of the last piece.
+    piece: i64,
+    /// Both together as the task went on last.
+    had: i64,
+    /// When that was ([`ticks`]); 0 when nobody looked.
+    pub(crate) since: u64,
     /// The task lets others run as its budget is spent, so it goes behind
     /// those that were woken meanwhile ([`crate::sched`]).
     pub(crate) spent: bool,
@@ -109,27 +121,48 @@ pub(crate) struct Turn {
 impl Turn {
     fn first() -> Turn {
         Turn {
-            rounds: FIRST_BUDGET,
-            since: None,
+            rounds: FIRST_TURN,
+            left: FIRST_TURN - FIRST_BUDGET,
+            piece: FIRST_BUDGET,
+            had: FIRST_TURN,
+            since: 0,
             spent: false,
         }
     }
 
-    /// The turn is over; gives the budget of the next one.
-    fn next(&mut self) -> i64 {
-        let took = self.since.map_or(Duration::ZERO, |since| since.elapsed());
-        self.rounds = self.after(took);
-        self.spent = true;
-        self.rounds
+    /// How long ago the task went on, by the time `now`.
+    pub(crate) fn took(&self, now: u64) -> u64 {
+        match self.since {
+            0 => 0,
+            since => now.saturating_sub(since),
+        }
     }
 
-    /// The budget of a turn after one that took so long.
-    fn after(&self, took: Duration) -> i64 {
-        if took > TURN {
-            let share = TURN.as_nanos() as f64 / took.as_nanos() as f64;
-            return ((self.rounds as f64 * share) as i64).max(FEWEST);
+    /// What the header had is spent, down to `budget`, below zero: gives
+    /// what it has from now on. The turn is over if `spent` says so then.
+    fn more(&mut self, budget: i64, now: u64) -> i64 {
+        let took = self.took(now);
+        self.left += budget;
+        if self.left <= 0 || took >= TURN {
+            self.rounds = self.after(self.had - self.left, took);
+            self.left = self.rounds;
+            self.had = self.rounds;
+            self.spent = true;
         }
-        if took < TURN / 2 {
+        self.piece = (self.piece * 2).min(PIECE);
+        let piece = self.left.min(self.piece);
+        self.left -= piece;
+        piece
+    }
+
+    /// The budget of a turn after one that ran `ran` rounds in `took`.
+    fn after(&self, ran: i64, took: u64) -> i64 {
+        if took > TURN {
+            let share = TURN as f64 / took as f64;
+            return ((ran as f64 * share) as i64).clamp(FEWEST, self.rounds);
+        }
+        // Not after a turn that was short as the task waited in it.
+        if took < TURN / 2 && ran >= self.rounds / 2 {
             return (self.rounds * 2).min(BUDGET);
         }
         self.rounds
@@ -900,7 +933,6 @@ fn leave(state: u8) {
     // context `resume` saved for it; the scheduler switches back here.
     unsafe {
         let task = running.task;
-        (*task).turn.since = None;
         if state != state::PARKING {
             // A swap, not a store: like every change of the state, it is a
             // read-modify-write, so this task sees what a waker did before
@@ -938,7 +970,6 @@ pub(crate) fn call_on_worker(call: Call) {
     // it, and switches back here.
     unsafe {
         let task = running.task;
-        (*task).turn.since = None;
         (*task).call = Some(call);
         #[cfg(feature = "asan")]
         let fake = crate::asan::leaving((*task).scheduler, false);
@@ -1105,12 +1136,32 @@ pub(crate) fn charge_io(bytes: usize) {
     charge(SYSTEM_CALL + (bytes / 8) as i64);
 }
 
-/// Has the running task go on with `budget`.
+/// Has the running task go on with `budget`, the last of its turn.
 #[cfg(test)]
 pub(crate) fn leave_budget(budget: i64) {
     let header = crate::unwind::current_header().expect("on a task");
-    // SAFETY: as in `charge`.
-    unsafe { (*header).budget = budget };
+    let running = running().expect("on a task");
+    // SAFETY: as in `charge`, and the running task's turn, which nothing
+    // else touches while it runs.
+    unsafe {
+        (*header).budget = budget;
+        (*running.task).turn.left = 0;
+    }
+}
+
+/// A worker takes `task` up at the time `now`: its turn begins, or goes on
+/// after a wait.
+///
+/// # Safety
+///
+/// No other thread runs `task`.
+pub(crate) unsafe fn begin_turn(task: *mut Task, now: u64) {
+    // SAFETY: as the caller promises.
+    unsafe {
+        let task = &mut *task;
+        task.turn.since = now;
+        task.turn.had = task.turn.left + (*task.stack.header()).budget;
+    }
 }
 
 /// Whether the running task's budget is spent.
@@ -1119,37 +1170,36 @@ pub(crate) fn is_spent() -> bool {
     crate::unwind::current_header().is_some_and(|header| unsafe { (*header).budget < 0 })
 }
 
-/// Lets the other tasks run if the running task's budget is spent, and
-/// refills it; gives whether it did.
+/// Refills the running task's budget if it is spent, and lets the other
+/// tasks run when its turn is over; gives whether they ran.
 pub(crate) fn give_way() -> bool {
     match crate::unwind::current_header() {
         // SAFETY: as in `charge`.
-        Some(header) if unsafe { (*header).budget < 0 } => {
-            take_turns(header);
-            true
-        }
+        Some(header) if unsafe { (*header).budget < 0 } => take_turns(header),
         _ => false,
     }
 }
 
-/// Lets the other tasks run, as the budget of the running task, whose
-/// header is `header`, is spent, and gives it that of its next turn.
-fn take_turns(header: *mut TaskHeader) {
-    // Called afresh after the switch, as the task may go on on another
-    // thread.
-    let turn = |then: &mut dyn FnMut(&mut Turn)| {
-        if let Some(running) = running() {
-            // SAFETY: the running task, whose turn nothing else touches
-            // while it runs.
-            then(unsafe { &mut (*running.task).turn });
-        }
+/// Gives the running task, whose header is `header` and whose budget is
+/// spent, the next piece of it, and lets the other tasks run first when its
+/// turn is over; gives whether it was.
+fn take_turns(header: *mut TaskHeader) -> bool {
+    let now = crate::system::ticks();
+    // SAFETY: the running task's header and turn, which only the task uses
+    // while it runs.
+    let over = unsafe {
+        let Some(running) = running() else {
+            (*header).budget = BUDGET;
+            return false;
+        };
+        let turn = &mut (*running.task).turn;
+        (*header).budget = turn.more((*header).budget, now);
+        turn.spent
     };
-    let mut budget = BUDGET;
-    turn(&mut |turn| budget = turn.next());
-    // SAFETY: the running task's header, which only the task uses.
-    unsafe { (*header).budget = budget };
-    yield_now();
-    turn(&mut |turn| turn.since = Some(Instant::now()));
+    if over {
+        yield_now();
+    }
+    over
 }
 
 /// Whether the running code is steady ([`TaskHeader::steady`]).
@@ -1159,8 +1209,9 @@ pub(crate) fn is_steady() -> bool {
 }
 
 /// Called by compiled code when the running task's budget is spent (D30):
-/// refills it and lets the other tasks run. Gives whether the task was
-/// cancelled, as it then unwinds (T69), unless its code is steady.
+/// refills it, and lets the other tasks run at the end of a turn. Gives
+/// whether the task was cancelled, as it then unwinds (T69), unless its code
+/// is steady.
 #[no_mangle]
 pub extern "C" fn hex_preempt() -> bool {
     if running().is_none() {
@@ -1251,20 +1302,52 @@ mod tests {
 
     #[test]
     fn a_turn_of_slow_rounds_gets_shorter_and_of_quick_ones_longer() {
-        let ms = Duration::from_millis;
+        let ms = |n: u64| n * 1_000_000;
         let mut turn = Turn::first();
         turn.rounds = BUDGET;
         // 840 ms for 20,000 rounds: 10 ms for 238.
-        assert_eq!(turn.after(ms(840)), 238);
+        assert_eq!(turn.after(BUDGET, ms(840)), 238);
+        // As many for each round of a turn that was stopped halfway.
+        assert_eq!(turn.after(PIECE, ms(168)), 238);
         turn.rounds = 238;
-        assert_eq!(turn.after(ms(10)), 238);
-        assert_eq!(turn.after(ms(5)), 238);
-        assert_eq!(turn.after(ms(1)), 476);
-        assert_eq!(turn.after(ms(100_000)), FEWEST);
+        assert_eq!(turn.after(238, ms(10)), 238);
+        assert_eq!(turn.after(238, ms(5)), 238);
+        assert_eq!(turn.after(238, ms(1)), 476);
+        // It waited, and ran for the end of the turn alone.
+        assert_eq!(turn.after(10, ms(1)), 238);
+        assert_eq!(turn.after(238, ms(100_000)), FEWEST);
         turn.rounds = FEWEST;
-        assert_eq!(turn.after(Duration::MAX), FEWEST);
-        // As after a wait, when nobody knows.
+        assert_eq!(turn.after(FEWEST, u64::MAX), FEWEST);
+        // When nobody looked at the time.
         turn.rounds = BUDGET - 1;
-        assert_eq!(turn.after(Duration::ZERO), BUDGET);
+        assert_eq!(turn.after(BUDGET - 1, 0), BUDGET);
+    }
+
+    #[test]
+    fn a_turn_ends_when_its_budget_or_its_time_does() {
+        let mut turn = Turn::first();
+        let first: Vec<i64> = (0..4).map(|_| turn.more(0, 1)).collect();
+        assert_eq!(first, [128, 256, 512, 1024]);
+        turn.piece = PIECE;
+        (turn.rounds, turn.left) = (BUDGET, BUDGET - PIECE);
+        (turn.had, turn.since) = (BUDGET, 1);
+        let quick = 1 + TURN / 10;
+        for left in [3, 2, 1, 0] {
+            assert_eq!(turn.more(-1, quick), PIECE - i64::from(left == 0) * 4);
+            assert!(!turn.spent);
+        }
+        assert_eq!(turn.more(-1, quick), PIECE);
+        assert!(turn.spent);
+        // Quick rounds, then slow ones: at the next look the turn is over.
+        (turn.spent, turn.had) = (false, BUDGET);
+        assert_eq!(turn.more(-1, quick), PIECE);
+        assert!(!turn.spent);
+        let budget = turn.more(-1, 1 + 80 * TURN);
+        assert!(turn.spent);
+        assert_eq!(budget, 100);
+        // What the runtime counted beyond the budget is paid from the rest.
+        (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, BUDGET - PIECE, BUDGET);
+        assert_eq!(turn.more(PIECE - BUDGET + 10, quick), 10);
+        assert!(!turn.spent);
     }
 }

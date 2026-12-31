@@ -52,6 +52,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
     // `Regex` (T157): `regex.rs` of the runtime, also with `hex-ffi`.
     ("Regex", "compileRaw", "hex_export_hex_runtime_regexCompile"),
+    ("Regex", "keptRaw", "hex_export_hex_runtime_regexKept"),
     ("Regex", "namesRaw", "hex_export_hex_runtime_regexNames"),
     ("Regex", "testRaw", "hex_export_hex_runtime_regexTest"),
     ("Regex", "execRaw", "hex_export_hex_runtime_regexExec"),

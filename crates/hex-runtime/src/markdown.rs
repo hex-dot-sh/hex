@@ -214,13 +214,71 @@ fn facts(events: &[Event]) -> Vec<Fact> {
     facts
 }
 
+/// The most containers of blocks inside one another, and the most of a
+/// paragraph's text, as markdown-it has it: a page of `>` would else make a
+/// document that no function can go through, as one calls itself for each
+/// level.
+const DEEPEST: usize = 100;
+
+/// `events` without the containers deeper than [`DEEPEST`]: what is in them
+/// belongs to the last one that is not.
+fn flatter(events: Vec<Event>) -> Vec<Event> {
+    /// An open container.
+    enum Open {
+        Blocks,
+        Text,
+        /// It does not stay.
+        Gone,
+        /// It is always kept: a paragraph, a table.
+        Other,
+    }
+    let mut open: Vec<Open> = Vec::new();
+    let mut out = Vec::with_capacity(events.len());
+    let (mut blocks, mut texts, mut gone) = (0, 0, 0);
+    for event in events {
+        match &event {
+            Event::Start(tag) => {
+                let (kind, deep) = match tag {
+                    Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::FootnoteDefinition(_) => {
+                        (Open::Blocks, &mut blocks)
+                    }
+                    Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } => {
+                        (Open::Text, &mut texts)
+                    }
+                    _ => (Open::Other, &mut 0),
+                };
+                if *deep == DEEPEST {
+                    gone += 1;
+                    open.push(Open::Gone);
+                    continue;
+                }
+                *deep += 1;
+                open.push(kind);
+            }
+            Event::End(_) => match open.pop() {
+                Some(Open::Blocks) => blocks -= 1,
+                Some(Open::Text) => texts -= 1,
+                Some(Open::Gone) => {
+                    gone -= 1;
+                    continue;
+                }
+                Some(Open::Other) | None => {}
+            },
+            // Of an item that is none any more.
+            Event::TaskListMarker(_) if gone > 0 => continue,
+            _ => {}
+        }
+        out.push(event);
+    }
+    out
+}
+
 /// What an open container of the second pass is.
 struct Frame {
-    /// A list, and whether it is tight.
-    list: Option<bool>,
-    /// An item of a tight list: its text gets a paragraph here.
-    tight_item: bool,
-    /// The paragraph given to the text of a tight item is open.
+    /// An item of a tight list, or another container of blocks: text that
+    /// is in it without a paragraph gets one here.
+    of_blocks: bool,
+    /// The paragraph given to such text is open.
     para: bool,
     /// A container of no case of `Markdown.t` (none with these options):
     /// its children go to its parent, and its end is not written.
@@ -230,8 +288,7 @@ struct Frame {
 impl Frame {
     fn new() -> Frame {
         Frame {
-            list: None,
-            tight_item: false,
+            of_blocks: false,
             para: false,
             hidden: false,
         }
@@ -290,7 +347,7 @@ fn is_inline(event: &Event) -> bool {
 }
 
 fn steps(text: &str) -> Vec<Step> {
-    let events: Vec<Event> = Parser::new_ext(text, options()).collect();
+    let events = flatter(Parser::new_ext(text, options()).collect());
     let mut facts = facts(&events);
     let mut out = Out {
         steps: Vec::with_capacity(events.len()),
@@ -304,7 +361,7 @@ fn steps(text: &str) -> Vec<Step> {
         // The text of an item of a tight list goes in a paragraph, which
         // ends where a block or the item does. A task marker stays out.
         if let Some(top) = frames.last_mut() {
-            if top.tight_item && !matches!(event, Event::TaskListMarker(_)) {
+            if top.of_blocks && !matches!(event, Event::TaskListMarker(_)) {
                 let inline = is_inline(event);
                 if inline && !top.para {
                     top.para = true;
@@ -360,15 +417,17 @@ fn steps(text: &str) -> Vec<Step> {
                         let id = std::mem::take(&mut facts[i].id);
                         Some(Step::Head(*level as i64, id))
                     }
-                    Tag::BlockQuote(_) => Some(Step::Quote(0)),
+                    Tag::BlockQuote(_) => {
+                        frame.of_blocks = true;
+                        Some(Step::Quote(0))
+                    }
                     Tag::List(start) => {
                         let tight = !facts[i].loose;
-                        frame.list = Some(tight);
                         let start = start.map_or(-1, |n| n.min(i64::MAX as u64) as i64);
                         Some(Step::Items(start, tight as i64))
                     }
                     Tag::Item => {
-                        frame.tight_item = frames.last().and_then(|f| f.list) == Some(true);
+                        frame.of_blocks = true;
                         let checked = facts[i].checked.map_or(-1, |c| c as i64);
                         Some(Step::Entry(checked))
                     }
@@ -386,7 +445,10 @@ fn steps(text: &str) -> Vec<Step> {
                     Tag::TableHead => Some(Step::TableRow(1)),
                     Tag::TableRow => Some(Step::TableRow(0)),
                     Tag::TableCell => Some(Step::TableCell(0)),
-                    Tag::FootnoteDefinition(label) => Some(Step::Note(label.to_string())),
+                    Tag::FootnoteDefinition(label) => {
+                        frame.of_blocks = true;
+                        Some(Step::Note(label.to_string()))
+                    }
                     Tag::Emphasis => Some(Step::Em(0)),
                     Tag::Strong => Some(Step::Bold(0)),
                     Tag::Strikethrough => Some(Step::Strike(0)),
@@ -465,6 +527,38 @@ mod tests {
     #[test]
     fn adjacent_text_is_one_and_escapes_are_decoded() {
         assert_eq!(steps("a &amp; \\* b"), vec![Para(0), p("a & * b"), End(0)]);
+    }
+
+    #[test]
+    fn containers_nest_a_hundred_deep_at_most() {
+        // Attack round 23: 5,000 `>` made a document that `toHtml` could
+        // not go through. What is deeper belongs to the hundredth.
+        let of =
+            |step: &dyn Fn(&Step) -> bool, all: &[Step]| all.iter().filter(|s| step(s)).count();
+        let ends = |all: &[Step]| of(&|s| matches!(s, End(_)), all);
+        let quotes = steps(&format!("{}a *b*\n", "> ".repeat(5000)));
+        assert_eq!(of(&|s| matches!(s, Quote(_)), &quotes), DEEPEST);
+        assert_eq!(
+            quotes[DEEPEST..DEEPEST + 6],
+            [Para(0), p("a "), Em(0), p("b"), End(0), End(0)]
+        );
+        assert_eq!(ends(&quotes), DEEPEST + 2);
+        // Lists: 50 of them with an item each, then the text of the others,
+        // which had no paragraph in a tight item.
+        let lists = steps(&format!("{}[x] a\n\nend\n", "- ".repeat(3000)));
+        assert_eq!(of(&|s| matches!(s, Items(..)), &lists), DEEPEST / 2);
+        assert_eq!(of(&|s| matches!(s, Entry(-1)), &lists), DEEPEST / 2);
+        assert_eq!(lists[DEEPEST..DEEPEST + 3], [Para(0), p("a"), End(0)]);
+        assert_eq!(lists[lists.len() - 3..], [Para(0), p("end"), End(0)]);
+        assert_eq!(ends(&lists), DEEPEST + 2);
+        // Emphasis, in a paragraph.
+        let bold = steps(&format!(
+            "{}a{}\n",
+            "**b ".repeat(2000),
+            " b**".repeat(2000)
+        ));
+        assert_eq!(of(&|s| matches!(s, Bold(_)), &bold), DEEPEST);
+        assert_eq!(ends(&bold), of(&|s| matches!(s, Bold(_) | Para(_)), &bold));
     }
 
     #[test]

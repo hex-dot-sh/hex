@@ -21326,6 +21326,23 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let _ = tx->Sql.execute(insert(6), [])
     Error(Sql.Connection("mine"))
   })))
+
+  // One that begins another: what ran before it and after it was told as
+  // one transaction (attack round 23, D479).
+  for again in ["rollback; begin", "commit; begin", "commit; begin; insert into nosuch values (1)"] {
+    Console.log(again)
+    Console.log(told(db->Sql.transaction(tx => {
+      let _ = tx->Sql.execute(insert(7), [])
+      Console.log(told(tx->Sql.executeMultiple(again)))
+      Console.log(told(tx->Sql.execute(insert(8), [])))
+      Ok()
+    })))
+    let _ = try db->Sql.execute("delete from t where k = 7", [])
+  }
+  Console.log(told(db->Sql.transaction(tx => {
+    try tx->Sql.executeMultiple(`savepoint a; ${insert(9)}; rollback to a; ${insert(10)}; release a`)
+    tx->Sql.execute(insert(11), [])
+  })))
   Sql.close(db)
 
   let again = try Sqlite.connect(url)
@@ -25681,6 +25698,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let deep = 100000
   let quotes = Markdown.parse(`${String.repeat(">", deep)} x`)
   Console.log(`${quoteDepth(quotes)}`)
+  Console.log(quotes->Markdown.toHtml->Html.toString->String.length)
   let stars = String.repeat("*", deep)
   Console.log(`${Array.length(Markdown.parse(`${stars}x${stars}`))}`)
   let links = `${String.repeat("[", deep)}x${String.repeat("](y)", deep)}`
@@ -25699,7 +25717,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         &[],
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
-    assert_eq!(run.stdout, "true true\n70000\n100000\n1\n1\n1\n3000\n");
+    assert_eq!(run.stdout, "true true\n70000\n100\n2709\n1\n1\n1\n50\n");
 }
 
 #[test]
@@ -36836,5 +36854,190 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let (status, stdout, stderr) = sh("mkfifo pipe && { head -n 1 pipe & };", "write pipe");
     assert_eq!(status, Some(0), "{stdout}{stderr}");
     assert!(stderr.contains("Broken pipe"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_server_goes_on_after_what_clients_do() {
+    // Attack round 23 (D479). Each connection that its client had reset
+    // before it was accepted held up a server on macOS for a second, and a
+    // stopping one closed those behind it. `formData` after a `bytes` that
+    // the body was too large for lost the beginning of the form. And the
+    // time to read an urlencoded form, or to check a long list, grew with
+    // the square of its length: 200 KB took 44 s.
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    let source = r#"@deriving(Json, Validate)
+type item = {@min(1) n: int}
+
+@deriving(Json, Validate)
+type order = {@nested items: array<item>}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()
+    ->Http.get("/hi", _ => Ok(Http.text("hi")))
+    ->Http.post("/fields", req => {
+      let form = try req->Http.Request.formData
+      Ok(Http.text(`${Array.length(Form.entries(form))} fields`))
+    })
+    ->Http.post("/form", req => {
+      let first = Task.isolate(() => Http.Request.bytes(req))->Result.isOk
+      let form = try req->Http.Request.formData
+      let files = Form.files(form)->Array.map(f => (f.name, f.size))
+      Ok(Http.text(`${first} ${Form.entries(form)} ${files}`))
+    })
+    ->Http.post("/orders", req => {
+      let order: order = try req->Http.Request.jsonAs
+      switch Validate.check(order) {
+      | Ok(_) => Ok(Http.text("ok"))
+      | Error(errors) => Ok(Http.text(`${Array.length(errors)} errors`))
+      }
+    })
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    let server = Served::start("clientsdo", source);
+    let port = server.port;
+    let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let reset = || {
+        let stream = connect();
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: the descriptor is open, and the value is a `linger`.
+        let set = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0);
+    };
+    let post = |path: &str, kind: &str, body: &[u8]| {
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {kind}\r\n\
+             content-length: {}\r\n\r\n",
+            body.len()
+        );
+        let answer = exchange(port, &[head.as_bytes(), body].concat());
+        answer.rsplit("\n\n").next().unwrap().to_string()
+    };
+
+    let start = Instant::now();
+    for _ in 0..30 {
+        reset();
+    }
+    let hi = "GET /hi HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+    let answer = exchange(port, hi.as_bytes());
+    assert!(answer.ends_with("\n\nhi"), "{answer}");
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+
+    let part = |head: &str, data: Vec<u8>| {
+        let head = format!("--x\r\ncontent-disposition: form-data; {head}\r\n\r\n");
+        [head.as_bytes(), &data, b"\r\n"].concat()
+    };
+    let body = [
+        part("name=\"owner\"", b"ann".to_vec()),
+        part("name=\"a\"; filename=\"a.bin\"", vec![b'a'; 1_200_000]),
+        part("name=\"b\"; filename=\"b.bin\"", vec![b'b'; 300_000]),
+        part("name=\"last\"", b"1".to_vec()),
+        b"--x--\r\n".to_vec(),
+    ]
+    .concat();
+    assert_eq!(
+        post("/form", "multipart/form-data; boundary=x", &body),
+        r#"false [("owner", "ann"), ("last", "1")] [("a", 1200000), ("b", 300000)]"#
+    );
+
+    let start = Instant::now();
+    let fields = "a&".repeat(200_000);
+    let form = "application/x-www-form-urlencoded";
+    assert_eq!(post("/fields", form, fields.as_bytes()), "200000 fields");
+    let items = vec![r#"{"n":0}"#; 50_000].join(",");
+    let order = format!(r#"{{"items":[{items}]}}"#);
+    let checked = post("/orders", "application/json", order.as_bytes());
+    assert_eq!(checked, "50000 errors");
+    // By the square, minutes.
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(40), "{took:?}");
+
+    // Those behind connections that were reset are answered at a stop.
+    for _ in 0..10 {
+        reset();
+    }
+    let mut clients: Vec<_> = (0..5).map(|_| connect()).collect();
+    for client in &mut clients {
+        client
+            .write_all(b"GET /hi HTTP/1.1\r\nhost: x\r\n\r\n")
+            .unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let run = server.stop();
+    for client in &mut clients {
+        let mut all = Vec::new();
+        let _ = client.read_to_end(&mut all);
+        assert!(all.starts_with(b"HTTP/1.1 200 OK"));
+    }
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_copy_goes_around_named_pipes() {
+    // Attack round 23 (D479): `Fs.copy` to a pipe whose reader had gone
+    // ended the program with SIGPIPE, and a copy of a folder with a pipe
+    // waited for a writer for ever.
+    let dir = workdir("copypipes");
+    let file = dir.join("copies.hex");
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let told = (r: result<unit, Fs.fsError>): string =>
+    switch r {
+    | Ok() => "ok"
+    | Error(Other(e)) => e->String.split("/")->Array.at(-1)->Option.getOr("")
+    | Error(e) => `${e}`
+    }
+  Console.log(told(Fs.copy(`${dir}/from`, `${dir}/to`)))
+  Console.log(told(Fs.copy(`${dir}/from/pipe`, `${dir}/one`)))
+  try Fs.writeText(`${dir}/big`, String.repeat("0123456789", 200_000))
+  Console.log(told(Fs.copy(`${dir}/big`, `${dir}/from/pipe`)))
+  Console.log(told(Fs.copy(`${dir}/big`, `${dir}/copy`)))
+  Console.log((try Fs.readText(`${dir}/copy`))->String.length)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    std::fs::create_dir(dir.join("from")).unwrap();
+    let pipe = dir.join("from/pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    // Takes a little of what comes, and goes.
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut some = [0; 10];
+        let _ = std::fs::File::open(pipe).and_then(|mut pipe| pipe.read(&mut some));
+    });
+    let ran = Command::new(dir.join("copies")).arg(&dir).output().unwrap();
+    reader.join().unwrap();
+    assert_eq!(
+        (ran.status.code(), &*text(&ran).0),
+        (
+            Some(0),
+            "pipe: cannot copy a named pipe\npipe: cannot copy a named pipe\n\
+             pipe: Broken pipe\nok\n2000000\n"
+        ),
+        "{}",
+        text(&ran).1
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

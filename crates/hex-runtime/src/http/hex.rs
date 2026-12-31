@@ -145,7 +145,8 @@ enum Source {
     /// Read before the handler ran, or made for `Http.test`.
     Memory { body: Vec<u8>, at: usize },
     /// A multipart body read from the connection as the reader asks, after
-    /// what a cancelled task had read of it.
+    /// what others had read of it: a cancelled task, or `bytes` of a body
+    /// too large for it.
     Stream { begun: Vec<u8> },
 }
 
@@ -316,6 +317,14 @@ pub fn hex_http_form_open(raw: &Raw, max: i64) -> Own<Holding<Gated<FormReader>>
                         Err(message) => return FormReader::failed(Failure::Invalid, message),
                     };
                     let source = if inner.request.streamed {
+                        // `Http.Request.bytes` waited for the rest in vain.
+                        match inner.unreadable {
+                            None => {}
+                            Some(5) => {
+                                return FormReader::failed(Failure::TimedOut, String::new());
+                            }
+                            Some(_) => return FormReader::failed(Failure::Closed, String::new()),
+                        }
                         if inner.taken {
                             return FormReader::failed(
                                 Failure::Invalid,
@@ -431,8 +440,9 @@ pub fn hex_http_body_load(raw: &Raw, max: i64) -> i64 {
             inner.request.streamed = false;
             inner.request.body = body;
         }
-        // The next that wants it goes on from here.
-        2 => inner.begun = body,
+        // The next that wants it goes on from here: one that reads the form
+        // when the body is too large for memory, too (D479).
+        1 | 2 => inner.begun = body,
         _ => inner.unreadable = Some(status),
     });
     status
@@ -444,6 +454,9 @@ fn read_whole(body: &mut Vec<u8>, max: usize) -> i64 {
     let Some(slot) = super::stream_slot() else {
         return 6;
     };
+    if body.len() > max {
+        return 1;
+    }
     loop {
         match slot.with(|stream| stream.read_body()) {
             Some(Ok(Some(piece))) => {

@@ -415,7 +415,8 @@ pub let remove = (
 `destination`, as Node's `fs.cp` with `recursive`: a folder is copied with
 all that is in it, files already there are replaced, folders are merged,
 and the parents of `destination` are made. Symlinks are copied as
-symlinks. Copying a file onto itself, or a folder into itself, is an error.
+symlinks. Copying a file onto itself, or a folder into itself, is an error,
+and so is copying a named pipe or a socket.
 
 ## Examples
 

@@ -407,8 +407,8 @@ fn accept_one(
     listener: &TcpListener,
     registration: &Registration,
 ) -> Result<Option<Socket>, Wait> {
-    let accepted = accept_in_turn(turn, registration, || make_socket(|| listener.accept()))?;
-    Ok(accepted.and_then(|(stream, _)| Socket::open(stream).ok()))
+    let accepted = accept_in_turn(turn, registration, || crate::system::accept(listener))?;
+    Ok(accepted.and_then(|stream| Socket::open(stream).ok()))
 }
 
 /// What `accept` gives once there is a connection, or `None` for a failure
@@ -442,7 +442,7 @@ fn accept_in_turn<T>(
             // Out of descriptors: again once a connection closes, or after a
             // second (R10).
             Err(_) => {
-                return match crate::conns::wait_for_close(Some(Duration::from_secs(1))) {
+                return match crate::conns::wait_for_a_close(Duration::from_secs(1)) {
                     true => Ok(None),
                     false => Err(Wait::Cancelled),
                 }

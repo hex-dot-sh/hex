@@ -152,7 +152,8 @@ impl Rules for array<'a> where 'a: Rules = {
     let mut out = []
     for i in 0 to Array.length(items) - 1 {
       let found = Rules.rules(items->Array.unsafeGet(i), `${path}[${Int.toString(i)}]`)
-      if Array.length(found) > 0 { out = Array.concat(out, found) }
+      // Not `Array.concat`, which copies those of all items before.
+      for e in found { out->Array.push(e) }
     }
     out
   }
@@ -373,7 +374,7 @@ pub derive Rules for record = {
   let pattern = (source: string, ~message: string=`must match ${source}`): rule<'field>
     where 'field: Text => {
     check: v => {
-      let re = switch Regex.make(source) {
+      let re = switch Regex.kept(source) {
       | Ok(re) => re
       | Error(e) => panic(`@pattern(${source}): ${Regex.message(e)}`)
       }

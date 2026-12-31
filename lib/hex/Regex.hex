@@ -71,6 +71,9 @@ pub type match = {
 }
 
 let compileRaw: (string, int) => result<native, regexError>
+// The same without flags, for a pattern of the program: kept, so that it is
+// compiled once.
+let keptRaw: string => result<native, regexError>
 let namesRaw: native => array<string>
 let testRaw: (native, string) => int
 let execRaw: (native, string) => array<int>
@@ -147,6 +150,13 @@ pub let make = (
   let s = if dotAll { "s" } else { "" }
   let native = try compileRaw(pattern, bits)
   Ok({source: pattern, flags: `${i}${m}${s}`, native, names: namesRaw(native)})
+}
+
+// `make(pattern)` for a pattern written in the program, as `@pattern` has
+// it, which reads each value with it.
+pub(package) let kept = (pattern: string): result<t, regexError> => {
+  let native = try keptRaw(pattern)
+  Ok({source: pattern, flags: "", native, names: namesRaw(native)})
 }
 
 /**

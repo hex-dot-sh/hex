@@ -2435,7 +2435,8 @@ pub module Request = {
     ~maxFiles: int=10,
   ): result<Form.t, httpError> => {
     let reader = formOpen(req.raw, maxBytes)
-    let mut form = Form.fromEntries([])
+    let mut fields: array<(string, string)> = []
+    let mut uploads: array<Form.file> = []
     let mut files = 0
     let mut texts = 0
     // The part being read: its pieces in memory, or its temporary file.
@@ -2526,9 +2527,9 @@ pub module Request = {
               ~contentType,
             )
           }
-          form = form->Form.appendFile(file)
+          uploads->Array.push(file)
         } else {
-          form = form->Form.append(name, lossy(Bytes.concat(pieces)))
+          fields->Array.push((name, lossy(Bytes.concat(pieces))))
         }
         pieces = []
         // Closes the temporary file.
@@ -2547,7 +2548,7 @@ pub module Request = {
       }
       }
     }
-    Ok(form)
+    Ok(Form.read(fields, uploads))
   }
 
   /**

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use hex_runtime::task::{
     header_field, header_of, hex_preempt, kept_stacks, spawn, yield_now, Local, Stack, TaskHeader,
-    BUDGET_AT, FIRST_BUDGET, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR,
+    BUDGET, BUDGET_AT, FIRST_BUDGET, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR,
     STACK_SIZE,
 };
 
@@ -67,8 +67,9 @@ fn preempt_refills_the_budget_and_lets_others_run() {
             let header = header_of(&marker as *const u8 as usize);
             for round in 0..3 {
                 // What compiled code does when the budget runs out.
+                // Not only this piece of its turn is spent, but all of it.
                 // SAFETY: the header of this task's own region.
-                unsafe { (*header).budget = -1 };
+                unsafe { (*header).budget = -BUDGET };
                 hex_preempt();
                 // SAFETY: as above.
                 let budget = unsafe { (*header).budget };
@@ -335,7 +336,7 @@ fn a_finished_tasks_stack_is_used_again_with_a_fresh_header() {
                     && (*header).scope.is_null()
                     && (*header).arena.is_null()
                     && (*header).arena_tag == 0
-                    && (*header).budget > FIRST_BUDGET - 100
+                    && (*header).budget > FIRST_BUDGET - 10
             };
             out.set(Some((header as usize, fresh)));
         })

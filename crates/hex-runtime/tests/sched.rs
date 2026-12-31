@@ -4,9 +4,10 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hex_runtime::sched::{run, spawn};
-use hex_runtime::task::{header_of, hex_preempt, park, yield_now, Waker};
+use hex_runtime::task::{header_of, hex_preempt, park, yield_now, Waker, BUDGET};
 
 #[test]
 fn thousands_of_tasks_on_several_threads() {
@@ -168,8 +169,9 @@ fn a_busy_task_does_not_hold_up_others() {
         let marker = 0u8;
         let header = header_of(&marker as *const u8 as usize);
         for _ in 0..3 {
+            // That of the whole turn, not of a piece of it alone.
             // SAFETY: the header of this task's own region.
-            unsafe { (*header).budget = -1 };
+            unsafe { (*header).budget = -BUDGET };
             hex_preempt();
         }
         l.lock().unwrap().push("busy done");
@@ -206,8 +208,9 @@ fn a_woken_task_runs_after_one_turn_of_a_busy_one() {
                 std::thread::spawn(move || waker.wake()).join().unwrap();
                 woken_at = turn;
             }
+            // That of the whole turn, not of a piece of it alone.
             // SAFETY: the header of this task's own region.
-            unsafe { (*header).budget = -1 };
+            unsafe { (*header).budget = -BUDGET };
             hex_preempt();
         }
         assert_eq!(woken_at, 5);
@@ -229,4 +232,144 @@ fn a_panic_in_a_task_reaches_run() {
 #[test]
 fn spawn_outside_a_scheduler_is_an_error() {
     assert!(spawn(|| {}).is_err());
+}
+
+/// Works for `time` without letting others run.
+fn busy(time: Duration) {
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+        std::hint::spin_loop();
+    }
+}
+
+/// A task that sleeps a millisecond again and again until `over`, and
+/// counts how often.
+fn sleeper(over: &Arc<AtomicBool>, count: &Arc<AtomicUsize>) {
+    let (over, count) = (over.clone(), count.clone());
+    spawn(move || {
+        while !over.load(Ordering::Relaxed) {
+            hex_runtime::reactor::sleep(Duration::from_millis(1));
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn woken_tasks_run_among_thousands_of_new_ones() {
+    // Attack round 23 (D479): each look at the queue of the woken tasks
+    // moved them behind all of the worker's own, where they waited until the
+    // last of these had run.
+    let slept: Vec<_> = (0..20).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let (all, new) = (slept.clone(), 1000);
+    run(1, move || {
+        let over = Arc::new(AtomicBool::new(false));
+        for count in &all {
+            sleeper(&over, count);
+        }
+        let left = Arc::new(AtomicUsize::new(new));
+        for _ in 0..new {
+            let (left, over) = (left.clone(), over.clone());
+            spawn(move || {
+                busy(Duration::from_millis(1));
+                if left.fetch_sub(1, Ordering::Relaxed) == 1 {
+                    over.store(true, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    // About 50 times each, as the queues take turns of 10 ms.
+    for count in &slept {
+        let count = count.load(Ordering::Relaxed);
+        assert!(count >= 10, "{count} times in a second");
+    }
+}
+
+#[test]
+fn a_new_task_runs_beside_two_that_wake_each_other() {
+    // Attack round 23 (D479): with tasks woken from outside all the time,
+    // the two went on for good in their worker's slot, and what was in its
+    // own queue never ran.
+    let started = Arc::new(AtomicUsize::new(0));
+    let seen = started.clone();
+    run(1, move || {
+        let over = Arc::new(AtomicBool::new(false));
+        for _ in 0..20 {
+            sleeper(&over, &Arc::new(AtomicUsize::new(0)));
+        }
+        // One that has ended is not in it, and is woken under its lock.
+        let wakers = Arc::new(Mutex::new([None::<Waker>, None]));
+        for me in 0..2 {
+            let (wakers, over) = (wakers.clone(), over.clone());
+            spawn(move || {
+                wakers.lock().unwrap()[me] = Waker::current();
+                while !over.load(Ordering::Relaxed) {
+                    busy(Duration::from_micros(200));
+                    let woken = {
+                        let wakers = wakers.lock().unwrap();
+                        wakers[1 - me].map(Waker::wake).is_some()
+                    };
+                    if woken {
+                        park();
+                    } else {
+                        yield_now();
+                    }
+                }
+                let mut wakers = wakers.lock().unwrap();
+                wakers[me] = None;
+                if let Some(other) = wakers[1 - me] {
+                    other.wake();
+                }
+            })
+            .unwrap();
+        }
+        let (seen, over) = (seen.clone(), over.clone());
+        spawn(move || {
+            let end = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < end {
+                let ran = Arc::new(AtomicBool::new(false));
+                let (there, me) = (ran.clone(), Waker::current().unwrap());
+                spawn(move || {
+                    there.store(true, Ordering::Release);
+                    me.wake();
+                })
+                .unwrap();
+                while !ran.load(Ordering::Acquire) {
+                    park();
+                }
+                seen.fetch_add(1, Ordering::Relaxed);
+                hex_runtime::reactor::sleep(Duration::from_millis(1));
+            }
+            over.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+    })
+    .unwrap();
+    let started = started.load(Ordering::Relaxed);
+    assert!(started >= 10, "{started} new tasks in a second");
+}
+
+#[test]
+fn a_task_of_calls_lets_the_others_run() {
+    // Attack round 23 (D479): the time of a turn was forgotten at each file
+    // call, so a task that makes one now and then never had a long turn.
+    let slept = Arc::new(AtomicUsize::new(0));
+    let count = slept.clone();
+    run(1, move || {
+        let over = Arc::new(AtomicBool::new(false));
+        sleeper(&over, &count);
+        spawn(move || {
+            for _ in 0..500 {
+                hex_runtime::blocking::blocking(|| busy(Duration::from_micros(500))).unwrap();
+                busy(Duration::from_millis(1));
+            }
+            over.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+    })
+    .unwrap();
+    let slept = slept.load(Ordering::Relaxed);
+    assert!(slept >= 10, "{slept} times in 750 ms");
 }

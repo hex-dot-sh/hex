@@ -116,6 +116,21 @@ pub(crate) fn make_socket<T>(make: impl FnOnce() -> T) -> T {
     make()
 }
 
+/// Takes the next connection of `listener`. One that its client has reset
+/// already is `ConnectionAborted`, after which the next can be had at once:
+/// macOS gives such a connection without an address, which `mio` says is
+/// `InvalidInput`, and the server took that for the lack of a descriptor and
+/// waited a second (D479).
+pub(crate) fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
+    match make_socket(|| listener.accept()) {
+        Ok((stream, _)) => Ok(stream),
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput && e.raw_os_error().is_none() => {
+            Err(io::ErrorKind::ConnectionAborted.into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Closes a listener while no child is being started: the child would keep
 /// it open for a moment, in which the port cannot be had again.
 pub(crate) fn close_listener(listener: TcpListener) {
@@ -168,6 +183,68 @@ pub(crate) fn wait_writable(fd: i32) {
 #[cfg(windows)]
 pub(crate) fn wait_writable(_fd: i32) {
     std::thread::sleep(std::time::Duration::from_millis(1));
+}
+
+/// Nanoseconds on a clock that never goes back, from no moment in
+/// particular but never 0: read each time a worker takes a task, so a
+/// cheaper one than `Instant`, and on Linux one that moves only every few
+/// milliseconds.
+#[cfg(not(feature = "loom"))]
+pub(crate) fn ticks() -> u64 {
+    #[cfg(target_os = "macos")]
+    let now = {
+        extern "C" {
+            fn mach_absolute_time() -> u64;
+        }
+        /// Nanoseconds in 1,024 of its units: 1,024 or, with Apple's
+        /// processors, 42,666.
+        static UNIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let unit = UNIT.get_or_init(|| {
+            #[repr(C)]
+            struct Timebase {
+                numer: u32,
+                denom: u32,
+            }
+            extern "C" {
+                fn mach_timebase_info(info: *mut Timebase) -> i32;
+            }
+            let mut info = Timebase { numer: 0, denom: 0 };
+            // SAFETY: the system writes the two numbers.
+            let failed = unsafe { mach_timebase_info(&mut info) } != 0;
+            if failed || info.denom == 0 {
+                return 1024;
+            }
+            1024 * u64::from(info.numer) / u64::from(info.denom)
+        });
+        // SAFETY: it only reads a counter.
+        let units = u128::from(unsafe { mach_absolute_time() });
+        (units * u128::from(*unit) / 1024) as u64
+    };
+    #[cfg(target_os = "linux")]
+    let now = {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: the system writes the time to `time`.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut time) };
+        time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let now = {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
+    };
+    now.max(1)
+}
+
+/// No time passes in a model.
+#[cfg(feature = "loom")]
+pub(crate) fn ticks() -> u64 {
+    0
 }
 
 /// Turns TCP keep-alive probes of `stream` on or off, the first after

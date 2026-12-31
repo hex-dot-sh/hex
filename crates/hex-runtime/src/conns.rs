@@ -311,23 +311,29 @@ fn idlest() -> Result<Arc<IdleState>, Option<Instant>> {
 /// `false` when the waiting task was cancelled (the server stops).
 pub fn wait_for_room() -> bool {
     while full() {
-        if !wait_for_close(None) {
+        if !wait_for_close() {
             return false;
         }
     }
     true
 }
 
-/// Waits until a connection closes, or until `timeout`; gives `false`
-/// when cancelled. Outside a task, it sleeps a moment.
-pub fn wait_for_close(timeout: Option<Duration>) -> bool {
+/// Waits until a connection closes or there is room; gives `false` when
+/// cancelled. Outside a task, it sleeps a moment.
+fn wait_for_close() -> bool {
     let seen = CLOSED.load(Ordering::Acquire);
-    wait_until(timeout, || {
-        CLOSED.load(Ordering::Acquire) != seen || !full()
-    })
+    wait_until(None, || CLOSED.load(Ordering::Acquire) != seen || !full())
 }
 
-/// [`wait_for_close`], until `room`, which is asked each time a connection
+/// Waits until a connection closes, or until `timeout`, for a server that is
+/// out of descriptors, though it has fewer connections than it may; gives
+/// `false` when cancelled.
+pub fn wait_for_a_close(timeout: Duration) -> bool {
+    let seen = CLOSED.load(Ordering::Acquire);
+    wait_until(Some(timeout), || CLOSED.load(Ordering::Acquire) != seen)
+}
+
+/// Waits until `timeout` or until `room`, which is asked each time a connection
 /// closes.
 fn wait_until(timeout: Option<Duration>, mut room: impl FnMut() -> bool) -> bool {
     let Some(waker) = Waker::current() else {

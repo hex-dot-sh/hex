@@ -142,6 +142,8 @@ let aligned = (n: int): option<align> =>
 tables, strikethrough, task lists and footnotes. Every text is Markdown,
 so it cannot fail. Each heading gets the id GitHub gives it, unique within
 `text`: a later heading with the same `slug` gets `-1`, the next `-2`.
+Lists and quotes are read up to 100 deep, and so are the emphasis and the
+links of a text; what is deeper belongs to the hundredth.
 
 ## Examples
 
