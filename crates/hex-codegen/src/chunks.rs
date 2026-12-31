@@ -6,7 +6,9 @@
 //! making vector code of the loop. So a `for` loop, whose rounds are known
 //! as it starts, becomes two loops: one over chunks of at most [`CHUNK`]
 //! rounds, or [`CHUNK_OF_CALLS`], which pays for a whole chunk before it
-//! runs it, and one over the rounds of a chunk, which pays nothing.
+//! runs it, and one over the rounds of a chunk, which pays nothing. When
+//! its rounds call the runtime it only looks whether the budget is gone
+//! ([`Charge::Look`]).
 //!
 //! Lowering writes the one loop ([`Charge::Chunks`]), and [`split`] makes
 //! the two of it for the LLVM backend, so only in a `--release` build:
@@ -55,10 +57,14 @@ pub(crate) const CHUNK: i128 = 1024;
 /// over a long text, and nobody asks for the budget in it: with 1,024 of
 /// them a task kept its worker for a tenth of a second (D479). Beside a
 /// call, a budget point in 64 rounds costs next to nothing.
+///
+/// Each of the 64 may take long too, so each looks whether the monitor of
+/// the scheduler took the budget (D480): a load and a branch.
 const CHUNK_OF_CALLS: i128 = 64;
 
-/// How many rounds the chunks of a loop with the body `body` have.
-fn rounds_of(body: &[Stmt]) -> i128 {
+/// How many rounds the chunks of a loop with the body `body` have, and what
+/// each of these does about the budget.
+fn rounds_of(body: &[Stmt]) -> (i128, Charge) {
     fn calls(stmts: &[Stmt]) -> bool {
         stmts.iter().any(|stmt| match stmt {
             // What makes the text of a panic runs once.
@@ -70,9 +76,9 @@ fn rounds_of(body: &[Stmt]) -> i128 {
         })
     }
     if calls(body) {
-        CHUNK_OF_CALLS
+        (CHUNK_OF_CALLS, Charge::Look)
     } else {
-        CHUNK
+        (CHUNK, Charge::Free)
     }
 }
 
@@ -237,7 +243,7 @@ fn chunked(
     // rounds the chunk has.
     let stop = var(vars, ty);
     let rounds = var(vars, U64);
-    let most = rounds_of(&body);
+    let (most, look) = rounds_of(&body);
     chunk(chunks, most, stop, rounds, vars, out);
 
     // A `break` of the loop leaves both loops.
@@ -255,8 +261,13 @@ fn chunked(
     let mut outer = vec![Stmt::Loop {
         body,
         step: inner_step,
-        held: Vec::new(),
-        charge: Charge::Free,
+        // As at the start of a round of the one loop.
+        held: if look == Charge::Look {
+            held.clone()
+        } else {
+            Vec::new()
+        },
+        charge: look,
     }];
     let done = let_(
         &mut outer,

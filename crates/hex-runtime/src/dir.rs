@@ -428,22 +428,21 @@ pub fn fs_copy(source: &str, destination: &str) -> Result<i64, Failure> {
 }
 
 /// Whether `destination` is the folder `source` or inside it, through
-/// symlinks: copying there would never end.
+/// symlinks, and by whatever name: macOS has a second path to each folder
+/// of the user, below `/System/Volumes/Data`. Copying there would never end.
 fn inside(source: &Path, destination: &Path) -> bool {
     let real = |path: &Path| past_links(|| path.canonicalize());
     let Ok(source) = real(source) else {
         return false;
     };
-    // The deepest part of `destination` that is there, then the rest.
-    let mut rest = Vec::new();
+    // The deepest part of `destination` that is there.
     let mut there = destination;
     let found = loop {
         if let Ok(found) = real(there) {
             break found;
         }
         match (there.parent(), there.file_name()) {
-            (Some(up), Some(name)) => {
-                rest.push(name.to_owned());
+            (Some(up), Some(_)) => {
                 there = if up.as_os_str().is_empty() {
                     Path::new(".")
                 } else {
@@ -453,8 +452,22 @@ fn inside(source: &Path, destination: &Path) -> bool {
             _ => return false,
         }
     };
-    let full = rest.iter().rev().fold(found, |p, name| p.join(name));
-    full.starts_with(&source)
+    found.starts_with(&source) || found.ancestors().any(|up| same_folder(up, &source))
+}
+
+/// Whether two paths are one folder.
+#[cfg(unix)]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b
 }
 
 /// Copies the folder `source` with what is in it to `destination`. Each
@@ -736,6 +749,14 @@ mod tests {
         assert_eq!(std::fs::read(p("copy/of/a/b/c.txt")).unwrap(), b"c2");
         let into = fs_copy(&p("a"), &p("a/b/again")).err().unwrap();
         assert_eq!((into.code, into.path), (3, p("a/b/again")));
+        // By the second path that macOS has to it (attack round 24).
+        #[cfg(target_os = "macos")]
+        {
+            let real = std::fs::canonicalize(p("a")).unwrap();
+            let second = format!("/System/Volumes/Data{}/b/again", real.display());
+            assert_eq!(fs_copy(&p("a"), &second).err().unwrap().code, 3);
+            assert!(!Path::new(&p("a/b/again")).exists());
+        }
         assert_eq!(fs_copy(&p("a/z.txt"), &p("one/z.txt")), Ok(0));
         assert_eq!(fs_copy(&p("a/z.txt"), &p("a/b")).err().unwrap().code, 3);
         assert_eq!(fs_copy(&p("none"), &p("x")).err().unwrap().path, p("none"));

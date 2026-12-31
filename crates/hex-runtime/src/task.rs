@@ -116,6 +116,11 @@ pub(crate) struct Turn {
     /// The task lets others run as its budget is spent, so it goes behind
     /// those that were woken meanwhile ([`crate::sched`]).
     pub(crate) spent: bool,
+    /// How long its turns took since it last waited, before this one, in
+    /// nanoseconds.
+    ran: u64,
+    /// Whether it did not wait since the last turn.
+    goes_on: bool,
 }
 
 impl Turn {
@@ -127,6 +132,8 @@ impl Turn {
             had: FIRST_TURN,
             since: 0,
             spent: false,
+            ran: 0,
+            goes_on: false,
         }
     }
 
@@ -136,6 +143,14 @@ impl Turn {
             0 => 0,
             since => now.saturating_sub(since),
         }
+    }
+
+    /// The turn is over at `now`, and the task goes on in another: gives how
+    /// long it has run since it last waited.
+    pub(crate) fn goes_on_later(&mut self, now: u64) -> u64 {
+        self.goes_on = true;
+        self.ran = self.ran.saturating_add(self.took(now));
+        self.ran
     }
 
     /// What the header had is spent, down to `budget`, below zero: gives
@@ -173,8 +188,9 @@ impl Turn {
 #[repr(C)]
 pub struct TaskHeader {
     /// Counts down at every function entry and loop round; below zero the
-    /// code calls [`hex_preempt`].
-    pub budget: i64,
+    /// code calls [`hex_preempt`]. The monitor of the scheduler takes it
+    /// from a task that runs for long, from its own thread.
+    pub budget: std::sync::atomic::AtomicI64,
     /// The frame of the innermost `hex_enter` on this stack, where an
     /// unwinding panic stops (D22); 0 when Hex code is not running.
     pub entry: usize,
@@ -271,7 +287,11 @@ impl Drop for Kept {
         unsafe {
             crate::asan::unpoison((self.0 + GUARD) as *const u8, STACK_ALIGN - GUARD)
         };
-        // SAFETY: a region `Stack::new` mapped; no task runs on it.
+        #[cfg(not(feature = "loom"))]
+        let _monitor = no_stack_goes();
+        // SAFETY: a region `Stack::new` mapped; no task runs on it, and the
+        // monitor, which writes to the header of one that does, is not at
+        // it.
         unsafe {
             #[cfg(unix)]
             libc::munmap(self.0 as *mut libc::c_void, STACK_ALIGN);
@@ -279,6 +299,14 @@ impl Drop for Kept {
             crate::windows::stack::unmap(self.0);
         }
     }
+}
+
+/// Held while a stack is unmapped, and by whoever writes to the header of a
+/// task that runs on another thread: none is unmapped meanwhile.
+#[cfg(not(feature = "loom"))]
+pub(crate) fn no_stack_goes() -> std::sync::MutexGuard<'static, ()> {
+    static GOING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GOING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 thread_local! {
@@ -409,7 +437,7 @@ impl Stack {
         // writable.
         unsafe {
             stack.header().write(TaskHeader {
-                budget: FIRST_BUDGET,
+                budget: std::sync::atomic::AtomicI64::new(FIRST_BUDGET),
                 entry: 0,
                 failure: ptr::null_mut(),
                 scope: ptr::null(),
@@ -1127,7 +1155,10 @@ const SYSTEM_CALL: i64 = 250;
 pub(crate) fn charge(cost: i64) {
     if let Some(header) = crate::unwind::current_header() {
         // SAFETY: the running task's header, which only the task uses.
-        unsafe { (*header).budget -= cost };
+        let budget = unsafe { &(*header).budget };
+        // Only this task counts, and it is no loss if the monitor's word is
+        // written over: it says it again.
+        budget.store(budget.load(Ordering::Relaxed) - cost, Ordering::Relaxed);
     }
 }
 
@@ -1144,7 +1175,7 @@ pub(crate) fn leave_budget(budget: i64) {
     // SAFETY: as in `charge`, and the running task's turn, which nothing
     // else touches while it runs.
     unsafe {
-        (*header).budget = budget;
+        (*header).budget.store(budget, Ordering::Relaxed);
         (*running.task).turn.left = 0;
     }
 }
@@ -1159,15 +1190,19 @@ pub(crate) unsafe fn begin_turn(task: *mut Task, now: u64) {
     // SAFETY: as the caller promises.
     unsafe {
         let task = &mut *task;
+        if !std::mem::take(&mut task.turn.goes_on) {
+            task.turn.ran = 0;
+        }
         task.turn.since = now;
-        task.turn.had = task.turn.left + (*task.stack.header()).budget;
+        task.turn.had = task.turn.left + (*task.stack.header()).budget.load(Ordering::Relaxed);
     }
 }
 
 /// Whether the running task's budget is spent.
 pub(crate) fn is_spent() -> bool {
     // SAFETY: as in `charge`.
-    crate::unwind::current_header().is_some_and(|header| unsafe { (*header).budget < 0 })
+    crate::unwind::current_header()
+        .is_some_and(|header| unsafe { (*header).budget.load(Ordering::Relaxed) < 0 })
 }
 
 /// Refills the running task's budget if it is spent, and lets the other
@@ -1175,7 +1210,9 @@ pub(crate) fn is_spent() -> bool {
 pub(crate) fn give_way() -> bool {
     match crate::unwind::current_header() {
         // SAFETY: as in `charge`.
-        Some(header) if unsafe { (*header).budget < 0 } => take_turns(header),
+        Some(header) if unsafe { (*header).budget.load(Ordering::Relaxed) < 0 } => {
+            take_turns(header)
+        }
         _ => false,
     }
 }
@@ -1189,11 +1226,14 @@ fn take_turns(header: *mut TaskHeader) -> bool {
     // while it runs.
     let over = unsafe {
         let Some(running) = running() else {
-            (*header).budget = BUDGET;
+            (*header).budget.store(BUDGET, Ordering::Relaxed);
             return false;
         };
         let turn = &mut (*running.task).turn;
-        (*header).budget = turn.more((*header).budget, now);
+        let budget = &(*header).budget;
+        // As the monitor may just now take it, no more than is there.
+        let more = turn.more(budget.load(Ordering::Relaxed), now);
+        budget.store(more, Ordering::Relaxed);
         turn.spent
     };
     if over {

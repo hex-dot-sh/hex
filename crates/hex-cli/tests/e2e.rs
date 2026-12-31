@@ -21437,6 +21437,160 @@ pub let testPanicStays = () => {
 }
 
 #[test]
+fn a_time_limit_ends_a_loop_that_became_slow() {
+    // Attack round 24 (D480): after many quick rounds a task had a large
+    // piece of its budget, which 4,000 slow ones were left of: `Timeout`
+    // came after 5 seconds, or not at all. A release build pays for 64
+    // rounds of a `for` loop at once.
+    let source = r#"let words = (text: string): int => Array.length(String.split(text, " "))
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let line = String.repeat("word ", 1000000)
+  let text = (i: int): string => if i < 100000 { "a b" } else { line }
+  let start = Date.now()
+  let ended = Task.timeout(~ms=100, () => {
+    let mut n = 0
+    if args->Array.at(0) == Some("for") {
+      for i in 0 to 101000 { n = n + words(text(i)) }
+    } else {
+      let mut i = 0
+      while i < 101000 {
+        n = n + words(text(i))
+        i = i + 1
+      }
+    }
+    n
+  })
+  let took = Date.now() - start
+  Console.log(`${ended} ${if took < 2000 { "in time" } else { `after ${took} ms` }}`)
+  Ok()
+}
+"#;
+    for (case, run, _) in run_each("slowrounds", source, &[&["for"], &["while"]]) {
+        assert_eq!(run.stdout, "Error(Timeout) in time\n", "{case}");
+    }
+}
+
+#[test]
+fn sqlite_gives_each_placeholder_its_own_value() {
+    // Attack round 24 (D480): SQLite counts `:name` and `?` together, so the
+    // value for a `?` after a name went to the name, and `?` was NULL: an
+    // `update ... where id = ?` changed nothing, and said so to no one.
+    let run = run(
+        "sqliteplaceholders",
+        r#"let shown = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.rowsAffected} ${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table t (id integer, title text, done integer)")
+  let named = [("title", Sql.Text("milk")), ("done", Sql.Int(1)), ("other", Sql.Null)]
+  let ask = (sql: string, args: array<Sql.value>): unit =>
+    Console.log(`${sql}: ${shown(db->Sql.execute(sql, args, ~named))}`)
+  ask("insert into t values (?, :title, ?) returning *", [Sql.Int(1), Sql.Int(0)])
+  ask("insert into t values (2, @title, ?) returning *", [Sql.Int(0)])
+  ask("update t set title = 'x' || :title, done = :done where id = ? returning *", [Sql.Int(1)])
+  ask("select :title, ?, $title, ?, :title", [Sql.Int(1), Sql.Int(2)])
+  ask("select ?1, ?2, :title, ?1", [Sql.Int(1), Sql.Int(2)])
+  ask("select ?2, :title", [Sql.Int(1), Sql.Int(2)])
+  ask("select :title, ?2", [Sql.Int(1), Sql.Int(2)])
+  ask("select :title, ?", [])
+  ask("select :title", [Sql.Int(1)])
+  ask("select :title, :missing", [])
+  ask("select ?", [Sql.Int(1)])
+  let plain = (sql: string, args: array<Sql.value>): unit =>
+    Console.log(`${sql}: ${shown(db->Sql.execute(sql, args))}`)
+  plain("select ?2", [Sql.Int(1), Sql.Int(2)])
+  plain("select ?, ?", [Sql.Int(1)])
+  plain("select :title", [Sql.Int(1)])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_driver_in_hex_keeps_the_places_of_its_pool() {
+    // Attack round 24 (D480): a task cancelled while `begin` or the commit
+    // of a driver waited for its server kept a place of the pool for good.
+    // `Sql.Pool.guard` gives it back.
+    let run = run(
+        "poolguard",
+        r#"type conn = {id: int}
+
+opaque type dialect = Mine
+
+let ask = (_: conn, ms: int): result<Sql.resultSet, Sql.sqlError> => {
+  Task.sleep(~ms)
+  Ok({columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None})
+}
+
+// A server that needs `begin`, `run` and `commit` ms for each.
+let connect = (begin: int, run: int, commit: int): Sql.t<dialect> => {
+  let made = Shared.make(0)
+  let pool = Sql.Pool.make(~max=2, () => Ok({id: made->Shared.update(n => n + 1)}))
+  {
+    dialect: "mine",
+    execute: (_, _, _) => pool->Sql.Pool.use(c => ask(c, 0)),
+    executeMultiple: _ => pool->Sql.Pool.use(c => ask(c, 0)->Result.map(_ => ())),
+    begin: () => {
+      let c = try pool->Sql.Pool.connect
+      let _ = try pool->Sql.Pool.guard(c, () => ask(c, begin))
+      let tx = {
+        dialect: "mine",
+        execute: (_, _, _) => ask(c, run),
+        executeMultiple: _ => ask(c, run)->Result.map(_ => ()),
+        begin: () => Error(Sql.Connection("inside a transaction")),
+        close: () => (),
+      }
+      Ok((tx, kept => {
+        let done = if kept {
+          pool->Sql.Pool.guard(c, () => ask(c, commit))->Result.map(_ => ())
+        } else {
+          Ok()
+        }
+        pool->Sql.Pool.release(c, ~broken=!kept)
+        done
+      }))
+    },
+    close: () => (),
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let long = 60000
+  for (what, db) in [
+    ("begin", connect(long, 0, 0)),
+    ("statement", connect(0, long, 0)),
+    ("commit", connect(0, 0, long)),
+    ("nothing", connect(0, 0, 0)),
+  ] {
+    let mut late = 0
+    for _ in 1 to 5 {
+      switch Task.timeout(~ms=20, () => Sql.transaction(db, tx => Sql.execute(tx, "", []))) {
+      | Error(Timeout) => late = late + 1
+      | Ok(_) => ()
+      }
+    }
+    let after = Task.timeout(~ms=20000, () => Sql.execute(db, "", []))
+    Console.log(`${what}: ${late} cancelled, then ${Result.isOk(after)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn sqlite_transactions_wait_for_one_another() {
     // D429: a task that waited for SQLite's one writer had a thread of the
     // blocking calls to itself, so with 60 transactions at once the one that

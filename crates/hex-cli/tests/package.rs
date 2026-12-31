@@ -4055,6 +4055,121 @@ fn run_app_with(root: &Path, main: &str, files: &[(&str, &str)], args: &[String]
 }
 
 #[test]
+fn postgres_statements_follow_what_changed() {
+    // Attack round 24 (D480): a statement kept from before gave the rows of
+    // a cursor the columns of an earlier one with its name, and wrote with
+    // the type a column had; and tasks that took a job from a table each,
+    // by `take(1)` and `update`, got the same one.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-changed");
+    let main = r#"type state = New | Taken
+
+@deriving(Query.Table)
+@name("changed_jobs")
+type job = {@primary id: int, state: state, owner: int}
+
+@deriving(Query.Table)
+@name("changed_pairs")
+@unique(["a", "b"])
+type pair = {a: int, b: string, n: int}
+
+let rowsOf = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.columns} ${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Postgres.connect(`${url}?max=1`)
+  let other = try Postgres.connect(`${url}?max=1`)
+
+  // `fetch`, in a query and from the same connection.
+  for of in ["select 'Ada' as first, 1 as n", "select '007' as code, 'Ada' as first, true as ok"] {
+    let ran = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(`declare p cursor for ${of}`, [])
+      Ok(rowsOf(tx->Sql.execute("fetch 10 from p", [])))
+    })
+    Console.log(ran)
+  }
+
+  // Another connection changes the types of the columns.
+  try db->Sql.executeMultiple("drop table if exists changed; create table changed (k int, n int, v int)")
+  let insert = (k: int, n: Sql.value): string =>
+    rowsOf(db->Sql.execute("insert into changed (k, n) values ($1, $2) returning n", [Sql.Int(k), n]))
+  let find = (n: Sql.value): string =>
+    rowsOf(db->Sql.execute("select k, n from changed where n = $1", [n]))
+  let star = (): string => rowsOf(db->Sql.execute("select * from changed where k = 1", []))
+  Console.log(`${insert(1, Sql.Int(5))}, ${find(Sql.Int(5))}, ${star()}`)
+  try other->Sql.executeMultiple("alter table changed alter column n type bigint, drop column v")
+  Console.log(`${insert(2, Sql.Int(3000000000))}, ${find(Sql.Int(3000000000))}, ${star()}`)
+  try other->Sql.executeMultiple("alter table changed alter column n type text")
+  Console.log(`${insert(3, Sql.Text("c"))}, ${find(Sql.Text("c"))}, ${star()}`)
+  // In a transaction it is an error once, and the next one is right.
+  try other->Sql.executeMultiple("alter table changed alter column n type jsonb using to_jsonb(n)")
+  let inside = () => db->Sql.transaction(tx =>
+    Ok(rowsOf(tx->Sql.execute("select k, n from changed where n = $1", [Sql.Text("\"c\"")])))
+  )
+  Console.log(inside()->Result.isOk)
+  Console.log(inside())
+  // One that always fails goes on to say so, and the others work.
+  for _ in 1 to 300 { let _ = insert(4, Sql.Text("{")) }
+  Console.log(insert(4, Sql.Text("{")))
+  Console.log(insert(4, Sql.Text("4")))
+  let prepared = "select count(*) <= 256 as few from pg_prepared_statements"
+  Console.log(rowsOf(db->Sql.execute(prepared, [])))
+  try db->Sql.executeMultiple("drop table changed")
+
+  // One job for each who takes one.
+  try db->Sql.executeMultiple(`drop table if exists changed_jobs, changed_pairs;
+    create table changed_jobs (id bigint primary key, state text not null, owner bigint not null);
+    create table changed_pairs (a bigint, b text collate "C", n bigint not null, primary key (a, b));
+    insert into changed_jobs select i, 'New', 0 from generate_series(1, 60) as i;
+    insert into changed_pairs select i, 'b', 0 from generate_series(1, 60) as i`)
+  let many = try Postgres.connect(`${url}?max=6`)
+  let given = Shared.make([])
+  Task.scope(s => for me in 1 to 6 {
+    s->Task.spawn(() => {
+      let next = changed_jobs
+        ->Query.filter(j => j.state == New)
+        ->Query.sortBy(j => j.id, Query.Asc)
+        ->Query.take(1)
+        ->Query.update(j => {...j, state: Taken, owner: me})
+      let pair = changed_pairs
+        ->Query.filter(p => p.n == 0)
+        ->Query.take(2)
+        ->Query.update(p => {...p, n: p.n + 1})
+      while true {
+        let job = many->Query.first(next)->Result.getOr(None)
+        let pairs = many->Query.all(pair)->Result.getOr([])
+        given->Shared.modify((mut g) => switch job {
+        | Some(j) => g->Array.push(j.id)
+        | None => ()
+        })
+        if job == None && Array.length(pairs) == 0 { break }
+      }
+    })
+  })
+  Console.log(`${given->Shared.get->Array.length} ${given->Shared.get->Set.fromArray->Set.size}`)
+  Console.log(rowsOf(db->Sql.execute("select min(n), max(n), count(*) from changed_pairs", [])))
+  let last = changed_pairs
+    ->Query.sortBy(p => p.a, Query.Asc)
+    ->Query.take(10)
+    ->Query.filter(p => p.a > 7)
+    ->Query.delete
+  Console.log(try many->Query.run(last))
+  db->Sql.executeMultiple("drop table changed_jobs, changed_pairs")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_conflicts_run_again() {
     // T247 (D201 (c)): the Postgres driver remembers a conflict (`40001`)
     // a transaction got, refuses its next statements as Postgres does, and
@@ -4222,6 +4337,9 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     "rollback /* a */ and\nchain",
     "COMMIT WORK AND CHAIN",
     "select nothing; select 1",
+    // What is in quotes starts no comment (attack round 24, D480).
+    "insert into left_open values (length('a -- b')); rollback and chain",
+    "select 'a /* b', $q$ -- $q$, E'\\' /* '; abort transaction and chain",
   ]
   for sql in gone {
     Console.log(sql)
@@ -4234,6 +4352,10 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     })->Result.flatMap(r => r)))
     try db->Sql.executeMultiple("delete from left_open where k = 5")
   }
+  let quoted = `savepoint "rollback and chain"; select 'x; commit and chain';
+    rollback to "rollback and chain" -- commit and chain
+    ; select 1 as end, 2 as chain`
+  Console.log(told(db->Sql.transaction(tx => tx->Sql.executeMultiple(quoted))->Result.flatMap(r => r)))
   let savepoints = `savepoint chain; insert into left_open values (7);
     rollback to savepoint chain; insert into left_open values (8); release chain`
   Console.log(told(db->Sql.transaction(tx => {

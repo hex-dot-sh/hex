@@ -596,7 +596,8 @@ impl<'d> Writer<'d> {
                 let before = self.source.replace(None);
                 let inner = self.select_key(select);
                 self.source.replace(before);
-                format!("{value} in ({})", inner?)
+                let inner = self.d.chosen(&inner?, values.len());
+                format!("{value} in ({inner})")
             }
         })
     }

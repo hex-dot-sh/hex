@@ -171,7 +171,7 @@ fn a_busy_task_does_not_hold_up_others() {
         for _ in 0..3 {
             // That of the whole turn, not of a piece of it alone.
             // SAFETY: the header of this task's own region.
-            unsafe { (*header).budget = -BUDGET };
+            unsafe { (*header).budget.store(-BUDGET, Ordering::Relaxed) };
             hex_preempt();
         }
         l.lock().unwrap().push("busy done");
@@ -210,7 +210,7 @@ fn a_woken_task_runs_after_one_turn_of_a_busy_one() {
             }
             // That of the whole turn, not of a piece of it alone.
             // SAFETY: the header of this task's own region.
-            unsafe { (*header).budget = -BUDGET };
+            unsafe { (*header).budget.store(-BUDGET, Ordering::Relaxed) };
             hex_preempt();
         }
         assert_eq!(woken_at, 5);
@@ -372,4 +372,76 @@ fn a_task_of_calls_lets_the_others_run() {
     .unwrap();
     let slept = slept.load(Ordering::Relaxed);
     assert!(slept >= 10, "{slept} times in 750 ms");
+}
+
+/// The budget of the running task, as compiled code reads it.
+fn budget() -> i64 {
+    let marker = 0u8;
+    let header = header_of(&marker as *const u8 as usize);
+    // SAFETY: the header of this task's own region.
+    unsafe { (*header).budget.load(Ordering::Relaxed) }
+}
+
+#[test]
+fn a_turn_ends_though_its_rounds_became_slow() {
+    // Attack round 24 (D480): the clock was read only between two pieces of
+    // the budget, of up to 4,000 rounds, which may be calls that take long.
+    // The first task that is started has the monitor look.
+    let took = Arc::new(Mutex::new(Vec::new()));
+    let turns = took.clone();
+    run(1, move || {
+        spawn(|| {}).unwrap();
+        for _ in 0..20 {
+            let from = Instant::now();
+            while budget() >= 0 && from.elapsed() < Duration::from_secs(5) {
+                busy(Duration::from_millis(1));
+            }
+            turns.lock().unwrap().push(from.elapsed());
+            hex_preempt();
+        }
+    })
+    .unwrap();
+    let mut took = took.lock().unwrap().clone();
+    took.sort();
+    // The machine may be busy, so not the longest: it was 4 seconds.
+    assert!(took[10] < Duration::from_millis(500), "{took:?}");
+}
+
+#[test]
+fn a_woken_task_does_not_wait_for_all_that_compute() {
+    // Attack round 24 (D480): each of the new tasks had a turn, and then
+    // each of them again behind the shared queue, before a task woken
+    // meanwhile ran: with one worker, 200 tasks of 10 ms made it wait for
+    // seconds.
+    let longest = Arc::new(AtomicU64::new(0));
+    let seen = longest.clone();
+    run(1, move || {
+        let left = Arc::new(AtomicUsize::new(200));
+        let (going, seen) = (left.clone(), seen.clone());
+        spawn(move || {
+            while going.load(Ordering::Relaxed) > 0 {
+                let from = Instant::now();
+                hex_runtime::reactor::sleep(Duration::from_millis(1));
+                let took = from.elapsed().as_millis() as u64;
+                seen.fetch_max(took, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+        for _ in 0..200 {
+            let left = left.clone();
+            spawn(move || {
+                for _ in 0..12 {
+                    busy(Duration::from_millis(1));
+                    if budget() < 0 {
+                        hex_preempt();
+                    }
+                }
+                left.fetch_sub(1, Ordering::Relaxed);
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    let longest = longest.load(Ordering::Relaxed);
+    assert!(longest < 800, "slept for {longest} ms");
 }

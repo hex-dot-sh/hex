@@ -353,6 +353,7 @@ impl Writer<'_> {
                 self.var(var);
             }
             Charge::Free => self.byte(2),
+            Charge::Look => self.byte(4),
             Charge::Chunks(Chunks {
                 counter,
                 end,

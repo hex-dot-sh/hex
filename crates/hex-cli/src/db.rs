@@ -1242,6 +1242,12 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
              again, which runs it unless it was kept",
             pending[done.done].0
         ))),
+        Some(message) if done.ended => Err(failed(format!(
+            "`{}` failed, and a part of it may have been kept: {message}\nThe migration has a \
+             `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take \
+             it out, and undo what was kept before you run it again",
+            pending[done.done].0
+        ))),
         Some(message) => Err(failed(format!(
             "`{}` failed, and nothing of it was kept: {message}",
             pending[done.done].0
@@ -1326,7 +1332,7 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
 const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by hex: it runs the
 // job in HEX_DB_JOB on the database at HEX_DB_URL.
 
-let lite = LITE
+let lite = IS_LITE
 
 let connect = (url: string): result<DRIVER.t, Sql.sqlError> => DRIVER.connect(url)
 
@@ -1381,7 +1387,13 @@ let changing = (
     Ok(v)
   }
   | Error(e) => {
-    let _ = finish(false)
+    // A statement ended the transaction: what came before it, or after,
+    // may be kept.
+    switch finish(false) {
+    | Error(Sql.Database({code})) if code == "25P01" || code == "SQLITE_MISUSE" =>
+      Console.log("ended")
+    | _ => ()
+    }
     Error(e)
   }
   }
@@ -1392,7 +1404,10 @@ let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> =>
 
 // One migration, `migrate\t<schema>\t<name>` and its SQL, and the row that
 // records it, unless `hex_migrations` has it: another run recorded it while
-// this one waited for the lock. The row is a statement of its own, as in
+// this one waited for the lock. A push or a later migration that came
+// between is an error: this migration starts at what the tables were, and a
+// SQLite table made again has only the columns it knows (D480). The row is
+// a statement of its own, as in
 // `Query.migrate`: the text of a file may end in the middle of a comment, or
 // without a `;`. Prints `row\tran` or `row\tskipped`.
 let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
@@ -1400,14 +1415,28 @@ let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sq
   let key = parts->Array.at(1)->Option.getOr("")
   let name = parts->Array.at(2)->Option.getOr("")
   let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
-  let find = `select "name" from "hex_migrations" where "schema" = ${one} and "name" = ${two}`
+  let find = `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`
+  let pushes = `select count(*) from "hex_push" where "schema" = ${one}`
+  let refused = (message: string): Sql.sqlError =>
+    Sql.Database({code: "HEX_MIGRATION", message})
   let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
   let row = [Sql.Text(key), Sql.Text(name)]
   changing(db, tx => {
-    let found = try Sql.execute(tx, find, row)
-    if found.rows->Array.length > 0 {
+    let found = try Sql.execute(tx, find, [Sql.Text(key)])
+    let ran = found.rows->Array.map(row => row->Array.map(text)->Array.join(""))
+    if ran->Array.includes(name) {
       Console.log("row\tskipped")
     } else {
+      switch ran->Array.at(-1) {
+      | Some(last) if name < last =>
+        return Error(refused(`the database ran ${last} meanwhile, which comes after it`))
+      | _ => ()
+      }
+      try Sql.executeMultiple(tx, `PUSHES`)
+      let pushed = try Sql.execute(tx, pushes, [Sql.Text(key)])
+      if pushed.rows != [[Sql.Int(0)]] {
+        return Error(refused("`hex db push` changed this database meanwhile"))
+      }
       try Sql.executeMultiple(tx, sql)
       let _ = try Sql.execute(tx, record, row)
       Console.log("row\tran")
@@ -1511,6 +1540,9 @@ struct Ran {
     /// Whether the section that failed may have been kept: the connection
     /// was lost while it was committed.
     unsure: bool,
+    /// Whether a statement of the section that failed ended its
+    /// transaction: a part of it may have been kept.
+    ended: bool,
 }
 
 impl Runner {
@@ -1522,7 +1554,7 @@ impl Runner {
             SchemaDialect::Sqlite => ("true", "Sqlite"),
         };
         let source = RUNNER
-            .replace("LITE", lite)
+            .replace("IS_LITE", lite)
             .replace("DRIVER", driver)
             .replace("LOCK", MIGRATION_LOCK)
             .replace("PUSHES", PUSH_TABLE);
@@ -1599,6 +1631,7 @@ impl Runner {
             rows: Vec::new(),
             error: Some(message),
             unsure: false,
+            ended: false,
         };
         let temp = match cli::TempDir::new("hex-db") {
             Ok(temp) => temp,
@@ -1641,6 +1674,7 @@ impl Runner {
             rows: vec![Vec::new()],
             error: None,
             unsure: false,
+            ended: false,
         };
         let mut lines = stdout.split('\n');
         while let Some(line) = lines.next() {
@@ -1651,6 +1685,8 @@ impl Runner {
                 }
             } else if line == "unsure" {
                 ran.unsure = true;
+            } else if line == "ended" {
+                ran.ended = true;
             } else if line == "done" {
                 ran.done += 1;
                 ran.rows.push(Vec::new());

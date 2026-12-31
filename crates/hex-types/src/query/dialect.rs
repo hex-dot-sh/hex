@@ -111,6 +111,22 @@ pub trait Dialect {
         parts.join(" ")
     }
 
+    /// `select`, which gives the `keys` of the rows a write is for when it
+    /// has a limit, as what stands in `in (...)`. Two such writes at once
+    /// choose the same rows. The one that waited then writes them again,
+    /// though they may not be the rows of its `where` any more: unless it
+    /// locks them as it chooses them, and looks at them again (D480). It
+    /// does that once: a plan that runs the select again for each row would
+    /// find other rows each time.
+    fn chosen(&self, select: &str, keys: usize) -> String {
+        let keys = (1..=keys).map(|n| self.quote(&format!("k{n}")));
+        let keys = keys.collect::<Vec<_>>().join(", ");
+        let name = self.quote("chosen");
+        format!(
+            "with {name} ({keys}) as materialized ({select} for update) select {keys} from {name}"
+        )
+    }
+
     /// `n`, or 0 when it is below zero.
     fn at_least_zero(&self, n: &str) -> String {
         format!("greatest({n}, 0)")
@@ -410,6 +426,11 @@ impl Dialect for Sqlite {
             (Some(limit), None) => format!("limit {limit}"),
             (None, None) => String::new(),
         }
+    }
+
+    /// One program writes at a time, and has the lock before it chooses.
+    fn chosen(&self, select: &str, _keys: usize) -> String {
+        select.to_string()
     }
 
     fn at_least_zero(&self, n: &str) -> String {

@@ -637,6 +637,7 @@ pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i
             scope.cancel();
         }
     };
+    crate::sched::watch_here();
     // Under `Time.withFixed` the time is up when the frozen clock gets
     // there, never by the real one (D165).
     let ms = ms.max(0) as u64;

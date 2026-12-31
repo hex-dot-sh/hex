@@ -183,7 +183,7 @@ impl Flow<'_> {
                             self.read(chunks.counter, &dirty);
                             self.read(chunks.end, &dirty);
                         }
-                        Charge::One | Charge::Free => {}
+                        Charge::One | Charge::Free | Charge::Look => {}
                     }
                     self.loops.push((None, None));
                     let end = self.stmts(body, Some(dirty));

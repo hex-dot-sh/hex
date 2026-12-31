@@ -382,6 +382,121 @@ fn a_late_push_to_sqlite_changes_nothing() {
     a_late_push_changes_nothing("sqlite", "Sqlite", &url);
 }
 
+/// Attack round 24 (D480): `hex db migrate` read the history with one program
+/// and ran the files with another, which looked only for the name of its own.
+/// A push between the two lost the column it had just added, on SQLite.
+fn a_late_migration_changes_nothing(dialect: &str, driver: &str, url: &str) {
+    runtime();
+    let dir = TempDir::new(&format!("latemigration{dialect}"));
+    let dir = dir.path();
+    orders(dir, driver, "code: int");
+    ok(dir, &["generate"]);
+    ok(dir, &["migrate", "--url", url]);
+    let drop = "alter table \"orders\" drop column \"note\"";
+    let late = |name: &str| {
+        job(
+            dir,
+            dialect,
+            url,
+            &format!("migrate\tapp/main\t{name}\n{drop}"),
+        )
+    };
+    let said = |why: &str| format!("error\t{why} (HEX_MIGRATION)\n");
+    assert_eq!(late("0001_init"), "row\tskipped\ndone\n");
+    // Another run has gone further by now.
+    orders(dir, driver, "code: int, note?: string");
+    ok(dir, &["generate"]);
+    ok(dir, &["migrate", "--url", url]);
+    let after = "the database ran 0002_add_orders_note meanwhile, which comes after it";
+    assert_eq!(late("0001_other"), said(after));
+    orders(dir, driver, "code: int, note?: string, more?: string");
+    ok(dir, &["push", "--url", url]);
+    let push = "`hex db push` changed this database meanwhile";
+    assert_eq!(late("0003_drop"), said(push));
+    let sql = "run\nupdate \"orders\" set \"note\" = 'kept', \"more\" = 'too'";
+    assert_eq!(job(dir, dialect, url, sql), "done\n");
+}
+
+#[test]
+fn a_late_migration_of_sqlite_changes_nothing() {
+    let dir = TempDir::new("latemigrationdb");
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    a_late_migration_changes_nothing("sqlite", "Sqlite", &url);
+}
+
+#[test]
+fn a_late_migration_of_postgres_changes_nothing() {
+    let Ok(server) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("latemigrationfresh");
+    let url = fresh(dir.path(), &server, "hex_late_migration");
+    a_late_migration_changes_nothing("postgres", "Postgres", &url);
+}
+
+/// Attack round 24 (D480): "nothing of it was kept" of a migration whose own
+/// `commit` had kept a part. `hex db migrate` and `Query.migrate` say it.
+fn a_migration_that_ends_its_transaction(driver: &str, url: &str) -> String {
+    runtime();
+    let dir = TempDir::new(&format!("owncommit{driver}"));
+    let dir = dir.path();
+    orders(dir, driver, "code: int");
+    let main = format!(
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+           let db = try {driver}.connect(Env.get(\"TEST_DB\")->Option.getOr(\"\"))\n  \
+           Console.log(Query.migrate(db, Tables.schema)->Result.mapError(Sql.message))\n  \
+           Ok()\n}}\n"
+    );
+    std::fs::write(dir.join("src/main.hex"), main).unwrap();
+    ok(dir, &["generate"]);
+    let mut said = String::new();
+    let files = [
+        // What is kept is in the way of the next.
+        "create table a (n integer); commit;",
+        "create table b (n integer); commit; select nothing;",
+        "create table c (n integer); rollback; create table d (n integer);",
+        "create table e (n integer); select nothing;",
+    ];
+    for sql in files {
+        let file = "0002_own.sql";
+        std::fs::write(dir.join("migrations/main").join(file), sql).unwrap();
+        let ran = db(dir, &["migrate", "--url", url]);
+        assert!(!ran.status.success());
+        said.push_str(&format!("{sql}\n{}", stderr(&ran)));
+        let undo = "run\ndrop table if exists a; drop table if exists b; drop table if exists d";
+        let dialect = driver.to_lowercase();
+        assert_eq!(job(dir, &dialect, url, undo), "done\n");
+        said.push_str(&run_app(dir, "app", url));
+        assert_eq!(job(dir, &dialect, url, undo), "done\n");
+        // Neither of them kept this one.
+        let left = "run\ncreate table c (n integer); drop table c; \
+                    create table e (n integer); drop table e";
+        assert_eq!(job(dir, &dialect, url, left), "done\n");
+    }
+    said
+}
+
+#[test]
+fn a_migration_of_sqlite_that_ends_its_transaction() {
+    let dir = TempDir::new("owncommitdb");
+    let url = format!("sqlite:{}", dir.path().join("dev.db").display());
+    insta::assert_snapshot!(a_migration_that_ends_its_transaction("Sqlite", &url));
+}
+
+#[test]
+fn a_migration_of_postgres_that_ends_its_transaction() {
+    let Ok(server) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let dir = TempDir::new("owncommitfresh");
+    let url = fresh(dir.path(), &server, "hex_own_commit");
+    insta::assert_snapshot!(a_migration_that_ends_its_transaction("Postgres", &url));
+}
+
 /// The URL of the new, empty database `name` on the server of `server`.
 fn fresh(dir: &Path, server: &str, name: &str) -> String {
     let main = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {

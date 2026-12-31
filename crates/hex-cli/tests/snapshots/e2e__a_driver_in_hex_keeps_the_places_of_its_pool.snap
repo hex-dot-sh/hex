@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+begin: 5 cancelled, then true
+statement: 5 cancelled, then true
+commit: 5 cancelled, then true
+nothing: 0 cancelled, then true

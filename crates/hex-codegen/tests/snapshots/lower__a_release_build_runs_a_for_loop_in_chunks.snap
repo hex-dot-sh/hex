@@ -37,7 +37,7 @@ fn Main.main(v0: borrowed obj) -> obj {
     }
     b0: {
       loop counting v39 {
-        loop uncounted {
+        loop looking {
           v10: obj = peek v3[v5]
           v11: i64 = 3
           v12: bool = eq v2, v11
@@ -116,7 +116,7 @@ fn Main.main(v0: borrowed obj) -> obj {
     }
     b1: {
       loop counting v66 {
-        loop uncounted {
+        loop looking {
           v29: obj = runtime hex_show_i64(v27)
           v30: unit = runtime hex_console_log_string(v29)
           dec v29

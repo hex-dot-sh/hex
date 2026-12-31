@@ -4,20 +4,27 @@
 //! has a work-stealing deque of its own (`crossbeam-deque`, D66): a task it
 //! spawns or that yields goes there. A task woken by a worker goes to that
 //! worker's slot ([`NEXT`], Go's `runnext`, D321), and one woken by another
-//! thread (the reactor, a timer) to the shared injector. A worker takes the
-//! task in its slot, then from its own deque, then from the injector, then
-//! steals from another worker's, then sleeps until a task is queued.
+//! thread (the reactor, a timer) to the shared injector. A task whose turn
+//! is over goes back to where it came from, and once it ran for [`TURN`]
+//! since it last waited, to a queue of its own, `spent`. A worker takes the
+//! task in its slot, then one of these three, then steals from another
+//! worker's deque, then sleeps until a task is queued.
 //!
-//! Each queue gets its share of the time ([`Order`], D479): for
-//! [`TURN`] the own deque goes first, then for as long the injector, and so
-//! on. So a woken task does not wait until thousands of new ones have run,
-//! nor these until no task is woken. Every [`INJECTOR_EVERY`]th time a
-//! worker looks at the injector first whatever the time, as Go does, so
-//! that among many quick tasks a woken one waits less than that (T69). A
-//! task whose budget is spent goes to the injector, behind the tasks that
-//! were woken meanwhile: in the deque of a worker that has no other, it
-//! would run again and again before them (D477). [`run`] returns when every
-//! task has finished.
+//! So there are three [`Lane`]s: the tasks that were woken, the new ones,
+//! and those that compute for long. Each worker counts the time that the
+//! tasks of each took, and takes the next one from the lane that had the
+//! least ([`Order`], D480). A woken task runs for a moment and waits again,
+//! so its lane has had the least nearly always: it waits for the turn of
+//! the running task, not until thousands of new ones have run, nor until
+//! each that computes has had its turn (T69, D477). When all three have
+//! tasks that take long, each gets a third of the time. [`run`] returns
+//! when every task has finished.
+//!
+//! A turn ends as the task's budget does, or its time ([`crate::task`]).
+//! The task looks at the clock only between two pieces of its budget, and a
+//! round of its loop may be a call that goes over a long text: so the
+//! monitor, below, takes the budget of each task that runs for longer than
+//! [`TURN`], which then looks at its next round (D480).
 //!
 //! A slot holds one task, which only its worker runs: a task that wakes
 //! another and then waits, as one end of a channel or the holder of a
@@ -27,8 +34,9 @@
 //! can be stolen, or to the injector when that deque is long. At most
 //! [`NEXT_MAX`] tasks in a row come from the slot, and for no longer than
 //! [`TURN`], so two tasks that keep waking each other do not starve the
-//! others: the next one goes to the injector. Before a blocking call, and when a spare takes over the
-//! worker, the slot is emptied into a queue that other workers see.
+//! others: the next one goes to the injector. Before a blocking call, and
+//! when a spare takes over the worker, the slot is emptied into a queue
+//! that other workers see.
 //!
 //! Queueing and taking need no lock (T89). A worker with nothing to do
 //! sleeps on a condition variable; a push touches its mutex only when a
@@ -48,7 +56,9 @@
 //! spare worker runs in its place, and the worker waits as a spare itself
 //! once its call returns. So as many workers as the scheduler was given
 //! run tasks, whatever calls are in progress. With [`CALLS`] spares at
-//! work, a new call waits until one of the long calls returns.
+//! work, a new call waits until one of the long calls returns. The monitor
+//! also starts with the first task that `main` starts and with the first
+//! time limit, and rests while nothing runs.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -63,13 +73,17 @@ use crate::sync::deque::{Injector, Steal, Stealer, Worker};
 use crate::sync::{locals, wait_a_while, Builder, Condvar, Mutex};
 use crate::system::ticks;
 use crate::task::{begin_turn, new_task, resume, state, Call, Task, Waker, TURN};
+#[cfg(not(feature = "loom"))]
+use crate::task::{no_stack_goes, TaskHeader};
 
-/// How often a worker takes from the injector before its own deque.
-const INJECTOR_EVERY: u32 = 61;
+/// The most tasks a worker takes from its slot in a row before the others
+/// go first (D321 (b1)).
+const NEXT_MAX: u32 = 61;
 
-/// The most tasks a worker takes from its slot in a row before its deque
-/// goes first (D321 (b1)).
-const NEXT_MAX: u32 = INJECTOR_EVERY;
+/// How much longer than those of the other lanes a worker's own tasks run,
+/// in nanoseconds, before it looks at the others: so quick tasks do not
+/// each pay for a look at the queues that every worker uses.
+const AHEAD: u64 = 50_000;
 
 /// A worker's deque with more tasks than this is long: a woken task does
 /// not go behind them.
@@ -85,15 +99,60 @@ const CALLS: usize = if cfg!(feature = "loom") { 1 } else { 16 };
 const LOOK: Duration = Duration::from_micros(50);
 const LOOK_SLOWEST: Duration = Duration::from_millis(10);
 
+/// After how many looks that found nothing running the monitor rests, and
+/// for how long, unless a task is queued.
+const LOOKS_TO_REST: u32 = 100;
+const REST: Duration = Duration::from_secs(1);
+
 /// In a worker's [`Slot`]: a spare worker runs in its place.
 const REPLACED: u64 = u64::MAX;
 
 /// The blocking call a worker is in: 0 for none, [`REPLACED`], or the
-/// number of the call, which the worker counts from 1. On a cache line of
-/// its own: its worker writes it for every call.
+/// number of the call, which the worker counts from 1. And the task it
+/// runs. On a cache line of its own: its worker writes it for every call
+/// and every task.
 #[repr(align(128))]
 struct Slot {
     call: AtomicU64,
+    /// The header of the task that runs on the worker, null while none does,
+    /// and when its turn began ([`ticks`]).
+    #[cfg(not(feature = "loom"))]
+    running: std::sync::atomic::AtomicPtr<TaskHeader>,
+    #[cfg(not(feature = "loom"))]
+    since: AtomicU64,
+}
+
+impl Slot {
+    fn new() -> Slot {
+        Slot {
+            call: AtomicU64::new(0),
+            #[cfg(not(feature = "loom"))]
+            running: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            #[cfg(not(feature = "loom"))]
+            since: AtomicU64::new(0),
+        }
+    }
+
+    /// Runs `task` on this worker until it switches back.
+    ///
+    /// # Safety
+    ///
+    /// `task` is runnable, and only this worker took it.
+    unsafe fn run(&self, task: *mut Task) -> u8 {
+        // SAFETY: as the caller promises.
+        let task = unsafe { &mut *task };
+        #[cfg(not(feature = "loom"))]
+        {
+            self.since.store(task.turn.since, Ordering::Relaxed);
+            self.running.store(task.stack.header(), Ordering::Release);
+        }
+        // SAFETY: as the caller promises.
+        let left = unsafe { resume(task) };
+        // Before the task goes to a queue, or its stack to another task.
+        #[cfg(not(feature = "loom"))]
+        self.running.store(std::ptr::null_mut(), Ordering::Release);
+        left
+    }
 }
 
 /// The workers that wait until one is wanted in place of a worker in a
@@ -117,7 +176,11 @@ unsafe impl Send for Queued {}
 
 /// What the workers of one [`run`] share.
 pub(crate) struct Shared {
+    /// The tasks that were woken.
     injector: Injector<Queued>,
+    /// Those that compute for long, and those of a worker that a spare runs
+    /// in place of.
+    spent: Injector<Queued>,
     /// For stealing from each worker's deque: the workers', then the
     /// spares'.
     stealers: Vec<Stealer<Queued>>,
@@ -147,6 +210,9 @@ pub(crate) struct Shared {
     stuck: AtomicUsize,
     look: Mutex<()>,
     look_now: Condvar,
+    /// Whether the monitor rests, as nothing runs; not in the models, whose
+    /// monitor never does.
+    resting: AtomicBool,
     /// Whether the system gives no thread, as a test has it.
     no_threads: AtomicBool,
     /// Whether every spare is at work, in place of a worker in a long
@@ -165,32 +231,75 @@ locals! {
     static NEXT: Cell<*mut Task> = const { Cell::new(std::ptr::null_mut()) };
 }
 
-/// Where a worker looks for its next task first.
-#[derive(Default)]
+/// Where the tasks a worker runs come from.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lane {
+    /// Its slot, and the injector.
+    Woken,
+    /// Its own deque, and those of the other workers.
+    Own,
+    /// The queue of the tasks that compute for long.
+    Spent,
+}
+
+/// Which lane a worker takes its next task from.
 struct Order {
-    /// How many times it has looked.
-    looks: u32,
-    /// Whether the injector goes before its own deque, and since when.
-    injector_first: bool,
-    since: u64,
-    /// The task before went to the injector as its turn was over: once, the
-    /// own deque goes first, or that task would run again before it.
-    own_once: bool,
+    /// How long the tasks of each lane have run on it, in nanoseconds. One
+    /// that had none when the worker looked has no claim on the time it did
+    /// not use: it is set to that of the lane that had one.
+    ran: [u64; 3],
+    /// The lane of the last task, and when it was taken; `None` while the
+    /// worker has no task.
+    last: Option<(Lane, u64)>,
     /// How many tasks in a row it has taken from its slot, and since when.
     in_a_row: u32,
     row_since: u64,
 }
 
 impl Order {
-    /// Before a look at the time `now`: gives whether the injector goes
-    /// before all, the slot too.
-    fn look(&mut self, now: u64) -> bool {
-        self.looks = self.looks.wrapping_add(1);
-        if now.saturating_sub(self.since) >= TURN {
-            self.injector_first = !self.injector_first;
-            self.since = now;
+    fn new() -> Order {
+        Order {
+            // Its own go first, for as long as they are ahead.
+            ran: [0; 3],
+            last: None,
+            in_a_row: 0,
+            row_since: 0,
         }
-        self.looks.is_multiple_of(INJECTOR_EVERY)
+    }
+
+    /// Before a look at the time `now`: the last task ran until then.
+    fn look(&mut self, now: u64) {
+        if let Some((lane, since)) = self.last.take() {
+            // No more than two turns: a task may be in one call for
+            // seconds, for which the others of its lane do not pay.
+            self.ran[lane as usize] += now.saturating_sub(since).min(2 * TURN);
+        }
+    }
+
+    /// The lanes in the order to look at them.
+    fn lanes(&self) -> [Lane; 3] {
+        let mut lanes = [Lane::Own, Lane::Woken, Lane::Spent];
+        // Stable: of two that had as much, the first stays first.
+        lanes.sort_by_key(|lane| {
+            let ahead = if *lane == Lane::Own { 0 } else { AHEAD };
+            self.ran[*lane as usize] + ahead
+        });
+        lanes
+    }
+
+    /// A task of `lane` was taken at `now`, when those of `empty` had none.
+    fn took(&mut self, lane: Lane, empty: &[Lane], now: u64) {
+        let ran = self.ran[lane as usize];
+        for other in empty {
+            let other = &mut self.ran[*other as usize];
+            *other = (*other).max(ran);
+        }
+        self.last = Some((lane, now));
+    }
+
+    /// The lane of the task that runs.
+    fn lane(&self) -> Lane {
+        self.last.map_or(Lane::Own, |(lane, _)| lane)
     }
 
     /// Whether the task in the slot may run now, after those before it.
@@ -213,10 +322,26 @@ fn take_next() -> *mut Task {
     NEXT.with(|next| next.replace(std::ptr::null_mut()))
 }
 
+/// What `steal` gives once it does not say to try again.
+fn stolen(steal: impl Fn() -> Steal<Queued>) -> Option<Queued> {
+    loop {
+        match steal() {
+            Steal::Success(task) => return Some(task),
+            Steal::Empty => return None,
+            Steal::Retry => {}
+        }
+    }
+}
+
 impl Shared {
     /// Counts a task just queued, and wakes a sleeping worker if any.
     fn queued_one(&self) {
         self.queued.fetch_add(1, Ordering::SeqCst);
+        #[cfg(not(feature = "loom"))]
+        if self.resting.load(Ordering::SeqCst) {
+            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
+            self.look_now.notify_one();
+        }
         if self.sleepers.load(Ordering::SeqCst) > 0 {
             // Under the mutex, so a worker between counting itself and
             // waiting is waiting by the time this notifies.
@@ -235,6 +360,25 @@ impl Shared {
         self.queued_one();
     }
 
+    /// Queues a task of `lane` whose turn is over, or whose call took as long
+    /// as one.
+    ///
+    /// # Safety
+    ///
+    /// Nothing runs on `task`, and it is in no queue.
+    unsafe fn put_back(&self, task: *mut Task, lane: Lane) {
+        // SAFETY: as the caller promises.
+        let ran = unsafe { (*task).turn.goes_on_later(ticks()) };
+        match lane {
+            Lane::Own if ran < TURN => push_local(task),
+            Lane::Woken if ran < TURN => self.inject(task),
+            _ => {
+                self.spent.push(Queued(task));
+                self.queued_one();
+            }
+        }
+    }
+
     /// Moves the task in this worker's slot, if any, to the injector, for
     /// a worker that stops running tasks for a while.
     fn empty_next(&self) {
@@ -245,59 +389,55 @@ impl Shared {
     }
 
     /// The next task for the worker with `local` at the time `now`: the one
-    /// in its slot, its own, the injector's, or one stolen from another
-    /// worker, in the order that `order` says.
+    /// in its slot, or one of the lane whose turn it is by `order`.
     fn next(&self, local: &Worker<Queued>, order: &mut Order, now: u64) -> Option<*mut Task> {
-        // One alone: the others of a batch would go behind all that `local`
-        // has.
-        let one = || loop {
-            match self.injector.steal() {
-                Steal::Success(task) => return Some(task),
-                Steal::Empty => return None,
-                Steal::Retry => {}
+        order.look(now);
+        let slot = take_next();
+        if !slot.is_null() {
+            if order.slot_goes_on(now) {
+                order.took(Lane::Woken, &[], now);
+                return Some(slot);
             }
-        };
-        let some = || loop {
-            match self.injector.steal_batch_and_pop(local) {
-                Steal::Success(task) => return Some(task),
-                Steal::Empty => return None,
-                Steal::Retry => {}
-            }
-        };
-        let mut found = if order.look(now) { one() } else { None };
-        if found.is_none() {
-            let slot = take_next();
-            if !slot.is_null() {
-                if order.slot_goes_on(now) {
-                    return Some(slot);
-                }
-                // Behind the tasks that have waited.
-                self.inject(slot);
-            }
-            order.in_a_row = 0;
-            if !std::mem::take(&mut order.own_once) && order.injector_first {
-                found = one();
+            // Behind the tasks that have waited.
+            self.inject(slot);
+        }
+        order.in_a_row = 0;
+        let lanes = order.lanes();
+        for (i, lane) in lanes.into_iter().enumerate() {
+            let found = match lane {
+                Lane::Own => local.pop(),
+                // One alone: the others of a batch would go behind all that
+                // `local` has.
+                Lane::Woken if !local.is_empty() => stolen(|| self.injector.steal()),
+                Lane::Woken => stolen(|| self.injector.steal_batch_and_pop(local)),
+                Lane::Spent => stolen(|| self.spent.steal()),
+            };
+            if let Some(task) = found {
+                self.queued.fetch_sub(1, Ordering::SeqCst);
+                order.took(lane, &lanes[..i], now);
+                return Some(task.0);
             }
         }
-        let found = found.or_else(|| local.pop()).or_else(some).or_else(|| {
+        let threads = self.threads.load(Ordering::Relaxed);
+        let task = stolen(|| {
             // From another worker, retried while any says to.
-            loop {
-                let mut retry = false;
-                let threads = self.threads.load(Ordering::Relaxed);
-                for stealer in &self.stealers[..threads] {
-                    match stealer.steal() {
-                        Steal::Success(task) => return Some(task),
-                        Steal::Empty => {}
-                        Steal::Retry => retry = true,
-                    }
+            let mut retry = false;
+            for stealer in &self.stealers[..threads] {
+                match stealer.steal() {
+                    Steal::Success(task) => return Steal::Success(task),
+                    Steal::Empty => {}
+                    Steal::Retry => retry = true,
                 }
-                if !retry {
-                    return None;
-                }
+            }
+            if retry {
+                Steal::Retry
+            } else {
+                Steal::Empty
             }
         })?;
         self.queued.fetch_sub(1, Ordering::SeqCst);
-        Some(found.0)
+        order.took(Lane::Own, &lanes, now);
+        Some(task.0)
     }
 
     /// Sleeps until a task is queued or the scheduler stops, or a while.
@@ -353,6 +493,8 @@ impl Shared {
     }
 
     /// Starts the monitor, once.
+    ///
+    /// The models start it only with a call.
     fn watch(self: &Arc<Self>) {
         if self.watched.swap(true, Ordering::AcqRel) {
             return;
@@ -374,11 +516,26 @@ impl Shared {
         let mut seen = vec![0u64; self.slots.len()];
         let mut delay = LOOK;
         let mut quiet = 0u32;
+        // How many looks in a row have found nothing running.
+        let mut idle = 0u32;
         while !self.stop.load(Ordering::Acquire) {
             {
                 let guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-                wait_a_while(&self.look_now, guard, delay);
+                if idle < LOOKS_TO_REST {
+                    wait_a_while(&self.look_now, guard, delay);
+                } else {
+                    // Seen by a task that is queued from now on, or it is
+                    // counted here: both are sequentially consistent. One
+                    // that a worker takes just now is seen after the rest.
+                    self.resting.store(true, Ordering::SeqCst);
+                    if self.queued.load(Ordering::SeqCst) == 0 && !self.stop.load(Ordering::SeqCst)
+                    {
+                        wait_a_while(&self.look_now, guard, REST);
+                    }
+                    self.resting.store(false, Ordering::SeqCst);
+                }
             }
+            idle = if self.end_long_turns() { 0 } else { idle + 1 };
             // Workers in a call that lasts, with no task waiting for a
             // worker yet; and whether a spare went to work.
             let mut stuck = 0;
@@ -389,6 +546,7 @@ impl Shared {
                     seen[index] = 0;
                     continue;
                 }
+                idle = 0;
                 if now == REPLACED {
                     continue;
                 }
@@ -422,6 +580,41 @@ impl Shared {
                 }
             }
         }
+    }
+
+    /// Takes the budget of each task that has run for longer than a turn, so
+    /// that it lets others run at its next round. Gives whether any runs.
+    ///
+    /// The task writes its budget too, and may do so just now, so that this
+    /// is lost: the next look does it again. Rounds that follow each other
+    /// quickly, with which that happens, spend the budget soon anyway.
+    #[cfg(not(feature = "loom"))]
+    fn end_long_turns(&self) -> bool {
+        // A stack is not unmapped from here on. One that went to another
+        // task since has a header too, and that task only looks at the
+        // clock early.
+        let _all = no_stack_goes();
+        let now = ticks();
+        let mut any = false;
+        for slot in &self.slots {
+            let header = slot.running.load(Ordering::Acquire);
+            if header.is_null() {
+                continue;
+            }
+            any = true;
+            if now.saturating_sub(slot.since.load(Ordering::Relaxed)) >= TURN {
+                // SAFETY: the header of a task that ran on the worker after
+                // `no_stack_goes`, so its stack is mapped; the budget is
+                // atomic.
+                unsafe { (*header).budget.store(-1, Ordering::Relaxed) };
+            }
+        }
+        any
+    }
+
+    #[cfg(feature = "loom")]
+    fn end_long_turns(&self) -> bool {
+        true
     }
 
     /// Has a spare worker run in place of the worker whose slot holds
@@ -488,9 +681,10 @@ impl Shared {
     /// the scheduler stops.
     fn step_aside(&self, local: &Worker<Queued>) {
         self.empty_next();
-        // Counted in `queued` already.
+        // Counted in `queued` already. Not with the woken ones, which would
+        // wait behind them.
         while let Some(task) = local.pop() {
-            self.injector.push(task);
+            self.spent.push(task);
         }
         {
             let _guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
@@ -593,6 +787,25 @@ fn push_woken(task: *mut Task) {
     });
 }
 
+/// Has the monitor look at the running worker from now on: the running task
+/// starts another, or runs code with a time limit, and may run for long.
+pub(crate) fn watch_here() {
+    #[cfg(not(feature = "loom"))]
+    if let Some(shared) = scheduler() {
+        // SAFETY: a worker's scheduler lives while the worker runs.
+        if unsafe { (*shared).watched.load(Ordering::Relaxed) } {
+            return;
+        }
+        // SAFETY: as above, and the address is that of its `Arc` (`work`),
+        // which this makes one more of.
+        let shared = unsafe {
+            Arc::increment_strong_count(shared);
+            Arc::from_raw(shared)
+        };
+        shared.watch();
+    }
+}
+
 /// The scheduler this thread works for, if any (see [`push_local`]).
 #[inline(never)]
 fn scheduler() -> Option<*const Shared> {
@@ -666,10 +879,8 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
     #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
     let _overflow = crate::signal::Alternate::new();
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), worker, index))));
-    let mut order = Order {
-        since: ticks(),
-        ..Order::default()
-    };
+    let mut order = Order::new();
+    let slot = &shared.slots[index];
     // The blocking calls this worker has made.
     let mut calls = 0u64;
     'tasks: loop {
@@ -692,7 +903,7 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         // SAFETY: a queued task is runnable, and only this worker took it.
         let mut left = unsafe {
             begin_turn(task, now);
-            resume(&mut *task)
+            slot.run(task)
         };
         // A blocking call the task switched back for: made here, on this
         // thread's stack, then the task goes on (D130).
@@ -710,12 +921,12 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 // SAFETY: as above.
                 let took = unsafe { (*task).turn.took(ticks()) };
                 if took >= TURN && shared.queued.load(Ordering::Relaxed) > 0 {
-                    order.own_once = true;
-                    shared.inject(task);
+                    // SAFETY: as above.
+                    unsafe { shared.put_back(task, order.lane()) };
                     continue 'tasks;
                 }
                 // SAFETY: as above; its call is made.
-                left = unsafe { resume(&mut *task) };
+                left = unsafe { slot.run(task) };
                 continue;
             }
             // The call lasted, and a spare runs in this worker's place:
@@ -727,6 +938,8 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 let (_, worker, _) = local.as_ref().expect("on a worker");
                 shared.step_aside(worker);
             });
+            // It waited since.
+            order.last = None;
             continue 'tasks;
         }
         // SAFETY: the task switched back, so nothing runs on it now.
@@ -745,8 +958,8 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
                 settle_yielded(task_ref);
                 // SAFETY: the task switched back, so nothing runs on it now.
                 if std::mem::take(unsafe { &mut (*task).turn.spent }) {
-                    order.own_once = true;
-                    shared.inject(task);
+                    // SAFETY: as above.
+                    unsafe { shared.put_back(task, order.lane()) };
                 } else {
                     push_woken(task);
                 }
@@ -776,6 +989,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         .collect();
     let shared = Arc::new(Shared {
         injector: Injector::new(),
+        spent: Injector::new(),
         stealers,
         threads: AtomicUsize::new(workers),
         queued: AtomicUsize::new(0),
@@ -785,11 +999,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         wakeup: Condvar::new(),
         stop: AtomicBool::new(false),
         panic: Mutex::new(None),
-        slots: (0..workers + CALLS)
-            .map(|_| Slot {
-                call: AtomicU64::new(0),
-            })
-            .collect(),
+        slots: (0..workers + CALLS).map(|_| Slot::new()).collect(),
         spares: Mutex::new(Spares {
             parked: 0,
             wanted: 0,
@@ -800,6 +1010,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         stuck: AtomicUsize::new(0),
         look: Mutex::new(()),
         look_now: Condvar::new(),
+        resting: AtomicBool::new(false),
         no_threads: AtomicBool::new(false),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
@@ -859,6 +1070,7 @@ pub fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let task = new_task(Box::new(work), shared)?;
     shared.live.fetch_add(1, Ordering::AcqRel);
     push_local(Box::into_raw(task));
+    watch_here();
     Ok(())
 }
 

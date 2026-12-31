@@ -831,7 +831,7 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
         };
         let client = super::h2::Client::start(stream, registration, tls, open_by, &transport.peer)?;
         opening.settle(Speaks::Http2(client.clone()));
-        return client.exchange(ask).ok();
+        return client.first_exchange(ask).ok();
     }
     if ask.secure {
         opening.settle(Speaks::Http1);

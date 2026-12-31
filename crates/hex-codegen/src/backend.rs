@@ -1348,7 +1348,7 @@ impl Backend {
                 .iter()
                 .filter_map(|p| emit.get(&mut b, *p))
                 .collect();
-            emit.budget_check(&mut b, &held, None);
+            emit.budget_check(&mut b, &held, Charge::One);
         }
         emit.block(&mut b, &function.body);
         if !emit.done {
@@ -1514,26 +1514,26 @@ impl Emit<'_> {
     /// At the start of a function and of every loop round: counts down the
     /// task's budget in the header at the start of its region, and lets
     /// other tasks run when it is spent (D30, T63). A task that was
-    /// cancelled meanwhile releases `held` and unwinds (T69). It counts
-    /// one, or the `rounds` of the chunk a `for` loop is about to run
-    /// (T197).
-    fn budget_check(
-        &mut self,
-        b: &mut FunctionBuilder,
-        held: &[ClifValue],
-        rounds: Option<ClifValue>,
-    ) {
+    /// cancelled meanwhile releases `held` and unwinds (T69). What it
+    /// counts is `charge`.
+    fn budget_check(&mut self, b: &mut FunctionBuilder, held: &[ClifValue], charge: Charge) {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
         let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
         let at = task::header_field(task::BUDGET_AT);
         let budget = b.ins().load(types::I64, flags, last, at);
-        let left = match rounds {
-            Some(rounds) => b.ins().isub(budget, rounds),
-            None => b.ins().iadd_imm_s(budget, -1),
+        let left = match charge {
+            Charge::One | Charge::Chunks(_) => b.ins().iadd_imm_s(budget, -1),
+            Charge::Rounds(n) => {
+                let rounds = self.get(b, n).expect("a number of rounds");
+                b.ins().isub(budget, rounds)
+            }
+            Charge::Free | Charge::Look => budget,
         };
-        b.ins().store(flags, left, last, at);
+        if left != budget {
+            b.ins().store(flags, left, last, at);
+        }
         let spent = b.ins().icmp_imm_s(IntCC::SignedLessThan, left, 0);
         let (preempt, next) = (b.create_block(), b.create_block());
         b.ins().brif(spent, preempt, &[], next, &[]);
@@ -1882,11 +1882,7 @@ impl Emit<'_> {
                 if self.function.conv == Conv::Hex && *charge != Charge::Free {
                     let held: Vec<ClifValue> =
                         held.iter().filter_map(|v| self.get(b, *v)).collect();
-                    let rounds = match charge {
-                        Charge::Rounds(n) => self.get(b, *n),
-                        _ => None,
-                    };
-                    self.budget_check(b, &held, rounds);
+                    self.budget_check(b, &held, *charge);
                 }
                 self.loops.push((exit, next));
                 self.done = false;

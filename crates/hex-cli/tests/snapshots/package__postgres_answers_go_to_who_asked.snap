@@ -52,6 +52,19 @@ column "nothing" does not exist (42703)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
 a statement ended the transaction, which Sql.transaction does itself (25P01)
+insert into left_open values (length('a -- b')); rollback and chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+select 'a /* b', $q$ -- $q$, E'\' /* '; abort transaction and chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+ok
 ok
 [[Int(2)], [Int(8)], [Int(9)]]
 COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)

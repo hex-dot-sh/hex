@@ -205,12 +205,18 @@ fn a_call_returns_as_a_spare_is_sent() {
 fn a_task_is_woken_as_a_spare_is_free() {
     model(2, || {
         run(1, || {
-            // SAFETY: the scheduler lives while this task does.
-            let shared: &'static Shared = unsafe { &*scheduler().unwrap() };
+            let shared = scheduler().unwrap();
+            // SAFETY: the scheduler lives while this task does, in an `Arc`,
+            // which this makes one more of: the thread that frees the spare
+            // may be at it when the scheduler has ended.
+            let shared = unsafe {
+                Arc::increment_strong_count(shared);
+                Arc::from_raw(shared)
+            };
             shared.full.store(true, Ordering::SeqCst);
             let scope = Cancel::default();
             let me = Waker::current().unwrap();
-            let freeing = elsewhere(move || {
+            elsewhere(move || {
                 shared.full.store(false, Ordering::SeqCst);
                 shared.wake_waiting();
             });
@@ -218,7 +224,6 @@ fn a_task_is_woken_as_a_spare_is_free() {
             let waking = elsewhere(move || me.wake());
             assert_eq!(scope.run(|| wait_for_a_call(None)), Wait::Ready);
             waking.join().unwrap();
-            let _ = freeing;
         })
         .unwrap();
     });

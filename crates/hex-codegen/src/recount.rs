@@ -1567,7 +1567,7 @@ impl<'a> Check<'a, '_> {
                     self.read(&head, chunks.counter)?;
                     self.read(&head, chunks.end)?;
                 }
-                Charge::One | Charge::Free => {}
+                Charge::One | Charge::Free | Charge::Look => {}
             }
             if charge != Charge::Free && self.function.conv == Conv::Hex {
                 self.on_panic(&head, held, "a task cancelled here")?;

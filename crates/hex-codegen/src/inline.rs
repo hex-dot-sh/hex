@@ -971,7 +971,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
                     set(&mut chunks.end);
                     chunks.label += labels;
                 }
-                Charge::One | Charge::Free => {}
+                Charge::One | Charge::Free | Charge::Look => {}
             }
         }
         Stmt::Block { label, .. } | Stmt::Exit(label) => *label += labels,
@@ -1056,7 +1056,7 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
                     f(chunks.counter);
                     f(chunks.end);
                 }
-                Charge::One | Charge::Free => {}
+                Charge::One | Charge::Free | Charge::Look => {}
             }
         }
         Stmt::OnPanic(held) | Stmt::Results(held) => held.iter().copied().for_each(f),

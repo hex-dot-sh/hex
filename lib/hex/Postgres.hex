@@ -242,6 +242,13 @@ module Wire = {
     message(66, body)
   }
 
+  /** Forgets a statement; one that is not there is no error. */
+  pub let closeStatement = (name: string): bytes => {
+    let mut body = Bytes.fromString("S")
+    body->Bytes.append(cstring(name))
+    message(67, body)
+  }
+
   /** Runs the unnamed portal to its end. */
   pub let execute = (): bytes => {
     let mut body = cstring("")
@@ -456,35 +463,105 @@ module Named = {
     }
   }
 
-  // Whether `sql` has `rollback and chain` or `commit and chain`, with
-  // `work` or `transaction` between or not: a transaction ends there, and
-  // the next one begins.
+  // Where the quoted text or the comment ends that starts at `i`, or `i`
+  // when none does.
+  let passed = (b: bytes, i: int): int => {
+    let c = at(b, i)
+    if c == 39 || c == 34 {
+      quoted(b, i + 1, c, ~escapes=false)
+    } else if c == 45 && at(b, i + 1) == 45 {
+      lineEnd(b, i)
+    } else if c == 47 && at(b, i + 1) == 42 {
+      commentEnd(b, i)
+    } else if c == 36 {
+      dollarQuote(b, i)->Option.getOr(i)
+    } else {
+      i
+    }
+  }
+
+  // Where the word ends that starts at `i`. A name may hold a `$`, which
+  // then starts no quote. `E` alone before one does: it ends with the text
+  // after it, which has escapes.
+  let wordEnd = (b: bytes, i: int): int => {
+    let mut end = i
+    while isWordPart(at(b, end)) || at(b, end) == 36 { end = end + 1 }
+    let first = at(b, i)
+    if end == i + 1 && (first == 101 || first == 69) && at(b, end) == 39 {
+      escaped(b, end + 1)
+    } else {
+      end
+    }
+  }
+
+  // Whether a statement of `sql` is `rollback and chain` or `commit and
+  // chain`, with `work` or `transaction` between or not: a transaction ends
+  // there, and the next one begins.
   let chains = (sql: string): bool => {
     let b = Bytes.fromString(sql)
     let n = Bytes.length(b)
-    // How many words of it were just read.
+    // How many words of it were just read, or -1 inside another statement.
     let mut found = 0
     let mut i = 0
     while i < n {
       let c = at(b, i)
-      if c == 32 || c >= 9 && c <= 13 {
-        i = i + 1
-      } else if c == 45 && at(b, i + 1) == 45 {
-        i = lineEnd(b, i)
-      } else if c == 47 && at(b, i + 1) == 42 {
-        i = commentEnd(b, i)
+      let after = passed(b, i)
+      if after > i {
+        // Between two words a comment is as a space.
+        if c != 45 && c != 47 { found = -1 }
+        i = after
       } else if isWordStart(c) {
         let start = i
-        while isWordPart(at(b, i)) { i = i + 1 }
+        i = wordEnd(b, i)
         found = switch String.unsafeSlice(sql, start, i)->String.toLowerCase {
-        | "rollback" | "abort" | "commit" | "end" => 1
+        | "rollback" | "abort" | "commit" | "end" if found == 0 => 1
         | "work" | "transaction" if found == 1 => 1
         | "and" if found == 1 => 2
         | "chain" if found == 2 => return true
-        | _ => 0
+        | _ => -1
         }
       } else {
-        found = 0
+        if c == 59 {
+          found = 0
+        } else if c != 32 && (c < 9 || c > 13) {
+          found = -1
+        }
+        i = i + 1
+      }
+    }
+    false
+  }
+
+  // The statements whose columns the server knows for good, and refuses to
+  // run once they have changed.
+  let planned = [
+    "select",
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "values",
+    "with",
+    "table",
+  ]
+
+  /**
+  Whether `sql` can be prepared once and run again. What a `fetch` gives is
+  up to the cursor, which may be another one of the same name by now, and so
+  are `execute` and `call` (D480).
+  */
+  pub let keeps = (sql: string): bool => {
+    let b = Bytes.fromString(sql)
+    let mut i = 0
+    while i < Bytes.length(b) {
+      let c = at(b, i)
+      let after = passed(b, i)
+      if after > i {
+        i = after
+      } else if isWordStart(c) {
+        let word = String.unsafeSlice(sql, i, wordEnd(b, i))
+        return planned->Array.includes(String.toLowerCase(word))
+      } else {
         i = i + 1
       }
     }
@@ -510,22 +587,11 @@ module Named = {
     let mut from = 0
     while i < n {
       let c = at(b, i)
-      if c == 39 || c == 34 {
-        i = quoted(b, i + 1, c, ~escapes=false)
-      } else if c == 45 && at(b, i + 1) == 45 {
-        i = lineEnd(b, i)
-      } else if c == 47 && at(b, i + 1) == 42 {
-        i = commentEnd(b, i)
+      let after = passed(b, i)
+      if after > i {
+        i = after
       } else if isWordStart(c) {
-        // A name may hold a `$`, which then starts no quote. `E` alone
-        // before one does: the text after it has escapes.
-        let start = i
-        while isWordPart(at(b, i)) || at(b, i) == 36 { i = i + 1 }
-        if i == start + 1 && (c == 101 || c == 69) && at(b, i) == 39 {
-          i = escaped(b, i + 1)
-        }
-      } else if c == 36 {
-        i = dollarQuote(b, i)->Option.getOr(i + 1)
+        i = wordEnd(b, i)
       } else if c == 58 && at(b, i + 1) == 58 {
         i = i + 2
       } else if c == 58 && isNameStart(at(b, i + 1)) {
@@ -677,12 +743,23 @@ module Connection = {
   // protocol. Each statement is prepared once per connection and kept by
   // its text and the types of its arguments; later runs only bind and
   // execute it, in one round trip.
+  //
+  // The server keeps the types of its arguments from when it was prepared.
+  // Another program may change a column's type since, so a statement is
+  // prepared again when it fails as if that was so, and after a minute: a
+  // number would go on being rounded to the type the column had (D480).
 
   /** A column of a statement's rows. */
   pub type column = {name: string, oid: int}
 
   // A statement prepared on this connection.
-  type prepared = {name: string, columns: array<column>}
+  type prepared = {
+    name: string,
+    columns: array<column>,
+    // When it was prepared, or `None` to prepare it again: the server may
+    // not have it, or have an old one.
+    at: option<Time.t>,
+  }
 
   /**
   A connection. It is used by one task at a time (the pool lends it),
@@ -748,6 +825,9 @@ module Connection = {
   // How many statements a connection keeps prepared; past that, a statement
   // is prepared unnamed each time it runs.
   let kept = 256
+
+  // How long one is used before it is prepared again.
+  let life = Duration.seconds(60)
 
   let io = (r: result<'a, string>): result<'a, Sql.sqlError> =>
     r->Result.mapError(m => Sql.Connection(m))
@@ -845,6 +925,9 @@ module Connection = {
       ("user", c.user),
       ("database", c.database),
       ("client_encoding", "UTF8"),
+      // A `\\` in `'...'` stands for itself, as in the SQL of `Query`, also
+      // where the server is set to read it as before.
+      ("standard_conforming_strings", "on"),
     ]
     if c.applicationName != "" {
       params->Array.push(("application_name", c.applicationName))
@@ -1073,43 +1156,53 @@ module Connection = {
     }
   }
 
-  // What a cached statement can no longer be used for: the server dropped
-  // it, or the table under it changed.
+  // Whether a statement prepared before may have failed because of that: the
+  // server dropped it (`26000`), what it gives has changed (`0A000`), or
+  // the type of a column, so that a value does not fit (class 22) or no
+  // operator does (class 42).
   let stale = (e: Sql.sqlError): bool =>
     switch e {
-    | Sql.Database({code}) => code == "0A000" || code == "26000"
+    | Sql.Database({code}) =>
+      code == "0A000"
+        || code == "26000"
+        || String.startsWith(code, "22")
+        || String.startsWith(code, "42")
     | _ => false
     }
 
-  /** Runs `sql` with `args` for `$1`, `$2` and so on. */
-  pub let query = (
+  let keep = (conn: t, key: string, p: prepared): unit => {
+    let _ = conn.statements->Shared.update(m => {
+      let mut m = m
+      m->Map.set(key, p)
+      m
+    })
+  }
+
+  // Runs `sql` with the statement `cached`; without one it is prepared, in the
+  // place of `known`.
+  let attempt = (
     conn: t,
     sql: string,
     args: array<Sql.value>,
+    key: string,
+    types: array<int>,
+    known: option<prepared>,
+    cached: option<prepared>,
   ): result<outcome, Sql.sqlError> => {
-    if Array.length(args) > 65535 {
-      return Error(
-        Sql.Database(
-          {
-            code: "54023",
-            message: `a statement takes at most 65535 arguments, not ${Array.length(args)}`,
-          },
-        ),
-      )
-    }
-    let types = args->Array.map(oidOf)
-    let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
-    let cached = conn.statements->Shared.get->Map.get(key)
+    let fresh = Option.isNone(cached)
     let mut out = Bytes.withCapacity(64 + String.length(sql))
-    let (name, fresh) = switch cached {
-    | Some(p) => (p.name, false)
-    | None => {
+    let name = switch known {
+    | Some(p) => p.name
+    | None if Named.keeps(sql) => {
       let count = conn.made->Shared.update(n => n + 1)
-      let name = if count <= kept { `s${count}` } else { "" }
+      if count <= kept { `s${count}` } else { "" }
+    }
+    | None => ""
+    }
+    if fresh {
+      if Option.isSome(known) { out->Bytes.append(Wire.closeStatement(name)) }
       out->Bytes.append(Wire.parse(name, sql, types))
       out->Bytes.append(Wire.describeStatement(name))
-      (name, true)
-    }
     }
     out
     ->Bytes.append(
@@ -1156,25 +1249,51 @@ module Connection = {
     )
     switch failed {
     | Some(e) => {
-      if !fresh && stale(e) {
-        let _ = conn.statements->Shared.update(m => {
-          let mut m = m
-          let _ = m->Map.delete(key)
-          m
-        })
+      if name != "" && (fresh || stale(e)) {
+        conn->keep(key, {name, columns: [], at: None})
       }
       Error(e)
     }
     | None => {
-      if fresh && name != "" {
-        let _ = conn.statements->Shared.update(m => {
-          let mut m = m
-          m->Map.set(key, {name, columns})
-          m
-        })
+      if name != "" && fresh {
+        conn->keep(key, {name, columns, at: Some(Time.now())})
       }
       Ok({columns: columns->Array.map(c => c.name), rows, affected: count})
     }
+    }
+  }
+
+  /** Runs `sql` with `args` for `$1`, `$2` and so on. */
+  pub let query = (
+    conn: t,
+    sql: string,
+    args: array<Sql.value>,
+  ): result<outcome, Sql.sqlError> => {
+    if Array.length(args) > 65535 {
+      return Error(
+        Sql.Database(
+          {
+            code: "54023",
+            message: `a statement takes at most 65535 arguments, not ${Array.length(args)}`,
+          },
+        ),
+      )
+    }
+    let types = args->Array.map(oidOf)
+    let key = `${types->Array.map(t => `${t}`)->Array.join(",")}\n${sql}`
+    let known = conn.statements->Shared.get->Map.get(key)
+    let cached = known->Option.filter(p =>
+      switch p.at {
+      | Some(at) => Time.since(at) < life
+      | None => false
+      })
+    // A statement that failed outside a transaction did nothing, so it may
+    // run again.
+    let outside = !inTransaction(conn)
+    switch conn->attempt(sql, args, key, types, known, cached) {
+    | Error(e) if outside && Option.isSome(cached) && stale(e) =>
+      conn->attempt(sql, args, key, types, known, None)
+    | answer => answer
     }
   }
 

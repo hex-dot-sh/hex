@@ -14772,3 +14772,69 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Batas yang tersisa:** `Sql.execute` tidak bisa menjalankan `vacuum`
   (menunggu keputusan).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## [2026-12-31] D480. Runtime dan database, putaran 24: giliran yang adil, dan tidak ada data yang hilang diam-diam
+- **Konteks:** temuan putaran kedua puluh empat di runtime dan di bagian
+  database dari stdlib. Hampir semuanya sudah ada sejak lama.
+- **Runtime:**
+  1. Worker punya tiga jalur: task yang dibangunkan, task baru, dan task yang
+     sudah menghitung 10 ms sejak terakhir menunggu. Waktu yang dipakai tiap
+     jalur dihitung, dan jalur yang paling sedikit mendapat waktu maju dulu.
+     Jadi task yang dibangunkan hanya menunggu satu giliran, juga dengan satu
+     worker dan ratusan task yang menghitung (dulu sampai 5,6 detik, sekarang
+     sekitar 30 ms). Ini mengganti pembagian bergantian di D479 nomor 2.
+  2. Thread pemantau, yang tadinya hanya mengawasi panggilan yang lama, kini
+     juga memotong giliran yang lebih dari 10 ms. Dulu sebuah task bisa
+     menahan worker 4.000 putaran yang lambat, dan `Task.timeout(~ms=50)`
+     baru berakhir setelah 5 detik atau tidak pernah. Pemantau mulai saat
+     task pertama dibuat, dan beristirahat (sekali per detik) saat tidak ada
+     yang berjalan.
+  3. Di build `--release`, `for` yang memanggil fungsi runtime melihat
+     anggarannya di setiap putaran (satu baca dan satu lompatan). Dulu hanya
+     setiap 64 putaran.
+  4. Klien HTTP/2 mengirim badan request sebanyak ruang yang diberikan
+     server, dan membatalkan sisanya kalau jawabannya sudah lengkap. Dulu
+     100 unggahan yang dijawab lebih awal membuat semua request berikutnya
+     ke host itu habis waktu. Sebabnya juga ada di pustaka `h2`: pembatalan
+     yang datang saat satu potongan sedang ditulis tidak mengembalikan
+     tempatnya.
+  5. Request pertama di koneksi HTTP/2 baru yang ditolak server karena
+     terlalu banyak sekaligus dikirim sekali lagi.
+  6. Markdown: daftar dan isinya disimpan atau diratakan bersama. Perataan di
+     D479 nomor 7 menghilangkan teks daftar yang tepat menjadi tingkat
+     keseratus.
+  7. `Fs.copy` sebuah folder ke dalam dirinya sendiri lewat jalur kedua macOS
+     (`/System/Volumes/Data/...`) adalah `Error`.
+- **Database:**
+  8. SQLite: `?` dan `:name` di satu statement masing-masing mendapat nilainya
+     sendiri. Dulu SQLite menghitung keduanya bersama, sehingga `update ...
+     where id = ?` diam-diam tidak mengubah apa pun. Nilai yang kurang atau
+     lebih adalah `Error`.
+  9. Postgres: `commit and chain` dan `rollback and chain` ditemukan juga di
+     belakang teks yang memuat tanda kutip atau komentar.
+  10. Postgres: statement yang disimpan per koneksi berumur paling lama satu
+      menit, dibuang kalau gagal karena tabelnya berubah, dan hanya `select`,
+      `insert`, `update`, `delete`, `merge`, `values`, `with` dan `table` yang
+      disimpan. Dulu jawabannya bisa memakai nama atau tipe kolom yang lama.
+  11. Postgres: `update` dan `delete` sesudah `take` atau `skip` mengunci baris
+      yang dipilihnya (`for update`), jadi dua yang berjalan bersamaan tidak
+      mengambil baris yang sama. Ini mengubah D184 nomor 5.
+  12. `Sql.Pool.guard(p, c, f)` baru: driver memakainya untuk `begin` dan
+      `commit`, supaya koneksi kembali ke pool kalau task-nya dibatalkan di
+      sana. Dulu tempatnya di pool hilang selamanya. Ini satu fungsi tambahan
+      di stdlib yang sudah dibekukan (D389); driver buatan pengguna tidak
+      punya cara lain untuk itu.
+  13. Migrasi yang memuat `commit` atau `rollback` sendiri dilaporkan apa
+      adanya: sebagian mungkin tersimpan. Dulu pesannya "nothing of it was
+      kept". Berlaku di `hex db migrate` dan `Query.migrate`.
+  14. `hex db migrate` memeriksa riwayat dan catatan `hex db push` lagi di
+      dalam transaksinya, seperti `hex db push` di D479 nomor 10.
+- **Batas yang diketahui:**
+  - Statement yang disimpan sebelum sebuah kolom diperlebar masih memakai tipe
+    lama sampai satu menit.
+  - Koneksi menganggur yang diputus server menggagalkan satu statement.
+  - Dua `hex db generate` bersamaan di satu folder bisa saling menimpa.
+  - Password Postgres di luar ASCII tidak dinormalkan (SASLprep).
+  - Byte acak pertama dari `Crypto` makan sekitar 24 ms sekali per proses
+    sejak `aws-lc` (D465), diukur di build debug.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

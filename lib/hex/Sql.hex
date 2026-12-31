@@ -127,7 +127,10 @@ transaction, and how to end it (`true` to commit). It is ended with `false`
 also when its task was cancelled, and a wait stops a cancelled task: so a
 driver then closes the connection, or gives it back to its `Sql.Pool` with
 `~broken=true`, rather than ask the server to roll back, and wait for its
-answer before it gives the connection back. `beginMigration`, which
+answer before it gives the connection back. What `begin` asks the server
+over a connection of the pool, and the commit, it asks in
+`Sql.Pool.guard`, which gives the connection back when the task is
+cancelled there. `beginMigration`, which
 a driver may leave out, is `begin` for a migration that changes tables:
 SQLite's turns foreign keys off on its connection and checks them all
 before it commits, as SQLite's documentation for changing a table says.
@@ -172,7 +175,7 @@ pub let execute = (
 ): result<resultSet, sqlError> => db.execute(sql, args, named->Option.getOr([]))
 
 /**
-`executeMultiple(db, sql)` runs several statements with no arguments, such as a schema, as Turso's `executeMultiple`.
+`executeMultiple(db, sql)` runs several statements with no arguments, such as a schema, as Turso's `executeMultiple`. When one fails, Postgres keeps none of them and SQLite keeps those before it, unless they run in `Sql.transaction`.
 
 ## Examples
 
@@ -502,6 +505,23 @@ pub module Pool = {
   */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
     Task.steady(() => give(p, c, ~broken=broken->Option.getOr(false)))
+
+  /**
+  `guard(p, c, f)` runs `f`, which uses the connection `c` from `connect`, and returns what it gives; `c` stays in use. When `f` panics or its task is cancelled in it, `c` is given back first, as `release` with `~broken=true` does. It is for the `begin` of a driver and the commit of its transaction, which wait for a server while no `use` holds the connection.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  let c = Sql.Pool.connect(pool)->Result.getOr("")
+  Sql.Pool.guard(pool, c, () => 7) == 7
+  Task.isolate(() => Sql.Pool.guard(pool, c, () => panic("lost")))->Result.isError == true
+  Sql.Pool.connect(pool) == Ok("conn")
+  ```
+  */
+  @runsHere(2)
+  pub let guard = (p: pool<'c>, c: 'c, f: () => 'a): 'a =>
+    Task.steady(() => Task.undoing(f, () => give(p, c, ~broken=true)))
 
   /**
   `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, panicked or was cancelled is dropped; the next one is opened again.

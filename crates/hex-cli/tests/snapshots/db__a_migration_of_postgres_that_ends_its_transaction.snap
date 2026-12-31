@@ -1,0 +1,19 @@
+---
+source: crates/hex-cli/tests/db.rs
+expression: "a_migration_that_ends_its_transaction(\"Postgres\", &url)"
+---
+create table a (n integer); commit;
+hex db: `0002_own` failed, and a part of it may have been kept: a statement ended the transaction, which Sql.transaction does itself (25P01)
+The migration has a `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take it out, and undo what was kept before you run it again
+Error("`0002_own` of `app/main` failed, and a part of it may have been kept, as it has a `commit` or `rollback` of its own: a statement ended the transaction, which Sql.transaction does itself (25P01)")
+create table b (n integer); commit; select nothing;
+hex db: `0002_own` failed, and a part of it may have been kept: column "nothing" does not exist (42703)
+The migration has a `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take it out, and undo what was kept before you run it again
+Error("`0002_own` of `app/main` failed, and a part of it may have been kept, as it has a `commit` or `rollback` of its own: column \"nothing\" does not exist (42703)")
+create table c (n integer); rollback; create table d (n integer);
+hex db: `0002_own` failed, and a part of it may have been kept: a statement ended the transaction, which Sql.transaction does itself (25P01)
+The migration has a `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take it out, and undo what was kept before you run it again
+Error("`0002_own` of `app/main` failed, and a part of it may have been kept, as it has a `commit` or `rollback` of its own: a statement ended the transaction, which Sql.transaction does itself (25P01)")
+create table e (n integer); select nothing;
+hex db: `0002_own` failed, and nothing of it was kept: column "nothing" does not exist (42703)
+Error("`0002_own` of `app/main` failed, and nothing of it was kept: column \"nothing\" does not exist (42703)")

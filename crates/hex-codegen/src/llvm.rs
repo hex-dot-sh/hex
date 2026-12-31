@@ -1235,7 +1235,7 @@ impl<'ctx> Gen<'ctx> {
         if function.conv == Conv::Hex {
             // The function owns the objects passed to it.
             let held = function.entry_cleanup.clone();
-            emit.budget_check(&held, None)?;
+            emit.budget_check(&held, Charge::One)?;
         }
         emit.block(&function.body)?;
         if !emit.done {
@@ -1864,10 +1864,9 @@ impl<'ctx> Emit<'_, 'ctx> {
 
     /// At the start of a function and of every loop round: counts down the
     /// task's budget, and lets other tasks run when it is spent (D30). A
-    /// task cancelled meanwhile releases `held` and unwinds (T69). It
-    /// counts one, or the `rounds` of the chunk a `for` loop is about to
-    /// run (T197).
-    fn budget_check(&mut self, held: &[VarId], rounds: Option<IntValue<'ctx>>) -> Result<()> {
+    /// task cancelled meanwhile releases `held` and unwinds (T69). What it
+    /// counts is `charge`.
+    fn budget_check(&mut self, held: &[VarId], charge: Charge) -> Result<()> {
         let header = self.header()?;
         let i64 = self.gen.i64();
         let budget = self
@@ -1875,11 +1874,19 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_load(i64, header, "budget")
             .map_err(err)?
             .into_int_value();
-        let left = self
-            .builder
-            .build_int_sub(budget, rounds.unwrap_or(self.i64(1)), "")
-            .map_err(err)?;
-        self.builder.build_store(header, left).map_err(err)?;
+        let cost = match charge {
+            Charge::One | Charge::Chunks(_) => Some(self.i64(1)),
+            Charge::Rounds(n) => Some(self.get_int(n)?),
+            Charge::Free | Charge::Look => None,
+        };
+        let left = match cost {
+            Some(cost) => {
+                let left = self.builder.build_int_sub(budget, cost, "").map_err(err)?;
+                self.builder.build_store(header, left).map_err(err)?;
+                left
+            }
+            None => budget,
+        };
         let spent = self
             .builder
             .build_int_compare(IntPredicate::SLT, left, i64.const_zero(), "")
@@ -2311,11 +2318,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 self.builder.build_unconditional_branch(head).map_err(err)?;
                 self.builder.position_at_end(head);
                 if self.function.conv == Conv::Hex && *charge != Charge::Free {
-                    let rounds = match charge {
-                        Charge::Rounds(n) => Some(self.get_int(*n)?),
-                        _ => None,
-                    };
-                    self.budget_check(held, rounds)?;
+                    self.budget_check(held, *charge)?;
                 }
                 self.loops.push((exit, next));
                 self.done = false;

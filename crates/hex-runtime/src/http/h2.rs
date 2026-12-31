@@ -1329,6 +1329,19 @@ impl Client {
         }
     }
 
+    /// [`Client::exchange`] on a connection just opened: others use it too
+    /// by then, and the server may take fewer streams at once than came
+    /// before it had said so. One it refused is sent again.
+    pub(crate) fn first_exchange(
+        self: &Arc<Self>,
+        ask: &super::client::Ask<'_>,
+    ) -> Result<super::client::Answer, Failed> {
+        match self.exchange(ask) {
+            Err(Failed::Refused) => self.exchange(ask),
+            answer => answer,
+        }
+    }
+
     /// Sends `ask` as one stream and reads the whole answer. `Refused` when
     /// it may be sent again on another connection: the server closed this
     /// one before it answered, and did not take the request, or the method
@@ -1351,19 +1364,15 @@ impl Client {
         let _flight = self.begin();
         let send = self.send.clone();
         let body = Bytes::copy_from_slice(ask.body);
+        let empty = body.is_empty();
         let limits = super::client::patience();
         // The head within its time, then the body with no pause longer
         // than the gap and no more than the limit (D121, R11).
         let exchange = async move {
             let head_by = super::client::sooner(None, limits.head);
-            let mut send = send.ready().await.map_err(|e| (false, e))?;
-            let (response, mut stream) = send
-                .send_request(request, body.is_empty())
-                .map_err(|e| (false, e))?;
-            if !body.is_empty() {
-                stream.send_data(body, true).map_err(|e| (true, e))?;
-            }
-            Ok::<_, (bool, h2::Error)>((response, head_by))
+            let mut send = send.ready().await?;
+            let (response, stream) = send.send_request(request, empty)?;
+            Ok::<_, h2::Error>((response, stream, head_by))
         };
         let peer = format!("{}:{}", ask.host, ask.port);
         let unanswered = |e: &h2::Error| {
@@ -1381,14 +1390,10 @@ impl Client {
         let start_by = super::client::sooner(ask.deadline, limits.head);
         let started = match block_on(exchange, start_by) {
             Run::Done(Ok(started)) => started,
-            Run::Done(Err((started, e))) => {
+            Run::Done(Err(e)) => {
                 record_h2(&e, &peer);
-                return if started {
-                    Err(unanswered(&e))
-                } else {
-                    self.dead.store(true, Ordering::Release);
-                    Err(Failed::Refused)
-                };
+                self.dead.store(true, Ordering::Release);
+                return Err(Failed::Refused);
             }
             Run::TimedOut => {
                 super::client::timed_out();
@@ -1399,7 +1404,8 @@ impl Client {
                 return Err(Failed::Failed);
             }
         };
-        let (response, head_by) = started;
+        let (response, stream, head_by) = started;
+        let mut upload = Upload { stream, rest: body };
         let head_deadline = match (ask.deadline, head_by) {
             (Some(d), Some(h)) => Some(d.min(h)),
             (d, h) => d.or(h),
@@ -1408,7 +1414,8 @@ impl Client {
         let mut informational = 0;
         // The answer, past the informational ones before it, such as 103
         // Early Hints; none when those are too many.
-        let answer = std::future::poll_fn(move |cx| {
+        let answer = std::future::poll_fn(|cx| {
+            upload.poll(cx);
             while let Poll::Ready(Some(Ok(_))) = response.poll_informational(cx) {
                 informational += 1;
                 if informational > limits.informational {
@@ -1441,10 +1448,12 @@ impl Client {
         };
         let mut data = Vec::new();
         loop {
-            let next = block_on(
-                received.data(),
-                super::client::sooner(ask.deadline, limits.gap),
-            );
+            let part = std::future::poll_fn(|cx| {
+                // The server may answer as it reads.
+                upload.poll(cx);
+                received.poll_data(cx)
+            });
+            let next = block_on(part, super::client::sooner(ask.deadline, limits.gap));
             match next {
                 Run::Done(None) => break,
                 Run::Done(Some(Ok(chunk))) => {
@@ -1470,6 +1479,7 @@ impl Client {
                 }
             }
         }
+        upload.end();
         Ok(super::client::Answer {
             status: parts.status.as_u16(),
             // HTTP/2 has no reason phrase: `statusText` is empty, as in
@@ -1487,6 +1497,49 @@ impl Client {
                 .collect(),
             body: data,
         })
+    }
+}
+
+/// The body of a request on its way, of which `h2` gets no more than the
+/// server has room for.
+///
+/// A server may answer before it has read the body, and need not say that it
+/// wants no more of it (RFC 9113 §8.1). What `h2` had of it by then would
+/// keep the stream open for good, and a hundred of these the server from
+/// taking another; a reset does not always help, as `h2` 0.4 passes over what
+/// it is just writing. What has room goes out by itself, and a stream dropped
+/// with something left here is reset.
+struct Upload {
+    stream: h2::SendStream<Bytes>,
+    rest: Bytes,
+}
+
+impl Upload {
+    /// Hands on what there is room for, and wakes `cx` when there is more.
+    /// An error shows in the answer.
+    fn poll(&mut self, cx: &mut Context<'_>) {
+        while !self.rest.is_empty() {
+            self.stream.reserve_capacity(self.rest.len());
+            let room = self.stream.capacity().min(self.rest.len());
+            if room == 0 {
+                match self.stream.poll_capacity(cx) {
+                    Poll::Ready(Some(Ok(_))) => continue,
+                    Poll::Ready(_) => return self.rest.clear(),
+                    Poll::Pending => return,
+                }
+            }
+            let part = self.rest.split_to(room);
+            if self.stream.send_data(part, self.rest.is_empty()).is_err() {
+                self.rest.clear();
+            }
+        }
+    }
+
+    /// The answer is whole: nobody asks for the rest of the body any more.
+    fn end(mut self) {
+        if !self.rest.is_empty() {
+            self.stream.send_reset(h2::Reason::NO_ERROR);
+        }
     }
 }
 
@@ -2190,6 +2243,102 @@ mod tests {
         assert_eq!(read.load(Ordering::Acquire), size);
     }
 
+    fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+        let mut out = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+        out.extend([kind, flags]);
+        out.extend(stream.to_be_bytes());
+        out.extend(payload);
+        out
+    }
+
+    /// Runs `client` with the port of a server, on a thread of its own, that
+    /// takes one connection, and answers each frame that comes with what
+    /// `answer` makes of its kind, flags, stream and length. So it can do
+    /// what the server of `h2` does not.
+    fn with_raw_server(
+        answer: impl Fn(u8, u8, u32, u32) -> Vec<u8> + Send + 'static,
+        client: impl FnOnce(u16) + Send + 'static,
+    ) {
+        use std::io::{Read, Write};
+        let _lock = crate::object::test_lock();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut config = crate::tls::server_config(KEY, CERT, "").unwrap();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let server = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            let mut wire = rustls::StreamOwned::new(server, socket);
+            let mut talk = || -> std::io::Result<()> {
+                // The preface, "PRI * HTTP/2.0" and so on.
+                wire.read_exact(&mut [0; 24])?;
+                loop {
+                    let mut head = [0; 9];
+                    wire.read_exact(&mut head)?;
+                    let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                    wire.read_exact(&mut vec![0; length as usize])?;
+                    let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+                    wire.write_all(&answer(head[3], head[4], stream, length))?;
+                    wire.flush()?;
+                }
+            };
+            // Until the client goes.
+            let _ = talk();
+        });
+        crate::sched::run(2, move || client(port)).unwrap();
+    }
+
+    #[test]
+    fn uploads_answered_early_take_no_place_of_others() {
+        // Attack round 24: a server may answer an upload before it has read
+        // it, and neither reset the stream nor take more of it. Each such
+        // stream stayed open, and once as many were as the server takes at a
+        // time, no request to it went out any more.
+        let answer = |kind: u8, flags: u8, stream: u32, length: u32| match kind {
+            // Settings: ten streams at a time.
+            4 if flags & 1 == 0 => {
+                let ours = frame(4, 0, 0, &[0, 3, 0, 0, 0, 10]);
+                [ours, frame(4, 1, 0, &[])].concat()
+            }
+            // The head of a request without a body, and of an upload:
+            // `:status 200` and `:status 413`.
+            1 if flags & 1 == 1 => frame(1, 5, stream, &[0x88]),
+            1 => frame(1, 5, stream, b"\x08\x03413"),
+            // Data: the window of the connection, not that of the stream.
+            0 if length > 0 => frame(8, 0, 0, &length.to_be_bytes()),
+            _ => Vec::new(),
+        };
+        with_raw_server(answer, |port| {
+            let client = connect(port);
+            let large = vec![b'x'; 100_000];
+            for upload in 0..200 {
+                let answer = client.exchange(&ask(port, "POST", "/", &large));
+                let status = answer.ok().map(|answer| answer.status);
+                assert_eq!(status, Some(413), "{upload}: {:?}", crate::net::last());
+            }
+            let answer = client.exchange(&ask(port, "GET", "/", b""));
+            assert_eq!(answer.ok().unwrap().status, 200);
+        });
+    }
+
+    #[test]
+    fn a_refused_first_stream_is_sent_again() {
+        // Attack round 24: the server takes fewer streams at once than came
+        // before it had said so.
+        let answer = |kind: u8, _: u8, stream: u32, _: u32| match (kind, stream) {
+            (1, 1) => {
+                let one = frame(4, 0, 0, &[0, 3, 0, 0, 0, 1]);
+                [one, frame(3, 0, 1, &7u32.to_be_bytes())].concat()
+            }
+            (1, _) => frame(1, 5, stream, &[0x88]),
+            _ => Vec::new(),
+        };
+        with_raw_server(answer, |port| {
+            let answer = connect(port).first_exchange(&ask(port, "POST", "/", b"once"));
+            assert_eq!(answer.ok().unwrap().status, 200);
+        });
+    }
+
     #[test]
     fn informational_answers_are_counted() {
         // Over HTTP/1.1 only: here a server could send them without end.
@@ -2439,13 +2588,6 @@ mod tests {
         // has ended. `h2` allowed 1,024 frames of the kind in the life of a
         // connection, which a proxy keeps for days (D477).
         use std::io::{Read, Write};
-        let frame = |kind: u8, flags: u8, stream: u32, payload: &[u8]| {
-            let mut out = (payload.len() as u32).to_be_bytes()[1..].to_vec();
-            out.extend([kind, flags]);
-            out.extend(stream.to_be_bytes());
-            out.extend(payload);
-            out
-        };
         // `:method`, `:scheme https`, `:path /`, `:authority x`.
         let head = |method: u8| vec![method, 0x87, 0x84, 0x41, 1, b'x'];
         let mut upload = head(0x83);

@@ -221,7 +221,8 @@ fn facts(events: &[Event]) -> Vec<Fact> {
 const DEEPEST: usize = 100;
 
 /// `events` without the containers deeper than [`DEEPEST`]: what is in them
-/// belongs to the last one that is not.
+/// belongs to the last one that is not. A list and its items go together,
+/// as neither is something without the other.
 fn flatter(events: Vec<Event>) -> Vec<Event> {
     /// An open container.
     enum Open {
@@ -238,16 +239,21 @@ fn flatter(events: Vec<Event>) -> Vec<Event> {
     for event in events {
         match &event {
             Event::Start(tag) => {
-                let (kind, deep) = match tag {
-                    Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::FootnoteDefinition(_) => {
-                        (Open::Blocks, &mut blocks)
+                let (kind, stays, deep) = match tag {
+                    Tag::BlockQuote(_) | Tag::FootnoteDefinition(_) => {
+                        (Open::Blocks, blocks < DEEPEST, &mut blocks)
+                    }
+                    Tag::List(_) => (Open::Blocks, blocks + 1 < DEEPEST, &mut blocks),
+                    Tag::Item => {
+                        let list = matches!(open.last(), Some(Open::Blocks));
+                        (Open::Blocks, list, &mut blocks)
                     }
                     Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } => {
-                        (Open::Text, &mut texts)
+                        (Open::Text, texts < DEEPEST, &mut texts)
                     }
-                    _ => (Open::Other, &mut 0),
+                    _ => (Open::Other, true, &mut 0),
                 };
-                if *deep == DEEPEST {
+                if !stays {
                     gone += 1;
                     open.push(Open::Gone);
                     continue;
@@ -551,6 +557,15 @@ mod tests {
         assert_eq!(lists[DEEPEST..DEEPEST + 3], [Para(0), p("a"), End(0)]);
         assert_eq!(lists[lists.len() - 3..], [Para(0), p("end"), End(0)]);
         assert_eq!(ends(&lists), DEEPEST + 2);
+        // The hundredth container is never a list, which would be one
+        // without items, and lose their text (attack round 24).
+        for quotes in 97..=101 {
+            let list = steps(&format!("{}- a\n", "> ".repeat(quotes)));
+            let kept = usize::from(quotes + 2 <= DEEPEST);
+            assert_eq!(of(&|s| matches!(s, Items(..)), &list), kept);
+            assert_eq!(of(&|s| matches!(s, Entry(-1)), &list), kept);
+            assert_eq!(of(&|s| *s == p("a"), &list), 1, "{quotes}");
+        }
         // Emphasis, in a paragraph.
         let bold = steps(&format!(
             "{}a{}\n",

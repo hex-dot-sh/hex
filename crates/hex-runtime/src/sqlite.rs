@@ -250,10 +250,18 @@ pub struct Transaction {
     /// a migration (`beginMigration`, T228): checked before it commits,
     /// and on again once it ends.
     migration: bool,
-    /// Whether SQLite committed or rolled back since `begin`: true in the
-    /// transaction only when a statement did, also when another
-    /// transaction is open by now (`rollback; begin`).
-    passed: Arc<AtomicBool>,
+    end: Arc<End>,
+}
+
+/// What SQLite did since `begin`: something in the transaction only when a
+/// statement did it, also when another transaction is open by now
+/// (`rollback; begin`).
+#[derive(Default)]
+struct End {
+    /// Whether it committed or rolled back.
+    passed: AtomicBool,
+    /// Whether it committed, so that something is kept.
+    kept: AtomicBool,
 }
 
 /// What a transaction has. The connection goes back before the turn.
@@ -702,6 +710,79 @@ fn cached<'a>(
     connection.prepare_cached(sql).map_err(failure)
 }
 
+/// Gives `statement` its values: `named` for the placeholders with one of
+/// the `names`, and `args` for the others, in order. SQLite counts them all
+/// together, so the `?` after two names is its third (D480).
+fn bind(
+    statement: &mut rusqlite::Statement<'_>,
+    args: &[Value],
+    names: &[String],
+    named: &[Value],
+) -> Result<(), Failure> {
+    let refused = |message: String| {
+        Err(Failure {
+            code: "SQLITE_RANGE".to_string(),
+            message,
+        })
+    };
+    let fits = |wanted: usize| match args.len() == wanted {
+        true => Ok(()),
+        false => refused(format!(
+            "the statement takes {}, and {} given",
+            counted(wanted, "argument"),
+            counted(args.len(), "was")
+        )),
+    };
+    if names.is_empty() {
+        fits(statement.parameter_count())?;
+        for (i, value) in args.iter().enumerate() {
+            statement
+                .raw_bind_parameter(i + 1, stored(value)?)
+                .map_err(failure)?;
+        }
+        return Ok(());
+    }
+    let mut wanted = 0;
+    let mut mixed = false;
+    for at in 1..=statement.parameter_count() {
+        let name = statement.parameter_name(at).map(str::to_string);
+        let value = match name.as_deref() {
+            // `?`, or a number between those of `?1` and `?3`.
+            None => {
+                wanted += 1;
+                args.get(wanted - 1)
+            }
+            Some(name) if name.starts_with('?') => {
+                if mixed {
+                    return refused(format!(
+                        "`{name}` stands after a placeholder with a name, which SQLite counts \
+                         too; write `?`"
+                    ));
+                }
+                wanted += 1;
+                args.get(wanted - 1)
+            }
+            // `:name`, `@name` or `$name`.
+            Some(name) => {
+                mixed = true;
+                let found = names.iter().position(|given| *given == name[1..]);
+                let Some(found) = found.and_then(|i| named.get(i)) else {
+                    return refused(format!("no value was given for `{name}`"));
+                };
+                Some(found)
+            }
+        };
+        if let Some(value) = value {
+            statement
+                .raw_bind_parameter(at, stored(value)?)
+                .map_err(failure)?;
+        }
+    }
+    // A named argument the statement does not use is left out, so one
+    // record's `toSql` serves every statement about it.
+    fits(wanted)
+}
+
 fn run_prepared(
     connection: &Connection,
     statement: &mut rusqlite::Statement<'_>,
@@ -713,41 +794,7 @@ fn run_prepared(
         names,
         named,
     } = asked;
-    let wanted = statement.parameter_count();
-    let given = args.len();
-    for (i, value) in args.iter().enumerate() {
-        if i >= wanted {
-            break;
-        }
-        statement
-            .raw_bind_parameter(i + 1, stored(value)?)
-            .map_err(failure)?;
-    }
-    if given != wanted && names.is_empty() {
-        return Err(Failure {
-            code: "SQLITE_RANGE".to_string(),
-            message: format!(
-                "the statement takes {}, and {} given",
-                counted(wanted, "argument"),
-                counted(given, "was")
-            ),
-        });
-    }
-    for (name, value) in names.iter().zip(named) {
-        let at = [":", "@", "$"].iter().find_map(|sigil| {
-            statement
-                .parameter_index(&format!("{sigil}{name}"))
-                .ok()
-                .flatten()
-        });
-        // A named argument the statement does not use is left out, so one
-        // record's `toSql` serves every statement about it.
-        if let Some(at) = at {
-            statement
-                .raw_bind_parameter(at, stored(value)?)
-                .map_err(failure)?;
-        }
-    }
+    bind(statement, args, names, named)?;
     let named = |statement: &rusqlite::Statement<'_>| -> Vec<String> {
         statement.column_names().map(String::from).collect()
     };
@@ -906,12 +953,12 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
             }
             return Err(failure(e));
         }
-        let passed = Arc::new(AtomicBool::new(false));
-        let watched = watch_end(connection, &passed);
+        let end = Arc::new(End::default());
+        let watched = watch_end(connection, &end);
         let tx = Transaction {
             held: Mutex::new(Some(held)),
             migration,
-            passed,
+            end,
         };
         watched.map(|()| tx)
     })
@@ -944,17 +991,18 @@ fn ended() -> Failure {
     }
 }
 
-/// Sets `passed` when a transaction on `connection` ends. The next one
+/// Notes in `end` when a transaction on `connection` ends. The next one
 /// that begins on it takes the place of this one here.
-fn watch_end(connection: &mut Connection, passed: &Arc<AtomicBool>) -> Result<(), Failure> {
-    let committed = passed.clone();
+fn watch_end(connection: &mut Connection, end: &Arc<End>) -> Result<(), Failure> {
+    let committed = end.clone();
     let commit = move || {
-        committed.store(true, Ordering::Relaxed);
+        committed.kept.store(true, Ordering::Relaxed);
+        committed.passed.store(true, Ordering::Relaxed);
         // It may commit.
         false
     };
-    let rolled_back = passed.clone();
-    let rollback = move || rolled_back.store(true, Ordering::Relaxed);
+    let rolled_back = end.clone();
+    let rollback = move || rolled_back.passed.store(true, Ordering::Relaxed);
     connection.commit_hook(Some(commit)).map_err(failure)?;
     connection.rollback_hook(Some(rollback)).map_err(failure)
 }
@@ -976,7 +1024,7 @@ fn within<T>(
 }
 
 fn still_inside(tx: &Transaction, connection: &Connection) -> Result<(), Failure> {
-    match connection.is_autocommit() || tx.passed.load(Ordering::Relaxed) {
+    match connection.is_autocommit() || tx.end.passed.load(Ordering::Relaxed) {
         false => Ok(()),
         true => Err(Failure {
             code: "SQLITE_MISUSE".to_string(),
@@ -1021,6 +1069,8 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let mut held = taken.ok_or_else(ended)?;
     let connection = held.lent.connection()?;
     let inside = still_inside(tx, connection);
+    // Before what is done here.
+    let kept = tx.end.kept.load(Ordering::Relaxed);
     // A migration's references are checked before it commits (T228).
     let broken = match (tx.migration, commit == 1) {
         (true, true) => broken_references(connection),
@@ -1048,6 +1098,12 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         let _ = connection.execute_batch(KEYS_ON);
     }
     drop(held);
+    if commit == 0 && kept {
+        return Err(Failure {
+            code: "SQLITE_MISUSE".to_string(),
+            message: "a statement committed the transaction, so a part of it was kept".to_string(),
+        });
+    }
     done.map(|()| 0)
 }
 

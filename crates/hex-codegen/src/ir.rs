@@ -464,8 +464,9 @@ impl ArithOp {
 ///
 /// A `for` loop runs in chunks (T197): the loop over the chunks counts a
 /// whole chunk at once, and the loop over the rounds of one chunk counts
-/// nothing, so it holds no budget point: nothing in it writes the budget
-/// or calls the runtime, and LLVM may turn it into vector code.
+/// nothing. Unless its rounds call the runtime it holds no budget point
+/// either: nothing in it writes the budget, and LLVM may turn it into
+/// vector code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Charge {
     /// One, at the budget point each round starts with.
@@ -475,6 +476,10 @@ pub enum Charge {
     Rounds(VarId),
     /// Nothing: the loop has no budget point.
     Free,
+    /// Nothing, but the budget point each round starts with sees whether
+    /// the monitor of the scheduler took the budget (D480): for the rounds
+    /// of a chunk that call the runtime, as such a call may take long.
+    Look,
     /// A `for` loop as lowering writes it, one loop still. For the LLVM
     /// backend [`crate::chunks::split`] makes the loop over the chunks
     /// and the loop over a chunk's rounds of it. Left as it is, as in a
@@ -889,6 +894,7 @@ fn block(
                     Charge::One => String::new(),
                     Charge::Rounds(n) => format!(" counting {}", var(n)),
                     Charge::Free => " uncounted".to_string(),
+                    Charge::Look => " looking".to_string(),
                     Charge::Chunks(_) => " in chunks".to_string(),
                 };
                 if held.is_empty() || free {

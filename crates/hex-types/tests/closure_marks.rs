@@ -145,6 +145,10 @@ const WHY: &[(&str, &str)] = &[
         "never called: the compiler makes SQL of its body",
     ),
     (
+        "hex/Sql.hex.Pool.guard ",
+        "its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`",
+    ),
+    (
         "hex/Sql.hex.Pool.use ",
         "its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`",
     ),

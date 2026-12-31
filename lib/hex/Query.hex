@@ -432,13 +432,23 @@ let firstTexts = (found: Sql.resultSet): array<string> =>
     }
   )
 
+// `e` with `what` before its message.
+let because = (what: string, e: Sql.sqlError): Sql.sqlError =>
+  switch e {
+  | Sql.Database({code, message}) => Sql.Database({code, message: `${what}: ${message}`})
+  | Sql.Connection(message) => Sql.Connection(`${what}: ${message}`)
+  | Sql.Decode(message) => Sql.Decode(`${what}: ${message}`)
+  }
+
 // Runs the first migration of `schema` that `tx` has not run, with its
 // row in `hex_migrations`, and gives `true`; `false` when it ran them all.
 // The history is read inside the transaction, under the lock, so a
 // migration that another program ran while this one waited is not run.
+// `at` gets its name, and why it failed when it did.
 let nextMigration = (
   tx: Sql.t<'d>,
   schema: schema<'d>,
+  at: Shared.t<(string, option<Sql.sqlError>)>,
 ): result<bool, Sql.sqlError> => {
   let postgres = tx.dialect == "postgres"
   let (one, two) = if postgres { ("$1", "$2") } else { ("?", "?") }
@@ -481,17 +491,12 @@ let nextMigration = (
   }
   | _ => ()
   }
+  let _ = at->Shared.update(_ => (name, None))
   switch Sql.executeMultiple(tx, sql) {
   | Ok() => ()
   | Error(e) => {
-    let failed = `${quoted(name)} of ${quoted(key)} failed, and nothing of it was kept`
-    return Error(
-      switch e {
-      | Sql.Database({code, message}) => Sql.Database({code, message: `${failed}: ${message}`})
-      | Sql.Connection(message) => Sql.Connection(`${failed}: ${message}`)
-      | Sql.Decode(message) => Sql.Decode(`${failed}: ${message}`)
-      },
-    )
+    let _ = at->Shared.update(_ => (name, Some(e)))
+    return Error(because(`${quoted(name)} of ${quoted(key)} failed, and nothing of it was kept`, e))
   }
   }
   let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
@@ -531,10 +536,26 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
   | None => db.begin
   }
   let mut more = true
+  let at = Shared.make(("", None))
   while more {
-    more = switch try Sql.transactionWith(begin, tx => nextMigration(tx, schema)) {
-    | Ok(ran) => ran
-    | Error(e) => return Error(e)
+    let _ = at->Shared.update(_ => ("", None))
+    let ran = Sql.transactionWith(begin, tx => nextMigration(tx, schema, at))
+    more = switch ran {
+    | Ok(Ok(ran)) => ran
+    | Ok(Error(e)) => return Error(e)
+    // The transaction has not ended as it should.
+    | Error(e) => {
+      let (name, why) = at->Shared.get
+      if name == "" { return Error(e) }
+      let kept = switch e {
+      | Sql.Database({code}) if code == "25P01" || code == "SQLITE_MISUSE" =>
+        "failed, and a part of it may have been kept, as it has a `commit` or `rollback` of its own"
+      | Sql.Connection(_) => "was cut short, and may have been kept or not"
+      | _ => "failed, and nothing of it was kept"
+      }
+      let what = `${quoted(name)} of ${quoted(schema.schemaKey)} ${kept}`
+      return Error(because(what, why->Option.getOr(e)))
+    }
     }
   }
   Ok()
