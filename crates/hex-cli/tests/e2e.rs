@@ -25962,17 +25962,25 @@ fn queries_in_steps_give_what_arrays_give() {
     // table, as it numbered the rows of the one before. Now a step has the
     // sort keys and the UUIDs of the one before, and a choice by whether a
     // parameter is NULL. `postgres_runs_queries_in_steps` runs the same on
-    // PostgreSQL.
+    // PostgreSQL. Round 31 (D487): a second limit forgot the order of before
+    // for rows its own order does not tell apart, as two keys had one name.
     let dir = workdir("querysteps");
     std::fs::write(dir.join("steps.hex"), include_str!("query_cases/steps.hex")).unwrap();
     std::fs::write(
         dir.join("app.hex"),
         "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
            let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
-           for line in try Steps.steps(db, false) { Console.log(line) }\n  Ok()\n}\n",
+           for line in try Steps.steps(db, false) { Console.log(line) }\n  \
+           for line in try Steps.ties(db) { Console.log(line) }\n  \
+           for line in try Steps.names(db) { Console.log(line) }\n  Ok()\n}\n",
     )
     .unwrap();
-    assert_eq!(build_and_run(&dir, "app.hex"), "1008 queries, 2890 rows\n");
+    insta::assert_snapshot!(build_and_run(&dir, "app.hex"), @r#"
+1008 queries, 2890 rows
+ties looked at
+light [3], low [3]
+marks ["\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "given"]
+"#);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

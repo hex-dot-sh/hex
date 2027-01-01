@@ -97,7 +97,8 @@ impl From {
 }
 
 /// What the names of the sort keys of a select inside another begin with. No
-/// field has a `#` in its name, so no column of a row has one of these.
+/// field has a `#` in its name, so no column of a row has one of these; a
+/// column of a table may, by `@column`.
 pub const SORT_KEY: &str = "#order.";
 
 /// The name of the `i`th sort key of a select inside another, one of its

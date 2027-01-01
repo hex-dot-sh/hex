@@ -316,7 +316,9 @@ module Wire = {
     }
   }
 
-  /** What has not been read yet, for the next exchange: a copy, as a slice would keep all of the last answer while the connection is idle. */
+  // A copy: a slice would keep all of the last answer while the connection is
+  // idle.
+  /** What has not been read yet, for the next exchange. */
   pub let rest = (box: inbox): bytes =>
     Bytes.concat([box.data->Bytes.slice(box.at, Bytes.length(box.data))])
 

@@ -4521,6 +4521,8 @@ let scans = (db: Postgres.t, what: string, f: (Postgres.t, int) => result<array<
 pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
   let db = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
   for line in try Steps.steps(db, true) { Console.log(line) }
+  for line in try Steps.ties(db) { Console.log(line) }
+  for line in try Steps.names(db) { Console.log(line) }
   // As `hex db generate` writes them.
   try db->Sql.executeMultiple(`drop table if exists step_orders;
     create table step_orders (id uuid not null primary key, buyer uuid, region text collate "C",
@@ -4583,6 +4585,9 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
     );
     insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
 1008 queries, 2890 rows
+ties looked at
+light [3], low [3]
+marks ["\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "given"]
 newest of the rest: 0 scans, 20 rows
 by the key: 0 scans, 1 rows
 by a UUID: 0 scans, 5 rows

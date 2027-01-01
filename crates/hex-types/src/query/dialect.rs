@@ -164,6 +164,11 @@ pub trait Dialect {
         format!("greatest({n}, 0)")
     }
 
+    /// The character `c` without writing it.
+    fn character(&self, c: char) -> String {
+        format!("chr({})", u32::from(c))
+    }
+
     /// A UUID as text.
     fn uuid_text(&self, value: &str) -> String {
         value.to_string()
@@ -387,6 +392,10 @@ pub(super) const SQLITE_NOW: &str = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
 impl Dialect for Sqlite {
     fn name(&self) -> &'static str {
         "SQLite"
+    }
+
+    fn character(&self, c: char) -> String {
+        format!("char({})", u32::from(c))
     }
 
     fn same_name(&self, a: &str, b: &str) -> bool {

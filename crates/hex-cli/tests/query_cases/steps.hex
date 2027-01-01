@@ -2,7 +2,8 @@
 // the same on an array: filters with an `option` from outside that is `None`
 // or not, ranges on an optional column, UUIDs, sorts and limits before and
 // after one another. `steps` gives the same lines on SQLite (`e2e.rs`) and on
-// PostgreSQL (`package.rs`, through `scripts/postgres.sh`).
+// PostgreSQL (`package.rs`, through `scripts/postgres.sh`), and so do `ties`
+// and `names` (D487).
 
 @deriving(Query.Table)
 @name("steps_tickets")
@@ -99,5 +100,75 @@ pub let steps = (db: Sql.t<'d>, postgres: bool): result<array<string>, Sql.sqlEr
   }
   lines->Array.push(`${asked} queries, ${rows} rows`)
   let _ = try db->Sql.execute("drop table steps_tickets", [])
+  Ok(lines)
+}
+
+@deriving(Query.Table)
+@name("steps_tasks")
+type task = {@primary id: int, rank: int}
+
+// Sorted again after a limit: among rows of one rank, the order of before.
+pub let ties = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
+  let _ = try db->Sql.execute("drop table if exists steps_tasks", [])
+  let _ = try db->Sql.execute("create table steps_tasks (id bigint primary key, rank bigint not null)", [])
+  let tasks: array<task> = Array.fromInitializer(40, i => {id: (i * 7) % 40, rank: i % 6})
+  for {id, rank} in tasks { let _ = try db->Query.run(Query.insert(steps_tasks, {id, rank})) }
+  let mut lines = []
+  for desc in [false, true] {
+    for some in 20 to 40 {
+      for few in [3, 5, 8, 13] {
+        let best = if desc {
+          steps_tasks->Query.sortBy(t => t.id, Query.Desc)->Query.take(some)->Query.sortBy(t => t.rank, Query.Asc)->Query.take(few)
+        } else {
+          steps_tasks->Query.sortBy(t => t.id, Query.Asc)->Query.take(some)->Query.sortBy(t => t.rank, Query.Asc)->Query.take(few)
+        }
+        let last = best->Query.sortBy(t => t.rank, Query.Desc)->Query.take(few - 1)
+        let ofThem = tasks
+          ->Array.toSorted((a, b) => if desc { compare(b.id, a.id) } else { compare(a.id, b.id) })
+          ->Array.slice(0, some)
+          ->Array.toSorted((a, b) => compare(a.rank, b.rank))
+          ->Array.slice(0, few)
+        let ofLast = ofThem->Array.toSorted((a, b) => compare(b.rank, a.rank))->Array.slice(0, few - 1)
+        for (q, want) in [(best, ofThem), (last, ofLast)] {
+          let got = db->Query.all(q->Query.map(t => t.id))
+          if got != Ok(want->Array.map(t => t.id)) {
+            lines->Array.push(`ties, ${desc} ${some} ${few}: ${got}, not ${want}`)
+          }
+        }
+      }
+    }
+  }
+  lines->Array.push("ties looked at")
+  let _ = try db->Sql.execute("drop table steps_tasks", [])
+  Ok(lines)
+}
+
+// Columns with the names that a step gives the keys it hands on, and a text
+// with the characters that mark holes in a statement.
+@deriving(Query.Table)
+@name("steps_parts")
+type part = {
+  @primary id: int,
+  @column("#order.0") weight: int,
+  @column("#UUID.0") height: int,
+  shelf: int,
+  @default("\u{6}1\u{7}null\u{7}it's\u{6}\u{1}") mark: string,
+}
+
+pub let names = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
+  let _ = try db->Sql.execute("drop table if exists steps_parts", [])
+  let _ = try db->Sql.execute("create table steps_parts (id bigint primary key, \"#order.0\" bigint not null, \"#UUID.0\" bigint not null, shelf bigint not null, mark text not null)", [])
+  for id in 1 to 3 {
+    let _ = try db->Query.run(Query.insert(steps_parts, {id, weight: 40 - id, height: (id * 2) % 3, shelf: 1}))
+  }
+  let _ = try db->Query.run(Query.insert(steps_parts, {id: 4, weight: 50, height: 9, shelf: 2, mark: "given"}))
+  let light = steps_parts->Query.sortBy(p => p.weight, Query.Asc)->Query.sortBy(p => p.shelf, Query.Asc)->Query.take(1)
+  let low = steps_parts->Query.sortBy(p => p.height, Query.Asc)->Query.sortBy(p => p.shelf, Query.Asc)->Query.take(1)
+  let marks = try db->Query.all(steps_parts->Query.sortBy(p => p.id, Query.Asc)->Query.map(p => p.mark))
+  let lines = [
+    `light ${try db->Query.all(light->Query.map(p => p.id))}, low ${try db->Query.all(low->Query.map(p => p.id))}`,
+    `marks ${marks}`,
+  ]
+  let _ = try db->Sql.execute("drop table steps_parts", [])
   Ok(lines)
 }

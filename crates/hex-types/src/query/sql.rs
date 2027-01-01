@@ -192,11 +192,13 @@ impl<'d> Writer<'d> {
     /// The leaf of the query of a value that `expr` is, when it is one that
     /// may be a UUID there.
     fn value_text(&self, expr: &Expr) -> Option<usize> {
-        let Expr::Column(column) = expr else {
-            return None;
+        let value = self.value.borrow();
+        let column = match expr {
+            Expr::Column(column) => column,
+            Expr::Joined { alias, column } if *alias == value.0 => column,
+            _ => return None,
         };
         self.d.is_uuid("")?;
-        let value = self.value.borrow();
         (value.1.iter())
             .find(|(name, _)| name == column)
             .map(|(_, leaf)| *leaf)
@@ -321,7 +323,18 @@ impl<'d> Writer<'d> {
         if select.limit.is_none() && select.offset.is_none() {
             texts.order.clear();
         }
-        let text = self.select_with(&texts, columns, true)?;
+        // The keys and the UUIDs have names that a key of `from` may have too:
+        // one that a limit inside it gave, or a column that the program named
+        // so.
+        let hides = names_other_columns(&texts, true)
+            || texts.order.iter().any(|o| match &o.expr {
+                Expr::Column(key) => [SORT_KEY, UUID].iter().any(|of_inner| {
+                    (key.get(..of_inner.len()))
+                        .is_some_and(|start| start.eq_ignore_ascii_case(of_inner))
+                }),
+                _ => false,
+            });
+        let text = self.body(&columns.join(", "), &texts, true, hides)?;
         Ok(format!("{text}{PART}{ways}{PART}{numbers}"))
     }
 
@@ -651,7 +664,16 @@ impl<'d> Writer<'d> {
                     names.push(self.d.quote(&insert.column.name));
                     // `None` in a field the database fills in is its default.
                     values.push(match (&insert.value, default_of(self.d, &insert.column)) {
-                        (Expr::Param(..), Some(default)) => format!("coalesce({value}, {default})"),
+                        (Expr::Param(..), Some(default)) => {
+                            // None of the characters that mark holes, which
+                            // only a text has: `'a' || chr(6) || 'b'`.
+                            let apart = |text: String, hole: &char| {
+                                let part = format!("' || {} || '", self.d.character(*hole));
+                                text.replace(*hole, &part)
+                            };
+                            let default = HOLES.iter().fold(default, apart);
+                            format!("coalesce({value}, {default})")
+                        }
                         _ => value,
                     });
                 }
@@ -910,7 +932,14 @@ impl<'d> Writer<'d> {
             Expr::CountAll => "count(*)".to_string(),
             Expr::AtLeastZero(value) => self.d.at_least_zero(&self.expr(value)?),
             Expr::UuidText(value) => self.d.uuid_text(&self.operand(value)?),
-            Expr::AsUuid(value) => self.d.as_uuid(&self.operand(value)?),
+            Expr::AsUuid(value) => {
+                let text = self.d.as_uuid(&self.operand(value)?);
+                match self.value_text(value) {
+                    // The query inside gives it as the UUID it is (D486).
+                    Some(leaf) => self.if_uuid(leaf, &text, &self.expr(&self.value_uuid(leaf))?),
+                    None => text,
+                }
+            }
             Expr::ToUuid(value) => self.d.to_uuid(&self.operand(value)?),
             Expr::In {
                 values,

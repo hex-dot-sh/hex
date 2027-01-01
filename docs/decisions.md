@@ -15160,3 +15160,21 @@ dijawab D377 (`0.1.0-pre.1`).
   Array dan channel yang pernah besar menyimpan ruangnya selama mereka hidup,
   seperti di bahasa lain; itu tidak memperlambatnya.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D487. Putaran serangan 31: runtime, jembatan ke crate Rust dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 31?
+- **Database** (hanya perbaikan putaran 30 yang diserang):
+  1. Daftar yang diurutkan lagi sesudah `take`, lalu dilanjutkan di langkah
+     lain, kehilangan urutan lamanya untuk baris yang nilainya sama di urutan
+     yang baru (Postgres): dua kolom urutan punya nama yang sama, dan `order
+     by` memakai yang salah. Begitu juga kolom yang dinamai program
+     `@column("#order.0")` atau `"#uuid.0"`. Sekarang kolom urutan dari dalam
+     ditulis bersama nama tabelnya (`"q1"."#order.0"`).
+  2. `@default` berupa teks berisi salah satu karakter U+0001 sampai U+0008,
+     yang menandai bagian SQL yang diisi saat program berjalan, disimpan
+     sebagai teks lain. Karakter itu sekarang ditulis `chr(6)`.
+  3. `Query.find` dengan UUID di langkah sendiri membandingkan UUID-nya, bukan
+     teksnya: 1,0 menjadi 0,1 detik untuk 171.000 baris, sama dengan satu
+     rantai.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
