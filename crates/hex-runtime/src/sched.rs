@@ -1014,6 +1014,11 @@ pub(crate) fn settle_yielded(task: &Task) {
     );
 }
 
+/// How often a worker without work gives back memory that others freed, in
+/// nanoseconds.
+#[cfg(not(any(feature = "asan", feature = "loom")))]
+const COLLECTS: u64 = 1_000_000_000;
+
 fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
     #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
     let _overflow = crate::signal::Alternate::new();
@@ -1022,6 +1027,9 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
     let slot = &shared.slots[index];
     // The blocking calls this worker has made.
     let mut calls = 0u64;
+    // When it last gave back memory.
+    #[cfg(not(any(feature = "asan", feature = "loom")))]
+    let mut collected = ticks();
     'tasks: loop {
         if shared.stop.load(Ordering::Acquire) {
             break;
@@ -1033,6 +1041,11 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
             shared.next((index, deques), &mut order, now)
         });
         let Some(task) = next else {
+            #[cfg(not(any(feature = "asan", feature = "loom")))]
+            if now.saturating_sub(collected) > COLLECTS {
+                collected = now;
+                crate::alloc::collect();
+            }
             shared.sleep();
             // It may go round while a task is between a queue and its count.
             // One worker at a time in a model: two would let each other run,

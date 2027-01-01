@@ -9,7 +9,7 @@ use crate::task::on_threads::{run, spawn};
 struct Backlog {
     waiting: crate::sync::Mutex<usize>,
     registration: Registration,
-    turn: Gate,
+    turn: Turn,
 }
 
 impl Backlog {
@@ -17,7 +17,7 @@ impl Backlog {
         Arc::new(Backlog {
             waiting: crate::sync::Mutex::new(0),
             registration: register(&mut Nothing, Interest::READABLE).unwrap(),
-            turn: Gate::default(),
+            turn: Turn::default(),
         })
     }
 

@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use mio::net::{TcpListener, TcpStream};
 
+use crate::reactor::Registration;
+
 /// Writing to a socket the peer closed must give `EPIPE`, not end the
 /// program, as in Node. Windows has no such signal.
 pub(crate) fn ignore_sigpipe() {
@@ -185,23 +187,66 @@ pub(crate) fn still_listens(listener: &TcpListener) -> io::Result<()> {
 }
 
 /// A stream whose writes may find the system without network memory, which
-/// macOS says with `ENOBUFS`: nothing was written, and nothing tells when
-/// there is some again. So the write is given as one to try again, after a
-/// moment, as libuv does (D486); it ended the connection in the middle of
-/// an answer.
+/// macOS says with `ENOBUFS`: nothing was written, and no event tells when
+/// there is some again. So the write is one that would block, and who waits
+/// until the stream takes more tries again after a moment (D486), up to its
+/// own deadline (D487); it ended the connection in the middle of an answer.
 #[derive(Clone, Copy)]
-pub(crate) struct Patient<'a>(pub &'a TcpStream);
+pub(crate) struct Patient<'a>(pub &'a TcpStream, pub &'a Registration);
 
 impl Patient<'_> {
-    fn again(done: io::Result<usize>) -> io::Result<usize> {
+    fn later(&self, done: io::Result<usize>) -> io::Result<usize> {
         #[cfg(target_vendor = "apple")]
-        if let Err(e) = &done {
-            if e.raw_os_error() == Some(libc::ENOBUFS) {
-                std::thread::sleep(Duration::from_millis(1));
-                return Err(io::ErrorKind::Interrupted.into());
+        {
+            let short = |e: &io::Error| e.raw_os_error() == Some(libc::ENOBUFS);
+            if done.as_ref().is_err_and(short) {
+                self.1.writable_soon();
+                return Err(io::ErrorKind::WouldBlock.into());
             }
+            done
         }
+        #[cfg(not(target_vendor = "apple"))]
         done
+    }
+
+    fn write_with(
+        &self,
+        write: impl FnOnce(&mut &TcpStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        #[cfg(all(test, target_vendor = "apple"))]
+        if no_memory::is_short(self.0) {
+            return self.later(Err(io::Error::from_raw_os_error(libc::ENOBUFS)));
+        }
+        let mut stream = self.0;
+        self.later(write(&mut stream))
+    }
+}
+
+/// Lets a test have the system without network memory for one connection.
+#[cfg(all(test, target_vendor = "apple"))]
+pub(crate) mod no_memory {
+    use super::*;
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    static PORT: AtomicU16 = AtomicU16::new(0);
+
+    /// Writes to the peer at `port` fail until this is dropped.
+    pub(crate) struct Short(());
+
+    pub(crate) fn to(port: u16) -> Short {
+        PORT.store(port, Ordering::SeqCst);
+        Short(())
+    }
+
+    impl Drop for Short {
+        fn drop(&mut self) {
+            PORT.store(0, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn is_short(stream: &TcpStream) -> bool {
+        let port = PORT.load(Ordering::SeqCst);
+        port != 0 && stream.peer_addr().is_ok_and(|peer| peer.port() == port)
     }
 }
 
@@ -213,11 +258,11 @@ impl Read for Patient<'_> {
 
 impl Write for Patient<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        Patient::again(self.0.write(buf))
+        self.write_with(|stream| stream.write(buf))
     }
 
     fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
-        Patient::again(self.0.write_vectored(bufs))
+        self.write_with(|stream| stream.write_vectored(bufs))
     }
 
     fn flush(&mut self) -> io::Result<()> {

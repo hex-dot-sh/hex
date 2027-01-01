@@ -227,6 +227,21 @@ pub unsafe fn free_buffer(memory: *mut u8) {
     mi_free(memory.cast());
 }
 
+/// Gives back what other threads freed of this thread's memory: mimalloc
+/// looks for it only when the thread allocates in the same size again, so a
+/// server kept many times what was ever in use, for as long as it then did
+/// other work (D487). The system gets it a second later.
+#[cfg(not(any(feature = "asan", feature = "loom")))]
+pub fn collect() {
+    // Of mimalloc, which its crate names only with a feature that brings
+    // another crate.
+    extern "C" {
+        fn mi_collect(force: bool);
+    }
+    // SAFETY: it only looks for memory that is free.
+    unsafe { mi_collect(false) };
+}
+
 /// mimalloc as the allocator of Rust code: of the runtime in a program
 /// (T459, D365), set by the package in `archive/`, and of `hex` itself
 /// (D402).
@@ -253,6 +268,67 @@ unsafe impl GlobalAlloc for Mimalloc {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: `ptr` came from this allocator with `layout`'s alignment.
         unsafe { mi_realloc_aligned(ptr.cast(), new_size, layout.align()).cast() }
+    }
+}
+
+#[cfg(all(test, target_os = "macos", not(feature = "asan")))]
+mod given_back {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The memory of this program, as the system counts it.
+    fn footprint() -> u64 {
+        // SAFETY: a plain C struct of numbers, for which all zeros is a value.
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: it writes the version of the struct asked for to `info`.
+        let failed = unsafe {
+            let into = (&raw mut info).cast();
+            libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, into)
+        };
+        assert_eq!(failed, 0);
+        info.ri_phys_footprint
+    }
+
+    #[test]
+    fn what_other_threads_free_goes_back_once_a_worker_rests() {
+        // Attack round 31 (D487): a server kept it until the same worker
+        // allocated in the same size again.
+        const MB: u64 = 1 << 20;
+        struct Buffers(Vec<*mut u8>);
+        // SAFETY: nothing else has them.
+        unsafe impl Send for Buffers {}
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            // Eighty megabytes, in pieces of many sizes.
+            let sizes = (0..400).map(|i| 8_000 + i * 1_000);
+            let made = sizes.map(|size| {
+                // SAFETY: freed below, once.
+                let buffer = unsafe { buffer(size) };
+                // SAFETY: of `size` bytes, which are written for the system
+                // to count them.
+                unsafe { buffer.write_bytes(1, size) };
+                buffer
+            });
+            let made = Buffers(made.collect());
+            let most = footprint();
+            let freed = std::thread::spawn(move || {
+                let Buffers(made) = { made };
+                // SAFETY: of `buffer`, and used by nothing any more.
+                made.into_iter().for_each(|at| unsafe { free_buffer(at) });
+            });
+            freed.join().unwrap();
+            let until = Instant::now() + Duration::from_secs(20);
+            while footprint() + 60 * MB > most {
+                assert!(
+                    Instant::now() < until,
+                    "{} of {} MB are left",
+                    footprint() / MB,
+                    most / MB
+                );
+                crate::reactor::sleep(Duration::from_millis(100));
+            }
+        })
+        .unwrap();
     }
 }
 

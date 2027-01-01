@@ -176,3 +176,41 @@ fn a_wait_that_ends_as_its_source_is_ready() {
         drop(reactor);
     });
 }
+
+/// A write that is put off is tried again after a moment, each time, and the
+/// timer of one wakes no task that was cancelled meanwhile (D487).
+#[test]
+fn a_write_that_is_put_off_as_its_task_is_cancelled() {
+    model(2, || {
+        let reactor = running();
+        let registration = register(&mut Nothing, Interest::WRITABLE).unwrap();
+        run(|| {
+            let cancel = Cancel::default();
+            let cancelled = cancel.clone();
+            spawn(move || cancelled.cancel());
+            registration.writable_soon();
+            let deadline = now() + LATE;
+            let wait = cancel.run(|| registration.wait_writable_until(deadline));
+            assert_ne!(wait, Wait::TimedOut);
+        });
+        drop(reactor);
+        clock::advance(SOON);
+    });
+}
+
+/// Once it was tried again, it may be put off again.
+#[test]
+fn a_write_that_is_put_off_twice() {
+    model(2, || {
+        let reactor = running();
+        let registration = register(&mut Nothing, Interest::WRITABLE).unwrap();
+        run(|| {
+            for _ in 0..2 {
+                registration.writable_soon();
+                let wait = registration.wait_writable_until(now() + LATE);
+                assert_eq!(wait, Wait::Ready);
+            }
+        });
+        drop(reactor);
+    });
+}

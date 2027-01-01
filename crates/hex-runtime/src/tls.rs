@@ -454,7 +454,7 @@ fn drive(
     tls: &TlsSocket,
     call: &str,
     deadline: Option<Instant>,
-    step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+    step: impl FnMut(&mut Connection, Patient<'_>) -> Step,
 ) -> Step {
     drive_with(tls, call, deadline, step, |step| step())
 }
@@ -463,8 +463,7 @@ fn drive(
 /// with more stack than a task may have left (D429). The connection is
 /// locked in there, not around it: a lock is not held across a wait.
 fn shake_hands(tls: &TlsSocket, call: &str, deadline: Option<Instant>) -> Step {
-    let step =
-        |conn: &mut Connection, stream: &mio::net::TcpStream| handshake(conn, Patient(stream));
+    let step = |conn: &mut Connection, stream: Patient<'_>| handshake(conn, stream);
     drive_with(tls, call, deadline, step, |step| with_room(step))
 }
 
@@ -472,7 +471,7 @@ fn drive_with(
     tls: &TlsSocket,
     call: &str,
     deadline: Option<Instant>,
-    mut step: impl FnMut(&mut Connection, &mio::net::TcpStream) -> Step,
+    mut step: impl FnMut(&mut Connection, Patient<'_>) -> Step,
     run: impl Fn(&mut dyn FnMut() -> Step) -> Step,
 ) -> Step {
     let (Some(stream), Some(registration)) = (&tls.net.stream, &tls.net.registration) else {
@@ -485,7 +484,7 @@ fn drive_with(
             return Step::Failed(Problem::Closed);
         }
         let done = run(&mut || match tls.lock() {
-            Some(mut conn) => step(&mut conn, stream),
+            Some(mut conn) => step(&mut conn, Patient(stream, registration)),
             None => Step::End,
         });
         charge_step(&done);
@@ -631,7 +630,7 @@ pub fn hex_tls_read(socket: &Arc<TlsSocket>) -> Own<Blob> {
     };
     let mut chunk = vec![0u8; 64 * 1024];
     match drive(tls, "read", tls.net.deadline(), |conn, stream| {
-        read(conn, Patient(stream), &mut chunk)
+        read(conn, stream, &mut chunk)
     }) {
         Step::Ready(n) => {
             crate::net::ok();
@@ -654,7 +653,7 @@ pub fn hex_tls_write(socket: &Arc<TlsSocket>, data: &[u8]) {
     };
     let mut rest = data;
     if let Step::Ready(_) = drive(tls, "write", tls.net.deadline(), |conn, stream| {
-        write(conn, Patient(stream), &mut rest)
+        write(conn, stream, &mut rest)
     }) {
         crate::net::ok();
     }
@@ -673,9 +672,9 @@ pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
         let mut started = false;
         drive(tls, "end", deadline, |conn, stream| {
             let step = if started {
-                flush(conn, Patient(stream))
+                flush(conn, stream)
             } else {
-                close(conn, Patient(stream))
+                close(conn, stream)
             };
             started = true;
             step.filter(|_| alone.is_some()).unwrap_or(Step::Ready(0))
@@ -1214,6 +1213,17 @@ mod tests {
             }
             crate::net::hex_net_set_timeout(&net, 1_000_000);
             assert!(upgrade().starts_with("connect ETIMEDOUT"));
+            // Also while the system has no network memory for the first of
+            // it: it tried again for good (D487).
+            #[cfg(target_vendor = "apple")]
+            {
+                let _short = crate::system::no_memory::to(port);
+                let net = Arc::new(connect_to("127.0.0.1", i64::from(port), 0).unwrap());
+                crate::net::hex_net_set_timeout(&net, 50_000_000);
+                let config = client_config(ca, Vec::new(), true).unwrap();
+                drop(secure(&net, "localhost", config));
+                assert!(crate::net::last().1.starts_with("connect ETIMEDOUT"));
+            }
         })
         .unwrap();
     }

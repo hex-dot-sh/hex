@@ -229,7 +229,9 @@ impl Transport {
     /// Reads what the socket has into `buf`: how many bytes, 0 at the end of
     /// the stream, or `None` when there is nothing now.
     fn read_some(&mut self, deadline: Option<Instant>) -> Result<Option<usize>, ()> {
-        let Some(mut stream) = self.socket.stream.as_ref() else {
+        let (Some(mut stream), Some(registration)) =
+            (self.socket.stream.as_ref(), &self.socket.registration)
+        else {
             set_last(OTHER, "read EBADF".to_string());
             return Err(());
         };
@@ -238,7 +240,7 @@ impl Transport {
             let buf = &mut self.buf;
             if let Some(tls) = self.tls.as_mut() {
                 let step = super::with_read_buffer(|chunk| {
-                    let step = crate::tls::read(tls, Patient(stream), chunk);
+                    let step = crate::tls::read(tls, Patient(stream, registration), chunk);
                     if let Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -278,10 +280,12 @@ impl Transport {
 
     /// Writes what the socket takes now of `rest`, off its front.
     fn write_some(&mut self, rest: &mut &[u8]) -> Wrote {
-        let Some(mut stream) = self.socket.stream.as_ref().map(Patient) else {
+        let (Some(stream), Some(registration)) = (&self.socket.stream, &self.socket.registration)
+        else {
             set_last(OTHER, "write EBADF".to_string());
             return Wrote::Failed;
         };
+        let mut stream = Patient(stream, registration);
         if let Some(tls) = &mut self.tls {
             let step = crate::tls::write(tls, stream, rest);
             crate::tls::charge_step(&step);
@@ -421,9 +425,10 @@ fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
     };
     let mut conn = rustls::Connection::Client(conn);
     let stream = transport.socket.stream.as_ref().ok_or(())?;
+    let registration = transport.socket.registration.as_ref().ok_or(())?;
     loop {
         go_on(deadline)?;
-        let step = with_room(|| crate::tls::handshake(&mut conn, Patient(stream)));
+        let step = with_room(|| crate::tls::handshake(&mut conn, Patient(stream, registration)));
         crate::tls::charge_step(&step);
         match step {
             Step::Again => {}

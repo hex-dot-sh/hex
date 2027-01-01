@@ -227,7 +227,7 @@ pub struct Server {
     listener: Option<TcpListener>,
     local: Option<SocketAddr>,
     /// Held by the task that accepts, see [`accept_in_turn`].
-    turn: Gate,
+    turn: Turn,
 }
 
 impl Drop for Server {
@@ -322,7 +322,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
             registration: None,
             listener: None,
             local: None,
-            turn: Gate::default(),
+            turn: Turn::default(),
         }))
     };
     let Ok(port) = u16::try_from(port) else {
@@ -361,7 +361,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
         local: listener.local_addr().ok(),
         registration: Some(registration),
         listener: Some(listener),
-        turn: Gate::default(),
+        turn: Turn::default(),
     }))
 }
 
@@ -403,7 +403,7 @@ pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
 
 /// One connection, or `None` for a failure worth trying again after.
 fn accept_one(
-    turn: &Gate,
+    turn: &Turn,
     listener: &TcpListener,
     registration: &Registration,
 ) -> Result<Option<Socket>, Ended> {
@@ -411,6 +411,14 @@ fn accept_one(
     let listens = || crate::system::still_listens(listener);
     let accepted = accept_in_turn(turn, registration, accept, listens)?;
     Ok(accepted.and_then(|stream| Socket::open(stream).ok()))
+}
+
+/// Whose turn it is to accept on a server, see [`accept_in_turn`].
+#[derive(Default)]
+struct Turn {
+    gate: Gate,
+    /// Why the server listens no more.
+    gone: OnceLock<String>,
 }
 
 /// Why a server takes no more connections.
@@ -439,13 +447,21 @@ impl Ended {
 /// The next one tries before it waits: what came while the one before it was
 /// taking its connection, or giving up, is there for it.
 fn accept_in_turn<T>(
-    turn: &Gate,
+    turn: &Turn,
     registration: &Registration,
     accept: impl Fn() -> io::Result<T>,
     listens: impl Fn() -> io::Result<()>,
 ) -> Result<Option<T>, Ended> {
-    let Some(_held) = turn.enter() else {
+    let Some(_held) = turn.gate.enter() else {
         return Err(Ended::Cancelled);
+    };
+    // Else each of the others would find it out by a wait of its own.
+    if let Some(why) = turn.gone.get() {
+        return Err(Ended::Gone(why.clone()));
+    }
+    let gone = |why: String| {
+        let _ = turn.gone.set(why.clone());
+        Ended::Gone(why)
     };
     loop {
         let accepted = accept();
@@ -456,13 +472,13 @@ fn accept_in_turn<T>(
                 match wait_for(registration, true, crate::system::look_again()) {
                     Wait::Ready => {}
                     Wait::Cancelled => return Err(Ended::Cancelled),
-                    Wait::TimedOut => listens().map_err(|e| Ended::Gone(e.to_string()))?,
+                    Wait::TimedOut => listens().map_err(|e| gone(e.to_string()))?,
                 }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
             Err(e) if e.kind() == ErrorKind::ConnectionAborted => return Ok(None),
             Err(e) if crate::system::listens_no_more(&e) => {
-                return Err(Ended::Gone(format!("accept {}", classify(&e).1)));
+                return Err(gone(format!("accept {}", classify(&e).1)));
             }
             // Out of descriptors: again once a connection closes, or after a
             // second (R10).
@@ -817,7 +833,7 @@ pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
     let deadline = socket.deadline();
     let mut rest = data;
     while !rest.is_empty() {
-        let wrote = Patient(stream).write(rest);
+        let wrote = Patient(stream, registration).write(rest);
         charge_io(*wrote.as_ref().unwrap_or(&0));
         match wrote {
             Ok(0) => {
@@ -1211,6 +1227,74 @@ mod tests {
         assert_eq!(of("ff0e::1", 1), "ff0e::1");
         #[cfg(unix)]
         assert!(of("fe80::1", 1).starts_with("fe80::1%lo"));
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_write_without_network_memory_keeps_its_time() {
+        // Attack round 31 (D487): it tried again for good, and held its
+        // worker.
+        use crate::system::no_memory;
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let socket = Arc::new(connect_to("127.0.0.1", i64::from(port), 0).unwrap());
+            let (mut peer, _) = listener.accept().unwrap();
+            hex_net_set_timeout(&socket, 200_000_000);
+            let short = no_memory::to(port);
+            let others = Arc::new(AtomicBool::new(false));
+            let ran = others.clone();
+            crate::sched::spawn(move || ran.store(true, Ordering::Release)).unwrap();
+            hex_net_write(&socket, b"lost");
+            assert_eq!(hex_net_status(), TIMED_OUT);
+            assert!(others.load(Ordering::Acquire));
+            // And goes on once there is some again.
+            crate::sched::spawn(move || {
+                crate::reactor::sleep(Duration::from_millis(20));
+                drop(short);
+            })
+            .unwrap();
+            hex_net_write(&socket, b"here");
+            assert_eq!(hex_net_status(), OK);
+            let mut got = [0; 4];
+            peer.read_exact(&mut got).unwrap();
+            assert_eq!(&got, b"here");
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn all_that_accept_learn_at_once_that_the_server_is_gone() {
+        // Attack round 31 (D487): each had to find it out in its turn, five
+        // seconds after the one before.
+        let _lock = crate::object::test_lock();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asks = asked.clone();
+        crate::sched::run(1, move || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut listener = TcpListener::from_std(listener);
+            let registration = register(&mut listener, Interest::READABLE).unwrap();
+            let server = Arc::new((Turn::default(), registration, listener));
+            for _ in 0..5 {
+                let (server, asks) = (server.clone(), asks.clone());
+                crate::sched::spawn(move || {
+                    let accept = || -> io::Result<()> {
+                        asks.fetch_add(1, Ordering::AcqRel);
+                        // Until all the others wait for their turn.
+                        crate::reactor::sleep(Duration::from_millis(20));
+                        let bad = if cfg!(windows) { 10009 } else { libc::EBADF };
+                        Err(io::Error::from_raw_os_error(bad))
+                    };
+                    let accepted = accept_in_turn(&server.0, &server.1, accept, || Ok(()));
+                    assert!(matches!(accepted, Err(Ended::Gone(_))));
+                })
+                .unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(asked.load(Ordering::Acquire), 1);
     }
 
     /// A connection still being opened when the grace time ends, such as a

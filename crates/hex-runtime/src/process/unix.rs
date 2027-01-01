@@ -569,9 +569,15 @@ impl Real {
                         Err(e) if e.kind() == ErrorKind::Interrupted => moved = true,
                         // A child that does not read all of its input, such as
                         // `head`, is no error.
-                        Err(_) => {
+                        Err(e) if e.kind() == ErrorKind::BrokenPipe => {
                             stdin.pipe = None;
                             moved = true;
+                        }
+                        Err(e) => {
+                            return Err(failure(
+                                OTHER,
+                                format!("{program}: stdin: {}", crate::fs::describe(&e)),
+                            ))
                         }
                     }
                 }
@@ -731,7 +737,35 @@ mod models;
 
 #[cfg(all(test, not(feature = "loom")))]
 mod tests {
-    use super::Kept;
+    use super::*;
+
+    #[test]
+    fn input_that_cannot_be_written_is_told() {
+        // Attack round 31 (D487): any error was taken for a child that reads
+        // no more, and the run was `Ok` with a part of the input.
+        use std::os::fd::AsRawFd;
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let cat = || Real::spawn("cat", Vec::new(), "", None).unwrap();
+            let read = cat().wait("cat", b"some").unwrap();
+            assert_eq!(read.stdout, "some");
+            let child = cat();
+            let none = std::fs::File::open("/dev/null").unwrap();
+            let taken = child.stdin.take("stdin", "cat").unwrap();
+            let end = taken.pipe.as_ref().unwrap().end.as_raw_fd();
+            // SAFETY: two open descriptors. The pipe is closed by it, and its
+            // place is taken by one that cannot be written to.
+            assert_eq!(unsafe { libc::dup2(none.as_raw_fd(), end) }, end);
+            drop(taken);
+            let failed = child.wait("cat", b"some").err().unwrap();
+            assert!(
+                failed.message.starts_with("cat: stdin: "),
+                "{}",
+                failed.message
+            );
+        })
+        .unwrap();
+    }
 
     #[test]
     fn what_a_cut_wait_read_is_given_piece_by_piece() {

@@ -34,6 +34,8 @@ struct Ready {
     writable: bool,
     reader: Option<Waker>,
     writer: Option<Waker>,
+    /// A timer will say that it is writable ([`Registration::writable_soon`]).
+    soon: bool,
 }
 
 /// The action an [`after`] timer runs on the reactor thread.
@@ -597,6 +599,25 @@ impl Registration {
             ready.writer = waker;
         }
         false
+    }
+
+    /// Reports the source as writable after a moment, for a write that
+    /// failed for a reason of which no event tells that it is over.
+    pub(crate) fn writable_soon(&self) {
+        if std::mem::replace(&mut lock(&self.ready).soon, true) {
+            return;
+        }
+        let ready = self.ready.clone();
+        // Left running: it holds no task, only who waits by then.
+        let _alarm = after(Duration::from_millis(1), move || {
+            // Woken under the lock, as for an event.
+            let mut ready = lock(&ready);
+            ready.soon = false;
+            ready.writable = true;
+            if let Some(waker) = ready.writer.take() {
+                waker.wake();
+            }
+        });
     }
 
     /// Wakes no task left by [`Registration::poll_ready`] from now on: the

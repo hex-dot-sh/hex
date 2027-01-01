@@ -15164,6 +15164,27 @@ dijawab D377 (`0.1.0-pre.1`).
 ## D487. Putaran serangan 31: runtime, jembatan ke crate Rust dan database
 
 - **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 31?
+- **Runtime:**
+  1. Kalau macOS kehabisan memori jaringan (`ENOBUFS`), penulisan menunggu
+     1 ms sebagai task lalu dicoba lagi, sampai batas waktunya sendiri atau
+     sampai dibatalkan. Sejak perbaikan putaran 30 (D486), penulisan TLS, HTTP/2
+     dan `Net.Socket.write` mencoba terus tanpa menanyakan batas waktu, dan
+     worker-nya tidak menjalankan task lain: kalau koneksi seperti itu sebanyak
+     worker-nya, seluruh program berhenti. Satu-satunya temuan serius; hanya
+     terlihat dengan kegagalan buatan.
+  2. Semua task yang menunggu di `Net.Server.accept` tahu sekaligus bahwa sistem
+     menutup soketnya. Dulu satu per satu, berselang lima detik.
+  3. `Http.fetch` lewat HTTP/2 langsung gagal kalau task yang menjalankan
+     koneksinya tidak bisa dimulai karena kehabisan memori. Dulu ia menunggu
+     lima menit.
+  4. Worker yang menganggur mengembalikan memori yang dilepas thread lain,
+     paling sering sekali sedetik (`mi_collect`). Dulu mimalloc baru
+     mencarinya kalau thread yang sama mengalokasi ukuran yang sama lagi:
+     server yang selesai menerima banyak unggahan menyimpan 378 MB, sekarang
+     23 MB sesudah beberapa detik menganggur. Selama sibuk, pemakaiannya
+     tetap seperti dulu.
+  5. `Process.run(~stdin)` memberi error kalau penulisan ke program itu gagal.
+     Hanya program yang berhenti membaca (`EPIPE`) yang bukan error.
 - **Jembatan ke crate Rust** (temuannya semua sudah lama ada, bukan dari
   perubahan putaran sebelumnya):
   1. Menulis ke pipa atau soket yang pembacanya sudah pergi memberi crate `Err`,

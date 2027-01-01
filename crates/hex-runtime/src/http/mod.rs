@@ -774,7 +774,7 @@ impl Conn {
             loop {
                 go_on(deadline)?;
                 let step = with_read_buffer(|chunk| {
-                    let step = crate::tls::read(tls, Patient(stream), chunk);
+                    let step = crate::tls::read(tls, Patient(stream, &self.registration), chunk);
                     if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -820,9 +820,10 @@ impl Conn {
     }
 
     fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
-        let Some(mut stream) = self.stream.as_ref().map(Patient) else {
+        let Some(stream) = &self.stream else {
             return Err(Stop::Closed);
         };
+        let mut stream = Patient(stream, &self.registration);
         if let Some(tls) = self.tls.as_mut() {
             loop {
                 go_on(deadline)?;
@@ -872,9 +873,10 @@ impl Conn {
                 self.write_all(body, deadline)
             };
         }
-        let Some(mut stream) = self.stream.as_ref().map(Patient) else {
+        let Some(stream) = &self.stream else {
             return Err(Stop::Closed);
         };
+        let mut stream = Patient(stream, &self.registration);
         let mut sent = 0;
         while sent < head.len() {
             go_on(deadline)?;
@@ -936,7 +938,9 @@ impl Conn {
         let deadline = Instant::now() + MOMENT;
         if let Some(tls) = self.tls.as_mut() {
             // TLS's own end first, so the client knows the answer is whole.
-            while let Some(crate::tls::Step::Wait(readable)) = crate::tls::close(tls, stream) {
+            while let Some(crate::tls::Step::Wait(readable)) =
+                crate::tls::close(tls, Patient(stream, &self.registration))
+            {
                 if wait_tls(&self.registration, readable, deadline).is_err() {
                     break;
                 }
@@ -1567,9 +1571,11 @@ mod tests {
         use std::io::{Read, Write};
         let _lock = crate::object::test_lock();
         const QUIET: Duration = Duration::from_millis(20);
-        const GIVEN_UP: Duration = Duration::from_millis(600);
         crate::sched::run(1, || {
             for reads in [true, false] {
+                // The system may send the last of it seconds after the client
+                // has made room, as it tells that only now and then.
+                let given_up = Duration::from_millis(if reads { 20_000 } else { 600 });
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
                 let mut client =
                     std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -1603,13 +1609,13 @@ mod tests {
                     (got, client)
                 });
                 let from = Instant::now();
-                conn.drain_until_sent(QUIET, GIVEN_UP);
+                conn.drain_until_sent(QUIET, given_up);
                 let left = crate::system::unsent(conn.stream.as_ref().unwrap());
                 if reads {
                     assert_eq!(left, 0, "of {sent}");
                 } else {
                     assert!(
-                        left > 0 && from.elapsed() >= GIVEN_UP,
+                        left > 0 && from.elapsed() >= given_up,
                         "{left} of {sent}, {:?}",
                         from.elapsed()
                     );

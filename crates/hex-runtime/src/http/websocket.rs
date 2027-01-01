@@ -507,7 +507,7 @@ impl Ws {
 
     /// Reads more into `buf`, until `deadline`.
     fn fill(&self, buf: &mut Vec<u8>, deadline: Instant) -> Result<(), Stop> {
-        let Some(stream) = &self.stream else {
+        let (Some(stream), Some(registration)) = (&self.stream, &self.registration) else {
             return Err(Stop::Closed);
         };
         if let Some(tls) = &self.tls {
@@ -515,7 +515,7 @@ impl Ws {
                 go_on(deadline)?;
                 let step = super::with_read_buffer(|chunk| {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    let step = crate::tls::read(&mut tls, Patient(stream), chunk);
+                    let step = crate::tls::read(&mut tls, Patient(stream, registration), chunk);
                     if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -555,7 +555,7 @@ impl Ws {
 
     /// Writes all of `bytes`, with the gate held, until `deadline`.
     fn write_all(&self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
-        let Some(stream) = &self.stream else {
+        let (Some(stream), Some(registration)) = (&self.stream, &self.registration) else {
             return Err(Stop::Closed);
         };
         if let Some(tls) = &self.tls {
@@ -563,7 +563,7 @@ impl Ws {
                 go_on(deadline)?;
                 let step = {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    crate::tls::write(&mut tls, Patient(stream), &mut bytes)
+                    crate::tls::write(&mut tls, Patient(stream, registration), &mut bytes)
                 };
                 crate::tls::charge_step(&step);
                 match step {
@@ -578,7 +578,7 @@ impl Ws {
         }
         while !bytes.is_empty() {
             go_on(deadline)?;
-            let wrote = Patient(stream).write(bytes);
+            let wrote = Patient(stream, registration).write(bytes);
             charge_io(*wrote.as_ref().unwrap_or(&0));
             match wrote {
                 Ok(0) => return Err(Stop::Closed),

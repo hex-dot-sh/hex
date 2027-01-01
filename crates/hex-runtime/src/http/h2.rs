@@ -198,7 +198,7 @@ impl Io {
                 Err(e) => return Err(e),
             }
             // What the TLS layer has to say first, such as session tickets.
-            match flush_tls(tls, &self.stream) {
+            match flush_tls(tls, Patient(&self.stream, &self.registration)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                 Err(e) => return Err(e),
@@ -213,7 +213,7 @@ impl Io {
                 Ok(0) => return Ok(0),
                 Ok(_) => {
                     if let Err(e) = tls.process_new_packets() {
-                        let _ = flush_tls(tls, &self.stream);
+                        let _ = flush_tls(tls, Patient(&self.stream, &self.registration));
                         return Err(io::Error::new(ErrorKind::InvalidData, e));
                     }
                 }
@@ -238,8 +238,7 @@ fn poll_turn(cx: &mut Context<'_>, waited: &mut bool) -> Poll<()> {
 }
 
 /// Writes what `tls` has to send.
-fn flush_tls(tls: &mut rustls::Connection, stream: &TcpStream) -> io::Result<()> {
-    let mut stream = Patient(stream);
+fn flush_tls(tls: &mut rustls::Connection, mut stream: Patient<'_>) -> io::Result<()> {
     while tls.wants_write() {
         match tls.write_tls(&mut stream) {
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -288,12 +287,12 @@ impl AsyncWrite for Io {
         loop {
             std::task::ready!(poll_turn(cx, &mut this.write_waited));
             let tried = match &mut this.tls {
-                None => Patient(&this.stream).write(buf),
+                None => Patient(&this.stream, &this.registration).write(buf),
                 Some(tls) => {
                     // Into rustls's buffer, then as much to the socket as
                     // it takes.
                     let n = tls.writer().write(buf)?;
-                    match flush_tls(tls, &this.stream) {
+                    match flush_tls(tls, Patient(&this.stream, &this.registration)) {
                         Ok(()) => {}
                         Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                         Err(e) => return Poll::Ready(Err(e)),
@@ -329,7 +328,7 @@ impl AsyncWrite for Io {
             return Poll::Ready(Ok(()));
         };
         loop {
-            match flush_tls(tls, &this.stream) {
+            match flush_tls(tls, Patient(&this.stream, &this.registration)) {
                 Ok(()) => {
                     this.unsent.store(false, Ordering::Relaxed);
                     return Poll::Ready(Ok(()));
@@ -1309,7 +1308,11 @@ impl Client {
             driver.running = true;
             let client = self.clone();
             if crate::sched::spawn(move || client.drive()).is_err() {
+                // No stream would get an answer: this one waited for it as
+                // long as it may (D487).
                 driver.running = false;
+                driver.connection = None;
+                self.dead.store(true, Ordering::Release);
             }
         }
         Flight(self.clone())
@@ -1729,7 +1732,7 @@ mod tests {
 
     fn shake(tls: &mut rustls::Connection, stream: &TcpStream, registration: &Registration) {
         loop {
-            match crate::tls::handshake(tls, Patient(stream)) {
+            match crate::tls::handshake(tls, Patient(stream, registration)) {
                 crate::tls::Step::Ready(_) => break,
                 crate::tls::Step::Again => {}
                 crate::tls::Step::Wait(readable) => {
@@ -2418,6 +2421,55 @@ mod tests {
             let _ = talk();
         });
         crate::sched::run(2, move || client(port)).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_connection_without_network_memory_waits_for_some() {
+        // Attack round 31 (D487): what TLS had to send was tried again for
+        // good, and no time limit ended the request.
+        use crate::system::no_memory;
+        serve(echo(), |port, _| {
+            let client = connect(port);
+            let short = no_memory::to(port);
+            crate::sched::spawn(move || {
+                crate::reactor::sleep(Duration::from_millis(30));
+                drop(short);
+            })
+            .unwrap();
+            let posted = vec![b'y'; 300 * 1024];
+            let answer = client.exchange(&ask(port, "POST", "/", &posted));
+            let body = answer.ok().map(|a| String::from_utf8(a.body).unwrap());
+            let expected = format!("POST / {} host=localhost:{port} x-test=1", 300 * 1024);
+            assert_eq!(body, Some(expected));
+
+            let _short = no_memory::to(port);
+            let mut hurried = ask(port, "GET", "/", b"");
+            hurried.deadline = Some(Instant::now() + Duration::from_millis(50));
+            assert!(client.exchange(&hurried).is_err());
+            assert_eq!(crate::net::last().0, super::super::client::TIMEOUT);
+        });
+    }
+
+    #[test]
+    fn a_connection_that_no_task_can_drive_fails_at_once() {
+        // Attack round 31 (D487): the request waited for its answer as long
+        // as it may, five minutes.
+        serve(echo(), |port, _| {
+            let client = connect(port);
+            crate::sched::FAIL_SPAWN.set(true);
+            let from = Instant::now();
+            assert!(client.exchange(&ask(port, "POST", "/", b"some")).is_err());
+            assert!(!crate::sched::FAIL_SPAWN.get(), "no task was refused");
+            assert!(
+                from.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                from.elapsed()
+            );
+            assert!(client.is_dead());
+            let again = connect(port).exchange(&ask(port, "GET", "/", b""));
+            assert_eq!(again.ok().unwrap().status, 200);
+        });
     }
 
     #[test]
