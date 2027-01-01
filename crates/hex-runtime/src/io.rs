@@ -188,6 +188,9 @@ pub fn flush_stdout() {
 /// way than the end of `main`: a native crate may call `exit`.
 pub fn flush_at_exit() {
     extern "C" fn flush() {
+        if crate::system::is_copy() {
+            return;
+        }
         ENDING.store(true, Ordering::Relaxed);
         let mut looks = 0;
         let mut taken = TAKEN.load(Ordering::Relaxed);

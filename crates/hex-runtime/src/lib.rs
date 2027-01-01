@@ -22,6 +22,8 @@
 
 #[allow(unsafe_code, reason = "the allocator of Hex objects")]
 pub mod alloc;
+#[cfg(all(unix, any(test, not(feature = "loom"))))]
+mod apart;
 #[allow(
     unsafe_code,
     reason = "the arenas of tasks: raw memory and the objects in it"

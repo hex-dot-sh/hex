@@ -3357,6 +3357,18 @@ fn a_native_crate_is_published_whole_or_not_at_all() {
     );
     let stderr = published();
     assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
+    // Attack round 36 (D493): what stands in for a crate of the registry.
+    with("\n[patch.crates-io]\nslab = { path = \"../outer\" }\n");
+    let stderr = published();
+    assert!(
+        stderr.contains("the `[patch]` of the native crate puts")
+            && stderr.contains("in the place of `slab`"),
+        "{stderr}"
+    );
+    with("\n[patch.crates-io]\nslab = { path = \"inner\" }\n");
+    let stderr = published();
+    assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
+    with("");
     let workspace = lib.join("Cargo.toml");
     std::fs::write(&workspace, "[workspace]\nmembers = [\"native\"]\n").unwrap();
     let stderr = published();
@@ -4112,6 +4124,125 @@ pub fn finished() -> i64 {
         String::from_utf8_lossy(&released.stderr)
     );
     run();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_a_crate_forks_may_end_by_exit() {
+    // Attack round 36 (D493): `fork`, `exec`, and `exit(127)` when there is
+    // no such program, as in every book on C. What the runtime and `hex-ffi`
+    // do as a program and its threads end was done in the child too, where no
+    // other thread is: it waited for a lock for good, or macOS ended it, and
+    // the output of the program was written twice. macOS also ended one whose
+    // thread had waited in two crates.
+    runtime();
+    let root = TempDir::new("native-fork");
+    let app = root.path();
+    let waits = r#"
+/// Waits for another thread.
+#[hex_ffi::export(blocking)]
+pub fn wait() -> i64 {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        tell.send(1).unwrap();
+    });
+    told.recv().unwrap()
+}
+"#;
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        &format!(
+            r#"{waits}
+use std::ffi::{{c_char, c_int}};
+extern "C" {{
+    fn fork() -> c_int;
+    fn execl(path: *const c_char, arg: *const c_char, ...) -> c_int;
+    fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    fn exit(status: c_int) -> !;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}}
+
+/// What a child ends with that cannot run its program: 127, or -1 for any
+/// other end, as by a signal.
+#[hex_ffi::export(blocking)]
+pub fn child() -> i64 {{
+    let none = c"/no/such/program".as_ptr();
+    let mut status = 0;
+    unsafe {{
+        let pid = fork();
+        if pid == 0 {{
+            setenv(c"HEX_CHILD".as_ptr(), c"1".as_ptr(), 1);
+            execl(none, none, std::ptr::null::<c_char>());
+            exit(127);
+        }}
+        for _ in 0..10_000 {{
+            if waitpid(pid, &mut status, 1) == pid {{
+                return if status == 127 << 8 {{ 127 }} else {{ -1 }};
+            }}
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }}
+        kill(pid, 9);
+        waitpid(pid, &mut status, 0);
+    }}
+    -2
+}}
+
+#[hex_ffi::export(blocking)]
+pub fn sets(n: i64) -> i64 {{
+    for i in 0..2_000 {{
+        std::env::set_var(format!("HEX_SET_{{}}", i % 40), format!("{{}}", i % n));
+    }}
+    127
+}}
+"#
+        ),
+    );
+    write_native_crate(&app.join("other/native"), "other_native", waits);
+    write_pkg(
+        &app.join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/other.hex", "pub let wait = (): i64 => Native.wait()\n")],
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n\n[dependencies]\nother = { path = \"other\" }\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log("once")
+  let ends = Array.fromInitializer(600, i => i)->Task.map(i => {
+    let _ = Native.wait() + Other.wait()
+    if i % 4 == 0 { Native.sets(7i64) } else { Native.child() }
+  })
+  let all = (wanted: i64) => ends->Array.filter(end => end == wanted)->Array.length
+  Console.log(`${all(127i64)} right, ${all(-1i64)} ended by something else, ${all(-2i64)} hung`)
+  Ok()
+}
+"#,
+        )],
+    );
+    let run = || {
+        let out = Command::new(app.join("app")).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "once\n600 right, 0 ended by something else, 0 hung\n"
+        );
+    };
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    run();
+    #[cfg(feature = "llvm")]
+    {
+        let (code, _, stderr) = hex_in(app, &["build", "--release"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        run();
+    }
 }
 
 #[test]

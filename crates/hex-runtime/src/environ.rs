@@ -31,13 +31,27 @@ struct Texts {
 // SAFETY: the array is never freed, and its places are atomic.
 unsafe impl Send for Texts {}
 
-static TEXTS: Mutex<Texts> = Mutex::new(Texts {
-    all: BTreeSet::new(),
-    array: (std::ptr::null(), 0),
-});
+impl Texts {
+    const NONE: Texts = Texts {
+        all: BTreeSet::new(),
+        array: (std::ptr::null(), 0),
+    };
+}
+
+static TEXTS: Mutex<Texts> = Mutex::new(Texts::NONE);
+
+/// Those of a copy of the program that `fork` made, which sets variables for
+/// the program it runs next. Another thread may have been setting one at that
+/// moment: it is not in the copy, and never gives [`TEXTS`] back there. What
+/// it did to the array is whole at every moment.
+static TEXTS_OF_COPY: Mutex<Texts> = Mutex::new(Texts::NONE);
 
 fn texts() -> MutexGuard<'static, Texts> {
-    TEXTS.lock().unwrap_or_else(|e| e.into_inner())
+    let texts = match crate::system::is_copy() {
+        true => &TEXTS_OF_COPY,
+        false => &TEXTS,
+    };
+    texts.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Where the C library keeps the address of the array.

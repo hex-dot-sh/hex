@@ -323,6 +323,10 @@ struct Leaving(&'static Slot);
 
 impl Drop for Leaving {
     fn drop(&mut self) {
+        // Nobody is there who would stop signalling.
+        if crate::system::is_copy() {
+            return;
+        }
         self.0.base.store(0, Ordering::Relaxed);
         self.0.thread.store(0, Ordering::SeqCst);
         while self.0.signalling.load(Ordering::SeqCst) {

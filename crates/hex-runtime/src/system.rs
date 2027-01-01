@@ -70,6 +70,9 @@ pub(crate) fn will_write(file: &std::fs::File) {
 /// program opens anything.
 #[cfg(unix)]
 pub(crate) fn prepare() {
+    // For a `fork` that does not go through `hex_fork`, as in `forkpty`.
+    // SAFETY: the function only sets a flag.
+    unsafe { libc::pthread_atfork(None, None, Some(this_is_a_copy)) };
     for fd in 0..=2 {
         // SAFETY: only asks about a descriptor.
         let known = unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
@@ -124,11 +127,11 @@ pub(crate) fn remember_children() {
     });
 }
 
-/// Held while a child is started, and against that. A child has a copy of
-/// each descriptor of this program until it runs its own: see
-/// [`make_socket`] and [`close_listener`].
-#[cfg(unix)]
-static STARTING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+/// Keeps the start of a child apart from what must not go on meanwhile: a
+/// child has a copy of each descriptor of this program until it runs its own.
+/// See [`make_socket`] and [`close_listener`].
+#[cfg(all(unix, not(feature = "loom")))]
+static STARTING: crate::apart::Apart = crate::apart::Apart::new();
 
 /// Holds [`STARTING`] to start a child. On macOS one at a time: a pipe is
 /// made first and closed on `exec` next, so another child started between the
@@ -136,11 +139,36 @@ static STARTING: std::sync::RwLock<()> = std::sync::RwLock::new(());
 /// which would then never come.
 #[cfg(unix)]
 fn starting() -> impl Sized {
-    #[cfg(target_os = "macos")]
-    let held = STARTING.write();
-    #[cfg(not(target_os = "macos"))]
-    let held = STARTING.read();
-    held.unwrap_or_else(|e| e.into_inner())
+    #[cfg(all(target_os = "macos", not(feature = "loom")))]
+    return (!is_copy()).then(|| STARTING.alone());
+    #[cfg(all(not(target_os = "macos"), not(feature = "loom")))]
+    return (!is_copy()).then(|| STARTING.together());
+    #[cfg(feature = "loom")]
+    return;
+}
+
+/// Whether this process is a copy of the program that `fork` made, and has
+/// not run another program yet.
+#[cfg(unix)]
+static COPY: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process is a copy that `fork` made of the program, in which
+/// only the thread is that made it. It may end by `exit`, as it does in every
+/// book on C when the program that it should run is not there, and then what
+/// the runtime does at the end of the program and of a thread is not for it:
+/// locks may be held for good by a thread that is not there, and the output
+/// that waits is written by the program itself (D493).
+pub(crate) fn is_copy() -> bool {
+    #[cfg(unix)]
+    return COPY.load(Ordering::Relaxed);
+    #[cfg(not(unix))]
+    false
+}
+
+/// Runs in the copy, before `fork` returns there.
+#[cfg(unix)]
+extern "C" fn this_is_a_copy() {
+    COPY.store(true, Ordering::Relaxed);
 }
 
 /// Starts a child with `start`, which returns once it runs its program.
@@ -196,7 +224,7 @@ pub unsafe extern "C" fn hex_posix_spawnp(
 ///
 /// # Safety
 ///
-/// As of `fork`: in the child only what a signal handler may do.
+/// As of `fork`: in the child only what a signal handler may do, or `exit`.
 #[cfg(unix)]
 #[no_mangle]
 pub unsafe extern "C" fn hex_fork() -> libc::pid_t {
@@ -204,16 +232,10 @@ pub unsafe extern "C" fn hex_fork() -> libc::pid_t {
     // SAFETY: as the caller promises.
     let pid = unsafe { libc::fork() };
     if pid == 0 {
-        // A thread that is not here may have the child's copy of the lock, or
-        // wait for it, and the child may start one of its own.
+        // A thread that is not here may have the child's copy of the lock.
+        // None is taken in it: nothing goes on beside what it does.
         std::mem::forget(held);
-        // SAFETY: no other thread is in the child, and this one has no
-        // reference to what the lock guards. All in it may change.
-        unsafe {
-            (&raw const STARTING)
-                .cast_mut()
-                .write(std::sync::RwLock::new(()))
-        };
+        this_is_a_copy();
     }
     pid
 }
@@ -223,8 +245,8 @@ pub unsafe extern "C" fn hex_fork() -> libc::pid_t {
 /// a client that reads to the end would wait for the child, and the port of
 /// a server that has ended would stay taken (D477).
 pub(crate) fn make_socket<T>(make: impl FnOnce() -> T) -> T {
-    #[cfg(target_os = "macos")]
-    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    #[cfg(all(target_os = "macos", not(feature = "loom")))]
+    let _held = (!is_copy()).then(|| STARTING.together());
     make()
 }
 
@@ -380,14 +402,15 @@ impl Write for Patient<'_> {
 /// Closes a listener while no child is being started: the child would keep
 /// it open for a moment, in which the port cannot be had again.
 pub(crate) fn close_listener(listener: TcpListener) {
-    #[cfg(target_os = "macos")]
-    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
+    #[cfg(all(target_os = "macos", not(feature = "loom")))]
+    let _held = (!is_copy()).then(|| STARTING.together());
+    #[cfg(all(unix, not(target_os = "macos"), not(feature = "loom")))]
+    let _held = (!is_copy()).then(|| STARTING.alone());
     drop(listener);
 }
 
-/// Runs `work` when the program ends, also by a call of `exit` in C or Rust.
+/// Runs `work` when the program ends, also by a call of `exit` in C or Rust;
+/// also in a copy of the program ([`is_copy`]).
 pub(crate) fn at_exit(work: extern "C" fn()) {
     extern "C" {
         fn atexit(work: extern "C" fn()) -> std::ffi::c_int;

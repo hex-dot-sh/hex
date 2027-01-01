@@ -379,6 +379,25 @@ pub(crate) fn check_crate_is_whole(package_dir: &Path) -> Result<(), String> {
                 root.display()
             ));
         }
+        // Cargo takes the `[patch]` of the crate that it is asked for.
+        for (name, path) in if next == 1 {
+            patched(&root)
+        } else {
+            Vec::new()
+        } {
+            let path = real(&path);
+            if !path.starts_with(&dir) {
+                return Err(format!(
+                    "the `[patch]` of the native crate puts `{}` in the place of `{name}`, and \
+                     that is not in the crate's folder and so not in the package; move it into \
+                     that folder, or take the line out",
+                    path.display()
+                ));
+            }
+            if !folders.contains(&path) {
+                folders.push(path);
+            }
+        }
         let packages = metadata["packages"].as_array().into_iter().flatten();
         for package in packages {
             let path = package["manifest_path"].as_str().unwrap_or("");
@@ -511,53 +530,15 @@ fn clear_generated(dir: &Path) {
 fn cargo_package_name(manifest: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(manifest)
         .map_err(|e| format!("cannot read `{}`: {}", manifest.display(), cli::io_text(&e)))?;
-    let mut in_package = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
-        }
-        if !in_package {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("name") else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        if let Some(name) = unquote(rest.trim()) {
-            if !name.is_empty() {
-                return Ok(name);
-            }
+    let read = cargo_toml(&text)
+        .map_err(|e| format!("cannot read `{}`: {}", manifest.display(), e.message()))?;
+    let name = read.get("package").and_then(|package| package.get("name"));
+    if let Some(name) = name.and_then(|name| name.as_str()) {
+        if !name.is_empty() {
+            return Ok(name.to_string());
         }
     }
     Err(format!("`{}` has no `[package] name`", manifest.display()))
-}
-
-fn unquote(text: &str) -> Option<String> {
-    let mut chars = text.chars();
-    let quote = chars.next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == quote {
-            return Some(out);
-        }
-        if c == '\\' {
-            out.push(chars.next().unwrap_or('\\'));
-        } else {
-            out.push(c);
-        }
-    }
-    None
 }
 
 struct Export {
@@ -1507,67 +1488,60 @@ fn wants_hex_ffi_by_version(manifest: &Path) -> bool {
     std::fs::read_to_string(manifest).is_ok_and(|text| names_hex_ffi_by_version(&text))
 }
 
-/// A line of a TOML file without its comment.
-fn uncommented(line: &str) -> &str {
-    let mut quote = None;
-    for (at, c) in line.char_indices() {
-        match quote {
-            None if c == '#' => return line[..at].trim(),
-            None if c == '"' || c == '\'' => quote = Some(c),
-            Some(open) if c == open => quote = None,
-            _ => {}
-        }
+/// The tables of a `Cargo.toml` that name what the crate itself is built
+/// with, in the order cargo has them: `[dependencies]`, and that of each
+/// `[target.'cfg(unix)']`. None for a file that cargo cannot read either.
+fn dependencies(text: &str) -> Vec<toml::Table> {
+    let Ok(mut manifest) = cargo_toml(text) else {
+        return Vec::new();
+    };
+    let mut tables = vec![manifest.remove("dependencies")];
+    if let Some(toml::Value::Table(targets)) = manifest.remove("target") {
+        tables.extend(targets.into_iter().map(|(_, mut target)| {
+            let target = target.as_table_mut()?;
+            target.remove("dependencies")
+        }));
     }
-    line.trim()
+    let tables = tables.into_iter().flatten();
+    (tables.filter_map(|table| match table {
+        toml::Value::Table(table) => Some(table),
+        _ => None,
+    }))
+    .collect()
+}
+
+fn cargo_toml(text: &str) -> Result<toml::Table, toml::de::Error> {
+    // An editor may have put a mark of the byte order at the start.
+    text.trim_start_matches('\u{feff}').parse()
 }
 
 fn names_hex_ffi_by_version(text: &str) -> bool {
-    let mut section = String::new();
-    let (mut named, mut by_path) = (false, false);
-    for line in text.lines() {
-        let line = uncommented(line);
-        if line.starts_with('[') {
-            section = line.to_string();
-            continue;
-        }
-        if section == "[dependencies]" {
-            // `hex-ffi = "0.0.1"`, and `hex-ffi.workspace = true`.
-            let key = line.split(['=', '.']).next().unwrap_or("").trim();
-            if key == "hex-ffi" {
-                named = true;
-                by_path |= line.contains("path");
-            }
-        } else if section == "[dependencies.hex-ffi]" {
-            named = true;
-            by_path |= line.starts_with("path");
-        }
-    }
-    named && !by_path
+    let tables = dependencies(text);
+    let mut named = tables.iter().filter_map(|table| table.get("hex-ffi"));
+    let by_path = |dep: &toml::Value| dep.get("path").is_some();
+    named.clone().next().is_some() && !named.any(by_path)
 }
 
 /// The other name that the crate of `manifest` gives `hex-ffi`, as in
 /// `ffi = { package = "hex-ffi", version = "0.0.1" }`, if it does.
 fn renamed_hex_ffi(text: &str) -> Option<String> {
-    let mut section = String::new();
-    for line in text.lines() {
-        let line = uncommented(line);
-        if line.starts_with('[') {
-            section = line.trim_matches(['[', ']']).to_string();
-            continue;
-        }
-        let bare: String = line.split_whitespace().collect();
-        let key = if section == "dependencies" && bare.contains("package=\"hex-ffi\"") {
-            bare.split(['=', '.']).next().unwrap_or("")
-        } else if bare.starts_with("package=\"hex-ffi\"") {
-            section.strip_prefix("dependencies.").unwrap_or("")
-        } else {
-            ""
-        };
-        if !key.is_empty() && key != "hex-ffi" {
-            return Some(key.to_string());
-        }
-    }
-    None
+    let all = dependencies(text).into_iter().flatten();
+    let is_it = |dep: &toml::Value| dep.get("package").and_then(|p| p.as_str()) == Some("hex-ffi");
+    let mut named = all.filter(|(name, dep)| name != "hex-ffi" && is_it(dep));
+    named.next().map(|(name, _)| name)
+}
+
+/// What the `[patch]` of the `Cargo.toml` in `root` puts in the place of a
+/// crate, each with the folder that it is in.
+fn patched(root: &Path) -> Vec<(String, PathBuf)> {
+    let text = std::fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    let manifest = cargo_toml(&text).unwrap_or_default();
+    let registries = manifest.get("patch").and_then(|patch| patch.as_table());
+    (registries.into_iter().flatten())
+        .filter_map(|(_, crates)| crates.as_table())
+        .flatten()
+        .filter_map(|(name, by)| Some((name.clone(), root.join(by.get("path")?.as_str()?))))
+        .collect()
 }
 
 /// `--config` for cargo: `hex-ffi` from `dir` wherever a crate asks for
@@ -1706,10 +1680,11 @@ fn run_cargo(
     if !output.status.success() {
         let rendered = rendered_errors(&stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = if rendered.is_empty() {
-            stderr.to_string()
-        } else {
-            rendered
+        // What a `build.rs` says, such as an error of C, only cargo tells.
+        let only_cargo = rendered.is_empty() || stderr.contains("failed to run custom build");
+        let detail = match only_cargo {
+            true => rendered + &stderr,
+            false => rendered,
         };
         // `hex-ffi` comes from this `hex`, and may need other crates than
         // the one the package was published with.
@@ -1732,14 +1707,25 @@ fn run_cargo(
     })
 }
 
+/// The errors of the compiler in what cargo reported, and what it warned of
+/// beside them; nothing when there is no error.
 fn rendered_errors(stdout: &str) -> String {
     let mut out = String::new();
+    let mut failed = false;
     for line in stdout.lines() {
-        if let Some(rendered) = json_field(line, "rendered") {
-            out.push_str(&rendered);
+        let Ok(said) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(text) = said["message"]["rendered"].as_str() {
+            failed |= (said["message"]["level"].as_str()).is_some_and(|l| l.starts_with("error"));
+            out.push_str(text);
         }
     }
-    out
+    if failed {
+        out
+    } else {
+        String::new()
+    }
 }
 
 /// The static library in what cargo reported: the last one, since cargo
@@ -1758,14 +1744,6 @@ fn staticlib_path(stdout: &str) -> Option<PathBuf> {
         }
     }
     found
-}
-
-fn json_field(line: &str, field: &str) -> Option<String> {
-    let key = format!("\"{field}\":");
-    let rest = &line[line.find(&key)? + key.len()..];
-    let rest = rest.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    Some(unescape(&read_json_string(rest)?))
 }
 
 fn json_strings(text: &str) -> Vec<String> {
@@ -2120,9 +2098,46 @@ mod tests {
             ("[dependencies]\nhex-ffi.path = \"x\"", false),
             ("[dependencies.hex-ffi]\npath = \"x\"", false),
             ("[dependencies]\n# hex-ffi = \"0.0.1\"", false),
+            // Attack round 36 (D493).
+            ("[dependencies]\n\"hex-ffi\" = '0.0.1'", true),
+            ("[dependencies.\"hex-ffi\"]\nversion = \"0.0.1\"", true),
+            ("[ dependencies ]\nhex-ffi = \"0.0.1\"", true),
+            ("dependencies.hex-ffi = \"0.0.1\"\n[package]", true),
+            ("dependencies = { hex-ffi = \"0.0.1\" }", true),
+            (
+                "[target.'cfg(unix)'.dependencies]\nhex-ffi = \"0.0.1\"",
+                true,
+            ),
+            (
+                "[target.\"cfg(unix)\".dependencies.hex-ffi]\nversion = \"0.0.1\"",
+                true,
+            ),
+            ("\u{feff}[dependencies]\nhex-ffi = \"0.0.1\"", true),
+            (
+                "[package]\ndescription = \"\"\"\n[dependencies]\nffi = { package = \"hex-ffi\" }\n\
+                 \"\"\"\n[dependencies]\nhex-ffi = \"0.0.1\"",
+                true,
+            ),
+            ("[build-dependencies]\nhex-ffi = \"0.0.1\"", false),
         ] {
             assert_eq!(names_hex_ffi_by_version(text), by_version, "{text}");
         }
+    }
+
+    #[test]
+    fn what_failed_is_told_and_not_only_what_was_warned_of() {
+        let message = |level: &str, text: &str| {
+            format!("{{\"message\":{{\"level\":\"{level}\",\"rendered\":\"{text}\\n\"}}}}\n")
+        };
+        let warned = message("warning", "unused");
+        assert_eq!(rendered_errors(&warned), "");
+        assert_eq!(
+            rendered_errors(&format!(
+                "{warned}1\n\"message\"\n{}",
+                message("error", "no")
+            )),
+            "unused\nno\n"
+        );
     }
 
     #[test]

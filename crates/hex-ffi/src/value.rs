@@ -12,6 +12,7 @@
 
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What the runtime calls when an object's count reaches zero, when the
 /// object is shared, or when a copy promotes its fields.
@@ -94,6 +95,46 @@ pub fn ready() {
     write_out_at_end();
 }
 
+/// The process that first called the crate: 0 until then.
+static PROGRAM: AtomicU32 = AtomicU32::new(0);
+
+/// Whether this process is a child that `fork` made of the program, and runs
+/// no program of its own yet.
+fn in_child() -> bool {
+    std::process::id() != PROGRAM.load(Ordering::Relaxed)
+}
+
+/// Lets a child of `fork` that the crate starts on this thread end by `exit`.
+///
+/// On macOS that runs the destructors of thread-locals, and the last of Rust
+/// gives back the semaphore with which the thread has waited. The child has a
+/// copy of the semaphore's name and not the semaphore, and the system ends it
+/// for that, with a signal in the place of its status. A thread that Rust
+/// starts holds its own handle to the end, so there it is never the last one;
+/// but each crate has a standard library of its own, and for it the threads of
+/// the program are strange ones. So this holds the handle, and in a child it
+/// lets go of nothing (D493).
+#[cfg(target_vendor = "apple")]
+#[inline(never)]
+fn hold_thread() {
+    struct Handle(std::mem::ManuallyDrop<std::thread::Thread>);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !in_child() {
+                // SAFETY: once, as this is dropped.
+                unsafe { std::mem::ManuallyDrop::drop(&mut self.0) };
+            }
+        }
+    }
+    std::thread_local! {
+        static HANDLE: Handle = Handle(std::mem::ManuallyDrop::new(std::thread::current()));
+    }
+    let _ = HANDLE.try_with(|_| ());
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn hold_thread() {}
+
 /// Has what the crate leaves in its standard output, after the last line
 /// that ended, written when the program ends. Each crate has a standard
 /// library of its own, and Rust's does this only for a `main` in Rust.
@@ -104,6 +145,12 @@ fn write_out_at_end() {
         fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
     }
     extern "C" fn write_out() {
+        // A child of `fork` that ends by `exit`. The output that waits is the
+        // program's to write, and in the child macOS ends whoever waits for
+        // another thread (D493).
+        if in_child() {
+            return;
+        }
         // On another thread, as one that has not ended may hold the lock of
         // standard output for good: the program ends all the same. Once the
         // lock is had, it takes as long as whoever reads the output does.
@@ -118,16 +165,18 @@ fn write_out_at_end() {
             let _ = told.recv();
         }
     }
-    // SAFETY: a function of the C library that runs `write_out`, which does
-    // not unwind, when the program ends.
-    ONCE.call_once(|| unsafe {
-        atexit(write_out);
+    ONCE.call_once(|| {
+        PROGRAM.store(std::process::id(), Ordering::Relaxed);
+        // SAFETY: a function of the C library that runs `write_out`, which
+        // does not unwind, when the program ends.
+        unsafe { atexit(write_out) };
     });
 }
 
 /// Runs `work` on this thread. A panic is recorded as a Hex panic and this
 /// returns `None`; the compiled code then unwinds the task.
 pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
+    hold_thread();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
@@ -153,6 +202,7 @@ pub unsafe fn guard_blocking<W: FnOnce() + Send + 'static>(work: W) -> bool {
     unsafe extern "C" fn run<W: FnOnce()>(job: *mut u8) {
         // SAFETY: the job below, which waits for this function.
         let job = unsafe { &mut *job.cast::<Job<W>>() };
+        hold_thread();
         let work = job.work.take().expect("the blocking job runs once");
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
         job.panicked = done.err().map(panic_message);

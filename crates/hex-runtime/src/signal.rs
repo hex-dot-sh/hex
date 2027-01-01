@@ -109,15 +109,30 @@ fn watch(reader: libc::c_int) {
 /// AddressSanitizer has its own handler, and loom no stacks.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 pub(crate) struct Alternate {
-    /// Never read or written here.
-    stack: Vec<u8>,
+    /// A page that nothing may touch, and the stack above it.
+    region: *mut libc::c_void,
 }
 
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 impl Alternate {
-    /// Enough for the handler and for what the kernel saves on it, which on
-    /// x86-64 with all its vector registers is some 11 KB.
-    const SIZE: usize = 64 << 10;
+    /// Twice what macOS says a handler may want (`SIGSTKSZ`), as the handlers
+    /// of native crates run here too; the system gives memory for what is
+    /// used. One that uses more ends the program at the page below, as it
+    /// would in C, and does not write over what is there (D493).
+    const SIZE: usize = 256 << 10;
+
+    fn page() -> usize {
+        // SAFETY: asks for the size of a page.
+        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
+    }
+
+    fn of(region: *mut libc::c_void, flags: libc::c_int) -> libc::stack_t {
+        libc::stack_t {
+            ss_sp: region.wrapping_byte_add(Alternate::page()),
+            ss_flags: flags,
+            ss_size: Alternate::SIZE,
+        }
+    }
 
     /// For this thread. None where something else has a handler for faults,
     /// as Rust's own programs and tests do.
@@ -126,31 +141,42 @@ impl Alternate {
         if !HANDLED.get_or_init(|| handle_fault(libc::SIGSEGV) & handle_fault(libc::SIGBUS)) {
             return None;
         }
-        let mut stack: Vec<u8> = Vec::with_capacity(Alternate::SIZE);
-        let new = libc::stack_t {
-            ss_sp: stack.as_mut_ptr().cast(),
-            ss_flags: 0,
-            ss_size: Alternate::SIZE,
+        // SAFETY: new memory of this size, whose first page is taken back.
+        let region = unsafe {
+            let region = libc::mmap(
+                std::ptr::null_mut(),
+                Alternate::page() + Alternate::SIZE,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            );
+            if region == libc::MAP_FAILED {
+                return None;
+            }
+            libc::mprotect(region, Alternate::page(), libc::PROT_NONE);
+            region
         };
+        let stack = Alternate { region };
         // SAFETY: memory of this size that lives until `drop` takes it back.
-        let set = unsafe { libc::sigaltstack(&new, std::ptr::null_mut()) };
+        let set = unsafe { libc::sigaltstack(&Alternate::of(region, 0), std::ptr::null_mut()) };
         // So the handler does not make this thread's copies.
         crate::task::in_guard(0);
         OWN_GUARD.with(|own| own.set(own_guard()));
-        (set == 0).then_some(Alternate { stack })
+        (set == 0).then_some(stack)
     }
 }
 
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 impl Drop for Alternate {
     fn drop(&mut self) {
-        let none = libc::stack_t {
-            ss_sp: self.stack.as_mut_ptr().cast(),
-            ss_flags: libc::SS_DISABLE,
-            ss_size: Alternate::SIZE,
-        };
-        // SAFETY: this thread is on its own stack here and not on that one.
-        unsafe { libc::sigaltstack(&none, std::ptr::null_mut()) };
+        let none = Alternate::of(self.region, libc::SS_DISABLE);
+        // SAFETY: this thread is on its own stack here and not on that one,
+        // whose memory `new` got.
+        unsafe {
+            libc::sigaltstack(&none, std::ptr::null_mut());
+            libc::munmap(self.region, Alternate::page() + Alternate::SIZE);
+        }
     }
 }
 

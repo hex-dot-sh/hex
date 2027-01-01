@@ -114,6 +114,10 @@ pub unsafe extern "C" fn hex_start(
     // SAFETY: the compiler's table, which lives as long as the program.
     unsafe { crate::unwind::register(table) };
     crate::io::flush_at_exit();
+    // Rust has not started this thread, so nothing else holds its handle. The
+    // semaphore in it, with which the thread waits, may not be given back in
+    // a child of `fork` that ends by `exit`: macOS ends the child (D493).
+    let _this_thread = std::thread::current();
     if argc > 0 && !argv.is_null() {
         // SAFETY: `argv` holds `argc` C strings, as the caller promises.
         let name = unsafe { std::ffi::CStr::from_ptr(*argv) };
