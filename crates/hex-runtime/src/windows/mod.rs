@@ -127,6 +127,7 @@ pub mod socket {
     const IPV6_V6ONLY: i32 = 27;
     const SOL_SOCKET: i32 = 0xffff;
     const SO_KEEPALIVE: i32 = 8;
+    const SO_LINGER: i32 = 0x80;
     const SO_CONNECT_TIME: i32 = 0x700c;
     const TCP_KEEPIDLE: i32 = 3;
 
@@ -194,6 +195,12 @@ pub mod socket {
             )
         } != 0;
         !failed && seconds != u32::MAX
+    }
+
+    /// Closing `s` breaks its connection.
+    pub fn reset_when_closed(s: RawSocket) {
+        // A `linger`: two numbers of 16 bits, on, and the seconds.
+        let _ = set(s, SOL_SOCKET, SO_LINGER, 1);
     }
 
     /// Keep-alive probes on `s`, the first after `seconds` idle if given.

@@ -416,8 +416,11 @@ let bodyLoad: (raw, int) => int
 let keepsTemp: (raw, string) => bool
 // The status a refused body asks for (413, 415), recorded; 0 reads it.
 let refusal: (raw, int) => int
-// Writing an answer as it is made (T129, D104).
+// Writing an answer as it is made (T129, D104), and whether the client can
+// tell then that it has all of it: not in HTTP/1.0, where the connection ends
+// both an answer and one that was cut short (D490).
 let streamable: () => bool
+let framed: () => bool
 let streamWrite: (int, array<string>, array<string>, bytes) => bool
 let streamEnd: () => bool
 // WebSockets (T214, D200): whether the request's connection can become
@@ -1505,7 +1508,7 @@ let reply = (
     }
     let _ = streamEnd()
   }
-  | Body.Html(page) if streamable() => {
+  | Body.Html(page) if framed() => {
     let names = pairs->Array.map(((n, _)) => n)
     let values = pairs->Array.map(((_, v)) => v)
     let send = (part: bytes) => {
@@ -1540,8 +1543,8 @@ let reply = (
   | body => {
     setStatus(raw, res.status)
     for (name, value) in pairs { addHeader(raw, name, value) }
-    // To HTTP/1.0, which has no chunks, a stream is sent whole once it
-    // ends; to a `HEAD` request, not at all.
+    // Under `Http.test` a stream is read to its end; for a `HEAD` request,
+    // not at all.
     let data = switch body {
     | Body.Stream(_) if head => Bytes.alloc(0)
     | _ => bodyBytes(body)

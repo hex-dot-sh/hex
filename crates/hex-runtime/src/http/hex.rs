@@ -505,10 +505,19 @@ pub fn hex_http_refusal(raw: &Raw, status: i64) -> i64 {
 }
 
 /// Whether the request's answer can be written as it is made
-/// (`Http.html`, T129): not under `Http.test`, nor to HTTP/1.0.
+/// (`Http.stream`): not under `Http.test`.
 #[abi]
 pub fn hex_http_streamable() -> bool {
     super::stream_slot().is_some()
+}
+
+/// Whether the client can tell then that it has all of the answer
+/// (`Http.html`, T129): not in HTTP/1.0.
+#[abi]
+pub fn hex_http_framed() -> bool {
+    super::stream_slot()
+        .and_then(|slot| slot.with(|stream| stream.framed()))
+        .unwrap_or(false)
 }
 
 /// `Http` after a WebSocket's `101` (T214): keeps `closure` to run, through

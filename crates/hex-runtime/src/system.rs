@@ -458,6 +458,35 @@ pub(crate) fn keep_alive(stream: &TcpStream, on: bool, seconds: Option<i32>) {
     }
 }
 
+/// Has the system break the connection of `stream` when it is closed, and
+/// not end it: the other side gets an error and no end of what came.
+#[cfg(windows)]
+pub(crate) fn reset_when_closed(stream: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    crate::windows::socket::reset_when_closed(stream.as_raw_socket());
+}
+
+/// Has the system break the connection of `stream` when it is closed, and
+/// not end it: the other side gets an error and no end of what came.
+#[cfg(unix)]
+pub(crate) fn reset_when_closed(stream: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let at_once = libc::linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    // SAFETY: a `linger` option on the socket of a live stream.
+    unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const at_once).cast(),
+            std::mem::size_of::<libc::linger>() as libc::socklen_t,
+        )
+    };
+}
+
 /// How many bytes that were written to `stream` have not come to the other
 /// side yet, as far as the system tells.
 #[cfg(unix)]

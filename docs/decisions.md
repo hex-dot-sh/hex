@@ -15348,6 +15348,20 @@ dijawab D377 (`0.1.0-pre.1`).
      panic; belum dibuat, karena menambah keadaan di setiap channel.
   2. `Dns.resolve4` dan `resolve6` menolak alamat yang panjangnya salah
      (`EBADRESP`), seperti Node. Dulu byte sesudahnya ikut terbaca.
+  3. Klien HTTP/1.0 mendapat stream sebagian demi sebagian, dan badan
+     jawabannya berakhir bersama koneksinya. Dulu seluruh stream dikumpulkan
+     dulu di memori: stream yang tidak berakhir menghabiskan memori server,
+     juga sesudah kliennya pergi, cukup dengan satu permintaan. Stream yang
+     terpotong memutus koneksinya (reset), sebab klien HTTP/1.0 tidak punya
+     tanda lain. Halaman `Http.html` tetap dikirim utuh dengan panjangnya.
+  4. Klien HTTP/1.0 yang meminta koneksinya dipertahankan diberi tahu
+     (`connection: keep-alive`). Dulu `ab -k` menggantung 60 detik.
+  5. Arena menyimpan memori yang dilepas per ukuran, jadi pekerjaan dengan
+     banyak ukuran berganti-ganti bisa memakai beberapa kali lipat dari yang
+     dipakai sekaligus (contoh terburuk: 249 MB untuk 10 MB, 24 ukuran). Tidak
+     bertambah dengan lamanya pekerjaan. Kalimat di overview dibetulkan.
+     Alternatif: mengembalikan potongan yang kosong ke ukuran lain; belum
+     dibuat. Di dalam `Arena.scope`, D489 memperlambat 2 sampai 10 %.
 - **Tidak dicegah:** crate yang menaruh modulnya sendiri di tempat `hex_ffi`
   (`extern crate self as hex_ffi`) memalsukan jembatannya. Makro tidak bisa
   melihatnya, tidak ada yang menulisnya tanpa sengaja, dan crate seperti itu

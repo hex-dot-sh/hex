@@ -517,7 +517,8 @@ fn streaming() -> Handler {
 fn answers_stream_in_chunks() {
     // T129 (D104): a handler that writes as it goes sends chunks, and the
     // connection stays open after a body that ended; one cut short closes
-    // it, with no last chunk; HTTP/1.0 gets the whole answer.
+    // it, with no last chunk. HTTP/1.0 has no chunks: the parts come as
+    // they are, up to the end of the connection (D490).
     serve(Limits::default(), streaming(), |port| {
         let mut stream = connect(port);
         stream
@@ -547,8 +548,17 @@ fn answers_stream_in_chunks() {
         let mut old = connect(port);
         old.write_all(b"GET /whole HTTP/1.0\r\n\r\n").unwrap();
         let mut got = String::new();
-        let _ = old.read_to_string(&mut got);
-        assert!(got.ends_with("\r\n\r\nwhole"), "{got}");
+        old.read_to_string(&mut got).unwrap();
+        let (head, body) = got.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains("connection: close"), "{head}");
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        assert_eq!(body, "aabbbc");
+        // Nothing in the answer says that it was cut, so the connection
+        // does: it is reset.
+        let mut old = connect(port);
+        old.write_all(b"GET /cut HTTP/1.0\r\n\r\n").unwrap();
+        let cut = old.read_to_end(&mut Vec::new()).unwrap_err();
+        assert_eq!(cut.kind(), std::io::ErrorKind::ConnectionReset);
     });
 }
 

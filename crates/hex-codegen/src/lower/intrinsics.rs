@@ -312,6 +312,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "refusal", "hex_http_refusal"),
     ("Form", "lossy", "hex_http_lossy"),
     ("Http", "streamable", "hex_http_streamable"),
+    ("Http", "framed", "hex_http_framed"),
     ("Http", "streamWrite", "hex_http_stream_write"),
     ("Http", "streamEnd", "hex_http_stream_end"),
     ("Http", "upgradable", "hex_http_upgradable"),

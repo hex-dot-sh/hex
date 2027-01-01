@@ -149,6 +149,12 @@ pub trait Stream {
     fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool;
     /// Ends the body; gives whether it all went out.
     fn finish(&mut self) -> bool;
+    /// Whether the client can tell the end of a body made in parts from a
+    /// connection that broke. Not in HTTP/1.0: there a page, which ends, is
+    /// better sent whole (D490).
+    fn framed(&self) -> bool {
+        true
+    }
     /// Whether the connection can become a WebSocket: HTTP/1.1 before any
     /// of the answer went out (T214).
     fn upgradable(&self) -> bool {
@@ -168,9 +174,12 @@ pub trait Stream {
     }
 }
 
-/// An answer written as it is made, with chunked transfer (HTTP/1.1).
+/// An answer written as it is made: with chunked transfer, or to a client
+/// of HTTP/1.0, which knows none, up to the end of the connection.
 struct Chunks<'a> {
     conn: &'a mut Conn,
+    /// The client speaks HTTP/1.0.
+    old: bool,
     /// Whether the server is shutting down, which closes the connection
     /// after this answer, as of when its head is written.
     stopping: &'a AtomicBool,
@@ -215,6 +224,15 @@ enum Left {
 }
 
 impl Chunks<'_> {
+    /// What ends the body, which begins now.
+    fn extent(&self) -> Extent {
+        match self.length {
+            Some(n) => Extent::Length(n),
+            None if self.old => Extent::Connection,
+            None => Extent::Chunks,
+        }
+    }
+
     /// Reads and drops what is left of the body the handler did not read,
     /// up to `max` bytes, so the connection can serve its next request;
     /// gives whether it could. A client still waiting for `100 Continue`
@@ -259,12 +277,15 @@ impl Stream for Chunks<'_> {
             let mut more = || !unread && conn.has_more();
             let stopping = self.stopping.load(Ordering::Acquire) && !more();
             self.keep = self.keep && !stopping && !self.idle.closes_unless(more);
-            match head_of(status, headers, self.keep, self.length) {
+            let extent = self.extent();
+            self.keep &= extent != Extent::Connection || self.bodiless;
+            match head_of(status, headers, Kept::new(self.keep, self.old), extent) {
                 Some(head) => out.extend_from_slice(head.as_bytes()),
                 None => {
                     // A head that could split the answer: a plain 500.
                     let plain = Response::text(500, "internal server error");
-                    out = render(&plain, self.head_only, false);
+                    out = render(&plain, self.head_only, Kept::No);
+                    self.length = Some(plain.body.len());
                     self.keep = false;
                     let deadline = Instant::now() + self.write_time;
                     let _ = self.conn.write_all(&out, deadline);
@@ -277,6 +298,8 @@ impl Stream for Chunks<'_> {
             if let Some(n) = self.length {
                 let part = &part[..part.len().min(n.saturating_sub(self.sent))];
                 self.sent += part.len();
+                out.extend_from_slice(part);
+            } else if self.old {
                 out.extend_from_slice(part);
             } else {
                 out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
@@ -303,7 +326,7 @@ impl Stream for Chunks<'_> {
                 if self.sent != n {
                     self.failed = true;
                 }
-            } else {
+            } else if !self.old {
                 let deadline = Instant::now() + self.write_time;
                 if self.conn.write_all(b"0\r\n\r\n", deadline).is_err() {
                     self.failed = true;
@@ -313,8 +336,12 @@ impl Stream for Chunks<'_> {
         !self.failed
     }
 
+    fn framed(&self) -> bool {
+        !self.old
+    }
+
     fn upgradable(&self) -> bool {
-        !self.started && !self.failed && !self.finished && !self.head_only
+        !self.old && !self.started && !self.failed && !self.finished && !self.head_only
     }
 
     fn upgrade(&mut self, head: &[u8]) -> Option<(websocket::Taken, Arc<websocket::Open>, bool)> {
@@ -1138,7 +1165,7 @@ fn connection(
             }
             Err(Some(reject)) => {
                 let answer = Response::text(reject.0, reject.1);
-                let bytes = render(&answer, false, false);
+                let bytes = render(&answer, false, Kept::No);
                 let deadline = Instant::now() + limits.write_time;
                 if work.run(|| conn.write_all(&bytes, deadline)).is_ok() {
                     idle.lingers();
@@ -1237,49 +1264,54 @@ fn request(
         body,
         streamed: unread.is_some(),
     };
-    // HTTP/1.0 has no chunked transfer: its answers are whole.
-    let (answer, drained) = if head.minor >= 1 {
-        let mut chunks = Chunks {
-            conn: &mut *conn,
-            stopping: &state.stopping,
-            websockets: &state.websockets,
-            upgraded: false,
-            write_time: limits.write_time,
-            head_only,
-            idle,
-            keep: head.keep_alive,
-            started: false,
-            bodiless: false,
-            length: None,
-            sent: 0,
-            failed: false,
-            finished: false,
-            unread,
-        };
-        let answer = with_stream(handler, request, &mut chunks);
-        if chunks.upgraded {
-            // A WebSocket, which has ended: the connection closes.
+    let old = head.minor == 0;
+    let mut chunks = Chunks {
+        conn: &mut *conn,
+        old,
+        stopping: &state.stopping,
+        websockets: &state.websockets,
+        upgraded: false,
+        write_time: limits.write_time,
+        head_only,
+        idle,
+        keep: head.keep_alive,
+        started: false,
+        bodiless: false,
+        length: None,
+        sent: 0,
+        failed: false,
+        finished: false,
+        unread,
+    };
+    let answer = with_stream(handler, request, &mut chunks);
+    if chunks.upgraded {
+        // A WebSocket, which has ended: the connection closes.
+        return Err(None);
+    }
+    // What the handler left of a form is read and dropped first, so
+    // the next request starts where it should.
+    let drained = chunks.keep && chunks.drain(limits.body_bytes);
+    if chunks.started {
+        // Written as it went: a body that did not end is cut off by
+        // closing the connection.
+        let whole = chunks.finished && !chunks.failed;
+        let keep = chunks.keep && whole && drained;
+        if !whole && chunks.extent() == Extent::Connection {
+            // Where that is how every body ends, by breaking it (D490).
+            if let Some(stream) = &conn.stream {
+                crate::system::reset_when_closed(stream);
+            }
             return Err(None);
         }
-        // What the handler left of a form is read and dropped first, so
-        // the next request starts where it should.
-        let drained = chunks.keep && chunks.drain(limits.body_bytes);
-        if chunks.started {
-            // Written as it went: a body that did not end is cut off by
-            // closing the connection.
-            return Ok(chunks.keep && chunks.finished && !chunks.failed && drained);
-        }
-        (answer, drained)
-    } else {
-        (handler(request), true)
-    };
+        return Ok(keep);
+    }
     // A shutdown that began while the handler ran closes the connection once
     // the requests that came with this one are answered, and so may the limit
     // of connections.
     let stopping = state.stopping.load(Ordering::Acquire) && !conn.has_more();
     let closes = stopping || idle.closes_unless(|| conn.has_more());
     let keep = head.keep_alive && drained && !closes;
-    let (bytes, body) = rendered(&answer, head_only, keep);
+    let (bytes, body) = rendered(&answer, head_only, Kept::new(keep, old));
     let deadline = Instant::now() + limits.write_time;
     conn.write_both(&bytes, body, deadline).map_err(|_| None)?;
     Ok(keep)
@@ -1306,14 +1338,42 @@ fn take_front(buf: &mut Vec<u8>, n: usize) -> Vec<u8> {
 /// The headers the server writes itself.
 const OWN: &[&str] = &["content-length", "transfer-encoding", "connection", "date"];
 
+/// What tells the client where the body of an answer ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    Length(usize),
+    Chunks,
+    /// The end of the connection, in HTTP/1.0.
+    Connection,
+}
+
+/// Whether the connection stays open after an answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Yes,
+    /// For HTTP/1.0, where a client that asked for it waits for the end of
+    /// the connection unless the answer says so too (RFC 9112 §9.3, D490).
+    Said,
+    No,
+}
+
+impl Kept {
+    fn new(keep: bool, old: bool) -> Kept {
+        match (keep, old) {
+            (true, false) => Kept::Yes,
+            (true, true) => Kept::Said,
+            (false, _) => Kept::No,
+        }
+    }
+}
+
 /// The head of an answer: `None` when the status is not from 200 to 599
-/// or a header could split it. With `length`, `content-length`; without,
-/// `transfer-encoding: chunked`. With `connection: close` unless `keep`.
+/// or a header could split it.
 fn head_of(
     status: u16,
     headers: &[(String, String)],
-    keep: bool,
-    length: Option<usize>,
+    kept: Kept,
+    extent: Extent,
 ) -> Option<String> {
     let valid = (200..=599).contains(&status)
         && headers.iter().all(|(name, value)| {
@@ -1334,13 +1394,16 @@ fn head_of(
     ));
     // RFC 9110 §8.6: no length on a 204 or 304, which have no body.
     if !bodiless(status) {
-        match length {
-            Some(n) => out.push_str(&format!("content-length: {n}\r\n")),
-            None => out.push_str("transfer-encoding: chunked\r\n"),
+        match extent {
+            Extent::Length(n) => out.push_str(&format!("content-length: {n}\r\n")),
+            Extent::Chunks => out.push_str("transfer-encoding: chunked\r\n"),
+            Extent::Connection => {}
         }
     }
-    if !keep {
-        out.push_str("connection: close\r\n");
+    match kept {
+        Kept::Yes => {}
+        Kept::Said => out.push_str("connection: keep-alive\r\n"),
+        Kept::No => out.push_str("connection: close\r\n"),
     }
     out.push_str("\r\n");
     Some(out)
@@ -1351,26 +1414,25 @@ fn bodiless(status: u16) -> bool {
     matches!(status, 204 | 304)
 }
 
-/// The bytes of `answer`: without its body for `HEAD`, and with
-/// `connection: close` unless `keep`; a plain 500 when its head is not
-/// valid.
-fn render(answer: &Response, head_only: bool, keep: bool) -> Vec<u8> {
-    let (mut bytes, body) = rendered(answer, head_only, keep);
+/// The bytes of `answer`: without its body for `HEAD`; a plain 500 when its
+/// head is not valid.
+fn render(answer: &Response, head_only: bool, kept: Kept) -> Vec<u8> {
+    let (mut bytes, body) = rendered(answer, head_only, kept);
     bytes.extend_from_slice(body);
     bytes
 }
 
 /// [`render`], with a [`LARGE`] body given as it is, to be written after
 /// the bytes.
-fn rendered(answer: &Response, head_only: bool, keep: bool) -> (Vec<u8>, &[u8]) {
+fn rendered(answer: &Response, head_only: bool, kept: Kept) -> (Vec<u8>, &[u8]) {
     let Some(head) = head_of(
         answer.status,
         &answer.headers,
-        keep,
-        Some(answer.body.len()),
+        kept,
+        Extent::Length(answer.body.len()),
     ) else {
         let plain = Response::text(500, "internal server error");
-        return (render(&plain, head_only, keep), &[]);
+        return (render(&plain, head_only, kept), &[]);
     };
     let mut bytes = head.into_bytes();
     if head_only || bodiless(answer.status) {
@@ -1734,12 +1796,12 @@ mod tests {
             body: b"{}".to_vec(),
         };
         assert_eq!(
-            text(render(&answer, false, true)),
+            text(render(&answer, false, Kept::Yes)),
             "HTTP/1.1 201 Created\ncontent-type: application/json\nx-id: 7\ndate: <date>\n\
              content-length: 2\n\n{}"
         );
         assert_eq!(
-            text(render(&answer, true, false)),
+            text(render(&answer, true, Kept::No)),
             "HTTP/1.1 201 Created\ncontent-type: application/json\nx-id: 7\ndate: <date>\n\
              content-length: 2\nconnection: close\n"
         );
@@ -1749,7 +1811,7 @@ mod tests {
             body: b"x".to_vec(),
         };
         assert_eq!(
-            text(render(&empty, false, true)),
+            text(render(&empty, false, Kept::Yes)),
             "HTTP/1.1 204 No Content\ndate: <date>\n"
         );
         for bad in [
@@ -1769,9 +1831,8 @@ mod tests {
                 body: Vec::new(),
             },
         ] {
-            assert!(
-                text(render(&bad, false, true)).starts_with("HTTP/1.1 500 Internal Server Error\n")
-            );
+            assert!(text(render(&bad, false, Kept::Yes))
+                .starts_with("HTTP/1.1 500 Internal Server Error\n"));
         }
     }
 }

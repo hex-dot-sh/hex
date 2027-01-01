@@ -17419,7 +17419,7 @@ fn server_sent_events_over_the_wire() {
     // goes away is noticed at the next write, and the feed is cancelled;
     // a quiet stream sends keepalive comments; a publisher forgets a
     // subscriber that is gone, as `trySend` gives `Closed`; `HEAD` gets the
-    // head alone, HTTP/1.0 the stream whole once it ends; and
+    // head alone, HTTP/1.0 the stream up to the end of the connection; and
     // `Http.multipart` sends `multipart/mixed` parts as they come.
     let served = Served::start("ssewire", EVENT_SERVER);
     let port = served.port;
@@ -17505,10 +17505,15 @@ fn server_sent_events_over_the_wire() {
     assert!(head.contains("content-type: text/event-stream\n"), "{head}");
     assert!(head.ends_with("\n\n"), "{head:?}");
 
-    // HTTP/1.0, which has no chunks: the stream whole once it ends.
+    // HTTP/1.0, which has no chunks: the events as they are.
     let old = served.send("GET /events HTTP/1.0\r\nhost: x\r\n\r\n");
-    assert!(old.contains("content-length: 81\n"), "{old}");
-    assert!(old.ends_with("id: 3\ndata: <p>tick 3</p>\n\n"), "{old}");
+    assert!(old.contains("\nconnection: close\n"), "{old}");
+    assert!(!old.contains("chunked") && !old.contains("length"), "{old}");
+    let (_, events) = old.split_once("\n\n").unwrap();
+    assert_eq!(
+        events,
+        "id: 1\ndata: <p>tick 1</p>\n\nid: 2\ndata: <p>tick 2</p>\n\nid: 3\ndata: <p>tick 3</p>\n\n"
+    );
 
     // Parts, as `hx-multipart` reads them, from `HX-Last-Part-ID` on.
     let parts = Reading::open(
@@ -17542,6 +17547,115 @@ fn server_sent_events_over_the_wire() {
     assert_eq!(stopped.stdout, "listening\nstopped\n");
     assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
     assert!(!stopped.stderr.contains("panic"), "{}", stopped.stderr);
+}
+
+#[test]
+fn a_stream_to_an_http_1_0_client_comes_as_it_is_made() {
+    // Attack round 34 (D490): it was gathered until it ended, so an endless
+    // one took all memory, and went on once the client had left. The end of
+    // the connection is the end of the body there, so a stream that was cut
+    // breaks the connection. And a client that asks to keep the connection
+    // is told that it is kept.
+    let served = Served::start(
+        "oldstream",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let parts = Shared.make(0)
+  let endless = (): Http.response => {
+    let (tx, rx) = Channel.bounded(1)
+    Http.stream(rx, ~feed=() =>
+      while true {
+        tx->Channel.send(Bytes.fromString(String.repeat("part ", 200)))
+        let _ = Shared.update(parts, n => n + 1)
+        Task.sleep(~ms=5)
+      })
+  }
+  let app: Http.router<string> = Http.router()
+    ->Http.get("/endless", _ => Ok(endless()))
+    ->Http.get("/parts", _ => Ok(Http.text(`${Shared.get(parts)}`)))
+    ->Http.get("/whole", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.stream(rx, ~feed=() => for i in 1 to 3 {
+        tx->Channel.send(Bytes.fromString(`part ${i}\n`))
+      }))
+    })
+    ->Http.get("/cut", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.stream(rx, ~feed=() => for i in 1 to 3 {
+        if i == 2 { panic("the rest is lost") }
+        tx->Channel.send(Bytes.fromString(`part ${i}\n`))
+      }))
+    })
+  Console.log("listening")
+  try Http.serve(app, ~port)
+  Ok()
+}
+"#,
+    );
+    let port = served.port;
+    let ask = |path: &str, more: &str| {
+        Reading::open(
+            port,
+            &format!("GET {path} HTTP/1.0\r\nhost: x\r\n{more}\r\n"),
+        )
+    };
+
+    // Each part as it comes, and none once the client has gone.
+    let mut endless = ask("/endless", "");
+    assert!(endless.until("part ", 1000), "{}", endless.text());
+    drop(endless);
+    let parts = || {
+        let answer = served.get("GET", "/parts");
+        answer.rsplit('\n').next().unwrap().parse::<u64>().unwrap()
+    };
+    let mut last = parts();
+    assert!(
+        eventually(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            let before = std::mem::replace(&mut last, parts());
+            before == last
+        }),
+        "the feed goes on: {last}"
+    );
+
+    // One that ended, also when the connection was to be kept, and one that
+    // was cut.
+    for more in ["", "connection: keep-alive\r\n"] {
+        let mut whole = ask("/whole", more);
+        let got = {
+            use std::io::Read;
+            whole.stream.read_to_end(&mut whole.got)
+        };
+        assert!(got.is_ok(), "{got:?}");
+        let text = whole.text();
+        assert!(text.contains("\r\nconnection: close\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\npart 1\npart 2\npart 3\n"), "{text}");
+    }
+    let mut cut = ask("/cut", "");
+    let end = {
+        use std::io::Read;
+        cut.stream.read_to_end(&mut cut.got)
+    };
+    assert!(end.is_err(), "as if it were whole: {}", cut.text());
+
+    // An answer with its length keeps the connection, and says so.
+    let mut kept = ask("/parts", "connection: keep-alive\r\n");
+    assert!(kept.until("\r\n\r\n", 1), "{}", kept.text());
+    let head = kept.text();
+    assert!(head.contains("\r\nconnection: keep-alive\r\n"), "{head}");
+    {
+        use std::io::Write;
+        kept.stream
+            .write_all(b"GET /parts HTTP/1.0\r\nhost: x\r\n\r\n")
+            .unwrap();
+    }
+    let both = kept.rest();
+    assert_eq!(both.matches("HTTP/1.1 200 OK").count(), 2, "{both}");
+    assert!(both.contains("\r\nconnection: close\r\n"), "{both}");
+
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
 }
 
 /// How many descriptors the process `pid` has open.
