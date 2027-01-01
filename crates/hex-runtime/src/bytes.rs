@@ -173,8 +173,12 @@ pub unsafe extern "C" fn hex_bytes_slice(
     start: i64,
     end: i64,
 ) -> *mut Header {
-    let slice = hex_alloc(OBJECT_SIZE as u64, Some(hex_drop_bytes));
     let count = (end - start) as u64;
+    // Nothing of the buffer: it is not kept for it.
+    if count == 0 {
+        return owning(0, 0);
+    }
+    let slice = hex_alloc(OBJECT_SIZE as u64, Some(hex_drop_bytes));
     field::<u64>(slice, LEN).write(count);
     field::<u64>(slice, CAP).write(0);
     let src = data(object);
@@ -492,6 +496,22 @@ mod tests {
 
     fn owned(text: &[u8]) -> *mut Header {
         unsafe { hex_bytes_new(text.as_ptr(), text.len() as u64) }
+    }
+
+    #[test]
+    fn an_empty_slice_does_not_keep_the_buffer() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let whole = owned(b"abcdef");
+            let end = hex_bytes_slice(whole, 6, 6);
+            assert!(owner(end).is_null());
+            hex_dec(whole);
+            assert_eq!(live_objects(), live + 1);
+            assert_eq!(bytes(end), b"");
+            hex_dec(end);
+        }
+        assert_eq!(live_objects(), live);
     }
 
     #[test]

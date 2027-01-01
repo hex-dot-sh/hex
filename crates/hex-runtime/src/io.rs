@@ -49,6 +49,8 @@ impl<W: Write> Buffered<W> {
         let _ = self.out.write_all(&self.bytes);
         let _ = self.out.flush();
         self.bytes.clear();
+        // One long line does not keep its room for the rest of the program.
+        self.bytes.shrink_to(8 * BUFFER);
     }
 }
 

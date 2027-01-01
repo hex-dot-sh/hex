@@ -26,12 +26,13 @@ impl Backlog {
         report(&self.registration);
     }
 
-    fn accept(&self) -> Result<Option<()>, Wait> {
-        accept_in_turn(&self.turn, &self.registration, || {
+    fn accept(&self) -> Result<Option<()>, Ended> {
+        let accept = || {
             let mut waiting = self.waiting.lock().unwrap();
             *waiting = waiting.checked_sub(1).ok_or(ErrorKind::WouldBlock)?;
             Ok(())
-        })
+        };
+        accept_in_turn(&self.turn, &self.registration, accept, || Ok(()))
     }
 }
 

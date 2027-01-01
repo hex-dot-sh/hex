@@ -122,7 +122,7 @@ pub struct ChildProcess {
 }
 
 enum Kind {
-    Real(Real),
+    Real(Box<Real>),
     Mock(MockChild),
 }
 
@@ -178,7 +178,7 @@ pub fn process_spawn(
     let real = Real::spawn(program, args, cwd, env)?;
     Ok(ChildProcess {
         program: program.to_string(),
-        kind: Kind::Real(real),
+        kind: Kind::Real(Box::new(real)),
     })
 }
 

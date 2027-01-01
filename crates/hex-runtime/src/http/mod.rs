@@ -52,6 +52,7 @@ use mio::Interest;
 
 use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::system::Patient;
 use crate::task::charge_io;
 use parse::{Chunked, Framing, Reject};
 pub use slot::stream_slot;
@@ -389,7 +390,7 @@ impl Stream for Chunks<'_> {
                 }
                 let n = (*left).min(self.conn.buf.len());
                 *left -= n;
-                let piece: Vec<u8> = self.conn.buf.drain(..n).collect();
+                let piece = take_front(&mut self.conn.buf, n);
                 if *left == 0 {
                     self.unread = None;
                 }
@@ -582,6 +583,8 @@ impl Server {
         };
         // Accepted, and without a place at the limit of connections.
         let mut waiting = None;
+        // Why it does not listen any more, when that was not asked for.
+        let mut gone = None;
         state.accept.run(|| loop {
             // Connections may come without a pause.
             if may_go_on(None) == Wait::Cancelled {
@@ -603,13 +606,25 @@ impl Server {
                     start(stream, slot);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    let forever = Instant::now() + Duration::from_secs(3600);
-                    if registration.wait_readable_until(forever) == Wait::Cancelled {
-                        break;
+                    let again = crate::system::look_again();
+                    let until = again.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+                    match registration.wait_readable_until(until) {
+                        Wait::Ready => {}
+                        Wait::Cancelled => break,
+                        Wait::TimedOut => {
+                            if let Err(e) = crate::system::still_listens(&self.listener) {
+                                gone = Some(e);
+                                break;
+                            }
+                        }
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(e) if crate::system::listens_no_more(&e) => {
+                    gone = Some(e);
+                    break;
+                }
                 // Out of descriptors: an idle connection closes, or one
                 // closes on its own, or a second passes (R10).
                 Err(_) => {
@@ -619,7 +634,8 @@ impl Server {
                 }
             }
         });
-        // Also when no signal stopped it, but its task was cancelled.
+        // Also when no signal stopped it, but its task was cancelled, or the
+        // system took its socket.
         self::Shutdown(state.clone()).shutdown();
         state.websockets.say_goodbye();
         let stopped = Instant::now();
@@ -667,7 +683,7 @@ impl Server {
         while state.open.load(Ordering::Acquire) > 0 && cancelled.elapsed() < SETTLES {
             crate::reactor::sleep(Duration::from_millis(5));
         }
-        Ok(())
+        gone.map_or(Ok(()), Err)
     }
 }
 
@@ -758,7 +774,7 @@ impl Conn {
             loop {
                 go_on(deadline)?;
                 let step = with_read_buffer(|chunk| {
-                    let step = crate::tls::read(tls, stream, chunk);
+                    let step = crate::tls::read(tls, Patient(stream), chunk);
                     if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -804,7 +820,7 @@ impl Conn {
     }
 
     fn write_all(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Stop> {
-        let Some(mut stream) = self.stream.as_ref() else {
+        let Some(mut stream) = self.stream.as_ref().map(Patient) else {
             return Err(Stop::Closed);
         };
         if let Some(tls) = self.tls.as_mut() {
@@ -856,7 +872,7 @@ impl Conn {
                 self.write_all(body, deadline)
             };
         }
-        let Some(mut stream) = self.stream.as_ref() else {
+        let Some(mut stream) = self.stream.as_ref().map(Patient) else {
             return Err(Stop::Closed);
         };
         let mut sent = 0;
@@ -1175,13 +1191,7 @@ fn request(
             while conn.buf.len() < n {
                 conn.fill(deadline).map_err(timed_out)?;
             }
-            if n >= LARGE && conn.buf.len() == n {
-                // The buffer itself, when it holds a large body and
-                // nothing after it (R17).
-                std::mem::take(&mut conn.buf)
-            } else {
-                conn.buf.drain(..n).collect()
-            }
+            take_front(&mut conn.buf, n)
         }
         Framing::Chunked => {
             let mut chunked = Chunked::default();
@@ -1256,6 +1266,19 @@ fn request(
 /// as it is (R17): a request's is the connection's buffer, and an
 /// answer's is written after its head, not copied behind it.
 const LARGE: usize = 4096;
+
+/// Takes the first `n` bytes out of what a connection has read. Many are
+/// given in the buffer that holds them (R17), and the connection goes on
+/// with one for the rest, which is at most one read long. Emptied, the
+/// buffer would keep its room, and the connection as much memory as its
+/// largest body took, for as long as it lives (D486).
+fn take_front(buf: &mut Vec<u8>, n: usize) -> Vec<u8> {
+    if n < LARGE {
+        return buf.drain(..n).collect();
+    }
+    let rest = buf.split_off(n);
+    std::mem::replace(buf, rest)
+}
 
 /// The headers the server writes itself.
 const OWN: &[&str] = &["content-length", "transfer-encoding", "connection", "date"];
@@ -1400,6 +1423,20 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_large_body_leaves_no_room_behind() {
+        let mut buf = vec![b'x'; 1_000_000];
+        buf.extend_from_slice(b"GET / HTTP/1.1");
+        let at = buf.as_ptr();
+        let body = take_front(&mut buf, 1_000_000);
+        // Not a copy.
+        assert_eq!((body.len(), body.as_ptr()), (1_000_000, at));
+        assert_eq!(buf, b"GET / HTTP/1.1");
+        assert!(buf.capacity() < 100, "{}", buf.capacity());
+        assert_eq!(take_front(&mut buf, 4), b"GET ");
+        assert_eq!(buf, b"/ HTTP/1.1");
     }
 
     #[test]

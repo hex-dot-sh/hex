@@ -628,6 +628,16 @@ unsafe extern "C" fn free_vec(ptr: *mut u8, cap: u64) {
     drop(unsafe { Vec::from_raw_parts(ptr, 0, cap as usize) });
 }
 
+/// `data` with less room than it is long: a buffer of 64 KB with one line
+/// in it would be kept whole for as long as the program keeps the line
+/// (D486). What a `Vec` grew by is less, and is left alone.
+fn without_much_room(mut data: Vec<u8>) -> Vec<u8> {
+    if data.capacity() > 2 * data.len() + 64 {
+        data.shrink_to_fit();
+    }
+    data
+}
+
 impl HexValue for Bytes {
     type Abi = *mut Header;
     const SHAPE: u64 = shape("Bytes", &[]);
@@ -642,7 +652,7 @@ impl HexValue for Bytes {
     }
 
     fn into_abi(self) -> *mut Header {
-        let mut data = self.data;
+        let mut data = without_much_room(self.data);
         let ptr = data.as_mut_ptr();
         let len = data.len() as u64;
         let cap = data.capacity() as u64;
@@ -1022,6 +1032,20 @@ mod tests {
             release(ok);
         }
         assert_eq!(live(), before);
+    }
+
+    #[test]
+    fn bytes_cross_without_the_room_they_do_not_use() {
+        let mut read = Vec::with_capacity(64 * 1024);
+        read.extend_from_slice(b"one line");
+        let read = without_much_room(read);
+        assert_eq!((read.as_slice(), read.capacity()), (&b"one line"[..], 8));
+        // What is mostly used moves as it is.
+        let mut whole = Vec::with_capacity(1000);
+        whole.resize(600, 1);
+        let at = whole.as_ptr();
+        let same = without_much_room(whole);
+        assert_eq!(same.as_ptr(), at);
     }
 
     #[test]

@@ -671,19 +671,12 @@ fn index_in(index: i64, len: i64) -> i64 {
     }
 }
 
-/// The byte range `String.slice(object, start, end)` takes; empty when the
-/// start is not before the end.
-unsafe fn slice_range(object: *const Header, start: i64, end: i64) -> (usize, usize) {
-    let len = text(&object).len() as i64;
-    let (from, to) = (index_in(start, len), index_in(end, len));
-    (from as usize, to.max(from) as usize)
-}
-
 /// Why `String.slice(object, start, end)` cannot be taken, if it cannot:
-/// a bound cuts a character.
+/// a bound cuts a character, also one of an empty range (D486).
 unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
     let whole = text(&object);
-    let (from, to) = slice_range(object, start, end);
+    let len = whole.len() as i64;
+    let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
     for at in [from, to] {
         if !whole.is_char_boundary(at) {
             return Some(format!(
@@ -727,14 +720,13 @@ pub unsafe extern "C" fn hex_string_slice(
     let whole = bytes(&object);
     let len = whole.len() as i64;
     let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
-    let to = to.max(from);
     // The bytes after a character's first are 0b10xxxxxx: a boundary is
     // the end or a byte that is not one of them (`is_char_boundary`).
     let boundary = |at: usize| at == whole.len() || (whole[at] as i8) >= -0x40;
     if !(boundary(from) && boundary(to)) {
         return BARE_NONE as *mut Header;
     }
-    let part = &whole[from..to];
+    let part = &whole[from..to.max(from)];
     hex_string_new(part.as_ptr(), part.len() as u64)
 }
 
@@ -983,9 +975,8 @@ mod tests {
     fn slice_reference(text: &str, start: i64, end: i64) -> Option<String> {
         let len = text.len() as i64;
         let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
-        let to = to.max(from);
         (text.is_char_boundary(from) && text.is_char_boundary(to))
-            .then(|| text[from..to].to_string())
+            .then(|| text[from..to.max(from)].to_string())
     }
 
     #[test]
@@ -1245,7 +1236,10 @@ mod tests {
             assert_eq!(owned(hex_string_slice(he, 1, 9)), "é");
             assert_eq!(owned(hex_string_slice(he, -2, 3)), "é");
             assert_eq!(owned(hex_string_slice(he, -9, 1)), "h");
-            assert_eq!(owned(hex_string_slice(he, 2, 1)), "");
+            assert_eq!(owned(hex_string_slice(he, 3, 1)), "");
+            // Either bound of an empty range may cut a character (D486).
+            assert_eq!(hex_string_slice(he, 2, 1), BARE_NONE as *mut Header);
+            assert_eq!(hex_string_slice(he, 3, 2), BARE_NONE as *mut Header);
             assert_eq!(hex_string_slice(he, 0, -1), BARE_NONE as *mut Header);
             assert_eq!(
                 owned(hex_string_slice_message(he, 0, -1)),

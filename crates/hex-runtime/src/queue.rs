@@ -24,6 +24,10 @@ pub const FAIR: Duration = Duration::from_millis(1);
 /// done with the lock held.
 pub struct Queue {
     waiting: VecDeque<Arc<Waiting>>,
+    /// How many of them have left from where they stood: many that are cut
+    /// at once would each look through the whole line to take themselves
+    /// out (D486). Their tasks may have ended, so none is woken.
+    gone: usize,
     /// Since when tasks of this line are overtaken: the clock is not read
     /// while none is. Those in line without a time of their own came before.
     overtaken: Option<Instant>,
@@ -46,6 +50,8 @@ pub enum Turn {
     Again = 1,
     /// Out of the line, and what came free is this task's.
     Handed = 2,
+    /// It left before it was woken, and is still in `waiting`.
+    Gone = 3,
 }
 
 impl Default for Queue {
@@ -58,6 +64,7 @@ impl Queue {
     pub fn new(fair: Duration) -> Queue {
         Queue {
             waiting: VecDeque::new(),
+            gone: 0,
             overtaken: None,
             fair,
         }
@@ -90,7 +97,12 @@ impl Queue {
     pub fn leave(&mut self, waiting: &Arc<Waiting>) -> Turn {
         let turn = waiting.turn();
         if turn == Turn::Waiting {
-            self.waiting.retain(|w| !Arc::ptr_eq(w, waiting));
+            waiting.turn.store(Turn::Gone as u8, Ordering::Release);
+            self.gone += 1;
+            if self.gone * 2 > self.waiting.len() {
+                self.waiting.retain(|w| w.turn() != Turn::Gone);
+                self.gone = 0;
+            }
         }
         turn
     }
@@ -99,11 +111,15 @@ impl Queue {
     /// free; gives whether it was handed to that task, so that no other
     /// may take it.
     pub fn wake_first(&mut self) -> bool {
-        let Some(next) = self.waiting.pop_front() else {
-            return false;
+        let next = loop {
+            match self.waiting.pop_front() {
+                None => return false,
+                Some(left) if left.turn() == Turn::Gone => self.gone -= 1,
+                Some(next) => break next,
+            }
         };
         let since = next.since.or(self.overtaken);
-        if self.waiting.is_empty() {
+        if self.is_empty() {
             self.overtaken = None;
         }
         // Zero is for the models, whose clock stands still.
@@ -114,20 +130,23 @@ impl Queue {
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.waiting.is_empty()
+        self.waiting.len() == self.gone
     }
 
     /// Wakes all in line, to try again.
     pub fn wake_all(&mut self) {
         for next in self.waiting.drain(..) {
-            next.wake(Turn::Again);
+            if next.turn() != Turn::Gone {
+                next.wake(Turn::Again);
+            }
         }
+        self.gone = 0;
         self.overtaken = None;
     }
 
     #[cfg(all(test, not(feature = "loom")))]
     pub fn len(&self) -> usize {
-        self.waiting.len()
+        self.waiting.len() - self.gone
     }
 }
 
@@ -136,7 +155,8 @@ impl Waiting {
         match self.turn.load(Ordering::Acquire) {
             0 => Turn::Waiting,
             1 => Turn::Again,
-            _ => Turn::Handed,
+            2 => Turn::Handed,
+            _ => Turn::Gone,
         }
     }
 
@@ -175,5 +195,47 @@ impl Waiting {
         if let Some(waker) = self.waker {
             waker.wake();
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "loom")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn those_who_left_are_passed_over() {
+        let mut line = Queue::new(FAIR);
+        let waits: Vec<_> = (0..10).map(|_| line.join(None)).collect();
+        for left in [0, 2, 3] {
+            assert_eq!(line.leave(&waits[left]), Turn::Waiting);
+        }
+        assert_eq!(line.len(), 7);
+        for next in [1, 4] {
+            line.wake_first();
+            assert_eq!(line.leave(&waits[next]), Turn::Again);
+        }
+        assert_eq!(line.len(), 5);
+        // Most have left: then they go from the line.
+        for left in [9, 8, 7] {
+            line.leave(&waits[left]);
+        }
+        assert_eq!((line.len(), line.waiting.len()), (2, 2));
+        line.leave(&waits[5]);
+        line.wake_all();
+        assert_eq!(waits[5].turn(), Turn::Gone);
+        assert_eq!(line.leave(&waits[6]), Turn::Again);
+        assert!(line.is_empty() && !line.wake_first());
+    }
+
+    #[test]
+    fn many_leave_a_line_quickly() {
+        let mut line = Queue::default();
+        let waits: Vec<_> = (0..200_000).map(|_| line.join(None)).collect();
+        // From the end, which was the slowest: 200,000 looks through it.
+        for wait in waits.iter().rev() {
+            line.leave(wait);
+        }
+        assert!(line.is_empty());
+        assert!(!line.wake_first());
     }
 }

@@ -270,7 +270,7 @@ pub let fromCodePoint = (n: int): option<string> =>
   Char.fromCodePoint(n)->Option.map(c => `${c}`)
 
 /**
-`slice(text, start, end)` returns the bytes of `text` from `start` to `end` (not included), as JS's `slice`: a negative index counts from the end, an index past either end is clamped, and an empty text comes back when `start` is not before `end`. `None` when a bound falls inside a character, where `unsafeSlice` panics.
+`slice(text, start, end)` returns the bytes of `text` from `start` to `end` (not included), as JS's `slice`: a negative index counts from the end, an index past either end is clamped, and an empty text comes back when `start` is not before `end`. `None` when either bound falls inside a character, also of an empty range, where `unsafeSlice` panics.
 
 ## Examples
 
@@ -279,6 +279,7 @@ pub let fromCodePoint = (n: int): option<string> =>
 "hello"->String.slice(-3, 5) == Some("llo")
 "hello"->String.slice(3, 1) == Some("")
 "é"->String.slice(0, 1) == None
+"é"->String.slice(2, 1) == None
 ```
 */
 pub let slice: (string, int, int) => option<string>

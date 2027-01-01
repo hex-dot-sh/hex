@@ -1,7 +1,8 @@
 //! The calls to the operating system that Rust's standard library has no
 //! safe form of, for the server and `Net` (D422).
 
-use std::io;
+use std::io::{self, Read, Write};
+use std::time::{Duration, Instant};
 
 use mio::net::{TcpListener, TcpStream};
 
@@ -128,6 +129,99 @@ pub(crate) fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
             Err(io::ErrorKind::ConnectionAborted.into())
         }
         Err(e) => Err(e),
+    }
+}
+
+/// Whether no later `accept` will do better than this one, as the listener is
+/// none any more. Any other error is the lack of something that comes back,
+/// most often of descriptors.
+pub(crate) fn listens_no_more(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let gone = [libc::EBADF, libc::EINVAL, libc::ENOTSOCK];
+    // `WSAEBADF`, `WSAEINVAL` and `WSAENOTSOCK`.
+    #[cfg(windows)]
+    let gone = [10009, 10022, 10038];
+    e.raw_os_error().is_some_and(|code| gone.contains(&code))
+}
+
+/// When a server that waits for a connection asks whether it still listens
+/// ([`still_listens`]); `None` where nothing takes that from it.
+pub(crate) fn look_again() -> Option<Instant> {
+    let apple = cfg!(all(target_vendor = "apple", not(feature = "loom")));
+    apple.then(|| Instant::now() + Duration::from_secs(5))
+}
+
+/// Fails when the system has closed `listener`. macOS does that to the
+/// sockets of any program when it is short of network memory, and iOS when
+/// the device sleeps. Nothing tells: `accept` goes on saying that no
+/// connection is there, no event comes, and the server would wait for good
+/// while each client is refused (D486).
+pub(crate) fn still_listens(listener: &TcpListener) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        /// `TCPS_CLOSED`; a listener's state is `TCPS_LISTEN`, 1.
+        const CLOSED: u8 = 0;
+        // SAFETY: a plain C struct of numbers, for which all zeros is a value.
+        let mut info: libc::tcp_connection_info = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of_val(&info) as libc::socklen_t;
+        // SAFETY: `info` is writable for `size` bytes, and the descriptor is
+        // open as long as `listener` is borrowed.
+        let asked = unsafe {
+            libc::getsockopt(
+                listener.as_raw_fd(),
+                libc::IPPROTO_TCP,
+                libc::TCP_CONNECTION_INFO,
+                (&raw mut info).cast(),
+                &mut size,
+            )
+        };
+        if asked == 0 && info.tcpi_state == CLOSED {
+            return Err(io::Error::other("the system closed the listening socket"));
+        }
+    }
+    let _ = listener;
+    Ok(())
+}
+
+/// A stream whose writes may find the system without network memory, which
+/// macOS says with `ENOBUFS`: nothing was written, and nothing tells when
+/// there is some again. So the write is given as one to try again, after a
+/// moment, as libuv does (D486); it ended the connection in the middle of
+/// an answer.
+#[derive(Clone, Copy)]
+pub(crate) struct Patient<'a>(pub &'a TcpStream);
+
+impl Patient<'_> {
+    fn again(done: io::Result<usize>) -> io::Result<usize> {
+        #[cfg(target_vendor = "apple")]
+        if let Err(e) = &done {
+            if e.raw_os_error() == Some(libc::ENOBUFS) {
+                std::thread::sleep(Duration::from_millis(1));
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+        }
+        done
+    }
+}
+
+impl Read for Patient<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for Patient<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Patient::again(self.0.write(buf))
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        Patient::again(self.0.write_vectored(bufs))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
     }
 }
 

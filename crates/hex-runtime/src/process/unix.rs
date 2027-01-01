@@ -90,7 +90,46 @@ struct Slot<P> {
     busy: AtomicBool,
     /// What a `wait` read that was cancelled before the end: the next bytes
     /// of the child's output, before those in the pipe.
-    kept: Mutex<Vec<u8>>,
+    kept: Mutex<Kept>,
+}
+
+/// Output that was read and not given yet: `bytes` from `at` on.
+#[derive(Default)]
+struct Kept {
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+impl Kept {
+    /// Up to `most` of it, as a copy of its own. What is given goes once it
+    /// is half of what is held, so a byte moves once on average, however
+    /// much is left.
+    fn next(&mut self, most: usize) -> Option<Vec<u8>> {
+        let left = &self.bytes[self.at..];
+        if left.is_empty() {
+            return None;
+        }
+        let piece = left[..left.len().min(most)].to_vec();
+        self.at += piece.len();
+        if self.at * 2 >= self.bytes.len() {
+            self.bytes = self.bytes.split_off(self.at);
+            self.at = 0;
+        }
+        Some(piece)
+    }
+
+    /// All of it.
+    fn take(&mut self) -> Vec<u8> {
+        let mut kept = std::mem::take(self);
+        kept.bytes.drain(..kept.at);
+        kept.bytes
+    }
+
+    /// Puts `read` back, before what is here.
+    fn put_back(&mut self, mut read: Vec<u8>) {
+        read.append(&mut self.take());
+        self.bytes = read;
+    }
 }
 
 struct Place<P> {
@@ -170,9 +209,7 @@ impl Drop for Output<'_> {
             (&self.child.stderr, &mut self.err),
         ];
         for (slot, read) in parts {
-            let mut kept = lock(&slot.kept);
-            read.append(&mut kept);
-            *kept = std::mem::take(read);
+            lock(&slot.kept).put_back(std::mem::take(read));
         }
     }
 }
@@ -471,13 +508,8 @@ impl Real {
             (&self.stdout, "stdout")
         };
         let mut taken = slot.take(name, program)?;
-        {
-            let mut kept = lock(&slot.kept);
-            if !kept.is_empty() {
-                let next = kept.len().min(CHUNK);
-                let rest = kept.split_off(next);
-                return Ok(Some(Bytes::from(std::mem::replace(&mut *kept, rest))));
-            }
+        if let Some(piece) = lock(&slot.kept).next(CHUNK) {
+            return Ok(Some(Bytes::from(piece)));
         }
         let Some(pipe) = &taken.pipe else {
             return Ok(None);
@@ -516,8 +548,8 @@ impl Real {
         let mut stderr = self.stderr.take("stderr", program)?;
         let mut output = Output {
             child: self,
-            out: std::mem::take(&mut *lock(&self.stdout.kept)),
-            err: std::mem::take(&mut *lock(&self.stderr.kept)),
+            out: lock(&self.stdout.kept).take(),
+            err: lock(&self.stderr.kept).take(),
         };
         let mut written = 0;
         loop {
@@ -696,3 +728,34 @@ fn kill(exit: &Exit, pid: libc::pid_t, signal: libc::c_int) -> bool {
 #[cfg(all(test, feature = "loom"))]
 #[path = "../models/process.rs"]
 mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
+mod tests {
+    use super::Kept;
+
+    #[test]
+    fn what_a_cut_wait_read_is_given_piece_by_piece() {
+        let output: Vec<u8> = (0..1000).map(|n| n as u8).collect();
+        let mut kept = Kept::default();
+        assert_eq!(kept.next(64), None);
+        kept.put_back(output.clone());
+        let mut given = Vec::new();
+        while let Some(piece) = kept.next(64) {
+            // A piece has no room for the rest, and the rest goes as it is
+            // given.
+            assert!(piece.capacity() < 128, "{}", piece.capacity());
+            given.extend(piece);
+            let left = output.len() - given.len();
+            assert!(kept.bytes.len() <= 2 * left + 64, "{left}");
+            if given.len() == 320 {
+                // Another `wait`, which is cut too.
+                let rest = kept.take();
+                assert_eq!(rest, &output[320..]);
+                kept.put_back(rest[100..].to_vec());
+                kept.put_back(rest[..100].to_vec());
+            }
+        }
+        assert!(given == output);
+        assert_eq!(kept.take(), b"");
+    }
+}

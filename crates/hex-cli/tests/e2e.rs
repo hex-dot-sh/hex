@@ -5144,7 +5144,7 @@ fn strings_like_javascript() {
   Console.log(("7"->String.padStart(3, "0"), "é"->String.padStart(3, " "), "ab"->String.padEnd(5, "xy"), "long"->String.padStart(2, "0"), "a"->String.padEnd(3, "")))
   Console.log((String.fromCodePoint(0x1F600), String.fromCodePoint(0xD800), String.fromCodePoint(-1)))
   let t = "héllo"
-  Console.log((t->String.slice(1, 3), t->String.slice(-3, 6), t->String.slice(0, 99), t->String.slice(4, 2), t->String.slice(-99, 1)))
+  Console.log((t->String.slice(1, 3), t->String.slice(-3, 6), t->String.slice(0, 99), t->String.slice(4, 3), t->String.slice(4, 2), t->String.slice(-99, 1)))
   Ok()
 }
 "#,
@@ -5159,7 +5159,7 @@ fn strings_like_javascript() {
 ("STRASSE", "σας", "ababab", "")
 ("007", "  é", "abxyx", "long", "a")
 (Some("😀"), None, None)
-(Some("é"), Some("llo"), Some("héllo"), Some(""), Some("h"))
+(Some("é"), Some("llo"), Some("héllo"), Some(""), None, Some("h"))
 "#
     );
     assert_eq!(run.status, 0);
@@ -24650,6 +24650,150 @@ fn an_update_inside_its_own_panics_in_its_own_task() {
         &[],
     );
     assert_eq!((&*run.stderr, &*run.stdout), ("", "10000\n"));
+}
+
+#[test]
+fn a_map_that_was_large_costs_what_it_holds() {
+    // Its slots never became fewer, and with few keys every ninth `delete`
+    // made and filled them anew: 0.4 ms for a `set` and a `delete` in a map
+    // of ten keys that once had a million (D486).
+    let run = run(
+        "maponce",
+        r#"let took = (peak: int): (int, int) => {
+  let mut m = Map.make()
+  for i in 1 to peak { m->Map.set(i, i) }
+  for i in 11 to peak { let _ = m->Map.delete(i) }
+  let start = Time.now()
+  for i in 1 to 20000 {
+    m->Map.set(-i, i)
+    let _ = m->Map.delete(-i)
+  }
+  (Duration.toMilliseconds(Time.since(start)), m->Map.values->Array.reduce(0, (a, b) => a + b))
+}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let (small, sum) = took(10)
+  let (large, same) = took(300000)
+  Console.log((sum, same, large < 20 * small + 1000))
+  // It grows again, keeps the order, and loses nothing.
+  let mut m = Map.make()
+  for round in 1 to 3 {
+    for i in 1 to 5000 { m->Map.set(round * 10000 + i, i) }
+    for i in 1 to 4990 { let _ = m->Map.delete(round * 10000 + i) }
+  }
+  Console.log((Map.size(m), m->Map.values->Array.slice(8, 12)))
+  Console.log(m->Map.keys->Array.every(k => m->Map.get(k) == Some(k % 10000)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(55, 55, true)
+(30, [4999, 5000, 4991, 4992])
+true
+"#);
+}
+
+/// macOS closes the sockets of any program when it is short of network
+/// memory, and tells nobody: a server waited for good, and every client was
+/// refused. Now it ends with an error, so that whoever runs it may start it
+/// again (D486).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_ends_when_the_system_closes_its_socket() {
+    let mut served = Served::start(
+        "sockettaken",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  let waiting = try Net.listen(~port=0, ~host="127.0.0.1")
+  let free = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address
+  let ((http, net), accepted) = Task.both(
+    () => Task.both(() => Http.serve(app, ~port), () => Net.serve(_ => Ok(), ~port=free.port)),
+    () => Net.Server.accept(waiting)->Result.isError,
+  )
+  Console.log(http)
+  Console.log(net)
+  Console.log(accepted)
+  Ok()
+}
+"#,
+    );
+    assert!(served
+        .send("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .ends_with("hi"));
+    // `pid_shutdown_sockets`, which the system itself calls, with the level
+    // that leaves none.
+    #[allow(deprecated)]
+    let taken = unsafe { libc::syscall(436, served.child.id(), 2) };
+    assert_eq!(taken, 0, "{}", std::io::Error::last_os_error());
+    let start = Instant::now();
+    while served.child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(40) {
+            let _ = served.child.kill();
+            panic!("the server goes on without its socket");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let run = served.ended();
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Io("the system closed the listening socket"))
+Error(the system closed the listening socket)
+true
+"#);
+}
+
+#[test]
+fn a_rate_limit_counts_many_keys() {
+    // Each request copied the map of all keys: a millisecond at 50,000 of
+    // them, and the whole server waited for it (D486). A full table takes no
+    // new key, and says so once; a known one, long or short, is still
+    // counted; and the next window has room again.
+    let run = run(
+        "ratemany",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let byKey = (req: Http.request) =>
+    Http.Request.headers(req)->Http.Headers.get("x-key")->Option.getOr("")
+  let app = Http.router()
+    ->Http.use(Http.Middleware.rateLimit(~limit=2, ~window=Duration.seconds(3600), ~key=byKey))
+    ->Http.get("/", _ => Ok(Http.text("hi")))
+  let ask = (key: string): (int, option<string>) => {
+    let res = Http.test(app, Http.Request.get("/", ~headers=[("x-key", key)]))
+    (res.status, res.headers->Http.Headers.get("ratelimit-remaining"))
+  }
+  let long = String.repeat("k", 10000)
+  Time.withFixed(Time.now(), () => {
+    let (_, entries) = Log.collect(() => {
+      Console.log((ask("first"), ask(long)))
+      let mut through = 0
+      for i in 1 to 100000 {
+        if ask(`key ${i}`) == (200, Some("1")) { through = through + 1 }
+      }
+      Console.log(through)
+      Console.log((ask("first"), ask(long), ask(`${long}!`)))
+      Console.log((ask("first"), ask(long), ask("key 99999")))
+    })
+    Console.log(entries->Array.map(e => e.msg))
+    Time.advance(Duration.seconds(3600))
+    Console.log((ask("first"), ask(`${long}!`), ask("key 99999")))
+  })
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+((200, Some("1")), (200, Some("1")))
+99998
+((200, Some("0")), (200, Some("0")), (429, Some("0")))
+((429, Some("0")), (429, Some("0")), (429, Some("0")))
+["rate limit table full", "rate limited", "rate limited"]
+((200, Some("1")), (200, Some("1")), (200, Some("1")))
+"#);
 }
 
 #[test]

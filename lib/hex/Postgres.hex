@@ -316,9 +316,9 @@ module Wire = {
     }
   }
 
-  /** What has not been read yet, for the next exchange. */
+  /** What has not been read yet, for the next exchange: a copy, as a slice would keep all of the last answer while the connection is idle. */
   pub let rest = (box: inbox): bytes =>
-    box.data->Bytes.slice(box.at, Bytes.length(box.data))
+    Bytes.concat([box.data->Bytes.slice(box.at, Bytes.length(box.data))])
 
   /** The zero-ended text at `at` in `body`, and where the next one starts. */
   pub let textAt = (body: bytes, at: int): (string, int) => {

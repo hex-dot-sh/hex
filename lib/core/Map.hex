@@ -156,8 +156,19 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
   map
 }
 
-// Grows when the table is empty or more than about 70% full. The length
-// stays a power of two: 8, then doubled.
+// How many slots a table that is not to grow is rebuilt with: four or more
+// for each entry, and never more than it has. So a map that once was large
+// costs what it holds now, not what it held then (D486).
+let fitting = (map: t<'k, 'v>): int => {
+  let cap = Array.length(map.slots)
+  let mut size = 8
+  while size < cap && size < map.count * 4 { size = size * 2 }
+  size
+}
+
+// Rebuilds when the table is empty or more than about 70% full, with twice
+// the slots when half of them are entries. The length stays a power of two,
+// 8 at first.
 let ensure = (mut map: t<'k, 'v>): t<'k, 'v> => {
   let cap = Array.length(map.slots)
   if cap != 0 && map.used * 10 < cap * 7 { return map }
@@ -166,7 +177,7 @@ let ensure = (mut map: t<'k, 'v>): t<'k, 'v> => {
   } else if map.count * 2 >= cap {
     cap * 2
   } else {
-    cap
+    fitting(map)
   }
   rehash(map, next)
 }
@@ -247,7 +258,7 @@ let without = (
   // Compacting once holes outnumber entries keeps removal O(1) on average.
   let holes = Array.length(map.codes) - map.count
   if holes > 8 && holes > map.count {
-    map = rehash(map, Array.length(map.slots))
+    map = rehash(map, fitting(map))
   }
   (map, true)
 }

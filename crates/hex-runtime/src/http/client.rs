@@ -44,6 +44,7 @@ use crate::net::{
     connect_one, record, resolve_until, set_last, shown, wait_for, Socket, CANCELLED, OTHER, RESET,
 };
 use crate::reactor::{may_go_on, Wait};
+use crate::system::Patient;
 use crate::task::charge_io;
 use crate::tls::Step;
 use crate::value::{
@@ -237,7 +238,7 @@ impl Transport {
             let buf = &mut self.buf;
             if let Some(tls) = self.tls.as_mut() {
                 let step = super::with_read_buffer(|chunk| {
-                    let step = crate::tls::read(tls, stream, chunk);
+                    let step = crate::tls::read(tls, Patient(stream), chunk);
                     if let Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -277,7 +278,7 @@ impl Transport {
 
     /// Writes what the socket takes now of `rest`, off its front.
     fn write_some(&mut self, rest: &mut &[u8]) -> Wrote {
-        let Some(mut stream) = self.socket.stream.as_ref() else {
+        let Some(mut stream) = self.socket.stream.as_ref().map(Patient) else {
             set_last(OTHER, "write EBADF".to_string());
             return Wrote::Failed;
         };
@@ -422,7 +423,7 @@ fn open(ask: &Ask<'_>, deadline: Option<Instant>) -> Result<Transport, ()> {
     let stream = transport.socket.stream.as_ref().ok_or(())?;
     loop {
         go_on(deadline)?;
-        let step = with_room(|| crate::tls::handshake(&mut conn, stream));
+        let step = with_room(|| crate::tls::handshake(&mut conn, Patient(stream)));
         crate::tls::charge_step(&step);
         match step {
             Step::Again => {}
@@ -1077,7 +1078,7 @@ fn send(
                     Err(()) => return Err(Sent::Failed),
                 }
             }
-            on.t.buf.drain(..n).collect()
+            super::take_front(&mut on.t.buf, n)
         } else {
             // Until the server closes the connection.
             reusable = false;

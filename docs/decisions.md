@@ -15095,32 +15095,68 @@ dijawab D377 (`0.1.0-pre.1`).
      pekerja lain yang kebetulan mengambilnya. Ditemukan CI (Linux x86-64), di
      test yang dibuat untuk D484 nomor 1. Istirahatnya sekarang di modul
      sendiri (`rest.rs`) dengan model loom.
+  2. `Map`, `Set` dan `SharedMap` yang pernah besar menyusut lagi: slotnya
+     dihitung dari isinya sekarang, paling sedikit empat untuk tiap kunci. Dulu
+     jumlah slot tidak pernah berkurang, dan tabel berisi sepuluh kunci yang
+     pernah berisi satu juta butuh 0,4 ms untuk `set` dan `delete`.
+  3. Keluaran proses anak yang disimpan `Process.wait` yang dipotong diberikan
+     `Process.read` sebagai salinan per potong. Dulu tiap potong menyalin semua
+     sisanya: 12 MB keluaran memakai 1,1 GB.
+  4. `bytes` yang diberikan runtime tidak lagi membawa ruang kosong yang lebih
+     besar dari isinya (satu baris dari `Process.read`, `File.read` atau
+     `Compressor` menahan 32 sampai 64 KB), dan `Bytes.slice` yang kosong tidak
+     menahan buffer asalnya.
+  5. Koneksi WebSocket, HTTP/1, `Http.fetch` dan Postgres tidak lagi menyimpan
+     buffer sebesar pesan terbesar yang pernah lewat.
+  6. `Http.Middleware.rateLimit` menghitung di 512 bagian, bukan satu tabel yang
+     disalin setiap permintaan (1,2 ms menjadi 0,01 ms di 52.000 kunci). Kunci
+     yang lebih panjang dari 40 karakter dihitung lewat SHA-256-nya, jadi batas
+     100.000 kunci juga membatasi memori.
+  7. macOS bisa menutup soket pendengar sebuah program (kalau memori
+     jaringannya hampir habis) tanpa memberi tahu: `accept` tetap menjawab
+     "belum ada". `Http.serve`, `Net.serve` dan `Net.Server.accept` sekarang
+     memeriksanya setiap 5 detik di sistem Apple, menyelesaikan permintaan
+     yang masih berjalan, lalu memberi `Error`. Begitu juga kalau `accept`
+     gagal dengan kesalahan yang tidak akan hilang. Dulu server hidup terus
+     tanpa bisa melayani siapa pun.
+  8. Tulisan ke soket yang gagal karena macOS sedang kehabisan memori jaringan
+     (`ENOBUFS`) diulang, seperti di libuv; dulu koneksinya putus di tengah
+     jawaban.
+  9. Banyak task yang menunggu satu channel dan dibatalkan sekaligus tidak lagi
+     masing-masing mencari tempatnya di seluruh antrean.
+  10. `String.slice` memberi `None` kalau salah satu batasnya jatuh di tengah
+      karakter, juga untuk rentang kosong. Dulu hanya kalau batas awalnya.
 - **Database:**
-  2. Query yang disusun bertahap (`let mut q = orders`, lalu `if` yang
-     menambah `filter`) tidak lagi membaca, menomori dan mengurutkan seluruh
-     tabel di setiap langkah: 0,5 sampai 1,5 detik di 1 juta baris, sekarang
-     0,1 sampai 0,3 ms, sama dengan satu rantai. Sebuah langkah memberikan
-     kolom urutannya kepada langkah berikutnya, bukan `row_number()` (D183),
-     dan hanya mengurutkan sendiri kalau ada `take` atau `skip`. Jumlah kolom
-     urutan dan kolom mana yang UUID baru diketahui saat program berjalan,
-     jadi teks SQL-nya punya bagian yang diisi `Query.textOf`.
-  3. UUID di query seperti itu dibandingkan sebagai UUID, bukan teks, jadi
-     index dan kunci utamanya terpakai (28 menjadi 0,2 ms).
-  4. Di filter, `<`, `<=`, `>`, `>=` dan `==` pada kolom opsional ditulis sebagai
-     perbandingan biasa kalau `None` tidak mungkin terpilih: di seberangnya ada
-     `Some(...)`, atau filter lain sudah mengecualikan `None`. Untuk `option`
-     dari luar, program memilih satu dari dua teks menurut isinya: dengan satu
-     teks untuk keduanya, Postgres tidak memakai index lagi sesudah eksekusi
-     keenam (sampai 1 detik di 3 juta baris). Sebagai nilai, bukan filter,
-     bentuknya tetap yang lama.
-  5. Tulisan dengan `sortBy` sesudah `take` tidak diberi urutan kunci di `take`
-     pertamanya, yang tidak punya `sortBy`. D485 nomor 3 hanya melihat urutan
-     yang terluar: 0,6 detik per pengambilan di 1 juta baris dan 5 detik di
-     3 juta dengan statistik lama, sekarang 35 ms.
-  6. SQLite: kolom `bool` sebagai syarat ditulis `"sent" = 0`, karena SQLite
-     hanya memakai index untuk perbandingan (43 menjadi 0,02 ms).
-  7. Dua tabel yang saling mengacu, salah satunya lewat kuncinya: kedua acuan
-     bertipe sama dengan kuncinya. Dulu satu di antaranya `text`, dan Postgres
-     menolak migrasinya.
-  8. SQLite: teks tanggal dengan `t` kecil atau tahun negatif tanpa zona juga
-     dibaca sebagai UTC.
+  11. Query yang disusun bertahap (`let mut q = orders`, lalu `if` yang
+      menambah `filter`) tidak lagi membaca, menomori dan mengurutkan seluruh
+      tabel di setiap langkah: 0,5 sampai 1,5 detik di 1 juta baris, sekarang
+      0,1 sampai 0,3 ms, sama dengan satu rantai. Sebuah langkah memberikan
+      kolom urutannya kepada langkah berikutnya, bukan `row_number()` (D183),
+      dan hanya mengurutkan sendiri kalau ada `take` atau `skip`. Jumlah kolom
+      urutan dan kolom mana yang UUID baru diketahui saat program berjalan,
+      jadi teks SQL-nya punya bagian yang diisi `Query.textOf`.
+  12. UUID di query seperti itu dibandingkan sebagai UUID, bukan teks, jadi
+      index dan kunci utamanya terpakai (28 menjadi 0,2 ms).
+  13. Di filter, `<`, `<=`, `>`, `>=` dan `==` pada kolom opsional ditulis sebagai
+      perbandingan biasa kalau `None` tidak mungkin terpilih: di seberangnya ada
+      `Some(...)`, atau filter lain sudah mengecualikan `None`. Untuk `option`
+      dari luar, program memilih satu dari dua teks menurut isinya: dengan satu
+      teks untuk keduanya, Postgres tidak memakai index lagi sesudah eksekusi
+      keenam (sampai 1 detik di 3 juta baris). Sebagai nilai, bukan filter,
+      bentuknya tetap yang lama.
+  14. Tulisan dengan `sortBy` sesudah `take` tidak diberi urutan kunci di `take`
+      pertamanya, yang tidak punya `sortBy`. D485 nomor 3 hanya melihat urutan
+      yang terluar: 0,6 detik per pengambilan di 1 juta baris dan 5 detik di
+      3 juta dengan statistik lama, sekarang 35 ms.
+  15. SQLite: kolom `bool` sebagai syarat ditulis `"sent" = 0`, karena SQLite
+      hanya memakai index untuk perbandingan (43 menjadi 0,02 ms).
+  16. Dua tabel yang saling mengacu, salah satunya lewat kuncinya: kedua acuan
+      bertipe sama dengan kuncinya. Dulu satu di antaranya `text`, dan Postgres
+      menolak migrasinya.
+  17. SQLite: teks tanggal dengan `t` kecil atau tahun negatif tanpa zona juga
+      dibaca sebagai UTC.
+- **Batas yang diketahui:** antrean per thread untuk objek yang dilepas atau
+  dibagikan menyimpan ruang sebesar yang terbesar (4 MB untuk 500.000 objek).
+  Array dan channel yang pernah besar menyimpan ruangnya selama mereka hidup,
+  seperti di bahasa lain; itu tidak memperlambatnya.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

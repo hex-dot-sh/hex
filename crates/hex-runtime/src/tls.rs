@@ -27,6 +27,7 @@ use crate::net::{
     classify, connect_to, record_wait, set_last, wait_for, Busy, Server, Socket, END, OTHER, RESET,
 };
 use crate::reactor::{may_go_on, Wait};
+use crate::system::Patient;
 use crate::value::{abi, blob, holding, text, Blob, Call, Func, Holding, Items, Own, Text};
 
 /// The certificate's validity ended.
@@ -462,7 +463,8 @@ fn drive(
 /// with more stack than a task may have left (D429). The connection is
 /// locked in there, not around it: a lock is not held across a wait.
 fn shake_hands(tls: &TlsSocket, call: &str, deadline: Option<Instant>) -> Step {
-    let step = |conn: &mut Connection, stream: &mio::net::TcpStream| handshake(conn, stream);
+    let step =
+        |conn: &mut Connection, stream: &mio::net::TcpStream| handshake(conn, Patient(stream));
     drive_with(tls, call, deadline, step, |step| with_room(step))
 }
 
@@ -629,7 +631,7 @@ pub fn hex_tls_read(socket: &Arc<TlsSocket>) -> Own<Blob> {
     };
     let mut chunk = vec![0u8; 64 * 1024];
     match drive(tls, "read", tls.net.deadline(), |conn, stream| {
-        read(conn, stream, &mut chunk)
+        read(conn, Patient(stream), &mut chunk)
     }) {
         Step::Ready(n) => {
             crate::net::ok();
@@ -652,7 +654,7 @@ pub fn hex_tls_write(socket: &Arc<TlsSocket>, data: &[u8]) {
     };
     let mut rest = data;
     if let Step::Ready(_) = drive(tls, "write", tls.net.deadline(), |conn, stream| {
-        write(conn, stream, &mut rest)
+        write(conn, Patient(stream), &mut rest)
     }) {
         crate::net::ok();
     }
@@ -671,9 +673,9 @@ pub fn hex_tls_end(socket: &Arc<TlsSocket>) {
         let mut started = false;
         drive(tls, "end", deadline, |conn, stream| {
             let step = if started {
-                flush(conn, stream)
+                flush(conn, Patient(stream))
             } else {
-                close(conn, stream)
+                close(conn, Patient(stream))
             };
             started = true;
             step.filter(|_| alone.is_some()).unwrap_or(Step::Ready(0))

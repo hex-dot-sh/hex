@@ -27,7 +27,7 @@ use mio::Interest;
 use crate::gate::Gate;
 use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
-use crate::system::make_socket;
+use crate::system::{make_socket, Patient};
 use crate::task::charge_io;
 use crate::unwind::take_failure;
 use crate::value::{
@@ -393,8 +393,8 @@ pub fn hex_net_accept(server: &Arc<Server>) -> Own<Holding<Socket>> {
                 return holding(Arc::new(socket));
             }
             Ok(None) => {}
-            Err(wait) => {
-                record_wait("accept", wait, "");
+            Err(ended) => {
+                ended.record();
                 return empty();
             }
         }
@@ -406,9 +406,29 @@ fn accept_one(
     turn: &Gate,
     listener: &TcpListener,
     registration: &Registration,
-) -> Result<Option<Socket>, Wait> {
-    let accepted = accept_in_turn(turn, registration, || crate::system::accept(listener))?;
+) -> Result<Option<Socket>, Ended> {
+    let accept = || crate::system::accept(listener);
+    let listens = || crate::system::still_listens(listener);
+    let accepted = accept_in_turn(turn, registration, accept, listens)?;
     Ok(accepted.and_then(|stream| Socket::open(stream).ok()))
+}
+
+/// Why a server takes no more connections.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    /// Its task was cancelled.
+    Cancelled,
+    /// It listens no more, for this reason.
+    Gone(String),
+}
+
+impl Ended {
+    fn record(self) {
+        match self {
+            Ended::Cancelled => record_wait("accept", Wait::Cancelled, ""),
+            Ended::Gone(why) => set_last(OTHER, why),
+        }
+    }
 }
 
 /// What `accept` gives once there is a connection, or `None` for a failure
@@ -422,9 +442,10 @@ fn accept_in_turn<T>(
     turn: &Gate,
     registration: &Registration,
     accept: impl Fn() -> io::Result<T>,
-) -> Result<Option<T>, Wait> {
+    listens: impl Fn() -> io::Result<()>,
+) -> Result<Option<T>, Ended> {
     let Some(_held) = turn.enter() else {
-        return Err(Wait::Cancelled);
+        return Err(Ended::Cancelled);
     };
     loop {
         let accepted = accept();
@@ -432,19 +453,23 @@ fn accept_in_turn<T>(
         match accepted {
             Ok(accepted) => return Ok(Some(accepted)),
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                match wait_for(registration, true, forever()) {
+                match wait_for(registration, true, crate::system::look_again()) {
                     Wait::Ready => {}
-                    wait => return Err(wait),
+                    Wait::Cancelled => return Err(Ended::Cancelled),
+                    Wait::TimedOut => listens().map_err(|e| Ended::Gone(e.to_string()))?,
                 }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
             Err(e) if e.kind() == ErrorKind::ConnectionAborted => return Ok(None),
+            Err(e) if crate::system::listens_no_more(&e) => {
+                return Err(Ended::Gone(format!("accept {}", classify(&e).1)));
+            }
             // Out of descriptors: again once a connection closes, or after a
             // second (R10).
             Err(_) => {
                 return match crate::conns::wait_for_a_close(Duration::from_secs(1)) {
                     true => Ok(None),
-                    false => Err(Wait::Cancelled),
+                    false => Err(Ended::Cancelled),
                 }
             }
         }
@@ -549,6 +574,7 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         all.retain(|s| s.strong_count() > 0);
         all.push(Arc::downgrade(&serving));
     }
+    let mut gone = None;
     serving.accept.run(|| loop {
         // Connections may come without a pause.
         if may_go_on(None) == Wait::Cancelled {
@@ -580,7 +606,10 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
                 }
             }
             Ok(None) => {}
-            Err(_) => break,
+            Err(ended) => {
+                gone = (ended != Ended::Cancelled).then_some(ended);
+                break;
+            }
         }
     });
     // Also when no signal stopped it, but its task was cancelled.
@@ -590,6 +619,10 @@ pub(crate) fn serve_with<T: Send + Sync + 'static>(
         crate::reactor::sleep(Duration::from_millis(10));
     }
     serving.work.cancel();
+    if let Some(ended) = gone {
+        ended.record();
+        return OTHER;
+    }
     ok();
     OK
 }
@@ -774,8 +807,7 @@ pub fn hex_net_read(socket: &Arc<Socket>) -> Own<Blob> {
 /// Writes all of `data` to `socket`, waiting as it must.
 #[abi]
 pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
-    let (Some(mut stream), Some(registration)) = (socket.stream.as_ref(), &socket.registration)
-    else {
+    let (Some(stream), Some(registration)) = (&socket.stream, &socket.registration) else {
         set_last(OTHER, "write EBADF".to_string());
         return;
     };
@@ -785,7 +817,7 @@ pub fn hex_net_write(socket: &Arc<Socket>, data: &[u8]) {
     let deadline = socket.deadline();
     let mut rest = data;
     while !rest.is_empty() {
-        let wrote = stream.write(rest);
+        let wrote = Patient(stream).write(rest);
         charge_io(*wrote.as_ref().unwrap_or(&0));
         match wrote {
             Ok(0) => {

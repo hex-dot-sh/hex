@@ -36,6 +36,7 @@ use mio::Interest;
 use crate::gate::{Gate, Gated};
 use crate::reactor::{may_go_on, register, Registration, Wait};
 use crate::scope::Cancel;
+use crate::system::Patient;
 use crate::task::{charge, charge_io};
 use crate::value::{abi, blob, holding, text, Blob, Holding, Items, Own, Text};
 
@@ -251,7 +252,8 @@ impl Reader {
             Ok(None) => return None,
             Err(code) => return Some(Next::Fail(code)),
         };
-        self.buf.drain(..used);
+        // A large frame takes the room it came in with it.
+        drop(super::take_front(&mut self.buf, used));
         Some(self.take(frame, max))
     }
 
@@ -513,7 +515,7 @@ impl Ws {
                 go_on(deadline)?;
                 let step = super::with_read_buffer(|chunk| {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    let step = crate::tls::read(&mut tls, stream, chunk);
+                    let step = crate::tls::read(&mut tls, Patient(stream), chunk);
                     if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -561,7 +563,7 @@ impl Ws {
                 go_on(deadline)?;
                 let step = {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    crate::tls::write(&mut tls, stream, &mut bytes)
+                    crate::tls::write(&mut tls, Patient(stream), &mut bytes)
                 };
                 crate::tls::charge_step(&step);
                 match step {
@@ -576,7 +578,7 @@ impl Ws {
         }
         while !bytes.is_empty() {
             go_on(deadline)?;
-            let wrote = (&*stream).write(bytes);
+            let wrote = Patient(stream).write(bytes);
             charge_io(*wrote.as_ref().unwrap_or(&0));
             match wrote {
                 Ok(0) => return Err(Stop::Closed),
@@ -1240,6 +1242,20 @@ mod tests {
             parse(&masked(0x89, &[0; 126], m), 1000),
             Err(PROTOCOL_ERROR)
         );
+    }
+
+    #[test]
+    fn a_large_message_leaves_no_room_behind() {
+        let m = [1, 2, 3, 4];
+        let mut reader = Reader::default();
+        reader.buf.extend(masked(0x82, &[7; 1_000_000], m));
+        reader.buf.extend(masked(0x82, b"next", m));
+        let large = Next::Message(BINARY, vec![7; 1_000_000]);
+        assert!(reader.next(1_000_000) == Some(large));
+        assert!(reader.buf.capacity() < 100, "{}", reader.buf.capacity());
+        let next = Next::Message(BINARY, b"next".to_vec());
+        assert_eq!(reader.next(1_000_000), Some(next));
+        assert_eq!(reader.next(1_000_000), None);
     }
 
     #[test]

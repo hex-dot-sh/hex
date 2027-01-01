@@ -34,6 +34,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Handler, Limits, Request, Response, State};
 use crate::reactor::{may_go_on, Registration, Wait};
+use crate::system::Patient;
 use crate::task::{charge_io, is_spent};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -238,9 +239,12 @@ fn poll_turn(cx: &mut Context<'_>, waited: &mut bool) -> Poll<()> {
 
 /// Writes what `tls` has to send.
 fn flush_tls(tls: &mut rustls::Connection, stream: &TcpStream) -> io::Result<()> {
-    let mut stream = stream;
+    let mut stream = Patient(stream);
     while tls.wants_write() {
-        tls.write_tls(&mut stream)?;
+        match tls.write_tls(&mut stream) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            wrote => _ = wrote?,
+        }
     }
     Ok(())
 }
@@ -284,7 +288,7 @@ impl AsyncWrite for Io {
         loop {
             std::task::ready!(poll_turn(cx, &mut this.write_waited));
             let tried = match &mut this.tls {
-                None => (&*this.stream).write(buf),
+                None => Patient(&this.stream).write(buf),
                 Some(tls) => {
                     // Into rustls's buffer, then as much to the socket as
                     // it takes.
@@ -1725,7 +1729,7 @@ mod tests {
 
     fn shake(tls: &mut rustls::Connection, stream: &TcpStream, registration: &Registration) {
         loop {
-            match crate::tls::handshake(tls, stream) {
+            match crate::tls::handshake(tls, Patient(stream)) {
                 crate::tls::Step::Ready(_) => break,
                 crate::tls::Step::Again => {}
                 crate::tls::Step::Wait(readable) => {
