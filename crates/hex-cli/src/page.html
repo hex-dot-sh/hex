@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Written by `hex build --target wasm32-browser`; the next build writes it
+again. Put this folder on a web server: a browser opens no program from a
+folder of the computer. -->
+<html>
+<meta charset="utf-8">
+<title>@TITLE@</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="app.webmanifest">
+@ICON@<style>
+html { background: #000; color: #fff; }
+body { margin: 0; }
+#loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1em; padding: 2em; font: 1rem/1.5 system-ui, sans-serif; text-align: center; }
+#loading p { max-width: 32em; margin: 0; overflow-wrap: anywhere; }
+#loading p:empty { display: none; }
+#bar { width: 12em; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
+#bar div { width: 0; height: 100%; background: #fff; }
+@HELD@</style>
+<body>
+<div id="loading" lang="en"><div id="bar"><div></div></div><p></p></div>
+<noscript><p lang="en">This page needs JavaScript.</p></noscript>
+<script type="module">
+// Each file the program reads, with its size.
+const sizes = @FILES@;
+const size = @SIZE@;
+const held = @WAY@;
+
+const loading = document.getElementById("loading");
+const bar = document.getElementById("bar");
+const say = (text) => {
+  bar.remove();
+  loading.querySelector("p").textContent = text;
+};
+
+const all = Object.values(sizes).reduce((sum, size) => sum + size, size);
+let came = 0;
+const loaded = (bytes) => {
+  came += bytes;
+  bar.firstChild.style.width = `${Math.min(100, (100 * came) / all)}%`;
+};
+
+async function read(name) {
+  const url = name.split("/").map(encodeURIComponent).join("/");
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`cannot load ${url}: status ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  loaded(bytes.length);
+  return [name, bytes];
+}
+
+// A phone turns the page only when it fills the screen.
+if (held !== null) {
+  document.addEventListener("fullscreenchange", () => {
+    if (document.fullscreenElement) screen.orientation?.lock?.(held).catch(() => {});
+  });
+}
+
+if (location.protocol === "file:") {
+  say("A browser opens this page only from a web server. In its folder, `python3 -m http.server` is one; then open http://localhost:8000.");
+} else {
+  try {
+    const { start } = await import("./@PROGRAM@");
+    const files = Promise.all(Object.keys(sizes).map(read)).then(Object.fromEntries);
+    await start({ files, loaded });
+    loading.remove();
+  } catch (error) {
+    console.error(error);
+    say(
+      error instanceof WebAssembly.CompileError
+        ? "This browser is too old for this page. It needs Chrome 112, Firefox 121 or Safari 18.2, or a newer one."
+        : `This page could not start: ${error.message}`,
+    );
+  }
+}
+</script>

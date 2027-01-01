@@ -263,7 +263,7 @@ pub(crate) fn write_modules(wasm: &Path, natives: &[Native]) -> Result<(), Strin
 }
 
 /// `name` as a part of a URL, in a JavaScript string.
-fn url(name: &str) -> String {
+pub(crate) fn url(name: &str) -> String {
     let mut out = String::new();
     for byte in name.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {

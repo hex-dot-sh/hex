@@ -124,10 +124,10 @@ globalThis.fetch = async (url) => {
   size = gzipSync(file, { level: 9 }).length;
   return new Response(file, { headers: { "content-type": "application/wasm" } });
 };
-const instantiate = WebAssembly.instantiateStreaming;
-WebAssembly.instantiateStreaming = async (...args) => {
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
   const made = await instantiate(...args);
-  memory = made.instance.exports.memory;
+  memory = made.exports.memory;
   return made;
 };
 

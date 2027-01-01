@@ -30,6 +30,7 @@ mod migrations;
 mod native;
 mod new;
 mod package;
+mod page;
 mod prof;
 mod publish;
 mod run;

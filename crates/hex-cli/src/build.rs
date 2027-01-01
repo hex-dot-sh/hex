@@ -54,9 +54,10 @@ With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex` and modules are found in `src/`. The binary is named after
 the package, so package `todo-api` writes `./todo-api`. `[native]` builds
 that Cargo crate and links it; `src/native.hex` is the generated bindings.
-For a phone a package with `[app]` in `hex.toml` becomes an app, with the
-program and the files it needs: `./Hills.app` for iOS and `./Hills.apk`
-for Android.
+For a phone or a browser a package with `[app]` in `hex.toml` becomes an
+app, with the program and the files it needs: `./Hills.app` for iOS,
+`./Hills.apk` for Android, and for a browser `./Hills.web`, a folder to put
+on any web server.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
@@ -94,9 +95,10 @@ Options:
                      has the runtimes for Windows and the browser; for the
                      others, set HEX_RUNTIME_DIR.
                      wasm32-browser is a web page, with --release only:
-                     it writes `<name>.wasm` and `<name>.js`, a module
-                     whose `start()` runs the program, and links with
-                     `zig` or the linker of an installed Rust.
+                     without `[app]` it writes `<name>.wasm` and
+                     `<name>.js`, a module whose `start()` runs the
+                     program. It links with `zig` or the linker of an
+                     installed Rust.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -457,8 +459,10 @@ fn compile(
             .unwrap_or("main")
             .to_string(),
     };
+    // One for the browser that a server has (`[browser]`) is in its page.
+    let is_part = target.os == Os::Browser && purpose != Purpose::Binary;
     let app = match (name, &mounts.app) {
-        (Some(_), Some(decl)) => {
+        (Some(_), Some(decl)) if !is_part => {
             let package = path.parent().and_then(Path::parent);
             let package = package.unwrap_or(Path::new(""));
             let library = format!("{}.so", cache_name(&stem, opt, target));

@@ -457,6 +457,130 @@ fn a_program_has_only_the_javascript_that_it_calls() {
     );
 }
 
+/// The files in the folder `dir`, by their paths in it.
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => folders.push(path),
+                false => found.push(path.strip_prefix(dir).unwrap().display().to_string()),
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn an_app_is_a_folder_for_a_web_server() {
+    // D495: with `[app]` the program has its page, its files and its icon.
+    let Some(runtimes) = runtimes() else { return };
+    let dir = TempDir::new("page");
+    write_bells(&dir);
+    let toml = "[package]\nname = \"rock\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+                [dependencies]\nbells = { path = \"../bells\" }\n\n\
+                [app]\nid = \"sh.hex.rock\"\nname = \"Rock & Roll\"\n\
+                orientation = \"landscape\"\nfiles = [\"tunes\", \"one.txt\"]\n";
+    dir.write("rock/hex.toml", toml);
+    let main = |body: &str| {
+        let text = format!(
+            "pub let main = (args: array<string>): result<unit, string> => {{\n  \
+             Console.log(\"hello\")\n  Bells.run()\n  {body}\n}}\n"
+        );
+        dir.write("rock/src/main.hex", &text);
+    };
+    main("Ok()");
+    dir.write("rock/tunes/a #1 é.txt", "ding");
+    dir.write("rock/one.txt", "1");
+    let package = TempDir(dir.0.join("rock"));
+    let build = || {
+        let built = hex(&package, runtimes, &FOR_BROWSER);
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    };
+    let app = package.0.join("Rock & Roll.web");
+    // Twice: the second build makes the folder anew.
+    build();
+    std::fs::write(app.join("old.txt"), "").unwrap();
+    build();
+    assert_eq!(
+        files_in(&app),
+        [
+            "app.webmanifest",
+            "index.html",
+            "one.txt",
+            "rock.bells.js",
+            "rock.js",
+            "rock.wasm",
+            "tunes/a #1 é.txt"
+        ]
+    );
+    assert!(!package.0.join("rock.wasm").exists());
+
+    let opener = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/app.mjs");
+    let open = |more: &[&str]| {
+        let (worked, said, errors) =
+            said_by(Command::new("node").arg(&opener).arg(&app).args(more));
+        assert!(worked, "{errors}");
+        said
+    };
+    let files = "console.log(JSON.stringify(Object.entries(bells.files)\
+                 .map(([name, bytes]) => [name, String.fromCharCode(...bytes)])));";
+    assert_eq!(
+        open(&["https:", files]),
+        "listens to fullscreenchange\nhello\n\
+         [[\"one.txt\",\"1\"],[\"tunes/a #1 é.txt\",\"ding\"]]\nstarted at 100%\n"
+    );
+
+    // What the page shows when it cannot start.
+    let shows = |more: &[&str]| {
+        let said = open(more);
+        said.split_once("the text: ").expect("a text").1.to_string()
+    };
+    let from_disk = shows(&["file:"]);
+    assert!(from_disk.contains("only from a web server"), "{from_disk}");
+    main("panic(\"broken\")");
+    build();
+    assert_eq!(
+        shows(&[]),
+        "This page could not start: the program panicked\n"
+    );
+    std::fs::remove_file(app.join("one.txt")).unwrap();
+    assert_eq!(
+        shows(&[]),
+        "This page could not start: cannot load one.txt: status 404\n"
+    );
+    // As one whose browser knows no tail calls.
+    std::fs::write(app.join("one.txt"), "1").unwrap();
+    std::fs::write(app.join("rock.wasm"), b"\0asm\x01\0\0\0\xff").unwrap();
+    assert!(shows(&[]).contains("too old"));
+
+    // A program for a page that a server has is not an app.
+    dir.write(
+        "hex.toml",
+        "[workspace]\nmembers = [\"rock\", \"server\"]\n",
+    );
+    dir.write(
+        "server/hex.toml",
+        "[package]\nname = \"server\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [browser]\nrock = \"public\"\n",
+    );
+    dir.write(
+        "server/src/main.hex",
+        "pub let main = (_: array<string>): result<unit, string> => Ok()\n",
+    );
+    native_runtime();
+    let server = TempDir(dir.0.join("server"));
+    let built = hex(&server, runtimes, &[]);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let public: Vec<_> = (files_in(&server.0.join("public")).into_iter())
+        .filter(|file| !file.ends_with(".br"))
+        .collect();
+    assert_eq!(public, ["rock.bells.js", "rock.js", "rock.wasm"]);
+}
+
 #[test]
 fn the_example_for_the_browser_works_and_is_small() {
     // The same checks run in browsers with `scripts/browsers.mjs`.

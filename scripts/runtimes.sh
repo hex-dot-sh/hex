@@ -16,6 +16,9 @@
 # runtime for the browser is a release build beside a debug `hex` too: only
 # `--release` builds programs for it (D390). Level 2 rather than the
 # smallest code: 1 to 2% more to download, and up to a tenth less time.
+# That for Windows is one too: `hex build` keeps its copy of Rust's library
+# apart from that of a crate (`with_own_std`), which takes one object. Of
+# several, calls between them led nowhere, and the linker said nothing.
 # HEX_RUNTIME_RUSTFLAGS adds flags for rustc, for Windows alone.
 set -euo pipefail
 
@@ -67,6 +70,10 @@ for target in "${targets[@]}"; do
         target_flags=(--release)
     elif [[ $target == *-linux || $target == *-windows ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
+        if [[ $target == *-windows ]]; then
+            built=release
+            target_flags=(--release)
+        fi
     elif [[ $target == *-ios* ]]; then
         # As `OLDEST_IOS` in hex-codegen.
         envs=("IPHONEOS_DEPLOYMENT_TARGET=15.0")
@@ -85,7 +92,7 @@ for target in "${targets[@]}"; do
         envs+=("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Cdlltool=$root/scripts/zig-dlltool ${HEX_RUNTIME_RUSTFLAGS:-}")
     fi
     rustc=()
-    if [[ $target == *-windows && $profile == release ]]; then
+    if [[ $target == *-windows ]]; then
         # rustc puts all functions of an object for mingw in one section, so
         # a program carries the whole runtime: 11 MB for hello world, and
         # 0.7 MB with a section for each. The flag is not stable yet; with

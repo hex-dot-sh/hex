@@ -552,7 +552,7 @@ Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
   membutuhkannya.
 - **Suara lewat Web Audio,** satu simpul per suara, supaya tidak terputus saat
   game sibuk.
-- **`hex build --release --target wasm32-browser` membuat folder `Hills/`** dari
+- **`hex build --release --target wasm32-browser` membuat folder `Hills.web`** dari
   `[app]` yang sama dengan iOS dan Android: `index.html`, ikon, program dan
   berkasnya, siap ditaruh di server mana pun.
 - **Berkas di `files` diunduh sebelum game mulai,** dengan garis kemajuan,
@@ -573,8 +573,8 @@ Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
 | --- | --- | --- | --- |
 | Web 1 | Branch baru dari ini, digabung dengan `wasm`: satu target iOS, satu nama untuk main thread | repo Hex | test kedua branch hijau di CI (branch `game-web`, 2027-01-01) |
 | Web 2 | Dunia dan gambar di browser | paket | tiga gambar uji sama di Chrome, Firefox dan WebKit (`scripts/browsers.sh`, 2027-01-01) |
-| Web 3 | Tombol, mouse, jari, gamepad, papan ketik, suara, simpanan | paket | `hills` dan `cave` dimainkan oleh skrip di browser |
-| Web 4 | `[app]` menjadi folder siap unggah | repo Hex, paket | folder `Hills` jalan dari server biasa |
+| Web 3 | Tombol, mouse, jari, gamepad, papan ketik, suara, simpanan | paket | `hills` dan `cave` dimainkan oleh skrip di browser (2027-01-01) |
+| Web 4 | `[app]` menjadi folder siap unggah | repo Hex, paket | folder `Hills.web` jalan dari server biasa (2027-01-01, D495) |
 | Web 5 | Browser di HP | HP | Damaera memainkannya dari sebuah tautan |
 
 ### Batas browser

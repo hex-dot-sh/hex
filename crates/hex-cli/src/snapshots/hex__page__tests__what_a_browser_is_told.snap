@@ -1,0 +1,99 @@
+---
+source: crates/hex-cli/src/page.rs
+expression: "pages.join(\"\\n\")"
+---
+<!doctype html>
+<!-- Written by `hex build --target wasm32-browser`; the next build writes it
+again. Put this folder on a web server: a browser opens no program from a
+folder of the computer. -->
+<html>
+<meta charset="utf-8">
+<title>Hills</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" href="data:,">
+<style>
+html { background: #000; color: #fff; }
+body { margin: 0; }
+#loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1em; padding: 2em; font: 1rem/1.5 system-ui, sans-serif; text-align: center; }
+#loading p { max-width: 32em; margin: 0; overflow-wrap: anywhere; }
+#loading p:empty { display: none; }
+#bar { width: 12em; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
+#bar div { width: 0; height: 100%; background: #fff; }
+</style>
+<body>
+<div id="loading" lang="en"><div id="bar"><div></div></div><p></p></div>
+<noscript><p lang="en">This page needs JavaScript.</p></noscript>
+<script type="module">
+// Each file the program reads, with its size.
+const sizes = {};
+const size = 7;
+const held = null;
+
+
+"./my%20hills.js"
+{
+  "background_color": "#000000",
+  "display": "standalone",
+  "name": "Hills",
+  "short_name": "Hills",
+  "start_url": ".",
+  "theme_color": "#000000"
+}
+
+<!doctype html>
+<!-- Written by `hex build --target wasm32-browser`; the next build writes it
+again. Put this folder on a web server: a browser opens no program from a
+folder of the computer. -->
+<html>
+<meta charset="utf-8">
+<title>Rock &amp; &lt;Roll&gt;</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+html { background: #000; color: #fff; }
+body { margin: 0; }
+#loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1em; padding: 2em; font: 1rem/1.5 system-ui, sans-serif; text-align: center; }
+#loading p { max-width: 32em; margin: 0; overflow-wrap: anywhere; }
+#loading p:empty { display: none; }
+#bar { width: 12em; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
+#bar div { width: 0; height: 100%; background: #fff; }
+@media (orientation: landscape) and (hover: none) and (pointer: coarse) {
+  body::after { content: "\21BB"; position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; background: #000; font-size: 6rem; }
+}
+</style>
+<body>
+<div id="loading" lang="en"><div id="bar"><div></div></div><p></p></div>
+<noscript><p lang="en">This page needs JavaScript.</p></noscript>
+<script type="module">
+// Each file the program reads, with its size.
+const sizes = {"a\u003c/script>.png":12};
+const size = 7;
+const held = "portrait";
+
+
+"./my%20hills.js"
+{
+  "background_color": "#000000",
+  "display": "fullscreen",
+  "icons": [
+    {
+      "sizes": "1024x1024",
+      "src": "icon.png",
+      "type": "image/png"
+    }
+  ],
+  "name": "Rock & <Roll>",
+  "orientation": "portrait",
+  "short_name": "Rock & <Roll>",
+  "start_url": ".",
+  "theme_color": "#000000"
+}

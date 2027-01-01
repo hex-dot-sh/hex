@@ -12,9 +12,12 @@ const file = new URL("./@PROGRAM@", import.meta.url);
  * when the program cannot be loaded, when `main` gives an `Error`, and when
  * it panics; what the program says of it is in the console.
  *
- * `files` is for its packages: the bytes of each file by its name.
+ * `files` is for its packages: the bytes of each file by its name, or a
+ * promise of them, which the program is loaded beside. `loaded` is called
+ * with the number of bytes of the program that came, as they come.
  */
-export async function start({ files = {} } = {}) {
+export async function start({ files = {}, loaded } = {}) {
+  const [given, module] = await Promise.all([files, load(loaded)]);
   const out = lines((text) => console.log(text));
   const err = lines((text) => console.error(text));
   let memory;
@@ -84,7 +87,7 @@ export async function start({ files = {} } = {}) {
   const text = (address, length) =>
     new TextDecoder().decode(new Uint8Array(memory.buffer, address, length));
   const program = {
-    files,
+    files: given,
     get memory() {
       return memory;
     },
@@ -97,7 +100,7 @@ export async function start({ files = {} } = {}) {
     const first = imports[name.split(".")[0]];
     imports[name] = packages[name](program, first);
   }
-  const { instance } = await load(imports);
+  const instance = await WebAssembly.instantiate(module, imports);
   memory = instance.exports.memory;
 
   // Once the program has ended, nothing in its memory can be relied on, so
@@ -137,17 +140,29 @@ export async function start({ files = {} } = {}) {
   }
 }
 
-async function load(imports) {
+/** The program, compiled. */
+async function load(loaded) {
   const response = await fetch(file);
   if (!response.ok) {
     throw new Error(`cannot load ${file}: status ${response.status}`);
   }
   // Compiling while loading needs a server that names the type.
   const type = response.headers.get("content-type") ?? "";
+  if (loaded !== undefined) count(response.clone(), loaded).catch(() => {});
   if (type.startsWith("application/wasm")) {
-    return WebAssembly.instantiateStreaming(response, imports);
+    return WebAssembly.compileStreaming(response);
   }
-  return WebAssembly.instantiate(await response.arrayBuffer(), imports);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+/** Tells `loaded` how many bytes came, each time that some do. */
+async function count(response, loaded) {
+  const parts = response.body.getReader();
+  for (;;) {
+    const { done, value } = await parts.read();
+    if (done) return;
+    loaded(value.length);
+  }
 }
 
 /**

@@ -809,14 +809,14 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
 | `[browser]` | `<member> = "<folder>"` | The programs for the browser that are built with this one ("Programs in the browser", below) |
-| `[app]` | `id`, `name`, `icon`, `orientation`, `files` | What the program is on a phone (below, D462) |
+| `[app]` | `id`, `name`, `icon`, `orientation`, `files` | What the program is on a phone and as a web page (below, D462) |
 | `[scripts]` | `name = "command"` | Commands that `hex run` runs by name (below) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate`, `js`, `memory` | Native code from Rust, and what it needs in the browser (below) |
 
 With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
 
-A phone opens only apps, so for one `hex build` makes an app of a package with `[app]`, with the program, its files and its icon in it: for iOS a folder such as `Hills.app` (D462), and for Android a file such as `Hills.apk` (D491). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
+A phone opens only apps, so for one `hex build` makes an app of a package with `[app]`, with the program, its files and its icon in it: for iOS a folder such as `Hills.app` (D462), and for Android a file such as `Hills.apk` (D491). For a browser it makes a folder such as `Hills.web`, for any web server (D495). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
 
 ```toml
 [app]
@@ -834,6 +834,13 @@ On Android:
 - The program needs a crate that starts it (`#[start]`, section 13), as an app begins in Java there. Without one `hex build` writes the program alone, also when there is `[app]`.
 - The files are the app's assets: they are inside `Hills.apk`, and the crate reads them from there.
 - A `-` in the `id` becomes `_`, as Android knows no `-`, and each part of the `id` begins with a letter.
+
+For a browser (D495):
+
+- `Hills.web` holds `index.html`, the program, its files, `app.webmanifest` and the icon as `icon.png`. Each build makes it anew. It works from any address, also in a folder of a site, but not when `index.html` is opened from the disk, as browsers load no program from there; the page says so.
+- The page downloads the files and the program at once, shows how much is there, and then calls `start({ files })` (section 13). A package finds each file by its name in `files`. In a browser without what Hex needs, or when something is missing, the page says what is wrong.
+- With `orientation`, a phone that is held the other way sees a sign to turn it, and a page on the home screen has the whole screen.
+- It is not made for a program that a server names in `[browser]`, which is a part of the server's own page.
 - What the program prints goes to the system's log, where `adb logcat -s hex` shows it.
 - The app may use the network, and asks for nothing else.
 - It is signed with the key that all tools of Android use for apps that are not published, `~/.android/debug.keystore`, which is made when it is not there. A build without `--release` can be debugged.
@@ -979,7 +986,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 
 ### Programs in the browser
 
-`hex build --release --target wasm32-browser` builds a program for the browser: `<name>.wasm`, and `<name>.js`, a module that starts it (D390, D394).
+`hex build --release --target wasm32-browser` builds a program for the browser: `<name>.wasm`, and `<name>.js`, a module that starts it (D390, D394). Of a package with `[app]` it makes a whole page, in a folder (above).
 
 ```html
 <script type="module">
@@ -989,7 +996,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 ```
 
 - **`main`** runs once, with an empty array of arguments. The program stays when `main` returns `Ok()`, with its top-level values, so that events can call it. An `Error` is written to the console, and ends the program.
-- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `start({ files })` gives the JavaScript of packages files that were loaded before, an object with the `Uint8Array` of each by its name (D493). `<name>.js` has no comments and few spaces, and every line is where it was (D413).
+- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `start({ files })` gives the JavaScript of packages files, an object with the `Uint8Array` of each by its name, or a promise of one, which the program is loaded beside (D493). `start({ loaded })` calls `loaded` with the number of bytes of the program that came, each time that some do. `<name>.js` has no comments and few spaces, and every line is where it was (D413).
 - **`Console` and `Log`** write to the browser's console. `Time`, `Date`, time zones, and `randomBytes`, `randomInt` and `uuid` of `Crypto` ask the browser; the zones are those of its `Intl`. The case of letters beyond ASCII (`String.toUpperCase`, `toLowerCase`) is the browser's too, which may know another version of Unicode.
 - **Panics** end the whole program: the message goes to the console, and what the page shows stays as it is. Later events do nothing. A stack overflow does the same. The place in the message leaves out the folders above the package, as everyone can read the program: `shop/src/main.hex:12:3`.
 - **Not available:** `Task`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). Not there yet: `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`, and the hashes, signatures and encryption of `Crypto`. A program that reaches one of them does not build:

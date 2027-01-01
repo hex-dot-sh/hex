@@ -1,6 +1,7 @@
-//! The app that `hex build` makes of a program for a phone, from `[app]` in
-//! `hex.toml`: the folder `Hills.app` for iOS (D462), and for Android the file
-//! `Hills.apk` ([`crate::apk`], D491). It holds the program, the files it
+//! The app that `hex build` makes of a program for a phone or a browser, from
+//! `[app]` in `hex.toml`: the folder `Hills.app` for iOS (D462), for Android
+//! the file `Hills.apk` ([`crate::apk`], D491), and for a browser the folder
+//! `Hills.web` ([`crate::page`], D495). It holds the program, the files it
 //! reads, its icon, and what the system wants to know before it starts it. A
 //! phone opens nothing else.
 
@@ -15,16 +16,26 @@ use crate::apk::{self, Apk};
 use crate::cli::io_text;
 use crate::fresh;
 use crate::native::Native;
+use crate::page;
+
+/// What an app is, which depends on the system that it is for.
+enum Kind {
+    /// A folder for iOS.
+    Folder,
+    /// A file for Android.
+    Apk(Apk),
+    /// A folder for a web server.
+    Page,
+}
 
 /// An app that a build is to make, whose files are all there.
 pub(crate) struct App<'a> {
     pub(crate) decl: &'a AppDecl,
-    /// `Hills.app`, a folder, or `Hills.apk`.
+    /// `Hills.app` or `Hills.web`, which are folders, or `Hills.apk`.
     pub(crate) made: PathBuf,
-    /// For Android.
-    apk: Option<Apk>,
+    kind: Kind,
     /// The name of the program in it, which is that of the package.
-    program: &'a str,
+    pub(crate) program: &'a str,
     /// Each file that goes into it: where it is there, and where it is now.
     pub(crate) files: Vec<(PathBuf, PathBuf)>,
     pub(crate) icon: Option<PathBuf>,
@@ -32,9 +43,12 @@ pub(crate) struct App<'a> {
     oldest: String,
 }
 
-/// What an app has at its top besides the files of the package.
+/// What iOS wants to know of an app, which each has.
+const PLIST: &str = "Info.plist";
+
+/// What an app for iOS has at its top besides the files of the package.
 const TAKEN: [&str; 5] = [
-    "Info.plist",
+    PLIST,
     "PkgInfo",
     "Assets.car",
     "_CodeSignature",
@@ -46,7 +60,7 @@ const ICON: u32 = 1024;
 
 impl<'a> App<'a> {
     /// The app of the package in the folder `package`, to be made in `dir`,
-    /// or why it cannot be made. There is none on a computer, and none for
+    /// or why it cannot be made. There is none for a computer, and none for
     /// Android of a program that no crate starts, as only Java can. `library`
     /// is where such a program is linked.
     pub(crate) fn read(
@@ -58,22 +72,23 @@ impl<'a> App<'a> {
         natives: &[Native],
         library: PathBuf,
     ) -> Result<Option<App<'a>>, String> {
-        let apk = match target.os {
-            Os::Ios | Os::IosSimulator => None,
+        let kind = match target.os {
+            Os::Ios | Os::IosSimulator => Kind::Folder,
+            Os::Browser => Kind::Page,
             Os::Android => {
                 let Some(native) = crate::link::starter(natives)? else {
                     return Ok(None);
                 };
                 apk::id(decl)?;
-                Some(Apk::read(&native.folder, library)?)
+                Kind::Apk(Apk::read(&native.folder, library)?)
             }
             _ => return Ok(None),
         };
-        let kind = if apk.is_some() { "apk" } else { "app" };
-        let made = dir.join(format!("{}.{kind}", decl.name));
-        let is_app = match apk {
-            Some(_) => made.is_file(),
-            None => made.join("Info.plist").is_file(),
+        let made = |ending| dir.join(format!("{}.{ending}", decl.name));
+        let (made, is_app) = match kind {
+            Kind::Folder => (made("app"), made("app").join(PLIST).is_file()),
+            Kind::Apk(_) => (made("apk"), made("apk").is_file()),
+            Kind::Page => (made("web"), page::is_page(&made("web"))),
         };
         if made.exists() && !is_app {
             return Err(format!(
@@ -85,10 +100,14 @@ impl<'a> App<'a> {
         let mut files = Vec::new();
         for path in &decl.files {
             let top = path.split('/').next().unwrap_or(path);
-            // On Android they are in a folder of their own.
-            let taken = (TAKEN.iter().chain([&program]))
-                .filter(|_| apk.is_none())
-                .find(|taken| taken.eq_ignore_ascii_case(top));
+            let taken = match kind {
+                Kind::Folder => (TAKEN.iter().chain([&program]))
+                    .find(|taken| taken.eq_ignore_ascii_case(top))
+                    .map(|taken| taken.to_string()),
+                // There they are in a folder of their own.
+                Kind::Apk(_) => None,
+                Kind::Page => page::taken(top, program),
+            };
             if let Some(taken) = taken {
                 return Err(format!(
                     "`[app]` lists `{path}` in `files`, but the app has a `{taken}` of its own; \
@@ -104,7 +123,7 @@ impl<'a> App<'a> {
         Ok(Some(App {
             decl,
             made,
-            apk,
+            kind,
             program,
             files,
             icon,
@@ -114,50 +133,67 @@ impl<'a> App<'a> {
 
     /// Where the program is linked.
     pub(crate) fn binary(&self) -> PathBuf {
-        match &self.apk {
-            Some(apk) => apk.library.clone(),
-            None => self.made.join(self.program),
+        match &self.kind {
+            Kind::Folder => self.made.join(self.program),
+            Kind::Apk(apk) => apk.library.clone(),
+            Kind::Page => self.made.join(format!("{}.wasm", self.program)),
         }
     }
 
     /// The file that is new when the app is.
     pub(crate) fn output(&self) -> PathBuf {
-        match self.apk {
-            Some(_) => self.made.clone(),
-            None => self.binary(),
+        match self.kind {
+            Kind::Apk(_) => self.made.clone(),
+            Kind::Folder | Kind::Page => self.binary(),
+        }
+    }
+
+    fn apk(&self) -> Option<&Apk> {
+        match &self.kind {
+            Kind::Apk(apk) => Some(apk),
+            Kind::Folder | Kind::Page => None,
         }
     }
 
     /// Whether the program is linked as a library.
     pub(crate) fn is_library(&self) -> bool {
-        self.apk.is_some()
+        self.apk().is_some()
     }
 
     /// What tells whether the files that go into the app have changed.
     pub(crate) fn state(&self) -> Option<Vec<(&Path, String)>> {
         let sources = (self.files.iter().map(|(_, source)| source)).chain(&self.icon);
         (sources.map(PathBuf::as_path))
-            .chain(self.apk.iter().flat_map(Apk::inputs))
+            .chain(self.apk().into_iter().flat_map(Apk::inputs))
             .map(|path| Some((path, fresh::identity(path)?)))
             .collect()
     }
 
     /// Makes the folder anew, without what an earlier build left in it.
     pub(crate) fn clear(&self) -> Result<(), String> {
-        if self.apk.is_some() {
+        if self.is_library() {
             return Ok(());
         }
         if self.made.exists() {
             std::fs::remove_dir_all(&self.made).map_err(|e| failed("replace", &self.made, e))?;
         }
-        std::fs::create_dir_all(&self.made).map_err(|e| failed("make", &self.made, e))
+        std::fs::create_dir_all(&self.made).map_err(|e| failed("make", &self.made, e))?;
+        // By which the next build knows the folder, should this one stop here.
+        let (name, text) = match self.kind {
+            Kind::Page => (page::INDEX, page::MARK),
+            Kind::Folder | Kind::Apk(_) => (PLIST, ""),
+        };
+        let path = self.made.join(name);
+        std::fs::write(&path, text).map_err(|e| failed("write", &path, e))
     }
 
     /// Puts everything beside the program, and signs it all. `cache` is the
     /// folder of the compile cache, which keeps the icon.
     pub(crate) fn finish(&self, target: Target, release: bool, cache: &Path) -> Result<(), String> {
-        if let Some(apk) = &self.apk {
-            return apk.make(self, target, release, cache);
+        match &self.kind {
+            Kind::Folder => {}
+            Kind::Apk(apk) => return apk.make(self, target, release, cache),
+            Kind::Page => return page::write(self),
         }
         for (path, source) in &self.files {
             copy(source, &self.made.join(path))?;
@@ -168,7 +204,7 @@ impl<'a> App<'a> {
                 copy(&made.join(&name), &self.made.join(&name))?;
             }
         }
-        let plist = self.made.join("Info.plist");
+        let plist = self.made.join(PLIST);
         std::fs::write(&plist, info(self.decl, self.program, target, &self.oldest))
             .map_err(|e| failed("write", &plist, e))?;
         // Signed by nobody, which the simulator takes.

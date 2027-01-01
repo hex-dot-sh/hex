@@ -222,6 +222,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D495 | dibuat di branch `game-web`; nama folder menunggu Damaera | `hex build` untuk browser membuat folder `Hills.web` dari `[app]` |
 | D494 | dibuat di branch `game-web`, sampai D445 dari PR #8 masuk | build release di arm64: argumen stack yang ganjil menimpa yang disimpan pemanggil |
 | D493 | diputuskan dan dibuat di branch `game-web` | `Ui` dan `game` memakai Hex yang sama: branch `wasm` dan `game-native` digabung, dengan satu target iOS dan satu `#[export(main)]` |
 | D490 | diputuskan; main thread dan library sistem dibuat, sisanya di paket | game engine sebagai paket `game`: panggilan main thread, library sistem yang ikut di-link, SDL3, bentuk API dan urutan target; rencana di `docs/plan-game.md` |
@@ -14387,3 +14388,25 @@ dijawab D377 (`0.1.0-pre.1`).
   Waktu digabung, ambil `llvm.rs` dari PR #8, buang `fill_stack`, `filling` dan
   `with_more`, dan simpan test e2e-nya.
 - **Status:** dibuat di branch `game-web`; belum di `main`.
+
+## [2027-01-01] D495. `[app]` untuk browser: folder `Hills.web`
+- **Konteks:** rencana web (disetujui Damaera, 2027-01-01, `docs/plan-game.md`)
+  meminta `hex build --release --target wasm32-browser` membuat folder siap
+  unggah dari `[app]` yang sama dengan iOS dan Android.
+- **Yang dibuat:** `Hills.web/` berisi `index.html`, program, berkas di
+  `files`, `app.webmanifest` dan `icon.png`. Halamannya mengunduh berkas dan
+  program bersamaan dengan garis kemajuan, lalu memanggil
+  `start({ files, loaded })`; keduanya baru atau diperluas di `<name>.js`.
+- **Nama foldernya** di rencana adalah `Hills/`. Di Mac dan Windows itu sama
+  dengan program `hills` untuk komputer, jadi dipakai `Hills.web`, seperti
+  `Hills.app` dan `Hills.apk`.
+- **Yang berubah untuk paket lain:** paket dengan `[app]` yang dulu mendapat
+  `<name>.wasm` di foldernya sekarang mendapat folder itu. Program yang
+  disebut `[browser]` milik server tidak berubah, dan tanpa `[app]` juga tidak.
+- **Layar penuh dari layar utama** hanya kalau `orientation` ditulis, sama
+  dengan aturan iPad di D462. Yang lain tetap menampilkan jam dan baterai.
+- **Belum ada:** jalan tanpa internet (service worker), dan halaman buatan
+  sendiri di folder itu.
+- **Sekalian:** folder `.app` yang tertinggal karena build-nya gagal tidak lagi
+  ditolak build berikutnya.
+- **Status:** dibuat di branch `game-web`; nama folder menunggu Damaera.
