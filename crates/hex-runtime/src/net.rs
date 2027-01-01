@@ -228,8 +228,6 @@ pub struct Server {
     local: Option<SocketAddr>,
     /// Held by the task that accepts, see [`accept_in_turn`].
     turn: Turn,
-    /// While it listens.
-    _serves: Option<crate::io::Serves>,
 }
 
 impl Drop for Server {
@@ -325,7 +323,6 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
             listener: None,
             local: None,
             turn: Turn::default(),
-            _serves: None,
         }))
     };
     let Ok(port) = u16::try_from(port) else {
@@ -360,12 +357,12 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
         }
     };
     ok();
+    crate::io::serves();
     holding(Arc::new(Server {
         local: listener.local_addr().ok(),
         registration: Some(registration),
         listener: Some(listener),
         turn: Turn::default(),
-        _serves: Some(crate::io::Serves::new()),
     }))
 }
 
@@ -1053,6 +1050,8 @@ pub fn hex_dgram_bind(socket: &Arc<Datagram>, host: &str, port: i64) {
         addrs[0]
     };
     if socket.bind(addr, "bind").is_some() {
+        // It waits for what others send, as a server does.
+        crate::io::serves();
         ok();
     }
 }

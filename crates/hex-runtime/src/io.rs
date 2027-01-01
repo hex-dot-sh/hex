@@ -71,30 +71,20 @@ impl Write for Stdout {
     }
 }
 
-/// How many servers the program has.
-static SERVERS: AtomicUsize = AtomicUsize::new(0);
+/// Whether the program is a server, or was one.
+static SERVER: AtomicBool = AtomicBool::new(false);
 
-/// A server of the program, until this is dropped. Who reads its log may end
-/// before it does: it goes on then, without that.
-pub(crate) struct Serves(());
-
-impl Serves {
-    pub(crate) fn new() -> Serves {
-        SERVERS.fetch_add(1, Ordering::Relaxed);
-        Serves(())
-    }
-}
-
-impl Drop for Serves {
-    fn drop(&mut self) {
-        SERVERS.fetch_sub(1, Ordering::Relaxed);
-    }
+/// Says that the program is a server. Who reads its log may end before it
+/// does: it goes on then, without that, also once it has stopped serving and
+/// puts away what it has (D489).
+pub(crate) fn serves() {
+    SERVER.store(true, Ordering::Relaxed);
 }
 
 /// After a write of output that failed: ends the program if nobody reads it
 /// any more, as others end there, unless it is a server (D488).
 fn unread(error: &std::io::Error) {
-    if error.kind() == ErrorKind::BrokenPipe && SERVERS.load(Ordering::Relaxed) == 0 {
+    if error.kind() == ErrorKind::BrokenPipe && !SERVER.load(Ordering::Relaxed) {
         crate::system::nobody_reads_output();
     }
 }

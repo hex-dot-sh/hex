@@ -713,6 +713,7 @@ fn linger(
             registration,
             buf: Vec::new(),
             tls: None,
+            shaken: true,
         };
         let patient = idle.lingers() && !stops;
         conn.close(&state.work, patient);

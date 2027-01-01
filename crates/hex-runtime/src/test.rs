@@ -1312,6 +1312,8 @@ pub fn hex_test_golden(name: &str, output: &str, at: &str) -> bool {
 
 /// A task waiting for the serial lock.
 struct SerialWaiting {
+    /// Whether its test holds the lock ([`Case::serial`]).
+    test: Arc<AtomicBool>,
     /// Set, with the lock's state locked, when the lock is handed over.
     woken: AtomicBool,
     waker: Option<Waker>,
@@ -1334,18 +1336,26 @@ fn serial_state() -> std::sync::MutexGuard<'static, SerialState> {
 }
 
 /// Lets the next serial test in, or frees the lock when none waits. The
-/// lock passes straight to the one woken, so no other can take it first.
+/// lock passes straight to the one woken, so no other can take it first,
+/// and with it go all the tasks of its test that wait: the test would wait
+/// for them, and they for its end (D489).
 fn serial_release() {
     let mut state = serial_state();
-    match state.queue.pop_front() {
-        Some(next) => {
-            next.woken.store(true, Ordering::Release);
-            if let Some(waker) = next.waker {
+    let Some(test) = state.queue.front().map(|next| next.test.clone()) else {
+        state.held = false;
+        return;
+    };
+    test.store(true, Ordering::Release);
+    state.queue.retain(|waiting| {
+        let waits = !Arc::ptr_eq(&waiting.test, &test);
+        if !waits {
+            waiting.woken.store(true, Ordering::Release);
+            if let Some(waker) = waiting.waker {
                 waker.wake();
             }
         }
-        None => state.held = false,
-    }
+        waits
+    });
 }
 
 /// `Test.serial()`: waits for the serial lock, without holding up a
@@ -1361,38 +1371,35 @@ pub fn hex_test_serial() -> bool {
     }
     let waiting = {
         let mut state = serial_state();
+        // Another task of the test may have taken it since.
+        if case.serial.load(Ordering::Acquire) {
+            return true;
+        }
         if !state.held {
             state.held = true;
             case.serial.store(true, Ordering::Release);
             return true;
         }
         let waiting = Arc::new(SerialWaiting {
+            test: case.serial.clone(),
             woken: AtomicBool::new(false),
             waker: Waker::current(),
         });
         state.queue.push_back(waiting.clone());
         waiting
     };
-    let woken = if waiting.waker.is_some() {
-        crate::scope::park_until(|| waiting.woken.load(Ordering::Acquire))
+    if waiting.waker.is_some() {
+        crate::scope::park_until(|| waiting.woken.load(Ordering::Acquire));
     } else {
         while !waiting.woken.load(Ordering::Acquire) {
             std::thread::yield_now();
         }
-        true
-    };
-    // The waker wakes this task with the state locked: taking the lock
-    // waits for that, so the task cannot end while it is being woken.
-    let mut state = serial_state();
-    if woken {
-        case.serial.store(true, Ordering::Release);
-    } else if waiting.woken.load(Ordering::Acquire) {
-        // Cancelled just as the lock came: hand it on.
-        drop(state);
-        serial_release();
-    } else {
-        state.queue.retain(|w| !Arc::ptr_eq(w, &waiting));
     }
+    // The waker wakes this task with the state locked: taking the lock
+    // waits for that, so the task cannot end while it is being woken. When
+    // it was cancelled just as the lock came, its test has the lock all the
+    // same, until the test ends.
+    serial_state().queue.retain(|w| !Arc::ptr_eq(w, &waiting));
     true
 }
 

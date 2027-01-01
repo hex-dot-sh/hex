@@ -15285,6 +15285,18 @@ dijawab D377 (`0.1.0-pre.1`).
 ## D489. Putaran serangan 33: runtime dan jembatan ke crate Rust
 
 - **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 33?
+- **Runtime:**
+  1. Jabat tangan TLS 1.2 berakhir dengan tulisan server. Kalau tulisan itu
+     yang tertunda (D487), perbaikan D488 tidak mencakupnya, karena jabat
+     tangannya sudah dianggap selesai. Sekarang server baru membaca permintaan
+     sesudah semua bagiannya tertulis.
+  2. Program yang pernah menjadi server tidak berakhir saat mencetak tanpa
+     pembaca, juga sesudah servernya berhenti: aturan D488 mengakhirinya di
+     antara `Http.serve` dan penyimpanan datanya, misalnya sesudah Ctrl-C pada
+     `app | tee log`. `Dgram.bind` juga dihitung sebagai server.
+  3. `Test.serial()` yang ditunggu dua task dari satu test memberi kuncinya ke
+     keduanya. Dulu yang kedua menunggu test-nya sendiri selesai, dan `hex
+     test` menggantung selamanya (celah lama).
 - **Jembatan ke crate Rust:**
   1. Kode yang ditulis makro (`#[export]`, `#[record]`, `#[variant]`,
      `#[opaque]`) tidak memakai nama polos lagi. Kode itu berada di dalam

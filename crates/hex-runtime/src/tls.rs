@@ -432,16 +432,22 @@ pub(crate) fn client_config(
             .with_root_certificates(system_roots())
             .with_no_client_auth()
     } else {
-        let mut roots = RootCertStore::empty();
-        for cert in certificates(ca, "~ca")? {
-            roots
-                .add(cert)
-                .map_err(|e| format!("~ca has a certificate that cannot be used: {e}"))?;
-        }
+        let roots = roots_of(ca)?;
         builder.with_root_certificates(roots).with_no_client_auth()
     };
     config.alpn_protocols = alpn;
     Ok(config)
+}
+
+/// The certificates of `ca` as the only ones trusted.
+pub(crate) fn roots_of(ca: &str) -> Result<RootCertStore, String> {
+    let mut roots = RootCertStore::empty();
+    for cert in certificates(ca, "~ca")? {
+        roots
+            .add(cert)
+            .map_err(|e| format!("~ca has a certificate that cannot be used: {e}"))?;
+    }
+    Ok(roots)
 }
 
 /// A TLS connection over a `Net` socket, or the empty one a failed call
@@ -1333,10 +1339,7 @@ mod key_exchange {
 
     #[test]
     fn falls_back_for_a_classical_client() {
-        let mut roots = RootCertStore::empty();
-        for cert in certificates(CA, "~ca").unwrap() {
-            roots.add(cert).unwrap();
-        }
+        let roots = roots_of(CA).unwrap();
         let old = ClientConfig::builder_with_provider(classical())
             .with_safe_default_protocol_versions()
             .unwrap()

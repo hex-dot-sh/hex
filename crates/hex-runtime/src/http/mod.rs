@@ -423,7 +423,6 @@ pub struct Server {
     listener: TcpListener,
     state: Arc<State>,
     tls: Option<Arc<rustls::ServerConfig>>,
-    _serves: crate::io::Serves,
 }
 
 /// Stops a server from another task or thread.
@@ -531,11 +530,11 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
         open: AtomicUsize::new(0),
         websockets: Arc::default(),
     });
+    crate::io::serves();
     Ok(Server {
         listener,
         state,
         tls: None,
-        _serves: crate::io::Serves::new(),
     })
 }
 
@@ -706,6 +705,9 @@ struct Conn {
     buf: Vec<u8>,
     /// The TLS connection over `stream`, for HTTPS.
     tls: Option<Box<rustls::Connection>>,
+    /// Whether the handshake is done and all of it is written. In TLS 1.2 the
+    /// server has the last word, which the client waits for.
+    shaken: bool,
 }
 
 /// Waits as a TLS step asks, until `deadline`.
@@ -781,10 +783,12 @@ impl Conn {
                     // A write of the handshake that had to wait was nobody's,
                     // and the client waited for it until the connection's
                     // time was over (D488).
-                    if tls.is_handshaking() {
-                        return match crate::tls::handshake(tls, stream) {
-                            crate::tls::Step::Ready(_) => crate::tls::Step::Again,
-                            step => step,
+                    if !self.shaken {
+                        let step = crate::tls::handshake(tls, stream);
+                        self.shaken = matches!(step, crate::tls::Step::Ready(_));
+                        return match self.shaken {
+                            true => crate::tls::Step::Again,
+                            false => step,
                         };
                     }
                     let step = crate::tls::read(tls, stream, chunk);
@@ -1064,6 +1068,7 @@ fn connection(
         registration,
         buf: Vec::new(),
         tls,
+        shaken: false,
     };
     // The TLS handshake and the head of the first request come within the
     // header time from the start (D120, R10); later requests within the
@@ -1114,6 +1119,7 @@ fn connection(
                 registration,
                 buf,
                 tls,
+                ..
             } = conn;
             if let (Some(stream), Some(tls)) = (stream, tls) {
                 let io = h2::Io::new(stream, Arc::new(registration), Some(*tls), buf);
@@ -1560,6 +1566,7 @@ mod tests {
                 registration,
                 buf: Vec::new(),
                 tls: Some(Box::new(served)),
+                shaken: true,
             };
             for left in [0, 200, 400, 700, 1000, 5000] {
                 asks.writer().write_all(b"GET").unwrap();
@@ -1575,44 +1582,62 @@ mod tests {
         .unwrap();
     }
 
-    /// Attack round 32 (D488): the server's part of the handshake is written
-    /// again once the system has network memory. Nobody waited for that, and
-    /// the connection was closed after ten seconds.
+    /// The server's part of the handshake is written again once the system has
+    /// network memory: the first of it, for which nobody waited (attack round
+    /// 32, D488), and the last, which in TLS 1.2 comes after all the client
+    /// says (round 33, D489). The connection was closed after ten seconds.
     #[test]
     #[cfg(target_vendor = "apple")]
     fn a_handshake_goes_on_once_there_is_network_memory() {
         use crate::tls::{client_config, server_config};
+        use rustls::version::{TLS12, TLS13};
         const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
         const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
         const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
         let _lock = crate::object::test_lock();
         let (say, hear) = std::sync::mpsc::channel();
+        let ask = |port: u16, version, last: bool| -> io::Result<String> {
+            let checks = client_config(CA, Vec::new(), true).unwrap();
+            let config =
+                rustls::ClientConfig::builder_with_provider(checks.crypto_provider().clone())
+                    .with_protocol_versions(&[version])
+                    .unwrap()
+                    .with_root_certificates(crate::tls::roots_of(CA).unwrap())
+                    .with_no_client_auth();
+            let mut socket = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let here = socket.local_addr()?.port();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut client = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+            while last && client.wants_write() {
+                client.write_tls(&mut socket)?;
+            }
+            // All the server says first has come once there is an answer.
+            while last && !client.wants_write() {
+                client.read_tls(&mut socket)?;
+                client.process_new_packets().unwrap();
+            }
+            let short = crate::system::no_memory::to(here);
+            let given = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(short);
+            });
+            let mut stream = rustls::StreamOwned::new(client, socket);
+            stream.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")?;
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer)?;
+            given.join().unwrap();
+            Ok(answer)
+        };
         crate::sched::run(1, move || {
             let server = bind(0).unwrap();
             let server = server.with_tls(&server_config(KEY, CERT, "").unwrap());
             let (port, stop) = (server.port(), server.shutdown_handle());
-            let config = Arc::new(client_config(CA, Vec::new(), true).unwrap());
             std::thread::spawn(move || {
-                let asked = || -> io::Result<(Duration, String)> {
-                    let socket = std::net::TcpStream::connect(("127.0.0.1", port))?;
-                    socket.set_read_timeout(Some(Duration::from_secs(20)))?;
-                    let here = socket.local_addr()?.port();
-                    let short = crate::system::no_memory::to(here);
-                    let given = std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(50));
-                        drop(short);
-                    });
-                    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-                    let client = rustls::ClientConnection::new(config, name).unwrap();
-                    let mut stream = rustls::StreamOwned::new(client, socket);
-                    let from = Instant::now();
-                    stream.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")?;
-                    let mut answer = String::new();
-                    stream.read_to_string(&mut answer)?;
-                    given.join().unwrap();
-                    Ok((from.elapsed(), answer))
-                };
-                let _ = say.send(asked().map_err(|e| e.to_string()));
+                for (version, last) in [(&TLS13, false), (&TLS12, false), (&TLS12, true)] {
+                    let answer = ask(port, version, last).map_err(|e| e.to_string());
+                    say.send((version.version, last, answer)).unwrap();
+                }
                 stop.shutdown();
             });
             let handler: Handler = Arc::new(|_| Response {
@@ -1623,9 +1648,12 @@ mod tests {
             server.serve(Limits::default(), handler).unwrap();
         })
         .unwrap();
-        let (took, answer) = hear.recv().unwrap().unwrap();
-        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-        assert!(took < Duration::from_secs(5), "{took:?}");
+        let answers = hear.iter().collect::<Vec<_>>();
+        assert_eq!(answers.len(), 3);
+        for (version, last, answer) in answers {
+            let good = answer.as_ref().is_ok_and(|a| a.starts_with("HTTP/1.1 200"));
+            assert!(good, "{version:?}, the last: {last}: {answer:?}");
+        }
     }
 
     #[test]
@@ -1664,6 +1692,7 @@ mod tests {
                     registration,
                     buf: Vec::new(),
                     tls: None,
+                    shaken: true,
                 };
                 let reader = std::thread::spawn(move || {
                     let mut got = 0;

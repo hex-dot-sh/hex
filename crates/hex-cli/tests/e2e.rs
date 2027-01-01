@@ -9629,6 +9629,12 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   })
   Console.log("serving")
   try Http.serve(app, ~port)->Error.context("serving")
+  // Also when it has stopped serving (D489).
+  Console.log("stopped")
+  Console.error("stopped")
+  Task.sleep(~ms=200)
+  let saved = args->Array.at(1)->Option.getOr("saved")
+  try Fs.writeText(saved, "saved")->Error.context("saving")
   Ok()
 }
 "#,
@@ -9637,7 +9643,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     let built = hex_build(&dir, &file);
     assert!(built.status.success(), "{}", text(&built).1);
     let port = free_port();
-    let child = with_no_reader(&dir.join("unreadlog"), &[&port.to_string()]);
+    let saved = workdir("unreadsaved").join("saved");
+    let args = [&port.to_string(), saved.to_str().unwrap()];
+    let child = with_no_reader(&dir.join("unreadlog"), &args);
     let served = Served::wait(child, port, dir);
     for _ in 0..3 {
         let answer = served.get("GET", "/");
@@ -9646,6 +9654,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         std::thread::sleep(Duration::from_millis(150));
     }
     assert_eq!(served.stop().status, 0);
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "saved");
 }
 
 /// A port no one listens on now, for a server under test.
@@ -11685,6 +11694,8 @@ fn test_serial_tests_do_not_overlap() {
     // time. Each serial test makes sure the marker file is not there,
     // makes it, sleeps, and removes it, so an overlap shows. One calls it
     // twice and one in a subtest; neither stops the others from running.
+    // One waits for it in two tasks, of which the second waited for the end
+    // of its own test, for good (D489).
     let tests = r#"let hold = (what: string) => {
   if Fs.readText("busy.txt")->Result.isOk {
     Test.error(`${what} started while another serial test ran`)
@@ -11719,6 +11730,11 @@ let testD = () => {
   hold("d")
 }
 
+let testE = () => {
+  let _ = Task.both(Test.serial, Test.serial)
+  hold("e")
+}
+
 let testFree = () => Task.sleep(~ms=10)
 "#;
     let files = [
@@ -11728,7 +11744,7 @@ let testFree = () => Task.sleep(~ms=10)
     ];
     let start = Instant::now();
     let run = hex_test("serial", &files, &[]);
-    assert_eq!(run.stdout, "ok    serial  5 tests (1 subtest)  <t>\n");
+    assert_eq!(run.stdout, "ok    serial  6 tests (1 subtest)  <t>\n");
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert!(start.elapsed() < Duration::from_secs(60));
 }
