@@ -981,19 +981,23 @@ impl Datagram {
 
     /// Binds to `addr`; recorded as `call` when it fails.
     fn bind(&self, addr: SocketAddr, call: &str) -> Option<&(UdpSocket, Registration)> {
-        if self.bound.get().is_some() {
+        let taken = || {
             set_last(OTHER, format!("{call} ERR_SOCKET_ALREADY_BOUND"));
-            return None;
+            None
+        };
+        if self.bound.get().is_some() {
+            return taken();
         }
         let made = make_socket(|| UdpSocket::bind(addr)).and_then(|mut socket| {
             let registration = register(&mut socket, Interest::READABLE | Interest::WRITABLE)?;
             Ok((socket, registration))
         });
         match made {
-            Ok(pair) => {
-                let _ = self.bound.set(pair);
-                self.bound.get()
-            }
+            // Another task may have bound it since (D489).
+            Ok(pair) => match self.bound.set(pair) {
+                Ok(()) => self.bound.get(),
+                Err(_) => taken(),
+            },
             Err(error) => {
                 record(call, &error, &shown(&addr));
                 None
@@ -1069,7 +1073,8 @@ pub fn hex_dgram_send(socket: &Arc<Datagram>, data: &[u8], host: &str, port: i64
     };
     let pair = match socket.bound.get() {
         Some(pair) => pair,
-        None => match socket.bind(socket.any(0), "send") {
+        // Another task may bind it at the same moment: to send, that will do.
+        None => match socket.bind(socket.any(0), "send").or(socket.bound.get()) {
             Some(pair) => pair,
             None => return,
         },
@@ -1273,6 +1278,47 @@ mod tests {
             assert_eq!(&got, b"here");
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_datagram_socket_is_bound_once_whoever_else_binds_it() {
+        // Attack round 33 (D489): two tasks that bound it at once were both
+        // told that it was done, and one of the addresses was not.
+        let _lock = crate::object::test_lock();
+        let done = Arc::new([const { AtomicUsize::new(0) }; 3]);
+        let said = done.clone();
+        const ROUNDS: usize = 200;
+        crate::sched::run(4, move || {
+            for _ in 0..ROUNDS {
+                let socket = Arc::new(Datagram {
+                    v6: false,
+                    bound: OnceLock::new(),
+                    receiving: AtomicBool::new(false),
+                    sending: AtomicBool::new(false),
+                });
+                for sends in [false, false, true] {
+                    let (socket, said) = (socket.clone(), said.clone());
+                    crate::sched::spawn(move || {
+                        if sends {
+                            hex_dgram_send(&socket, b"here", "127.0.0.1", 9);
+                        } else {
+                            hex_dgram_bind(&socket, "127.0.0.1", 0);
+                        }
+                        let (status, message) = last();
+                        let bound = message == "bind ERR_SOCKET_ALREADY_BOUND";
+                        assert!(status == OK || (!sends && bound), "{message}");
+                        let which = if sends { 2 } else { usize::from(status == OK) };
+                        said[which].fetch_add(1, Ordering::AcqRel);
+                    })
+                    .unwrap();
+                }
+            }
+        })
+        .unwrap();
+        let [refused, bound, sent] = [0, 1, 2].map(|i| done[i].load(Ordering::Acquire));
+        assert_eq!((refused + bound, sent), (2 * ROUNDS, ROUNDS));
+        // At most one of each round, and none where the send came first.
+        assert!(bound <= ROUNDS, "{bound}");
     }
 
     #[test]

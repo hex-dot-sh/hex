@@ -11,7 +11,10 @@
 //! - **Counting.** An arena's objects are counted as any other, so
 //!   copy-on-write still changes a unique one in place. When a count falls
 //!   to zero the drop function releases what the object holds, and the
-//!   memory stays until the arena goes. Each arena counts its live objects.
+//!   next object of its size in the arena gets the memory (D489): the arena
+//!   holds what was in use at once, and not all that a long request ever
+//!   made. A large object's memory goes back at once. Each arena counts its
+//!   live objects.
 //! - **The tag.** An object in an arena has [`ARENA`] and the arena's tag
 //!   in the top half of its `size`; the task's header has the tag of its
 //!   innermost arena. Only an object of that arena is unique
@@ -48,9 +51,31 @@ const CHUNK: usize = 64 << 10;
 #[cfg(not(feature = "asan"))]
 const LARGE: usize = 16 << 10;
 /// Every object does under AddressSanitizer, which then sees a use past
-/// its end, and one after its arena is gone (D421).
+/// its end, and one after its release (D421).
 #[cfg(feature = "asan")]
 const LARGE: usize = 0;
+
+/// Objects up to this size have a list of released ones for each size.
+const EXACT: usize = 256;
+/// Larger ones have four for each doubling, up to 16 KB.
+const LISTS: usize = EXACT / ALIGN + 4 * 6;
+
+/// The list that an object of `size` bytes, at most 16 KB, goes to when it
+/// is released, and the room it takes, the same for all of that list.
+#[inline(always)]
+fn place_of(size: usize) -> (usize, usize) {
+    if size <= EXACT {
+        let words = size.div_ceil(ALIGN);
+        return (words - 1, words * ALIGN);
+    }
+    // `size` is above `half` and at most twice that.
+    let bits = (size - 1).ilog2();
+    let (half, step) = (1 << bits, 1 << (bits - 2));
+    let steps = (size - half).div_ceil(step);
+    let doubling = (bits - EXACT.ilog2()) as usize;
+    let list = EXACT / ALIGN + doubling * 4 + steps - 1;
+    (list, half + steps * step)
+}
 
 /// The chunks a thread keeps for the next arenas.
 const POOLED: usize = 64;
@@ -64,7 +89,11 @@ pub struct Arena {
     next: usize,
     end: usize,
     chunks: Vec<*mut u8>,
-    large: Vec<(*mut u8, Layout)>,
+    /// The objects released since, by [`place_of`]: each holds the address
+    /// of the next one.
+    free: [*mut u8; LISTS],
+    /// The blocks of the large objects, by address.
+    large: HashMap<usize, Layout>,
     /// Its objects whose count is not zero.
     live: u64,
     /// The arena around it, or null.
@@ -124,23 +153,31 @@ impl Arena {
         if size > u64::from(u32::MAX) {
             return alloc_heap(size, drop);
         }
-        let room = (size as usize + ALIGN - 1) & !(ALIGN - 1);
-        let object = if room > LARGE {
+        let object = if size as usize > LARGE {
+            let room = (size as usize + ALIGN - 1) & !(ALIGN - 1);
             crate::alloc::refuse_past_memory(room);
             let layout = Layout::from_size_align(room, ALIGN).expect("an object's layout");
             let block = alloc(layout);
             if block.is_null() {
                 crate::panic::panic_message("out of memory", None);
             }
-            self.large.push((block, layout));
+            self.large.insert(block as usize, layout);
             block
         } else {
-            if self.next + room > self.end {
-                self.grow();
+            let (list, room) = place_of(size as usize);
+            let released = self.free[list];
+            if !released.is_null() {
+                // The list is of this room, and nothing uses its objects.
+                self.free[list] = released.cast::<*mut u8>().read();
+                released
+            } else {
+                if self.next + room > self.end {
+                    self.grow();
+                }
+                let at = self.next as *mut u8;
+                self.next += room;
+                at
             }
-            let at = self.next as *mut u8;
-            self.next += room;
-            at
         };
         if zero {
             std::ptr::write_bytes(object, 0, size as usize);
@@ -154,6 +191,28 @@ impl Arena {
         self.live += 1;
         crate::stats::count(|c| crate::stats::bump(&c.arena, 1));
         object
+    }
+
+    /// Takes back the memory of `object`, one of this arena that nothing
+    /// uses any more.
+    ///
+    /// # Safety
+    ///
+    /// `object` must be an object of this arena, its count zero and its drop
+    /// function done. Nothing may use it after this.
+    unsafe fn take_back(&mut self, object: *mut Header) {
+        self.live -= 1;
+        let size = size_of_object(object) as usize;
+        let at = object.cast::<u8>();
+        if size > LARGE {
+            if let Some(layout) = self.large.remove(&(at as usize)) {
+                dealloc(at, layout);
+            }
+            return;
+        }
+        let (list, _) = place_of(size);
+        at.cast::<*mut u8>().write(self.free[list]);
+        self.free[list] = at;
     }
 
     fn grow(&mut self) {
@@ -200,7 +259,8 @@ pub unsafe fn enter() -> Option<*mut Arena> {
         next: 0,
         end: 0,
         chunks: Vec::new(),
-        large: Vec::new(),
+        free: [std::ptr::null_mut(); LISTS],
+        large: HashMap::new(),
         live: 0,
         outer: (*header).arena,
     }));
@@ -236,9 +296,8 @@ pub unsafe fn leave(arena: *mut Arena) {
         std::mem::forget(large);
         return;
     }
-    for (block, layout) in large {
-        dealloc(block, layout);
-    }
+    debug_assert!(large.is_empty(), "a large object goes as it is released");
+    drop(large);
     POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
         for chunk in chunks {
@@ -252,8 +311,8 @@ pub unsafe fn leave(arena: *mut Arena) {
     });
 }
 
-/// Counts an object of an arena whose count fell to zero, its drop
-/// function done.
+/// Gives the memory of an object whose count fell to zero, its drop function
+/// done, back to its arena.
 ///
 /// # Safety
 ///
@@ -263,13 +322,7 @@ pub unsafe fn released(object: *mut Header) {
     let mut arena = current().unwrap_or(std::ptr::null_mut());
     while !arena.is_null() {
         if (*arena).tag == tag {
-            (*arena).live -= 1;
-            // Nothing uses it from here until the arena goes.
-            #[cfg(feature = "asan")]
-            crate::asan::poison(
-                object.cast(),
-                crate::object::size_of_object(object) as usize,
-            );
+            (*arena).take_back(object);
             return;
         }
         arena = (*arena).outer;
@@ -545,6 +598,105 @@ mod tests {
             leave(arena);
             assert!(hex_is_unique(out));
             hex_dec(out);
+        })
+        .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_released_object_makes_room_for_one_of_its_size() {
+        // Attack round 33 (D489): a request that read ten megabytes one byte
+        // at a time kept 414 MB until it had answered.
+        let _lock = test_lock();
+        let live = live_objects();
+        run(1, || unsafe {
+            let arena = enter().expect("on a task");
+            let kept = text("kept");
+            let long = "x".repeat(100_000);
+            for i in 0..100_000 {
+                let small = text("a text that goes at once");
+                let other = text(&long[..i % 300]);
+                hex_dec(small);
+                hex_dec(other);
+                if i % 100 == 0 {
+                    hex_dec(text(&long));
+                }
+            }
+            assert!((*arena).chunks.len() <= 2, "{}", (*arena).chunks.len());
+            assert!((*arena).large.is_empty());
+            assert_eq!(bytes(&kept), b"kept");
+            hex_dec(kept);
+            leave(arena);
+        })
+        .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn rooms_of_one_list_are_the_same_and_hold_their_objects() {
+        let mut before = (0, 0);
+        for size in HEADER_SIZE..=16 << 10 {
+            let (list, room) = place_of(size);
+            assert!(room >= size && room % ALIGN == 0, "{size}: {room}");
+            assert!(
+                room - size < 8 || (room - size) * 4 < size,
+                "{size}: {room}"
+            );
+            assert!(list < LISTS, "{size}: {list}");
+            assert!(
+                (list, room) == before || (list > before.0 && room > before.1),
+                "{size}"
+            );
+            before = (list, room);
+        }
+        assert_eq!(before, (LISTS - 1, 16 << 10));
+    }
+
+    #[test]
+    fn objects_of_all_sizes_keep_their_bytes_as_others_come_and_go() {
+        // No two live objects share memory, whatever was there before.
+        let _lock = test_lock();
+        let live = live_objects();
+        run(1, || unsafe {
+            let outer = enter().expect("on a task");
+            let inner = enter().expect("on a task");
+            let mut held: Vec<(*mut Header, usize, u8)> = Vec::new();
+            let mut seed = 0x2545_f491_4f6c_dd1du64;
+            let mut random = |below: usize| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % below as u64) as usize
+            };
+            let whole = |(object, size, byte): (*mut Header, usize, u8)| {
+                assert_eq!(size_of_object(object) as usize, size);
+                let bytes = std::slice::from_raw_parts(payload(object), size - HEADER_SIZE);
+                assert!(bytes.iter().all(|b| *b == byte), "{size}");
+            };
+            for round in 0..40_000 {
+                if held.len() < 300 && random(5) < 3 {
+                    let most = [40, 300, 3_000, 40_000][random(4)];
+                    let size = HEADER_SIZE + random(most);
+                    let arena = if random(4) == 0 { outer } else { inner };
+                    let object = match random(2) {
+                        0 => (*arena).alloc(size as u64, None),
+                        _ => (*arena).alloc_unzeroed(size as u64, None),
+                    };
+                    let byte = (round % 251) as u8;
+                    std::ptr::write_bytes(payload(object), byte, size - HEADER_SIZE);
+                    held.push((object, size, byte));
+                } else if !held.is_empty() {
+                    let gone = held.swap_remove(random(held.len()));
+                    whole(gone);
+                    hex_dec(gone.0);
+                }
+            }
+            for gone in held {
+                whole(gone);
+                hex_dec(gone.0);
+            }
+            leave(inner);
+            leave(outer);
         })
         .unwrap();
         assert_eq!(live_objects(), live);

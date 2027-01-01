@@ -15297,6 +15297,16 @@ dijawab D377 (`0.1.0-pre.1`).
   3. `Test.serial()` yang ditunggu dua task dari satu test memberi kuncinya ke
      keduanya. Dulu yang kedua menunggu test-nya sendiri selesai, dan `hex
      test` menggantung selamanya (celah lama).
+  4. Arena satu permintaan memakai lagi memori nilai yang sudah dilepas.
+     Dulu (D65) semuanya ditahan sampai jawaban terkirim: satu `GET` yang
+     membaca 10 MB byte demi byte memuncak di 414 MB, sekarang 14 MB, dan
+     halaman depan `examples/m6` dengan 20 unggahan 838 MB. Kecepatan server
+     tidak berubah. Kalimat "with no per-object freeing" di overview diganti.
+     Alternatif: hanya menulis di dokumentasi bahwa loop panjang sebaiknya
+     memakai `Arena.scope`; ditolak, karena klien bisa menghabiskan memori
+     server tanpa penulis programnya sadar.
+  5. Dua task yang mengikat satu soket UDP bersamaan: satu berhasil, yang lain
+     mendapat `ERR_SOCKET_ALREADY_BOUND`. Dulu keduanya diberi tahu berhasil.
 - **Jembatan ke crate Rust:**
   1. Kode yang ditulis makro (`#[export]`, `#[record]`, `#[variant]`,
      `#[opaque]`) tidak memakai nama polos lagi. Kode itu berada di dalam
