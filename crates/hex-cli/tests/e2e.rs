@@ -14641,8 +14641,12 @@ let answer = (asked: bytes, stream: bool): bytes => {
   let rows = switch kind {
   | 1 if first == "short" => ["01020304", "0506"]
   | 1 => ["01020304", "05060708"]
+  | 28 if first == "mapped" => ["00000000000000000000ffffc0000201"]
   | 28 => ["20010db8000000000000000000000001"]
+  | 15 if first == "short" => ["00", "000a026d78c00c"]
+  | 15 if first == "odd" => ["000a03612e0700"]
   | 15 => ["000a026d78c00c", "0014036d7832c00c"]
+  | 16 if first == "short" => ["206162"]
   | 16 => ["04763d6162026364", "0178"]
   | _ => ["04686f7374047465737400"]
   }
@@ -14715,6 +14719,15 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Console.log(Dns.resolve4("a b.test", ~servers)->shown)
     // Attack round 34 (D490): an address of two bytes was one of four.
     Console.log(Dns.resolve4("short.test", ~servers)->shown)
+    // Attack round 35 (D492): a mail server was made of the record after it,
+    // and the text of addresses was not Node's.
+    Console.log(Dns.resolveMx("short.test", ~servers)->shown)
+    Console.log(Dns.resolveTxt("short.test", ~servers)->shown)
+    Console.log(Dns.resolveMx("odd.test", ~servers)->shown)
+    Console.log(Dns.resolve6("mapped.test", ~servers)->shown)
+    for ip in ["::ffff:192.0.2.1", "fe80::1%en0", "1:::2", "1:2:3:4:5:6:7::8", "01.2.3.4"] {
+      Console.log(Dns.reverse(ip, ~servers)->shown)
+    }
     Console.log(Dns.resolve4("last.test", ~servers)->shown)
   })
   Console.log(Dns.getServers()->Array.length > 0)
@@ -14738,6 +14751,15 @@ queryTxt ENODATA empty.test
 queryMx ESERVFAIL broken.test
 queryA EBADNAME a b.test
 queryA EBADRESP short.test
+queryMx EBADRESP short.test
+queryTxt EBADRESP short.test
+[{exchange: \"a\\\\.\\\\007\", priority: 10}]
+[\"::ffff:192.0.2.1\"]
+[\"host.test\"]
+[\"host.test\"]
+getHostByAddr EINVAL 1:::2
+getHostByAddr EINVAL 1:2:3:4:5:6:7::8
+getHostByAddr EINVAL 01.2.3.4
 [\"1.2.3.4\", \"5.6.7.8\"]
 true
 "
@@ -16573,6 +16595,16 @@ fn http2_serves_and_fetches_over_one_connection() {
         Ok(Http.text(`stream ${req->Http.param("n")}${alone}`))
       })
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
+    // Attack round 35 (D492): the stream was reset before its 500 was out.
+    ->Http.get("/broken/:kind", req => {
+        let headers = [("x-a", "b\nc")]
+        if req->Http.param("kind") == "page" {
+          let page = Http.html(Html.p([], [Html.text("hi")]))
+          return Ok({...page, headers: Http.Headers.fromArray(headers)})
+        }
+        let (tx, rx) = Channel.bounded(1)
+        Ok(Http.stream(rx, ~headers, ~feed=() => tx->Channel.send(Bytes.fromString("hi"))))
+      })
     ->Http.post("/json", req => Ok(Http.json(try req->Http.Request.json, ~status=201)))
   Console.log("listening")
   try Http.serve(app, ~port, ~tls)
@@ -16605,6 +16637,10 @@ fn http2_serves_and_fetches_over_one_connection() {
   Console.log(`${big.status} ${big->Http.Response.bytes->Bytes.length} ${big.headers->Http.Headers.get("content-length")}`)
   let posted = try Http.fetch(`${base}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(`${posted.status} ${posted->Http.Response.text}`)
+  for kind in ["stream", "page"] {
+    let broken = try Http.fetch(`${base}/broken/${kind}`)
+    Console.log(`${broken.status} ${broken->Http.Response.text}`)
+  }
   Ok()
 }
 "#,
@@ -16638,6 +16674,8 @@ parallel: true
 20
 200 1000000 Some(\"1000000\")
 201 [1,2]
+500 internal server error
+500 internal server error
 ",
         "{}",
         run.stderr

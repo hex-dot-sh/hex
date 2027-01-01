@@ -714,6 +714,7 @@ fn linger(
             buf: Vec::new(),
             tls: None,
             shaken: true,
+            broken: false,
         };
         let patient = idle.lingers() && !stops;
         conn.close(&state.work, patient);
@@ -1044,6 +1045,7 @@ impl super::Stream for Chunks {
                     Instant::now() + self.write_time,
                 );
                 self.failed = true;
+                self.finished = true;
                 return false;
             };
             let end = self.head_only || self.bodiless;

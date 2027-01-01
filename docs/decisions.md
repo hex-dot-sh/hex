@@ -15398,3 +15398,27 @@ dijawab D377 (`0.1.0-pre.1`).
   dan di bawah `hex prof` `connect` dari crate kadang gagal, karena `std` Rust
   salah membaca panggilan yang terputus oleh sinyal.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D492. Putaran serangan 35: runtime
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 35
+  di runtime?
+- **Keputusan:**
+  1. Sebelum memutus koneksi klien HTTP/1.0 yang stream-nya terpotong (D490),
+     server menunggu sampai semua yang sudah dikirim diterima, paling lama 5
+     detik tanpa kemajuan. macOS kadang melupakan reset yang dikirim selagi
+     data masih di jalan. Klien lalu tidak mendapat akhir maupun error (1
+     sampai 15 dari 300), atau kehilangan potongan terakhir.
+  2. Program yang berakhir seketika (SIGTERM kedua, atau crash) menutup koneksi
+     itu seperti biasa, jadi klien HTTP/1.0 tidak bisa tahu. Itu tertulis di
+     spec. Alternatif: meminta reset sejak stream dimulai. Tidak dibuat, karena
+     di macOS reset itu kadang hilang dan klien menunggu selamanya, yang lebih
+     buruk.
+  3. Stream dan halaman yang header-nya berisi baris baru menjadi 500 juga
+     lewat HTTP/2. Dulu 500 itu dibuang oleh reset yang menyusul.
+  4. `Dns.resolveMx`, `resolveTxt` dan `reverse` menolak jawaban yang isinya
+     melewati batas record (`EBADRESP`), dan byte sisa sesudah isi yang benar
+     diabaikan. Dulu sebuah server surat bisa dibuat dari record berikutnya.
+     Teks alamat (`::ffff:192.0.2.1`), alamat yang diterima `reverse`, dan
+     tanda `\` di nama yang aneh sama dengan Node: 16.000 jawaban acak sama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

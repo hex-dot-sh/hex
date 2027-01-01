@@ -735,6 +735,8 @@ struct Conn {
     /// Whether the handshake is done and all of it is written. In TLS 1.2 the
     /// server has the last word, which the client waits for.
     shaken: bool,
+    /// Whether an answer was cut short of which only a reset says so.
+    broken: bool,
 }
 
 /// Waits as a TLS step asks, until `deadline`.
@@ -1000,6 +1002,37 @@ impl Conn {
         }
     }
 
+    /// Breaks the connection, for a client that would take its end for that
+    /// of an answer that was cut short. First it gets what it was sent: macOS
+    /// at times forgets a reset that leaves while bytes are still on their
+    /// way, and the client would wait for good (D492).
+    fn break_off(mut self, work: &Cancel) {
+        work.run(|| self.wait_until_sent(Duration::from_secs(5)));
+        if work.is_cancelled() {
+            self.wait_until_sent(Duration::from_millis(500));
+        }
+        if let Some(stream) = &self.stream {
+            crate::system::reset_when_closed(stream);
+        }
+    }
+
+    /// Waits until the client has all that it was sent, or took nothing for
+    /// `time`, or is gone.
+    fn wait_until_sent(&mut self, time: Duration) {
+        let (mut left, mut since) = (usize::MAX, Instant::now());
+        let mut pause = Duration::from_micros(200);
+        loop {
+            let unsent = self.stream.as_ref().map_or(0, crate::system::unsent);
+            if unsent < left {
+                (left, since) = (unsent, Instant::now());
+            }
+            if unsent == 0 || since.elapsed() >= time || !self.drain(pause, pause) {
+                return;
+            }
+            pause = (pause * 2).min(Duration::from_millis(50));
+        }
+    }
+
     /// Reads and drops what comes, until nothing did for `quiet`, or for
     /// `time`; gives whether the client is there still.
     fn drain(&mut self, quiet: Duration, time: Duration) -> bool {
@@ -1096,6 +1129,7 @@ fn connection(
         buf: Vec::new(),
         tls,
         shaken: false,
+        broken: false,
     };
     // The TLS handshake and the head of the first request come within the
     // header time from the start (D120, R10); later requests within the
@@ -1172,6 +1206,10 @@ fn connection(
                     conn.close(&work, false);
                 }
                 return;
+            }
+            Err(None) if conn.broken => {
+                idle.lingers();
+                return conn.break_off(&work);
             }
             Err(None) => return,
         }
@@ -1298,9 +1336,7 @@ fn request(
         let keep = chunks.keep && whole && drained;
         if !whole && chunks.extent() == Extent::Connection {
             // Where that is how every body ends, by breaking it (D490).
-            if let Some(stream) = &conn.stream {
-                crate::system::reset_when_closed(stream);
-            }
+            conn.broken = true;
             return Err(None);
         }
         return Ok(keep);
@@ -1629,6 +1665,7 @@ mod tests {
                 buf: Vec::new(),
                 tls: Some(Box::new(served)),
                 shaken: true,
+                broken: false,
             };
             for left in [0, 200, 400, 700, 1000, 5000] {
                 asks.writer().write_all(b"GET").unwrap();
@@ -1755,6 +1792,7 @@ mod tests {
                     buf: Vec::new(),
                     tls: None,
                     shaken: true,
+                    broken: false,
                 };
                 let reader = std::thread::spawn(move || {
                     let mut got = 0;

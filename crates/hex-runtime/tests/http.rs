@@ -563,6 +563,39 @@ fn answers_stream_in_chunks() {
 }
 
 #[test]
+fn a_client_of_http_1_0_always_hears_that_an_answer_was_cut() {
+    // Attack round 35 (D492): macOS at times forgets a reset that leaves
+    // while bytes are still on their way. The client then got neither an end
+    // nor an error, and waited for good.
+    const PART: usize = 65_536;
+    let handler: Handler = Arc::new(|_| {
+        let slot = hex_runtime::http::stream_slot().unwrap();
+        slot.with(|stream| {
+            for _ in 0..3 {
+                assert!(stream.write(200, &[], &[b'x'; PART]));
+            }
+        });
+        Response::text(500, "not sent")
+    });
+    serve(Limits::default(), handler, |port| {
+        for i in 0..200 {
+            let mut client = connect(port);
+            client.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+            let mut got = Vec::new();
+            let cut = client.read_to_end(&mut got).unwrap_err();
+            assert_eq!(cut.kind(), std::io::ErrorKind::ConnectionReset, "{i}");
+            // And it has all that was made before that.
+            assert!(got.len() > 3 * PART, "{i}: {}", got.len());
+        }
+        // One that does not read holds the connection only for a while.
+        let mut slow = connect(port);
+        slow.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(slow.read_to_end(&mut Vec::new()).is_err());
+    });
+}
+
+#[test]
 fn large_bodies_are_handed_on_whole() {
     // R17: a large body alone in the connection's buffer is the request's
     // as it is, and a large answer is written after its head, not copied
