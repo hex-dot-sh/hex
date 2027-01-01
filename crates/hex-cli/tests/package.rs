@@ -2545,6 +2545,8 @@ use hex_ffi::export;
         ("type String = Vec<u8>;\n#[export]\npub fn f(p: String) -> i64 { p.len() as i64 }\n", false),
         ("use shapes::Label as Point;\n#[export]\npub fn f(p: Point) -> String { p.text }\n", false),
         ("use shapes::Label as Point;\n#[export]\npub fn f() -> Vec<Option<Point>> { Vec::new() }\n", false),
+        // Also where the crate has a `panic!` of its own (D489).
+        ("macro_rules! panic { ($($t:tt)*) => { () } }\ntype String = Vec<i64>;\n#[export]\npub fn f() -> String { vec![1, 2, 3] }\n", false),
         ("use shapes::{Label, Point};\nuse hex_ffi::Bytes;\n#[export]\npub fn f(p: Vec<Option<Point>>, _b: Bytes, _r: Result<Label, std::string::String>) -> i64 { p.len() as i64 }\n", true),
     ];
     let build = || {
@@ -3075,6 +3077,112 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     let stderr = String::from_utf8_lossy(&by_value.stderr);
     assert!(!by_value.status.success(), "{stderr}");
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
+}
+
+#[test]
+fn a_native_crates_own_names_are_not_what_the_macros_mean() {
+    // Attack round 33 (D489): the macros wrote `usize`, `panic!` and calls of
+    // methods into the crate, where each may be one of the crate's own. Safe
+    // Rust read memory as another type then.
+    runtime();
+    let root = TempDir::new("native-own-names");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+#![forbid(unsafe_code)]
+#![allow(non_camel_case_types, non_upper_case_globals, dead_code, unused_macros)]
+use hex_ffi::{export, opaque, record, variant};
+
+// Sizes of a file's format, and other names a crate may have.
+type usize = u32;
+type bool = u32;
+type u8 = i8;
+type u64 = i16;
+mod core {}
+mod std {}
+trait Send {}
+trait Sync {}
+struct Box;
+struct MaybeUninit;
+const value: i32 = 1;
+static object: i32 = 2;
+const ptr: i32 = 3;
+const mode: i32 = 4;
+const tag: i32 = 5;
+macro_rules! panic { ($($t:tt)*) => { ::std::process::exit(3) } }
+macro_rules! unreachable { ($($t:tt)*) => { ::std::process::exit(4) } }
+macro_rules! stringify { ($($t:tt)*) => { ::std::process::exit(5) } }
+macro_rules! compile_error { ($($t:tt)*) => { ::std::process::exit(6) } }
+
+// A method that takes its value is found before one that borrows it.
+trait Taken: Sized {
+    fn as_mut_ptr(self) -> *mut i8 { ::std::process::exit(7) }
+    fn is_null(self) -> ::std::primitive::bool { ::std::process::exit(8) }
+    fn write(self, _: i64) { ::std::process::exit(9) }
+    fn assume_init(self) -> i64 { ::std::process::exit(10) }
+}
+impl<T> Taken for T {}
+
+#[record]
+pub struct Pair { pub a: i64, pub b: String }
+#[variant]
+pub enum Kind { Two(Pair), None, Some { value: i32, object: String } }
+#[opaque]
+pub struct Tank { level: i64 }
+
+// Their own functions of these names.
+macro_rules! own {
+    ($($name:ident)*) => { $(impl $name {
+        pub fn into_abi(self) -> *mut hex_ffi::Header { ::std::process::exit(11) }
+        pub fn from_abi(_: *mut hex_ffi::Header) -> Self { ::std::process::exit(12) }
+        pub fn shape() {}
+    })* };
+}
+own!(Pair Kind Tank);
+
+#[export(blocking)]
+pub fn size_of_text(text: &str) -> i64 { text.len() as i64 }
+#[export(blocking)]
+pub fn longer(pairs: Vec<Pair>, by: i64) -> Vec<Pair> {
+    pairs.into_iter().map(|p| Pair { a: p.a + by, b: p.b + " and more of it" }).collect()
+}
+#[export]
+pub fn same(kinds: Vec<Kind>) -> Vec<Kind> { kinds }
+#[export]
+pub fn fill(level: i64) -> Option<Tank> { Some(Tank { level }) }
+#[export(blocking)]
+pub fn level(tank: &Tank, name: String) -> String { format!("{name} {}", tank.level) }
+"#,
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log(Native.sizeOfText(\"a text that is long\"))\n  \
+                 Console.log(Native.longer([{a: 1i64, b: \"one, a text that is long\"}], 2i64))\n  \
+                 let kinds = [Native.Two({a: 3i64, b: \"three\"}), Native.None, \
+                 Native.Some({value: 4i32, object: \"four\"})]\n  \
+                 Console.log(Native.same(kinds) == kinds)\n  \
+                 switch Native.fill(5i64) {\n  \
+                 | Some(tank) => Console.log(Native.level(tank, \"level\"))\n  \
+                 | None => Console.log(\"no tank\")\n  }\n",
+            ),
+        )],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(
+        (status, stdout.as_str()),
+        (
+            Some(0),
+            "19\n[{a: 3, b: \"one, a text that is long and more of it\"}]\ntrue\nlevel 5\n"
+        ),
+        "{stderr}"
+    );
 }
 
 /// A toolchain that `rustup` has here and that is not the one of this test.

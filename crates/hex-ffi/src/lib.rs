@@ -25,6 +25,20 @@ pub use value::{
     write_field, write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
 };
 
+/// What the code of the macros takes from Rust's own library. They write it
+/// into the user's crate, where a bare name, and `std` too, may be something
+/// of that crate (D489).
+#[doc(hidden)]
+pub mod rt {
+    pub use std::boxed::Box;
+    pub use std::marker::{Send, Sync};
+    pub use std::mem::{zeroed, MaybeUninit};
+    pub use std::option::Option;
+    pub use std::primitive::{bool, str, u64, u8, usize};
+    pub use std::ptr::{null_mut, read_unaligned, write, write_unaligned};
+    pub use std::{compile_error, panic, unreachable};
+}
+
 /// A function that Hex calls with 128-bit numbers, passed as LLVM and
 /// Cranelift pass them: in pairs of registers. The C convention of Windows
 /// passes them through memory, so there it has the System V one, and the

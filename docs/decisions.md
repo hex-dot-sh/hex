@@ -15281,3 +15281,20 @@ dijawab D377 (`0.1.0-pre.1`).
   CoreFoundation (zlib, IOKit, C++ dengan pustaka standarnya) tidak bisa
   ditautkan di macOS. Perbaikannya sudah ada di branch `game-native` (D418).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D489. Putaran serangan 33: runtime dan jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 33?
+- **Jembatan ke crate Rust:**
+  1. Kode yang ditulis makro (`#[export]`, `#[record]`, `#[variant]`,
+     `#[opaque]`) tidak memakai nama polos lagi. Kode itu berada di dalam
+     crate pengguna, jadi `usize`, `panic!`, `as_mut_ptr()` atau `into_abi()`
+     bisa berarti milik crate itu, dan Rust yang aman lalu membaca memori
+     sebagai tipe lain. Sekarang semuanya lewat jalur `::hex_ffi::...`, juga
+     yang dari `std`, dan pemanggilan method menyebut trait atau tipenya.
+  2. `HexValue` dan `HexOpaque` menjadi `unsafe trait`: hanya makro yang
+     membuatnya, dan implementasi yang salah merusak memori.
+- **Belum dibuat:** `hex test` tidak menyebut test mana yang kehabisan stack di
+  dalam crate; yang tercetak hanya pesannya. Cara mencarinya sekarang: `-run`
+  dengan nama test.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

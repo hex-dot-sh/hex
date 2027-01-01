@@ -15,13 +15,13 @@ pub unsafe extern "C" fn hex_export_native_slugify(
     __hex_in0: *mut ::hex_ffi::Header,
 ) -> *mut ::hex_ffi::Header {
     const _: () = if <String as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("String", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     const _: () = if <String as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
-        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+        :: hex_ffi :: rt :: panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
     };
     const _: () = if <String as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("String", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
@@ -29,8 +29,8 @@ pub unsafe extern "C" fn hex_export_native_slugify(
         let __hex_result = slugify(__hex_arg0);
         <String as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
-        ::std::option::Option::Some(value) => value,
-        ::std::option::Option::None => unsafe { ::hex_ffi::placeholder() },
+        ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+        ::hex_ffi::rt::Option::None => unsafe { ::hex_ffi::placeholder() },
     }
 }
 
@@ -51,13 +51,13 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
     const _: () = if <Vec<u8> as ::hex_ffi::HexValue>::SHAPE
         != ::hex_ffi::shape("Vec", &[::hex_ffi::shape("u8", &[])])
     {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     const _: () = if <Vec<u8> as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
-        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+        :: hex_ffi :: rt :: panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
     };
     const _: () = if <u32 as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("u32", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     const _: () = if <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::SHAPE
         != ::hex_ffi::shape(
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
                 ::hex_ffi::shape("String", &[]),
             ],
         ) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
@@ -76,8 +76,8 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
         let __hex_result = resize_image(__hex_arg0, __hex_arg1);
         <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
-        ::std::option::Option::Some(value) => value,
-        ::std::option::Option::None => unsafe { ::hex_ffi::placeholder() },
+        ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+        ::hex_ffi::rt::Option::None => unsafe { ::hex_ffi::placeholder() },
     }
 }
 
@@ -92,16 +92,16 @@ pub fn len_of(title: &str) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_lenOf(__hex_in0: *mut ::hex_ffi::Header) -> i64 {
     const _: () = if <i64 as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("i64", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
-        let __hex_arg0: &str = unsafe { ::hex_ffi::str_of(&__hex_in0) };
+        let __hex_arg0: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&__hex_in0) };
         let __hex_result = len_of(__hex_arg0);
         <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
-        ::std::option::Option::Some(value) => value,
-        ::std::option::Option::None => unsafe { ::std::mem::zeroed() },
+        ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+        ::hex_ffi::rt::Option::None => unsafe { ::hex_ffi::rt::zeroed() },
     }
 }
 
@@ -122,15 +122,15 @@ pub unsafe extern "C" fn hex_export_native_first(
             "Option",
             &[::hex_ffi::shape("Vec", &[::hex_ffi::shape("String", &[])])],
         ) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     const _: () = if <Option<Vec<String>> as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
-        panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+        :: hex_ffi :: rt :: panic ! ("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
     };
     const _: () = if <Option<String> as ::hex_ffi::HexValue>::SHAPE
         != ::hex_ffi::shape("Option", &[::hex_ffi::shape("String", &[])])
     {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
@@ -139,8 +139,8 @@ pub unsafe extern "C" fn hex_export_native_first(
         let __hex_result = first(__hex_arg0);
         <Option<String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
-        ::std::option::Option::Some(value) => value,
-        ::std::option::Option::None => unsafe { ::hex_ffi::placeholder() },
+        ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+        ::hex_ffi::rt::Option::None => unsafe { ::hex_ffi::placeholder() },
     }
 }
 
@@ -155,15 +155,15 @@ pub fn ready() -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_ready() -> i32 {
     const _: () = if <i32 as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("i32", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
         let __hex_result = ready();
         <i32 as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
-        ::std::option::Option::Some(value) => value,
-        ::std::option::Option::None => unsafe { ::std::mem::zeroed() },
+        ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+        ::hex_ffi::rt::Option::None => unsafe { ::hex_ffi::rt::zeroed() },
     }
 }
 
@@ -178,24 +178,25 @@ pub fn hold() -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn hex_export_native_hold() -> i64 {
     const _: () = if <i64 as ::hex_ffi::HexValue>::SHAPE != ::hex_ffi::shape("i64", &[]) {
-        panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
+        :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate");
     };
     ::hex_ffi::ready();
-    let mut __hex_slot = ::std::mem::MaybeUninit::<i64>::uninit();
-    let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
+    let mut __hex_slot = ::hex_ffi::rt::MaybeUninit::<i64>::uninit();
+    let __hex_slot_ptr =
+        ::hex_ffi::rt::MaybeUninit::as_mut_ptr(&mut __hex_slot) as ::hex_ffi::rt::usize;
     let __hex_panicked = ::hex_ffi::guard_blocking(move || {
         let __hex_result = hold();
         let __hex_abi = <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result);
-        unsafe { (__hex_slot_ptr as *mut i64).write(__hex_abi) };
+        unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut i64, __hex_abi) };
     });
     if __hex_panicked {
-        unsafe { ::std::mem::zeroed() }
+        unsafe { ::hex_ffi::rt::zeroed() }
     } else {
-        unsafe { __hex_slot.assume_init() }
+        unsafe { ::hex_ffi::rt::MaybeUninit::assume_init(__hex_slot) }
     }
 }
 
 pub fn double(n: i128) -> i128 {
     n * 2
 }
-::hex_ffi::wide_abi! { # [doc = r" # Safety"] # [doc = r""] # [doc = r" Object arguments are live Hex values and stay owned by the caller."] # [doc = r" The caller owns the returned object."] # [allow (non_snake_case)] # [no_mangle] pub unsafe extern "C" fn hex_export_native_double (__hex_in0 : i128) -> i128 { const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; :: hex_ffi :: ready () ; match :: hex_ffi :: guard (|| { let __hex_arg0 = unsafe { < i128 as :: hex_ffi :: HexValue > :: from_abi (__hex_in0) } ; let __hex_result = double (__hex_arg0) ; < i128 as :: hex_ffi :: HexValue > :: into_abi (__hex_result) }) { :: std :: option :: Option :: Some (value) => value , :: std :: option :: Option :: None => unsafe { :: std :: mem :: zeroed () } , } } }
+::hex_ffi::wide_abi! { # [doc = r" # Safety"] # [doc = r""] # [doc = r" Object arguments are live Hex values and stay owned by the caller."] # [doc = r" The caller owns the returned object."] # [allow (non_snake_case)] # [no_mangle] pub unsafe extern "C" fn hex_export_native_double (__hex_in0 : i128) -> i128 { const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; :: hex_ffi :: ready () ; match :: hex_ffi :: guard (|| { let __hex_arg0 = unsafe { < i128 as :: hex_ffi :: HexValue > :: from_abi (__hex_in0) } ; let __hex_result = double (__hex_arg0) ; < i128 as :: hex_ffi :: HexValue > :: into_abi (__hex_result) }) { :: hex_ffi :: rt :: Option :: Some (__hex_abi) => __hex_abi , :: hex_ffi :: rt :: Option :: None => unsafe { :: hex_ffi :: rt :: zeroed () } , } } }

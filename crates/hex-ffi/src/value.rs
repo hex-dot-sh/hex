@@ -453,7 +453,12 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
     label = "take this by value, or mark the type `#[opaque]`",
     note = "only `&str` and `&T` for an `#[opaque]` type `T` are borrowed across the bridge"
 )]
-pub trait HexOpaque: Sized + Send + Sync {
+///
+/// # Safety
+///
+/// Only for the macro `#[opaque]` to implement: Hex code and the runtime
+/// read and release the value as its layout says.
+pub unsafe trait HexOpaque: Sized + Send + Sync {
     /// # Safety
     ///
     /// `value` holds a live Hex value of this type, which the caller keeps
@@ -478,7 +483,12 @@ pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
 ///
 /// Object values are copied. `from_abi` borrows a Hex value the caller
 /// still owns; `into_abi` gives back a new value the caller owns.
-pub trait HexValue: Sized {
+///
+/// # Safety
+///
+/// Only for the macros to implement: Hex code reads what `into_abi` and
+/// `write_elem` give as the Hex type that `SHAPE` stands for.
+pub unsafe trait HexValue: Sized {
     type Abi;
 
     /// `true` when [`Abi`](Self::Abi) is a pointer to a heap object.
@@ -564,7 +574,7 @@ pub const fn bytes_shape(found: u64, own: &str) -> u64 {
 
 macro_rules! number {
     ($ty:ty, $elem:expr, $slot:expr) => {
-        impl HexValue for $ty {
+        unsafe impl HexValue for $ty {
             type Abi = $ty;
             const SHAPE: u64 = shape(stringify!($ty), &[]);
             const OBJECT: bool = false;
@@ -603,7 +613,7 @@ number!(u128, 16, 16);
 number!(f32, 4, 8);
 number!(f64, 8, 8);
 
-impl HexValue for String {
+unsafe impl HexValue for String {
     type Abi = *mut Header;
     const SHAPE: u64 = shape("String", &[]);
     const OBJECT: bool = true;
@@ -646,7 +656,7 @@ fn without_much_room(mut data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-impl HexValue for Bytes {
+unsafe impl HexValue for Bytes {
     type Abi = *mut Header;
     const SHAPE: u64 = shape("Bytes", &[]);
     const OBJECT: bool = true;
@@ -677,7 +687,7 @@ impl HexValue for Bytes {
     }
 }
 
-impl<T: HexValue> HexValue for Vec<T> {
+unsafe impl<T: HexValue> HexValue for Vec<T> {
     const SHAPE: u64 = shape("Vec", &[T::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
@@ -721,7 +731,7 @@ impl<T: HexValue> HexValue for Vec<T> {
     }
 }
 
-impl<T: HexValue> HexValue for Option<T> {
+unsafe impl<T: HexValue> HexValue for Option<T> {
     const SHAPE: u64 = shape("Option", &[T::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
@@ -769,7 +779,7 @@ impl<T: HexValue> HexValue for Option<T> {
     }
 }
 
-impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
+unsafe impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
     const SHAPE: u64 = shape("Result", &[T::SHAPE, E::SHAPE]);
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE || E::HOLDS_OPAQUE;
     type Abi = *mut Header;

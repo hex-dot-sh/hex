@@ -76,11 +76,17 @@ fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
         #[allow(non_upper_case_globals)]
         #[doc(hidden)]
         #[no_mangle]
-        pub static #symbol: u8 = 0;
+        pub static #symbol: ::hex_ffi::rt::u8 = 0;
     }
 }
 
 /// Builds the C entry Hex calls for this function.
+///
+/// The code it writes takes nothing by a bare name, nor do the others: it is
+/// in the user's crate, where `usize` and `panic!` may be that crate's own,
+/// and so may a method of the name of one called here (D489). What it needs
+/// is in `hex_ffi` and its `rt`, and what is not a path to there is a name
+/// that starts with `__hex_`.
 ///
 /// The Hex name is lower camel case: `resize_image` becomes `resizeImage`.
 /// The symbol is `hex_export_<crate>_resizeImage`, where `<crate>` is the
@@ -206,23 +212,23 @@ fn expand_in(
                 // Borrowed, not copied: the caller keeps the string, and
                 // a short one lives in `#name` itself (D131).
                 binds.push(quote! {
-                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
+                    let #binding: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
+                    let #binding: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
                 call.push(quote!(#binding));
             }
             Abi::Bytes => {
                 binds.push(quote! {
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
+                    let #binding: &[::hex_ffi::rt::u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
+                    let #binding: &[::hex_ffi::rt::u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
                 call.push(quote!(#binding));
             }
@@ -234,7 +240,7 @@ fn expand_in(
                 binds.push(quote! {
                     let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
                     let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
@@ -246,13 +252,13 @@ fn expand_in(
                 // Hex keeps an opaque value; Rust only borrows it (D79).
                 checks.push(quote::quote_spanned! {ty_span(ty)=>
                     const _: () = if <#ty as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
-                        panic!("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+                        ::hex_ffi::rt::panic!("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
                     };
                 });
                 binds.push(quote! {
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
@@ -295,23 +301,24 @@ fn expand_in(
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
             quote!(unsafe { ::hex_ffi::placeholder() })
         }
-        Abi::Scalar => quote!(unsafe { ::std::mem::zeroed() }),
+        Abi::Scalar => quote!(unsafe { ::hex_ffi::rt::zeroed() }),
     };
     let body = if blocking {
         quote! {
             #(#raw_lets)*
-            let mut __hex_slot = ::std::mem::MaybeUninit::<#c_ret>::uninit();
-            let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
+            let mut __hex_slot = ::hex_ffi::rt::MaybeUninit::<#c_ret>::uninit();
+            let __hex_slot_ptr =
+                ::hex_ffi::rt::MaybeUninit::as_mut_ptr(&mut __hex_slot) as ::hex_ffi::rt::usize;
             let __hex_panicked = ::hex_ffi::guard_blocking(move || {
                 #(#blocking_binds)*
                 let __hex_result = #fn_name(#(#call),*);
                 let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
-                unsafe { (__hex_slot_ptr as *mut #c_ret).write(__hex_abi) };
+                unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut #c_ret, __hex_abi) };
             });
             if __hex_panicked {
                 #fallback
             } else {
-                unsafe { __hex_slot.assume_init() }
+                unsafe { ::hex_ffi::rt::MaybeUninit::assume_init(__hex_slot) }
             }
         }
     } else {
@@ -321,8 +328,8 @@ fn expand_in(
                 let __hex_result = #fn_name(#(#call),*);
                 <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
             }) {
-                ::std::option::Option::Some(value) => value,
-                ::std::option::Option::None => #fallback,
+                ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+                ::hex_ffi::rt::Option::None => #fallback,
             }
         }
     };
@@ -373,10 +380,10 @@ fn says_what_was_read(export: &str) -> Option<proc_macro2::TokenStream> {
         #[allow(non_upper_case_globals)]
         #[doc(hidden)]
         #[no_mangle]
-        pub static #mark: u8 = 0;
+        pub static #mark: ::hex_ffi::rt::u8 = 0;
 
         #[cfg(panic = "abort")]
-        ::std::compile_error!(
+        ::hex_ffi::rt::compile_error!(
             "this crate is built with `panic = \"abort\"`, by a flag such as `-C panic=abort` in \
              `RUSTFLAGS`, so a panic in it would end the whole program: Hex makes it a panic of the \
              task that called; build it without"
