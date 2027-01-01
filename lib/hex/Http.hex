@@ -107,6 +107,8 @@ pub module Body = {
   pub opaque type stream = {
     parts: Channel.receiver<bytes>,
     feeds: array<Shared.t<option<() => unit>>>,
+    // Goes out after the parts, if no feed panicked.
+    last: bytes,
   }
 
   /**
@@ -163,8 +165,12 @@ let feedStopped = "Http: the answer has ended"
 // Only a feed's panic fails the inner scope, and the closure that waits
 // for it unwinds with that panic, which the outer scope takes over the
 // stopper's.
+//
+// So that the parts ended does not say that they all came: `s.last`, which
+// does, is read only once every feed has stopped and none panicked (D494).
 let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): 'a => {
-  let read = (): 'a => {
+  // What `step` made of the parts, and whether it read them to the end.
+  let read = (): ('a, bool) => {
     let mut made = start
     let mut more = true
     while more {
@@ -174,17 +180,23 @@ let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): '
         made = next
         more = again
       }
-      | None => more = false
+      | None => return (made, true)
       }
     }
-    made
+    (made, false)
   }
   let (stop, stopped) = Channel.bounded(1)
+  let (tellWhole, whole) = Channel.bounded(1)
   let (made, failure) = Task.both(
     () => {
-      let made = read()
+      let (made, ended) = read()
       stop->Channel.send(())
-      made
+      if ended && Bytes.length(s.last) > 0 && Channel.receive(whole) == Some(()) {
+        let (made, _) = step(made, s.last)
+        made
+      } else {
+        made
+      }
     },
     () => {
       let ended = Task.isolate(() => Task.scope(outer => {
@@ -213,7 +225,10 @@ let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): '
       }
       switch ended {
       | Error({message}) if message != feedStopped => Some(message)
-      | _ => None
+      | _ => {
+        let _ = tellWhole->Channel.trySend(())
+        None
+      }
       }
     },
   )
@@ -4536,17 +4551,19 @@ pub module Cookie = {
 }
 
 
-// A stream of `parts`, with the feeds that run beside it (D199).
+// A stream of `parts`, with the feeds that run beside it (D199), and `last`
+// once they are all there.
 let streamed = (
   status: int,
   headers: array<(string, string)>,
   parts: Channel.receiver<bytes>,
   feeds: array<() => unit>,
+  last: bytes,
 ): response => {
   status,
   statusText: "",
   headers: headersOf(headers),
-  body: Body.Stream({parts, feeds: feeds->Array.map(f => Shared.make(Some(f)))}),
+  body: Body.Stream({parts, feeds: feeds->Array.map(f => Shared.make(Some(f))), last}),
   url: "",
   redirected: false,
 }
@@ -4583,7 +4600,7 @@ pub let stream = (
   | Some(f) => [f]
   | None => []
   }
-  streamed(status->Option.getOr(200), headers, ch, feeds)
+  streamed(status->Option.getOr(200), headers, ch, feeds, Bytes.alloc(0))
 }
 
 // The text of a request's header, the first of its name.
@@ -4874,7 +4891,7 @@ pub let sse = (
     ("cache-control", "no-cache"),
     ("x-accel-buffering", "no"),
   ]
-  streamed(200, headers, parts, feeds)
+  streamed(200, headers, parts, feeds, Bytes.alloc(0))
 }
 
 /** Parts of a `multipart/mixed` answer, for htmx 4's `hx-multipart` (D199). */
@@ -5088,7 +5105,6 @@ pub let multipart = (ch: Channel.receiver<response>, ~feed: option<() => unit>=?
     for res in ch {
       tx->Channel.send(Multipart.encode(boundary, res))
     }
-    tx->Channel.send(Bytes.fromString(`--${boundary}--\u{d}\n`))
   }
   let feeds = switch feed {
   | Some(f) => [f, pipe]
@@ -5099,7 +5115,8 @@ pub let multipart = (ch: Channel.receiver<response>, ~feed: option<() => unit>=?
     ("cache-control", "no-cache"),
     ("x-accel-buffering", "no"),
   ]
-  streamed(200, headers, parts, feeds)
+  // Who reads the mark that ends the parts has them all.
+  streamed(200, headers, parts, feeds, Bytes.fromString(`--${boundary}--\u{d}\n`))
 }
 
 // Whether `value`, a list of tokens split by commas as `connection` and

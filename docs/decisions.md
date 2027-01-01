@@ -15469,4 +15469,8 @@ dijawab D377 (`0.1.0-pre.1`).
      server juga menunggu klien itu menerima semuanya. Dulu ia langsung
      diputus, dan di macOS bisa kehilangan potongan terakhir atau kabar bahwa
      jawabannya terpotong.
+  2. Tanda penutup jawaban `Http.multipart` dikirim setelah semua feed
+     berhenti dan tidak ada yang panic. Dulu feed yang panic sering tetap
+     diikuti tanda itu (393 dari 500), karena ia melepas channel-nya lebih
+     dulu. Koneksinya memang tetap diputus.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -935,6 +935,12 @@ pub fn hex_net_set_keep_alive(socket: &Arc<Socket>, on: bool, delay_ns: i64) {
 /// How the last `Net`, `Dns` or `Dgram` call went.
 #[abi]
 pub fn hex_net_status() -> i64 {
+    status()
+}
+
+/// Not inlined, as [`set_last`] is not: `Http.fetch` asks after a wait.
+#[inline(never)]
+fn status() -> i64 {
     LAST.with(|l| l.borrow().0)
 }
 

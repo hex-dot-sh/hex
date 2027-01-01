@@ -17588,6 +17588,56 @@ fn server_sent_events_over_the_wire() {
 }
 
 #[test]
+fn parts_that_were_cut_short_have_no_closing_mark() {
+    // Attack round 36 (D494): a feed that panics lets go of its sender first,
+    // and the answer got the mark that says that all parts are there, before
+    // its connection was broken.
+    let served = Served::start(
+        "cutparts",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let some = (parts: int, ~cut: bool): Http.response => {
+    let (tx, rx) = Channel.bounded(1)
+    Http.multipart(rx, ~feed=() => {
+      for i in 1 to parts { tx->Channel.send(Http.text(`${i}`)) }
+      if cut { panic("the rest is lost") }
+    })
+  }
+  let app: Http.router<string> = Http.router()
+    ->Http.get("/none", _ => Ok(some(0, ~cut=true)))
+    ->Http.get("/two", _ => Ok(some(2, ~cut=true)))
+    ->Http.get("/whole", _ => Ok(some(2, ~cut=false)))
+    ->Http.get("/empty", _ => Ok(some(0, ~cut=false)))
+  let read = (~cut: bool): string =>
+    Task.isolate(() => some(2, ~cut)->Http.Multipart.parts(~count=9)->Array.map(Http.Response.text))
+      ->Result.map(parts => `${parts}`)
+      ->Result.getOr("a panic")
+  Console.log(`listening, ${read(~cut=false)}, ${read(~cut=true)}`)
+  try Http.serve(app, ~port)
+  Ok()
+}
+"#,
+    );
+    let marks = |path: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+        let answer = Reading::open(served.port, &request).rest();
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        let ended = answer.ends_with("0\r\n\r\n");
+        (ended, answer.matches("--\r\n").count())
+    };
+    for _ in 0..60 {
+        assert_eq!(marks("/none"), (false, 0));
+        assert_eq!(marks("/two"), (false, 0));
+        assert_eq!(marks("/whole"), (true, 1));
+        assert_eq!(marks("/empty"), (true, 1));
+    }
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert_eq!(stopped.stdout, "listening, [\"1\", \"2\"], a panic\n");
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+}
+
+#[test]
 fn a_stream_to_an_http_1_0_client_comes_as_it_is_made() {
     // Attack round 34 (D490): it was gathered until it ended, so an endless
     // one took all memory, and went on once the client had left. The end of
