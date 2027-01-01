@@ -385,6 +385,14 @@ fn budget() -> i64 {
     unsafe { (*header).budget.load(Ordering::Relaxed) }
 }
 
+/// Spends the budget of the running task, as rounds of a loop do.
+fn spend() {
+    let marker = 0u8;
+    let header = header_of(&marker as *const u8 as usize);
+    // SAFETY: as in `budget`.
+    unsafe { (*header).budget.store(-BUDGET, Ordering::Relaxed) };
+}
+
 #[test]
 fn a_turn_ends_though_its_rounds_became_slow() {
     // Attack round 24 (D480): the clock was read only between two pieces of
@@ -542,6 +550,103 @@ fn what_a_worker_gives_away_does_not_go_before_what_is_woken() {
     .unwrap();
     let longest = longest.load(Ordering::Relaxed);
     assert!(longest < 800, "slept for {longest} ms");
+}
+
+#[test]
+fn woken_tasks_with_long_steps_each_have_their_turn() {
+    // Attack round 27 (D483): a worker took several of the woken tasks at
+    // once, and while the first was in a long step all the others were put
+    // behind those that had been woken since, again and again: of 50 tasks
+    // some ran once in a minute, and others 64 times.
+    let counts: Vec<_> = (0..20).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let all = counts.clone();
+    run(1, move || {
+        let end = Instant::now() + Duration::from_secs(3);
+        for count in &all {
+            let count = count.clone();
+            spawn(move || {
+                while Instant::now() < end {
+                    hex_runtime::reactor::sleep(Duration::from_millis(1));
+                    busy(Duration::from_millis(30));
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    // About 5 times each.
+    let counts: Vec<_> = (counts.iter().map(|n| n.load(Ordering::Relaxed))).collect();
+    let (fewest, most) = (counts.iter().min(), counts.iter().max());
+    assert!(most <= fewest.map(|n| n + 2).as_ref(), "{counts:?}");
+}
+
+#[test]
+fn a_woken_task_whose_turn_ends_goes_on_before_new_ones() {
+    // Attack round 27 (D483): a task that another had woken stood among the
+    // new tasks of its worker, and when its budget was spent it went on behind
+    // all of them, thousands when the worker had given them away.
+    let (rounds, longest) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicU64::new(0)));
+    let (count, seen) = (rounds.clone(), longest.clone());
+    run(1, move || {
+        let over = Arc::new(AtomicBool::new(false));
+        let ended = Arc::new(AtomicBool::new(false));
+        let woken: Arc<Mutex<Vec<(Waker, Instant)>>> = Arc::default();
+        let receivers: Arc<Mutex<Vec<Waker>>> = Arc::default();
+        for i in 0..8 {
+            let (ended, count, seen) = (ended.clone(), count.clone(), seen.clone());
+            let (woken, receivers) = (woken.clone(), receivers.clone());
+            spawn(move || {
+                receivers.lock().unwrap().push(Waker::current().unwrap());
+                while !ended.load(Ordering::Relaxed) {
+                    park();
+                    let Some((_, since)) = woken.lock().unwrap().get(i).copied() else {
+                        continue;
+                    };
+                    spend();
+                    hex_preempt();
+                    seen.fetch_max(since.elapsed().as_millis() as u64, Ordering::Relaxed);
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+                // Not before the task below is done with the waker.
+                drop(receivers.lock().unwrap());
+            })
+            .unwrap();
+        }
+        let ends = over.clone();
+        spawn(move || {
+            while !ends.load(Ordering::Relaxed) {
+                hex_runtime::reactor::sleep(Duration::from_millis(5));
+                let now = Instant::now();
+                let all: Vec<_> = (receivers.lock().unwrap().iter().map(|w| (*w, now))).collect();
+                *woken.lock().unwrap() = all.clone();
+                for (waker, _) in all {
+                    waker.wake();
+                }
+            }
+            let all = receivers.lock().unwrap();
+            ended.store(true, Ordering::Relaxed);
+            for waker in all.iter() {
+                waker.wake();
+            }
+        })
+        .unwrap();
+        let left = Arc::new(AtomicUsize::new(100));
+        for _ in 0..100 {
+            let (left, over) = (left.clone(), over.clone());
+            spawn(move || {
+                busy(Duration::from_millis(30));
+                if left.fetch_sub(1, Ordering::Relaxed) == 1 {
+                    over.store(true, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        }
+    })
+    .unwrap();
+    assert!(rounds.load(Ordering::Relaxed) > 0);
+    let longest = longest.load(Ordering::Relaxed);
+    assert!(longest < 1000, "after {longest} ms");
 }
 
 #[test]

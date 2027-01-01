@@ -712,6 +712,7 @@ impl Cx<'_> {
             table: table.name.clone(),
             action: Action::Insert(columns),
             filters: Vec::new(),
+            by_key: None,
             returning: Some(table_select(table).row),
         }))
     }
@@ -749,8 +750,16 @@ impl Cx<'_> {
         } else {
             Action::Update(self.sets(&args[1], table, &rows)?)
         };
-        let filters = if plain {
-            source.filters
+        let whole = match &action {
+            Action::Update(sets) => sets.iter().any(|(name, _)| is_in_a_key(table, name)),
+            _ => true,
+        };
+        let (filters, by_key) = if plain {
+            let many =
+                matches!(action, Action::Update(_)) && !finds_one_row(table, &source.filters);
+            let by_key = (key_of(table).filter(|_| many))
+                .map(|key| chosen_by_key(table, &key, source.clone(), whole));
+            (source.filters, by_key)
         } else {
             let Some(key) = key_of(table) else {
                 return Err(self.report(
@@ -773,40 +782,13 @@ impl Cx<'_> {
                     ),
                 ));
             };
-            // The key, as the select of `q` names it: its columns, or their
-            // paths when the select is inside another.
-            let leaves = source.row.leaves();
-            let row: Vec<Row> = (key.iter())
-                .map(|column| {
-                    // A leaf for each column, in their order.
-                    (table.columns.iter().zip(&leaves))
-                        .find(|(c, _)| c.name == column.name)
-                        .map(|(_, (_, expr, kind))| Row::Leaf((*expr).clone(), (*kind).clone()))
-                        .expect("the row of a table has its key")
-                })
-                .collect();
-            let row = match <[Row; 1]>::try_from(row) {
-                Ok([one]) => one,
-                Err(several) => Row::Tuple(several),
-            };
-            let select = Select {
-                row,
-                hidden: Vec::new(),
-                ..source
-            };
-            vec![Expr::In {
-                values: key.iter().map(|c| Expr::Column(c.name.clone())).collect(),
-                select: Box::new(select),
-                whole: match &action {
-                    Action::Update(sets) => sets.iter().any(|(name, _)| is_in_a_key(table, name)),
-                    _ => true,
-                },
-            }]
+            (vec![chosen_by_key(table, &key, source, whole)], None)
         };
         Ok(Query::Write(Write {
             table: table.name.clone(),
             action,
             filters,
+            by_key,
             returning: Some(rows),
         }))
     }
@@ -1343,20 +1325,28 @@ fn not_by_key(at: NodeId, table: &Table, params: &[(String, crate::reflect::Type
 
 /// Whether `expr` reads a column of the join `alias`.
 fn mentions(expr: &Expr, alias: &str) -> bool {
+    reads(
+        expr,
+        &|e| matches!(e, Expr::Joined { alias: a, .. } if a == alias),
+    )
+}
+
+/// Whether `is` is true of a column that `expr` reads.
+fn reads(expr: &Expr, is: &dyn Fn(&Expr) -> bool) -> bool {
     match expr {
-        Expr::Joined { alias: a, .. } => a == alias,
-        Expr::Column(_) | Expr::Param(..) | Expr::Literal(_) | Expr::Null | Expr::CountAll => false,
+        Expr::Joined { .. } | Expr::Column(_) => is(expr),
+        Expr::Param(..) | Expr::Literal(_) | Expr::Null | Expr::CountAll => false,
         Expr::Unary(_, e)
         | Expr::IsNull { value: e, .. }
         | Expr::AtLeastZero(e)
         | Expr::UuidText(e)
         | Expr::AsUuid(e)
         | Expr::ToUuid(e)
-        | Expr::Rank { value: e, .. } => mentions(e, alias),
-        Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => mentions(a, alias) || mentions(b, alias),
-        Expr::Func { args, .. } => args.iter().any(|a| mentions(a, alias)),
-        // A select of its own: its columns are not the join's.
-        Expr::In { values, .. } => values.iter().any(|v| mentions(v, alias)),
+        | Expr::Rank { value: e, .. } => reads(e, is),
+        Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => reads(a, is) || reads(b, is),
+        Expr::Func { args, .. } => args.iter().any(|a| reads(a, is)),
+        // A select of its own: its columns are not those of `expr`.
+        Expr::In { values, .. } => values.iter().any(|v| reads(v, is)),
     }
 }
 
@@ -1443,6 +1433,81 @@ fn key_of(table: &Table) -> Option<Vec<&Column>> {
     (key.columns.iter())
         .map(|name| table.columns.iter().find(|c| &c.name == name))
         .collect()
+}
+
+/// The rows of `table` that `source` chooses, by their `key`. `whole` as in
+/// [`Expr::In`].
+fn chosen_by_key(table: &Table, key: &[&Column], source: Select, whole: bool) -> Expr {
+    // The key, as `source` names it: its columns, or their paths when the
+    // select is inside another.
+    let leaves = source.row.leaves();
+    let row: Vec<Row> = (key.iter())
+        .map(|column| {
+            // A leaf for each column, in their order.
+            (table.columns.iter().zip(&leaves))
+                .find(|(c, _)| c.name == column.name)
+                .map(|(_, (_, expr, kind))| Row::Leaf((*expr).clone(), (*kind).clone()))
+                .expect("the row of a table has its key")
+        })
+        .collect();
+    let row = match <[Row; 1]>::try_from(row) {
+        Ok([one]) => one,
+        Err(several) => Row::Tuple(several),
+    };
+    let limited = source.limit.is_some();
+    let plain = matches!(source.from, From::Table(_)) && source.order.is_empty();
+    let indexed = limited && plain && names_an_index(table, &source.filters);
+    let select = Select {
+        row,
+        hidden: Vec::new(),
+        ..source
+    };
+    Expr::In {
+        values: key.iter().map(|c| Expr::Column(c.name.clone())).collect(),
+        select: Box::new(select),
+        whole,
+        indexed,
+    }
+}
+
+/// Whether `filters`, all of which hold, leave one row of `table` at most: a
+/// key of it equals a value that is the same for every row.
+fn finds_one_row(table: &Table, filters: &[Expr]) -> bool {
+    fn equal<'e>(expr: &'e Expr, found: &mut Vec<&'e str>) {
+        match expr {
+            Expr::Binary(BinaryOp::And, a, b) => {
+                equal(a, found);
+                equal(b, found);
+            }
+            Expr::Binary(BinaryOp::Eq, a, b) => match (&**a, &**b) {
+                (Expr::Column(name), value) | (value, Expr::Column(name))
+                    if matches!(value, Expr::Param(..)) || value.is_literal() =>
+                {
+                    found.push(name);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    filters.iter().for_each(|f| equal(f, &mut found));
+    let has = |name: &String| found.contains(&name.as_str());
+    (table.columns.iter()).any(|c| (c.primary || c.unique) && has(&c.name))
+        || table.unique_keys.iter().any(|k| k.columns.iter().all(has))
+}
+
+/// Whether `filters` name a column that an index of `table` begins with, other
+/// than that of the key its writes sort by ([`key_of`]).
+fn names_an_index(table: &Table, filters: &[Expr]) -> bool {
+    let sorted = key_of(table).and_then(|key| Some(key.first()?.name.clone()));
+    let first = (table.indexes.iter().chain(&table.unique_keys))
+        .filter_map(|index| index.columns.first())
+        .chain((table.columns.iter()).filter(|c| c.unique).map(|c| &c.name));
+    (first.filter(|name| Some(*name) != sorted.as_ref())).any(|name| {
+        let named = |e: &Expr| matches!(e, Expr::Column(c) if c == name);
+        filters.iter().any(|f| reads(f, &named))
+    })
 }
 
 /// Whether the column `name` of `table` is one, or one of those, that finds

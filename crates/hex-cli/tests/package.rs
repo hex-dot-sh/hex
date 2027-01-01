@@ -4279,6 +4279,130 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn postgres_statements_end_with_their_task() {
+    // Attack round 27 (D483): a statement whose task ran out of time went on
+    // at the server, on a connection that the pool no longer counted: the
+    // server had more of them than `max`, and what they wrote came later.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-stopped");
+    let main = r#"let numbers = (db: Postgres.t, sql: string): result<array<array<Sql.value>>, Sql.sqlError> =>
+  db->Sql.execute(sql, [])->Result.map(rs => rs.rows)
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let side = try Postgres.connect(`${url}?max=1`)
+  let db = try Postgres.connect(`${url}?max=3`)
+  try side->Sql.executeMultiple(`drop table if exists stopped;
+    create table stopped (id bigint primary key, n bigint not null);
+    insert into stopped values (1, 0), (2, 0), (3, 0)`)
+  let busy = `select count(*) from pg_stat_activity where datname = current_database()
+    and state = 'active' and query like 'update stopped%'`
+  // What still runs at the server a moment later.
+  let left = (): result<int, Sql.sqlError> => {
+    let mut n = 1
+    let mut tries = 0
+    while n > 0 && tries < 50 {
+      if tries > 0 { Task.sleep(~ms=20) }
+      n = switch try side->numbers(busy) {
+      | [[Sql.Int(n)]] => n
+      | _ => -1
+      }
+      tries = tries + 1
+    }
+    Ok(n)
+  }
+  let add = (id: int) => `update stopped set n = n + 1 where id = ${id}`
+  let held = db->Sql.transaction(tx => {
+    let _ = try tx->Sql.execute("update stopped set n = 100 where id = 1", [])
+    // Each waits for the row, alone, then as the second of a transaction.
+    let late = Array.fromInitializer(8, _ =>
+      Task.timeout(~ms=40, () => db->Sql.execute(add(1), []))->Result.isError
+    )
+    let inOne = Array.fromInitializer(4, _ =>
+      Task.timeout(~ms=40, () => db->Sql.transaction(tx => {
+        let _ = try tx->Sql.execute(add(2), [])
+        tx->Sql.execute(add(1), [])
+      }))->Result.isError
+    )
+    // Stopped inside one, which then cannot go on.
+    let after = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(add(3), [])
+      let stopped = Task.timeout(~ms=40, () => tx->Sql.execute(add(1), []))->Result.isError
+      Console.log(stopped)
+      tx->Sql.execute(add(3), [])
+    })
+    Console.log(after)
+    Console.log(`${late->Array.every(l => l)} ${inOne->Array.every(l => l)}`)
+    Console.log(`${try left()} at the server`)
+    Ok()
+  })
+  Console.log(held)
+  Task.sleep(~ms=100)
+  Console.log(try side->numbers("select id, n from stopped order by id"))
+  // The pool has all its places again.
+  Console.log([1, 2, 3]->Task.map(i => db->numbers(`select ${i}::int from pg_sleep(0.05)`)))
+  side->Sql.executeMultiple("drop table stopped")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_updates_lock_in_one_order() {
+    // Attack round 27 (D483): an `update` of many rows locked them as it
+    // found them, so of two that ran at once each could hold a row that the
+    // other waited for. Here the last row in the table is the first by its
+    // key: while the `update` waits for it, it holds no other.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-order");
+    let main = r#"@deriving(Query.Table)
+@name("ordered")
+type item = {@primary id: int, kind: string, n: int}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  try db->Sql.executeMultiple(`drop table if exists ordered;
+    create table ordered (id bigint primary key, kind text collate "C" not null, n bigint not null);
+    insert into ordered select 501 - i, 'a', 0 from generate_series(1, 500) as i`)
+  let add = ordered->Query.filter(r => r.kind == "a")->Query.update(r => {...r, n: r.n + 1})
+  Task.scope(s => {
+    let held = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute("update ordered set n = 10 where id = 1", [])
+      s->Task.spawn(() => Console.log(db->Query.run(add)))
+      Task.sleep(~ms=300)
+      let free = try tx->Sql.execute("select count(*) from (select from ordered for update skip locked) as free", [])
+      Ok(free.rows)
+    })
+    Console.log(held)
+  })
+  // All of them at once, each from what the one before it left.
+  Task.scope(s => for _ in 1 to 6 {
+    s->Task.spawn(() => for _ in 1 to 10 {
+      switch db->Query.run(add) {
+      | Ok(500) => ()
+      | other => Console.log(other)
+      }
+    })
+  })
+  let sums = try db->Sql.execute("select n, count(*) from ordered group by n order by n", [])
+  Console.log(sums.rows)
+  db->Sql.executeMultiple("drop table ordered")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_writes_alone_run_again() {
     // Attack round 26 (D482): Postgres ended one of two writes that waited
     // for each other, and a program that ran it alone, outside a

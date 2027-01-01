@@ -14947,3 +14947,50 @@ dijawab D377 (`0.1.0-pre.1`).
     sekitar 4 detik, dan query dengan 400 langkah `Query.filter` ditolak
     SQLite.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D483. Putaran serangan 27: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 27
+  sebelum dihentikan di tengah jalan? Nomor 1 sampai 4 berasal dari perbaikan
+  putaran sebelumnya; nomor 5 sudah lama ada.
+- **Runtime:**
+  1. Task yang dibangunkan dan task baru sekarang punya antrean sendiri di
+     tiap worker, dan worker mengambil satu task bergantian dari antreannya
+     sendiri dan dari antrean bersama. Dulu sekelompok task yang langkahnya
+     panjang bisa menahan yang lain sampai 17 detik. Sekarang paling lama satu
+     giliran semua task yang siap.
+  2. Task yang sudah dibangunkan lalu kehabisan jatah giliran tetap di
+     antrean yang dibangunkan. Dulu ia pindah ke belakang semua task baru, dan
+     menunggu 6 detik di samping banyak hash kata sandi; sekarang 0,08 detik.
+- **Database (Postgres):**
+  3. `update` dan `delete` sesudah `take` tanpa `sortBy` tidak lagi diurutkan
+     menurut kunci kalau filternya menyebut kolom yang punya index. Urutan
+     dari D482 membuat Postgres membaca seluruh tabel menurut kunci: di
+     tabel berisi banyak job yang sudah selesai, hanya 297 pengecekan antrean
+     yang jalan dalam 4 detik, sekarang 163.266.
+  4. `update` dengan filter saja, yang bisa mengubah lebih dari satu baris,
+     mengunci barisnya menurut kunci tabel. Dua `update` besar yang jalan
+     bersamaan dulu saling menunggu, dihentikan Postgres, dan diulang: sampai
+     20 detik. Sekarang mereka bergantian, paling lama 0,6 detik. `update`
+     yang mencari satu baris lewat kunci tidak berubah, begitu juga tabel
+     tanpa kunci dan `delete` tanpa `take`, yang untuk itu butuh hak `update`.
+  5. Pernyataan yang dihentikan (`Task.timeout`, atau task-nya dibatalkan)
+     dibatalkan juga di server, lewat permintaan batal milik Postgres, sebelum
+     tempatnya di pool dibuka lagi. Dulu server tetap menjalankannya: ia
+     menulis sesudah program mengira batal, dan jumlah koneksinya melewati
+     `max`. Permintaan itu dikirim task yang tidak ikut dibatalkan
+     (`Task.apart`, hanya untuk stdlib), paling lama 5 detik.
+- **Ditemukan di samping itu:** `scripts/postgres.sh` menyebut testnya satu per
+  satu, sehingga test Postgres dari D480 sampai D482 belum pernah jalan di CI.
+  Sekarang ikut.
+- **Batas yang diketahui:**
+  - `update` yang mengubah banyak baris lebih lambat di Postgres: 6 sampai
+    60 persen untuk 75.000 baris, 45 sampai 70 persen untuk 300.000. Yang
+    kecil 0,087 ms, dulu 0,077 ms.
+  - Tulisan dengan `take` yang barisnya ditemukan lewat index, sementara yang
+    lain mengubah kolom index itu, sesekali bisa saling menunggu satu detik
+    lalu diulang.
+  - `update` banyak baris lewat view butuh view yang barisnya bisa dikunci.
+  - Kalau server tidak bisa dihubungi, tempat koneksi yang dihentikan baru
+    bebas sesudah 5 detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -167,7 +167,8 @@ fn a_long_call_leaves_no_task_in_its_worker() {
             crate::task::call_on_worker(Box::new(move || {
                 here.lock().unwrap().take().unwrap().wake();
                 elsewhere(move || look_once(&shared, 0)).join().unwrap();
-                assert_eq!(left.stealers[0].len(), 0);
+                assert_eq!(left.stealers[0].woken.len(), 0);
+                assert_eq!(left.stealers[0].new.len(), 0);
                 assert!(left.slots[0].next.load(Ordering::Acquire).is_null());
             }));
             while ran.load(Ordering::Relaxed) < 2 {

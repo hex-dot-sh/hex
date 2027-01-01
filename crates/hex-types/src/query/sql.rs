@@ -405,7 +405,10 @@ impl<'d> Writer<'d> {
             }
             Action::Delete => format!("delete from {table}"),
         };
-        sql.push_str(&self.filters(&write.filters)?);
+        sql.push_str(&match &write.by_key {
+            Some(rows) if self.d.locks_chosen() => self.filters(std::slice::from_ref(rows))?,
+            _ => self.filters(&write.filters)?,
+        });
         if let Some(row) = &write.returning {
             let mut columns = Vec::new();
             for (_, expr, kind) in row.leaves() {
@@ -586,6 +589,7 @@ impl<'d> Writer<'d> {
                 values,
                 select,
                 whole,
+                indexed,
             } => {
                 let written = (values.iter())
                     .map(|v| self.operand(v))
@@ -598,7 +602,7 @@ impl<'d> Writer<'d> {
                 // The select's own columns, not those of the query around
                 // it: a write has no joins, so they are plain.
                 let before = self.source.replace(None);
-                let inner = if self.d.locks_chosen() {
+                let inner = if self.d.locks_chosen() && !indexed {
                     self.select_key(&with_one_order(select, values))
                 } else {
                     self.select_key(select)
@@ -616,6 +620,13 @@ impl<'d> Writer<'d> {
 /// a scan has no order of its own, as Postgres begins that of a large table
 /// where another scan of it is, and a row that was written since is in
 /// another place (D482).
+///
+/// Not for a limit whose filters have an index: Postgres then may go through
+/// the whole table in the order of the key, as it takes the rows it looks for
+/// to be spread evenly over it, though the jobs that are still to be done are
+/// at its end. It finds them in the order of the index, which is one too, as
+/// long as no other write moves them; one of two that wait for each other
+/// then is run again (D483).
 fn with_one_order(select: &Select, keys: &[Expr]) -> Select {
     let mut select = select.clone();
     let mut read = &mut select;

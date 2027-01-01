@@ -150,12 +150,6 @@ impl Turn {
         }
     }
 
-    /// Whether the task, which is in a queue, was woken: it has run, and did
-    /// not only let others run.
-    pub(crate) fn was_woken(&self) -> bool {
-        self.since != 0 && !self.goes_on
-    }
-
     /// The turn is over at `now`, and the task goes on in another: gives how
     /// long it has run since it last waited.
     pub(crate) fn goes_on_later(&mut self, now: u64) -> u64 {

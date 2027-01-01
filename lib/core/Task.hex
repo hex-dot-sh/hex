@@ -199,6 +199,16 @@ pub let isolate = (f: () => 'a): result<'a, panic> => {
 @onTask(0)
 pub(package) let steady = (f: () => 'a): 'a => value(runSteady(() => Done(f())))
 
+// Starts `f` on a task of its own, in no scope: nothing waits for it but the
+// end of the program, and it goes on when the task that started it is
+// cancelled. It is for what a cancelled task leaves to be done elsewhere, as
+// `undo` below may not wait, and does not take longer than a few seconds.
+// When no task can start, `f` does not run.
+@onTask(0)
+pub(package) let apart = (f: () => unit): unit => {
+  let _ = spawnRaw(0, () => Done(f()))
+}
+
 // What `f` returns. When `f` panics, or its task is cancelled, `undo` runs
 // first, then the unwinding goes on: it gives back what the caller took
 // for `f`. A cancelled task goes on to run `undo`, which should not wait: a

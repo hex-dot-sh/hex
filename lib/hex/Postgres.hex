@@ -196,6 +196,13 @@ module Wire = {
     out
   }
 
+  /**
+  Asks the server, on a connection of its own, to end the statement of the
+  connection that got `key` as it signed in.
+  */
+  pub let cancelRequest = (key: bytes): bytes =>
+    Bytes.concat([int32(Bytes.length(key) + 8), int32(80877102), key])
+
   /** Asks the server whether it speaks TLS; it answers one byte. */
   pub let sslRequest = (): bytes => Bytes.concat([int32(8), int32(80877103)])
 
@@ -759,6 +766,11 @@ module Connection = {
   // Another program may change a column's type since, so a statement is
   // prepared again when it fails as if that was so, and after a minute: a
   // number would go on being rounded to the type the column had (D480).
+  //
+  // The server does not see that the task of a statement was cancelled, or ran
+  // out of time: it would go on with it, or wait on for a lock, and write, on
+  // a connection that the pool no longer counts. So it is asked to end it
+  // (D483).
 
   /** A column of a statement's rows. */
   pub type column = {name: string, oid: int}
@@ -787,6 +799,12 @@ module Connection = {
     // one connection of the server to several clients, and a statement that
     // another one prepared under the same name would run (D481).
     names: string,
+    // Whether a statement was sent whose answer has not come to its end.
+    asked: Shared.t<bool>,
+    // Where the server is, and what ends a statement of this connection there.
+    server: Config.t,
+    address: string,
+    key: bytes,
   }
 
   /** What a statement gave. */
@@ -836,6 +854,9 @@ module Connection = {
       let _ = conn.block->Shared.update(_ => block)
     }
   }
+
+  // How long `cancel` tries, in milliseconds.
+  let patience = 5000
 
   // How many statements a connection keeps prepared; past that, a statement
   // is prepared unnamed each time it runs.
@@ -921,8 +942,13 @@ module Connection = {
   let unproved = (): Sql.sqlError =>
     Sql.Connection("the server could not prove it knows the password")
 
-  let signIn = (c: Config.t): result<t, Sql.sqlError> => {
-    let net = switch Net.connect(~host=c.host, ~port=c.port) {
+  // A stream to the server at `address`, which is that of `c.host` or the name
+  // itself.
+  let opened = (
+    c: Config.t,
+    address: string,
+  ): result<(Net.socket, Wire.stream), Sql.sqlError> => {
+    let net = switch Net.connect(~host=address, ~port=c.port) {
     | Ok(s) => s
     | Error(e) =>
       return Error(
@@ -932,10 +958,16 @@ module Connection = {
       )
     }
     net->Net.Socket.setNoDelay(true)
-    let stream = switch c.tls {
-    | Config.Off => Wire.Plain(net)
-    | _ => try secured(net, c)
+    switch c.tls {
+    | Config.Off => Ok((net, Wire.Plain(net)))
+    | _ => Ok((net, try secured(net, c)))
     }
+  }
+
+  let signIn = (c: Config.t): result<t, Sql.sqlError> => {
+    let (net, stream) = try opened(c, c.host)
+    // A name may be that of several servers.
+    let address = Net.Socket.remoteAddress(net).address
     let mut params = [
       ("user", c.user),
       ("database", c.database),
@@ -953,6 +985,7 @@ module Connection = {
     let mut proof = None
     let mut proved = false
     let mut ready = false
+    let mut key = Bytes.alloc(0)
     while !ready {
       let (kind, body, after) = try io(Wire.next(box))
       box = after
@@ -1008,6 +1041,8 @@ module Connection = {
       } else if kind == 69 {
         Wire.end(stream)
         return Error(Wire.failure(body))
+      } else if kind == 75 {
+        key = body
       } else if kind == 90 {
         ready = true
       }
@@ -1020,6 +1055,10 @@ module Connection = {
         statements: Shared.make(Map.make()),
         made: Shared.make(0),
         names: `s${Crypto.randomBytes(8)->Bytes.toHex}_`,
+        asked: Shared.make(false),
+        server: c,
+        address,
+        key,
       },
     )
   }
@@ -1036,6 +1075,38 @@ module Connection = {
         ),
       )
     }
+  }
+
+  // What `f` gives, which sends a statement and reads its answer to the end.
+  // When its task is cancelled in it, `asked` stays `true`.
+  let asking = (
+    conn: t,
+    f: () => result<'a, Sql.sqlError>,
+  ): result<'a, Sql.sqlError> => {
+    let _ = conn.asked->Shared.update(_ => true)
+    let answer = f()
+    let _ = conn.asked->Shared.update(_ => false)
+    answer
+  }
+
+  /** Whether the server may still run a statement of the connection. */
+  pub let isAsked = (conn: t): bool =>
+    conn.asked->Shared.get && Bytes.length(conn.key) > 0
+
+  /**
+  Asks the server to end the statement it runs for the connection, and waits
+  until it has passed that on: it closes the stream then.
+  */
+  pub let cancel = (conn: t): unit => {
+    let _ = Task.timeout(~ms=patience, () =>
+      switch opened(conn.server, conn.address) {
+      | Ok((_, stream)) => {
+        let _ = Wire.write(stream, Wire.cancelRequest(conn.key))
+        let _ = Wire.read(stream)
+        Wire.end(stream)
+      }
+      | Error(_) => ()
+      })
   }
 
   /** Says goodbye and closes the stream. */
@@ -1326,9 +1397,11 @@ module Connection = {
         | Some(at) => Time.since(at) < life
         | None => false
         })
-      switch conn->attempt(sql, args, key, types, known, cached) {
+      let attempt = cached =>
+        conn->asking(() => conn->attempt(sql, args, key, types, known, cached))
+      switch attempt(cached) {
       | Error(e) if outside && Option.isSome(cached) && stale(e) =>
-        conn->attempt(sql, args, key, types, known, None)
+        attempt(None)
       | answer => answer
       }
     }
@@ -1342,7 +1415,10 @@ module Connection = {
   }
 
   // `simple`, with what the last statement did, such as `COMMIT`.
-  let command = (conn: t, sql: string): result<string, Sql.sqlError> => {
+  let command = (
+    conn: t,
+    sql: string,
+  ): result<string, Sql.sqlError> => conn->asking(() => {
     try send(conn.stream, Wire.query(sql))
     let mut tags = []
     let mut failed = None
@@ -1372,7 +1448,7 @@ module Connection = {
     | Some(e) => Error(e)
     | None => Ok(tags->Array.at(-1)->Option.getOr(""))
     }
-  }
+  })
 
   /**
   Runs statements in one text with no arguments, by the simple query
@@ -1568,12 +1644,25 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     Wire.end(conn.stream)
     pool->Sql.Pool.release(conn, ~broken=true)
   }
+  // The same for one whose task was stopped. Its place is free only when the
+  // server was told, so that it has no more connections of the pool than
+  // `max`; the task itself may not wait for that. The stream is closed after
+  // it: a pooler forgets a client that is gone, and its statement.
+  let abandon = (conn: Connection.t): unit =>
+    if Connection.isAsked(conn) {
+      Task.apart(() => {
+        Connection.cancel(conn)
+        drop(conn)
+      })
+    } else {
+      drop(conn)
+    }
   let using = (
     f: Connection.t => result<'a, Sql.sqlError>,
   ): result<'a, Sql.sqlError> => Task.steady(() => {
     if shut->Shared.get { return Error(closed()) }
     let conn = try pool->Sql.Pool.connect
-    let answer = Task.undoing(() => conn->alone(f(conn)), () => drop(conn))
+    let answer = Task.undoing(() => conn->alone(f(conn)), () => abandon(conn))
     if brokenBy(answer) { drop(conn) } else { pool->Sql.Pool.release(conn) }
     settle()
     answer
@@ -1585,7 +1674,7 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     begin: () => {
       if shut->Shared.get { return Error(closed()) }
       let conn = try pool->Sql.Pool.connect
-      switch Task.undoing(() => Connection.simple(conn, "BEGIN"), () => drop(conn)) {
+      switch Task.undoing(() => Connection.simple(conn, "BEGIN"), () => abandon(conn)) {
       | Ok() => {
         let t = {conn, turn: Shared.make(0), state: Shared.make(Open)}
         let ended = Shared.make(false)
@@ -1597,8 +1686,12 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
             was
           })
           if again { return Error(Sql.Connection("the transaction has ended")) }
-          let (outcome, broken) = Task.undoing(() => t->ending(commit), () => drop(conn))
-          if broken { drop(conn) } else { pool->Sql.Pool.release(conn) }
+          let (outcome, broken) = Task.undoing(
+            () => t->ending(commit),
+            () => abandon(conn),
+          )
+          // Also after a statement of it that was stopped.
+          if broken { abandon(conn) } else { pool->Sql.Pool.release(conn) }
           settle()
           outcome
         }

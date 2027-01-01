@@ -71,6 +71,12 @@ cargo test -p hex-cli --test package postgres_queries -- --nocapture
 cargo test -p hex-cli --test package postgres_conflicts -- --nocapture
 # Answers read by the statement that asked for them, whatever is stopped.
 cargo test -p hex-cli --test package postgres_answers -- --nocapture
+# What the attack rounds on the driver found: statements kept after a table
+# changed, and ended with their task, and writes that wait for each other
+# (D480 to D483).
+cargo test -p hex-cli --test package postgres_statements -- --nocapture
+cargo test -p hex-cli --test package postgres_writes -- --nocapture
+cargo test -p hex-cli --test package postgres_updates -- --nocapture
 # The same rows written on PostgreSQL and SQLite in one program (T182),
 # joined and built while the program runs (T181), written after
 # `sortBy`, `take` and `skip` (T240), and by another key than the primary

@@ -486,9 +486,17 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
     }
 }
 
+/// The number of no scope: `hex_task_spawn` then starts a task that belongs
+/// to none.
+const APART: i64 = 0;
+
 /// `Task.spawn`: runs `closure` through `call` on a new task of the scope
 /// `id`, and gives its number there; -1 when the scope has ended and -2
 /// when no task could start. Takes over the closure.
+///
+/// For [`APART`] the task is in no scope (`Task.apart`, D483): nothing
+/// cancels it, nobody gets what it gives or its panic, and only the end of
+/// the program waits for it.
 ///
 /// # Safety
 ///
@@ -496,11 +504,12 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
 /// compiler's function that calls one.
 #[no_mangle]
 pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64) -> i64 {
-    let Some(scope) = find(id as u64) else {
+    let scope = find(id as u64);
+    if scope.is_none() && id != APART {
         // SAFETY: the closure was handed over.
         unsafe { hex_dec(closure) };
         return -1;
-    };
+    }
     // The new task may run on another thread, and outlive this task's
     // arenas (T87).
     // SAFETY: a live closure, which this function holds.
@@ -509,6 +518,28 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
         hex_dec(closure);
         hex_share(out);
         out
+    };
+    let Some(scope) = scope else {
+        let work = Object(closure);
+        let started = crate::sched::spawn(move || {
+            let work = work;
+            // SAFETY: `call` is the compiler's function for this closure.
+            let outcome = unsafe {
+                let call: Entry = std::mem::transmute(call as usize);
+                enter(call, work.0 as usize, 0)
+            };
+            drop(take_failure());
+            if let Some(object) = outcome {
+                // SAFETY: the closure's result, which nothing else holds.
+                unsafe { hex_dec(object as *mut Header) };
+            }
+        });
+        if started.is_err() {
+            // SAFETY: the closure never reached a task.
+            unsafe { hex_dec(closure) };
+            return -2;
+        }
+        return 0;
     };
     let index = {
         let mut state = scope.lock();
@@ -803,6 +834,41 @@ mod tests {
             scopes().remove(&id);
         })
         .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
+    static APART_RAN: AtomicU64 = AtomicU64::new(0);
+
+    unsafe extern "C" fn rests(closure: usize, _: usize) -> u64 {
+        // SAFETY: the closure is handed over with the call.
+        unsafe { hex_dec(closure as *mut Header) };
+        crate::reactor::sleep(Duration::from_millis(20));
+        APART_RAN.fetch_add(1, Ordering::SeqCst);
+        crate::string::string_of(b"what it gives") as u64
+    }
+
+    #[test]
+    fn a_task_in_no_scope_outlives_the_one_that_started_it() {
+        // D483: it goes on when that task is cancelled, which a driver needs
+        // to tell its server so; the end of the program waits for it, and
+        // what it gives is released.
+        let _lock = test_lock();
+        let live = live_objects();
+        crate::sched::run(1, move || {
+            let scope = Scope::new(None);
+            within(&scope, || {
+                let closure = crate::string::string_of(b"a closure");
+                // SAFETY: an object handed over, and the code it is for.
+                let spawned =
+                    unsafe { hex_task_spawn(APART, closure, rests as *const () as usize as u64) };
+                assert_eq!(spawned, 0);
+                assert_eq!(scope.lock().running, 0);
+            });
+            scope.cancel();
+            assert_eq!(APART_RAN.load(Ordering::SeqCst), 0);
+        })
+        .unwrap();
+        assert_eq!(APART_RAN.load(Ordering::SeqCst), 1);
         assert_eq!(live_objects(), live);
     }
 
