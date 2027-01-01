@@ -585,6 +585,144 @@ Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
 - Simpanan ada di browser itu, dan bisa dihapus oleh browser atau pemakainya.
 - Satu thread: `preload` memakai pembaca gambar milik browser.
 
+## 3D (diajukan 2027-01-01)
+
+Belum ada kode. Bentuknya sama dengan 2D: model, `update` dengan pesan, dan
+`view` yang mengembalikan pohon. Contoh ini, tanpa tipe dan isi awalnya, sudah
+diterima compiler Hex dengan paket tiruan; anotasi tipenya sesedikit contoh 2D.
+
+```rescript
+let step = (game, m: model, delta) => {
+  let by = game->Game.look
+  let look: Game.place = {
+    x: m.look.x + by.x,
+    y: Math.max(-80.0, Math.min(20.0, m.look.y + by.y)),
+  }
+  let way = game->Game.direction3d(~turn=look.x)
+  let speed = 5.0 * delta
+  let fall = if m.isOnFloor && game->Game.isPressed(Space) {
+    7.0
+  } else {
+    m.fall - 20.0 * delta
+  }
+  let hit = game
+  ->Game.slide(
+    m.at,
+    size,
+    ~x=way.x * speed,
+    ~y=fall * delta,
+    ~z=(way.z ?? 0.0) * speed,
+  )
+  {
+    ...m,
+    at: hit.at,
+    isOnFloor: hit.isOnFloor,
+    fall: if hit.isOnFloor || hit.isOnCeiling { 0.0 } else { fall },
+    facing: Game.angleOf(way) ?? m.facing,
+    isRunning: Option.isSome(Game.angleOf(way)),
+    look,
+  }
+}
+
+let update = (game, m: model, msg) =>
+  switch msg {
+  | Step(delta) => game->step(m, delta)
+  | Take(id) => {...m, gems: m.gems->Array.filter(gem => gem.id != id)}
+  }
+
+let hero = (m: model) =>
+  Game.body(
+    size,
+    ~id="hero",
+    ~at=m.at,
+    ~nodes=[
+      Game.model("fox.glb", ~play=if m.isRunning { "Run" } else { "Idle" })
+      ->Game.turn(m.facing),
+    ],
+  )
+
+let gem = gem =>
+  Game.area(
+    Ball(0.6),
+    ~by="hero",
+    ~onTouch=Take(gem.id),
+    ~at=gem.at,
+    ~nodes=[Game.model("gem.glb")],
+  )
+  ->Game.key(gem.id)
+
+let view = (m: model) =>
+  Game.group(
+    [
+      Game.background(Rgb(140, 190, 230)),
+      Game.sun(~turn=30.0, ~tilt=50.0),
+      Game.wall(Mesh("island.glb"), ~nodes=[Game.model("island.glb")]),
+      Game.gravity(20.0),
+      Game.rigid(Box3(1.0, 1.0, 1.0), ~color=Rgb(150, 100, 60), ~x=3.0, ~y=2.0),
+      hero(m),
+      Game.group(m.gems->Array.map(gem)),
+      Game.camera3d(
+        ~at=m.at,
+        ~turn=m.look.x,
+        ~tilt=m.look.y,
+        ~distance=6.0,
+        ~holdsMouse=true,
+      ),
+      Game.layer(
+        [Game.label(`Permata tersisa: ${Array.length(m.gems)}`, ~y=80.0)],
+      ),
+    ],
+  )
+```
+
+### Bentuknya
+
+- **Tanpa mode 3D.** Dunia menjadi 3D kalau di `view` ada `Game.camera3d`.
+  Satuannya meter, bukan piksel. `wall`, `body`, `area`, `rigid`, `light`,
+  `sound`, `label` dan `layer` tetap bernama sama, dan `layer` tetap datar.
+- **Satu kamera untuk tiga sudut pandang:** `~distance=6.0` di belakang tokoh,
+  `0.0` dari matanya, dan jauh dengan `~tilt=-60.0` dari atas.
+- **Bentuk baru** untuk dinding, tubuh dan benda jatuh: `Ball`, `Capsule` dan
+  `Mesh(file)`, di samping `Box3` yang sudah ada. Dengan `~color` langsung
+  terlihat, jadi game bisa dicoba sebelum ada modelnya. `Game.solid` untuk
+  bentuk yang hanya dilihat.
+- **Model** dari berkas glTF (`.glb`), yang bisa dibuat di Blender.
+  `~play="Run"` memilih gerakannya, dan dari satu ke yang lain halus sendiri.
+- **Arah:** `game->Game.look` adalah seberapa jauh orang menoleh, dengan mouse,
+  stik kanan atau jari. `Game.direction3d(~turn)` adalah `Game.direction`
+  dilihat dari kamera.
+- **`turn`** memutar ke kiri dilihat dari atas; `~tilt` dan `~roll` untuk yang
+  lain.
+- **Cahaya:** `Game.sun` dengan bayangan; `Game.light` dan `Game.darkness`
+  seperti di 2D. `Game.fog` untuk yang jauh.
+- **`sprite` dan `particles`** selalu menghadap kamera, jadi `sprite3d` dan
+  `particles3d` dari daftar lama tidak perlu.
+- **Simpanan, test tanpa jendela, pemain, menu** tidak berubah.
+
+### Langkah
+
+| | Langkah | Selesai kalau |
+| --- | --- | --- |
+| 3D 1 | Bentuk, kamera, matahari dan bayangan, di Mac dan browser | gambar uji sama di keduanya |
+| 3D 2 | Model glTF dengan gerakan | rubah berjalan di Mac dan browser |
+| 3D 3 | Jalan, lompat, lereng, menoleh, kamera yang tidak menembus dinding | contoh `island` bisa dimainkan di HP lewat tautan |
+| 3D 4 | Benda jatuh dan saling dorong | peti bisa didorong di `island` |
+| 3D 5 | Windows, iOS dan Android | gambar uji sama di sana |
+
+Browser ikut sejak langkah pertama, karena penggambarnya ditulis terpisah
+(WebGL 2) dan supaya Damaera bisa mencoba tiap langkah di HP.
+
+### Yang harus disetujui
+
+- **`rapier3d`**, pustaka besar, saudara `rapier2d` yang sudah dipakai. Dalam
+  browser `rapier2d` 337 KB dengan brotli; yang 3D belum diukur. Diukur di
+  3D 3, dan dicari cara supaya game 2D tidak ikut membawanya.
+- **`gltf`**, pustaka kecil untuk membaca model.
+
+### Belum ikut
+
+Shader buatan sendiri, pantulan, medan yang luas, dan editor.
+
 ## Paket
 
 - **Nama:** `game`, dipakai sebagai `Game`. Repo `~/Code/hex-game`, nanti
@@ -612,7 +750,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android (di emulator selesai, 2026-12-31) | repo Hex, paket | game pertama di emulator, lalu ponsel |
 | GE10 | Web (disetujui 2027-01-01, lihat "Web") | paket, dan branch gabungan dengan `wasm` | game pertama di browser |
-| GE11 | 3D | paket | belum dirinci |
+| GE11 | 3D (diajukan 2027-01-01, lihat "3D") | paket | contoh `island` bisa dimainkan |
 | GE12 | `Online`, dan JSPI untuk `Task` di browser | paket, repo Hex | main bersama lewat jaringan |
 
 **GE1 dan GE2 dibuat 2026-12-29.** Program Hex dengan SDL 3.4.22 dibangun
