@@ -15083,3 +15083,15 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Ditemukan di samping itu:** `scripts/postgres.sh` sekarang menjalankan semua
   test yang namanya diawali `postgres_`, jadi test baru tidak bisa terlewat.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D486. Putaran serangan 30: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 30,
+  dan pada yang ditemukan CI sesudah putaran 29?
+- **Runtime:**
+  1. Pengawas penjadwal yang hendak istirahat juga melihat task di slot setiap
+     pekerja, bukan hanya yang antre. Dulu task yang dibangunkan tepat saat itu
+     tinggal di slot pekerja yang sibuk sampai satu detik, kalau tidak ada
+     pekerja lain yang kebetulan mengambilnya. Ditemukan CI (Linux x86-64), di
+     test yang dibuat untuk D484 nomor 1. Istirahatnya sekarang di modul
+     sendiri (`rest.rs`) dengan model loom.

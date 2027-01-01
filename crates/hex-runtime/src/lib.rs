@@ -118,6 +118,7 @@ pub mod prof;
 mod queue;
 pub mod reactor;
 pub mod regex;
+mod rest;
 #[allow(unsafe_code, reason = "switches between the stacks of tasks")]
 pub mod sched;
 #[allow(

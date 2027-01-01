@@ -81,9 +81,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::reactor::Wait;
+use crate::rest::Looks;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use crate::sync::deque::{Injector, Steal, Stealer, Worker};
-use crate::sync::{locals, wait_a_while, Builder, Condvar, Mutex};
+use crate::sync::{locals, Builder, Condvar, Mutex};
 use crate::system::ticks;
 use crate::task::{begin_turn, new_task, resume, state, Call, Task, Waker, TURN};
 #[cfg(not(feature = "loom"))]
@@ -112,10 +113,9 @@ const CALLS: usize = if cfg!(feature = "loom") { 1 } else { 16 };
 const LOOK: Duration = Duration::from_micros(50);
 const LOOK_SLOWEST: Duration = Duration::from_millis(10);
 
-/// After how many looks that found nothing running the monitor rests, and
-/// for how long, unless a task is queued.
+/// After how many looks that found nothing running the monitor rests, until
+/// a task is queued or woken ([`crate::rest`]).
 const LOOKS_TO_REST: u32 = 100;
-const REST: Duration = Duration::from_secs(1);
 
 /// In a worker's [`Slot`]: a spare worker runs in its place.
 const REPLACED: u64 = u64::MAX;
@@ -269,11 +269,9 @@ pub(crate) struct Shared {
     /// spare could run in their place: while there are some, a task
     /// queued with no worker idle wakes the monitor.
     stuck: AtomicUsize,
-    look: Mutex<()>,
-    look_now: Condvar,
-    /// Whether the monitor rests, as nothing runs; not in the models, whose
-    /// monitor never does.
-    resting: AtomicBool,
+    /// Where the monitor waits between two looks; in the models it never
+    /// rests, but in that of [`crate::rest`].
+    looks: Looks,
     /// Whether the system gives no thread, as a test has it.
     no_threads: AtomicBool,
     /// Whether every spare is at work, in place of a worker in a long
@@ -437,7 +435,7 @@ impl Shared {
     /// Counts a task just queued, and wakes a sleeping worker if any.
     fn queued_one(&self) {
         self.queued.fetch_add(1, Ordering::SeqCst);
-        self.end_rest();
+        self.looks.end_rest();
         if self.sleepers.load(Ordering::SeqCst) > 0 {
             // Under the mutex, so a worker between counting itself and
             // waiting is waiting by the time this notifies.
@@ -446,17 +444,7 @@ impl Shared {
         } else if self.stuck.load(Ordering::Relaxed) > 0 {
             // No worker is idle, and some are in calls that last: the
             // monitor may have a spare run this task.
-            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-            self.look_now.notify_one();
-        }
-    }
-
-    /// Has the monitor look again, if it rests.
-    fn end_rest(&self) {
-        #[cfg(not(feature = "loom"))]
-        if self.resting.load(Ordering::SeqCst) {
-            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-            self.look_now.notify_one();
+            self.looks.look_now();
         }
     }
 
@@ -598,8 +586,7 @@ impl Shared {
                 let _guard = self.spares.lock().unwrap_or_else(|e| e.into_inner());
                 self.spare_wanted.notify_all();
             }
-            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-            self.look_now.notify_all();
+            self.looks.look_now();
         }
     }
 
@@ -643,21 +630,17 @@ impl Shared {
         // How many looks in a row have found nothing running.
         let mut idle = 0u32;
         while !self.stop.load(Ordering::Acquire) {
-            {
-                let guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-                if idle < LOOKS_TO_REST {
-                    wait_a_while(&self.look_now, guard, delay);
-                } else {
-                    // Seen by a task that is queued from now on, or it is
-                    // counted here: both are sequentially consistent. One
-                    // that a worker takes just now is seen after the rest.
-                    self.resting.store(true, Ordering::SeqCst);
-                    if self.queued.load(Ordering::SeqCst) == 0 && !self.stop.load(Ordering::SeqCst)
-                    {
-                        wait_a_while(&self.look_now, guard, REST);
-                    }
-                    self.resting.store(false, Ordering::SeqCst);
-                }
+            // A task in the slot of a worker is not counted as queued: with
+            // only the count, one that was woken as this went to rest stayed
+            // there for as long as the running one took, up to a second
+            // (D486).
+            let waits = || {
+                self.queued.load(Ordering::SeqCst) > 0
+                    || self.stop.load(Ordering::SeqCst)
+                    || (self.slots.iter()).any(|s| !s.next.load(Ordering::SeqCst).is_null())
+            };
+            if idle < LOOKS_TO_REST || !self.looks.rest(waits) {
+                self.looks.pause(delay);
             }
             idle = if self.end_long_turns() { 0 } else { idle + 1 };
             // Workers in a call that lasts, with no task waiting for a
@@ -936,13 +919,13 @@ fn wake_here(runtime: *const Shared, task: *mut Task) -> bool {
         }
         // SAFETY: a worker's scheduler lives while the worker runs.
         let shared = unsafe { &**shared };
-        let old = shared.slots[*index].next.swap(task, Ordering::AcqRel);
+        let old = shared.slots[*index].next.swap(task, Ordering::SeqCst);
         if !old.is_null() {
             shared.push_behind(&deques.woken, old);
         }
         // Nobody else knows of the one in the slot, and the running task may
         // go on for long: the monitor then gives it to another worker.
-        shared.end_rest();
+        shared.looks.end_rest();
         true
     })
 }
@@ -1165,9 +1148,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
         spare_wanted: Condvar::new(),
         watched: AtomicBool::new(false),
         stuck: AtomicUsize::new(0),
-        look: Mutex::new(()),
-        look_now: Condvar::new(),
-        resting: AtomicBool::new(false),
+        looks: Looks::new(),
         no_threads: AtomicBool::new(false),
         full: AtomicBool::new(false),
         waiting: Mutex::new(Vec::new()),
