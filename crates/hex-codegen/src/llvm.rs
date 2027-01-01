@@ -51,8 +51,8 @@ use inkwell::targets::{
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
-    InstructionOpcode, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
+    AsValueRef, BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionOpcode, InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -218,7 +218,7 @@ const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
-const COMPILED_AS: &str = "release 1 default<O2>";
+const COMPILED_AS: &str = "release 5 default<O2>";
 
 /// The object of one unit, from the cache when it has it. The key is the
 /// hash of all that the object is made from: the module as this backend
@@ -262,6 +262,9 @@ fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
     optimize(gen, machine)?;
     if gen.os == Os::Windows {
         gen.undo_large_tails();
+    }
+    if gen.arch == Arch::Aarch64 {
+        gen.fill_stack()?;
     }
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
@@ -566,6 +569,106 @@ impl<'ctx> Gen<'ctx> {
                 }
             }
         }
+    }
+
+    /// On arm64 what a function takes on the stack is given back in whole
+    /// pairs of 8 bytes, and what the function calls last may write all of
+    /// it. For its caller LLVM counts only the bytes of the arguments, and
+    /// keeps something of its own right above them, which was lost then. So
+    /// a call gives as much as the function takes back: what is added is
+    /// never set or read. LLVM drops such a parameter of a function, so it
+    /// comes after the passes, and only to the calls.
+    fn fill_stack(&self) -> Result<()> {
+        let is_apple = self.os.is_apple();
+        let builder = self.context.create_builder();
+        for function in self.module.get_functions() {
+            for block in function.get_basic_blocks() {
+                for instruction in block.get_instructions() {
+                    let is_invoke = instruction.get_opcode() == InstructionOpcode::Invoke;
+                    if !is_invoke && instruction.get_opcode() != InstructionOpcode::Call {
+                        continue;
+                    }
+                    // SAFETY: it is one of the two that call.
+                    let call = unsafe { CallSiteValue::new(instruction.as_value_ref()) };
+                    // What LLVM must make a tail call it rounds itself.
+                    let is_tail = !is_invoke
+                        && call.get_tail_call_kind() == LLVMTailCallKind::LLVMTailCallKindMustTail;
+                    if call.get_call_convention() != TAILCC || is_tail {
+                        continue;
+                    }
+                    let types = call.get_called_fn_type().get_param_types();
+                    let fill = filling(self.context, &types, is_apple);
+                    if !fill.is_empty() {
+                        self.with_more(&builder, instruction, call, &fill)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes `call` anew with more arguments, of the types `more`, that have
+    /// no value.
+    fn with_more(
+        &self,
+        builder: &Builder<'ctx>,
+        instruction: InstructionValue<'ctx>,
+        call: CallSiteValue<'ctx>,
+        more: &[BasicTypeEnum<'ctx>],
+    ) -> Result<()> {
+        let missing = || "a call without one of its parts".to_string();
+        let old = call.get_called_fn_type();
+        let mut types = old.get_param_types();
+        types.extend(more.iter().map(|ty| BasicMetadataTypeEnum::from(*ty)));
+        let fn_type = match old.get_return_type() {
+            Some(ret) => ret.fn_type(&types, false),
+            None => self.context.void_type().fn_type(&types, false),
+        };
+        let count = call.count_arguments();
+        let operand = |i: u32| instruction.get_operand(i).ok_or_else(missing);
+        let mut args = (0..count)
+            .map(|i| operand(i)?.value().ok_or_else(missing))
+            .collect::<Result<Vec<BasicValueEnum>>>()?;
+        for ty in more {
+            args.push(match ty {
+                BasicTypeEnum::FloatType(float) => float.get_undef().into(),
+                other => other.into_int_type().get_undef().into(),
+            });
+        }
+        let last = instruction.get_num_operands() - 1;
+        let callee = operand(last)?.value().ok_or_else(missing)?;
+        let callee = callee.into_pointer_value();
+        builder.position_before(&instruction);
+        let new = if instruction.get_opcode() == InstructionOpcode::Invoke {
+            let block = |i: u32| operand(i)?.block().ok_or_else(missing);
+            let (then, pad) = (block(last - 2)?, block(last - 1)?);
+            builder.build_indirect_invoke(fn_type, callee, &args, then, pad, "")
+        } else {
+            let args: Vec<BasicMetadataValueEnum> = args.iter().map(|a| (*a).into()).collect();
+            builder.build_indirect_call(fn_type, callee, &args, "")
+        };
+        let new = new.map_err(err)?;
+        new.set_call_convention(TAILCC);
+        if instruction.get_opcode() == InstructionOpcode::Call {
+            new.set_tail_call_kind(call.get_tail_call_kind());
+        }
+        let places = [AttributeLoc::Return, AttributeLoc::Function];
+        for place in places
+            .into_iter()
+            .chain((0..count).map(AttributeLoc::Param))
+        {
+            for attribute in call.attributes(place) {
+                new.add_attribute(place, attribute);
+            }
+        }
+        let made = match new.try_as_basic_value() {
+            ValueKind::Basic(value) => value.as_instruction_value().ok_or_else(missing)?,
+            ValueKind::Instruction(made) => made,
+        };
+        made.set_debug_location(instruction.get_debug_location());
+        instruction.replace_all_uses_with(&made);
+        instruction.erase_from_basic_block();
+        Ok(())
     }
 
     fn ptr(&self) -> inkwell::types::PointerType<'ctx> {
@@ -3285,6 +3388,59 @@ fn tail_calls(stmts: &[Stmt], of_values: bool) -> bool {
     found
 }
 
+/// What must follow arguments of `types` for those on the stack to take
+/// whole pairs of 8 bytes there, after the rules of arm64: eight go in
+/// registers for integers and addresses, and eight in those for floats. On
+/// the stack each takes 8 bytes, but for Apple only its own size.
+fn filling<'ctx>(
+    context: &'ctx Context,
+    types: &[BasicMetadataTypeEnum<'ctx>],
+    is_apple: bool,
+) -> Vec<BasicTypeEnum<'ctx>> {
+    const REGISTERS: u32 = 8;
+    let (mut integers, mut floats, mut bytes) = (0u32, 0, 0u32);
+    let mut put = |size: u32| {
+        let size = if is_apple { size } else { size.max(8) };
+        bytes = bytes.next_multiple_of(size) + size;
+    };
+    for ty in types {
+        let (taken, size) = match ty {
+            BasicMetadataTypeEnum::FloatType(float) => (&mut floats, float.get_bit_width() / 8),
+            BasicMetadataTypeEnum::VectorType(_) => (&mut floats, 16),
+            BasicMetadataTypeEnum::IntType(int) => (
+                &mut integers,
+                int.get_bit_width().div_ceil(8).next_power_of_two(),
+            ),
+            _ => (&mut integers, 8),
+        };
+        // A wide integer goes in two registers in a row, of which the first
+        // has an even number but for Apple, or not in one at all.
+        let is_wide = matches!(ty, BasicMetadataTypeEnum::IntType(_)) && size > 8;
+        if is_wide && !is_apple {
+            *taken = taken.next_multiple_of(2);
+        }
+        *taken += if is_wide { 2 } else { 1 };
+        if *taken > REGISTERS {
+            put(size);
+        }
+    }
+    let mut fill: Vec<BasicTypeEnum> = Vec::new();
+    while !bytes.is_multiple_of(16) {
+        // The largest that leaves no gap.
+        let size = 1 << bytes.trailing_zeros().min(3);
+        fill.push(match (size, integers >= REGISTERS) {
+            (8, true) => context.i64_type().into(),
+            (4, true) => context.i32_type().into(),
+            (2, true) => context.i16_type().into(),
+            (_, true) => context.i8_type().into(),
+            (8, false) => context.f64_type().into(),
+            (_, false) => context.f32_type().into(),
+        });
+        bytes += size;
+    }
+    fill
+}
+
 /// Adds parameters to `params` that only make room, up to `room` places
 /// ([`crate::room`]).
 fn fill(params: &mut Vec<Ty>, room: usize) {
@@ -3294,4 +3450,116 @@ fn fill(params: &mut Vec<Ty>, room: usize) {
         signed: false,
     };
     params.extend((taken..room).map(|_| word));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many bytes of the stack a function of `types` gives back, as
+    /// LLVM compiles it for `machine`.
+    fn given_back<'ctx>(
+        context: &'ctx Context,
+        machine: &TargetMachine,
+        types: &[BasicMetadataTypeEnum<'ctx>],
+    ) -> u32 {
+        let module = context.create_module("m");
+        module.set_triple(&machine.get_triple());
+        module.set_data_layout(&machine.get_target_data().get_data_layout());
+        let fn_type = context.void_type().fn_type(types, false);
+        let function = module.add_function("f", fn_type, None);
+        function.set_call_conventions(TAILCC);
+        let builder = context.create_builder();
+        builder.position_at_end(context.append_basic_block(function, ""));
+        builder.build_return(None).unwrap();
+        let text = machine
+            .write_to_memory_buffer(&module, FileType::Assembly)
+            .unwrap();
+        let text = String::from_utf8_lossy(text.as_slice()).to_string();
+        let back = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("add\tsp, sp, #"));
+        back.map_or(0, |bytes| bytes.parse().unwrap())
+    }
+
+    /// D494: with what is added the stack is full to the last byte: LLVM
+    /// gives back as much as without it, and 16 bytes more with one more.
+    #[test]
+    fn filling_makes_whole_pairs_as_llvm_counts_them() {
+        Target::initialize_all(&InitializationConfig::default());
+        let context = &Context::create();
+        let int = |bits| {
+            let ty = std::num::NonZeroU32::new(bits).unwrap();
+            BasicMetadataTypeEnum::IntType(context.custom_width_int_type(ty).unwrap())
+        };
+        let (double, single) = (context.f64_type().into(), context.f32_type().into());
+        let address = context.ptr_type(AddressSpace::default()).into();
+        let all = [
+            address,
+            int(64),
+            int(128),
+            int(1),
+            int(8),
+            int(16),
+            int(32),
+            double,
+            single,
+        ];
+        let kinds: [&[BasicMetadataTypeEnum]; 6] = [
+            &all,
+            &all[..3],
+            &all[3..7],
+            &[int(64), int(8)],
+            &[double, single],
+            &[single, address],
+        ];
+        let mut seed = 1u32;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % below
+        };
+        for triple in [
+            "arm64-apple-macosx",
+            "aarch64-unknown-linux-gnu",
+            "aarch64-linux-android",
+        ] {
+            let is_apple = triple.contains("apple");
+            let triple = TargetTriple::create(triple);
+            let machine = Target::from_triple(&triple)
+                .unwrap()
+                .create_target_machine(
+                    &triple,
+                    "generic",
+                    "",
+                    OptimizationLevel::Aggressive,
+                    RelocMode::PIC,
+                    CodeModel::Default,
+                )
+                .unwrap();
+            let mut filled = 0;
+            for _ in 0..400 {
+                let kind = kinds[random(kinds.len())];
+                let mut types: Vec<_> = (0..random(24)).map(|_| kind[random(kind.len())]).collect();
+                let back = given_back(context, &machine, &types);
+                let fill = filling(context, &types, is_apple);
+                filled += usize::from(!fill.is_empty());
+                types.extend(fill.iter().map(|ty| BasicMetadataTypeEnum::from(*ty)));
+                let said = format!("{triple}: {types:?}");
+                assert_eq!(given_back(context, &machine, &types), back, "{said}");
+                // Of integers or of floats no register is left, if there is
+                // something on the stack.
+                let mut more = [int(64), double].map(|one| {
+                    types.push(one);
+                    let more = given_back(context, &machine, &types);
+                    types.pop();
+                    more
+                });
+                more.sort_unstable();
+                if back > 0 {
+                    assert_eq!(more[1], back + 16, "{said}");
+                }
+            }
+            assert!(filled > 50, "{triple}: {filled}");
+        }
+    }
 }

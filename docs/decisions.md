@@ -222,6 +222,7 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D494 | dibuat di branch `game-web`, sampai D445 dari PR #8 masuk | build release di arm64: argumen stack yang ganjil menimpa yang disimpan pemanggil |
 | D493 | diputuskan dan dibuat di branch `game-web` | `Ui` dan `game` memakai Hex yang sama: branch `wasm` dan `game-native` digabung, dengan satu target iOS dan satu `#[export(main)]` |
 | D490 | diputuskan; main thread dan library sistem dibuat, sisanya di paket | game engine sebagai paket `game`: panggilan main thread, library sistem yang ikut di-link, SDL3, bentuk API dan urutan target; rencana di `docs/plan-game.md` |
 
@@ -14363,3 +14364,26 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Dibuat:** seperti usulan, dengan test di `crates/hex-cli/tests/scripts.rs`.
   `parse_dependency` di `manifest.rs` membaca `hex.toml` milik dependency.
 - **Status:** diputuskan dan dibuat; belum di `main`.
+
+## [2027-01-01] D494. Build release di arm64: yang disimpan pemanggil di sebelah argumennya (sementara, sampai D445 masuk)
+- **Konteks:** program `--release` di arm64 (macOS, iOS, Android, Linux) bisa
+  crash atau salah hitung, juga tanpa game. Argumen tanpa register lewat
+  stack. Kalau jumlahnya ganjil, LLVM 19 menyiapkan hanya byte argumennya,
+  sedangkan fungsi yang dipanggil mengambil kembali kelipatan 16, dan fungsi
+  yang dipanggilnya paling akhir menulis di seluruh tempat itu. Nilai yang
+  disimpan pemanggil tepat di atasnya hilang. Ditemukan lewat
+  `tests/screens` di paket `game`, yang crash di `Game.Node.packed`.
+- **Yang dibuat:** sesudah pass LLVM, setiap panggilan `tailcc` di arm64
+  mendapat argumen kosong sampai tempatnya genap (`Gen::fill_stack`). Tidak
+  ada yang ditulis untuknya; biayanya paling banyak 15 byte stack selama
+  panggilan itu.
+- **Test:** `filling_makes_whole_pairs_as_llvm_counts_them` bertanya ke LLVM
+  untuk 1.200 bentuk parameter di tiga sistem; test e2e
+  `what_a_caller_keeps_next_to_arguments_on_the_stack_stays`.
+- **Diganti D445 nanti:** PR #8 tidak memberi fungsi Hex argumen di stack sama
+  sekali, yang menutup ini dan satu lagi yang masih ada di sini: `panic` di
+  bawah panggilan ekor ke fungsi dengan argumen stack yang lain banyaknya
+  membuat pemanggilnya membersihkan alamat yang salah, lalu programnya crash.
+  Waktu digabung, ambil `llvm.rs` dari PR #8, buang `fill_stack`, `filling` dan
+  `with_more`, dan simpan test e2e-nya.
+- **Status:** dibuat di branch `game-web`; belum di `main`.

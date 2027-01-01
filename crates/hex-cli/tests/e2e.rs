@@ -19690,6 +19690,96 @@ fn wide_integers_that_go_on_the_stack() {
     }
 }
 
+#[test]
+fn what_a_caller_keeps_next_to_arguments_on_the_stack_stays() {
+    // D494: on arm64 a release build made room for the bytes of the
+    // arguments on the stack, but the function called took whole pairs of 8,
+    // and what it called last wrote over what the caller kept above them.
+    let kinds: [&[&str]; 7] = [
+        &["string"],
+        &["int", "i8", "bool"],
+        &["float", "f32"],
+        &["i8", "i16", "i32", "bool"],
+        &["i128", "int", "bool"],
+        &["string", "i128", "i8", "float"],
+        &["string", "int", "f32", "i128", "i16", "float", "bool"],
+    ];
+    let value = |kind: &str, i: usize| match kind {
+        "string" => format!("word({i} + n)"),
+        "int" => format!("n + {i}"),
+        "bool" => format!("n == {}", i % 2),
+        "float" => format!("{i}.5"),
+        "f32" => format!("{i}.25f32"),
+        _ => format!("{i}{kind}"),
+    };
+    // With `n` 0, as it is without arguments of the program.
+    let shown = |kind: &str, i: usize| match kind {
+        "string" => format!("word {i}"),
+        "bool" => (i % 2 == 0).to_string(),
+        "float" => format!("{i}.5"),
+        "f32" => format!("{i}.25"),
+        _ => i.to_string(),
+    };
+    let mut wanted = Vec::new();
+    let mut source = "let word = (i: int): string => `word ${i}`\n\n\
+                      let rec last = (n: int, text: string): string =>\n  \
+                      if n <= 0 { text } else { `${last(n - 1, text)}.` }\n\n"
+        .to_string();
+    let mut main = String::new();
+    for (k, (kinds, count)) in (kinds
+        .iter()
+        .flat_map(|kinds| [(kinds, 9), (kinds, 12), (kinds, 15)]))
+    .enumerate()
+    {
+        let types: Vec<&str> = (0..count)
+            .map(|i| kinds[(i * 5 + k) % kinds.len()])
+            .collect();
+        let all = |f: &dyn Fn(usize) -> String| (0..count).map(f).collect::<Vec<_>>();
+        let (params, names) = (
+            all(&|i| format!("a{i}: {}", types[i])),
+            all(&|i| format!("a{i}")),
+        );
+        let (params, names) = (params.join(", "), names.join(", "));
+        let text = all(&|i| format!("${{a{i}}}")).join("|");
+        // It calls itself, and ends in a call of a function with fewer.
+        source += &format!(
+            "let rec f{k} = ({params}, n: int): string => {{\n  let text = `{text}`\n  \
+             if n > 100 {{\n    let more = f{k}({names}, n / 2)\n    \
+             last(n / 50, `${{text}}${{more}}`)\n  }} else {{\n    last(n, text)\n  }}\n}}\n\n"
+        );
+        let calls = (0..8).map(|c| {
+            let args = all(&|i| value(types[i], i * 3 + c)).join(", ");
+            format!("  let v{c} = f{k}({args}, n + {})\n", c % 3)
+        });
+        source += &format!(
+            "let g{k} = (n: int): array<string> => {{\n{}  [v0, v1, v2, v3, v4, v5, v6, v7]\n}}\n\n",
+            calls.collect::<String>()
+        );
+        wanted.extend((0..8).map(|c| {
+            let text = all(&|i| shown(types[i], i * 3 + c)).join("|");
+            text + &".".repeat(c % 3)
+        }));
+        wanted.push(all(&|i| shown(types[i], i)).join("|") + ".");
+        let args = all(&|i| value(types[i], i)).join(", ");
+        main += &format!(
+            "  for text in g{k}(n) {{ Console.log(text) }}\n  \
+             let by = (f: ({}, int) => string) => f({args}, n + 1)\n  \
+             Console.log(by(if n > 50 {{ ({}m) => last(m, \"none\") }} else {{ f{k} }}))\n",
+            types.join(", "),
+            "_, ".repeat(count)
+        );
+    }
+    source += &format!(
+        "pub let main = (args: array<string>): result<unit, Error.t> => {{\n  \
+         let n = Array.length(args)\n{main}  Ok()\n}}\n"
+    );
+    for (build, ran) in runs("nexttoargs", &source, &[]) {
+        assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{build}");
+        let lines: Vec<_> = ran.stdout.lines().collect();
+        assert_eq!(lines, wanted, "{build}");
+    }
+}
+
 /// The sections of debug info in the program at `path`: `.debug_info` and
 /// the like in ELF, `__debug_info` in Mach-O.
 fn debug_sections(path: &Path) -> Vec<String> {
