@@ -94,13 +94,17 @@ fn watch(reader: libc::c_int) {
 }
 
 /// While it lives, a stack overflow on this thread that reaches the guard
-/// below a task's stack ends the program with a message (D428).
+/// below a task's stack ends the program with a message (D428), and so does
+/// one that reaches the guard below the thread's own stack, where a blocking
+/// call runs (D487).
 ///
 /// The check at the start of each function panics, and stops only the task,
 /// while [`crate::task::RED_ZONE`] bytes are left. A frame larger than that
 /// can pass it and touch the guard, which is a fault: SIGBUS on macOS and
 /// SIGSEGV on Linux. Its handler needs a stack of its own, as the task has
-/// none left. Nothing is unwound, so it cannot stop only the task.
+/// none left. Nothing is unwound, so it cannot stop only the task. Rust has no
+/// such check, and a function of a crate that recurses in a blocking call goes
+/// on to the guard.
 ///
 /// AddressSanitizer has its own handler, and loom no stacks.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
@@ -130,8 +134,9 @@ impl Alternate {
         };
         // SAFETY: memory of this size that lives until `drop` takes it back.
         let set = unsafe { libc::sigaltstack(&new, std::ptr::null_mut()) };
-        // So the handler does not make this thread's copy.
+        // So the handler does not make this thread's copies.
         crate::task::in_guard(0);
+        OWN_GUARD.with(|own| own.set(own_guard()));
         (set == 0).then_some(Alternate { stack })
     }
 }
@@ -147,6 +152,50 @@ impl Drop for Alternate {
         // SAFETY: this thread is on its own stack here and not on that one.
         unsafe { libc::sigaltstack(&none, std::ptr::null_mut()) };
     }
+}
+
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+thread_local! {
+    /// Where the guard below this thread's own stack starts and ends.
+    static OWN_GUARD: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The guard below the stack of this thread, and as much again above it:
+/// whether the system counts it as part of the stack is not the same
+/// everywhere. Nothing of a stack that is whole is there, as no thread of the
+/// scheduler comes that near to its end but by an overflow.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+fn own_guard() -> (usize, usize) {
+    // SAFETY: asks for the size of a page.
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    #[cfg(target_vendor = "apple")]
+    let (lowest, guard) = {
+        // SAFETY: these only read what the system knows of this thread, and
+        // the first gives the end of the stack, from which it grows down.
+        let (end, size) = unsafe {
+            let this = libc::pthread_self();
+            let end = libc::pthread_get_stackaddr_np(this);
+            (end as usize, libc::pthread_get_stacksize_np(this))
+        };
+        (end.saturating_sub(size), page)
+    };
+    #[cfg(not(target_vendor = "apple"))]
+    let (lowest, guard) = {
+        let (mut low, mut size, mut guard) = (std::ptr::null_mut(), 0, 0);
+        // SAFETY: `attr` is made by the first call, read by the next two and
+        // ended by the last.
+        unsafe {
+            let mut attr: libc::pthread_attr_t = std::mem::zeroed();
+            if libc::pthread_getattr_np(libc::pthread_self(), &mut attr) != 0 {
+                return (0, 0);
+            }
+            libc::pthread_attr_getstack(&attr, &mut low, &mut size);
+            libc::pthread_attr_getguardsize(&attr, &mut guard);
+            libc::pthread_attr_destroy(&mut attr);
+        }
+        (low as usize, guard.max(page))
+    };
+    (lowest.saturating_sub(guard), lowest + guard)
 }
 
 /// Installs [`on_fault`] for `signal`, where nothing else has one.
@@ -181,6 +230,15 @@ extern "C" fn on_fault(
               so this ends the program and not only its task\n",
         );
         // SAFETY: ends the process, without what may wait for this thread.
+        unsafe { libc::_exit(crate::panic::PANIC_STATUS) };
+    }
+    let (from, to) = OWN_GUARD.with(std::cell::Cell::get);
+    if (from..to).contains(&address) {
+        crate::io::last_words(
+            b"panic: stack overflow\n  a blocking call needs more than the whole stack of its \
+              thread, so this ends the program and not only its task\n",
+        );
+        // SAFETY: as above.
         unsafe { libc::_exit(crate::panic::PANIC_STATUS) };
     }
     // Any other fault is a bug: the instruction runs again when this

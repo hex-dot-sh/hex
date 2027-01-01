@@ -1982,7 +1982,8 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
     // that needs more, as this function in Rust, or a Hex function that
     // keeps thousands of values, reaches the guard below the stack. That
     // was a bus error with nothing said and standard output lost. Any
-    // other fault stays one.
+    // other fault stays one. A blocking call runs on the stack of its
+    // thread, which has a guard of its own (D487).
     use std::os::unix::process::ExitStatusExt;
     runtime();
     let root = TempDir::new("native-overflow");
@@ -1995,6 +1996,7 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
          let frame = std::hint::black_box([n as u8; 20_000]);\n    \
          let below = if n > 0 { deep(n - 1) } else { 0 };\n    \
          below + std::hint::black_box(&frame)[0] as i64\n}\n\n\
+         #[export(blocking)]\npub fn nested(depth: i64) -> i64 {\n    deep(depth)\n}\n\n\
          #[export]\npub fn wild(address: i64) -> i64 {\n    \
          unsafe { (address as usize as *const i64).read_volatile() }\n}\n",
     );
@@ -2009,7 +2011,10 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
         app.join("src/main.hex"),
         "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
          Console.log(Native.deep(5i64))\n  \
-         let last = () => if Array.length(args) > 0 { Native.wild(16i64) } else { Native.deep(1000i64) }\n  \
+         let last = () => switch args {\n    \
+           | [] => Native.deep(1000i64)\n    \
+           | [\"nested\"] => Native.nested(5i64) + Native.nested(1000i64)\n    \
+           | _ => Native.wild(16i64)\n  }\n  \
          Task.scope(s => s->Task.spawn(() => Console.log(last())))\n  \
          Ok()\n}\n",
     )
@@ -2027,6 +2032,13 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
     assert_eq!(deep.status.code(), Some(101), "{deep:?}");
     assert_eq!(String::from_utf8_lossy(&deep.stdout), "15\n");
     insta::assert_snapshot!(String::from_utf8_lossy(&deep.stderr));
+    let nested = run(&["nested"]);
+    assert_eq!(nested.status.code(), Some(101), "{nested:?}");
+    assert_eq!(String::from_utf8_lossy(&nested.stdout), "15\n");
+    insta::assert_snapshot!(String::from_utf8_lossy(&nested.stderr), @r#"
+panic: stack overflow
+  a blocking call needs more than the whole stack of its thread, so this ends the program and not only its task
+"#);
     let wild = run(&["wild"]);
     let signal = wild.status.signal();
     assert!(
@@ -2520,21 +2532,323 @@ use hex_ffi::export;
         ("use shapes::Label as Point;\n#[export]\npub fn f() -> Vec<Option<Point>> { Vec::new() }\n", false),
         ("use shapes::{Label, Point};\nuse hex_ffi::Bytes;\n#[export]\npub fn f(p: Vec<Option<Point>>, _b: Bytes, _r: Result<Label, std::string::String>) -> i64 { p.len() as i64 }\n", true),
     ];
-    for (body, builds) in cases {
-        write_native_crate(&app.join("native"), "native", &format!("{types}{body}"));
+    let build = || {
         let built = Command::new(env!("CARGO_BIN_EXE_hex"))
             .arg("build")
             .current_dir(&app)
             .env_remove("CARGO_TARGET_DIR")
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        assert_eq!(built.status.success(), builds, "{body}\n{stderr}");
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr)
+    };
+    for (body, builds) in cases {
+        write_native_crate(&app.join("native"), "native", &format!("{types}{body}"));
+        let (built, stderr) = build();
+        assert_eq!(built, builds, "{body}\n{stderr}");
         assert!(
             builds || stderr.contains("a name in this type stands for another type here"),
             "{body}\n{stderr}"
         );
     }
+    // Nor does one where an attribute of another crate, below that of
+    // `hex-ffi`, gives a field another type after Hex has read it (D487).
+    let retype = app.join("retype");
+    std::fs::create_dir_all(retype.join("src")).unwrap();
+    std::fs::write(
+        retype.join("Cargo.toml"),
+        "[package]\nname = \"retype\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        retype.join("src/lib.rs"),
+        "use proc_macro::TokenStream;\n#[proc_macro_attribute]\n\
+         pub fn retype(_: TokenStream, item: TokenStream) -> TokenStream {\n    \
+         item.to_string().replace(\"i64\", \"String\").parse().unwrap()\n}\n",
+    )
+    .unwrap();
+    for (kind, item) in [
+        ("record", "pub struct User { pub id: i64 }"),
+        ("variant", "pub enum User { Id(i64) }"),
+        ("variant", "pub enum User { By { id: i64 } }"),
+    ] {
+        for (below, builds) in [("", true), ("#[retype::retype]\n", false)] {
+            let body = format!(
+                "#[hex_ffi::{kind}]\n{below}{item}\n\
+                 #[hex_ffi::export]\npub fn same(user: User) -> User {{ user }}\n"
+            );
+            write_native_crate(&app.join("native"), "native", &body);
+            let manifest = app.join("native/Cargo.toml");
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(&manifest, text + "retype = { path = \"../retype\" }\n").unwrap();
+            let (built, stderr) = build();
+            assert_eq!(built, builds, "{body}\n{stderr}");
+            assert!(
+                builds || stderr.contains("expected `String`, found `i64`"),
+                "{body}\n{stderr}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_native_crate_runs_as_in_a_rust_program() {
+    // Attack round 31 (D487). A write to a pipe that nobody reads ended the
+    // program, as Hex's `main` did not do what Rust's does; a panic did so
+    // in a crate with `panic = "abort"` in its profile, and one whose message
+    // panics as it is dropped. Names in the code that the macros write were
+    // taken for those of the crate.
+    runtime();
+    let root = TempDir::new("native-as-rust");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use hex_ffi::{export, opaque, record, variant};
+use std::io::Write;
+
+#[export]
+pub fn to_nobody() -> String {
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    match writer.write_all(b"text") {
+        Ok(()) => "written".to_string(),
+        Err(e) => format!("{:?}", e.kind()),
+    }
+}
+
+struct Loud;
+
+impl Drop for Loud {
+    fn drop(&mut self) {
+        std::panic::panic_any(Loud);
+    }
+}
+
+#[export]
+pub fn odd(n: i64) -> i64 {
+    match n {
+        1 => std::panic::panic_any(Loud),
+        2 => panic!("two"),
+        _ => n,
+    }
+}
+
+#[export(blocking)]
+pub fn odd_blocking(n: i64) -> i64 {
+    odd(n)
+}
+
+#[opaque]
+pub struct Handle {
+    pub n: i64,
+}
+
+#[record]
+pub struct Box {
+    pub object: i64,
+    pub value: String,
+    pub mode: i64,
+}
+
+#[variant]
+pub enum Shape {
+    Of { object: i64, value: Box, mode: String },
+    None,
+}
+
+#[export]
+pub fn handle(n: i64) -> Handle {
+    Handle { n }
+}
+
+#[export]
+pub fn shape(handle: &Handle, before: Shape) -> Shape {
+    match before {
+        Shape::Of { object, value, mode } => Shape::Of {
+            object: object + handle.n,
+            value: Box { object: value.mode, value: mode, mode: value.object },
+            mode: value.value,
+        },
+        Shape::None => Shape::None,
+    }
+}
+
+#[cfg(feature = "more")]
+#[export]
+pub fn more() -> i64 {
+    1
+}
+"#,
+    );
+    let manifest = app.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text + "\n[features]\nmore = []\n\n[profile.release]\npanic = \"abort\"\nstrip = true\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    let main = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Native.toNobody())
+  for n in 1i64 to 3i64 {
+    for f in [Native.odd, Native.oddBlocking] {
+      switch Task.isolate(() => f(n)) {
+      | Ok(n) => Console.log(n)
+      | Error(caught) => Console.log(caught.message)
+      }
+    }
+  }
+  let box: Native.box = {object: 1i64, value: "a longer text", mode: 2i64}
+  let shape = Native.Of({object: 3i64, value: box, mode: "another text"})
+  Console.log(Native.handle(4i64)->Native.shape(shape))
+  Ok()
+}
+"#;
+    let build = |args: &[&str], main: &str| {
+        std::fs::write(app.join("src/main.hex"), main).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr)
+    };
+    for args in [&["build"][..], &["build", "--release"]] {
+        let (built, stderr) = build(args, main);
+        assert!(built, "{args:?}\n{stderr}");
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+BrokenPipe
+rust panic
+rust panic
+two
+two
+3
+3
+Of({object: 7, value: {object: 2, value: "another text", mode: 1}, mode: "a longer text"})
+"#);
+        }
+    }
+    let without = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                   Console.log(Native.more())\n  Ok()\n}\n";
+    let (built, stderr) = build(&["build"], without);
+    assert!(!built);
+    insta::assert_snapshot!(stderr, @r#"
+hex: no native crate has the function `native_more`, which the program calls: a `#[cfg]`, as of a feature that is off, leaves it out of its crate; leave it in with a feature that is on by default, or do not call it
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_is_not_linked_with_the_crate_of_another_build() {
+    // Attack round 31 (D487). Two packages whose crates have one name, with
+    // one `CARGO_TARGET_DIR`, have one path for the library of both. Built at
+    // the same time, one program had the other's crate, and read a number as
+    // a text. Here the other build comes right after cargo each time that
+    // the file `swap` says so.
+    use std::os::unix::fs::PermissionsExt;
+    runtime();
+    let root = TempDir::new("native-at-once");
+    let target = root.path().join("target");
+    let swap = root.path().join("swap");
+    let bin = root.path().join("bin");
+    let other = root.path().join("other.a");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cargo = (std::env::split_paths(&std::env::var_os("PATH").unwrap()))
+        .map(|dir| dir.join("cargo"))
+        .find(|path| path.is_file())
+        .unwrap();
+    std::fs::write(
+        bin.join("cargo"),
+        format!(
+            "#!/bin/sh\n'{}' \"$@\"\nstatus=$?\n\
+             if [ -s '{swap}' ]; then\n  \
+             sed -i.before 1d '{swap}'\n  rm -f '{lib}'\n  cp '{other}' '{lib}'\nfi\n\
+             exit $status\n",
+            cargo.display(),
+            swap = swap.display(),
+            lib = target.join("debug/libnative.a").display(),
+            other = other.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("cargo"), PermissionsExt::from_mode(0o755)).unwrap();
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(path).unwrap();
+    let build = |name: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(root.path().join(name))
+            .env("CARGO_TARGET_DIR", &target)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr)
+    };
+    for (name, fields) in [
+        ("one", "pub id: i64, pub name: String"),
+        ("two", "pub name: String, pub id: i64"),
+    ] {
+        let dir = root.path().join(name);
+        write_native_crate(
+            &dir.join("native"),
+            "native",
+            &format!(
+                "#[hex_ffi::record]\npub struct User {{ {fields} }}\n\
+                 #[hex_ffi::export]\npub fn user(id: i64) -> User {{\n    \
+                 User {{ name: format!(\"user {{id}}\"), id }}\n}}\n"
+            ),
+        );
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.hex"),
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Native.user(4096i64))\n  Ok()\n}\n",
+        )
+        .unwrap();
+        let (built, stderr) = build(name);
+        assert!(built, "{stderr}");
+    }
+    std::fs::copy(target.join("debug/libnative.a"), &other).unwrap();
+    std::fs::write(&swap, "once\ntwice\n").unwrap();
+    let (built, stderr) = build("one");
+    assert!(built, "{stderr}");
+    assert_eq!(std::fs::read(&swap).unwrap(), b"");
+    let ran = Command::new(root.path().join("one/one")).output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+{id: 4096, name: "user 4096"}
+"#);
+    // Nor when it is always so.
+    std::fs::write(&swap, "again\n".repeat(100)).unwrap();
+    let (built, stderr) = build("one");
+    assert!(!built);
+    let stderr = stderr.replace(&root.path().display().to_string(), "<dir>");
+    insta::assert_snapshot!(stderr, @r#"
+hex: another build puts its library in the place of that of `./native` again and again; give each a `CARGO_TARGET_DIR` of its own, or its crate another `name`
+"#);
 }
 
 #[test]

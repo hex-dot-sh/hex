@@ -33,14 +33,17 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
     let field_types: Vec<&syn::Type> = fields.named.iter().map(|f| &f.ty).collect();
     for field in &fields.named {
         let name = field.ident.as_ref().expect("named field");
-        let slot = slot_of(&field.ty)?;
+        // The type is said, and not left to what the field has: an attribute
+        // below this one may give it another, which Hex does not know of.
+        let ty = &field.ty;
+        let slot = slot_of(ty)?;
         let off = offset as usize;
         offset += slot.bytes;
         reads.push(quote! {
-            #name: unsafe { ::hex_ffi::read_field(value, #off) }
+            #name: unsafe { ::hex_ffi::read_field::<#ty>(value, #off) }
         });
         writes.push(quote! {
-            unsafe { ::hex_ffi::write_field(object, #off, self.#name) }
+            unsafe { ::hex_ffi::write_field::<#ty>(object, #off, self.#name) }
         });
         if slot.object {
             drops.push(quote! {
@@ -76,13 +79,13 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
             }
 
             unsafe fn read_elem(ptr: *const u8) -> Self {
-                Self::from_abi(std::ptr::read_unaligned(
+                Self::from_abi(::std::ptr::read_unaligned(
                     ptr as *const *mut ::hex_ffi::Header,
                 ))
             }
 
             unsafe fn write_elem(ptr: *mut u8, value: Self) {
-                std::ptr::write_unaligned(
+                ::std::ptr::write_unaligned(
                     ptr as *mut *mut ::hex_ffi::Header,
                     value.into_abi(),
                 );
@@ -139,7 +142,8 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
     } else {
         quote! {
             impl #name {
-                const HEX_DROP: Option<::hex_ffi::DropFn> = None;
+                const HEX_DROP: ::std::option::Option<::hex_ffi::DropFn> =
+                    ::std::option::Option::None;
             }
         }
     };
@@ -172,13 +176,13 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
             }
 
             unsafe fn read_elem(ptr: *const u8) -> Self {
-                Self::from_abi(std::ptr::read_unaligned(
+                Self::from_abi(::std::ptr::read_unaligned(
                     ptr as *const *mut ::hex_ffi::Header,
                 ))
             }
 
             unsafe fn write_elem(ptr: *mut u8, value: Self) {
-                std::ptr::write_unaligned(
+                ::std::ptr::write_unaligned(
                     ptr as *mut *mut ::hex_ffi::Header,
                     value.into_abi(),
                 );
@@ -216,13 +220,14 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
                 return;
             }
             unsafe {
-                ::hex_ffi::write_ptr(object, 0, std::ptr::null_mut());
-                ::hex_ffi::drop_guarded(Box::from_raw(ptr), #type_name);
+                ::hex_ffi::write_ptr(object, 0, ::std::ptr::null_mut());
+                ::hex_ffi::drop_guarded(::std::boxed::Box::from_raw(ptr), #type_name);
             }
         }
 
         impl #name {
-            const HEX_DROP: Option<::hex_ffi::DropFn> = Some(#drop_name);
+            const HEX_DROP: ::std::option::Option<::hex_ffi::DropFn> =
+                ::std::option::Option::Some(#drop_name);
         }
 
         impl ::hex_ffi::HexOpaque for #name {
@@ -244,7 +249,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             }
 
             fn into_abi(self) -> *mut ::hex_ffi::Header {
-                let ptr = Box::into_raw(Box::new(self)) as *mut u8;
+                let ptr = ::std::boxed::Box::into_raw(::std::boxed::Box::new(self)) as *mut u8;
                 let object = ::hex_ffi::alloc_heap_tagged(8, 0, Self::HEX_DROP);
                 unsafe { ::hex_ffi::write_ptr(object, 0, ptr) };
                 object
@@ -255,7 +260,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             }
 
             unsafe fn write_elem(ptr: *mut u8, value: Self) {
-                std::ptr::write_unaligned(
+                ::std::ptr::write_unaligned(
                     ptr as *mut *mut ::hex_ffi::Header,
                     value.into_abi(),
                 );
@@ -332,7 +337,8 @@ fn drop_expr(
     let Some(body) = drop_body(field_drops, variant_arms) else {
         return quote! {
             impl #name {
-                const HEX_DROP: Option<::hex_ffi::DropFn> = None;
+                const HEX_DROP: ::std::option::Option<::hex_ffi::DropFn> =
+                    ::std::option::Option::None;
             }
         };
     };
@@ -343,7 +349,8 @@ fn drop_expr(
             #body
         }
         impl #name {
-            const HEX_DROP: Option<::hex_ffi::DropFn> = Some(#drop_name);
+            const HEX_DROP: ::std::option::Option<::hex_ffi::DropFn> =
+                ::std::option::Option::Some(#drop_name);
         }
     }
 }
@@ -377,13 +384,14 @@ fn variant_payload(
             let mut writes = Vec::new();
             let mut drops = Vec::new();
             for (index, field) in fields.unnamed.iter().enumerate() {
-                let slot = slot_of(&field.ty)?;
+                let ty = &field.ty;
+                let slot = slot_of(ty)?;
                 let bind = format_ident!("__hex_{}", index);
                 let off = bytes as usize;
                 bytes += slot.bytes;
                 binds.push(quote!(#bind));
                 writes.push(quote! {
-                    unsafe { ::hex_ffi::write_field(object, #off, #bind) }
+                    unsafe { ::hex_ffi::write_field::<#ty>(object, #off, #bind) }
                 });
                 if slot.object {
                     drops.push(quote! {
@@ -398,14 +406,17 @@ fn variant_payload(
             let mut binds = Vec::new();
             let mut writes = Vec::new();
             let mut drops = Vec::new();
-            for field in &fields.named {
+            for (index, field) in fields.named.iter().enumerate() {
                 let fname = field.ident.as_ref().expect("named field");
-                let slot = slot_of(&field.ty)?;
+                let ty = &field.ty;
+                let slot = slot_of(ty)?;
+                // Not the field's own name, which may be one of those below.
+                let bind = format_ident!("__hex_{}", index);
                 let off = bytes as usize;
                 bytes += slot.bytes;
-                binds.push(quote!(#fname));
+                binds.push(quote!(#fname: #bind));
                 writes.push(quote! {
-                    unsafe { ::hex_ffi::write_field(object, #off, #fname) }
+                    unsafe { ::hex_ffi::write_field::<#ty>(object, #off, #bind) }
                 });
                 if slot.object {
                     drops.push(quote! {
@@ -425,10 +436,11 @@ fn from_payload(enum_name: &syn::Ident, variant: &syn::Ident, fields: &syn::Fiel
             let mut reads = Vec::new();
             let mut offset = 0usize;
             for field in &fields.unnamed {
-                let bytes = slot_bytes_or_zero(&field.ty);
+                let ty = &field.ty;
+                let bytes = slot_bytes_or_zero(ty);
                 let off = offset;
                 offset += bytes;
-                reads.push(quote!(unsafe { ::hex_ffi::read_field(value, #off) }));
+                reads.push(quote!(unsafe { ::hex_ffi::read_field::<#ty>(value, #off) }));
             }
             quote!(#enum_name::#variant(#(#reads),*))
         }
@@ -437,10 +449,11 @@ fn from_payload(enum_name: &syn::Ident, variant: &syn::Ident, fields: &syn::Fiel
             let mut offset = 0usize;
             for field in &fields.named {
                 let fname = field.ident.as_ref().expect("named field");
-                let bytes = slot_bytes_or_zero(&field.ty);
+                let ty = &field.ty;
+                let bytes = slot_bytes_or_zero(ty);
                 let off = offset;
                 offset += bytes;
-                reads.push(quote!(#fname: unsafe { ::hex_ffi::read_field(value, #off) }));
+                reads.push(quote!(#fname: unsafe { ::hex_ffi::read_field::<#ty>(value, #off) }));
             }
             quote!(#enum_name::#variant { #(#reads),* })
         }

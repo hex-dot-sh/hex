@@ -7,9 +7,12 @@
 //! from its source the same way.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use hex_syntax::SourceFile;
 use hex_types::loader::DepRoot;
 use hex_types::manifest;
 use hex_types::native::{self, MARKER};
@@ -17,26 +20,114 @@ use hex_types::native::{self, MARKER};
 use crate::cli;
 use hex_codegen::target::Target;
 
+/// The static library of a native crate, open since it was built: another
+/// build may put its own at the same path before this one links (D487), and
+/// cargo puts a new file there, so the open one stays as it is.
+pub(crate) struct Library {
+    path: PathBuf,
+    file: File,
+    /// The name of its crate in the symbols, and the bindings to it.
+    symbol: String,
+    bindings: String,
+}
+
+impl Library {
+    /// The library at `path` of the crate `found`.
+    fn open(path: PathBuf, found: &NativeCrate) -> std::io::Result<Library> {
+        Ok(Library {
+            file: File::open(&path)?,
+            path,
+            symbol: found.symbol.clone(),
+            bindings: found.bindings.clone(),
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+
+    pub(crate) fn bytes(&self) -> Result<Vec<u8>, String> {
+        let mut file = &self.file;
+        let mut bytes = Vec::new();
+        (file.rewind().and_then(|()| file.read_to_end(&mut bytes)))
+            .map_err(|e| unread(&self.path, &e))?;
+        Ok(bytes)
+    }
+
+    /// Whether `name` is somewhere in it, looked for from its start, where
+    /// an archive has the names of all that it defines.
+    fn has(&self, name: &str) -> std::io::Result<bool> {
+        let mut file = &self.file;
+        file.rewind()?;
+        let find = memchr::memmem::Finder::new(name);
+        let mut window = vec![0; 1 << 20];
+        let mut kept = 0;
+        loop {
+            let read = file.read(&mut window[kept..])?;
+            if read == 0 {
+                return Ok(false);
+            }
+            let end = kept + read;
+            if find.find(&window[..end]).is_some() {
+                return Ok(true);
+            }
+            // The name may go on in what is read next.
+            kept = end.min(name.len() - 1);
+            window.copy_within(end - kept..end, 0);
+        }
+    }
+}
+
+/// Checks that the program whose files are `files` was read with the bindings
+/// of the `libraries` it is linked with: another build may have written those
+/// of a crate that has changed since (D487).
+pub(crate) fn as_read<'a>(
+    libraries: &[Library],
+    files: impl Iterator<Item = &'a SourceFile>,
+) -> Result<(), String> {
+    for file in files {
+        let Some(symbol) = native::package_of(file.text()) else {
+            continue;
+        };
+        let library = libraries.iter().find(|library| library.symbol == symbol);
+        if library.is_some_and(|library| library.bindings != file.text()) {
+            return Err(format!(
+                "the native crate of `{}` changed while the program was built; build it again",
+                file.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unread(path: &Path, e: &std::io::Error) -> String {
+    format!("cannot read `{}`: {}", path.display(), cli::io_text(e))
+}
+
 /// Static libraries to link, one per native crate that built.
 pub(crate) fn prepare(
     package_dir: &Path,
     deps: &[DepRoot],
     release: bool,
     target: Target,
-) -> Result<Vec<PathBuf>, String> {
-    let mut built: Vec<(PathBuf, NativeCrate)> = Vec::new();
+) -> Result<Vec<Library>, String> {
+    let mut built: Vec<(Library, NativeCrate)> = Vec::new();
     for (found, dir) in crates(package_dir, deps)? {
         let library = build(&found, dir, release, target)?;
         // In a Cargo workspace, or with `CARGO_TARGET_DIR`, they have one
         // folder for what they build, and the second takes the place of the
         // first.
-        if let Some((_, other)) = built.iter().find(|(path, _)| *path == library) {
+        if let Some((_, other)) = built.iter().find(|(one, _)| one.path == library.path) {
             return Err(format!(
                 "`{}` and `{}` both build the library `{}`; give one of them another `name` \
                  under `[lib]` in its `Cargo.toml`",
                 other.manifest.display(),
                 found.manifest.display(),
-                library.display()
+                library.path.display()
             ));
         }
         built.push((library, found));
@@ -92,6 +183,8 @@ struct NativeCrate {
     bindings: String,
     /// What was read of it, for its macros to hold against what Rust has.
     read: String,
+    /// Whether it has a function that Hex calls.
+    exports: bool,
 }
 
 impl NativeCrate {
@@ -131,6 +224,7 @@ impl NativeCrate {
             symbol: symbol.clone(),
             bindings: bindings(&symbol, &scanned),
             read: format!("{}={}", scanned.read.join(","), whole.display()),
+            exports: !scanned.exports.is_empty(),
         }))
     }
 
@@ -165,10 +259,10 @@ fn build(
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<PathBuf, String> {
+) -> Result<Library, String> {
     let crate_dir = &found.dir;
     let lib = match prebuilt(found, target) {
-        Ok(lib) => lib,
+        Ok(lib) => Library::open(lib.clone(), found).map_err(|e| unread(&lib, &e))?,
         Err(why) if in_path("cargo").is_none() => {
             return Err(format!(
                 "the native crate `{}` {why}, and `cargo` is not installed to build it \
@@ -192,7 +286,7 @@ fn build(
                 }
                 None => false,
             };
-            cargo_staticlib(&found.manifest, &found.read, release, target, locked)?
+            cargo_staticlib(found, release, target, locked)?
         }
     };
     found.write(package_dir)?;
@@ -294,12 +388,12 @@ pub(crate) fn build_prebuilt(
         // Not with link-time optimization: that merges the crate's copy of
         // Rust's standard library into one object, whose symbols then
         // clash with the runtime's on Linux.
-        let lib = cargo_staticlib(&manifest_path, &found.read, true, target, false)?;
+        let lib = cargo_staticlib(&found, true, target, false)?;
         let rel = format!("{root}/{name}/lib.a");
         let dest = stage.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
-        std::fs::copy(&lib, &dest)
-            .map_err(|e| format!("cannot copy `{}`: {}", lib.display(), cli::io_text(&e)))?;
+        std::fs::write(&dest, lib.bytes()?)
+            .map_err(|e| format!("cannot write `{}`: {}", dest.display(), cli::io_text(&e)))?;
         files.push(rel);
     }
     // After the builds: cargo may have written `Cargo.lock`.
@@ -832,10 +926,7 @@ fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
                 .all(|used| !names.contains_key(used) || emitted.contains(used))
         });
         let Some(index) = ready else {
-            return Err(
-                "these types refer to each other; give each a field the other does not need"
-                    .to_string(),
-            );
+            return Err(holds_itself(&pending));
         };
         let ty = pending.remove(index);
         let rust = ty.name().clone();
@@ -843,6 +934,34 @@ fn resolve_types(raw: &[RawType]) -> Result<Known, String> {
         emitted.insert(rust);
     }
     Ok(Known { lines, names })
+}
+
+/// That one of `types`, each of which waits for another of them, holds itself.
+fn holds_itself(types: &[&RawType]) -> String {
+    // From one to the next until one comes again: those since are the circle.
+    let mut path = vec![types[0]];
+    let circle = loop {
+        let used = refs_of(path[path.len() - 1]);
+        let next = types.iter().find(|ty| used.contains(ty.name()));
+        let next = next.expect("it waits for one of them");
+        if let Some(at) = path.iter().position(|ty| ty.name() == next.name()) {
+            break path.split_off(at);
+        }
+        path.push(next);
+    };
+    let name = circle[0].name();
+    let through: Vec<_> = (circle[1..].iter())
+        .map(|ty| format!("`{}`", ty.name()))
+        .collect();
+    let through = match through.is_empty() {
+        true => String::new(),
+        false => format!(", through {}", through.join(" and ")),
+    };
+    format!(
+        "`{name}` holds itself{through}, and such a type does not cross between Hex and Rust; \
+         give Hex an `#[opaque]` type that holds it, or a `Vec` of its parts that name each \
+         other by their index"
+    )
 }
 
 fn refs_of(ty: &RawType) -> Vec<String> {
@@ -1351,9 +1470,60 @@ fn hex_ffi_patch(dir: &Path) -> String {
     format!("patch.crates-io.hex-ffi.path=\"{path}\"")
 }
 
-/// Builds the crate of `manifest` as a static library for `target`; with
-/// `locked`, only with the versions in its `Cargo.lock`.
+/// How often a crate is built again because another build's library was in the
+/// place of its own.
+const AGAIN: usize = 20;
+
+/// Builds the crate `found` as a static library for `target`; with `locked`,
+/// only with the versions in its `Cargo.lock`.
+///
+/// Two packages whose crates have one name, as two checkouts of a project, may
+/// have one `CARGO_TARGET_DIR`, and a crate may be saved while it is built and
+/// built again beside it. Then cargo puts two libraries at one path, one after
+/// the other, and the linker finds in each what it asks for. So the library
+/// says what it was built of ([`hex_ffi_macros`' `read::mark`]), and one that
+/// says something else is not taken: cargo, which has both, puts the right
+/// one there again.
+///
+/// [`hex_ffi_macros`' `read::mark`]: ../../hex-ffi-macros/src/read.rs
 fn cargo_staticlib(
+    found: &NativeCrate,
+    release: bool,
+    target: Target,
+    locked: bool,
+) -> Result<Library, String> {
+    let mark = format!("hex_read_{:0>16}", digest(&found.read));
+    let shown = found.dir.display();
+    for _ in 0..AGAIN {
+        let path = run_cargo(&found.manifest, &found.read, release, target, locked)?;
+        let library = match Library::open(path.clone(), found) {
+            Ok(library) => library,
+            // Another build is about to put its own there.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(unread(&path, &e)),
+        };
+        let has = |name: &str| library.has(name).map_err(|e| unread(&library.path, &e));
+        if !found.exports || has(&mark)? {
+            return Ok(library);
+        }
+        if !has("hex_read_")? {
+            return Err(format!(
+                "the native crate `{shown}` was built, but has none of the functions that Hex \
+                 calls in it: it uses a `hex-ffi` of another version than this `hex`, or a \
+                 `#[cfg]` leaves them out. Name `hex-ffi` by its version in `Cargo.toml`, and \
+                 `hex build` gives the crate its own"
+            ));
+        }
+    }
+    Err(format!(
+        "another build puts its library in the place of that of `{shown}` again and again; give \
+         each a `CARGO_TARGET_DIR` of its own, or its crate another `name`"
+    ))
+}
+
+/// Has cargo build the crate of `manifest`, and gives the path of its static
+/// library.
+fn run_cargo(
     manifest: &Path,
     read: &str,
     release: bool,
@@ -1375,7 +1545,12 @@ fn cargo_staticlib(
         .arg("staticlib")
         .arg("--message-format=json")
         .arg("--color=never")
-        .env("HEX_NATIVE_READ", read);
+        .env("HEX_NATIVE_READ", read)
+        // A panic in the crate is a panic of the task that called it, also
+        // when the crate's own profile has `panic = "abort"`, as one for a
+        // small program does.
+        .env("CARGO_PROFILE_DEV_PANIC", "unwind")
+        .env("CARGO_PROFILE_RELEASE_PANIC", "unwind");
     if wants_hex_ffi_by_version(manifest) {
         if let Some(dir) = hex_ffi_dir()? {
             cmd.arg("--config").arg(hex_ffi_patch(&dir));
@@ -1763,6 +1938,77 @@ fn split_once_top(text: &str, sep: char) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_type_that_holds_itself_is_named() {
+        let said = |text: &str| {
+            let types = parse_types(Path::new("lib.rs"), text).unwrap();
+            resolve_types(&types).err().unwrap_or_default()
+        };
+        assert!(said(
+            "#[record] pub struct A { pub b: Vec<B> } #[variant] pub enum B { Leaf(i64) }"
+        )
+        .is_empty());
+        let tree = said("#[variant] pub enum Tree { Leaf(i64), Node(Vec<Tree>) }");
+        assert!(tree.starts_with("`Tree` holds itself, and"), "{tree}");
+        let through = said(
+            "#[record] pub struct Root { pub a: A } #[record] pub struct A { pub b: Vec<B> } \
+             #[record] pub struct B { pub c: Option<C> } #[variant] pub enum C { Of(A), None }",
+        );
+        assert!(
+            through.starts_with("`A` holds itself, through `B` and `C`, and"),
+            "{through}"
+        );
+    }
+
+    #[test]
+    fn a_program_read_with_other_bindings_is_not_linked() {
+        let path = std::env::temp_dir().join(format!("hex-as-read-{}", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let text = |fields: &str| format!("{MARKER} my_crate\npub type user = {{ {fields} }}\n");
+        let library = Library {
+            file: File::open(&path).unwrap(),
+            path: path.clone(),
+            symbol: "my_crate".to_string(),
+            bindings: text("id: i64, name: string"),
+        };
+        std::fs::remove_file(&path).unwrap();
+        let read = |fields: &str| {
+            let own = SourceFile::new("src/main.hex", "let a = 1\n");
+            let bindings = SourceFile::new("src/native.hex", text(fields));
+            as_read(
+                std::slice::from_ref(&library),
+                [&own, &bindings].into_iter(),
+            )
+        };
+        assert_eq!(read("id: i64, name: string"), Ok(()));
+        assert_eq!(
+            read("name: string, id: i64").unwrap_err(),
+            "the native crate of `src/native.hex` changed while the program was built; build it \
+             again"
+        );
+    }
+
+    #[test]
+    fn a_name_in_a_library_is_found_wherever_it_is() {
+        let path = std::env::temp_dir().join(format!("hex-library-{}", std::process::id()));
+        let name = "hex_read_0123456789abcdef";
+        for at in [0, 7, (1 << 20) - 9, 1 << 20, (2 << 20) + 3] {
+            let mut bytes = vec![b'h'; at];
+            bytes.extend(name.bytes());
+            std::fs::write(&path, &bytes).unwrap();
+            let library = Library {
+                file: File::open(&path).unwrap(),
+                path: path.clone(),
+                symbol: "native".to_string(),
+                bindings: String::new(),
+            };
+            assert!(library.has(name).unwrap(), "{at}");
+            assert!(!library.has("hex_read_1").unwrap(), "{at}");
+            assert_eq!(library.bytes().unwrap(), bytes);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_trailing_comma_ends_the_parameters() {

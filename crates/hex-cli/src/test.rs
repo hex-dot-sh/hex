@@ -567,7 +567,7 @@ pub(crate) fn build_tests(
     name: &str,
     binary: &Path,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
     build: Build,
     adjust: &mut dyn FnMut(&mut hex_types::Resolution) -> bool,
 ) -> Result<bool, u8> {
@@ -610,6 +610,10 @@ pub(crate) fn build_tests(
     if errors + more > 0 {
         return Err(build::failed(label, errors + more));
     }
+    crate::native::as_read(natives, res.files.iter().map(|f| &f.file)).map_err(|message| {
+        eprintln!("hex: {message}");
+        FAILED
+    })?;
     if !adjust(&mut res) {
         return Ok(false);
     }

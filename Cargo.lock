@@ -759,6 +759,7 @@ dependencies = [
  "insta",
  "jsonschema",
  "libc",
+ "memchr",
  "object",
  "pulldown-cmark",
  "serde_json",

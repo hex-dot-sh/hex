@@ -295,12 +295,12 @@ fn expand_in(
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
             quote!(unsafe { ::hex_ffi::placeholder() })
         }
-        Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
+        Abi::Scalar => quote!(unsafe { ::std::mem::zeroed() }),
     };
     let body = if blocking {
         quote! {
             #(#raw_lets)*
-            let mut __hex_slot = std::mem::MaybeUninit::<#c_ret>::uninit();
+            let mut __hex_slot = ::std::mem::MaybeUninit::<#c_ret>::uninit();
             let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
             let __hex_panicked = ::hex_ffi::guard_blocking(move || {
                 #(#blocking_binds)*
@@ -321,8 +321,8 @@ fn expand_in(
                 let __hex_result = #fn_name(#(#call),*);
                 <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
             }) {
-                Some(value) => value,
-                None => #fallback,
+                ::std::option::Option::Some(value) => value,
+                ::std::option::Option::None => #fallback,
             }
         }
     };
@@ -352,10 +352,35 @@ fn expand_in(
     } else {
         entry
     };
+    let says = symbols.then(|| says_what_was_read(&camel)).flatten();
     Ok(quote! {
         #func
 
         #entry
+
+        #says
+    })
+}
+
+/// A name in the library that says what `hex build` read before this was
+/// built ([`read::mark`]), for `hex build` to know that the library it links
+/// is the one it asked for. Of each export there is one, as no macro knows
+/// which is the first. And a crate that Rust builds to end the program at a
+/// panic is refused.
+fn says_what_was_read(export: &str) -> Option<proc_macro2::TokenStream> {
+    let mark = format_ident!("{}_{export}", read::mark()?);
+    Some(quote! {
+        #[allow(non_upper_case_globals)]
+        #[doc(hidden)]
+        #[no_mangle]
+        pub static #mark: u8 = 0;
+
+        #[cfg(panic = "abort")]
+        ::std::compile_error!(
+            "this crate is built with `panic = \"abort\"`, by a flag such as `-C panic=abort` in \
+             `RUSTFLAGS`, so a panic in it would end the whole program: Hex makes it a panic of the \
+             task that called; build it without"
+        );
     })
 }
 

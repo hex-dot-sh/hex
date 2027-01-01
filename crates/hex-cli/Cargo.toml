@@ -21,6 +21,9 @@ hex-runtime = { package = "hex-runtime-core", path = "../hex-runtime" }
 object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std", "unaligned"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
+# Finds the mark in the library of a native crate (D487); already in the
+# tree through `regex`.
+memchr = "2.8"
 # `snapshot.json` of `hex db` (T183); already in the tree through
 # `hex-lsp`.
 serde_json = "1.0.157"

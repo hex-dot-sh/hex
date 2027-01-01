@@ -24,13 +24,19 @@ use rusqlite::ffi::{self, sqlite3, sqlite3_vfs};
 /// more (`hex-cli/src/names.rs`).
 const CRATES: usize = 16;
 
-/// Nothing, for a crate that does not use SQLite.
+/// Before a crate runs any code. A write to a pipe or a socket that nobody
+/// reads is an `Err` there, as in every program in Rust, and does not end the
+/// program (D487): Rust's own start sees to that, which a program in Hex does
+/// not have.
 #[no_mangle]
-pub extern "C" fn hex_native_ready() {}
+pub extern "C" fn hex_native_ready() {
+    crate::system::ignore_sigpipe();
+}
 
-/// Before a crate that uses SQLite runs any code.
+/// The same for a crate that uses SQLite.
 #[no_mangle]
 pub extern "C" fn hex_native_ready_sqlite() {
+    hex_native_ready();
     #[cfg(unix)]
     crate::sqlite_lock::install();
 }

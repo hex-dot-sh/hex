@@ -131,7 +131,7 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
-            fail(panic_message(&payload));
+            fail(panic_message(payload));
             None
         }
     }
@@ -156,14 +156,22 @@ fn fail(message: String) {
     unsafe { hex_native_panic(message.as_ptr(), message.len() as u64) };
 }
 
-fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        return (*message).to_string();
+/// What a panic said. What else it carries is dropped here, where a panic in
+/// that `Drop` ends nothing.
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    let message = if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "rust panic".to_string()
+    };
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
+    if let Err(another) = dropped {
+        // It may do the same again.
+        std::mem::forget(another);
     }
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    "rust panic".to_string()
+    message
 }
 
 /// `None` when the runtime did not make the call.
@@ -182,7 +190,7 @@ fn run_blocking<R: Send + 'static>(
         let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
         job.result = Some(match value {
             Ok(value) => Ok(value),
-            Err(payload) => Err(panic_message(&payload)),
+            Err(payload) => Err(panic_message(payload)),
         });
     }
     let made = unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
@@ -459,7 +467,7 @@ pub trait HexOpaque: Sized + Send + Sync {
 /// panic in `main` does (status 101).
 pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
-        let message = panic_message(&payload);
+        let message = panic_message(payload);
         let message = format!("{message} (in the `Drop` of `{type_name}`)");
         // SAFETY: the bytes of a string that lives until the program ends.
         unsafe { hex_native_drop_panic(message.as_ptr(), message.len() as u64) }

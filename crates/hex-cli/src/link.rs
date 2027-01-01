@@ -19,6 +19,8 @@ use std::process::Command;
 
 use hex_codegen::target::{Arch, Os, Target};
 
+use crate::native::Library;
+
 /// The runtime for `target`.
 pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
     if target.native {
@@ -151,7 +153,7 @@ pub(crate) fn link(
     windowed: bool,
     objects: &[PathBuf],
     runtime: &Path,
-    natives: &[PathBuf],
+    natives: &[Library],
     output: &Path,
 ) -> Result<(), String> {
     let kind = linker(target, Target::host());
@@ -295,7 +297,7 @@ struct Natives {
 /// crate and the runtime, may each have the standard library of the Rust
 /// that built them, an allocator, or a C function of one name, and run with
 /// their own.
-fn natives_of(natives: &[PathBuf], objects: &[PathBuf], runtime: &Path) -> Result<Natives, String> {
+fn natives_of(natives: &[Library], objects: &[PathBuf], runtime: &Path) -> Result<Natives, String> {
     let mut found = Natives::default();
     if natives.is_empty() {
         return Ok(found);
@@ -315,11 +317,12 @@ fn natives_of(natives: &[PathBuf], objects: &[PathBuf], runtime: &Path) -> Resul
     let sqlite = || crate::names::sqlite_functions(&read(runtime)?);
     let mut before: Vec<(&Path, crate::names::Own)> = Vec::new();
     for (i, native) in natives.iter().enumerate() {
-        let mut own = crate::names::own_objects(&read(native)?, &called, i, sqlite)
-            .map_err(|e| format!("cannot link `{}`: {e}", native.display()))?;
+        let (path, native) = (native.path(), native.bytes()?);
+        let mut own = crate::names::own_objects(&native, &called, i, sqlite)
+            .map_err(|e| format!("cannot link `{}`: {e}", path.display()))?;
         for (other, theirs) in &before {
             clash(theirs, &own)
-                .map_err(|e| format!("`{}` and `{}` {e}", other.display(), native.display()))?;
+                .map_err(|e| format!("`{}` and `{}` {e}", other.display(), path.display()))?;
         }
         let beside = |name: String, data: Vec<u8>| {
             let path = objects[0].with_file_name(name);
@@ -332,7 +335,14 @@ fn natives_of(natives: &[PathBuf], objects: &[PathBuf], runtime: &Path) -> Resul
         if let Some(imports) = own.imports.take() {
             (found.imports).push(beside(format!("native{i}-imports.a"), imports)?);
         }
-        before.push((native, own));
+        before.push((path, own));
+    }
+    if let Some(name) = crate::names::missing(&called, before.iter().map(|(_, own)| own)) {
+        return Err(format!(
+            "no native crate has the function `{name}`, which the program calls: a `#[cfg]`, as \
+             of a feature that is off, leaves it out of its crate; leave it in with a feature \
+             that is on by default, or do not call it"
+        ));
     }
     Ok(found)
 }

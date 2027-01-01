@@ -265,6 +265,11 @@ pub(crate) fn own_objects(
     });
     Ok(Own {
         shared: strong.collect(),
+        lacks: (called
+            .iter()
+            .filter(|name| !owner.contains_key(name.as_slice())))
+        .cloned()
+        .collect(),
         by_name: uses("getsect") || uses("getseg"),
         sections: (taken.iter().flat_map(|object| object.sections.iter()))
             .filter(|(name, _)| !is_compilers(name))
@@ -283,12 +288,31 @@ pub(crate) struct Own {
     pub(crate) objects: Vec<Vec<u8>>,
     /// The functions it has for the whole program, such as `malloc`.
     pub(crate) shared: BTreeSet<&'static str>,
+    /// The functions that Hex calls and this library does not have.
+    lacks: HashSet<Vec<u8>>,
     /// Whether it asks macOS for sections by their names while it runs.
     pub(crate) by_name: bool,
     /// Its sections on macOS that no compiler writes: `__DATA,plugs`.
     pub(crate) sections: BTreeSet<String>,
     /// A library of what stands for the functions of Windows it calls.
     pub(crate) imports: Option<Vec<u8>>,
+}
+
+/// A function of a native crate that the program calls and none of the
+/// libraries has, as it is in the name of its symbol; the runtime's own are
+/// not in them.
+pub(crate) fn missing<'a>(
+    called: &HashSet<Vec<u8>>,
+    libraries: impl Iterator<Item = &'a Own> + Clone,
+) -> Option<String> {
+    let mut names = (called.iter())
+        .filter(|name| libraries.clone().all(|own| own.lacks.contains(*name)))
+        .map(|name| String::from_utf8_lossy(name))
+        .map(|name| name[name.find("hex_export_").unwrap_or(0) + EXPORT.len()..].to_string())
+        .filter(|name| !name.starts_with("hex_runtime_"))
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.into_iter().next()
 }
 
 /// The names in the member `data` of a library, if that stands for a function

@@ -40,6 +40,15 @@ pub fn builds() -> bool {
     read_here().is_some()
 }
 
+/// The start of a name that says which crate `hex build` builds here, and what
+/// it read of it: two builds at once may put their libraries in one place,
+/// and then only what is in a library tells whose it is. `hex build` has the
+/// same (`hex-cli/src/native.rs`).
+pub fn mark() -> Option<String> {
+    let read = std::env::var(READ).ok()?;
+    builds().then(|| format!("hex_read_{:016x}", digest(&read)))
+}
+
 /// Checks that `hex build` read the item as the attribute `kind` has it, when
 /// it is what builds the crate.
 pub fn check(item: &TokenStream, kind: &str) -> syn::Result<TokenStream> {
@@ -70,7 +79,8 @@ fn check_in(read: &str, item: &TokenStream, kind: &str) -> syn::Result<()> {
         name,
         "`hex build` did not read this, so Hex would take it for something else of its name: it \
          reads the text of the files in `src`, and the attribute has to be written as \
-         `#[export]`, `#[record]`, `#[variant]` or `#[opaque]` there",
+         `#[export]`, `#[record]`, `#[variant]` or `#[opaque]` there. If this was changed just \
+         now, build again",
     ))
 }
 

@@ -15164,6 +15164,38 @@ dijawab D377 (`0.1.0-pre.1`).
 ## D487. Putaran serangan 31: runtime, jembatan ke crate Rust dan database
 
 - **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 31?
+- **Jembatan ke crate Rust** (temuannya semua sudah lama ada, bukan dari
+  perubahan putaran sebelumnya):
+  1. Menulis ke pipa atau soket yang pembacanya sudah pergi memberi crate `Err`,
+     seperti di program Rust mana pun. Dulu seluruh program mati tanpa pesan
+     (SIGPIPE), karena `main` Hex tidak mengabaikan sinyal itu seperti `main`
+     Rust.
+  2. Atribut di bawah `#[record]` atau `#[variant]` yang mengganti tipe field
+     membuat crate-nya tidak lolos kompilasi. Dulu Rust membaca angka dari Hex
+     sebagai teks.
+  3. `panic = "abort"` di profil crate tidak dipakai: `hex build` membangunnya
+     dengan `unwind`, jadi panic di Rust tetap menjadi panic Hex. Kalau
+     `RUSTFLAGS` yang memintanya, crate-nya ditolak dengan pesan. Alternatif:
+     menghormati permintaan itu dan mematikan program; ditolak, karena spec
+     menjanjikan panic yang bisa ditangkap, dan build debug sudah begitu.
+  4. Library sebuah crate menyebut dari apa ia dibangun (folder crate-nya dan
+     tipe yang dibaca `hex build`), dan `hex build` hanya memakai yang cocok.
+     Dua build yang memakai satu `CARGO_TARGET_DIR` menaruh library-nya di satu
+     tempat, dan program yang satu bisa ditautkan dengan crate yang lain: 15
+     dari 22 kali kalau dimulai bersamaan. Kalau yang ada di sana punya build
+     lain, cargo dijalankan lagi, paling banyak 20 kali.
+  5. Panggilan `#[export(blocking)]` yang rekursinya terlalu dalam mengakhiri
+     program dengan `panic: stack overflow` dan status 101, dan yang sudah
+     dicetak tidak hilang, seperti ekspor biasa.
+  6. Yang kecil: field bernama `object` dan record bernama `Box`; payload panic
+     yang `Drop`-nya panic lagi; pesan untuk fungsi yang dihilangkan `#[cfg]`
+     dan untuk tipe yang memuat dirinya sendiri.
+  7. Hanya ditulis di spec: `Drop` yang lama menahan task lain; 16 panggilan
+     lama dipakai bersama oleh berkas, SQLite dan pencarian nama; thread milik
+     crate; letak `rust-toolchain.toml`.
+- **Batas yang diketahui:** `std::process::Command::exec` di sebuah crate
+  mengganti programnya saat itu juga, jadi yang dicetak Hex dalam 100 ms
+  terakhir ke pipa hilang.
 - **Database** (hanya perbaikan putaran 30 yang diserang):
   1. Daftar yang diurutkan lagi sesudah `take`, lalu dilanjutkan di langkah
      lain, kehilangan urutan lamanya untuk baris yang nilainya sama di urutan
