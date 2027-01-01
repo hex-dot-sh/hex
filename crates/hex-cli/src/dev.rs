@@ -49,7 +49,7 @@ in memory starts fresh. When the build fails, its errors are shown and
 
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex`, and `src/` is watched with the folders in it. A `[native]`
-crate is watched too, so a change to its Rust sources rebuilds the
+crate is watched too, so a change to its Rust or C sources rebuilds the
 program, and so are the files it reads with `Fs.embedText` and
 `Fs.embedBytes`.
 
@@ -82,7 +82,7 @@ pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
     snapshot_dev(roots, &[], &[], true)
 }
 
-/// `.hex` files under `roots`, plus Rust sources under `native_dirs`, and
+/// `.hex` files under `roots`, plus Rust and C sources under `native_dirs`, and
 /// the files of `embedded`, which the last build read with `Fs.embedText`
 /// and `Fs.embedBytes` (T447): one that is not there yet is a change when
 /// it comes. Without `below`, the roots are the folder of a file that is
@@ -187,11 +187,18 @@ fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
             || (code
                 && (name == "Cargo.toml"
                     || name == "Cargo.lock"
-                    || path.extension().is_some_and(|e| e == "rs")))
+                    || path.extension().is_some_and(is_native)))
         {
             files.insert(path, (meta.modified().ok(), meta.len()));
         }
     }
+}
+
+/// Whether a native crate is built from files with this ending: Rust, or what
+/// its `build.rs` hands to a compiler of C.
+fn is_native(extension: &std::ffi::OsStr) -> bool {
+    const ALL: [&str; 10] = ["rs", "c", "h", "cc", "hh", "cpp", "hpp", "cxx", "m", "mm"];
+    ALL.iter().any(|one| extension == *one)
 }
 
 /// The event stream that tells pages to reload (T178, D196): a server on a
@@ -622,6 +629,26 @@ mod tests {
         let mut read = now.clone();
         read.extend(files(&[("old.txt", 1)]));
         assert_eq!(after(&read, &now, &dropped), now);
+    }
+
+    #[test]
+    fn a_native_crate_is_seen_with_its_c_files() {
+        // Attack round 40: an edit of a file that `build.rs` compiles was not
+        // noticed before the next one of a Rust file.
+        let dir = std::env::temp_dir().join(format!("hex-dev-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        let all = ["build.rs", "src/lib.rs", "src/c.c", "src/c.h"];
+        for name in all.into_iter().chain(["notes.md", "target/made.c"]) {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let mut seen = Snapshot::new();
+        walk(&dir, &mut seen, true, true);
+        let names = all.map(|name| dir.join(name));
+        assert!(names.iter().all(|name| seen.contains_key(name)), "{seen:?}");
+        assert_eq!(seen.len(), names.len(), "{seen:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

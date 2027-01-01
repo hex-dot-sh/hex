@@ -15559,19 +15559,22 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Keputusan:**
   1. Setiap koneksi baru ke database SQLite diperiksa: filenya harus yang sama
      (perangkat dan nomor inode, cara SQLite sendiri mengenal file) dengan
-     koneksi pertama. Runtime mencarinya dengan nama lengkap, lalu dengan nama
-     dari folder kerja. Kalau folder diganti namanya, database tetap file yang
-     sama; kalau filenya tidak ada lagi atau diganti file lain, hasilnya error
-     dan bukan baris yang masuk ke file lain. Dulu, juga sebelum D496, nama
-     lengkap dari program bisa menjadi dua file begitu. Windows tidak
-     memberi nomor file, jadi di sana hanya namanya yang dipakai.
-     Koneksi lama yang belum membuka file log-nya (`journal_mode=wal`) juga
-     diganti kalau filenya pindah, sebab SQLite membuka log dengan nama lama
-     dan barisnya hilang di folder lain. Tanpa `wal`, transaksi yang filenya
-     pindah sebelum `commit` berakhir dengan error dan dibatalkan: jurnalnya
-     ikut pindah, dan pembuka berikutnya membatalkan yang sudah dinyatakan
-     tersimpan. File yang dipindah tepat selama satu pernyataan berjalan
-     tetap di luar jaminan, seperti di SQLite sendiri.
+     koneksi pertama. Kalau file itu sudah dipindah atau diganti file lain,
+     panggilan yang butuh koneksi baru adalah error, bukan baris yang masuk ke
+     file lain. Koneksi dan transaksi yang sudah membuka filenya terus
+     bekerja di file itu. Koneksi yang belum membuka file log-nya
+     (`journal_mode=wal`), dan setiap koneksi tanpa `wal`, dicek sebelum
+     dipakai, sebab SQLite mencari file di sebelah database dengan nama
+     lama. Transaksi yang filenya dipindah selesai di file itu, juga
+     `commit`-nya, dan jurnalnya dikosongkan, bukan dihapus dengan nama lama
+     (putaran 40: yang terhapus jurnal database lain).
+     Yang sempat dibuat, yaitu membuka koneksi baru dengan nama baru file
+     itu, dibatalkan di putaran 40: SQLite menyimpan nama koneksi pertama
+     untuk yang dipakai bersama, dan dengan dua nama ia menghapus file milik
+     database lain. Program yang mau memindah database menutupnya dulu.
+     File yang dipindah tepat selama satu pernyataan berjalan tetap di luar
+     jaminan, seperti di SQLite sendiri. Windows tidak memberi nomor file,
+     jadi di sana hanya namanya yang dipakai.
   2. `Process` di macOS memanggil `posix_spawn` sendiri dan memberi program
      baru topeng sinyal yang kosong. Runtime tidak lagi membuka sinyal di
      thread-nya sendiri untuk sesaat: sinyal untuk thread crate yang menunggu
@@ -15586,4 +15589,7 @@ dijawab D377 (`0.1.0-pre.1`).
   5. Koneksi HTTP/2 yang sedang tidak dipakai `Http.fetch` dibaca setiap
      setengah detik. Dulu server Hex yang berhenti menunggu klien Hex yang
      diam sampai 5,5 detik.
+  6. `hex test` gagal dengan pesan kalau crate Rust memanggil `exit` di tengah
+     test (putaran 40). Dulu statusnya mengikuti `exit`, jadi `exit(0)`
+     dianggap semua test lolos.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

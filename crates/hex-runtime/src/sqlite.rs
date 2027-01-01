@@ -213,13 +213,14 @@ impl Lent {
     }
 
     /// The connection, opened when the slot is first used. Not for a
-    /// transaction that has begun, which is this connection's.
+    /// transaction that has begun, which goes on in its file.
     fn connection(&mut self) -> Result<&mut Opened, Failure> {
-        let connection = match self.connection.take() {
-            Some(connection) if !connection.is_astray() => connection,
-            _ => another_connection(&self.shared)?,
-        };
-        self.connection = Some(connection);
+        match &self.connection {
+            // Kept: it may have its name again later.
+            Some(connection) if connection.is_astray() => return Err(moved(&self.shared)),
+            Some(_) => {}
+            None => self.connection = Some(another_connection(&self.shared)?),
+        }
         self.of_transaction()
     }
 
@@ -231,6 +232,29 @@ impl Lent {
         // once that came after a transaction that was cut (D498).
         connection.busy_handler(Some(look_again)).map_err(failure)?;
         Ok(connection)
+    }
+
+    /// Ends its transaction with `end`. SQLite then removes the journal by
+    /// its name, which may be that of another database by now, whose own
+    /// transaction nothing could take back any more (D498). If the file was
+    /// moved, SQLite is told to keep the journal, and empties it through the
+    /// file it has open; the connection would keep the lock of the database
+    /// too, so it is not used again.
+    fn end<T>(&mut self, end: impl FnOnce(&mut Opened) -> T) -> Result<T, Failure> {
+        let connection = self.of_transaction()?;
+        let astray = connection.is_astray();
+        if astray {
+            // The transaction has to end also when this fails.
+            let _ = connection.execute_batch("PRAGMA locking_mode = EXCLUSIVE");
+        }
+        let ended = end(connection);
+        if astray {
+            // Nor does it remove the journal now when the connection closes;
+            // while the transaction ran, this could not be changed.
+            let _ = connection.execute_batch("PRAGMA journal_mode = TRUNCATE");
+            self.connection = None;
+        }
+        Ok(ended)
     }
 }
 
@@ -288,13 +312,13 @@ struct Held {
 impl Drop for Transaction {
     fn drop(&mut self) {
         let held = self.held.get_mut().map(Option::take);
-        if let Ok(Some(held)) = &held {
-            if let Some(connection) = &held.lent.connection {
+        if let Ok(Some(mut held)) = held {
+            let _ = held.lent.end(|connection| {
                 let _ = connection.execute_batch("ROLLBACK");
                 if self.migration {
                     let _ = connection.execute_batch(KEYS_ON);
                 }
-            }
+            });
         }
     }
 }
@@ -464,9 +488,11 @@ fn look_again(looks: i32) -> bool {
 /// or the folder was moved and another one is in its place. Rows went into
 /// two files (D496, D498).
 struct Place {
-    /// The name from the root, as SQLite has it, and the one from the folder
-    /// the program worked in.
-    names: Vec<String>,
+    /// The name from the root, as SQLite has it. All connections have this
+    /// one: SQLite keeps what they share by the name that the first one
+    /// gave it, and removed the file of another database when the last one
+    /// had a newer name.
+    name: String,
     /// What the URL asks of SQLite, as `mode=ro`.
     asked: String,
     /// Which file it is. Windows does not say.
@@ -498,40 +524,38 @@ impl Place {
         if is.is_none() && !std::path::Path::new(whole).exists() {
             return None;
         }
-        let folder = std::env::current_dir().ok();
-        let inside = folder.and_then(|folder| {
-            let name = std::path::Path::new(whole).strip_prefix(folder).ok()?;
-            Some(format!("./{}", name.to_str()?))
-        });
         let uri = path.strip_prefix("file:").unwrap_or("");
         let uri = uri.split('#').next().unwrap_or("");
         Some(Place {
-            names: [whole.to_string()].into_iter().chain(inside).collect(),
+            name: whole.to_string(),
             asked: uri.split_once('?').map_or("", |(_, asked)| asked).into(),
             is,
         })
     }
 
-    /// What another connection opens, which is the same file still.
-    fn again(&self) -> Option<String> {
-        let mut names = self.names.iter();
-        let name = names.find(|name| self.is.is_none() || file_id(name) == self.is)?;
+    /// Whether its name is still that of the file.
+    fn is_there(&self) -> bool {
+        self.is.is_none() || file_id(&self.name) == self.is
+    }
+
+    /// What another connection opens.
+    fn again(&self) -> String {
         if self.asked.is_empty() {
-            return Some(name.clone());
+            return self.name.clone();
         }
         let mut uri = String::from("file:");
         // `C:\a.db` of Windows is `/C:/a.db` in a URI.
-        if cfg!(windows) && !name.starts_with('.') {
+        if cfg!(windows) {
             uri.push('/');
         }
-        for byte in name.bytes() {
+        for byte in self.name.bytes() {
             match byte {
                 b'\\' if cfg!(windows) => uri.push('/'),
                 b'%' | b'?' | b'#' | 0x80.. => uri.push_str(&format!("%{byte:02X}")),
                 _ => uri.push(char::from(byte)),
             }
         }
-        Some(format!("{uri}?{}", self.asked))
+        format!("{uri}?{}", self.asked)
     }
 }
 
@@ -557,11 +581,11 @@ impl std::ops::DerefMut for Opened {
 }
 
 impl Opened {
-    /// Whether another connection is to take the place of this one, as its
-    /// file has another name now. SQLite opens the log of `journal_mode=wal`
-    /// by the old name when it first needs it, and the journal of another
-    /// mode each time: rows that it wrote there were lost (D498). Once the
-    /// log is open, the connection has all its files.
+    /// Whether the file has another name now, and SQLite still looks for
+    /// others beside it by the old one: for the log of `journal_mode=wal`
+    /// when it first needs it, and for the journal of another mode each time.
+    /// Rows that it wrote there were lost (D498). Once the log is open, the
+    /// connection has all its files.
     fn is_astray(&self) -> bool {
         log_of(&self.connection) == self.no_log && has_moved(&self.connection)
     }
@@ -610,13 +634,16 @@ fn another_connection(shared: &Shared) -> Result<Opened, Failure> {
     let Some(place) = &shared.place else {
         return open_connection(&shared.path, &shared.path);
     };
-    let file = place.again().ok_or_else(|| moved(shared))?;
-    let connection = open_connection(&file, &shared.path)?;
-    // It may have been moved just now.
-    if place.is.is_some() && connection.path().and_then(file_id) != place.is {
+    // Before SQLite makes a file of that name, and after, as it may have been
+    // moved just now.
+    if !place.is_there() {
         return Err(moved(shared));
     }
-    Ok(connection)
+    let connection = open_connection(&place.again(), &shared.path)?;
+    match place.is_there() {
+        true => Ok(connection),
+        false => Err(moved(shared)),
+    }
 }
 
 fn moved(shared: &Shared) -> Failure {
@@ -1287,31 +1314,24 @@ fn within<T>(
     f: impl FnOnce(&Connection) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
-    let lent = &mut held.as_mut().ok_or_else(ended)?.lent;
-    let shared = lent.shared.clone();
-    let connection = lent.of_transaction()?;
+    let connection = held.as_mut().ok_or_else(ended)?.lent.of_transaction()?;
     // What runs after a `commit`, or after a failure for which SQLite rolled
     // all of it back (a full disk, `or rollback`), would run outside the
     // transaction and be kept (D430), or in another one, which is told as
     // this one (`rollback; begin`, D479).
-    still_inside(tx, connection, &shared)?;
+    still_inside(tx, connection)?;
     let done = f(connection)?;
-    still_inside(tx, connection, &shared)?;
+    still_inside(tx, connection)?;
     Ok(done)
 }
 
-fn still_inside(tx: &Transaction, connection: &Opened, shared: &Shared) -> Result<(), Failure> {
-    if connection.is_autocommit() || tx.end.passed.load(Ordering::Relaxed) {
-        return Err(Failure {
+fn still_inside(tx: &Transaction, connection: &Connection) -> Result<(), Failure> {
+    match connection.is_autocommit() || tx.end.passed.load(Ordering::Relaxed) {
+        false => Ok(()),
+        true => Err(Failure {
             code: "SQLITE_MISUSE".to_string(),
             message: "a statement ended the transaction, or failed and rolled it back".to_string(),
-        });
-    }
-    // Its journal went with the file, and SQLite would not find it to remove
-    // it: whoever opened the file next took back all that was committed.
-    match connection.is_astray() {
-        true => Err(moved(shared)),
-        false => Ok(()),
+        }),
     }
 }
 
@@ -1349,11 +1369,22 @@ pub fn sqlite_tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, 
 pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let taken = tx.held.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut held = taken.ok_or_else(ended)?;
-    let shared = held.lent.shared.clone();
-    let connection = held.lent.of_transaction()?;
-    let inside = still_inside(tx, connection, &shared);
     // Before what is done here.
     let kept = tx.end.kept.load(Ordering::Relaxed);
+    let done = held.lent.end(|connection| finish(tx, connection, commit))?;
+    drop(held);
+    if commit == 0 && kept {
+        return Err(Failure {
+            code: "SQLITE_MISUSE".to_string(),
+            message: "a statement committed the transaction, so a part of it was kept".to_string(),
+        });
+    }
+    done.map(|()| 0)
+}
+
+/// The end of `tx` on its connection.
+fn finish(tx: &Transaction, connection: &Connection, commit: i64) -> Result<(), Failure> {
+    let inside = still_inside(tx, connection);
     // A migration's references are checked before it commits (T228).
     let broken = match (tx.migration, commit == 1) {
         (true, true) => broken_references(connection),
@@ -1380,14 +1411,7 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     if tx.migration {
         let _ = connection.execute_batch(KEYS_ON);
     }
-    drop(held);
-    if commit == 0 && kept {
-        return Err(Failure {
-            code: "SQLITE_MISUSE".to_string(),
-            message: "a statement committed the transaction, so a part of it was kept".to_string(),
-        });
-    }
-    done.map(|()| 0)
+    done
 }
 
 /// Closes the idle connections; the others close when they come back.
@@ -1442,22 +1466,9 @@ mod tests {
             assert_eq!(other.path().and_then(file_id), is.is);
             other.execute_batch("insert into t values (1)").unwrap();
         }
-        // By the name from the folder, when that from the root is gone.
-        let place = |names: &[&str]| Place {
-            names: names.iter().map(|name| name.to_string()).collect(),
-            asked: String::new(),
-            is: file_id(&file),
-        };
-        let gone = name("gone/x.db");
-        std::fs::write(name("other.db"), "").unwrap();
-        let (other, both) = (name("other.db"), place(&[&gone, &file]));
-        assert_eq!(
-            both.again().as_ref(),
-            cfg!(unix).then_some(&file).or(Some(&gone))
-        );
         #[cfg(unix)]
         {
-            assert_eq!(place(&[&gone, &other]).again(), None);
+            std::fs::write(name("other.db"), "").unwrap();
             // Another file with that name.
             let db = sqlite_open(format!("sqlite:{}", name("other.db")));
             let db = db.unwrap_or_else(|f| panic!("{}", f.message));
@@ -1468,7 +1479,7 @@ mod tests {
                 }
                 let message = another_connection(&db.shared).err().unwrap().message;
                 assert!(message.contains("was moved or replaced"), "{message}");
-                assert_eq!(std::path::Path::new(&other).exists(), there);
+                assert_eq!(std::path::Path::new(&name("other.db")).exists(), there);
             }
         }
         let _ = std::fs::remove_dir_all(&folder);
@@ -1476,9 +1487,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_transaction_ends_when_its_file_is_moved() {
-        // Its journal went with the file, and the next one that opened it
-        // took back what was told as kept (D498).
+    fn a_transaction_ends_in_its_file_when_that_is_moved() {
+        // SQLite removed its journal by the old name, which was that of the
+        // next database there, and left its own for the next one that opened
+        // the file, which took back what was told as kept (D498).
         let folder = std::env::temp_dir().join(format!("hex-test-moved-{}", std::process::id()));
         let away = folder.with_extension("away");
         let _ = std::fs::remove_dir_all(&folder);
@@ -1486,17 +1498,22 @@ mod tests {
         let all = |db: &Database| {
             let sql = "select n from t".to_string();
             let rows = sqlite_execute(db, sql, Vec::new(), Vec::new(), Vec::new());
-            let rows = rows.unwrap_or_else(|f| panic!("{}", f.message)).rows;
-            rows.len()
+            rows.map(|answer| answer.rows.len()).map_err(|f| f.message)
         };
         let run = |db: &Database, sql: &str| {
             let done = sqlite_execute_multiple(db, sql.to_string());
             done.unwrap_or_else(|f| panic!("{}", f.message));
         };
-        for log in [false, true] {
+        let file = folder.join("a.db");
+        let url = format!("sqlite:{}", file.to_str().unwrap());
+        let open = || sqlite_open(url.clone()).unwrap_or_else(|f| panic!("{}", f.message));
+        for (log, commit, dropped) in [
+            (false, 1, false),
+            (false, 0, false),
+            (false, 0, true),
+            (true, 1, false),
+        ] {
             std::fs::create_dir_all(&folder).unwrap();
-            let url = format!("sqlite:{}", folder.join("a.db").to_str().unwrap());
-            let open = || sqlite_open(url.clone()).unwrap_or_else(|f| panic!("{}", f.message));
             let db = open();
             if log {
                 run(&db, "pragma journal_mode = wal");
@@ -1506,16 +1523,29 @@ mod tests {
             let insert = || sqlite_tx_execute_multiple(&tx, "insert into t values (2)".to_string());
             assert!(insert().is_ok());
             std::fs::rename(&folder, &away).unwrap();
-            // A connection that has its log open goes on with it.
-            assert_eq!(insert().is_ok(), log);
-            let message = sqlite_finish(&tx, 1).err().map(|f| f.message);
-            let was_moved = message.is_some_and(|message| message.contains("was moved"));
-            assert_eq!(was_moved, !log);
+            std::fs::create_dir(&folder).unwrap();
+            let other = Connection::open(&file).unwrap();
+            let half = "create table t (n); begin; insert into t values (7)";
+            other.execute_batch(half).unwrap();
+            let journal = folder.join("a.db-journal");
+            assert!(journal.exists());
+            assert!(insert().is_ok());
+            match dropped {
+                true => drop(tx),
+                false => assert!(sqlite_finish(&tx, commit).is_ok()),
+            }
+            assert!(journal.exists());
+            other.execute_batch("commit").unwrap();
+            drop(other);
+            if !log {
+                assert!(all(&db).is_err_and(|message| message.contains("was moved")));
+            }
+            let _ = std::fs::remove_dir_all(&folder);
             std::fs::rename(&away, &folder).unwrap();
-            let rows = if log { 3 } else { 1 };
-            assert_eq!(all(&db), rows);
+            let rows = if commit == 1 { 3 } else { 1 };
+            assert_eq!(all(&db), Ok(rows));
             sqlite_close(&db);
-            assert_eq!(all(&open()), rows);
+            assert_eq!(all(&open()), Ok(rows));
             let _ = std::fs::remove_dir_all(&folder);
         }
     }

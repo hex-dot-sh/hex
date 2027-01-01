@@ -475,6 +475,12 @@ pub(crate) fn at_exit(work: extern "C" fn()) {
     unsafe { atexit(work) };
 }
 
+/// Ends the program without what else runs at its end.
+pub(crate) fn end_now(status: i32) -> ! {
+    // SAFETY: a function of the C library.
+    unsafe { libc::_exit(status) }
+}
+
 /// Writes `bytes` to the descriptor `fd`, as far as it takes them; a signal
 /// handler may call it.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]

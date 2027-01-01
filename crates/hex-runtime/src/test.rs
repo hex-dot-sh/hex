@@ -396,6 +396,29 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 /// status, 0 when every test passed.
 #[abi]
 pub fn hex_test_main() -> i32 {
+    RUNNING.store(true, Ordering::Release);
+    crate::system::at_exit(ended_by_exit);
+    let status = run_tests();
+    RUNNING.store(false, Ordering::Release);
+    status
+}
+
+/// Whether the tests run.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// When a native crate calls `exit`, as a parser of arguments does after
+/// `--help`, in the middle of the tests: their results are not known, and
+/// with status 0 a check of them passed.
+extern "C" fn ended_by_exit() {
+    if !RUNNING.load(Ordering::Acquire) || crate::system::is_copy_already() {
+        return;
+    }
+    eprintln!("hex test: a test, or what it called, ended the program with `exit`");
+    crate::io::flush_ending();
+    crate::system::end_now(1);
+}
+
+fn run_tests() -> i32 {
     let options = Arc::new(options());
     UPDATE.store(options.update, Ordering::Release);
     VERIFY.store(options.verify, Ordering::Release);

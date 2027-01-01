@@ -4490,10 +4490,10 @@ pub fn move_away() -> i32 {
     ->Array.filter(r => Result.isOk(r))
     ->Array.length
   let count = db => Sql.execute(db, "select count(*) from t", [])->Result.map(r => r.rows)
-  let (one, two) = (insert(db), insert(whole))
-  // One that was open may say that its file was moved, but none writes
-  // elsewhere.
-  Console.log(`${one > 0} ${two > 0} ${count(db) == Ok([[Sql.Int(one + two)]])}`)
+  let kept = insert(db) + insert(whole)
+  // A call that needs a further connection says that the file was moved, and
+  // none writes elsewhere.
+  Console.log(`${count(try Sqlite.connect("sqlite:app.db")) == Ok([[Sql.Int(kept)]])}`)
   Console.log(`${count(try Sqlite.connect(`sqlite:${here}/app.db`))}`)
   Ok()
 }
@@ -4514,9 +4514,51 @@ pub fn move_away() -> i32 {
     Some(Ok([[Int(200)]]))
     0 true
     Some(Ok([[Int(400)]]))
-    true true true
+    true
     Ok([[Int(0)]])
     ");
+}
+
+#[test]
+fn tests_that_a_crate_ends_have_not_passed() {
+    // Attack round 40: a crate that calls `exit(0)` in a test, as a parser of
+    // arguments does after `--help`, ended the run with status 0 and no word,
+    // also when other tests had failed.
+    runtime();
+    let root = TempDir::new("native-test-exit");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+#[hex_ffi::export]
+pub fn leave(status: i32) -> i32 {
+    std::process::exit(status)
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_: array<string>): result<unit, string> => Ok()\n",
+            ),
+            (
+                "src/a.test.hex",
+                "let testLeave = () => Test.equal(Native.leave(0i32), 1i32)\n\
+                 let testBad = () => Test.equal(1, 2)\n",
+            ),
+        ],
+    );
+    let (status, _, stderr) = hex_in(app, &["test"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("ended the program with `exit`"), "{stderr}");
+    let (status, _, stderr) = hex_in(app, &["test", "-run", "Bad"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(!stderr.contains("`exit`"), "{stderr}");
 }
 
 #[test]

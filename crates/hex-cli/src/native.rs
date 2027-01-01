@@ -768,6 +768,7 @@ fn parse_struct(text: &str, mut i: usize) -> Result<RawType, String> {
         return Err("put `#[record]` or `#[opaque]` on a `struct`".to_string());
     }
     i = skip_ws(text, i + "struct".len());
+    only_ascii(&text[i..])?;
     let name = read_ident(text, i).ok_or_else(|| "give the struct a name".to_string())?;
     i = skip_ws(text, i + name.len());
     if text[i..].starts_with('<') {
@@ -793,6 +794,7 @@ fn parse_enum(text: &str, mut i: usize) -> Result<RawType, String> {
         return Err("put `#[variant]` on an `enum`".to_string());
     }
     i = skip_ws(text, i + "enum".len());
+    only_ascii(&text[i..])?;
     let name = read_ident(text, i).ok_or_else(|| "give the enum a name".to_string())?;
     i = skip_ws(text, i + name.len());
     if text[i..].starts_with('<') {
@@ -834,6 +836,7 @@ fn without_attrs<'t>(part: &'t str, what: &str) -> Result<&'t str, String> {
 
 fn parse_case(part: &str) -> Result<RawCase, String> {
     let part = without_attrs(part, "case")?;
+    only_ascii(part)?;
     let name_len = part
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .unwrap_or(part.len());
@@ -893,6 +896,7 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
             return Err(format!("`{part}` needs a type, as in `x: f64`"));
         };
         let name = name.trim();
+        only_ascii(name)?;
         if name.is_empty()
             || !name
                 .chars()
@@ -1256,6 +1260,7 @@ fn parse_fn(text: &str, mut i: usize) -> Result<FnHeader, String> {
     i += 2;
     i = skip_ws(text, i);
     let name_at = i;
+    only_ascii(&text[i..])?;
     let name = read_ident(text, i).ok_or_else(|| "give the function a name".to_string())?;
     i += name.len();
     i = skip_ws(text, i);
@@ -1974,6 +1979,20 @@ fn word_at(text: &str, i: usize, word: &str) -> bool {
         .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Refuses a name with letters that a name of Hex cannot have.
+fn only_ascii(text: &str) -> Result<(), String> {
+    let text = text.trim_start();
+    let end = text.find(|c: char| !c.is_alphanumeric() && c != '_');
+    let name = &text[..end.unwrap_or(text.len())];
+    match name.is_ascii() {
+        true => Ok(()),
+        false => Err(format!(
+            "`{name}` has letters that a name in Hex cannot have; use `a` to `z`, `A` to `Z`, \
+             digits and `_`"
+        )),
+    }
+}
+
 fn read_ident(text: &str, i: usize) -> Option<String> {
     let mut out = String::new();
     for c in text[i..].chars() {
@@ -2379,6 +2398,26 @@ pub struct User { pub name: String, #[allow(dead_code)] #[doc = "years"] pub age
         let gone = "#[record]\npub struct User { pub id: i64, #[cfg(unix)] pub uid: i64 }\n";
         let error = scan(gone).unwrap_err();
         assert!(error.contains("`#[cfg(...)]` on a field"), "{error}");
+    }
+
+    #[test]
+    fn a_name_outside_ascii_is_refused_as_such() {
+        // Attack round 40: "`gr` needs a parameter list".
+        for (text, name) in [
+            ("#[export]\npub fn größe() -> i64 { 1 }", "größe"),
+            ("#[record]\npub struct Über { pub a: i64 }", "Über"),
+            ("#[record]\npub struct A { pub größe: i64 }", "größe"),
+            ("#[variant]\npub enum Ä { A }", "Ä"),
+            ("#[variant]\npub enum A { Größe(i64) }", "Größe"),
+        ] {
+            let error = scan(text).unwrap_err();
+            assert!(
+                error.contains(&format!(
+                    "`{name}` has letters that a name in Hex cannot have"
+                )),
+                "{error}"
+            );
+        }
     }
 
     #[test]

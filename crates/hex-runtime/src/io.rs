@@ -187,37 +187,39 @@ pub fn flush_stdout() {
 /// Has what standard output holds written when the program ends in another
 /// way than the end of `main`: a native crate may call `exit`.
 pub fn flush_at_exit() {
-    extern "C" fn flush() {
-        if crate::system::is_copy_already() {
-            return;
-        }
-        ENDING.store(true, Ordering::Relaxed);
-        let mut looks = 0;
-        let mut taken = TAKEN.load(Ordering::Relaxed);
-        while looks < 100 {
-            let mut out = match STDOUT.try_lock() {
-                Ok(out) => out,
-                Err(TryLockError::Poisoned(out)) => out.into_inner(),
-                Err(TryLockError::WouldBlock) => {
-                    // A thread that is writing takes as long as whoever reads
-                    // the output does, who may be slow, or never read. And
-                    // this thread may hold the lock itself, if it ran out of
-                    // memory with it.
-                    let now = TAKEN.load(Ordering::Relaxed);
-                    looks = if now == taken { looks + 1 } else { 0 };
-                    taken = now;
-                    let writing = WRITING.load(Ordering::Relaxed);
-                    std::thread::sleep(Duration::from_millis(if writing { 20 } else { 10 }));
-                    continue;
-                }
-            };
-            if !out.bytes.is_empty() {
-                out.flush();
-            }
-            return;
-        }
+    crate::system::at_exit(flush_ending);
+}
+
+/// Writes what standard output holds while the program ends.
+pub(crate) extern "C" fn flush_ending() {
+    if crate::system::is_copy_already() {
+        return;
     }
-    crate::system::at_exit(flush);
+    ENDING.store(true, Ordering::Relaxed);
+    let mut looks = 0;
+    let mut taken = TAKEN.load(Ordering::Relaxed);
+    while looks < 100 {
+        let mut out = match STDOUT.try_lock() {
+            Ok(out) => out,
+            Err(TryLockError::Poisoned(out)) => out.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                // A thread that is writing takes as long as whoever reads
+                // the output does, who may be slow, or never read. And
+                // this thread may hold the lock itself, if it ran out of
+                // memory with it.
+                let now = TAKEN.load(Ordering::Relaxed);
+                looks = if now == taken { looks + 1 } else { 0 };
+                taken = now;
+                let writing = WRITING.load(Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(if writing { 20 } else { 10 }));
+                continue;
+            }
+        };
+        if !out.bytes.is_empty() {
+            out.flush();
+        }
+        return;
+    }
 }
 
 /// Writes what standard output has buffered and then `bytes` to standard
