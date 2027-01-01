@@ -11,8 +11,10 @@ const file = new URL("./@PROGRAM@", import.meta.url);
  * Loads the program and runs its `main`, which stays in the page. Fails
  * when the program cannot be loaded, when `main` gives an `Error`, and when
  * it panics; what the program says of it is in the console.
+ *
+ * `files` is for its packages: the bytes of each file by its name.
  */
-export async function start() {
+export async function start({ files = {} } = {}) {
   const out = lines((text) => console.log(text));
   const err = lines((text) => console.error(text));
   let memory;
@@ -82,6 +84,7 @@ export async function start() {
   const text = (address, length) =>
     new TextDecoder().decode(new Uint8Array(memory.buffer, address, length));
   const program = {
+    files,
     get memory() {
       return memory;
     },

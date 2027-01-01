@@ -989,7 +989,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 ```
 
 - **`main`** runs once, with an empty array of arguments. The program stays when `main` returns `Ok()`, with its top-level values, so that events can call it. An `Error` is written to the console, and ends the program.
-- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `<name>.js` has no comments and few spaces, and every line is where it was (D413).
+- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `start({ files })` gives the JavaScript of packages files that were loaded before, an object with the `Uint8Array` of each by its name (D493). `<name>.js` has no comments and few spaces, and every line is where it was (D413).
 - **`Console` and `Log`** write to the browser's console. `Time`, `Date`, time zones, and `randomBytes`, `randomInt` and `uuid` of `Crypto` ask the browser; the zones are those of its `Intl`. The case of letters beyond ASCII (`String.toUpperCase`, `toLowerCase`) is the browser's too, which may know another version of Unicode.
 - **Panics** end the whole program: the message goes to the console, and what the page shows stays as it is. Later events do nothing. A stack overflow does the same. The place in the message leaves out the folders above the package, as everyone can read the program: `shop/src/main.hex:12:3`.
 - **Not available:** `Task`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). Not there yet: `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`, and the hashes, signatures and encryption of `Crypto`. A program that reaches one of them does not build:
@@ -1024,7 +1024,7 @@ js = "native/ui.js"   # copied beside the program as <name>.ui.js, and loaded wi
 
 ```js
 // `program.memory` is the program's memory; `program.exports` has the
-// functions of the crate.
+// functions of the crate, and `program.files` what `start` was given.
 export default (program) => ({
   apply(address, length) { /* ... */ },
 });

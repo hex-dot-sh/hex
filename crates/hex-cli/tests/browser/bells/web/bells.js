@@ -5,7 +5,8 @@ export default (program) => {
     next = new TextEncoder().encode(text);
     program.exports.bells_event(next.length, times);
   };
-  globalThis.bells = { ring, exports: program.exports };
+  const { exports, files } = program;
+  globalThis.bells = { ring, exports, files };
   return {
     show_text(address, length) {
       const bytes = new Uint8Array(program.memory.buffer, address, length);

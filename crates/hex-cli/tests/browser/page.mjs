@@ -2,8 +2,9 @@
 // module beside it and calls `start`. Node reads no file with `fetch`, so
 // that is answered here, with the type in the second argument. The console
 // goes to stdout and stderr, each message with its line break, and what
-// `start` fails with to stderr. A third argument is code to run once the
-// program has started: what happens in the page.
+// `start` fails with to stderr. Its packages are given one file. A third
+// argument is code to run once the program has started: what happens in the
+// page.
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
@@ -19,7 +20,7 @@ globalThis.fetch = async (url) => {
 };
 const { start } = await import(pathToFileURL(module));
 try {
-  await start();
+  await start({ files: { "tune.txt": new TextEncoder().encode("ding") } });
   if (events) new Function(events)();
 } catch (error) {
   console.error(`start: ${error.message}`);

@@ -316,13 +316,15 @@ fn a_package_brings_rust_and_javascript() {
     let kinds = "1.5\n-170141183460469231731687303715884105728\ntrue\n[Some(1), None]\n\
                  4 one and two, the longer one\n";
     let (worked, said, errors) = run("bells.ring('door front é', 1); bells.ring('phone', 2);\n\
-         console.log(Object.keys(bells.exports).join());");
+         console.log(Object.keys(bells.exports).join());\n\
+         console.log(Object.entries(bells.files).join());");
     assert_eq!((worked, &*errors), (true, ""), "{said}");
     assert_eq!(
         said,
         format!(
             "{kinds}page: door [\"front\", \"é\"] false: 1\n1 so far\n\
-             page: phone [] true: 3\n3 so far\nbells_event\n"
+             page: phone [] true: 3\n3 so far\nbells_event\n\
+             tune.txt,100,105,110,103\n"
         )
     );
     // The memory a package asks for is written in the program.

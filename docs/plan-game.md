@@ -572,7 +572,7 @@ Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
 | | Langkah | Di mana | Selesai kalau |
 | --- | --- | --- | --- |
 | Web 1 | Branch baru dari ini, digabung dengan `wasm`: satu target iOS, satu nama untuk main thread | repo Hex | test kedua branch hijau di CI (branch `game-web`, 2027-01-01) |
-| Web 2 | Dunia dan gambar di browser | paket | tiga gambar uji sama di Chrome, Firefox dan WebKit |
+| Web 2 | Dunia dan gambar di browser | paket | tiga gambar uji sama di Chrome, Firefox dan WebKit (`scripts/browsers.sh`, 2027-01-01) |
 | Web 3 | Tombol, mouse, jari, gamepad, papan ketik, suara, simpanan | paket | `hills` dan `cave` dimainkan oleh skrip di browser |
 | Web 4 | `[app]` menjadi folder siap unggah | repo Hex, paket | folder `Hills` jalan dari server biasa |
 | Web 5 | Browser di HP | HP | Damaera memainkannya dari sebuah tautan |
