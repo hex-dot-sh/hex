@@ -345,6 +345,49 @@ fn prebuilt(found: &NativeCrate, target: Target) -> Result<PathBuf, String> {
     ))
 }
 
+/// Refuses to publish the package in `package_dir` when its `[native]` crate
+/// depends on a folder outside its own: the archive would not have it, and a
+/// program that builds the crate could not (D490).
+pub(crate) fn check_crate_is_whole(package_dir: &Path) -> Result<(), String> {
+    let (Some(dir), Some(cargo)) = (crate_dir(package_dir), in_path("cargo")) else {
+        return Ok(());
+    };
+    // `--no-deps` looks at no other crate, and at no registry.
+    let output = Command::new(cargo)
+        .args(["metadata", "--no-deps", "--format-version=1", "--offline"])
+        .arg("--manifest-path")
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .map_err(|e| format!("cannot run `cargo`: {}", cli::io_text(&e)))?;
+    let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        // Cargo says what is wrong when the crate is built.
+        return Ok(());
+    };
+    let dir = dir.canonicalize().unwrap_or(dir);
+    let manifest = dir.join("Cargo.toml");
+    let packages = metadata["packages"].as_array().into_iter().flatten();
+    let own = packages.filter(|package| {
+        let path = package["manifest_path"].as_str().unwrap_or("");
+        Path::new(path).canonicalize().is_ok_and(|p| p == manifest)
+    });
+    for dep in own.flat_map(|package| package["dependencies"].as_array().into_iter().flatten()) {
+        let name = dep["name"].as_str().unwrap_or("");
+        let Some(path) = dep["path"].as_str().map(Path::new) else {
+            continue;
+        };
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        // `hex build` gives the crate its own copy of `hex-ffi`.
+        if name != "hex-ffi" && !path.starts_with(&dir) {
+            return Err(format!(
+                "the native crate depends on `{name}` in `{}`, which is not in the crate's folder \
+                 and so not in the package; move it into that folder, or depend on a version of it",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Builds the prebuilt libraries of the package in `package_dir` for the
 /// targets `names` into `stage`, at the paths the archive keeps them
 /// (`<crate>/prebuilt/...`), for `hex publish --native-targets` (T145).
@@ -1459,6 +1502,31 @@ fn names_hex_ffi_by_version(text: &str) -> bool {
     named && !by_path
 }
 
+/// The other name that the crate of `manifest` gives `hex-ffi`, as in
+/// `ffi = { package = "hex-ffi", version = "0.0.1" }`, if it does.
+fn renamed_hex_ffi(text: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(['[', ']']).to_string();
+            continue;
+        }
+        let bare: String = line.split_whitespace().collect();
+        let key = if section == "dependencies" && bare.contains("package=\"hex-ffi\"") {
+            bare.split('=').next().unwrap_or("")
+        } else if bare.starts_with("package=\"hex-ffi\"") {
+            section.strip_prefix("dependencies.").unwrap_or("")
+        } else {
+            ""
+        };
+        if !key.is_empty() && key != "hex-ffi" {
+            return Some(key.to_string());
+        }
+    }
+    None
+}
+
 /// `--config` for cargo: `hex-ffi` from `dir` wherever a crate asks for
 /// it by version.
 fn hex_ffi_patch(dir: &Path) -> String {
@@ -1551,6 +1619,14 @@ fn run_cargo(
         // small program does.
         .env("CARGO_PROFILE_DEV_PANIC", "unwind")
         .env("CARGO_PROFILE_RELEASE_PANIC", "unwind");
+    let renamed = std::fs::read_to_string(manifest).ok();
+    if let Some(name) = renamed.as_deref().and_then(renamed_hex_ffi) {
+        return Err(format!(
+            "`{}` gives `hex-ffi` the name `{name}`; call it `hex-ffi`, as in `hex-ffi = \
+             \"0.0.1\"`: the code that `#[export]` writes goes by that name",
+            manifest.display()
+        ));
+    }
     if wants_hex_ffi_by_version(manifest) {
         if let Some(dir) = hex_ffi_dir()? {
             cmd.arg("--config").arg(hex_ffi_patch(&dir));
@@ -1959,6 +2035,26 @@ mod tests {
             through.starts_with("`A` holds itself, through `B` and `C`, and"),
             "{through}"
         );
+    }
+
+    #[test]
+    fn another_name_for_hex_ffi_is_found() {
+        let named = |text: &str| renamed_hex_ffi(text);
+        for text in [
+            "[dependencies]\nffi = { package = \"hex-ffi\", version = \"0.0.1\" }",
+            "[dependencies]\nffi={version=\"0.0.1\",package=\"hex-ffi\"}",
+            "[dependencies.ffi]\nversion = \"0.0.1\"\npackage = \"hex-ffi\"",
+        ] {
+            assert_eq!(named(text).as_deref(), Some("ffi"), "{text}");
+        }
+        for text in [
+            "[dependencies]\nhex-ffi = \"0.0.1\"\nffi = \"1\"",
+            "[dependencies]\nhex-ffi = { package = \"hex-ffi\", path = \"x\" }",
+            "[dependencies.hex-ffi]\npackage = \"hex-ffi\"",
+            "[package.metadata.tool]\npackage = \"hex-ffi\"",
+        ] {
+            assert_eq!(named(text), None, "{text}");
+        }
     }
 
     #[test]

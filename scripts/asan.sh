@@ -133,7 +133,7 @@ check() {
 probes="use-after-free heap-use-after-free
 double-free attempting double-free
 past-the-end heap-buffer-overflow
-after-release-in-arena use-after-poison
+after-release-in-arena heap-use-after-free
 after-arena heap-use-after-free
 finished-task-stack use-after-poison"
 

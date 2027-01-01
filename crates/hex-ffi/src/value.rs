@@ -141,7 +141,14 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// gave nothing: it panicked, and the message is already recorded on this
 /// thread, or the task was cancelled before the call began. Either way the
 /// compiled code unwinds the task.
-pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
+///
+/// # Safety
+///
+/// Nothing of the thread may be held over the call, such as a borrow of a
+/// `thread_local!`: the task waits for `work`, and may go on in another
+/// thread. So only the entry of a blocking export, which holds nothing,
+/// calls this (D490).
+pub unsafe fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
     match run_blocking(work) {
         Some(Ok(())) => false,
         Some(Err(message)) => {
@@ -331,13 +338,22 @@ impl From<Bytes> for Vec<u8> {
 ///
 /// A record uses tag 0. A variant uses the case's index. `drop` releases
 /// object fields; numbers and an empty payload pass `None`.
-pub fn alloc_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+///
+/// # Safety
+///
+/// `slot_bytes` is the size of a Rust type's fields, so adding the header to
+/// it does not overflow. `drop`, if given, is for an object of this layout.
+pub unsafe fn alloc_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
     alloc_variant(slot_bytes, tag, drop)
 }
 
 /// [`alloc_tagged`], always on the heap: for an `#[opaque]` value, whose
 /// box an arena's promotion must not copy (D79).
-pub fn alloc_heap_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
+///
+/// # Safety
+///
+/// As [`alloc_tagged`].
+pub unsafe fn alloc_heap_tagged(slot_bytes: u64, tag: u64, drop: Option<DropFn>) -> *mut Header {
     unsafe {
         let object = hex_alloc_heap(FIELDS as u64 + slot_bytes, drop);
         ptr::write((object as *mut u8).add(TAG) as *mut u64, tag);

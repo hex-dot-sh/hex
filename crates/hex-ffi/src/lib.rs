@@ -19,11 +19,14 @@
 mod value;
 
 pub use hex_ffi_macros::{export, opaque, record, variant};
+/// What the code of the macros calls, and nothing else should.
+#[doc(hidden)]
 pub use value::{
     alloc_heap_tagged, alloc_tagged, bytes_of, bytes_shape, drop_guarded, field_mode, guard,
     guard_blocking, placeholder, read_field, read_ptr, ready, release, shape, str_of, tag_of,
-    write_field, write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
+    write_field, write_ptr, DropFn, Header,
 };
+pub use value::{Bytes, HexOpaque, HexValue};
 
 /// What the code of the macros takes from Rust's own library. They write it
 /// into the user's crate, where a bare name, and `std` too, may be something

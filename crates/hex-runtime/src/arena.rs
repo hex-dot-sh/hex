@@ -623,7 +623,9 @@ mod tests {
                 }
             }
             assert!((*arena).chunks.len() <= 2, "{}", (*arena).chunks.len());
-            assert!((*arena).large.is_empty());
+            // Only `kept`, which is one too under AddressSanitizer.
+            let held = usize::from(cfg!(feature = "asan"));
+            assert_eq!((*arena).large.len(), held);
             assert_eq!(bytes(&kept), b"kept");
             hex_dec(kept);
             leave(arena);

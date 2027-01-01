@@ -70,10 +70,9 @@ fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
         "hex_type_{}_{}",
         package_ident(&package),
         name.unraw(),
-        span = name.span()
+        span = ours(name.span())
     );
     quote! {
-        #[allow(non_upper_case_globals)]
         #[doc(hidden)]
         #[no_mangle]
         pub static #symbol: ::hex_ffi::rt::u8 = 0;
@@ -175,7 +174,7 @@ fn expand_in(
         "hex_export_{}_{}",
         package_ident(package),
         camel,
-        span = func.sig.ident.span()
+        span = ours(func.sig.ident.span())
     );
     let fn_name = &func.sig.ident;
     let mut c_args = Vec::new();
@@ -309,12 +308,13 @@ fn expand_in(
             let mut __hex_slot = ::hex_ffi::rt::MaybeUninit::<#c_ret>::uninit();
             let __hex_slot_ptr =
                 ::hex_ffi::rt::MaybeUninit::as_mut_ptr(&mut __hex_slot) as ::hex_ffi::rt::usize;
-            let __hex_panicked = ::hex_ffi::guard_blocking(move || {
+            let __hex_work = move || {
                 #(#blocking_binds)*
                 let __hex_result = #fn_name(#(#call),*);
                 let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
                 unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut #c_ret, __hex_abi) };
-            });
+            };
+            let __hex_panicked = unsafe { ::hex_ffi::guard_blocking(__hex_work) };
             if __hex_panicked {
                 #fallback
             } else {
@@ -338,6 +338,10 @@ fn expand_in(
     } else {
         quote!(#[allow(dead_code)])
     };
+    // The entry calls a deprecated function in the user's stead, who asked
+    // for it with `#[export]`.
+    let is_deprecated = func.attrs.iter().any(|a| a.path().is_ident("deprecated"));
+    let deprecated = is_deprecated.then(|| quote!(#[allow(deprecated)]));
     // The runtime sets up SQLite and writes its standard output itself.
     let ready = (symbols && package != "hex-runtime").then(|| quote!(::hex_ffi::ready();));
     let entry = quote! {
@@ -345,7 +349,7 @@ fn expand_in(
         ///
         /// Object arguments are live Hex values and stay owned by the caller.
         /// The caller owns the returned object.
-        #[allow(non_snake_case)]
+        #deprecated
         #symbol
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
             #(#checks)*
@@ -377,7 +381,6 @@ fn expand_in(
 fn says_what_was_read(export: &str) -> Option<proc_macro2::TokenStream> {
     let mark = format_ident!("{}_{export}", read::mark()?);
     Some(quote! {
-        #[allow(non_upper_case_globals)]
         #[doc(hidden)]
         #[no_mangle]
         pub static #mark: ::hex_ffi::rt::u8 = 0;
@@ -389,6 +392,14 @@ fn says_what_was_read(export: &str) -> Option<proc_macro2::TokenStream> {
              task that called; build it without"
         );
     })
+}
+
+/// The place of `span` in the source, for what goes wrong with a name made
+/// here, but not as something the user wrote: a lint of theirs about names,
+/// such as `non_snake_case`, has nothing to say about it. An `allow` would be
+/// refused in a crate that forbids the lint (D490).
+fn ours(span: Span) -> Span {
+    span.resolved_at(Span::call_site())
 }
 
 /// Whether `ty` is a 128-bit number, passed as it is.

@@ -45,6 +45,18 @@ fn program(body: &str) -> String {
     )
 }
 
+/// Whether `hex build` in `app` builds, and what it says.
+fn try_build(app: &Path) -> (bool, String) {
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+    (built.status.success(), stderr)
+}
+
 /// `hex build` with no file. The manifest is the only input, so this does
 /// not compile a program.
 fn manifest_output(name: &str, toml: &str) -> (i32, String) {
@@ -2549,16 +2561,7 @@ use hex_ffi::export;
         ("macro_rules! panic { ($($t:tt)*) => { () } }\ntype String = Vec<i64>;\n#[export]\npub fn f() -> String { vec![1, 2, 3] }\n", false),
         ("use shapes::{Label, Point};\nuse hex_ffi::Bytes;\n#[export]\npub fn f(p: Vec<Option<Point>>, _b: Bytes, _r: Result<Label, std::string::String>) -> i64 { p.len() as i64 }\n", true),
     ];
-    let build = || {
-        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-            .arg("build")
-            .current_dir(&app)
-            .env_remove("CARGO_TARGET_DIR")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
-        (built.status.success(), stderr)
-    };
+    let build = || try_build(&app);
     for (body, builds) in cases {
         write_native_crate(&app.join("native"), "native", &format!("{types}{body}"));
         let (built, stderr) = build();
@@ -3183,6 +3186,145 @@ pub fn level(tank: &Tank, name: String) -> String { format!("{name} {}", tank.le
         ),
         "{stderr}"
     );
+}
+
+#[test]
+fn lints_that_a_native_crate_forbids_say_nothing_of_the_macros_code() {
+    // Attack round 34 (D490): an `allow` in the code of a macro is an error
+    // where the crate forbids the lint. And what only that code calls is not
+    // for safe Rust: a task that waits in the middle of an export may go on
+    // in another thread, which the crate knew nothing of.
+    runtime();
+    let root = TempDir::new("native-lints");
+    let app = root.path().join("app");
+    let body = r#"
+#![forbid(unsafe_code, non_snake_case, non_upper_case_globals, non_camel_case_types)]
+#![deny(warnings)]
+use hex_ffi::{export, opaque, record, variant};
+
+#[record]
+pub struct Pair { pub a: i64, pub b: String }
+#[variant]
+pub enum Kind { Two(Pair), One(i128) }
+#[opaque]
+pub struct Tank { level: i64 }
+
+#[deprecated = "use `level_of`"]
+#[export]
+pub fn old_level(tank: &Tank) -> i64 { tank.level }
+#[deprecated]
+#[export(blocking)]
+pub fn older_level(tank: &Tank) -> i64 { tank.level }
+#[export]
+pub fn fill(level: i64) -> Tank { Tank { level } }
+#[export(blocking)]
+pub fn same(kinds: Vec<Kind>) -> Vec<Kind> { kinds }
+#[export]
+pub fn twice(number: i128) -> i128 { MORE }
+"#;
+    let write = |more: &str| {
+        write_native_crate(&app.join("native"), "native", &body.replace("MORE", more));
+    };
+    write("number * 2");
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  let tank = Native.fill(5i64)\n  \
+                 Console.log(Native.oldLevel(tank) + Native.olderLevel(tank))\n  \
+                 let kinds = [Native.Two({a: 3i64, b: \"three\"}), Native.One(4i128)]\n  \
+                 Console.log(Native.same(kinds) == kinds)\n  \
+                 Console.log(Native.twice(21i128))\n",
+            ),
+        )],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(
+        (status, stdout.as_str()),
+        (Some(0), "10\ntrue\n42\n"),
+        "{stderr}"
+    );
+    write("{ hex_ffi::guard_blocking(|| ()); number }");
+    let (built, stderr) = try_build(&app);
+    assert!(
+        !built && stderr.contains("call to unsafe function"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_native_crate_names_hex_ffi_as_it_is() {
+    // Attack round 34 (D490): cargo said that there was no such package.
+    runtime();
+    let root = TempDir::new("native-renamed");
+    let app = root.path().join("app");
+    write_native_crate(&app.join("native"), "native", "");
+    let manifest = app.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replace("hex-ffi = {", "ffi = { package = \"hex-ffi\",");
+    std::fs::write(&manifest, text).unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", &program("  ()\n"))],
+    );
+    let (built, stderr) = try_build(&app);
+    assert!(
+        !built && stderr.contains("gives `hex-ffi` the name `ffi`; call it `hex-ffi`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_native_crate_is_published_whole_or_not_at_all() {
+    // Attack round 34 (D490): a folder beside the crate that it depends on
+    // was left out without a word, and a program could not build the crate.
+    let root = TempDir::new("native-whole");
+    let lib = root.path().join("lib");
+    write_native_crate(&lib.join("native"), "native", "");
+    write_pkg(
+        &lib,
+        "lib",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/lib.hex", "pub let one = 1\n")],
+    );
+    let manifest = lib.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let published = |inner: &str| {
+        let inner = lib.join("native").join(inner);
+        std::fs::create_dir_all(inner.join("src")).unwrap();
+        std::fs::write(
+            inner.join("Cargo.toml"),
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(inner.join("src/lib.rs"), "").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["publish", "--registry", "../reg"])
+            .current_dir(&lib)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), stderr)
+    };
+    std::fs::write(
+        &manifest,
+        format!("{text}inner = {{ path = \"../inner\" }}\n"),
+    )
+    .unwrap();
+    let (done, stderr) = published("../inner");
+    assert!(
+        !done && stderr.contains("depends on `inner` in") && stderr.contains("move it into"),
+        "{stderr}"
+    );
+    std::fs::write(&manifest, format!("{text}inner = {{ path = \"inner\" }}\n")).unwrap();
+    // That one is in the package, which has no `Cargo.lock` yet.
+    let (_, stderr) = published("inner");
+    assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
 }
 
 /// A toolchain that `rustup` has here and that is not the one of this test.

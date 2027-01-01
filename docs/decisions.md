@@ -15320,3 +15320,26 @@ dijawab D377 (`0.1.0-pre.1`).
   dalam crate; yang tercetak hanya pesannya. Cara mencarinya sekarang: `-run`
   dengan nama test.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D490. Putaran serangan 34: runtime dan jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 34?
+- **Jembatan ke crate Rust:**
+  1. Fungsi `hex-ffi` yang hanya untuk kode makro tidak tampil lagi di
+     dokumentasi crate itu, dan `guard_blocking`, `alloc_tagged` serta
+     `alloc_heap_tagged` menjadi `unsafe`. Dulu Rust yang aman bisa memanggil
+     `guard_blocking` di tengah export biasa: task-nya lalu dilanjutkan di
+     thread lain, dan `thread_local!` crate itu dipakai dua thread sekaligus.
+  2. Nama yang ditulis makro tidak lagi membawa `allow` untuk lint, jadi crate
+     dengan `#![forbid(non_snake_case)]` bisa dibangun. Export yang
+     `#[deprecated]` juga.
+  3. `hex-ffi` yang diberi nama lain di `Cargo.toml` ditolak dengan pesan yang
+     jelas: kode makronya memakai nama itu.
+  4. `hex publish` menolak crate yang bergantung pada folder di luar foldernya
+     sendiri. Dulu folder itu ditinggalkan tanpa pesan, dan program yang
+     memakai paketnya tidak bisa membangun crate-nya.
+- **Tidak dicegah:** crate yang menaruh modulnya sendiri di tempat `hex_ffi`
+  (`extern crate self as hex_ffi`) memalsukan jembatannya. Makro tidak bisa
+  melihatnya, tidak ada yang menulisnya tanpa sengaja, dan crate seperti itu
+  sama saja dengan crate yang memakai `unsafe` dengan salah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

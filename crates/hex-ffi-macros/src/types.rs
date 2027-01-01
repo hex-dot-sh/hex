@@ -5,6 +5,8 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 
+use crate::ours;
+
 struct Slot {
     bytes: u64,
     /// A pointer to another Hex object, which the container releases.
@@ -73,7 +75,8 @@ pub fn expand_record(item: TokenStream) -> syn::Result<TokenStream> {
             }
 
             fn into_abi(self) -> *mut ::hex_ffi::Header {
-                let __hex_object = ::hex_ffi::alloc_tagged(#offset, 0, #name::HEX_DROP);
+                let __hex_object =
+                    unsafe { ::hex_ffi::alloc_tagged(#offset, 0, #name::HEX_DROP) };
                 #(#writes)*
                 __hex_object
             }
@@ -131,7 +134,8 @@ pub fn expand_variant(item: TokenStream) -> syn::Result<TokenStream> {
         }
         into_arms.push(quote! {
             #name::#pattern => {
-                let __hex_object = ::hex_ffi::alloc_tagged(#bytes, #tag, #name::HEX_DROP);
+                let __hex_object =
+                    unsafe { ::hex_ffi::alloc_tagged(#bytes, #tag, #name::HEX_DROP) };
                 #(#writes)*
                 __hex_object
             }
@@ -207,7 +211,7 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
     let strukt: syn::ItemStruct = syn::parse2(item)?;
     reject_generics(&strukt.generics)?;
     let name = &strukt.ident;
-    let drop_name = format_ident!("__hex_drop_{}", name);
+    let drop_name = format_ident!("__hex_drop_{}", name, span = ours(name.span()));
     let type_name = name.to_string();
     let shape_name = shape_name(name);
     Ok(quote! {
@@ -220,7 +224,6 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
             send_and_sync::<#name>();
         };
 
-        #[allow(non_snake_case)]
         unsafe extern "C" fn #drop_name(
             __hex_object: *mut ::hex_ffi::Header,
             __hex_mode: ::hex_ffi::rt::u64,
@@ -265,7 +268,8 @@ pub fn expand_opaque(item: TokenStream) -> syn::Result<TokenStream> {
 
             fn into_abi(self) -> *mut ::hex_ffi::Header {
                 let __hex_ptr = ::hex_ffi::rt::Box::into_raw(::hex_ffi::rt::Box::new(self));
-                let __hex_object = ::hex_ffi::alloc_heap_tagged(8, 0, #name::HEX_DROP);
+                let __hex_object =
+                    unsafe { ::hex_ffi::alloc_heap_tagged(8, 0, #name::HEX_DROP) };
                 unsafe {
                     ::hex_ffi::write_ptr(__hex_object, 0, __hex_ptr as *mut ::hex_ffi::rt::u8)
                 };
@@ -362,9 +366,8 @@ fn drop_expr(
             }
         };
     };
-    let drop_name = format_ident!("__hex_drop_{}", name);
+    let drop_name = format_ident!("__hex_drop_{}", name, span = ours(name.span()));
     quote! {
-        #[allow(non_snake_case)]
         unsafe extern "C" fn #drop_name(
             __hex_object: *mut ::hex_ffi::Header,
             __hex_mode: ::hex_ffi::rt::u64,
