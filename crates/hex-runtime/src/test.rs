@@ -325,8 +325,8 @@ struct Options {
     /// `-update`: `Test.golden` writes its files (D166).
     update: bool,
     /// `-coverprofile`: where a program built with `-cover` writes its
-    /// counters (T164).
-    coverprofile: Option<String>,
+    /// counters (T164): the whole name (D496), and the one asked for.
+    coverprofile: Option<(String, String)>,
     /// `-verify page`, `-verify json` or `-verify html`: the program runs
     /// for `hex verify`, as [`VERIFY_PAGE`], [`VERIFY_JSON`] or
     /// [`VERIFY_HTML`].
@@ -364,7 +364,7 @@ fn options() -> Options {
             "-package" => options.package = args.next().unwrap_or_default(),
             "-coverprofile" => {
                 let file = args.next();
-                options.coverprofile = file.map(|file| crate::system::whole_path(&file));
+                options.coverprofile = file.map(|file| (crate::system::whole_path(&file), file));
             }
             "-verify" => {
                 options.verify = match args.next().as_deref() {
@@ -505,9 +505,9 @@ pub fn hex_test_main() -> i32 {
     let mut unwritten = false;
     if let Some(coverage) = crate::cover::measured() {
         crate::io::write_stdout(coverage.report().as_bytes());
-        if let Some(path) = &options.coverprofile {
+        if let Some((path, asked)) = &options.coverprofile {
             if let Err(e) = std::fs::write(path, coverage.profile()) {
-                eprintln!("hex test: cannot write the coverage profile `{path}`: {e}");
+                eprintln!("hex test: cannot write the coverage profile `{asked}`: {e}");
                 unwritten = true;
             }
         }

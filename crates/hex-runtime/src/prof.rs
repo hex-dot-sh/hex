@@ -151,7 +151,9 @@ impl Ring {
 
 /// What is profiled, once started.
 struct Profile {
+    /// The whole name of the file (D496), and the one asked for.
     path: String,
+    asked: String,
     hz: u64,
     started: Instant,
     sampler: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -181,6 +183,7 @@ pub fn start(path: String) {
     let hz = hz_of(std::env::var("HEX_PROF_HZ").ok().as_deref());
     let profile = Profile {
         path: crate::system::whole_path(&path),
+        asked: path,
         hz,
         started: Instant::now(),
         sampler: Mutex::new(None),
@@ -236,7 +239,7 @@ pub fn finish() {
     drain_all(profile);
     let text = write(profile);
     if let Err(e) = std::fs::write(&profile.path, text) {
-        let message = format!("hex: cannot write the profile `{}`: {e}\n", profile.path);
+        let message = format!("hex: cannot write the profile `{}`: {e}\n", profile.asked);
         crate::io::write_stderr(message.as_bytes());
     }
 }

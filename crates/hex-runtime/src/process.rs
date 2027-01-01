@@ -469,6 +469,60 @@ mod tests {
     }
 
     #[test]
+    fn a_start_lets_no_signal_through_to_this_thread() {
+        // Attack round 39 (D498): the thread let all signals through while it
+        // started a program, and took those that another one waited for.
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        static TAKEN: AtomicUsize = AtomicUsize::new(0);
+        static BLOCKED: AtomicBool = AtomicBool::new(false);
+        static DONE: AtomicBool = AtomicBool::new(false);
+        extern "C" fn taken(_: libc::c_int) {
+            TAKEN.fetch_add(1, Ordering::SeqCst);
+        }
+        let handler = taken as extern "C" fn(libc::c_int);
+        // SAFETY: a handler that only counts, for a signal of this test.
+        unsafe { libc::signal(libc::SIGUSR2, handler as libc::sighandler_t) };
+        let starts = std::thread::spawn(|| {
+            // SAFETY: of this thread, which ends with the test.
+            let signals = unsafe {
+                let mut signals = std::mem::zeroed();
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGUSR2);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &signals, std::ptr::null_mut());
+                signals
+            };
+            BLOCKED.store(true, Ordering::SeqCst);
+            for _ in 0..40 {
+                // One that waits already is not let through.
+                // SAFETY: only what is for this thread.
+                unsafe {
+                    let (mut waiting, mut which) = (std::mem::zeroed(), 0);
+                    libc::sigpending(&mut waiting);
+                    if libc::sigismember(&waiting, libc::SIGUSR2) == 1 {
+                        libc::sigwait(&signals, &mut which);
+                    }
+                }
+                let done = process_wait(&spawn("true", &[]).unwrap(), b"").unwrap();
+                assert_eq!(done.status, Some(0));
+            }
+            DONE.store(true, Ordering::SeqCst);
+            // The thread is there while it is signalled.
+            std::thread::park();
+        });
+        while !DONE.load(Ordering::SeqCst) && !starts.is_finished() {
+            use std::os::unix::thread::JoinHandleExt;
+            if BLOCKED.load(Ordering::SeqCst) {
+                // SAFETY: the thread has not been joined.
+                unsafe { libc::pthread_kill(starts.as_pthread_t() as _, libc::SIGUSR2) };
+            }
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
+        starts.thread().unpark();
+        starts.join().unwrap();
+        assert_eq!(TAKEN.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn cwd_and_env_are_the_childs() {
         let names = vec!["HEX_A".to_string(), "PATH".to_string()];
         let values = vec!["1".to_string(), std::env::var("PATH").unwrap()];

@@ -276,6 +276,14 @@ pub unsafe extern "C" fn hex_posix_spawnp(
 #[cfg(unix)]
 #[no_mangle]
 pub unsafe extern "C" fn hex_fork() -> libc::pid_t {
+    // Called before `main`, by a constructor: the one that goes on to `main`
+    // is the program, and there is nothing yet that it could be a copy of. A
+    // crate that made a daemon so had SIGTERM end it at once, and it gave no
+    // stack of a task back (D498).
+    if PROGRAM.load(Ordering::Relaxed) == 0 {
+        // SAFETY: as the caller promises.
+        return unsafe { libc::fork() };
+    }
     let held = starting();
     // SAFETY: as the caller promises.
     let pid = unsafe { libc::fork() };
@@ -917,6 +925,8 @@ mod tests {
         use std::ptr::{null, null_mut};
         use std::sync::atomic::{AtomicUsize, Ordering};
         static STARTED: AtomicUsize = AtomicUsize::new(0);
+        // As in `main`, before which nothing is kept apart.
+        know_program();
         fn spawn(in_path: bool) -> libc::pid_t {
             let mut pid = 0;
             // SAFETY: C strings, and arrays of them that end in a null.

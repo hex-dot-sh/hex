@@ -542,17 +542,25 @@ static SWEEPING: AtomicBool = AtomicBool::new(false);
 /// Has [`sweep`] run in a while, on the reactor's thread.
 fn sweep_later() {
     if !SWEEPING.swap(true, Ordering::AcqRel) {
-        crate::reactor::after(patience().idle / 2, sweep);
+        let soon = (patience().idle / 2).min(Duration::from_millis(500));
+        crate::reactor::after(soon, sweep);
     }
 }
 
 /// Closes the connections no request asked for in [`Patience::idle`], to
 /// any host: each holds a descriptor, which the program may need for
-/// something else. Runs again as long as something is left.
+/// something else. Those of HTTP/2 hear meanwhile what the server says to
+/// them. Runs again as long as something is left.
 fn sweep() {
     SWEEPING.store(false, Ordering::Release);
     let time = patience().idle;
-    let mut clients = Vec::new();
+    let mut clients: Vec<_> = (hosts().values())
+        .filter_map(|speaks| match speaks {
+            Speaks::Http2(client) => Some(client.clone()),
+            _ => None,
+        })
+        .collect();
+    clients.iter().for_each(|client| client.look_while_idle());
     let mut idle = idle();
     let old = idle.older(time);
     let mut hosts = hosts();
@@ -560,7 +568,7 @@ fn sweep() {
         Speaks::Opening => true,
         Speaks::Http1 => idle.by_host.contains_key(key),
         Speaks::Http2(client) => {
-            let stays = client.idle_since().is_none_or(|at| at.elapsed() < time);
+            let stays = !client.is_dead();
             if !stays {
                 clients.push(client.clone());
             }

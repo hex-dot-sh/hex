@@ -15550,3 +15550,40 @@ dijawab D377 (`0.1.0-pre.1`).
      lain: ia berhenti dalam 0,1 detik sesudah dibatalkan, dulu sampai 10
      detik. Tanpa pembatalan, lamanya menunggu tetap lima detik.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D498. Putaran serangan 39: jembatan ke crate Rust dan runtime
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 39?
+  Tiga di jembatan, semuanya dibuat oleh perbaikan D496; di runtime hanya dua
+  yang kecil.
+- **Keputusan:**
+  1. Setiap koneksi baru ke database SQLite diperiksa: filenya harus yang sama
+     (perangkat dan nomor inode, cara SQLite sendiri mengenal file) dengan
+     koneksi pertama. Runtime mencarinya dengan nama lengkap, lalu dengan nama
+     dari folder kerja. Kalau folder diganti namanya, database tetap file yang
+     sama; kalau filenya tidak ada lagi atau diganti file lain, hasilnya error
+     dan bukan baris yang masuk ke file lain. Dulu, juga sebelum D496, nama
+     lengkap dari program bisa menjadi dua file begitu. Windows tidak
+     memberi nomor file, jadi di sana hanya namanya yang dipakai.
+     Koneksi lama yang belum membuka file log-nya (`journal_mode=wal`) juga
+     diganti kalau filenya pindah, sebab SQLite membuka log dengan nama lama
+     dan barisnya hilang di folder lain. Tanpa `wal`, transaksi yang filenya
+     pindah sebelum `commit` berakhir dengan error dan dibatalkan: jurnalnya
+     ikut pindah, dan pembuka berikutnya membatalkan yang sudah dinyatakan
+     tersimpan. File yang dipindah tepat selama satu pernyataan berjalan
+     tetap di luar jaminan, seperti di SQLite sendiri.
+  2. `Process` di macOS memanggil `posix_spawn` sendiri dan memberi program
+     baru topeng sinyal yang kosong. Runtime tidak lagi membuka sinyal di
+     thread-nya sendiri untuk sesaat: sinyal untuk thread crate yang menunggu
+     dengan `sigwait` sampai ke situ dan mengakhiri program.
+  3. Crate yang memanggil `fork` di konstruktor, sebelum `main`, dan
+     melanjutkan di anaknya membuat daemon dari program itu. Anak itu adalah
+     programnya, bukan salinan: SIGTERM menutup server dengan baik, output
+     ditulis, dan stack task dikembalikan.
+  4. Sesudah transaksi dipotong saat menunggu kunci program lain, pernyataan
+     berikutnya di koneksi itu kembali menunggu sampai lima detik. Dulu ia
+     langsung ditolak.
+  5. Koneksi HTTP/2 yang sedang tidak dipakai `Http.fetch` dibaca setiap
+     setengah detik. Dulu server Hex yang berhenti menunggu klien Hex yang
+     diam sampai 5,5 detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

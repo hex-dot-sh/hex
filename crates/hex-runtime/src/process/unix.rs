@@ -1,8 +1,9 @@
 //! Children of the system, on Unix (see the module's notes).
 
+#[cfg(target_os = "macos")]
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::Arc;
 
 use hex_ffi::Bytes;
@@ -335,39 +336,6 @@ impl Real {
         // not the end of this program.
         crate::system::ignore_sigpipe();
         crate::system::remember_children();
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let path = env.as_ref().map(|env| {
-                let last = env.iter().rfind(|(name, _)| name == "PATH");
-                last.map(|(_, value)| value.as_str())
-            });
-            let file = locate(program, cwd, path).map_err(|code| failure(code, program))?;
-            let mut command = Command::new(file);
-            command.arg0(program);
-            command
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // Any `pre_exec` makes std use `fork` and `exec` instead of
-        // `posix_spawn` (see the module's notes). This one has the program
-        // start with no signal blocked, as Node does: a native crate may have
-        // blocked some on this thread, and `kill` would do nothing (D496).
-        // SAFETY: the closure makes calls that may be made between `fork` and
-        // `exec`.
-        #[cfg(not(target_os = "macos"))]
-        unsafe {
-            command.pre_exec(|| {
-                let mut none = std::mem::zeroed();
-                libc::sigemptyset(&mut none);
-                libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-                Ok(())
-            });
-        }
         if !cwd.is_empty() {
             // Checked first: the system says `ENOENT` for a missing folder as
             // for a missing program, and the program would be blamed.
@@ -386,15 +354,10 @@ impl Real {
                     ))
                 }
             }
-            command.current_dir(cwd);
         }
-        if let Some(env) = env {
-            command.env_clear();
-            command.envs(env);
-        }
-        let started = crate::system::start_child(|| with_signals(|| command.spawn()));
-        let mut child = match started {
-            Ok(child) => child,
+        let started = crate::system::start_child(|| start(program, args, cwd, env));
+        let (pid, stdin, stdout, stderr) = match started? {
+            Ok(started) => started,
             Err(e) => {
                 return Err(match e.kind() {
                     ErrorKind::NotFound => failure(NOT_FOUND, program),
@@ -403,12 +366,11 @@ impl Real {
                 })
             }
         };
-        let pid = child.id() as libc::pid_t;
         let exit = Arc::new(Exit::default());
         let pipes = (|| -> std::io::Result<_> {
-            let stdin = pipe_out(child.stdin.take())?;
-            let stdout = pipe_in(child.stdout.take())?;
-            let stderr = pipe_in(child.stderr.take())?;
+            let stdin = pipe_out(stdin)?;
+            let stdout = pipe_in(stdout)?;
+            let stderr = pipe_in(stderr)?;
             Ok((stdin, stdout, stderr))
         })();
         let watching = {
@@ -418,9 +380,6 @@ impl Real {
                 .stack_size(64 * 1024)
                 .spawn(move || watch(pid, &exit))
         };
-        // `child` holds nothing more: its pipes are taken, and the thread
-        // waits for it. Dropping a `Child` neither waits nor kills.
-        drop(child);
         let problem = match (pipes, watching) {
             (Ok((stdin, stdout, stderr)), Ok(_)) => {
                 return Ok(Real {
@@ -672,43 +631,187 @@ impl Real {
     }
 }
 
-/// Runs `start` with no signal blocked on this thread, which a program that
-/// `posix_spawn` starts has from it (see [`Real::spawn`]). One that waits
-/// already to be let through stays blocked: it is for who blocked it.
-#[cfg(target_os = "macos")]
-fn with_signals<T>(start: impl FnOnce() -> T) -> T {
-    let (mut blocked, mut waiting): (libc::sigset_t, libc::sigset_t) = (0, 0);
-    // SAFETY: these only read what this thread has.
+/// A child that runs its program, and this side of its pipes.
+type Started = (
+    libc::pid_t,
+    Option<ChildStdin>,
+    Option<ChildStdout>,
+    Option<ChildStderr>,
+);
+
+/// Starts `program` with `fork` and `exec` (see the module's notes).
+#[cfg(not(target_os = "macos"))]
+fn start(
+    program: &str,
+    args: Vec<String>,
+    cwd: &str,
+    env: Option<Vec<(String, String)>>,
+) -> Result<std::io::Result<Started>, Failure> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Any `pre_exec` makes std use `fork` and `exec` instead of
+    // `posix_spawn`. This one has the program start with no signal blocked,
+    // as Node does: a native crate may have blocked some on this thread, and
+    // `kill` would do nothing (D496).
+    // SAFETY: the closure makes calls that may be made between `fork` and
+    // `exec`.
     unsafe {
-        libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut blocked);
-        if blocked != 0 {
-            libc::sigpending(&mut waiting);
+        command.pre_exec(|| {
+            let mut none = std::mem::zeroed();
+            libc::sigemptyset(&mut none);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+            Ok(())
+        });
+    }
+    if !cwd.is_empty() {
+        command.current_dir(cwd);
+    }
+    if let Some(env) = env {
+        command.env_clear();
+        command.envs(env);
+    }
+    // The child holds nothing more once its pipes are taken. Dropping it
+    // neither waits nor kills.
+    Ok(command.spawn().map(|mut child| {
+        let pid = child.id() as libc::pid_t;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        (pid, stdin, stdout, child.stderr.take())
+    }))
+}
+
+/// Starts `program` with `posix_spawn`, as std's `Command` does. But that
+/// has the program start with the signals blocked that are so on this thread,
+/// and `kill` would do nothing to it (D496). To let them through here for
+/// that moment is no way: a signal to this program then came to this thread,
+/// and not to the one of a native crate that waits for it with `sigwait`,
+/// and ended the program (D498).
+#[cfg(target_os = "macos")]
+fn start(
+    program: &str,
+    args: Vec<String>,
+    cwd: &str,
+    env: Option<Vec<(String, String)>>,
+) -> Result<std::io::Result<Started>, Failure> {
+    let path = env.as_ref().map(|env| {
+        let last = env.iter().rfind(|(name, _)| name == "PATH");
+        last.map(|(_, value)| value.as_str())
+    });
+    let file = locate(program, cwd, path).map_err(|code| failure(code, program))?;
+    Ok(spawn_at(&file, program, args, cwd, env))
+}
+
+/// Starts `file`, which is called `program` for itself.
+#[cfg(target_os = "macos")]
+fn spawn_at(
+    file: &std::path::Path,
+    program: &str,
+    args: Vec<String>,
+    cwd: &str,
+    env: Option<Vec<(String, String)>>,
+) -> std::io::Result<Started> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, OwnedFd};
+
+    /// A list that the system reads to its null.
+    fn pointers(texts: &[CString]) -> Vec<*mut libc::c_char> {
+        let texts = texts.iter().map(|text| text.as_ptr().cast_mut());
+        texts.chain([std::ptr::null_mut()]).collect()
+    }
+    /// The child's end of a pipe, which is none of the first three: those it
+    /// is copied to, and a copy to itself would be closed on `exec`.
+    fn high(end: impl Into<OwnedFd>) -> std::io::Result<OwnedFd> {
+        let end = end.into();
+        match end.as_raw_fd() {
+            0..=2 => end.try_clone(),
+            _ => Ok(end),
         }
     }
-    let set = |signals: libc::sigset_t| {
-        // SAFETY: what this thread had, or less.
-        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &signals, std::ptr::null_mut()) };
+    let done = |code: libc::c_int| match code {
+        0 => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code)),
     };
-    if blocked != 0 {
-        set(blocked & waiting);
+
+    let file = CString::new(file.as_os_str().as_encoded_bytes())?;
+    let cwd = CString::new(cwd)?;
+    let args = std::iter::once(program.to_string()).chain(args);
+    let args = args.map(CString::new).collect::<Result<Vec<_>, _>>()?;
+    let args = (pointers(&args), args);
+    // Of two values for one name, the later one.
+    let env = env.map(|env| env.into_iter().collect::<BTreeMap<_, _>>());
+    let env = env.map(|env| {
+        let texts = env.iter().map(|(name, value)| format!("{name}={value}"));
+        texts.map(CString::new).collect::<Result<Vec<_>, _>>()
+    });
+    let env = env.transpose()?.map(|env| (pointers(&env), env));
+
+    let (stdin, to) = std::io::pipe()?;
+    let (out, stdout) = std::io::pipe()?;
+    let (err, stderr) = std::io::pipe()?;
+    let ends = [high(stdin)?, high(stdout)?, high(stderr)?];
+
+    /// What `posix_spawn` is to do, freed when this is dropped.
+    struct Plan(libc::posix_spawnattr_t, libc::posix_spawn_file_actions_t);
+    impl Drop for Plan {
+        fn drop(&mut self) {
+            // SAFETY: both were made, or are null, which is refused; neither
+            // is used after this.
+            unsafe {
+                libc::posix_spawnattr_destroy(&mut self.0);
+                libc::posix_spawn_file_actions_destroy(&mut self.1);
+            }
+        }
     }
-    let started = start();
-    if blocked != 0 {
-        set(blocked);
+    let mut plan = Plan(std::ptr::null_mut(), std::ptr::null_mut());
+    let Plan(attributes, actions) = &mut plan;
+    let mut pid = 0;
+    // SAFETY: the plan is made before it is filled in, and every text and
+    // list lives until the child runs its program, which is when the call
+    // returns. Without an `env` that is the array of this program, of which
+    // nothing is ever freed (see `environ.rs`).
+    unsafe {
+        done(libc::posix_spawnattr_init(attributes))?;
+        done(libc::posix_spawn_file_actions_init(actions))?;
+        for (end, its) in ends.iter().zip(0..) {
+            let end = end.as_raw_fd();
+            done(libc::posix_spawn_file_actions_adddup2(actions, end, its))?;
+        }
+        if !cwd.is_empty() {
+            let cwd = cwd.as_ptr();
+            done(libc::posix_spawn_file_actions_addchdir_np(actions, cwd))?;
+        }
+        let (mut blocked, mut usual) = (std::mem::zeroed(), std::mem::zeroed());
+        libc::sigemptyset(&mut blocked);
+        libc::sigemptyset(&mut usual);
+        libc::sigaddset(&mut usual, libc::SIGPIPE);
+        done(libc::posix_spawnattr_setsigmask(attributes, &blocked))?;
+        done(libc::posix_spawnattr_setsigdefault(attributes, &usual))?;
+        let flags = libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF;
+        done(libc::posix_spawnattr_setflags(attributes, flags as _))?;
+        let env = match &env {
+            Some((env, _)) => env.as_ptr(),
+            None => (*libc::_NSGetEnviron()).cast_const(),
+        };
+        let (file, args) = (file.as_ptr(), args.0.as_ptr());
+        done(libc::posix_spawnp(
+            &mut pid, file, actions, attributes, args, env,
+        ))?;
     }
-    started
+    let (to, out, err) = (OwnedFd::from(to), OwnedFd::from(out), OwnedFd::from(err));
+    Ok((pid, Some(to.into()), Some(out.into()), Some(err.into())))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn with_signals<T>(start: impl FnOnce() -> T) -> T {
-    start()
-}
-
-/// The file to start for `program`, so that std has no reason to `fork`
-/// (see the module's notes). It would for a name to look up on the `PATH`
-/// of a replaced environment (`path`: `Some`, with the `PATH` it has, if
-/// any), and for a relative path with a `cwd`: both are found here, as
-/// `execvp` in the child finds them. Or the code of the failure.
+/// The file to start for `program`, where `posix_spawnp` does not find it
+/// by itself: a name to look up on the `PATH` of a replaced environment
+/// (`path`: `Some`, with the `PATH` it has, if any), and a relative path
+/// with a `cwd`. Both are found here, as `execvp` in the child finds them.
+/// Or the code of the failure.
 #[cfg(target_os = "macos")]
 fn locate(program: &str, cwd: &str, path: Option<Option<&str>>) -> Result<std::path::PathBuf, i64> {
     let from_cwd = |file: &std::path::Path| {

@@ -4426,15 +4426,36 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 fn a_database_stays_where_it_was_opened() {
     // Attack round 38 (D496): a crate had the program work in another folder,
     // and the connections that the database opened after that made a file of
-    // the same name there. Half of the rows went into it.
+    // the same name there. Half of the rows went into it. And the same when
+    // the folder was moved and another one took its place (round 39, D498).
     runtime();
     let root = TempDir::new("native-folder");
     let app = root.path();
     write_native_crate(
         &app.join("native"),
         "native",
-        "#[hex_ffi::export]\npub fn go_to(folder: String) -> i32 {\n    \
-         std::env::set_current_dir(folder).unwrap();\n    0\n}\n",
+        r#"
+#[hex_ffi::export]
+pub fn go_to(folder: String) -> i32 {
+    std::env::set_current_dir(folder).unwrap();
+    0
+}
+
+#[hex_ffi::export]
+pub fn here() -> String {
+    std::env::current_dir().unwrap().to_str().unwrap().to_string()
+}
+
+/// Gives this folder another name, and has another one with a database.
+#[hex_ffi::export]
+pub fn move_away() -> i32 {
+    let here = std::env::current_dir().unwrap();
+    std::fs::rename(&here, here.with_extension("old")).unwrap();
+    std::fs::create_dir(&here).unwrap();
+    std::fs::copy("empty.db", here.join("app.db")).unwrap();
+    0
+}
+"#,
     );
     write_pkg(
         app,
@@ -4456,26 +4477,189 @@ fn a_database_stays_where_it_was_opened() {
     Console.log(`${counts->Array.at(0)}`)
     let _ = Native.goTo("..")
   }
+  let here = Native.here()
+  let empty = try Sqlite.connect("sqlite:empty.db")
+  try Sql.executeMultiple(empty, "create table t (n integer)")
+  let db = try Sqlite.connect("sqlite:app.db")
+  let whole = try Sqlite.connect(`sqlite:${here}/app.db`)
+  try Sql.executeMultiple(db, "pragma journal_mode=wal; delete from t")
+  try Sql.executeMultiple(whole, "select * from t")
+  let _ = Native.moveAway()
+  let insert = db => Array.fromInitializer(200, i => i)
+    ->Task.map(i => Sql.execute(db, "insert into t values (?)", [Sql.Int(i)]))
+    ->Array.filter(r => Result.isOk(r))
+    ->Array.length
+  let count = db => Sql.execute(db, "select count(*) from t", [])->Result.map(r => r.rows)
+  let (one, two) = (insert(db), insert(whole))
+  // One that was open may say that its file was moved, but none writes
+  // elsewhere.
+  Console.log(`${one > 0} ${two > 0} ${count(db) == Ok([[Sql.Int(one + two)]])}`)
+  Console.log(`${count(try Sqlite.connect(`sqlite:${here}/app.db`))}`)
   Ok()
 }
 "#,
         )],
     );
-    std::fs::create_dir(app.join("other")).unwrap();
+    std::fs::create_dir_all(app.join("work/other")).unwrap();
     let (code, stderr) = build_in(app);
     assert_eq!(code, Some(0), "{stderr}");
     let out = Command::new(app.join("app"))
-        .current_dir(app)
+        .current_dir(app.join("work"))
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert!(!app.join("other/app.db").exists());
+    assert!(!app.join("work.old/other/app.db").exists());
     insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout), @r"
     0 true
     Some(Ok([[Int(200)]]))
     0 true
     Some(Ok([[Int(400)]]))
+    true true true
+    Ok([[Int(0)]])
     ");
+}
+
+#[test]
+fn what_a_crate_does_before_main_is_left_as_it_is() {
+    // Attack round 39 (D498). A constructor that forks, and goes on to `main`
+    // in the child, makes a daemon of the program. It was taken for a child of
+    // the program, which SIGTERM ended at once, with what it had printed. And
+    // a signal that is blocked in every thread is for the one that waits for
+    // it: `Process.run` let it through, and it ended the program.
+    runtime();
+    let root = TempDir::new("native-before");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::ffi::{c_int, c_void};
+use std::sync::atomic::{AtomicI64, Ordering};
+extern "C" {
+    fn fork() -> c_int;
+    fn getpid() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
+    fn sigemptyset(set: *mut c_void) -> c_int;
+    fn sigaddset(set: *mut c_void, signal: c_int) -> c_int;
+    fn sigprocmask(how: c_int, set: *const c_void, before: *mut c_void) -> c_int;
+    fn sigwait(set: *const c_void, signal: *mut c_int) -> c_int;
+}
+const SIGUSR1: c_int = if cfg!(target_os = "macos") { 30 } else { 10 };
+const SIG_BLOCK: c_int = if cfg!(target_os = "macos") { 1 } else { 0 };
+static WAITED: AtomicI64 = AtomicI64::new(0);
+
+fn usr1() -> [u64; 16] {
+    let mut set = [0; 16];
+    unsafe {
+        sigemptyset(set.as_mut_ptr().cast());
+        sigaddset(set.as_mut_ptr().cast(), SIGUSR1);
+    }
+    set
+}
+
+extern "C" fn before_main() {
+    unsafe { sigprocmask(SIG_BLOCK, usr1().as_ptr().cast(), std::ptr::null_mut()) };
+    if std::env::var_os("DAEMON").is_some() {
+        let pid = unsafe { fork() };
+        if pid != 0 {
+            let mut status = 0;
+            unsafe { waitpid(pid, &mut status, 0) };
+            unsafe { _exit(if status & 127 == 0 { status >> 8 } else { 99 }) };
+        }
+    }
+}
+#[used]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(not(target_os = "macos"), link_section = ".init_array")]
+static BEFORE_MAIN: extern "C" fn() = before_main;
+
+/// Sends the program `n` signals that one thread waits for.
+#[hex_ffi::export(blocking)]
+pub fn signals(n: i64) -> i64 {
+    std::thread::spawn(|| loop {
+        let mut which = 0;
+        unsafe { sigwait(usr1().as_ptr().cast(), &mut which) };
+        WAITED.fetch_add(1, Ordering::SeqCst);
+    });
+    for _ in 0..n {
+        unsafe { kill(getpid(), SIGUSR1) };
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    i64::from(WAITED.load(Ordering::SeqCst) > 0)
+}
+
+#[hex_ffi::export(blocking)]
+pub fn term() -> i32 {
+    unsafe { kill(getpid(), 15) }
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(arg => Int.parse(arg))->Option.getOr(0)
+  let bad = Shared.make(0)
+  Task.scope(s => {
+    for _ in 1 to 3 { Task.spawn(s, () => for _ in 1 to 60 {
+      if Process.run("true", [])->Result.map(r => r.status) != Ok(Some(0)) {
+        let _ = Shared.update(bad, n => n + 1)
+      }
+    }) }
+    Console.log(`signals: ${Native.signals(1500i64)}`)
+  })
+  Console.log(`failed: ${Shared.get(bad)}`)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => {
+    let _ = Native.term()
+    Task.sleep(~ms=100)
+    Ok(Http.text("served"))
+  })
+  Task.scope(s => {
+    Task.spawn(s, () => {
+      let _ = Http.serve(app, ~port)
+      Console.log("the server has ended")
+    })
+    let ask = () => Http.fetch(`http://127.0.0.1:${port}/`)->Result.map(r => Http.Response.text(r))
+    let mut answer = ask()
+    for _ in 1 to 200 { if Result.isError(answer) {
+      Task.sleep(~ms=20)
+      answer = ask()
+    } }
+    Console.log(`${answer}`)
+  })
+  Ok()
+}
+"#,
+        )],
+    );
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    for daemon in [false, true] {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port().to_string();
+        drop(free);
+        let mut program = Command::new(app.join("app"));
+        if daemon {
+            program.env("DAEMON", "1");
+        }
+        let out = program.arg(port).output().unwrap();
+        assert!(out.status.success(), "{daemon}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        let mut said: Vec<&str> = said.lines().collect();
+        said[2..].sort_unstable();
+        let whole = [
+            "signals: 1",
+            "failed: 0",
+            "Ok(\"served\")",
+            "the server has ended",
+        ];
+        assert_eq!(said, whole, "{daemon}");
+    }
 }
 
 #[test]

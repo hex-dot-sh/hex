@@ -23,7 +23,7 @@
 use std::future::Future;
 use std::io::{self, ErrorKind, Read, Write};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
 use std::time::{Duration, Instant};
@@ -129,10 +129,15 @@ pub(crate) struct Io {
     /// Something written waits for the socket to take it.
     unsent: Arc<AtomicBool>,
     moved: Arc<Moved>,
+    /// How many more reads there may be, if that is not [`NO_END`].
+    reads: Arc<AtomicUsize>,
     /// Whether the next read, and the next write, has let others run once.
     read_waited: bool,
     write_waited: bool,
 }
+
+/// Any number of reads: the task that reads lets others run.
+const NO_END: usize = usize::MAX;
 
 /// When a connection's socket last gave or took something, which shows that
 /// the other side still reads: in milliseconds since `from`.
@@ -169,6 +174,7 @@ impl Io {
                 from: Instant::now(),
                 after: AtomicU64::new(0),
             }),
+            reads: Arc::new(AtomicUsize::new(NO_END)),
             read_waited: false,
             write_waited: false,
         }
@@ -204,7 +210,8 @@ impl Io {
                 Err(e) => return Err(e),
             }
             // Records without plain bytes may come without end.
-            if !std::mem::take(&mut first) && is_spent() {
+            let few = self.reads.load(Ordering::Relaxed) != NO_END;
+            if !std::mem::take(&mut first) && (few || is_spent()) {
                 return Err(ErrorKind::Interrupted.into());
             }
             let read = tls.read_tls(&mut &*self.stream);
@@ -257,6 +264,11 @@ impl AsyncRead for Io {
         let this = self.get_mut();
         loop {
             std::task::ready!(poll_turn(cx, &mut this.read_waited));
+            match this.reads.load(Ordering::Relaxed) {
+                NO_END => {}
+                0 => return Poll::Pending,
+                more => this.reads.store(more - 1, Ordering::Relaxed),
+            }
             match this.read_some(buf.initialize_unfilled()) {
                 Ok(n) => {
                     this.moved.now();
@@ -1160,6 +1172,8 @@ pub(crate) struct Client {
     send: h2::client::SendRequest<Piece>,
     driver: Mutex<Driver>,
     registration: Arc<Registration>,
+    /// The connection's [`Io::reads`].
+    reads: Arc<AtomicUsize>,
     dead: AtomicBool,
 }
 
@@ -1217,6 +1231,7 @@ impl Client {
     ) -> Option<Arc<Client>> {
         let registration = Arc::new(registration);
         let io = Io::new(stream, registration.clone(), Some(tls), Vec::new());
+        let reads = io.reads.clone();
         // Every `fetch` to a host shares the connection, so what one that was
         // cancelled leaves behind may not end it for the others.
         let mut builder = h2::client::Builder::new();
@@ -1238,6 +1253,7 @@ impl Client {
                     waker: None,
                 }),
                 registration,
+                reads,
                 dead: AtomicBool::new(false),
             })),
             Run::Done(Err(e)) => {
@@ -1278,30 +1294,56 @@ impl Client {
     /// drove the connection: most close one that is idle for a while. Gives
     /// whether it is still open.
     fn still_open(&self) -> bool {
-        let looked = block_on(
-            std::future::poll_fn(|cx| {
-                let mut driver = lock(&self.driver);
-                if driver.running {
-                    return Poll::Ready(true);
-                }
-                let ended = match driver.connection.as_mut() {
-                    Some(connection) => Pin::new(connection).poll(cx).is_ready(),
-                    None => true,
-                };
-                if ended {
-                    driver.connection = None;
-                }
-                // As in `drive`.
-                self.registration.forget_waiters();
-                Poll::Ready(!ended)
-            }),
-            None,
-        );
+        let look = |cx: &mut Context<'_>| Poll::Ready(self.look(&mut lock(&self.driver), cx));
+        let looked = block_on(std::future::poll_fn(look), None);
         let open = matches!(looked, Run::Done(true));
         if !open {
             self.dead.store(true, Ordering::Release);
         }
         open
+    }
+
+    /// [`Client::still_open`] for the reactor's thread, which waits for
+    /// nobody, and reads no more than [`Self::FEW`] times: a server may send
+    /// without an end. One that stops asks here whether its last answer has
+    /// arrived, and waited five seconds for what nobody read (D498).
+    pub(super) fn look_while_idle(&self) {
+        let Ok(mut driver) = self.driver.try_lock() else {
+            return;
+        };
+        if driver.in_flight > 0 || driver.running {
+            return;
+        }
+        self.reads.store(Self::FEW, Ordering::Relaxed);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        // A panic in there would end the thread, and every wait with it.
+        let look = std::panic::AssertUnwindSafe(|| self.look(&mut driver, &mut cx));
+        let open = std::panic::catch_unwind(look).unwrap_or(false);
+        self.reads.store(NO_END, Ordering::Relaxed);
+        if !open {
+            self.dead.store(true, Ordering::Release);
+        }
+    }
+
+    /// The reads of one look, of 16 KB at most.
+    const FEW: usize = 8;
+
+    /// Whether the connection is open, after what it has to read and answer
+    /// now, unless a task drives it.
+    fn look(&self, driver: &mut Driver, cx: &mut Context<'_>) -> bool {
+        if driver.running {
+            return true;
+        }
+        let ended = match driver.connection.as_mut() {
+            Some(connection) => Pin::new(connection).poll(cx).is_ready(),
+            None => true,
+        };
+        if ended {
+            driver.connection = None;
+        }
+        // As in `drive`.
+        self.registration.forget_waiters();
+        !ended
     }
 
     fn begin(self: &Arc<Self>) -> Flight {
@@ -1726,7 +1768,6 @@ mod tests {
     use crate::http::client::Ask;
     use crate::http::{bind, Limits};
     use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-    use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
     const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
@@ -1942,6 +1983,62 @@ mod tests {
                 started.elapsed()
             );
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_look_at_an_idle_connection_ends() {
+        // D498: it is the reactor's thread that looks, which every other task
+        // waits for, and a server may send without an end. Here it has sent
+        // more than one look reads.
+        use std::os::fd::AsFd;
+        let mut config = crate::tls::server_config(KEY, CERT, "").unwrap();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut tls = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut socket).unwrap();
+            }
+            // Empty settings, and then one `PING` after the other, answers to
+            // one the client never sent: it says nothing to them.
+            let ping = [&[0, 0, 8, 6, 1, 0, 0, 0, 0][..], &[1; 8]].concat();
+            let sent = [&[0, 0, 0, 4, 0, 0, 0, 0, 0][..], &ping.repeat(12_000)].concat();
+            for part in sent.chunks(16_000) {
+                tls.writer().write_all(part).unwrap();
+                while tls.wants_write() {
+                    tls.write_tls(&mut socket).unwrap();
+                }
+            }
+            // Until the client goes.
+            while tls.read_tls(&mut socket).is_ok_and(|n| n > 0) {
+                let _ = tls.process_new_packets();
+            }
+        });
+        crate::sched::run(1, move || {
+            let (stream, registration, tls) = tls_socket(port);
+            let socket = std::net::TcpStream::from(stream.as_fd().try_clone_to_owned().unwrap());
+            let waits = || {
+                let mut room = vec![0; 1 << 20];
+                socket.peek(&mut room).unwrap_or(0)
+            };
+            let client = Client::start(stream, registration, tls, None, "test").unwrap();
+            let start = Instant::now();
+            while waits() < 200_000 {
+                assert!(start.elapsed() < Duration::from_secs(10), "{}", waits());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let before = waits();
+            // On a thread that runs no task, as the reactor's.
+            std::thread::scope(|s| _ = s.spawn(|| client.look_while_idle()));
+            let after = waits();
+            assert!(after < before && after > 0, "{before} to {after}");
+            assert!(!client.is_dead());
+        })
+        .unwrap();
+        server.join().unwrap();
     }
 
     #[test]

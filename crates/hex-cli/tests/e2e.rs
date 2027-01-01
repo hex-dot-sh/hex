@@ -16436,6 +16436,46 @@ near the end: true
 }
 
 #[test]
+fn a_server_that_stops_is_heard_by_a_client_at_rest() {
+    // Attack round 39 (D498): nobody read the HTTP/2 connection of a program
+    // that had its answer and did other work, so a server that stopped
+    // waited five seconds for the word that the answer had arrived.
+    let dir = tls_dir();
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "idleclient",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  let stopped = Shared.make(Time.now())
+  Task.scope(s => {
+    Task.spawn(s, () => {
+      let served = Http.serve(app, ~port, ~tls)
+      let took = Time.since(Shared.get(stopped))->Duration.toMilliseconds
+      Console.log(`${served} ${if took < 2500 { "soon" } else { `after ${took} ms` }}`)
+    })
+    let ask = () => Http.fetch(`https://localhost:${port}/`)->Result.map(r => r.status)
+    let mut answer = ask()
+    for _ in 1 to 200 { if Result.isError(answer) {
+      Task.sleep(~ms=20)
+      answer = ask()
+    } }
+    Console.log(answer)
+    let _ = Shared.update(stopped, _ => Time.now())
+    let _ = Process.run("sh", ["-c", "kill -TERM $PPID"])
+  })
+  Ok()
+}
+"#,
+        &[&free_port().to_string(), &dir],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "Ok(200)\nOk() soon\n"));
+}
+
+#[test]
 fn http_with_mock_is_per_task() {
     // T125 (stdlib §7, D100): `Http.withMock` answers `Http.fetch` from
     // canned responses by URL, on the test's task and the tasks it starts,

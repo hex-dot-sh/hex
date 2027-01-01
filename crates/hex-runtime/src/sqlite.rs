@@ -74,7 +74,7 @@ struct Slot {
     taken: AtomicBool,
     /// The connection, while no call has it out; `None` before the slot
     /// is first used, and after `close`.
-    connection: UnsafeCell<Option<Connection>>,
+    connection: UnsafeCell<Option<Opened>>,
 }
 
 // SAFETY: `connection` is read and written only by the one call that set
@@ -87,11 +87,10 @@ thread_local! {
 }
 
 struct Shared {
-    /// The name as the program gave it, for messages.
+    /// The name as the program gave it.
     path: String,
-    /// The same file for each connection ([`file_of`]).
-    file: String,
-    flags: OpenFlags,
+    /// Where the file is, if it is one.
+    place: Option<Place>,
     /// As many as the connections it may open.
     slots: Vec<Slot>,
     closed: AtomicBool,
@@ -171,7 +170,7 @@ fn take_turn(shared: &Shared) -> Option<()> {
 struct Lent {
     shared: Arc<Shared>,
     index: usize,
-    connection: Option<Connection>,
+    connection: Option<Opened>,
 }
 
 impl Lent {
@@ -213,13 +212,25 @@ impl Lent {
         }
     }
 
-    /// The connection, opened when the slot is first used.
-    fn connection(&mut self) -> Result<&mut Connection, Failure> {
+    /// The connection, opened when the slot is first used. Not for a
+    /// transaction that has begun, which is this connection's.
+    fn connection(&mut self) -> Result<&mut Opened, Failure> {
         let connection = match self.connection.take() {
-            Some(connection) => connection,
-            None => open_connection(&self.shared)?,
+            Some(connection) if !connection.is_astray() => connection,
+            _ => another_connection(&self.shared)?,
         };
-        Ok(self.connection.insert(connection))
+        self.connection = Some(connection);
+        self.of_transaction()
+    }
+
+    /// The connection of a transaction that has begun.
+    fn of_transaction(&mut self) -> Result<&mut Opened, Failure> {
+        let connection = self.connection.as_mut().ok_or_else(ended)?;
+        // Set for each call: after it gave up once, SQLite would not ask it
+        // again before the next statement has run, and refused a script at
+        // once that came after a transaction that was cut (D498).
+        connection.busy_handler(Some(look_again)).map_err(failure)?;
+        Ok(connection)
     }
 }
 
@@ -447,61 +458,183 @@ fn look_again(looks: i32) -> bool {
     !cancelled()
 }
 
-/// What each connection opens for `path`, which [`path_of`] gave: the whole
-/// name of the file. SQLite finds it when a connection is opened, which may be
-/// long after the first one, and a native crate may have the program work in
-/// another folder by then: one database was two files (D496).
-fn file_of(path: &str) -> String {
-    let Some(rest) = path.strip_prefix("file:") else {
-        return match path {
-            ":memory:" => path.to_string(),
-            _ => crate::system::whole_path(path),
-        };
-    };
-    let name = rest.split(['?', '#']).next().unwrap_or("");
-    // Windows has names of another form in a URI.
-    if name.is_empty() || name.starts_with('/') || in_memory(path) || cfg!(windows) {
-        return path.to_string();
+/// The file of a database, for the connections after the first one. Each is
+/// opened by its name when it is first needed, which may be long after that
+/// one: a native crate may have the program work in another folder by then,
+/// or the folder was moved and another one is in its place. Rows went into
+/// two files (D496, D498).
+struct Place {
+    /// The name from the root, as SQLite has it, and the one from the folder
+    /// the program worked in.
+    names: Vec<String>,
+    /// What the URL asks of SQLite, as `mode=ro`.
+    asked: String,
+    /// Which file it is. Windows does not say.
+    is: Option<FileId>,
+}
+
+/// The device and the number of a file, by which SQLite itself knows it.
+type FileId = (u64, u64);
+
+fn file_id(name: &str) -> Option<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(name).ok().map(|m| (m.dev(), m.ino()))
     }
-    let Ok(folder) = std::env::current_dir() else {
-        return path.to_string();
-    };
-    let mut whole = String::from("file:");
-    for byte in folder.as_os_str().as_encoded_bytes() {
-        match byte {
-            b'%' | b'?' | b'#' | 0x80.. => whole.push_str(&format!("%{byte:02X}")),
-            _ => whole.push(char::from(*byte)),
+    #[cfg(not(unix))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+impl Place {
+    /// That of the database that `first` has open, which was `path` to open.
+    /// Nothing for one in memory, or whose name is no text.
+    fn of(first: &Connection, path: &str) -> Option<Place> {
+        let whole = first.path().filter(|name| !name.is_empty())?;
+        let is = file_id(whole);
+        if is.is_none() && !std::path::Path::new(whole).exists() {
+            return None;
         }
+        let folder = std::env::current_dir().ok();
+        let inside = folder.and_then(|folder| {
+            let name = std::path::Path::new(whole).strip_prefix(folder).ok()?;
+            Some(format!("./{}", name.to_str()?))
+        });
+        let uri = path.strip_prefix("file:").unwrap_or("");
+        let uri = uri.split('#').next().unwrap_or("");
+        Some(Place {
+            names: [whole.to_string()].into_iter().chain(inside).collect(),
+            asked: uri.split_once('?').map_or("", |(_, asked)| asked).into(),
+            is,
+        })
     }
-    if !whole.ends_with('/') {
-        whole.push('/');
+
+    /// What another connection opens, which is the same file still.
+    fn again(&self) -> Option<String> {
+        let mut names = self.names.iter();
+        let name = names.find(|name| self.is.is_none() || file_id(name) == self.is)?;
+        if self.asked.is_empty() {
+            return Some(name.clone());
+        }
+        let mut uri = String::from("file:");
+        // `C:\a.db` of Windows is `/C:/a.db` in a URI.
+        if cfg!(windows) && !name.starts_with('.') {
+            uri.push('/');
+        }
+        for byte in name.bytes() {
+            match byte {
+                b'\\' if cfg!(windows) => uri.push('/'),
+                b'%' | b'?' | b'#' | 0x80.. => uri.push_str(&format!("%{byte:02X}")),
+                _ => uri.push(char::from(byte)),
+            }
+        }
+        Some(format!("{uri}?{}", self.asked))
     }
-    whole + rest
 }
 
-/// The name and what is asked of the URI `path`.
-fn parts_of(path: &str) -> (&str, impl Fn(&str) -> bool + '_) {
-    let uri = path.strip_prefix("file:").unwrap_or(path);
-    let (name, query) = uri.split_once('?').unwrap_or((uri, ""));
-    (name, move |asked| {
-        query.split('&').any(|part| part == asked)
-    })
+/// A connection of a database.
+struct Opened {
+    connection: Connection,
+    /// What [`log_of`] gives before the connection has a log open.
+    no_log: usize,
 }
 
-/// Whether the URI `path` is a database in memory.
-fn in_memory(path: &str) -> bool {
-    let (name, asks) = parts_of(path);
-    name == ":memory:" || asks("mode=memory") || asks("vfs=memdb")
+impl std::ops::Deref for Opened {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
 }
 
-/// Whether `path` is a database in memory that each connection would have for
-/// itself: one that is not shared by its name.
-fn is_one_connections(path: &str) -> bool {
-    let (name, asks) = parts_of(path);
-    in_memory(path) && !asks("cache=shared") && !(asks("vfs=memdb") && name.starts_with('/'))
+impl std::ops::DerefMut for Opened {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
 }
 
-fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
+impl Opened {
+    /// Whether another connection is to take the place of this one, as its
+    /// file has another name now. SQLite opens the log of `journal_mode=wal`
+    /// by the old name when it first needs it, and the journal of another
+    /// mode each time: rows that it wrote there were lost (D498). Once the
+    /// log is open, the connection has all its files.
+    fn is_astray(&self) -> bool {
+        log_of(&self.connection) == self.no_log && has_moved(&self.connection)
+    }
+}
+
+/// Which file `connection` has for its journal, or for its log once that is
+/// open: an address, only to compare.
+fn log_of(connection: &Connection) -> usize {
+    let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
+    let asks = ffi::SQLITE_FCNTL_JOURNAL_POINTER;
+    // SAFETY: the connection is open, and this thread has it; SQLite writes
+    // one pointer.
+    unsafe {
+        let file = (&raw mut file).cast();
+        ffi::sqlite3_file_control(connection.handle(), c"main".as_ptr(), asks, file);
+    }
+    file.addr()
+}
+
+/// Whether the file that `connection` has open has another name now, or
+/// none. SQLite does not say it on Windows, where an open file stays.
+fn has_moved(connection: &Connection) -> bool {
+    let mut moved: std::ffi::c_int = 0;
+    let asks = ffi::SQLITE_FCNTL_HAS_MOVED;
+    // SAFETY: as in `log_of`; SQLite writes one number.
+    unsafe {
+        let moved = (&raw mut moved).cast();
+        ffi::sqlite3_file_control(connection.handle(), c"main".as_ptr(), asks, moved);
+    }
+    moved != 0
+}
+
+/// Whether the database in memory that `first` has open, which was `path` to
+/// open, is there for its other connections by its name.
+fn is_shared(first: &Connection, path: &str) -> bool {
+    let query = path.split_once('?').map_or("", |(_, query)| query);
+    // Of two, SQLite takes the last one.
+    let mut caches = query.split('&').filter(|asked| asked.starts_with("cache="));
+    // One of `vfs=memdb` has a name; it is shared if that begins so.
+    caches.next_back() == Some("cache=shared")
+        || first.path().is_some_and(|name| name.starts_with('/'))
+}
+
+/// A further connection to the database of `shared`.
+fn another_connection(shared: &Shared) -> Result<Opened, Failure> {
+    let Some(place) = &shared.place else {
+        return open_connection(&shared.path, &shared.path);
+    };
+    let file = place.again().ok_or_else(|| moved(shared))?;
+    let connection = open_connection(&file, &shared.path)?;
+    // It may have been moved just now.
+    if place.is.is_some() && connection.path().and_then(file_id) != place.is {
+        return Err(moved(shared));
+    }
+    Ok(connection)
+}
+
+fn moved(shared: &Shared) -> Failure {
+    Failure {
+        code: String::new(),
+        message: format!(
+            "cannot use {}: the file was moved or replaced while the program had it open",
+            shared.path
+        ),
+    }
+}
+
+/// Opens `file`, which is `path` in messages.
+fn open_connection(file: &str, path: &str) -> Result<Opened, Failure> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_CREATE
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     #[cfg(unix)]
     {
         crate::sqlite_lock::install();
@@ -509,18 +642,18 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     }
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.
-    let mut connection = Connection::open_with_flags(&shared.file, shared.flags).map_err(|e| {
+    let mut connection = Connection::open_with_flags(file, flags).map_err(|e| {
         let f = failure(e);
-        let path = &shared.path;
         let message = f
             .message
-            .strip_suffix(&format!(": {}", shared.file))
+            .strip_suffix(&format!(": {file}"))
             .unwrap_or(&f.message);
         Failure {
             code: String::new(),
             message: format!("cannot open {path}: {message} ({})", f.code),
         }
     })?;
+    let no_log = log_of(&connection);
     connection.busy_handler(Some(look_again)).map_err(failure)?;
     // SQLite checks foreign keys only on a connection that asks, so that
     // `references` and `on delete` hold as they do in Postgres (D181).
@@ -552,7 +685,7 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
     connection.set_prepared_statement_cache_capacity(256);
-    Ok(connection)
+    Ok(Opened { connection, no_log })
 }
 
 /// Takes a free slot, this thread's last one first. Not inlined: a task may
@@ -985,11 +1118,11 @@ fn run_prepared(
 #[export(blocking)]
 pub fn sqlite_open(url: String) -> Result<Database, Failure> {
     let path = path_of(&url)?;
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-        | OpenFlags::SQLITE_OPEN_CREATE
-        | OpenFlags::SQLITE_OPEN_URI
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let most = if is_one_connections(&path) {
+    // The first connection is opened now, so a bad path fails here.
+    let first = open_connection(&path, &path)?;
+    let place = Place::of(&first, &path);
+    let text = first.path().is_some();
+    let most = if text && place.is_none() && !is_shared(&first, &path) {
         1
     } else {
         std::thread::available_parallelism()
@@ -998,9 +1131,8 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
             .clamp(2, 8)
     };
     let mut shared = Shared {
-        file: file_of(&path),
         path,
-        flags,
+        place,
         slots: (0..most)
             .map(|_| Slot {
                 taken: AtomicBool::new(false),
@@ -1012,8 +1144,6 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
         writing: AtomicBool::new(false),
         writers: Line::default(),
     };
-    // The first connection is opened now, so a bad path fails here.
-    let first = open_connection(&shared)?;
     *shared.slots[0].connection.get_mut() = Some(first);
     Ok(Database {
         shared: Arc::new(shared),
@@ -1157,24 +1287,31 @@ fn within<T>(
     f: impl FnOnce(&Connection) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
-    let connection = held.as_mut().ok_or_else(ended)?.lent.connection()?;
+    let lent = &mut held.as_mut().ok_or_else(ended)?.lent;
+    let shared = lent.shared.clone();
+    let connection = lent.of_transaction()?;
     // What runs after a `commit`, or after a failure for which SQLite rolled
     // all of it back (a full disk, `or rollback`), would run outside the
     // transaction and be kept (D430), or in another one, which is told as
     // this one (`rollback; begin`, D479).
-    still_inside(tx, connection)?;
+    still_inside(tx, connection, &shared)?;
     let done = f(connection)?;
-    still_inside(tx, connection)?;
+    still_inside(tx, connection, &shared)?;
     Ok(done)
 }
 
-fn still_inside(tx: &Transaction, connection: &Connection) -> Result<(), Failure> {
-    match connection.is_autocommit() || tx.end.passed.load(Ordering::Relaxed) {
-        false => Ok(()),
-        true => Err(Failure {
+fn still_inside(tx: &Transaction, connection: &Opened, shared: &Shared) -> Result<(), Failure> {
+    if connection.is_autocommit() || tx.end.passed.load(Ordering::Relaxed) {
+        return Err(Failure {
             code: "SQLITE_MISUSE".to_string(),
             message: "a statement ended the transaction, or failed and rolled it back".to_string(),
-        }),
+        });
+    }
+    // Its journal went with the file, and SQLite would not find it to remove
+    // it: whoever opened the file next took back all that was committed.
+    match connection.is_astray() {
+        true => Err(moved(shared)),
+        false => Ok(()),
     }
 }
 
@@ -1212,8 +1349,9 @@ pub fn sqlite_tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, 
 pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let taken = tx.held.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut held = taken.ok_or_else(ended)?;
-    let connection = held.lent.connection()?;
-    let inside = still_inside(tx, connection);
+    let shared = held.lent.shared.clone();
+    let connection = held.lent.of_transaction()?;
+    let inside = still_inside(tx, connection, &shared);
     // Before what is done here.
     let kept = tx.end.kept.load(Ordering::Relaxed);
     // A migration's references are checked before it commits (T228).
@@ -1282,31 +1420,103 @@ mod tests {
     }
 
     #[test]
-    fn a_file_has_its_whole_name() {
-        // Attack round 38 (D496): the connections of one database that were
-        // opened after a native crate had gone to another folder were to
-        // another file there.
-        for memory in [
-            ":memory:",
-            "file::memory:?cache=shared",
-            "file:a?mode=memory",
-            "file:/a?vfs=memdb",
-            "file:/tmp/a.db?mode=ro",
+    fn a_further_connection_is_to_the_same_file() {
+        // Attack round 39 (D498): another file had taken the name, and rows
+        // went there.
+        let folder = std::env::temp_dir().join(format!("hex-test-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let name = |inside: &str| folder.join(inside).to_str().unwrap().to_string();
+        std::fs::create_dir_all(name("a %41 ü#")).unwrap();
+        let file = name("a %41 ü#/x.db");
+        let asked = file.replace('%', "%25").replace('#', "%23");
+        for url in [
+            format!("file:{asked}?mode=rwc"),
+            format!("file:{asked}?cache=private"),
         ] {
-            assert_eq!(file_of(memory), memory);
+            let db = sqlite_open(url).unwrap_or_else(|f| panic!("{}", f.message));
+            let made = "create table if not exists t (n integer)".to_string();
+            sqlite_execute_multiple(&db, made).unwrap_or_else(|f| panic!("{}", f.message));
+            let is = db.shared.place.as_ref().unwrap();
+            assert_eq!(is.is, file_id(&file));
+            let other = another_connection(&db.shared).unwrap_or_else(|f| panic!("{}", f.message));
+            assert_eq!(other.path().and_then(file_id), is.is);
+            other.execute_batch("insert into t values (1)").unwrap();
         }
+        // By the name from the folder, when that from the root is gone.
+        let place = |names: &[&str]| Place {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            asked: String::new(),
+            is: file_id(&file),
+        };
+        let gone = name("gone/x.db");
+        std::fs::write(name("other.db"), "").unwrap();
+        let (other, both) = (name("other.db"), place(&[&gone, &file]));
+        assert_eq!(
+            both.again().as_ref(),
+            cfg!(unix).then_some(&file).or(Some(&gone))
+        );
         #[cfg(unix)]
         {
-            let folder = std::env::current_dir().unwrap();
-            let folder = folder.to_str().unwrap();
-            assert_eq!(file_of("app.db"), format!("{folder}/app.db"));
-            assert_eq!(file_of("/tmp/a.db"), "/tmp/a.db");
-            let whole = file_of("file:data/x%20y.db?mode=ro");
-            let end = "/data/x%20y.db?mode=ro";
-            assert!(
-                whole.starts_with("file:/") && whole.ends_with(end),
-                "{whole}"
-            );
+            assert_eq!(place(&[&gone, &other]).again(), None);
+            // Another file with that name.
+            let db = sqlite_open(format!("sqlite:{}", name("other.db")));
+            let db = db.unwrap_or_else(|f| panic!("{}", f.message));
+            std::fs::rename(name("other.db"), name("moved.db")).unwrap();
+            for there in [false, true] {
+                if there {
+                    std::fs::write(name("other.db"), "").unwrap();
+                }
+                let message = another_connection(&db.shared).err().unwrap().message;
+                assert!(message.contains("was moved or replaced"), "{message}");
+                assert_eq!(std::path::Path::new(&other).exists(), there);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_transaction_ends_when_its_file_is_moved() {
+        // Its journal went with the file, and the next one that opened it
+        // took back what was told as kept (D498).
+        let folder = std::env::temp_dir().join(format!("hex-test-moved-{}", std::process::id()));
+        let away = folder.with_extension("away");
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&away);
+        let all = |db: &Database| {
+            let sql = "select n from t".to_string();
+            let rows = sqlite_execute(db, sql, Vec::new(), Vec::new(), Vec::new());
+            let rows = rows.unwrap_or_else(|f| panic!("{}", f.message)).rows;
+            rows.len()
+        };
+        let run = |db: &Database, sql: &str| {
+            let done = sqlite_execute_multiple(db, sql.to_string());
+            done.unwrap_or_else(|f| panic!("{}", f.message));
+        };
+        for log in [false, true] {
+            std::fs::create_dir_all(&folder).unwrap();
+            let url = format!("sqlite:{}", folder.join("a.db").to_str().unwrap());
+            let open = || sqlite_open(url.clone()).unwrap_or_else(|f| panic!("{}", f.message));
+            let db = open();
+            if log {
+                run(&db, "pragma journal_mode = wal");
+            }
+            run(&db, "create table t (n integer); insert into t values (1)");
+            let tx = sqlite_begin(&db).unwrap_or_else(|f| panic!("{}", f.message));
+            let insert = || sqlite_tx_execute_multiple(&tx, "insert into t values (2)".to_string());
+            assert!(insert().is_ok());
+            std::fs::rename(&folder, &away).unwrap();
+            // A connection that has its log open goes on with it.
+            assert_eq!(insert().is_ok(), log);
+            let message = sqlite_finish(&tx, 1).err().map(|f| f.message);
+            let was_moved = message.is_some_and(|message| message.contains("was moved"));
+            assert_eq!(was_moved, !log);
+            std::fs::rename(&away, &folder).unwrap();
+            let rows = if log { 3 } else { 1 };
+            assert_eq!(all(&db), rows);
+            sqlite_close(&db);
+            assert_eq!(all(&open()), rows);
+            let _ = std::fs::remove_dir_all(&folder);
         }
     }
 
@@ -1346,6 +1556,9 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("hex-test-lock-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("a.db");
+        // Before SQLite is first used, as everywhere.
+        #[cfg(unix)]
+        crate::sqlite_lock::install();
         let other = Connection::open(&file).unwrap();
         let script = "create table t (n); begin exclusive";
         other.execute_batch(script).unwrap();
@@ -1377,6 +1590,38 @@ mod tests {
         let took = times.lock().unwrap();
         assert_eq!(took.len(), 2);
         assert!(took.iter().all(|t| *t < Duration::from_secs(2)), "{took:?}");
+    }
+
+    #[test]
+    fn a_script_waits_after_a_transaction_that_was_cut() {
+        // Attack round 39 (D498): it was refused at once.
+        let folder = std::env::temp_dir().join(format!("hex-test-next-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.db");
+        #[cfg(unix)]
+        crate::sqlite_lock::install();
+        let other = Connection::open(&file).unwrap();
+        let script = "create table t (n); begin exclusive";
+        other.execute_batch(script).unwrap();
+        let url = format!("sqlite:{}", file.display());
+        let ended = crate::sched::run(1, move || {
+            let db = sqlite_open(url).unwrap_or_else(|f| panic!("{}", f.message));
+            let scope = Cancel::default();
+            let cut = scope.clone();
+            let limit = crate::reactor::after(Duration::from_millis(50), move || cut.cancel());
+            assert!(scope.run(|| sqlite_begin(&db)).is_err());
+            limit.stop();
+            let free = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                other.execute_batch("rollback").unwrap();
+            });
+            let insert = "insert into t values (1)".to_string();
+            let answer = sqlite_execute_multiple(&db, insert);
+            free.join().unwrap();
+            answer.unwrap_or_else(|f| panic!("{}", f.message));
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        ended.unwrap();
     }
 
     #[test]
