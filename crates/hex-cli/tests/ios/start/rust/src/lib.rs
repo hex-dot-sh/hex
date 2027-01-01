@@ -1,4 +1,4 @@
-//! A crate that starts the program on a phone (D462, D479), as SDL does for a
+//! A crate that starts the program on a phone (D462, D491), as SDL does for a
 //! game.
 
 use hex_ffi::{export, start, Program};

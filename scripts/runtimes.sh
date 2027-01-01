@@ -12,7 +12,10 @@
 # with `zig cc` too, and the mingw ABI. A macOS
 # target from Linux needs SDKROOT; without it, it is skipped. The targets of
 # iOS are built when they are named, on a Mac with Xcode (D462), and so are
-# those of Android, with the NDK that ANDROID_NDK_HOME names (D479).
+# those of Android, with the NDK that ANDROID_NDK_HOME names (D491). The
+# runtime for the browser is a release build beside a debug `hex` too: only
+# `--release` builds programs for it (D390). Level 2 rather than the
+# smallest code: 1 to 2% more to download, and up to a tenth less time.
 # HEX_RUNTIME_RUSTFLAGS adds flags for rustc, for Windows alone.
 set -euo pipefail
 
@@ -26,7 +29,7 @@ out=${1:-$root/target/$profile}
 shift || true
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows)
+    targets=(x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows wasm32-browser)
 fi
 flags=()
 if [[ $profile == release ]]; then
@@ -39,11 +42,13 @@ for target in "${targets[@]}"; do
         aarch64-linux) rust=aarch64-unknown-linux-musl zig=aarch64-linux-musl ;;
         x86_64-macos) rust=x86_64-apple-darwin zig=x86_64-macos ;;
         aarch64-macos) rust=aarch64-apple-darwin zig=aarch64-macos ;;
+        wasm32-browser) rust=wasm32-unknown-unknown zig= ;;
         x86_64-windows) rust=x86_64-pc-windows-gnu zig=x86_64-windows-gnu ;;
         aarch64-ios) rust=aarch64-apple-ios zig= ;;
         aarch64-ios-simulator) rust=aarch64-apple-ios-sim zig= ;;
         aarch64-android) rust=aarch64-linux-android zig= ;;
         x86_64-android) rust=x86_64-linux-android zig= ;;
+        aarch64-ios-catalyst) rust=aarch64-apple-ios-macabi zig= ;;
         *)
             echo "unknown target $target" >&2
             exit 2
@@ -51,7 +56,16 @@ for target in "${targets[@]}"; do
     esac
     key=${rust//-/_}
     envs=()
-    if [[ $target == *-linux || $target == *-windows ]]; then
+    built=$profile
+    target_flags=("${flags[@]+"${flags[@]}"}")
+    if [[ $target == wasm32-browser ]]; then
+        # Everyone who has a program can read where its panics are: not
+        # the home folder of who built the runtime.
+        envs=(CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_PANIC=abort
+            "CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=~")
+        built=release
+        target_flags=(--release)
+    elif [[ $target == *-linux || $target == *-windows ]]; then
         envs=("CC_$key=$root/scripts/zig-cc" "AR_$key=$root/scripts/zig-ar" "HEX_ZIG_TARGET=$zig")
     elif [[ $target == *-ios* ]]; then
         # As `OLDEST_IOS` in hex-codegen.
@@ -81,8 +95,8 @@ for target in "${targets[@]}"; do
         rustc=(-- -Zfunction-sections=yes)
     fi
     echo "runtime for $target ($rust)" >&2
-    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo rustc --quiet "${flags[@]+"${flags[@]}"}" \
+    (cd "$root" && env "${envs[@]+"${envs[@]}"}" cargo rustc --quiet "${target_flags[@]+"${target_flags[@]}"}" \
         -p hex-runtime --target "$rust" "${rustc[@]+"${rustc[@]}"}")
     mkdir -p "$out/runtimes/$target"
-    cp "${CARGO_TARGET_DIR:-$root/target}/$rust/$profile/libhex_runtime.a" "$out/runtimes/$target/"
+    cp "${CARGO_TARGET_DIR:-$root/target}/$rust/$built/libhex_runtime.a" "$out/runtimes/$target/"
 done

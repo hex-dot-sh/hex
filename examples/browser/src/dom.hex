@@ -1,0 +1,44 @@
+// What the page shows, as a value, and the changes from one to the next.
+
+/** A text, or an element: its tag, its attributes as HTML, and what is in it. */
+pub type rec node = Text(string) | Element(string, string, array<node>)
+
+let escape = (text: string): string =>
+  text->String.replaceAll("&", "&amp;")->String.replaceAll("<", "&lt;")
+
+/** `html(node)` is `node` as HTML. */
+pub let rec html = (node: node): string =>
+  switch node {
+  | Text(text) => escape(text)
+  | Element(tag, attributes, children) => {
+    let inside = children->Array.map(html)->Array.join("")
+    if tag == "input" {
+      `<input${attributes}>`
+    } else {
+      `<${tag}${attributes}>${inside}</${tag}>`
+    }
+  }
+  }
+
+/**
+`show(before, after, path)` makes the page at `path`, which shows `before`,
+show `after`.
+*/
+pub let rec show = (before: node, after: node, path: string): unit =>
+  switch (before, after) {
+  | (Text(old), Text(new)) => if old != new { Native.showText(path, new) }
+  | (
+    Element(oldTag, oldAttributes, old),
+    Element(tag, attributes, new),
+  ) if oldTag == tag
+    && oldAttributes == attributes
+    && Array.length(old) == Array.length(new) => {
+    let mut index = 0
+    for child in new {
+      let Some(was) = old[index] else { return () }
+      show(was, child, `${path}/${index}`)
+      index = index + 1
+    }
+  }
+  | _ => Native.showHtml(path, html(after))
+  }

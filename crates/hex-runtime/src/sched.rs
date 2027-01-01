@@ -40,6 +40,11 @@
 //! once its call returns. So as many workers as the scheduler was given
 //! run tasks, whatever calls are in progress. With [`CALLS`] spares at
 //! work, a new call waits until one of the long calls returns.
+//!
+//! The first worker is the thread that called [`run`], the program's main
+//! thread. Once a call comes that only that thread may make, such as one
+//! that opens a window on macOS, a new thread takes its place as a worker,
+//! and it makes those calls alone ([`crate::main_thread`], D490).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -247,7 +252,8 @@ impl Shared {
         Some(found.0)
     }
 
-    /// Sleeps until a task is queued or the scheduler stops, or a while.
+    /// Sleeps until a task is queued, the main thread is wanted for its own
+    /// calls and this is it, or the scheduler stops, or a while.
     fn sleep(&self) {
         let guard = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
         self.sleepers.fetch_add(1, Ordering::SeqCst);
@@ -608,6 +614,9 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize, aside: bool)
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
         let mut left = unsafe { resume(&mut *task) };
+        // Whether a spare runs in this worker's place already, while its
+        // task cannot go on elsewhere ([`crate::task::Pinned`]).
+        let mut replaced = false;
         // A blocking call the task switched back for: made here, on this
         // thread's stack, then the task goes on (D130).
         // SAFETY: the task switched back, so nothing runs on it now.
@@ -618,8 +627,13 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize, aside: bool)
             if !next.is_null() {
                 push_local(next);
             }
-            if shared.call(index, calls, call) {
-                // SAFETY: as above; its call is made.
+            if replaced {
+                call();
+            } else {
+                replaced = !shared.call(index, calls, call);
+            }
+            // SAFETY: as above; its call is made.
+            if !replaced || unsafe { (*task).pinned > 0 } {
                 left = unsafe { resume(&mut *task) };
                 continue;
             }
@@ -661,6 +675,9 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize, aside: bool)
                 );
                 push_local(task);
             }
+        }
+        if replaced {
+            spare = step_aside();
         }
     }
     LOCAL.with(|local| local.replace(outer));

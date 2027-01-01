@@ -1,4 +1,4 @@
-//! The app that `hex build` makes of a program for Android (D479): the file
+//! The app that `hex build` makes of a program for Android (D491): the file
 //! `Hills.apk`, from `[app]` in `hex.toml`. Android starts Java, so a crate
 //! with `#[start]` brings that along in its folder `android/`, and its class
 //! `Main` is what a tap on the icon opens. The tools are those of the SDK,
@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hex_codegen::target::{Arch, Target, OLDEST_ANDROID};
+use hex_codegen::target::{Target, OLDEST_ANDROID};
 use hex_types::manifest::{AppDecl, Orientation};
 
 use crate::android::{newest, sdk};
@@ -162,10 +162,7 @@ impl Apk {
         for name in list(&dex)? {
             entries.push((PathBuf::from(&name), dex.join(&name)));
         }
-        let abi = match target.arch {
-            Arch::X86_64 => "x86_64",
-            Arch::Aarch64 => "arm64-v8a",
-        };
+        let abi = crate::android::abi(target);
         let library = Path::new("lib").join(abi).join("libmain.so");
         entries.push((library, self.library.clone()));
         for (path, source) in &app.files {

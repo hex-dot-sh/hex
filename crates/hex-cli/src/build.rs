@@ -33,6 +33,7 @@ use crate::app::App;
 use crate::cli::{self, FAILED};
 use crate::fresh::{Fresh, Inputs};
 use crate::link::Shape;
+use crate::native::Native;
 use crate::package;
 use crate::workspace::{self, Plan};
 
@@ -72,20 +73,30 @@ compile cache in it, so a function that two members have in common is
 compiled once. A build of one member keeps in that cache only the
 functions of that build.
 
+`[browser]` in `hex.toml` names members that are programs for the browser,
+each with a folder of the package: with `app = \"public\"`, a build of the
+package first builds `app` as `--release --target wasm32-browser` does,
+into `public/`. A build of every member then builds `app` only so.
+
 Options:
   --release          Optimize the build with LLVM; without it, Cranelift
                      builds quickly
   --target <target>  Build for another machine: x86_64-linux,
                      aarch64-linux, x86_64-macos, aarch64-macos (arm64
-                     is aarch64), x86_64-windows, aarch64-ios,
-                     aarch64-ios-simulator, aarch64-android or
-                     x86_64-android, which is an emulator. A Linux binary
-                     is linked statically with musl by `zig cc`, so it
-                     runs on any distribution; a Windows one, also by
-                     `zig cc`, is an `.exe`; building for macOS on Linux
-                     needs SDKROOT, iOS needs a Mac with Xcode, and
-                     Android its NDK. A release of `hex` has the runtime
-                     for Windows; for the others, set HEX_RUNTIME_DIR.
+                     is aarch64), x86_64-windows, wasm32-browser,
+                     aarch64-ios, aarch64-ios-simulator,
+                     aarch64-android or x86_64-android, which is an
+                     emulator. A Linux binary is linked statically with
+                     musl by `zig cc`, so it runs on any distribution; a
+                     Windows one, also by `zig cc`, is an `.exe`; building
+                     for macOS on Linux needs SDKROOT, iOS needs a Mac
+                     with Xcode, and Android its NDK. A release of `hex`
+                     has the runtimes for Windows and the browser; for the
+                     others, set HEX_RUNTIME_DIR.
+                     wasm32-browser is a web page, with --release only:
+                     it writes `<name>.wasm` and `<name>.js`, a module
+                     whose `start()` runs the program, and links with
+                     `zig` or the linker of an installed Rust.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -114,15 +125,23 @@ pub fn run(args: &[String]) -> ExitCode {
             share_cache(root);
             let one = folders.len() == 1;
             let mut built = 0;
-            let status = workspace::each(&folders, |_| match package::program(Path::new(".")) {
-                // A library has no binary of its own: it is built into
-                // the members that use it.
-                Ok(false) if !one => ExitCode::SUCCESS,
-                _ => {
-                    built += 1;
-                    run_here(&args)
-                }
-            });
+            // A build that names the browser is for every program.
+            let for_browser = match browser_target(&args) {
+                true => Vec::new(),
+                false => crate::browser::named_by(&folders),
+            };
+            let status =
+                workspace::each(&folders, |member| match package::program(Path::new(".")) {
+                    // A library has no binary of its own: it is built into
+                    // the members that use it.
+                    Ok(false) if !one => ExitCode::SUCCESS,
+                    // Built with the member that has it in `[browser]`.
+                    _ if !one && for_browser.iter().any(|name| name == member) => ExitCode::SUCCESS,
+                    _ => {
+                        built += 1;
+                        run_here(&args)
+                    }
+                });
             if built == 0 && status == ExitCode::SUCCESS {
                 eprintln!(
                     "hex build: no member of the workspace has `src/main.hex`, so there is \
@@ -136,6 +155,13 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     finish_shared();
     status
+}
+
+/// Whether `args` name the browser as the target.
+fn browser_target(args: &[String]) -> bool {
+    let name = Target::browser().name();
+    args.iter()
+        .any(|arg| arg.strip_prefix("--target=").unwrap_or(arg) == name)
 }
 
 /// Whether `args` give a `.hex` file to build, not a package.
@@ -188,21 +214,37 @@ fn run_here(args: &[String]) -> ExitCode {
         eprintln!("hex: {NO_LLVM}");
         return ExitCode::from(FAILED);
     }
+    if target.os == Os::Browser && !release {
+        eprintln!("hex: {NOT_RELEASE}");
+        return ExitCode::from(FAILED);
+    }
     let opt = opt_of(release);
     match files.as_slice() {
         [] => match package::load(Path::new(".")) {
-            Ok(Some(pkg)) => finish(
-                named(
-                    &pkg.main,
-                    opt,
-                    target,
-                    Path::new(""),
-                    &pkg.name,
-                    &pkg.mounts,
-                    Purpose::Binary,
+            Ok(Some(pkg)) => {
+                // First, as the package may hold their files
+                // (`Fs.embedBytes`).
+                if target.os != Os::Browser {
+                    let built = crate::browser::programs(Path::new(".")).and_then(|programs| {
+                        programs.map_or(Ok(()), |p| p.build(true).map(|_| ()))
+                    });
+                    if let Err(status) = built {
+                        return ExitCode::from(status);
+                    }
+                }
+                finish(
+                    named(
+                        &pkg.main,
+                        opt,
+                        target,
+                        Path::new(""),
+                        &pkg.name,
+                        &pkg.mounts,
+                        Purpose::Binary,
+                    )
+                    .map(|(binary, _)| binary),
                 )
-                .map(|(binary, _)| binary),
-            ),
+            }
             Ok(None) => usage(
                 "give one file to build, as in `hex build hello.hex`, \
                  or run it in a directory with `hex.toml`",
@@ -284,6 +326,22 @@ pub(crate) fn build_named(
     mounts: &Mounts,
 ) -> Result<PathBuf, u8> {
     named(path, opt, Target::host(), dir, name, mounts, Purpose::Run).map(|(binary, _)| binary)
+}
+
+/// [`build_named`] for the browser: gives the `.wasm`, with its modules
+/// beside it.
+pub(crate) fn build_browser(
+    path: &Path,
+    dir: &Path,
+    name: &str,
+    mounts: &Mounts,
+) -> Result<PathBuf, u8> {
+    if !cfg!(feature = "llvm") {
+        eprintln!("hex: {NO_LLVM}");
+        return Err(FAILED);
+    }
+    let target = Target::browser();
+    named(path, Opt::Speed, target, dir, name, mounts, Purpose::Run).map(|(binary, _)| binary)
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
@@ -374,7 +432,7 @@ fn compile(
     dir: &Path,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[crate::native::NativeLib],
+    natives: &[Native],
     purpose: Purpose,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
@@ -413,9 +471,12 @@ fn compile(
     let output = match (&app, target.os) {
         (Some(app), _) => app.output(),
         (None, Os::Windows) => dir.join(format!("{stem}.exe")),
+        (None, Os::Browser) => dir.join(format!("{stem}.wasm")),
         _ => dir.join(&stem),
     };
-    if output.is_dir() {
+    if target.os == Os::Browser {
+        crate::browser::check_output(&output, natives).map_err(fail)?;
+    } else if output.is_dir() {
         let rename = match name {
             Some(_) => "rename the package in `hex.toml`".to_string(),
             None => format!("rename `{}`", path.display()),
@@ -427,7 +488,8 @@ fn compile(
     }
 
     let fresh = match purpose {
-        Purpose::Binary => {
+        // A program for the browser is several files, and is always built.
+        Purpose::Binary if target.os != Os::Browser => {
             let stamp = cache_path(
                 &cache_root(path, name),
                 &format!("{}.stamp", cache_name(&stem, opt, target)),
@@ -520,7 +582,7 @@ fn compile_file(
     stem: &str,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[crate::native::NativeLib],
+    natives: &[Native],
     purpose: Purpose,
     fresh: Option<Fresh>,
     app: Option<&App>,
@@ -584,16 +646,20 @@ fn compile_file(
         return Err(failed(path, errors));
     }
 
-    let lower = match opt {
-        Opt::None => hex_codegen::lower,
-        Opt::Speed => hex_codegen::lower_release,
+    let lowered = match opt {
+        Opt::None => hex_codegen::lower(&file, &parsed.module, &res, &checked),
+        Opt::Speed => {
+            let width = target.width();
+            hex_codegen::lower_release_for(&file, &parsed.module, &res, &checked, width)
+        }
     };
-    let mut program = lower(&file, &parsed.module, &res, &checked).map_err(|diagnostics| {
+    let mut program = lowered.map_err(|diagnostics| {
         let errors = report(&diagnostics.iter().collect::<Vec<_>>(), &files);
         failed(path, errors)
     })?;
-    // `[build] tzdata = true` (T165): the copy of the zone database.
-    if mounts.tzdata {
+    // `[build] tzdata = true` (T165): the copy of the zone database. A
+    // browser always has its own.
+    if mounts.tzdata && target.os != Os::Browser {
         program.embed_tzdata();
     }
     let root = cache_root(path, name);
@@ -688,7 +754,7 @@ pub(crate) fn share_cache(root: PathBuf) {
     });
 }
 
-fn shared_root() -> Option<PathBuf> {
+pub(crate) fn shared_root() -> Option<PathBuf> {
     SHARED.with(|shared| shared.borrow().as_ref().map(|shared| shared.root.clone()))
 }
 
@@ -798,7 +864,7 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
     root: &Path,
-    natives: &[crate::native::NativeLib],
+    natives: &[Native],
 ) -> Result<(), String> {
     let host = Target::host();
     let shape = Shape::Program;
@@ -815,7 +881,7 @@ pub(crate) fn emit_for(
     shape: Shape,
     output: &Path,
     root: &Path,
-    natives: &[crate::native::NativeLib],
+    natives: &[Native],
 ) -> Result<(), String> {
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;
@@ -838,8 +904,16 @@ pub(crate) fn emit_for(
             .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
         paths.push(path);
     }
-    crate::link::link(target, shape, &paths, &runtime, natives, output)
+    crate::link::link(target, shape, &paths, &runtime, natives, output)?;
+    if target.os == Os::Browser {
+        crate::browser::write_modules(output, natives)?;
+    }
+    Ok(())
 }
+
+/// Why a build for the browser needs `--release` (D390).
+const NOT_RELEASE: &str = "`--target wasm32-browser` needs `--release`: only the LLVM backend \
+     writes WebAssembly; run `hex build --release --target wasm32-browser`";
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).
 const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was built without; \

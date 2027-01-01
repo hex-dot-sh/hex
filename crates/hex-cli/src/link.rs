@@ -9,9 +9,10 @@
 //!   - A Linux target, from any host, by `zig cc` with musl, statically.
 //!   - A macOS target from Linux by `zig cc` with the macOS SDK that
 //!     `SDKROOT` names, which Apple does not let anyone ship.
+//!   - A program for the browser by [`crate::browser`].
 //!   - Windows, from any host, by `zig cc` with the mingw ABI (D398).
 //!   - iOS and its simulator, on macOS, by the `clang` of Xcode (D462).
-//!   - Android, from any host, by the `clang` of the NDK (D479).
+//!   - Android, from any host, by the `clang` of the NDK (D491).
 //!
 //! `[native]` crates built for another target compile their C code with the
 //! same compiler, `zig cc` through wrappers this writes ([`cargo_for`]).
@@ -23,7 +24,7 @@ use hex_codegen::target::{Arch, Os, Target, OLDEST_IOS};
 use object::{ReadCache, ReadRef};
 
 use crate::android::Ndk;
-use crate::native::NativeLib;
+use crate::native::Native;
 
 /// The runtime for `target`.
 pub(crate) fn runtime_lib(target: Target) -> Result<PathBuf, String> {
@@ -90,6 +91,8 @@ enum Linker {
     ZigLinux,
     /// `zig cc` with the macOS SDK at `SDKROOT`.
     ZigMacos,
+    /// `zig wasm-ld` or `rust-lld`, for a page ([`crate::browser`]).
+    Browser,
     /// `zig cc`, for Windows with the mingw ABI.
     ZigWindows,
     /// The `clang` of Xcode, with the SDK of iOS or of its simulator.
@@ -101,11 +104,12 @@ enum Linker {
 fn linker(target: Target, host: Target) -> Linker {
     match (target.native, target.os, host.os) {
         (true, _, _) => Linker::Host,
+        (false, Os::Browser, _) => Linker::Browser,
         (false, Os::Linux, _) => Linker::ZigLinux,
         (false, Os::Windows, _) => Linker::ZigWindows,
         (false, Os::Macos, Os::Macos) => Linker::AppleArch,
         (false, Os::Macos, _) => Linker::ZigMacos,
-        (false, Os::Ios | Os::IosSimulator, _) => Linker::Xcode,
+        (false, Os::Ios | Os::IosSimulator | Os::IosCatalyst, _) => Linker::Xcode,
         (false, Os::Android, _) => Linker::Ndk,
     }
 }
@@ -117,7 +121,7 @@ pub(crate) enum Shape {
     /// A program that opens no console window on Windows (D403).
     Windowed,
     /// What an app for Android loads, which starts where its Java says
-    /// (D479).
+    /// (D491).
     Library,
 }
 
@@ -131,6 +135,7 @@ pub(crate) fn check_linker(target: Target) -> Result<(), String> {
             zig(target)?;
             sdk(target).map(|_| ())
         }
+        Linker::Browser => crate::browser::linker().map(|_| ()),
         Linker::Xcode => xcode(target, Target::host()),
         Linker::Ndk => Ndk::find(target).map(|_| ()),
     }
@@ -152,6 +157,7 @@ fn zig(target: Target) -> Result<PathBuf, String> {
 pub(crate) fn ios_sdk(target: Target) -> &'static str {
     match target.os {
         Os::IosSimulator => "iphonesimulator",
+        Os::IosCatalyst => "macosx",
         _ => "iphoneos",
     }
 }
@@ -199,14 +205,14 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
 }
 
 /// Links the program's objects with the runtime into `output` for
-/// `target`. `natives` are the `[native]` crates (T108), with the libraries
-/// they need.
+/// `target`. `natives` are what the `[native]` crates built (T108), with the
+/// libraries they need.
 pub(crate) fn link(
     target: Target,
     shape: Shape,
     objects: &[PathBuf],
     runtime: &Path,
-    natives: &[NativeLib],
+    natives: &[Native],
     output: &Path,
 ) -> Result<(), String> {
     let kind = linker(target, Target::host());
@@ -217,10 +223,20 @@ pub(crate) fn link(
             zig.args(["cc", "-target", target.zig_triple()]);
             zig
         }
+        Linker::Browser => return crate::browser::link(objects, runtime, natives, output),
         Linker::Xcode => {
             let mut clang = Command::new("xcrun");
             clang.args(["--sdk", ios_sdk(target), "clang"]);
-            clang.args(["-target", target.llvm_triple()]);
+            let oldest = oldest_ios(natives)?;
+            let triple = target.llvm_triple().replace(OLDEST_IOS, &oldest);
+            clang.args(["-target", &triple]);
+            if target.os == Os::IosCatalyst {
+                // The frameworks of iOS lie beside those of macOS there.
+                clang.args([
+                    "-iframework",
+                    "/System/iOSSupport/System/Library/Frameworks",
+                ]);
+            }
             clang
         }
         // That for C++, as a crate may have some.
@@ -230,6 +246,7 @@ pub(crate) fn link(
         let arch = match target.arch {
             Arch::X86_64 => "x86_64",
             Arch::Aarch64 => "arm64",
+            Arch::Wasm32 => unreachable!("Apple has no such processor"),
         };
         cc.args(["-arch", arch, "-mmacosx-version-min=11.0"]);
     }
@@ -245,10 +262,8 @@ pub(crate) fn link(
     cc.args(objects);
     for (i, native) in natives.iter().enumerate() {
         match target.os {
-            Os::Linux | Os::Android => {
-                cc.arg(with_weak_personality(&native.archive, &objects[0], i)?)
-            }
-            _ => cc.arg(&native.archive),
+            Os::Linux | Os::Android => cc.arg(with_weak_personality(&native.lib, &objects[0], i)?),
+            _ => cc.arg(&native.lib),
         };
     }
     if target.os == Os::Windows && !natives.is_empty() {
@@ -282,7 +297,7 @@ pub(crate) fn link(
     // The runtime is one object file (T83): without this, all of it is in
     // every program, `Json.parse` (T97) too.
     match target.os {
-        Os::Macos | Os::Ios | Os::IosSimulator => cc.arg("-Wl,-dead_strip"),
+        Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst => cc.arg("-Wl,-dead_strip"),
         // Without `--strip-debug` a Linux program carries the debug info of
         // the C library and of Rust's standard library, 6.5 MB of a hello
         // world's 7.6 MB, kept even for code `--gc-sections` drops (D148).
@@ -293,6 +308,7 @@ pub(crate) fn link(
         Os::Linux | Os::Android => cc.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]),
         // Without debug info zig writes no `.pdb` beside the program.
         Os::Windows => cc.args(["-Wl,--gc-sections", "-s"]),
+        Os::Browser => unreachable!("linked by `browser::link`"),
     };
     if shape == Shape::Windowed && target.os == Os::Windows {
         cc.arg("-Wl,--subsystem,windows");
@@ -300,7 +316,7 @@ pub(crate) fn link(
     match (target.os, target.musl) {
         // `Tls` reads the system's root certificates from the keychain
         // (T122): programs that do not use it do not load the frameworks.
-        (Os::Macos | Os::Ios | Os::IosSimulator, _) => {
+        (Os::Macos | Os::Ios | Os::IosSimulator | Os::IosCatalyst, _) => {
             cc.args(["-framework", "Security", "-framework", "CoreFoundation"]);
             cc.arg("-Wl,-dead_strip_dylibs");
         }
@@ -325,11 +341,13 @@ pub(crate) fn link(
         (Os::Linux, false) => {
             cc.args(["-lpthread", "-ldl", "-lm", "-lrt", "-lutil"]);
         }
+        (Os::Browser, _) => unreachable!("linked by `browser::link`"),
     }
     let tool = match kind {
         Linker::Host | Linker::AppleArch => "cc",
         Linker::ZigLinux | Linker::ZigMacos | Linker::ZigWindows => "zig cc",
         Linker::Xcode | Linker::Ndk => "clang",
+        Linker::Browser => unreachable!("linked by `browser::link`"),
     };
     let result = cc.output().map_err(|e| {
         format!("cannot run `{tool}` to link the program: {e}; install a C compiler")
@@ -350,10 +368,10 @@ pub(crate) fn link(
 const START_APP: &str = "hex_start_app";
 
 /// The one of `natives` that starts the app itself (D462). Two cannot.
-pub(crate) fn starter(natives: &[NativeLib]) -> Result<Option<&NativeLib>, String> {
-    let mut found: Vec<&NativeLib> = Vec::new();
+pub(crate) fn starter(natives: &[Native]) -> Result<Option<&Native>, String> {
+    let mut found: Vec<&Native> = Vec::new();
     for native in natives {
-        let path = &native.archive;
+        let path = &native.lib;
         let archive = std::fs::File::open(path).map_err(|e| {
             format!(
                 "cannot read `{}`: {}",
@@ -373,8 +391,8 @@ pub(crate) fn starter(natives: &[NativeLib]) -> Result<Option<&NativeLib>, Strin
         [one] => Ok(Some(one)),
         [first, second, ..] => Err(format!(
             "two native crates start the app with `#[start]`, and only one can:\n  `{}`\n  `{}`",
-            first.archive.display(),
-            second.archive.display()
+            first.lib.display(),
+            second.lib.display()
         )),
     }
 }
@@ -393,6 +411,56 @@ fn defines_start<'a>(archive: impl ReadRef<'a>) -> object::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// The oldest iOS that a program with `natives` runs on: [`OLDEST_IOS`], or
+/// the one that what they hold was compiled for, if that is newer, as the
+/// Swift of a package can be.
+pub(crate) fn oldest_ios(natives: &[Native]) -> Result<String, String> {
+    let mut oldest = version(OLDEST_IOS);
+    for native in natives {
+        let path = &native.lib;
+        let found = std::fs::File::open(path)
+            .map_err(|e| crate::cli::io_text(&e))
+            .and_then(|file| compiled_for(&ReadCache::new(file)).map_err(|e| e.to_string()))
+            .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        oldest = oldest.max(found);
+    }
+    Ok(format!("{}.{}", oldest.0, oldest.1))
+}
+
+/// `15.0` as two numbers.
+fn version(text: &str) -> (u32, u32) {
+    let (major, minor) = text.split_once('.').expect("two numbers");
+    let number = |text: &str| text.parse().expect("a number");
+    (number(major), number(minor))
+}
+
+/// The newest of the systems that the Mach-O objects of an archive say they
+/// were compiled for.
+fn compiled_for<'a>(archive: impl ReadRef<'a>) -> object::Result<(u32, u32)> {
+    use object::macho::MachHeader64;
+    use object::read::archive::ArchiveFile;
+    use object::read::macho::MachHeader;
+    use object::Endianness;
+
+    let mut newest = (0, 0);
+    for member in ArchiveFile::parse(archive)?.members() {
+        let (start, _) = member?.file_range();
+        // Not only objects: rustc puts its metadata in an archive too.
+        let Ok(header) = MachHeader64::<Endianness>::parse(archive, start) else {
+            continue;
+        };
+        let endian = header.endian()?;
+        let mut commands = header.load_commands(endian, archive, start)?;
+        while let Some(command) = commands.next()? {
+            if let Some((build, _)) = command.build_version(endian)? {
+                let oldest = build.minos.get(endian).0;
+                newest = newest.max((oldest >> 16, (oldest >> 8) & 0xff));
+            }
+        }
+    }
+    Ok(newest)
 }
 
 /// What the Rust standard library, mimalloc and TLS need of Windows; then
@@ -442,7 +510,11 @@ const PERSONALITY: &[u8] = b"rust_eh_personality";
 /// takes one; of two it takes both, whose names differ but for this one,
 /// and `ld` refuses the second. Weak, it gives way to the runtime's, which
 /// does the same. Every other name that is defined twice stays an error.
-fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathBuf, String> {
+pub(crate) fn with_weak_personality(
+    native: &Path,
+    object: &Path,
+    i: usize,
+) -> Result<PathBuf, String> {
     let failed = |what: &str, path: &Path, e: std::io::Error| {
         format!(
             "cannot {what} `{}`: {}",
@@ -453,8 +525,8 @@ fn with_weak_personality(native: &Path, object: &Path, i: usize) -> Result<PathB
     let mut archive = std::fs::read(native).map_err(|e| failed("read", native, e))?;
     let found = personality_bindings(&archive)
         .map_err(|e| format!("cannot read `{}`: {e}", native.display()))?;
-    for at in found {
-        archive[at] = (object::elf::STB_WEAK.0 << 4) | (archive[at] & 0xf);
+    for (at, weak) in found {
+        archive[at] = weak;
     }
     let copy = object.with_file_name(format!("native-{i}.a"));
     std::fs::write(&copy, archive).map_err(|e| failed("write", &copy, e))?;
@@ -540,9 +612,9 @@ fn std_classes(archive: &[u8]) -> object::Result<Vec<usize>> {
 }
 
 /// Where in `archive` the symbols that define [`PERSONALITY`] globally keep
-/// their binding.
-fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
-    use object::elf::{FileHeader64, Sym64, SHN_UNDEF, SHT_SYMTAB, STB_GLOBAL};
+/// their binding, and the byte there that makes them weak.
+fn personality_bindings(archive: &[u8]) -> object::Result<Vec<(usize, u8)>> {
+    use object::elf::{FileHeader64, Sym64, SHN_UNDEF, SHT_SYMTAB, STB_GLOBAL, STB_WEAK};
     use object::read::archive::ArchiveFile;
     use object::read::elf::{FileHeader, SectionHeader, Sym};
     use object::Endianness;
@@ -551,11 +623,17 @@ fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
     for member in ArchiveFile::parse(archive)?.members() {
         let member = member?;
         let data = member.data(archive)?;
+        let start = member.file_range().0 as usize;
+        if data.starts_with(WASM) {
+            for (at, weak) in wasm_bindings(data).unwrap_or_default() {
+                found.push((start + at, weak));
+            }
+            continue;
+        }
         // Not only objects: rustc puts its metadata in an archive too.
         if !data.starts_with(&object::elf::ELFMAG) {
             continue;
         }
-        let start = member.file_range().0 as usize;
         let header = FileHeader64::<Endianness>::parse(data)?;
         let endian = header.endian()?;
         let sections = header.sections(endian, data)?;
@@ -570,11 +648,131 @@ fn personality_bindings(archive: &[u8]) -> object::Result<Vec<usize>> {
                 && symbol.name(endian, symbols.strings())? == PERSONALITY
             {
                 // `st_info` is after the 4 bytes of `st_name`.
-                found.push(start + table + i.0 * size_of::<Sym64<Endianness>>() + 4);
+                let at = start + table + i.0 * size_of::<Sym64<Endianness>>() + 4;
+                found.push((at, (STB_WEAK.0 << 4) | (archive[at] & 0xf)));
             }
         }
     }
     Ok(found)
+}
+
+/// How a WebAssembly file starts: its name, and version 1.
+const WASM: &[u8] = b"\0asm\x01\0\0\0";
+
+/// [`personality_bindings`] of the WebAssembly object `data`: the flags of
+/// the symbols in its section `linking`, which are described in
+/// `Linking.md` of WebAssembly's `tool-conventions`. `None` when it does
+/// not follow that.
+fn wasm_bindings(data: &[u8]) -> Option<Vec<(usize, u8)>> {
+    const CUSTOM: u8 = 0;
+    const SYMBOL_TABLE: u8 = 8;
+    const BINDING: u64 = 0x3;
+    const WEAK: u8 = 0x1;
+    const UNDEFINED: u64 = 0x10;
+    const EXPLICIT_NAME: u64 = 0x40;
+    const FUNCTION: u8 = 0;
+    const DATA: u8 = 1;
+    const SECTION: u8 = 3;
+
+    let mut found = Vec::new();
+    let mut file = Wasm {
+        data,
+        at: WASM.len(),
+    };
+    while file.at < data.len() {
+        let (kind, mut section) = file.section()?;
+        if kind != CUSTOM || section.bytes()? != b"linking" {
+            continue;
+        }
+        let _version = section.number()?;
+        while section.at < section.data.len() {
+            let (kind, mut table) = section.section()?;
+            if kind != SYMBOL_TABLE {
+                continue;
+            }
+            for _ in 0..table.number()? {
+                let kind = table.byte()?;
+                let at = table.at;
+                let flags = table.number()?;
+                let defined = flags & UNDEFINED == 0;
+                let name = match kind {
+                    SECTION => {
+                        table.number()?;
+                        continue;
+                    }
+                    DATA => {
+                        let name = table.bytes()?;
+                        if defined {
+                            // The segment, the offset in it, and the size.
+                            for _ in 0..3 {
+                                table.number()?;
+                            }
+                        }
+                        name
+                    }
+                    _ => {
+                        table.number()?;
+                        // What is imported may have the name of the import.
+                        if !defined && flags & EXPLICIT_NAME == 0 {
+                            continue;
+                        }
+                        table.bytes()?
+                    }
+                };
+                if kind == FUNCTION && defined && flags & BINDING == 0 && name == PERSONALITY {
+                    // The binding is in the lowest bits, so in the first
+                    // byte of the number.
+                    found.push((at, data[at] | WEAK));
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// Reads a WebAssembly file, or a section of it, whose end is that of
+/// `data`; `at` counts from the start of the file.
+struct Wasm<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Wasm<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        self.at += 1;
+        self.data.get(self.at - 1).copied()
+    }
+
+    /// An unsigned number in LEB128.
+    fn number(&mut self) -> Option<u64> {
+        let mut number = 0;
+        for shift in (0..64).step_by(7) {
+            let byte = self.byte()?;
+            number |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(number);
+            }
+        }
+        None
+    }
+
+    /// Bytes after their length, as a name is.
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let size = usize::try_from(self.number()?).ok()?;
+        let start = self.at;
+        self.at = start.checked_add(size)?;
+        self.data.get(start..self.at)
+    }
+
+    /// The kind of the next section, and what is in it.
+    fn section(&mut self) -> Option<(u8, Wasm<'a>)> {
+        let kind = self.byte()?;
+        let size = usize::try_from(self.number()?).ok()?;
+        let at = self.at;
+        self.at = at.checked_add(size)?;
+        let data = self.data.get(..self.at)?;
+        Some((kind, Wasm { data, at }))
+    }
 }
 
 /// The C compiler that cc-rs calls for another target: `zig cc` without
@@ -595,7 +793,7 @@ const ZIG_DLLTOOL: &str = include_str!("../../../scripts/zig-dlltool");
 
 /// Sets up `cargo` to build a `[native]` crate for `target`: `--target`,
 /// and `zig cc` as the C compiler of a Linux target (D127), for C++ too and
-/// for a crate that is built with CMake (D418). `dir` is where the wrapper
+/// for a crate that is built with CMake (D490). `dir` is where the wrapper
 /// scripts are written, in the target directory of the crate. For iOS both
 /// find the compiler of Xcode by themselves, and for Android they get that of
 /// the NDK.
@@ -604,9 +802,22 @@ pub(crate) fn cargo_for(cmd: &mut Command, target: Target, dir: &Path) -> Result
         return Ok(());
     }
     cmd.arg("--target").arg(target.rust_triple());
+    if target.os == Os::Browser {
+        // A panic says where it is in the source, and everyone who has the
+        // program can read that: the home folder is not for them.
+        if let Some(home) = std::env::var_os("HOME").filter(|home| home.len() > 1) {
+            let flag = format!("--remap-path-prefix={}=~", home.to_string_lossy());
+            let flag = flag.replace('\\', "\\\\").replace('"', "\\\"");
+            cmd.arg("--config").arg(format!(
+                "target.{}.rustflags=[\"{flag}\"]",
+                target.rust_triple()
+            ));
+        }
+        return Ok(());
+    }
     if target.os.is_ios() {
         cmd.env("IPHONEOS_DEPLOYMENT_TARGET", OLDEST_IOS);
-        return Ok(());
+        return xcode(target, Target::host());
     }
     if target.os == Os::Macos && Target::host().os == Os::Macos {
         return Ok(());
@@ -663,6 +874,7 @@ fn cmake_toolchain(target: Target, dir: &Path) -> String {
         (Os::Windows, _) => ("Windows", "AMD64"),
         (_, Arch::X86_64) => ("Linux", "x86_64"),
         (_, Arch::Aarch64) => ("Linux", "aarch64"),
+        (_, Arch::Wasm32) => unreachable!("a page is built without one"),
     };
     let tools = dir.display();
     let root = dir.parent().unwrap_or(dir).display();
@@ -797,16 +1009,19 @@ mod tests {
         let native = |file: &str, names: &[&str]| {
             let path = dir.path().join(file);
             std::fs::write(&path, archive(names)).unwrap();
-            NativeLib {
+            Native {
                 folder: PathBuf::new(),
-                archive: path,
+                lib: path,
                 flags: Vec::new(),
+                entries: Vec::new(),
+                scripts: Vec::new(),
+                memory: None,
             }
         };
         let plain = || native("plain.a", &["_main", "_hex_start_app_2", "__hex_start_app"]);
         let one = || native("one.a", &["_other", "_hex_start_app"]);
-        let find = |natives: &[NativeLib]| {
-            let found = starter(natives)?.map(|native| native.archive.clone());
+        let find = |natives: &[Native]| {
+            let found = starter(natives)?.map(|native| native.lib.clone());
             Ok::<_, String>(found)
         };
         assert_eq!(find(&[]), Ok(None));
@@ -819,6 +1034,86 @@ mod tests {
         assert!(message.contains("only one can"), "{message}");
         assert!(message.contains("one.a") && message.contains("two.a"));
         assert!(!message.contains("plain.a"), "{message}");
+    }
+
+    #[test]
+    fn a_program_for_ios_is_as_new_as_its_crates() {
+        // An archive with objects of Mach-O that have one command each:
+        // `LC_BUILD_VERSION`, which names a platform and its oldest version.
+        let dir = crate::cli::TempDir::new("hex-oldest").unwrap();
+        let native = |file: &str, versions: &[(u32, u32)]| {
+            let mut bytes = b"!<arch>\n".to_vec();
+            for (major, minor) in versions {
+                let oldest = (major << 16) | (minor << 8);
+                let words = [
+                    [0xfeed_facf, 0x0100_000c, 0, 1, 1, 24, 0, 0].as_slice(),
+                    &[0x32, 24, 2, oldest, 26 << 16, 0],
+                ]
+                .concat();
+                bytes.extend(format!("{:<48}{:<10}`\n", "a.o/", words.len() * 4).bytes());
+                bytes.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+            }
+            // What is no object says nothing.
+            bytes.extend(format!("{:<48}{:<10}`\n", "lib.rmeta/", 4).bytes());
+            bytes.extend(b"rust");
+            let lib = dir.path().join(file);
+            std::fs::write(&lib, bytes).unwrap();
+            Native {
+                folder: PathBuf::new(),
+                lib,
+                flags: Vec::new(),
+                entries: Vec::new(),
+                scripts: Vec::new(),
+                memory: None,
+            }
+        };
+        let oldest = |natives: &[Native]| oldest_ios(natives).unwrap();
+        assert_eq!(oldest(&[]), OLDEST_IOS);
+        let old = || native("old.a", &[(10, 0), (13, 2)]);
+        assert_eq!(oldest(&[old()]), OLDEST_IOS);
+        let new = native("new.a", &[(10, 0), (17, 4), (15, 0)]);
+        assert_eq!(oldest(&[old(), new]), "17.4");
+    }
+
+    #[test]
+    fn the_personality_of_a_crate_for_the_browser_gives_way() {
+        let name = |name: &str| [&[name.len() as u8], name.as_bytes()].concat();
+        let section = |kind: u8, inside: &[u8]| {
+            // The length in five bytes, as LLVM writes it.
+            let size = [inside.len() as u8 | 0x80, 0x80, 0x80, 0x80, 0];
+            [&[kind], &size[..], inside].concat()
+        };
+        // Data, a section, an import with no name of its own, a use and two
+        // definitions; hidden, as the flag 4 says.
+        let personality = name("rust_eh_personality");
+        let symbols = [
+            &[6][..],
+            &[&[1, 0][..], &name("data"), &[0, 0, 4]].concat(),
+            &[3, 2, 1],
+            &[0, 0x10, 0],
+            &[&[0, 0x50, 1][..], &personality].concat(),
+            &[&[0, 4, 2][..], &personality].concat(),
+            &[&[0, 4, 3][..], &name("rows_event")].concat(),
+        ]
+        .concat();
+        let linking = [&name("linking")[..], &[2], &section(8, &symbols)].concat();
+        let types = section(1, &[0]);
+        let wasm = [WASM, &types, &section(0, &linking)].concat();
+        let mut archive = b"!<arch>\n".to_vec();
+        archive.extend(format!("{:<48}{:<10}`\n", "a.o/", wasm.len()).bytes());
+        archive.extend(&wasm);
+
+        let found = personality_bindings(&archive).unwrap();
+        let [(at, 5)] = found[..] else {
+            panic!("{found:?}");
+        };
+        // The flags, before the index 2 and the name.
+        let expected = [&[0, 4, 2][..], &personality].concat();
+        assert_eq!(archive[at - 1..][..expected.len()], expected);
+        // One that is cut short is for the linker to refuse.
+        for end in WASM.len()..wasm.len() {
+            wasm_bindings(&wasm[..end]);
+        }
     }
 
     #[test]
@@ -838,6 +1133,8 @@ mod tests {
             ("aarch64-linux", linux, Linker::ZigLinux),
             ("x86_64-linux", linux, Linker::ZigLinux),
             ("aarch64-macos", linux, Linker::ZigMacos),
+            ("wasm32-browser", mac, Linker::Browser),
+            ("wasm32-browser", linux, Linker::Browser),
             ("x86_64-windows", mac, Linker::ZigWindows),
             ("x86_64-windows", linux, Linker::ZigWindows),
             ("aarch64-ios", mac, Linker::Xcode),

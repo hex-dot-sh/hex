@@ -20,7 +20,7 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::{I64, U64};
 use super::{Builder, Lowerer};
-use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId, Width};
 
 const I32: Ty = Ty::Int {
     bits: 32,
@@ -85,9 +85,13 @@ impl Lowerer<'_> {
         let one = b.let_(I32, Value::Const(Const::Int(1)));
         let failed = b.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, one));
         // A program that reads flags also prints the `--help` it was asked
-        // for, with status 0 (D126).
-        let flags =
-            b.cx.stdlib_instance("Flag", "reportMain", &Type::Error, Span::empty(0));
+        // for, with status 0 (D126). A page has no flags.
+        let flags = match b.cx.program.width {
+            Width::W32 => None,
+            Width::W64 => {
+                (b.cx).stdlib_instance("Flag", "reportMain", &Type::Error, Span::empty(0))
+            }
+        };
         let (report, _) = b.nested(|s| {
             let stored = s.cx.ty(&error_type, Span::empty(0));
             s.shape(result, &[stored]);

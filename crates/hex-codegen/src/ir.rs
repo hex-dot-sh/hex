@@ -63,8 +63,44 @@ pub enum Ty {
     Obj,
 }
 
+/// How wide an address is on the machine a program is for, and with it an
+/// object, which is one. It changes how arrays store objects and how much
+/// text a short string holds in its value (D131). A field of an object
+/// takes 8 bytes with either, and an address given to the runtime is
+/// always a `u64`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Width {
+    /// WebAssembly (D390).
+    W32,
+    /// Every machine `hex build` makes a binary for.
+    #[default]
+    W64,
+}
+
+impl Width {
+    /// The bytes of an address.
+    pub const fn bytes(self) -> u32 {
+        match self {
+            Width::W32 => 4,
+            Width::W64 => 8,
+        }
+    }
+
+    /// The value of the short string `text`, as a number, or `None` when
+    /// `text` does not fit in the bytes an address has after the first,
+    /// which holds the length.
+    pub fn inline_word(self, text: &[u8]) -> Option<u64> {
+        if text.len() >= self.bytes() as usize {
+            return None;
+        }
+        hex_runtime::string::inline_word(text)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
+    /// The addresses of the machine this was lowered for.
+    pub width: Width,
     pub functions: Vec<Function>,
     /// The string literals, stored as static objects, and the contents of
     /// the files read when building (`Fs.embedBytes`, T447), which have the

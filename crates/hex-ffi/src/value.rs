@@ -13,6 +13,8 @@
 use std::ptr;
 use std::slice;
 
+use crate::callback::Unwound;
+
 /// What the runtime calls when an object's count reaches zero, when the
 /// object is shared, or when a copy promotes its fields.
 pub type DropFn = unsafe extern "C" fn(*mut Header, u64);
@@ -45,6 +47,11 @@ const ARRAY_ELEM: usize = HEADER + 32;
 #[cfg(test)]
 const ARRAY_OBJECTS: usize = HEADER + 36;
 
+/// The width of an array element that is an object: 8 bytes, and 4 in the
+/// browser, whose addresses have 32 bits.
+#[doc(hidden)]
+pub const OBJECT_ELEM: u64 = std::mem::size_of::<*mut Header>() as u64;
+
 /// `None` and `Ok`.
 const TAG_FIRST: u64 = 0;
 /// `Some` and `Error`.
@@ -60,13 +67,16 @@ extern "C" {
     fn hex_dec(object: *mut Header);
     fn hex_string_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header;
+    #[cfg(not(target_family = "wasm"))]
     fn hex_bytes_adopt(ptr: *mut u8, len: u64, cap: u64) -> *mut Header;
+    #[cfg(target_family = "wasm")]
+    fn hex_bytes_new(bytes: *const u8, len: u64) -> *mut Header;
     fn hex_share(object: *mut Header);
     fn hex_promote_field(field: *mut Header) -> *mut Header;
     fn hex_native_panic(message: *const u8, len: u64);
     fn hex_native_placeholder() -> *mut Header;
     fn hex_blocking(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
-    fn hex_on_main_thread(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
+    fn hex_on_main(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
 }
 
 /// An immortal object returned when an exported function panics, so the
@@ -81,11 +91,19 @@ pub unsafe fn placeholder() -> *mut Header {
 
 /// Runs `work` on this thread. A panic is recorded as a Hex panic and this
 /// returns `None`; the compiled code then unwinds the task.
+///
+/// In the browser nothing catches a panic: it ends the program, so its
+/// message is recorded where it starts.
 pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
+    #[cfg(target_family = "wasm")]
+    record_panics();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
-            fail(panic_message(&payload));
+            match payload.downcast::<Unwound>() {
+                Ok(unwound) => unwound.raise(),
+                Err(payload) => fail(panic_message(&payload)),
+            }
             None
         }
     }
@@ -94,26 +112,35 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// Runs `work` as a blocking call of this Hex task. `true` means
 /// the call panicked and the message is already recorded on this thread.
 pub fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
-    guard_elsewhere(work, hex_blocking)
+    waited(run_job(work, hex_blocking))
 }
 
-/// Runs `work` on the main thread of the program while this Hex task
-/// waits. `true` means as in [`guard_blocking`].
-pub fn guard_main_thread(work: impl FnOnce() + Send + 'static) -> bool {
-    guard_elsewhere(work, hex_on_main_thread)
+/// As [`guard_blocking`], on the program's main thread.
+pub fn guard_main(work: impl FnOnce() + Send + 'static) -> bool {
+    waited(run_job(work, hex_on_main))
 }
 
-/// A call of the runtime that runs `work(ctx)` before it returns.
-type Elsewhere = unsafe extern "C" fn(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8);
-
-fn guard_elsewhere(work: impl FnOnce() + Send + 'static, runner: Elsewhere) -> bool {
-    match run_job(work, runner) {
+fn waited(result: Result<(), String>) -> bool {
+    match result {
         Ok(()) => false,
         Err(message) => {
             fail(message);
             true
         }
     }
+}
+
+#[cfg(target_family = "wasm")]
+fn record_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let payload = info.payload();
+            let message = (payload.downcast_ref::<&str>().map(|m| m.to_string()))
+                .or_else(|| payload.downcast_ref::<String>().cloned());
+            fail(message.unwrap_or_else(|| "rust panic".to_string()));
+        }))
+    });
 }
 
 fn fail(message: String) {
@@ -130,12 +157,17 @@ fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     "rust panic".to_string()
 }
 
+/// `hex_blocking` or `hex_on_main`.
+type Runner = unsafe extern "C" fn(unsafe extern "C" fn(*mut u8), *mut u8);
+
 fn run_job<R: Send + 'static>(
     work: impl FnOnce() -> R + Send + 'static,
-    runner: Elsewhere,
+    run: Runner,
 ) -> Result<R, String> {
-    // The runtime makes the call before `runner` returns, so its
-    // result is kept in the job itself.
+    #[cfg(target_family = "wasm")]
+    record_panics();
+    // The runtime makes the call before `run` returns, so its result is
+    // kept in the job itself.
     let mut job = Box::new(Job {
         work: Some(Box::new(work)),
         result: None,
@@ -149,7 +181,7 @@ fn run_job<R: Send + 'static>(
             Err(payload) => Err(panic_message(&payload)),
         });
     }
-    unsafe { runner(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
+    unsafe { run(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
     job.result.take().expect("the runtime made the call")
 }
 
@@ -254,7 +286,7 @@ pub unsafe fn bytes_of<'a>(object: *const Header) -> &'a [u8] {
 }
 
 /// An owned byte buffer. Turning it into a Hex value takes the `Vec`'s
-/// allocation as it is; reading one back copies, because the caller keeps
+/// allocation as it is (in the browser, a copy); reading one back copies, because the caller keeps
 /// the Hex value (D90). `&[u8]` is the borrow that does not copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bytes {
@@ -400,6 +432,12 @@ fn alloc_payload<T: HexValue>(tag: u64, value: T) -> *mut Header {
     object
 }
 
+/// An object that holds only `value`: the argument of a
+/// [`crate::Callback`].
+pub(crate) fn one_field<T: HexValue>(value: T) -> *mut Header {
+    alloc_payload(0, value)
+}
+
 /// An `#[opaque]` value Rust borrows from Hex for one call (D79).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an `#[opaque]` type, so Rust cannot borrow it from Hex",
@@ -496,6 +534,7 @@ macro_rules! number {
     };
 }
 
+number!(bool, 1, 8);
 number!(i8, 1, 8);
 number!(i16, 2, 8);
 number!(i32, 4, 8);
@@ -512,7 +551,7 @@ number!(f64, 8, 8);
 impl HexValue for String {
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -538,7 +577,7 @@ impl HexValue for String {
 impl HexValue for Bytes {
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -547,6 +586,14 @@ impl HexValue for Bytes {
         }
     }
 
+    /// A copy: the crate may have been built by another Rust than the
+    /// runtime, and in the browser each then has an allocator of its own.
+    #[cfg(target_family = "wasm")]
+    fn into_abi(self) -> *mut Header {
+        unsafe { hex_bytes_new(self.data.as_ptr(), self.data.len() as u64) }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn into_abi(self) -> *mut Header {
         let mut data = self.data;
         let ptr = data.as_mut_ptr();
@@ -569,7 +616,7 @@ impl<T: HexValue> HexValue for Vec<T> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -612,7 +659,7 @@ impl<T: HexValue> HexValue for Option<T> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
     const BARE_OPTIONS: u64 = if T::OBJECT { T::BARE_OPTIONS + 1 } else { 0 };
 
@@ -659,7 +706,7 @@ impl<T: HexValue, E: HexValue> HexValue for Result<T, E> {
     const HOLDS_OPAQUE: bool = T::HOLDS_OPAQUE || E::HOLDS_OPAQUE;
     type Abi = *mut Header;
     const OBJECT: bool = true;
-    const ELEM: u64 = 8;
+    const ELEM: u64 = OBJECT_ELEM;
     const SLOT: u64 = 8;
 
     unsafe fn from_abi(value: *mut Header) -> Self {
@@ -757,6 +804,8 @@ mod tests {
     #[test]
     fn numbers_round_trip() {
         let _lock = lock();
+        word(true);
+        word(false);
         word(0i8);
         word(i8::MIN);
         word(i8::MAX);
@@ -816,6 +865,8 @@ mod tests {
         object(None::<i32>);
         object(Some(i32::MIN));
         object(Some(i128::MIN));
+        object(vec![true, false]);
+        object(Some(true));
         object(None::<String>);
         object(Some(String::from("yes")));
         object(Ok::<i32, String>(7));

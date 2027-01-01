@@ -19436,7 +19436,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 fn cross_build_errors_say_what_is_missing() {
     // T141 (D127): an unknown target lists the targets; a target without
     // its runtime says where it looked; a Linux target without `zig` says
-    // how to get it, and so does Android without the NDK (D479). None of them
+    // how to get it, and so does Android without the NDK (D491). None of them
     // needs the runtimes built.
     runtime();
     let dir = workdir("crosserr");
@@ -19481,6 +19481,71 @@ fn cross_build_errors_say_what_is_missing() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     insta::assert_snapshot!(transcript);
+}
+
+/// The platform that a Mach-O binary of 64 bits says it is for, from its
+/// `LC_BUILD_VERSION`, and the oldest system it runs on: `(2, 15)` is iOS 15.
+fn mach_platform(path: &Path) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).unwrap();
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let mut at = 32;
+    for _ in 0..word(16) {
+        if word(at) == 0x32 {
+            return Some((word(at + 8), word(at + 12) >> 16));
+        }
+        at += word(at + 4) as usize;
+    }
+    None
+}
+
+#[test]
+fn ios_builds_say_what_they_are_for() {
+    // D462: `hex build --target` for iOS and its simulator, in debug and
+    // --release, on a Mac with Xcode. The program itself needs a simulator.
+    if std::env::var_os("HEX_TEST_CROSS").is_none() || !cfg!(target_os = "macos") {
+        eprintln!("skipped: set HEX_TEST_CROSS on macOS, or run scripts/cross.sh there");
+        return;
+    }
+    let dir = workdir("ios");
+    let source = std::fs::read_to_string("../../examples/m1/fib.hex").unwrap();
+    std::fs::write(dir.join("fib.hex"), source).unwrap();
+    for (target, platform) in [
+        ("aarch64-ios", 2),
+        ("aarch64-ios-simulator", 7),
+        ("aarch64-ios-catalyst", 6),
+    ] {
+        for flags in [&[][..], &["--release"][..]] {
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .args(flags)
+                .args(["--target", target, "fib.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let (_, stderr) = text(&built);
+            assert!(built.status.success(), "{target} {flags:?}: {stderr}");
+            // The linker warns about an object for another platform.
+            assert!(!stderr.contains("warning"), "{target} {flags:?}: {stderr}");
+            let binary = dir.join("fib");
+            assert_eq!(binary_kind(&binary), "Mach-O arm64", "{target} {flags:?}");
+            assert_eq!(
+                mach_platform(&binary),
+                Some((platform, 15)),
+                "{target} {flags:?}"
+            );
+            if target == "aarch64-ios-catalyst" {
+                // Its frameworks are on the Mac itself.
+                let output = Command::new(&binary).output().unwrap();
+                let (stdout, stderr) = text(&output);
+                assert_eq!(
+                    stdout, "fib(20) = 6765\nfibFast(90) = 2880067194370816120\n",
+                    "{flags:?}: {stderr}"
+                );
+            }
+            std::fs::remove_file(binary).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a binary is for, from its header: `ELF x86_64`, `Mach-O arm64`.
@@ -19598,7 +19663,7 @@ fn tail_calls_return_many_parts() {
 
 #[test]
 fn wide_integers_that_go_on_the_stack() {
-    // D479: on x86-64 a release build gave some of the stack back twice, or
+    // D491: on x86-64 a release build gave some of the stack back twice, or
     // not at all, when a 128-bit integer was among what a function takes
     // there: calls crashed, and tail calls grew the stack.
     let calls = "let rec sum = (n: int, all: i128, a: i128, b: i128, c: i128, text: string): i128 \

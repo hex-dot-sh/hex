@@ -12,6 +12,7 @@
 //! M1 starts from what `hello.hex` needs; every other form is reported as
 //! not supported yet, with the task that adds it.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
@@ -19,14 +20,16 @@ use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::types::substitute;
 use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
 
+use crate::backend::element_size;
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
-    Location, Program, Stmt, StrId, Ty, Value, VarId,
+    Location, Program, Stmt, StrId, Ty, Value, VarId, Width,
 };
 use crate::rc;
 use patterns::Case;
 
 mod arrays;
+pub mod browser;
 mod bytes;
 mod calls;
 mod closures;
@@ -44,6 +47,7 @@ mod patterns;
 mod query;
 mod reflect;
 mod sql;
+mod unbuilt;
 mod values;
 
 /// Lowers the program whose main file is `root`, parsed as `module`, with
@@ -54,7 +58,7 @@ pub fn lower(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, None, false)
+    lower_as(root, module, res, checked, Width::W64, None, false)
 }
 
 /// [`lower`] for a `--release` build: small functions and closures are
@@ -65,7 +69,18 @@ pub fn lower_release(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, None, true)
+    lower_release_for(root, module, res, checked, Width::W64)
+}
+
+/// [`lower_release`] for a machine whose addresses are `width` wide.
+pub fn lower_release_for(
+    root: &SourceFile,
+    module: &SourceModule,
+    res: &Resolution,
+    checked: &Checked,
+    width: Width,
+) -> Result<Program, Vec<Diagnostic>> {
+    lower_as(root, module, res, checked, width, None, true)
 }
 
 /// The test program of `hex test` (T76): its `hex_main` registers the
@@ -76,7 +91,7 @@ pub fn lower_tests(
     res: &Resolution,
     checked: &Checked,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, Some(None), false)
+    lower_as(root, module, res, checked, Width::W64, Some(None), false)
 }
 
 /// [`lower_tests`] for `hex test -cover` (T164): the files of `cover`
@@ -90,7 +105,7 @@ pub fn lower_tests_with(
     cover: Option<&crate::cover::Options>,
     release: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
-    lower_as(root, module, res, checked, Some(cover), release)
+    lower_as(root, module, res, checked, Width::W64, Some(cover), release)
 }
 
 /// `tests` is `None` for a program, else the test program, measured with
@@ -100,6 +115,7 @@ fn lower_as(
     module: &SourceModule,
     res: &Resolution,
     checked: &Checked,
+    width: Width,
     tests: Option<Option<&crate::cover::Options>>,
     inline: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
@@ -114,14 +130,17 @@ fn lower_as(
             .collect();
         crate::cover::Plan::new(&files, &examples, options.mode)
     });
-    let files = std::iter::once(root)
+    let files: Vec<&SourceFile> = std::iter::once(root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
-    let mut lowerer = Lowerer {
+    let new = || Lowerer {
         res,
         checked,
-        files,
-        program: Program::default(),
+        files: files.clone(),
+        program: Program {
+            width,
+            ..Program::default()
+        },
         bodies: HashMap::new(),
         tags: HashMap::new(),
         instances: HashMap::new(),
@@ -139,16 +158,15 @@ fn lower_as(
         top_lazy: HashMap::new(),
         uncounted: HashSet::new(),
         inline,
-        cover,
+        cover: None,
+        built: RefCell::default(),
+        possible: None,
+        uses: (width == Width::W32).then(browser::Uses::new),
         diagnostics: Vec::new(),
     };
-    for loaded in &res.files {
-        lowerer.index(&loaded.module.items, &res.file_modules[loaded.id as usize]);
-    }
-    lowerer.index(&module.items, &res.file_modules[0]);
-    lowerer.index_tags();
-    lowerer.find_boxed();
-    lowerer.prepare_values();
+    let mut lowerer = new();
+    lowerer.cover = cover;
+    lowerer.prepare(module);
 
     if tests.is_some() {
         lowerer.test_entry();
@@ -166,17 +184,55 @@ fn lower_as(
         }) if name.text == "main" => res.bindings.get(&name.span).copied(),
         _ => None,
     });
-    let Some(main) = main.filter(|id| lowerer.bodies.contains_key(id)) else {
+    let Some(main_id) = main.filter(|id| lowerer.bodies.contains_key(id)) else {
         return Err(vec![Diagnostic::error(
             "this program has no `main` function",
             Span::empty(0),
         )]);
     };
-    let main_id = main;
-    let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
-    lowerer.entry(main, main_id);
-    lowerer.drain();
+    let lower = |lowerer: &mut Lowerer| {
+        let main = lowerer.instance(main_id, HashMap::new(), Span::empty(0));
+        lowerer.entry(main, main_id);
+        lowerer.drain();
+    };
+    lower(&mut lowerer);
+    if inline && width == Width::W32 {
+        // Again and again, with the cases of the constructors that the code
+        // so far builds, until it builds no other ([`unbuilt`]).
+        let mut possible = HashSet::new();
+        while lowerer.checks_out() {
+            let mut next = new();
+            next.possible = Some(possible.clone());
+            next.prepare(module);
+            lower(&mut next);
+            lowerer = next;
+            let before = possible.len();
+            possible.extend(lowerer.built.take());
+            if possible.len() == before {
+                break;
+            }
+        }
+    }
     lowerer.finish()
+}
+
+/// The name of a file as a program for the browser says it: everyone who
+/// has the program can read it, and where a package lies on the machine it
+/// was built on is not for them. `/home/ana/ui/src/App.hex` is
+/// `ui/src/App.hex`.
+fn without_folders(name: &str) -> String {
+    let path = std::path::Path::new(name);
+    if !path.is_absolute() {
+        return name.to_string();
+    }
+    let parts: Vec<_> = (path.components())
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    let package = match parts.iter().rposition(|part| part == "src") {
+        Some(src) if src > 1 => src - 1,
+        _ => parts.len() - 1,
+    };
+    parts[package..].join("/")
 }
 
 impl Lowerer<'_> {
@@ -199,10 +255,18 @@ impl Lowerer<'_> {
         Some(Box::leak(symbol.into_boxed_str()))
     }
 
+    /// Whether there is no error so far.
+    fn checks_out(&mut self) -> bool {
+        self.write_query_sql();
+        if self.diagnostics.is_empty() {
+            self.report_missing();
+        }
+        self.diagnostics.is_empty()
+    }
+
     /// The program, with its counts inserted, or the errors.
     fn finish(mut self) -> Result<Program, Vec<Diagnostic>> {
-        self.write_query_sql();
-        if !self.diagnostics.is_empty() {
+        if !self.checks_out() {
             return Err(self.diagnostics);
         }
         let mut program = self.program;
@@ -210,6 +274,10 @@ impl Lowerer<'_> {
             counters: plan.counters(),
             counting: plan.counting(),
         });
+        let small = self.inline && program.width == Width::W32;
+        if small {
+            crate::merge::merge(&mut program, &self.uncounted);
+        }
         if self.inline {
             if program.cover.is_none() {
                 crate::once::hoist(&mut program, &self.uncounted);
@@ -220,6 +288,9 @@ impl Lowerer<'_> {
         }
         crate::parts::split(&mut program, &self.uncounted);
         rc::insert_all(&mut program, &self.uncounted);
+        if small {
+            crate::merge::merge(&mut program, &self.uncounted);
+        }
         Ok(program)
     }
 }
@@ -240,6 +311,10 @@ struct Lowerer<'a> {
     bodies: HashMap<DefId, (&'a hex_syntax::ast::Function, String)>,
     /// The tag of each constructor.
     tags: HashMap<DefId, u32>,
+    /// The constructors that the code so far may build ([`unbuilt`]).
+    built: RefCell<HashSet<DefId>>,
+    /// All that the program can build, when that is known.
+    possible: Option<HashSet<DefId>>,
     /// The instance for each function and its type arguments.
     instances: HashMap<(DefId, String), FuncId>,
     /// Instances still to lower, with their type arguments and the
@@ -276,10 +351,24 @@ struct Lowerer<'a> {
     /// Whether calls are replaced by what they call (T200) and bounds
     /// checks that cannot fail removed (T203): `--release`.
     inline: bool,
+    /// For the browser: what the code uses, to find what is not there.
+    uses: Option<browser::Uses>,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl<'a> Lowerer<'a> {
+    /// Indexes the files of the program, whose main one is `module`.
+    fn prepare(&mut self, module: &'a SourceModule) {
+        let res = self.res;
+        for loaded in &res.files {
+            self.index(&loaded.module.items, &res.file_modules[loaded.id as usize]);
+        }
+        self.index(&module.items, &res.file_modules[0]);
+        self.index_tags();
+        self.find_boxed();
+        self.prepare_values();
+    }
+
     /// Finds the functions bound by `let` in `items` and nested modules.
     fn index(&mut self, items: &'a [Item], module: &str) {
         let qualify = |name: &str| {
@@ -391,8 +480,9 @@ impl<'a> Lowerer<'a> {
             .map(|v| subst.get(v).cloned().unwrap_or(Type::Error))
             .collect();
         let key = (id, format!("{args:?}{omitted:?}"));
-        if let Some(func) = self.instances.get(&key) {
-            return *func;
+        if let Some(func) = self.instances.get(&key).copied() {
+            self.uses_function(func, id, at);
+            return func;
         }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
@@ -420,6 +510,7 @@ impl<'a> Lowerer<'a> {
             borrowed: Vec::new(),
         });
         self.instances.insert(key, func);
+        self.uses_function(func, id, at);
         self.queue.push_back((func, id, subst, omitted));
         func
     }
@@ -439,6 +530,7 @@ impl<'a> Lowerer<'a> {
             param_types.retain(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)));
             let name = self.program.functions[func.0 as usize].name.clone();
             let file = self.res.def(id).file;
+            self.owned_by(browser::Owner::Function(func), file);
             let mut builder = Builder::new(self, name, subst);
             builder.file = Some(file);
             builder.ret = ret;
@@ -558,7 +650,10 @@ impl<'a> Lowerer<'a> {
         let file = self.file_of(span);
         let at = file.line_col(span.start);
         let location = Location {
-            file: file.name().to_string(),
+            file: match self.program.width {
+                Width::W32 => without_folders(file.name()),
+                Width::W64 => file.name().to_string(),
+            },
             line: at.line,
             col: at.col,
         };
@@ -572,6 +667,11 @@ impl<'a> Lowerer<'a> {
         let file = self.file_of(span);
         let at = file.line_col(span.start);
         format!("{}:{}:{}", file.name(), at.line, at.col)
+    }
+
+    /// The size of an array element stored as `ty`.
+    fn element_size(&self, ty: Ty) -> u32 {
+        element_size(ty, self.program.width)
     }
 
     fn string(&mut self, text: &str) -> StrId {
@@ -1094,6 +1194,9 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     fn push(&mut self, stmt: Stmt) {
         if !self.dead {
+            if let Stmt::Let(_, Value::Runtime(symbol, _)) = &stmt {
+                self.cx.uses_runtime(symbol);
+            }
             self.body.push(stmt);
         }
     }
@@ -1275,6 +1378,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                     guard: None,
                 };
                 self.match_cases(value, ty, &[case], &mut |_, _| {}, None);
+                self.bind_unreached(pattern);
+            }
+        }
+    }
+
+    /// Binds the names of `pattern` that no value reached, because the
+    /// program builds none that it matches ([`unbuilt`]). The code after it
+    /// is not in the program, but is lowered all the same.
+    fn bind_unreached(&mut self, pattern: &Pattern) {
+        for name in values::names(pattern) {
+            let Some(&id) = self.cx.res.bindings.get(&name.span) else {
+                continue;
+            };
+            let Some(scheme) = self.cx.checked.def_types.get(&id) else {
+                continue;
+            };
+            if !self.locals.contains_key(&id) {
+                let ty = substitute(&scheme.ty, &self.subst);
+                let ty = self.cx.ty(&ty, name.span);
+                let var = self.var(ty);
+                self.locals.insert(id, var);
             }
         }
     }
@@ -1324,6 +1448,14 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expr(&mut self, expr: &Expr) -> VarId {
+        let before = self.cx.enter(expr);
+        let value = self.expr_here(expr);
+        self.cx.leave(before);
+        value
+    }
+
+    /// [`Self::expr`], with the place of `expr` known ([`browser`]).
+    fn expr_here(&mut self, expr: &Expr) -> VarId {
         match &expr.kind {
             ExprKind::String(text) => {
                 let id = self.cx.string(text);
@@ -1523,6 +1655,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.cx.unsupported("this record", "T41", expr.span);
             return self.unit();
         };
+        if let Type::Con(TyCon::Named(id), _) = self.cx.unfold(&ty) {
+            self.cx.builds(id);
+        }
         let base = spread.map(|s| self.expr(s));
         let mut given = HashMap::new();
         for field in fields {
@@ -1733,7 +1868,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let part = self.let_(stored, Value::Element(object, index));
                     self.push(Stmt::DecElement(object, index));
                     if stored == Ty::Obj {
-                        let hole = self.let_(arrays::U64, Value::Const(Const::Int(HOLE)));
+                        // As wide as the element it stands for: a field
+                        // has 8 bytes on every machine, an element only
+                        // those of an address.
+                        let address = Ty::Int {
+                            bits: self.cx.program.width.bytes() as u8 * 8,
+                            signed: false,
+                        };
+                        let hole = self.let_(address, Value::Const(Const::Int(HOLE)));
                         self.push(Stmt::StoreElement(object, index, hole));
                     }
                     part
@@ -2429,6 +2571,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             s.expr(else_block);
         };
         self.match_cases(value, &ty, &[case], &mut |_, _| {}, Some(&mut otherwise));
+        self.bind_unreached(&binding.pattern);
     }
 
     /// `switch value { | pattern if guard => body ... }`; in tail position
@@ -2493,8 +2636,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let (true, [record]) = (self.cx.checked.types.contains_key(&ctor), args) {
             // An inline record is built with the constructor's tag, as the
             // variant's object (see `Lowerer::record`).
+            self.cx.builds(ctor);
             return self.expr(record);
         }
+        self.cx.builds(ctor);
         let ty = self.type_at(expr.span);
         if self.cx.bare_none(&ty, expr.span).is_some() {
             // `Some(x)` is `x`, and `None` a value of its own (D132).
@@ -2643,7 +2788,19 @@ impl<'a, 'b> Builder<'a, 'b> {
             return self.let_(ret, Value::Call(func, args));
         }
         if let Some(symbol) = self.cx.native_symbol(id) {
-            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
+            let mut args = Vec::new();
+            for value in &values {
+                args.push(self.expr(value));
+                // A `Callback<T>` (WA9) also gets what calls the closure.
+                let ty = self.type_at(value.span);
+                if let Type::Fun(params, _) = self.cx.unfold(&ty) {
+                    if let [param] = &params[..] {
+                        let ty = self.cx.ty(&param.ty, value.span);
+                        let call = self.cx.field_caller(ty);
+                        args.push(self.let_(arrays::U64, Value::FuncAddr(call)));
+                    }
+                }
+            }
             let value = self.let_(ret, Value::Runtime(symbol, args));
             // A Rust panic was caught at the boundary and recorded. Unwind
             // this task; `Task.isolate` then sees it (T110).

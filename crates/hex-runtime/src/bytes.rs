@@ -86,7 +86,7 @@ pub(crate) unsafe fn owning(len: u64, cap: u64) -> *mut Header {
     let object = hex_alloc(OBJECT_SIZE as u64, Some(hex_drop_bytes));
     field::<u64>(object, LEN).write(len);
     field::<u64>(object, CAP).write(cap);
-    field::<*mut u8>(object, DATA).write(crate::alloc::buffer(cap as usize));
+    field::<*mut u8>(object, DATA).write(crate::alloc::buffer(crate::object::in_memory(cap)));
     field::<u32>(object, KIND).write(MIMALLOC);
     count_payload(cap);
     object

@@ -3,13 +3,13 @@ source: crates/hex-cli/tests/e2e.rs
 expression: transcript
 ---
 $ hex build --target riscv64-linux hello.hex
-hex build: unknown target `riscv64-linux`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
+hex build: unknown target `riscv64-linux`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `wasm32-browser`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
 usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]
 
 $ hex build --target hello.hex
-hex build: unknown target `hello.hex`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
+hex build: unknown target `hello.hex`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`, `x86_64-windows`, `wasm32-browser`, `aarch64-ios`, `aarch64-ios-simulator`, `aarch64-android`, `x86_64-android`
 usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]

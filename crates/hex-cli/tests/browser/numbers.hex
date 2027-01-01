@@ -1,0 +1,148 @@
+// Numbers and letters, which the page writes and reads in a browser, and what
+// is found in a text, which has code of its own there (D415): the same text and the same numbers as in a native program.
+
+let one = (text: string): unit =>
+  switch Float.parse(text) {
+  | None => Console.log(`${text}: none`)
+  | Some(x) => {
+    let json = Json.print(Json.float(x))
+    let shown = `${text}: ${x} ${[x]} ${json} ${Float.toExponential(x)}`
+    let places = `${Float.toFixed(x, 0)} ${Float.toFixed(x, 3)}`
+    let digits = `${Float.toPrecision(x, 1)} ${Float.toPrecision(x, 21)}`
+    Console.log(
+      `${shown} ${places} ${digits} ${Float.toExponential(x, ~digits=2)}`,
+    )
+  }
+  }
+
+let cased = (text: string): unit =>
+  Console.log(`${text} ${String.toUpperCase(text)} ${String.toLowerCase(text)}`)
+
+// Texts of few letters, of one byte to four, in which much is found.
+let searched = (): unit => {
+  let letters = ["a", "b", "é", "€", "😀"]
+  let mut seed = 7
+  for i in 1 to 3000 {
+    let mut words = ["", "", ""]
+    for (at, most) in [(0, 14), (1, 4), (2, 3)] {
+      seed = seed * 48271 % 2147483647
+      let mut length = seed % most
+      while length > 0 {
+        seed = seed * 48271 % 2147483647
+        // Mostly the first two, so that a part is there more than once.
+        let pick = seed / 7 % 9
+        let letter = letters
+        ->Array.unsafeGet(if pick < 5 { pick } else { pick % 2 })
+        words[at] = `${words->Array.unsafeGet(at)}${letter}`
+        length = length - 1
+      }
+    }
+    let (text, part, with) = (
+      words->Array.unsafeGet(0),
+      words->Array.unsafeGet(1),
+      words->Array.unsafeGet(2),
+    )
+    let places = `${text->String.indexOf(part)} ${text->String.lastIndexOf(part)}`
+    let one = text->String.replace(part, with)
+    let all = text->String.replaceAll(part, with)
+    Console.log(
+      `${i} ${text} ${part} ${with}: ${places} ${text->String.split(part)} ${one} ${all}`,
+    )
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for text in [
+    "0",
+    "-0",
+    "1",
+    "+1",
+    "1.",
+    ".5",
+    "-.5e1",
+    "1E3",
+    "1e+3",
+    "100",
+    "1.005",
+    "0.1",
+    "0.0001",
+    "0.00001",
+    "0.00012345",
+    "9999999999999998",
+    "10000000000000000",
+    "123456789012345680",
+    "1e15",
+    "1e16",
+    "1e21",
+    "1.5e300",
+    "5e-324",
+    "2.2250738585072014e-308",
+    "1.7976931348623157e308",
+    "1e400",
+    "-1e400",
+    "1e-400",
+    "0.30000000000000004",
+    "9007199254740993",
+    "9007199254740992.99999999999999999999999999",
+    "NaN",
+    "Infinity",
+    "+Infinity",
+    "-Infinity",
+    "",
+    "+",
+    "-",
+    ".",
+    "e5",
+    "1e",
+    "1e+",
+    "1.2.3",
+    "1e5.5",
+    "0x10",
+    "1_0",
+    " 1",
+    "1 ",
+    "inf",
+    "nan",
+    "+-1",
+    "1e5e5",
+    "½",
+  ] { one(text) }
+  // Numbers of every size, with up to 19 digits.
+  let mut seed = 42
+  for _ in 0 to 1500 {
+    // A generator whose products stay in an `int`; two of its numbers make
+    // the digits.
+    let high = seed * 48271 % 2147483647
+    seed = high * 48271 % 2147483647
+    let digits = high * 2147483647 + seed
+    let size = high % 640 - 340
+    one(`${digits % 1000000}.${digits}e${size}`)
+    one(`${digits % 100000}e${size % 24}`)
+  }
+  for text in [
+    "",
+    "Hex",
+    "straße",
+    "ΑΣ ΟΔΟΣ. Σ",
+    "İstanbul",
+    "ŉ",
+    "ﬁn",
+    "ǆ",
+    "é",
+  ] { cased(text) }
+  // Latin, Greek, Cyrillic, Armenian, Georgian and what is beside them, but
+  // not the phonetic letters, to which Unicode still adds capitals.
+  for code in 32 to 4351 {
+    switch Char.fromCodePoint(code) {
+    | Some(c) if code < 592 || code > 879 => cased(`${c}`)
+    | _ => ()
+    }
+  }
+  // Counted in bytes, found and put in place.
+  let text = "naïve café, naïve"
+  Console.log(
+    `${String.indexOf(text, "café")} ${String.replaceAll(text, "naïve", "x")} ${String.split(text, "ve")}`,
+  )
+  searched()
+  Ok()
+}

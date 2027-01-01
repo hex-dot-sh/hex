@@ -2,7 +2,7 @@
 
 **Status: disetujui Damaera 2026-12-29.**
 Ditulis ulang hari itu dari catatan 2026-12-25. Jawabannya
-ada di "Keputusan" (D418).
+ada di "Keputusan" (D490).
 
 Engine adalah **paket sendiri di repo sendiri** (D389), seperti `turso`,
 `htmx` dan `ui`. Tidak ada kode engine di repo Hex. Yang dikerjakan di sini
@@ -284,7 +284,7 @@ Dari `main`, di branch `game-native`.
    `hex.toml`: crate sudah menyebutnya sendiri. Daftarnya juga masuk
    ke paket dengan library jadi, dan ke catatan "tidak ada yang berubah"
    milik `hex build` (D395).
-2. **`#[export(main_thread)]`.** Fungsi itu selalu dipanggil di main thread,
+2. **`#[export(main)]`.** Fungsi itu selalu dipanggil di main thread,
    dan task-nya menunggu. Program yang tidak memakainya berjalan seperti
    sekarang, jadi server tidak berubah. Scheduler ikut berubah, jadi
    hitungan benchmark di CI harus tetap sama.
@@ -465,7 +465,7 @@ Yang dipelajari:
 - **Memanggil Java dari stack milik task mematikan aplikasi.** Android
   memeriksa alamat stack. Simpanan game memanggilnya begitu, dan lolos hanya
   karena alamatnya kebetulan cocok. `#[export(blocking)]` dan
-  `#[export(main_thread)]` memakai stack asli thread: 120 panggilan dari 40
+  `#[export(main)]` memakai stack asli thread: 120 panggilan dari 40
   task sekaligus aman.
 - **mimalloc** harus memakai opsi `local_dynamic_tls`, kalau tidak Android
   menolak memuat programnya.
@@ -478,7 +478,7 @@ Yang dipelajari:
 
 ### Rencana Android
 
-Disetujui Damaera, 2026-12-31. Pilihan lain di D479. Langkah 1 sampai 4
+Disetujui Damaera, 2026-12-31. Pilihan lain di D491. Langkah 1 sampai 4
 dibuat hari itu juga. `scripts/android.sh` di paket memeriksanya di emulator
 dalam semenit lebih sedikit: gambar uji sama persis dengan di Mac, simpanan
 terbaca lagi, nama diketik di `hills` lewat papan ketik, Back menjeda dan
@@ -525,7 +525,8 @@ dan prototipenya sudah memakai itu.
 
 ## Web
 
-**Diajukan 2026-12-31, menunggu Damaera.** Belum ada kode.
+**Disetujui Damaera, 2027-01-01,** dengan JSPI pindah ke `Online`. Web 1
+selesai hari itu: branch `game-web` (D493).
 
 Damaera, 2026-12-29 (disampaikan lewat sesi lain): `Task` dan `Channel` di
 web dibuat di atas JSPI, dan browser tanpa JSPI tidak perlu didukung.
@@ -535,8 +536,8 @@ web dibuat di atas JSPI, dan browser tanpa JSPI tidak perlu didukung.
 Branch `wasm` sekarang bisa memanggil balik ke Hex dari JavaScript (closure
 lewat `#[export]`, D390). Browser memanggil game di setiap frame, dan tidak ada
 yang perlu menunggu. JSPI hanya dibutuhkan `Task` dan `Channel`, yang baru
-dipakai `Online`. Usulannya: JSPI pindah ke `Online`. Dengan begitu game jalan
-di Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
+dipakai `Online`, jadi JSPI pindah ke sana. Dengan begitu game jalan di
+Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
 
 ### Bentuknya
 
@@ -570,7 +571,7 @@ di Chrome 112, Firefox 121 dan Safari 18.2 ke atas.
 
 | | Langkah | Di mana | Selesai kalau |
 | --- | --- | --- | --- |
-| Web 1 | Branch baru dari ini, digabung dengan `wasm`: satu target iOS, satu nama untuk main thread | repo Hex | test kedua branch hijau di CI |
+| Web 1 | Branch baru dari ini, digabung dengan `wasm`: satu target iOS, satu nama untuk main thread | repo Hex | test kedua branch hijau di CI (branch `game-web`, 2027-01-01) |
 | Web 2 | Dunia dan gambar di browser | paket | tiga gambar uji sama di Chrome, Firefox dan WebKit |
 | Web 3 | Tombol, mouse, jari, gamepad, papan ketik, suara, simpanan | paket | `hills` dan `cave` dimainkan oleh skrip di browser |
 | Web 4 | `[app]` menjadi folder siap unggah | repo Hex, paket | folder `Hills` jalan dari server biasa |
@@ -610,7 +611,7 @@ Setiap langkah berakhir dengan sesuatu yang bisa dijalankan.
 | GE7b | Fisika, cahaya, pemain, getar, pemuatan | paket | `cave` bisa dimainkan berdua (selesai, 2026-12-31) |
 | GE8 | iOS: prototipe dan rencana (disetujui 2026-12-30), lalu target | repo Hex, paket | game pertama di simulator, lalu iPhone |
 | GE9 | Android (di emulator selesai, 2026-12-31) | repo Hex, paket | game pertama di emulator, lalu ponsel |
-| GE10 | Web (diajukan 2026-12-31, lihat "Web") | paket, dan branch gabungan dengan `wasm` | game pertama di browser |
+| GE10 | Web (disetujui 2027-01-01, lihat "Web") | paket, dan branch gabungan dengan `wasm` | game pertama di browser |
 | GE11 | 3D | paket | belum dirinci |
 | GE12 | `Online`, dan JSPI untuk `Task` di browser | paket, repo Hex | main bersama lewat jaringan |
 
@@ -767,7 +768,7 @@ sangat sibuk (jadi p99 lebih banyak berisi gangguan program lain):
 ### Fisika, cahaya, pemain, getar dan pemuatan (2026-12-31)
 
 Urutan dan contoh penulisannya disetujui Damaera, 2026-12-31, juga Rapier
-sebagai dependency besar di paket (D483). Kelimanya dibuat hari itu:
+sebagai dependency besar di paket (D492). Kelimanya dibuat hari itu:
 
 ```rescript
 Game.gravity(600.0)
@@ -849,7 +850,7 @@ Pertanyaan terbuka dari catatan lama:
 - **Sebelum M8, bagiannya, atau tidak dulu?** Tidak berlaku lagi: M8 bukan
   milestone Hex (D389).
 - **Main thread selalu untuk `main`, atau hanya kalau diminta?** Hanya kalau
-  diminta, per fungsi, dengan `#[export(main_thread)]`.
+  diminta, per fungsi, dengan `#[export(main)]`.
 - **Library sistem dari cargo, `hex.toml`, atau keduanya?** Dari cargo saja.
 
 ## Risiko

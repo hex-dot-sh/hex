@@ -201,8 +201,20 @@ Masih di sini (2026-11-14):
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
-| D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
+| D390 | diputuskan; dikerjakan di branch `wasm` (D393) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
 | D391 | diputuskan dan dibuat | Damaera 2026-12-25: tidak ada lagi yang memakai paket `turso` di repo Hex; `examples/m7` memakai `Sqlite` bawaan |
+| D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
+| D393 | diputuskan | halaman `Ui` dari server dengan island WASM, sebagai fitur paket `Ui` (mengubah "tanpa island" di D133 dan D390 untuk paket itu); hydration dulu, lalu prototipe desktop, lalu elemen lain |
+| D417 | dibuat di branch `wasm`; menunggu tinjauan | program browser dibuat kecil: fungsi yang sama disatukan, hitungan referensi lewat runtime, `optsize`, dan angka desimal serta huruf besar/kecil dari browser |
+| D396 | diputuskan; dibuat di branch `wasm` | `[browser]` di `hex.toml`: `hex build` dan `hex dev` server juga membuat program browsernya |
+| D174 | ditunda (D399); prototipe selesai | tumpukan gambar `Ui` di desktop, hanya perlu kalau Linux dan Windows digambar sendiri: `winit`, `taffy` dan `parley` cukup; Skia lebih cepat dari `vello`, `vello_gpu` belum dicoba; dua kekurangan Hex untuk jendela |
+| D399 | arah diputuskan; kode menunggu aba-aba Damaera | penampil `Ui` per platform: SwiftUI di macOS dan iOS, Jetpack Compose di Android; Linux dan Windows diputuskan sesudah Android (mengubah "desktop digambar sendiri" di D172) |
+| D400 | diputuskan, 2026-12-27 | program `Ui` punya satu state; component adalah fungsi, tanpa state lokal seperti `useState` |
+| D418 | bentuk disetujui; kelima bagian dibuat di branch `wasm`, notarisasi belum dicoba dengan Apple | `Ui` di macOS dengan SwiftUI: `Ui.Native.run`, `Ui.Platform.os()`, layout flexbox sendiri di Swift, dan `#[export(main)]` di Hex untuk thread utama (melanjutkan D399) |
+| D413 | dibuat di branch `wasm`; menunggu tinjauan | unduhan program browser lebih kecil: salinan brotli saat `hex build`, JavaScript tanpa komentar, dan letak field di instruksinya |
+| D414 | dibuat di branch `wasm`; menunggu tinjauan | program browser tanpa cabang untuk konstruktor yang tidak pernah dibuat |
+| D415 | dibuat di branch `wasm`; menunggu tinjauan | runtime browser tanpa tabel hash, pencarian teks dan SipHash milik Rust |
+| D416 | bentuk disetujui; dibuat di branch `wasm`, menunggu tinjauan | `js` di `[native]` boleh beberapa file; program hanya membawa yang dipanggilnya |
 | D397 | diputuskan dan dibuat | Damaera 2026-12-27: benchmark dijalankan di CI (mengubah D61); waktu di macOS hanya dilaporkan |
 | D398 | diputuskan; target dibuat, `Process` belum | Damaera 2026-12-27: Windows hanya sebagai target `hex build --target x86_64-windows`, compiler tetap di macOS dan Linux (mengubah D113); target dan CI yang menjalankan `.exe` di Windows dibuat sekarang |
 | D401 | dibuat, 2026-12-27 | kunci SQLite di macOS dan Linux mencoba lagi beberapa mikrodetik sebelum tidur |
@@ -210,7 +222,8 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
-| D418 | diputuskan; main thread dan library sistem dibuat, sisanya di paket | game engine sebagai paket `game`: panggilan main thread, library sistem yang ikut di-link, SDL3, bentuk API dan urutan target; rencana di `docs/plan-game.md` |
+| D493 | diputuskan dan dibuat di branch `game-web` | `Ui` dan `game` memakai Hex yang sama: branch `wasm` dan `game-native` digabung, dengan satu target iOS dan satu `#[export(main)]` |
+| D490 | diputuskan; main thread dan library sistem dibuat, sisanya di paket | game engine sebagai paket `game`: panggilan main thread, library sistem yang ikut di-link, SDL3, bentuk API dan urutan target; rencana di `docs/plan-game.md` |
 
 ---
 
@@ -4842,7 +4855,8 @@ Masih di sini (2026-11-14):
   RN, modul terpisah dari `Html`, bukan WebView, desktop digambar
   sendiri, style cara RN dengan tema sebagai record, transisi masuk M8);
   butir 5 diputuskan (b) (Damaera, 2026-12-01); butir 3, 4 dan 6
-  terbuka, dan bagian mobile dari butir 1 pindah ke D175.
+  diputuskan (a) di D392 (2026-12-25), dan bagian mobile dari butir 1
+  pindah ke D175.
 
 ## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
 - **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
@@ -12865,6 +12879,766 @@ dijawab D377 (`0.1.0-pre.1`).
     paketnya di spec, dan catatan sejarah.
 - **Status:** dibuat.
 
+## [2026-12-25] D392. Paket `Ui` dimulai (menutup D172 butir 3, 4 dan 6)
+- **Konteks:** sesudah prototipe WASM (D390), Damaera meminta `Ui`
+  dikerjakan sekarang, bukan menunggu v0.1, atas tiga usulan di bawah
+  ("sekalian kerjain aja sekarang"). Kodenya di folder paket sendiri, di
+  luar repo ini (D389). Compiler, runtime dan stdlib tidak berubah.
+- **Diputuskan:**
+  - **Web interaktif:** WASM di browser (D172 butir 3 (a)). Sampai target
+    itu ada (D390, sesudah v0.1), web hanya halaman statis dari server;
+    yang interaktif jalan dengan compiler prototipe.
+  - **HTML semantik:** `role` bertipe menentukan tag (butir 4 (a)).
+  - **Urutan:** web, desktop, lalu mobile (butir 6 (a)), dan rencananya
+    dipecah tiga dengan penerimaan sendiri-sendiri.
+- **Bentuk API versi pertama** (usulan yang sudah dibuat, masih boleh
+  berubah; rinciannya di komentar dokumen paketnya):
+  - `Ui.view(style, children, ~role)`: style lebih dulu, seperti atribut di
+    `Html`; style adalah varian (`Padding(16)`), angka dalam poin.
+  - `Hover`, `Focus`, `Pressed` dan `Disabled` memuat daftar style.
+  - `Ui.Scene` adalah pohon tanpa pesan dan tanpa fungsi. Perbandingan
+    pohon, renderer dan test bekerja di atasnya, dan ia serta patch-nya
+    punya bentuk JSON bernomor versi (syarat D328).
+  - Teks di `textInput` milik `model`: teks yang ditolak `update`
+    dikembalikan di layar. Selama komposisi IME tidak ada event.
+  - `App.make` dengan `Cmd`, dan `App.sandbox` tanpa `Cmd`. `Sub` belum ada.
+- **Yang terbuka:**
+  - **`role` bersama `PageTest`** (T305a, D333 (j)). `Test` dan `PageTest`
+    hanya boleh disebut di file test, jadi modul test milik paket tidak
+    bisa memakai tipenya. `Ui.AppTest` sekarang punya tipe sendiri dengan
+    nama yang sama, dan gagal lewat `panic`. (a) Biarkan. (b) Izinkan
+    paket punya modul khusus test. **Usulan:** (a) dulu.
+  - **`Ui.lazy`.** Tiap pesan menghitung ulang seluruh `view`: sekitar 10
+    ms di Chrome untuk 1.000 baris. `Ui.lazy(f, x)` harus menyimpan `x`
+    dengan tipe yang hilang dari `Ui.t<'msg>`, dan Hex tidak punya cara
+    untuk itu, juga tidak punya perbandingan "nilai yang sama" yang murah.
+  - **Breakpoint** (style menurut lebar layar), dan **keadaan terpilih**
+    untuk pembaca layar (`aria-pressed`, `aria-current`).
+  - Elemen form lain, daftar tervirtualisasi, dan modal.
+- **Nomor:** D391 dipakai di `main`; D392 belum dipakai di branch mana pun
+  (diperiksa 2026-12-25).
+- **Status:** tiga butir pertama diputuskan (Damaera, 2026-12-25); sisanya
+  terbuka.
+
+## [2026-12-25] D393. Halaman dari server dengan island, di paket `Ui` (mengubah D133 dan D390)
+- **Konteks:** Damaera: nantinya halaman dibuat di server sebagai HTML,
+  dengan island WASM untuk bagian yang interaktif. D133 membatalkan island
+  untuk M6, dan D390 membuka target WASM "tanpa island".
+- **Keputusan** (Damaera, 2026-12-25):
+  - Island menjadi fitur paket `Ui`. Hex tetap hanya memberi target WASM;
+    tidak ada `@client`, dan halaman `Html` dengan `Htmx` tidak berubah.
+  - Web tetap memakai HTML asli, tidak digambar ke canvas. Desktop dan
+    mobile digambar sendiri dari kode aplikasi yang sama.
+  - **Urutan:** hydration dan island, lalu prototipe desktop kecil dengan
+    contoh yang sama, lalu elemen lain (checkbox, pilihan, modal).
+- **Bentuk yang dibuat** (di paket, masih boleh berubah):
+  - `Ui.Island.make(~name, ~app)` dan `Ui.Island.view(island, props)`.
+    Data awal adalah JSON di dalam halaman, jadi terlihat oleh siapa pun
+    yang membuka halaman itu.
+  - Satu program WASM untuk semua island di halaman. Halaman tanpa island
+    tidak memuat skrip.
+  - Browser membuat HTML layar pertama dan membandingkannya dengan yang
+    ditulis server. Kalau sama, elemennya dipakai terus; kalau tidak,
+    island itu digambar ulang dengan peringatan di konsol.
+  - Klik dan ketikan sebelum program siap diantrekan, lalu dijalankan
+    berurutan.
+  - Island tidak boleh di dalam program lain (`panic` dengan pesan).
+- **Yang terbuka:** ukuran. Contohnya 136 KB gzip, dari 87 KB sebelum ada
+  island dan JSON untuk datanya. Memuat island saat terlihat, dan satu perintah yang
+  membuat server dan WASM sekaligus, belum ada.
+- **Kandidat desktop untuk D174** bertambah: GPUI di samping `skia-safe`
+  dan `vello` dengan `parley`. GPUI membawa pohon dan state sendiri, tetapi
+  teks, IME dan jendelanya sudah jadi.
+- **Urutan diubah** (Damaera, 2026-12-25, sesudah melihat island jalan):
+  web diselesaikan dulu, dan desktop sesudahnya. WASM di compiler dimulai
+  sekarang, tidak menunggu v0.1.0 (mengubah D390 butir 2 menjadi (b)): di
+  branch `wasm`, tidak digabung ke `main` sebelum v0.1.0 terbit. Urutannya:
+  WA3 dan seterusnya, `Http.fetch` dan timer di browser, island (ukuran,
+  muat saat terlihat, satu perintah build), lalu elemen dan style.
+- **Nomor:** D393 belum dipakai di branch mana pun (diperiksa 2026-12-25).
+- **Status:** diputuskan (Damaera, 2026-12-25). Hydration dan island jalan
+  dengan compiler prototipe di Chrome 159 dan WebKit.
+
+## [2026-12-26] D394. Rincian `hex build --target wasm32-browser` (WA6)
+- **Konteks:** D390 dan draf spec WA2 menetapkan perintah, dua berkas
+  hasilnya dan `start()`, tetapi tidak menyebut penaut, apa yang terjadi
+  pada `start()` saat program gagal, dan berkas `.js` yang sudah ada.
+- **Yang dibuat:**
+  1. **Penaut:** `zig wasm-ld`, seperti target Linux (D127); tanpa `zig`,
+     `rust-lld` dari Rust yang terpasang. Tidak ada dependency baru.
+     `wasm-ld` yang ditanam di `hex` tidak dibuat: menambah ukuran `hex`
+     untuk semua orang.
+  2. **`start()` gagal** (promise ditolak) kalau program tidak bisa dimuat,
+     `main` memberi `Error`, atau program panik. Pesan aslinya tetap ditulis
+     ke konsol. Alternatifnya, `start()` selalu berhasil, membuat halaman
+     tidak bisa tahu.
+  3. **Berkas `<nama>.js` milik orang lain tidak ditimpa:** `app.js` di
+     samping `app.hex` wajar ada. `hex build` mengenali berkasnya sendiri
+     dari baris pertamanya, dan selain itu memberi error.
+  4. **Simbol dibuang** dari modul: `hello` 1,8 MB menjadi 24 KB. Jejak
+     tumpukan di alat pengembang browser jadi tanpa nama fungsi; lokasi
+     panic tetap ada di pesannya.
+  5. **Runtime browser ikut di arsip setiap target,** sebagai
+     `bin/runtimes/wasm32-browser/`. Runtime target lain tetap tidak ikut.
+- **Nomor:** D394 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Status:** diterapkan di branch `wasm`; butir 2 dan 3 disetujui Damaera
+  2026-12-26.
+
+## [2026-12-26] D417. Program browser yang kecil
+- **Konteks:** contoh `Ui` dengan lima island 158,7 KB gzip, yang diunduh di
+  setiap halaman yang punya island (yang terbuka di D393).
+- **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
+  1. **Fungsi yang isinya sama disatukan** (`hex_codegen::merge`): instance
+     generik untuk tipe yang disimpan sama, juga yang saling memanggil.
+     Kode mentah 687 KB menjadi 471 KB.
+  2. **Hitungan referensi dan cek pemilik tunggal lewat runtime,** tidak
+     ditulis di tempat: 50 byte menjadi 4, ribuan kali. Bersama `optsize`
+     dan angka relokasi yang dipadatkan penaut: 471 KB menjadi 221 KB.
+  3. **Browser yang menulis dan membaca `float`, dan mengubah huruf**
+     besar/kecil di luar ASCII: 40 KB kode dan tabel Rust hilang. Hasilnya
+     dibandingkan dengan program native di test (3.000 angka acak, semua
+     bentuk tulisan, huruf sampai U+10FF).
+  4. **Letak panic tanpa folder di atas paketnya,** dan crate paket dibuat
+     dengan `--remap-path-prefix` untuk folder home: alamat di komputer
+     pembuatnya tadinya bisa dibaca siapa pun yang mengunduh program.
+- **Hasil:** 158,7 KB menjadi 88,7 KB gzip, dengan JavaScript-nya.
+  `examples/browser` 28,3 KB menjadi 27,0 KB: isinya hampir hanya runtime.
+- **Harga:** di Node, `fib`, daftar 2.000 baris dan teks sama cepat; pohon
+  dan `Map` yang hampir hanya menghitung referensi 1,4 dan 2 kali lebih
+  lambat.
+- **Perbedaan dari native:** huruf yang baru ditambah Unicode bisa berbeda,
+  menurut versi Unicode browsernya (ditulis di reference §13).
+- **Tidak dipakai:** `minsize` (1 % lebih kecil lagi, loop lebih lambat), dan
+  mengurangi inlining IR (tidak lebih kecil).
+- **Nomor:** semula D395, yang di `main` dipakai `hex build` yang berhenti
+  kalau tidak ada yang berubah; diganti saat `main` digabung (2026-12-28).
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-26] D396. Satu perintah untuk server dan program browsernya
+- **Konteks:** contoh `Ui` perlu skrip: build `app` untuk browser, pindahkan
+  tiga file ke `public/`, lalu build server. `hex dev` tidak tahu kode island
+  berubah.
+- **Keputusan:** `hex.toml` server menulis
+
+  ```toml
+  [browser]
+  app = "public"
+  ```
+
+  Nama adalah anggota workspace, nilainya folder di dalam paket server.
+  `hex build` membuat `app` lebih dulu untuk `wasm32-browser`, lalu server.
+- **Rincian yang dipilih saat membuat:**
+  1. Program browser selalu `--release` (satu-satunya bentuknya, D390), juga
+     untuk server yang dibuat dengan Cranelift dan di `hex dev`. Pada contoh
+     `Ui` sekitar 1 detik, karena unit yang tidak berubah diambil dari cache.
+  2. Browser dulu, supaya server bisa membawa filenya dengan
+     `Fs.embedBytes`.
+  3. `hex build` di root tidak lagi membuat `app` untuk mesin ini, karena
+     program itu tidak bisa jalan di luar browser. `-p app` tetap seperti
+     yang diminta.
+  4. File yang isinya sama tidak ditulis lagi, dan file buatan orang tidak
+     ditimpa.
+  5. `hex dev` membuat ulang program browser hanya kalau file miliknya
+     berubah: `.hex`, crate Rust, JavaScript paket, dan file yang di-embed.
+  6. `[browser]` milik dependency tidak dibaca; `hex test` tidak membuat
+     program browser.
+- **Nomor:** D396 belum dipakai di branch mana pun (diperiksa 2026-12-26).
+- **Status:** bentuknya diputuskan (Damaera, 2026-12-26); dibuat di branch
+  `wasm`.
+
+## [2026-12-27] D174. Tumpukan gambar `Ui` di desktop: hasil prototipe
+
+- **Konteks:** D393 meminta prototipe desktop sebelum elemen `Ui` bertambah.
+  Prototipenya di luar repo (`~/hex-desktop-proto`): contoh kartu dari
+  `hex-ui`, tanpa mengubah kode programnya, di jendela macOS.
+- **Yang terbukti:**
+  1. Perubahan dari `Ui.App` (`Scene.op` sebagai JSON) cukup untuk renderer
+     lain. Tidak ada yang perlu diubah di `Ui`, termasuk untuk pegas, elemen
+     masuk dan keluar, dan pindah tempat.
+  2. `winit` 0.30, `taffy` 0.17 dan `parley` 0.14 cukup untuk contoh ini.
+  3. Animasi tidak menjalankan `update` atau `view`.
+- **Angka** (M3 Pro, 1000 x 1400 piksel, di luar layar, median 539 frame,
+  dua putaran sama; mesin tidak tenang, jadi hanya untuk perbandingan):
+
+  | Kartu | `vello` 0.12: CPU / sampai selesai | Skia 0.159 (Ganesh, Metal) |
+  | --- | --- | --- |
+  | 3 | 0,18 / 0,7 ms | 0,03 / 0,3 ms |
+  | 100 | 0,43 / 1,1 ms | 0,17 / 0,4 ms |
+  | 1000 | 3,5 / 5,2 ms | 1,4 / 1,8 ms |
+
+  Puncak memori 433 MB dan 277 MB. Program jadi dengan `vello` 13,5 MB.
+- **Yang belum diukur:** jarak antar-frame di jendela sungguhan (layar
+  terkunci saat diuji), ukuran program dengan Skia, dan Linux.
+- **`vello` atau yang lain:** README Vello menyebut `vello` (compute) masih
+  eksperimen, dan `vello_gpu` yang dituju untuk produksi. Pembandingnya
+  seharusnya `vello_gpu`, crate lain yang belum diizinkan.
+- **Kekurangan Hex yang ditemukan** (belum dikerjakan):
+  1. Jendela harus di thread utama. `main` baru pasti di sana dengan
+     `HEX_WORKERS=1`; perlu cara resmi untuk menahannya di thread utama.
+  2. `hex build` tidak meneruskan framework macOS dan library sistem yang
+     diminta crate Rust ke linker. Prototipe menyisipkannya lewat
+     `.linker_option`.
+- **Opsi:** (a) Skia; (b) `vello_gpu`, sesudah diukur; (c) `vello`.
+- **Usulan:** ukur (b) dulu, lalu pilih. Renderer tetap di balik antarmuka
+  kecil (kotak, garis tepi, glyph, lapisan), sehingga bisa diganti.
+- **Status:** ditunda oleh D399 (2026-12-27). Pilihan ini hanya perlu
+  dijawab kalau Linux dan Windows jadi digambar sendiri.
+
+## [2026-12-27] D399. Penampil `Ui` per platform (mengubah D172, mengisi sebagian D175)
+
+- **Konteks:** D172 memutuskan desktop digambar sendiri, dan mobile belum
+  diputuskan. Sesudah prototipe desktop (D174), Damaera memilih memakai
+  UI bawaan platform.
+- **Keputusan** (Damaera, 2026-12-27):
+
+  | Platform | Penampil |
+  | --- | --- |
+  | Web | HTML dan CSS, seperti sekarang |
+  | macOS, iOS | SwiftUI |
+  | Android | Jetpack Compose |
+  | Linux, Windows | diputuskan sesudah Android |
+
+- **Yang tetap:** satu kode program dan satu API `Ui` untuk semua
+  platform, dengan nama dari React Native. Penampil menerima perubahan
+  yang sama dari `Ui.App` (`Scene.op`); prototipe desktop menunjukkan itu
+  cukup untuk penampil di luar web. Tetap tanpa WebView.
+- **Linux dan Windows:** sesudah penampil Android jadi, kodenya dicoba di
+  Compose Desktop, lalu diukur ukuran program, waktu buka dan memorinya,
+  karena Compose Desktop membawa Java dan Skia. Kalau terlalu berat,
+  prototipe yang digambar sendiri (D174) dilanjutkan.
+- **Yang harus dibuktikan dulu:** aturan flexbox `Ui` di SwiftUI dan
+  Compose (hasilnya harus sama dengan web), dan elemen yang masuk, keluar
+  dan pindah tempat. Contoh pertamanya halaman kartu yang sama, di macOS.
+- **Masih terbuka:** Hex belum bisa membuat aplikasi iOS atau Android;
+  jembatan Swift dan Kotlin ke Hex tanpa FFI ke C; dan kekurangan Hex
+  untuk jendela di D174 (thread utama, framework macOS).
+- **Status:** arah diputuskan. Tidak ada kode desktop atau mobile sebelum
+  aba-aba Damaera.
+
+## [2026-12-27] D400. Satu state per program `Ui`, tanpa state lokal
+
+- **Konteks:** component di React bisa menyimpan state sendiri
+  (`useState`). Di `Ui` belum ada, dan pertanyaannya apakah perlu.
+- **Opsi:**
+  - (a) Satu state per program. Component adalah fungsi yang
+    mengembalikan elemen; bagian dengan logika sendiri punya `model`,
+    `msg`, `update` dan `view`, dan induknya menyimpan `model` itu dan
+    membungkus pesannya dengan `Ui.map`.
+  - (b) Tambah state lokal, misalnya `Ui.local(~key, ~init, ~update,
+    ~view)`, yang disimpan `Ui` selama elemennya ada di layar.
+- **Usulan:** (a).
+- **Keputusan** (Damaera, 2026-12-27): (a), karena lebih mudah ditebak:
+  state dan urutan pesan yang sama selalu memberi layar yang sama, dan
+  test melihat semuanya.
+- **Akibatnya:** setiap bagian yang punya state butuh satu field, satu
+  pesan dan satu cabang `update` di induknya. Untuk banyak bagian kecil,
+  satu nilai di induk sering cukup (`openMenu: option<int>`). Di web
+  setiap island tetap program sendiri dengan state sendiri.
+- **Status:** diputuskan. API `Ui` tidak berubah; polanya ditulis di
+  README paket `Ui`, bagian "Components".
+
+## [2026-12-29] D418. `Ui` di macOS dengan SwiftUI (melanjutkan D399)
+
+- **Konteks:** D399 memilih SwiftUI untuk macOS dan iOS, dan meminta bukti
+  lebih dulu bahwa aturan flexbox `Ui` bisa ditiru di sana. Web selesai,
+  dan Damaera meminta rancangannya (2026-12-29).
+- **Yang dicoba** (`~/hex-swiftui-proto`, di luar repo; `Ui` dan Hex tidak
+  diubah): contoh `mail` pada tiga ukuran dan halaman, digambar SwiftUI dari
+  `Scene` yang sama, di luar layar, lalu kotak tiap elemen dibandingkan
+  dengan Chrome.
+  1. 129 dari 133 kotak berbeda paling banyak 1 poin. Empat sisanya dua
+     teks panjang dan pembungkusnya, sampai 6 poin: tinggi baris SwiftUI
+     lebih 1 poin tiap baris.
+  2. Flexbox ditulis dengan protokol `Layout` milik SwiftUI, sekitar 130
+     baris Swift, tanpa dependency.
+  3. Swift ikut ditautkan tanpa mengubah compiler: `build.rs` memanggil
+     `swiftc`, dan objek Swift menyebut sendiri framework yang diperlukan.
+     Program debug 5,1 MB.
+  4. Di luar thread utama program jatuh: 23 dari 24 kali dengan worker
+     bawaan, 0 dari 12 dengan `HEX_WORKERS=1`.
+- **Belum dicoba:** jendela sungguhan, klik dan ketikan, perubahan sesudah
+  layar pertama, animasi, `Baseline`, `AspectRatio`, dan Mac Intel.
+- **Usulan:**
+  1. **Paket sendiri**, `apple/` di repo `Ui`, dengan crate dan Swift-nya.
+     Kalau masuk paket `ui`, setiap server yang memakai `Ui` harus
+     mengompilasi Swift. Paket yang sama dipakai untuk iOS nanti, dan
+     Android mendapat paket `android`.
+  2. **Bentuk:** `Apple.run(app, ~title, ~width=?, ~height=?, ~baseUrl=?)`.
+     Ia kembali saat aplikasinya ditutup. `~baseUrl` untuk alamat
+     seperti `"/api/change"`, yang di web milik halamannya.
+  3. **Pembagian kerja:** Hex memegang model, `update`, `view`, dan
+     jaringan (`Http.fetch`), waktu, dan penyimpanan. Swift hanya menggambar
+     dan mengirim kejadian. Perubahan dikirim sebagai `Scene.patch`
+     (JSON berversi), dan tiap elemen menjadi objek `@Observable`, sehingga
+     hanya elemen yang berubah digambar lagi.
+     WebSocket dibuka oleh Swift, karena Hex hanya punya sisi servernya.
+  4. **macOS 14 ke atas**, karena `@Observable`.
+  5. **Satu perubahan Hex:** `#[export(main)]` di `hex-ffi`: fungsi itu
+     jalan di thread utama, sementara program Hex berjalan di thread lain.
+- **Opsi lain:** (a) `taffy` untuk layout: dependency baru, dan ukuran teks
+  harus bolak-balik antara Rust dan SwiftUI; (b) hanya `HStack` dan
+  `VStack`: tidak punya `FlexWrap`, `FlexShrink` atau `FlexBasis`, jadi
+  hasilnya berbeda dari web; (c) `HEX_WORKERS=1` sebagai pengganti
+  `#[export(main)]`: harus diatur dari luar program.
+- **Urutan:** (1) `#[export(main)]`, jendela, teks, kotak, tombol, dan
+  halaman kartu tanpa animasi; (2) input teks, gulir, `flatList`, `modal`,
+  jaringan dan penyimpanan, sampai contoh `mail` jalan penuh; (3) elemen
+  form, gambar, gestur; (4) animasi; (5) paket `.app` yang ditandatangani.
+  Tiap bagian diuji dengan membandingkan kotaknya dengan Chrome.
+- **Nomor:** D418 belum dipakai di branch mana pun (diperiksa 2026-12-29).
+- **Keputusan** (Damaera, 2026-12-29): semuanya disetujui seperti diusulkan.
+- **Bagian 1 dibuat** (2026-12-29): `#[export(main)]` di Hex (reference §13)
+  dan paket `apple` di repo `Ui`.
+  1. Panggilan `#[export(main)]` diantre, dan worker 0 (thread utama)
+     mengambilnya di antara dua task. Batasnya: kalau thread utama sedang
+     di dalam panggilan `blocking`, jendela menunggu panggilan itu selesai.
+  2. Kotak di SwiftUI dan Chrome sama sampai 0,8 poin untuk 165 dari 165
+     elemen, di lebar 760 dan 520 (`test/boxes.mjs` di repo `Ui`). Gaya
+     `Height(Screen)` tidak ikut dibandingkan.
+  3. Kejadian dibaca dari layar yang sedang terlihat, bukan dari layar
+     terbaru: tanpa `key`, baris lain bisa sudah menempati tempat itu.
+     Elemen yang sudah hilang atau mati tidak mengirim apa-apa.
+  4. `~baseUrl` belum ada; baru berguna bersama jaringan di bagian 2.
+- **Belum teruji:** jendela yang terlihat, mouse di atas tombol, keyboard,
+  VoiceOver, mode gelap, Mac Intel, dan macOS 14 sungguhan.
+- **Diubah** (Damaera, 2026-12-29): `Apple.run` terasa aneh, karena menyebut
+  nama perusahaan dan memaksa `main` lain di tiap platform. Gantinya:
+  1. **`Ui.Native.run(app, ~title, ~window=?)`** di paket `ui` sendiri, untuk
+     semua yang bukan web. Paket `apple` tidak ada lagi.
+  2. **`Ui.Platform.os()`**, seperti `Platform.OS` di React Native: `IOS`,
+     `Android`, `MacOS`, `Windows`, `Linux`, atau `Web`. Di server juga
+     `Web`. `Ui.Native.run` panic kalau ia sudah ditanyakan sebelumnya,
+     misalnya oleh nilai di tingkat atas file. Test: `~platform` di
+     `AppTest.start`.
+  3. **Biayanya diukur dulu.** Server contoh `mail` (release) tetap
+     14.659 KB tanpa SwiftUI, dan `app.wasm`-nya tetap 268,6 KB. Yang
+     bertambah hanya kompilasi Swift di Mac, sekitar 6 detik CPU, sekali.
+     Tanpa compiler Swift, jendelanya dilewati dan sisanya tetap jadi.
+  4. **Tanpa mengubah Hex:** nama `Native` di sebuah paket milik crate-nya,
+     jadi crate `ui` pindah ke paket dalam, `bridge/`.
+- **Bagian 2 dibuat** (2026-12-29), tanpa mengubah Hex: `textInput`,
+  `scrollView`, `flatList`, `sectionList`, `modal`, `Fetch.fetch`,
+  `AsyncStorage`, `Clipboard`, `History`, `Ref` dan sumber `Listen` selain
+  koneksi. Contoh `mail` dipakai penuh di jendela uji: buka, bintang, cari,
+  arsip, urungkan, kembali, tulis, kirim.
+  1. Kotaknya sama dengan Chrome sampai 0,8 poin untuk 195 dari 195 elemen.
+  2. `Ui.Native.run` mendapat `~baseUrl` dan `~address="/"`. Yang kedua
+     tambahan kecil: alamat pertama untuk `Listen.address`.
+  3. Isi kolom teks milik jendela selama orang mengetik. Jawaban program
+     untuk teks yang lebih lama tidak menghapus huruf sesudahnya, kecuali
+     program memang menggantinya.
+  4. Yang disimpan `AsyncStorage` ada di `~/Library/Application Support`,
+     satu folder per nama program. Nanti `.app` (bagian 5) memakai
+     identitasnya sendiri.
+  5. Kesalahan bagian 1 yang diperbaiki: gaya yang hanya mengubah warna
+     atau tebal huruf tidak digambar ulang.
+- **Bagian 3 dibuat** (2026-12-30), tanpa mengubah Hex: `checkbox`,
+  `toggle`, `radioGroup`, `select`, `fileInput`, `activityIndicator`,
+  `image`, keempat gestur (`pan`, `pinch`, `fling`, `swipeable`) dan
+  `Fetch.upload`.
+  1. Kotak centang, saklar, radio dan menu pilihan memakai kontrol Mac.
+     Kotaknya sama dengan Chrome sampai 1 poin untuk 234 dari 234 elemen,
+     pada lebar 760 dan 520.
+  2. Gestur memakai aturan yang sama dengan `gestures.js`. Tekanan tombol
+     di dalamnya baru dihitung kalau jelas bukan geseran.
+  3. `Ui.NativeTest` mendapat `drag`, `pinch`, `choose`, `pick` dan
+     `placeOf`; `click` juga mengenai kotak centang, saklar dan radio.
+  4. Kesalahan bagian 2 yang diperbaiki: daftar yang sedang menuju sebuah
+     baris salah berhenti kalau baris lain datang di atasnya; daftar
+     terbalik melompat dan memuat dua kali di ujung atas; huruf hilang
+     kalau orang mengetik lebih cepat daripada jawaban program yang
+     mengubah teksnya.
+  5. `app.wasm` contoh `mail` tetap 268.928 byte.
+- **Belum ada:** cookie, `WebSocket`, `Listen.events`, `Share`, header
+  daftar yang menempel, `~onRefresh`, `~onLayout`, gambar bergerak, geser
+  dua jari untuk `swipeable`, tombol panah untuk radio.
+- **Masih belum teruji:** jendela yang terlihat, mouse di atas tombol,
+  papan ketik sungguhan (juga huruf Jepang), VoiceOver, Mac Intel, macOS 14,
+  menu `select` dan jendela pilih file yang sungguhan, `pinch` dengan
+  trackpad, warna kontrol di jendela yang aktif.
+- **Kontrol form sama di semua platform** (disetujui Damaera, dibuat
+  2026-12-30): `Ui` sendiri yang menggambar kotak centang, radio, `toggle`
+  dan kotak `select`, di web dengan CSS dan di macOS dengan SwiftUI.
+  Mengganti butir 1 bagian 3.
+  1. Di web elemennya tetap `<input>` dan `<select>` asli. Menu `select`
+     yang terbuka dan jendela pilih file tetap milik sistem.
+  2. `Accent` mewarnai semua yang menyala, juga di dalamnya, sekarang juga
+     di macOS. `~trackColor` milik `toggle` menjadi pilihan; tanpa itu
+     dipakai `Accent`.
+  3. Teks bawaan di macOS hitam (putih di mode gelap) dan teks petunjuk
+     55% di semua platform.
+  4. Kotaknya sama dengan Chrome sampai 0,83 poin untuk 240 dari 240
+     elemen. `test/looks.mjs` memotret macOS, Chrome, Firefox dan WebKit.
+     Chrome Android dilihat di emulator; Safari iOS belum, simulatornya
+     tidak selesai menyala.
+  5. `app.wasm` contoh `mail` bertambah 844 byte, menjadi 269.772.
+- **Font milik aplikasi** (bentuk disetujui Damaera, dibuat 2026-12-30):
+  modul `Ui.Font`. `Font.make([Font.family(nama, [Font.file(berkas)])],
+  ~default)` diberikan ke `Web.page(~fonts, ~fontsUrl="/fonts")` dan
+  `Native.run(~fonts, ~fontsFolder="fonts")`.
+  1. `~default` berlaku untuk semua teks, kolom isian dan label.
+     `FontFamily(System)` tetap font sistem. Tanpa `~fonts` tidak ada yang
+     berubah.
+  2. Berkas tanpa `~weight` memuat semua ketebalan; dengan `~weight` hanya
+     satu, dan yang terdekat dipilih dengan aturan CSS. Font tanpa italic
+     dimiringkan. Huruf tebal yang tidak ada berkasnya tidak dibuat-buat.
+  3. Web: `@font-face` dengan `font-display: swap`, dan `preload` untuk
+     berkas font bawaan. macOS membaca WOFF2 yang sama sebelum jendela
+     dibuka, dan panik dengan nama berkasnya kalau tidak ada.
+  4. Folder di macOS relatif ke tempat program dijalankan, karena Hex
+     belum bisa memasukkan berkas ke program. `.app` (bagian 5) memakai
+     folder `Resources`.
+  5. Contoh `mail` membawa Inter 4.1 (OFL, 352 KB) dengan lisensinya.
+  6. Dengan Inter, kotak di macOS sama dengan Chrome sampai 1,38 poin untuk
+     240 elemen (SwiftUI membulatkan lebar teks ke setengah poin). Yang
+     tidak dibandingkan: lebar kolom isian tanpa ukuran, yang aturannya
+     berbeda di tiap browser.
+  7. Daftar font ditulis sebagai fungsi (`let fonts = () => ...`): nilai di
+     tingkat atas file selalu ikut ke `app.wasm`. Dengan fungsi, contoh
+     `mail` bertambah 568 byte, menjadi 270.340.
+  8. Belum dicek: WOFF2 di Android native.
+- **`<head>` halaman** (disetujui dan dibuat 2026-12-30): `Web.page` punya
+  `~description`, `~icon`, `~image` (harus alamat utuh, dan panik kalau
+  tidak) dan `~head` untuk tag lain. Deskripsi dan gambar juga mengisi
+  Open Graph.
+- **`Ui.stack` dan `Ui.screen`** (disetujui dan dibuat 2026-12-30), nama dari
+  React Navigation: `Ui.stack(style, screens, ~onBack)` dan
+  `Ui.screen(nama, isi, ~title, ~style)`.
+  1. Layarnya dihitung dari model, jadi tidak ada state navigasi sendiri.
+     Alamat tetap lewat `History.push` dan `Listen.address`.
+  2. Layar yang tertutup tetap ada: posisi gulirnya tetap, fokus kembali
+     ke yang membukanya, dialognya tertutup, dan tidak bisa dipakai atau
+     dibaca pembaca layar.
+  3. `~onBack` dikirim cara kembali milik sistem. Di macOS menu Go
+     memakainya kalau tidak ada alamat sebelumnya; di web belum ada yang
+     mengirimnya, karena tombol browser lewat alamat.
+  4. `~title` sekarang nama untuk pembaca layar dan tidak ditampilkan.
+     Header milik sistem di iOS dan Android diputuskan bersama
+     penampilnya.
+  5. Animasi antar layar: lihat bagian 4 di bawah.
+- **Bagian 4, animasi, dibuat** (disetujui dan dibuat 2026-12-30):
+  1. Di macOS tanpa API baru: `Transition`, `Animation`, `Ui.animated`
+     (`~entering`, `~exiting`, `~layout`), dan `modal` yang memakainya.
+  2. Satu jam untuk semuanya (`Motion.swift`), bukan animasi SwiftUI:
+     nilainya dihitung sendiri dengan kurva, pegas dan aturan berbalik
+     arah milik CSS. Hanya cat elemennya yang digambar lagi tiap bingkai,
+     bukan isinya atau layout-nya.
+  3. Yang pergi sudah tidak ada bagi program. Gambarnya tinggal sebentar
+     di tempat lama, tidak bisa ditekan, dan tidak dibacakan.
+  4. `Ui.screen(..., ~animation=Default)`, di web dan macOS:
+     `SlideFromRight`, `SlideFromBottom`, `Fade`, `NoAnimation`. `Default`
+     mengikuti sistem, jadi diam di web dan macOS. Kembali memutar gerakan
+     yang sama terbalik; layar lain di kedalaman yang sama langsung ada;
+     dan web tidak menambah gerakan kalau browser sudah menampilkan
+     geserannya (`hasUAVisualTransition`).
+  5. Uji: `test/moves.json` mencatat tempat 15 elemen pada 36 saat di
+     tengah gerakan di Chrome. Firefox dan WebKit cocok sampai 0,6 poin,
+     dan jendela macOS sampai 1 poin. `NativeTest.passTime` menghentikan
+     jamnya.
+  6. Belum: GIF, elemen yang berpindah antar layar, dan `From`/`Toward`
+     dengan ukuran (hanya transparansi, transform dan warna).
+- **Bagian 5, `.app`, dibuat** (disetujui dan dibuat 2026-12-30), tanpa
+  mengubah Hex (permintaan Damaera), jadi tidak ada `hex build --app`:
+  1. `Ui.Bundle.macos(args, {program, id, name, icon, resources})`, dipanggil
+     program kecil di samping program jendelanya. Ia menjalankan
+     `hex build --release`, menyusun `<name>.app`, membuat ikon dari satu PNG
+     1024, dan menandatanganinya dengan hardened runtime. `.app` milik
+     program lain tidak ditimpa.
+  2. Tanpa sertifikat, `.app` hanya untuk Mac ini; Mac lain membukanya
+     setelah diizinkan di Privacy & Security. `--notarize <profil>` mengirim
+     ke Apple dan menulis `<name>.zip`.
+  3. Di `Ui`: `~fontsFolder` dicari di `Resources`, `Ui.Native.resource`
+     untuk berkas lain, `AsyncStorage` disimpan menurut `id`, dan
+     `Ui.Native.start(judul, f)` menampilkan `Error` atau panik di layar,
+     karena aplikasi tidak punya terminal.
+  4. Kesalahan bagian 1 yang diperbaiki: permintaan keluar dari sistem
+     dijawab "dibatalkan", yang bisa menggagalkan shutdown.
+  5. Contoh `examples/mail/bundle` menjadi `Mail.app`, 11 MB.
+  6. Belum dicek: notarisasi sungguhan (belum ada akun Apple Developer),
+     Mac lain, dan Mac Intel.
+- **Koneksi** (2026-12-30), tanpa API baru dan tanpa mengubah Hex:
+  `Listen.socket`, `WebSocket.send` dan `Listen.events` di macOS, dengan
+  `URLSession`.
+  1. Yang putus disambung lagi sendiri: 0,5 detik, lalu dua kali lipat
+     sampai 30 detik, dan langsung saat jaringan kembali. `events` memakai
+     `retry` dari server dan mengirim `Last-Event-ID`.
+  2. Teks yang datang sebelum server menutup tetap sampai sebelum `Lost`,
+     dan yang sudah dikirim tetap berangkat saat program berhenti
+     mendengarkan.
+- **Judul yang menempel dan muat ulang** (2026-12-30), tanpa API baru:
+  1. `~stickyHeaderIndices` dan judul `sectionList` menempel seperti di
+     web, juga judul yang tempatnya jauh di atas baris yang digambar.
+     `scrollToLocation` berhenti di bawah judulnya.
+  2. `~onRefresh` di macOS datang dari Command-R dan menu View > Refresh
+     (disetujui Damaera), karena di Mac orang tidak menarik daftar ke bawah.
+     Semua daftar yang terlihat dan tidak sedang memuat mendapatnya.
+- **`Share` dan `~onLayout`** (2026-12-30), tanpa API baru di `Ui`:
+  1. `Share.share` membuka menu bagikan milik macOS di tempat tombolnya
+     ditekan. Menutup menu atau surat berarti `DismissedAction`.
+  2. `~onLayout` memberi angka yang sama dengan web: dari tepi luar kotak di
+     sekitarnya, dibulatkan, tanpa `Transform`, dan hanya kalau berubah.
+  3. `Ui.NativeTest.share` menjawab menu itu dalam uji, tanpa membukanya.
+  4. Kesalahan yang diperbaiki: ukuran persen di dalam `scrollView` dihitung
+     dari panjang isinya, bukan dari yang terlihat.
+  5. Belum ada waktu itu: `~isPagingEnabled` dan `~snapToInterval`; lihat
+     bagian berikutnya.
+
+- **Berhenti per halaman, dua jari, dan gambar bergerak** (2026-12-30).
+  1. `~isPagingEnabled` dan `~snapToInterval` memakai `scrollTargetBehavior`
+     SwiftUI, untuk trackpad dan roda mouse. Ujung isi juga tempat berhenti,
+     dan halamannya tetap saat ukuran jendela berubah.
+  2. `swipeable` terbuka dengan dua jari di trackpad. Arah gerak pertama
+     menentukan: ke samping untuk barisnya, ke atas atau bawah untuk
+     daftarnya. Isi yang bergulir mendatar didahulukan.
+  3. GIF, APNG dan WebP bergerak dengan jeda dan jumlah putaran filenya,
+     tidak menggambar saat tidak terlihat, dan diam kalau sistem disetel
+     tidak memutar gambar bergerak.
+  4. `Ui.NativeTest.swipe` menggerakkan dua jari dalam uji.
+- **Status:** bentuk disetujui; kelima bagian, koneksi, judul yang menempel,
+  muat ulang, `Share` dan `~onLayout` dibuat.
+
+### iOS (usulan, 2026-12-30)
+
+- **Yang dicoba** (di folder sementara; Hex dan `Ui` tidak diubah), di
+  simulator iPhone 17e dengan iOS 26.5:
+  1. Program Hex dengan task, channel dan panic jalan di simulator, dengan
+     Cranelift dan LLVM. Yang diganti hanya nama platform di file objeknya
+     (`LC_BUILD_VERSION`), satu baris runtime (`TCP_KEEPALIVE` di `net.rs`),
+     dan penautnya (`clang` dengan SDK iOS).
+  2. Kode Swift `Ui`: dari 15 file, tiga lolos pemeriksaan tipe untuk iOS
+     tanpa diubah dan dua punya satu kesalahan. Seluruhnya 334 kesalahan,
+     hampir semuanya karena AppKit; 96 di `Window.swift`.
+  3. Belum terbukti: SwiftUI yang dijalankan dari Hex. Layarnya putih saat
+     Mac sangat berat, dan sesudah itu simulatornya macet, juga untuk
+     aplikasi tanpa Hex. Ini langkah pertama bagian 1.
+- **Usulan:**
+  1. **Target Hex baru** `aarch64-ios-simulator` dan `aarch64-ios`, hanya
+     dari macOS dengan Xcode, untuk iOS 17 ke atas.
+  2. **Satu kode Swift** untuk macOS dan iOS. Yang berbeda dipisah ke file
+     sendiri: jendela, papan ketik, gulir, gambar, berbagi, pilih file.
+  3. **Program yang sama**: `Ui.Native.run` seperti di macOS; `~window` tidak
+     dipakai di sana. `Ui.Platform.os()` menjawab `IOS`.
+  4. **`Ui.Bundle.ios(args, app)`** dengan isian yang sama dengan
+     `Ui.Bundle.macos`: membuat `.app`, memasangnya di simulator, dan
+     membukanya. iPhone sungguhan butuh tanda tangan Apple, jadi tidak
+     termasuk.
+  5. **Tepi layar:** isi program di dalam daerah aman (di bawah jam, di atas
+     garis bawah), dan warna latar elemen paling luar sampai ke tepi.
+  6. **Papan ketik** tidak menutupi field yang sedang diisi: layarnya
+     bergulir sendiri, seperti di Safari.
+  7. **`Ui.stack`**: geser dari tepi kiri untuk kembali, lewat `~onBack`.
+     Kepala layar tetap milik program, supaya sama dengan platform lain.
+  8. **Ukuran huruf** mengikuti pengaturan iPhone, seperti React Native.
+- **Urutan:** (1) target Hex, layar pertama, teks, kotak, tombol, dan
+  perbandingan kotak dengan Safari di simulator yang sama; (2) input dan
+  papan ketik, gulir, daftar, modal, jaringan, penyimpanan, sampai contoh
+  `mail` jalan; (3) form, gambar, gestur, berbagi, pilih file; (4) animasi
+  dan geser kembali; (5) `Ui.Bundle.ios`.
+- **Status:** kedelapan poin disetujui Damaera (2026-12-31).
+
+#### Bagian 1a: target Hex (2026-12-31)
+
+- `aarch64-ios-simulator` dan `aarch64-ios` ada di `hex build --target`,
+  dengan kedua backend. Penautnya `xcrun clang` dengan SDK dari Xcode.
+  Cranelift dan LLVM sudah menulis nama platform yang benar, jadi file
+  objeknya tidak perlu ditambal. Di runtime, bagian yang tadinya khusus
+  macOS (urutan fungsi alokasi, `TCP_KEEPALIVE`, `Process`) berlaku untuk
+  semua sistem Apple.
+- Rilis `hex` tidak membawa runtime iOS; `scripts/runtimes.sh` membuatnya.
+  `hex publish --native-targets all` juga tidak membuat pustaka untuk iOS,
+  karena tidak bisa dibuat di Linux.
+- **Layar putih:** bukan dari Hex. Aplikasi Swift tanpa Hex dan Settings
+  milik Apple juga putih di simulator Mac ini, pada dua perangkat:
+  SpringBoard berhenti saat menggambar, juga tepat sesudah simulator
+  dinyalakan. Kemungkinan besar karena layar Mac terkunci: 2026-12-27
+  Safari di simulator yang sama lancar, dan 2026-12-29 membuka aplikasi
+  juga macet saat Mac terkunci. Belum dicoba lagi dengan Mac terbuka.
+- **Tanpa simulator:** kode UIKit jalan langsung di Mac lewat Mac Catalyst
+  (`arm64-apple-ios17.0-macabi`, dicoba dengan program Swift kecil). Papan
+  ketik layar, daerah aman dan gestur tepi tidak ada di sana. Disetujui
+  Damaera (2026-12-31): target `aarch64-ios-catalyst`, khusus pengujian,
+  jadi tidak ada di daftar target dan bantuan. SwiftUI yang dijalankan dari
+  Hex tampil di sana, juga saat Mac terkunci.
+
+#### Bagian 1b: layar pertama (2026-12-31)
+
+- **Satu kode Swift** untuk macOS dan iOS. Yang berbeda ada di `Mac.swift`,
+  `Phone.swift` (jendela), `System.swift`, `Scroller.swift`, `Keys.swift`,
+  dan akhir `Sharing.swift`.
+- **Thread utama:** `UIApplicationMain` tidak pernah kembali. `Ui.Native.run`
+  menjalankannya di thread utama dan programnya di task lain, dan prosesnya
+  berakhir bersama program. Karena itu test memakai `Ui.NativeTest.start`,
+  yang membungkus seluruh `main`; di macOS ia hanya memanggil fungsinya.
+- **Diuji di Mac Catalyst** (`test/ios.sh`): tombol, tekan lama, tekan yang
+  digeser oleh baris baru, warna, ukuran layar, pengatur waktu, dan daftar
+  kartu lolos. Letak 247 elemen dibandingkan dengan Chrome, di dua lebar dan
+  dua font: semua dalam batas yang sama dengan macOS, kecuali gambar SVG
+  dan kotak di sekelilingnya. UIKit tidak bisa membaca SVG; itu masuk
+  bagian 3.
+- iOS 26 menaruh lapisan buram di tepi yang digulir, yang juga menelan
+  sentuhan di bawahnya. Itu dimatikan, supaya sama dengan platform lain.
+- Sentuhan tiruan memakai fungsi pribadi UIKit, yang ditolak App Store.
+- **Belum:** ukuran huruf dari pengaturan iPhone sudah ditulis dan belum
+  diuji; tepi layar iPhone sungguhan belum dilihat (di Catalyst hanya ada
+  bilah judul).
+- Program baru mulai sesudah aplikasinya memegang thread utama. Tanpa itu
+  panggilan yang menunggu jendela bisa jatuh di thread utama, dan keduanya
+  saling menunggu; ini kadang terjadi tepat sesudah program dibangun.
+
+## [2026-12-28] D405. Batas memori program browser: `memory` di `[native]`
+
+- **Konteks:** di Cloudflare Workers, membuat memori WebAssembly memakan
+  CPU sebanding dengan batas maksimum yang tertulis di modulnya. Modul Hex
+  tidak menulis batas (artinya 4 GB): 2,4 ms per program, dan 0,6 ms dengan
+  128 MB. Request yang datang bersamaan masing-masing memakai satu
+  program, jadi request yang perlu program baru turun dari 6 ke 3 ms
+  (median). Di komputer sendiri selisihnya tidak terasa. Batas ini hanya
+  bisa ditulis linker; JavaScript di Worker tidak bisa mengubahnya.
+- **Opsi:**
+  - (a) `memory = "128 MB"` di `[native]` sebuah paket. Paket `cloudflare`
+    menulisnya, dan aplikasi pemakainya tidak perlu apa-apa. Kalau
+    beberapa paket menulisnya, yang terkecil berlaku.
+  - (b) Bagian baru untuk program itu sendiri; setiap aplikasi menulisnya.
+  - (c) Skrip di paket yang menambal `.wasm` sesudah `hex build`.
+- **Keputusan** (Damaera, 2026-12-28): dipasang di `hex build` lewat
+  `hex.toml`, bukan (c). Bentuknya (a), karena paketnya yang tahu di mana
+  programnya berjalan.
+- **Yang berubah:** `hex-types` (manifest), `hex-cli` (`--max-memory` saat
+  menaut untuk browser), reference §13. Tanpa `memory`, modulnya sama
+  seperti sebelumnya.
+- **Status:** diputuskan; dikerjakan.
+
+## [2026-12-28] D412. `Shared` di program browser
+
+- **Konteks:** `Shared` tidak ada di browser (D390) karena di sana tidak
+  ada task, dan pesannya menyarankan `let mut`. Tetapi variabel `let mut`
+  tidak bisa diubah closure yang disimpan, jadi tidak ada cara mencatat
+  sesuatu dari closure. Paket `Ui` memerlukannya: `update` mendapat `app`,
+  dan `app->Fetch.fetch(...)` mencatat apa yang diminta selama `update`
+  berjalan. Kode yang sama harus jalan di native, tempat test berjalan.
+- **Opsi:**
+  - (a) `Shared` juga ada di browser, sebagai sel biasa: tidak ada yang
+    menunggu, dan `update` di dalam `update`-nya sendiri tetap panic (R21).
+  - (b) Sel khusus di crate paket `Ui`. Crate tidak bisa memegang nilai
+    bertipe apa saja, jadi `'msg` tidak bisa disimpan.
+  - (c) Tetap tanpa, dan `update` mengembalikan daftar pekerjaannya.
+    Bentuk ini ditolak Damaera untuk `Ui`.
+- **Usulan:** (a). Artinya sama dengan di native, dan program yang tidak
+  memakainya tidak bertambah besar.
+- **Yang berubah:** `hex-runtime` (`wasm/shared.rs`), daftar yang tidak ada
+  di browser (`lower/browser.rs`), `docs/plan-wasm.md`. `SharedMap` dibuat
+  dari `Shared`, jadi ikut ada.
+- **Status:** dikerjakan di branch `wasm`, dengan izin Damaera untuk mengubah
+  runtime WASM di branch itu; bentuknya menunggu tinjauan Damaera.
+
+## [2026-12-28] D413. Unduhan program browser yang lebih kecil
+
+- **Konteks:** contoh `Ui` sekarang punya 20 island dan 19 halaman, dan
+  programnya 584 KB (164 KB gzip) dengan 109 KB JavaScript. Damaera minta
+  ukurannya dikecilkan (lanjutan D417).
+- **Yang dibuat,** hanya untuk `wasm32-browser`; kode native tidak berubah:
+  1. **Letak field ditulis di instruksinya.** LLVM menulis `i32.load
+     offset=40` hanya kalau tahu alamatnya tetap di dalam objek; sebelumnya
+     selalu `i32.const 40; i32.add; i32.load`. Sekarang alamat field ditulis
+     `inbounds`, yang memang benar. Program 584 KB menjadi 522 KB, dan
+     penjumlahannya 21.700 menjadi 3.400.
+  2. **Salinan brotli di samping setiap file** (`app.wasm.br`) untuk program
+     di `[browser]`, dibuat sekali oleh `hex build` dengan kualitas 11.
+     `Http.static` sudah mengirim salinan seperti itu (D222). Sebelumnya
+     `~compress=true` mengompres 522 KB di setiap permintaan, dengan
+     kualitas 4. `hex dev` tidak membuatnya, dan menghapus yang sudah tidak
+     cocok.
+  3. **JavaScript tanpa komentar dan spasi yang tidak perlu** (`script.rs`).
+     Setiap baris tetap di nomornya, jadi pesan browser tetap cocok dengan
+     aslinya. Nama variabel tidak dipendekkan. Yang tidak bisa dipastikan
+     tanpa parser (`/` sesudah `}`) membuat file itu dipakai apa adanya.
+     Dicek pada 3.000 file JavaScript lain: pohon sintaksnya sama.
+- **Dependency:** `brotli` menjadi dependency biasa `hex-cli`; runtime sudah
+  memakainya, jadi tidak ada crate baru.
+- **Pembanding** (aplikasi tabel js-framework-benchmark, brotli, WASM dengan
+  JavaScript-nya; angka lain dari hasil resminya, `Ui` diukur sendiri):
+  Sycamore 47 KB, Leptos 49, Yew 57, Sauron 81, **`Ui` 101**, Dioxus 115,
+  Blazor 1.377; React 51. Penghitung sederhana dengan `Ui` 100 KB, jadi
+  hampir semuanya isi tetap: 77 KB program dan 21 KB `ui.js`.
+- **Tidak dipakai:** runtime dengan `opt-level = "z"` (hanya 1 KB lebih kecil
+  dalam brotli, dan lebih lambat); pemendek JavaScript dari luar (dependency
+  baru).
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D414. Program browser tanpa cabang yang mustahil
+
+- **Konteks:** penghitung sederhana dengan `Ui` 77 KB WASM (brotli), hampir
+  sebesar tabel di js-framework-benchmark: gestur, daftar panjang, `fetch`
+  dan gaya selalu ikut. Di `Ui` setiap fitur adalah konstruktor, dan
+  `switch` menyebut semuanya, jadi kode setiap fitur terpanggil dari sana.
+- **Opsi:**
+  - (a) Compiler mencatat konstruktor yang dibuat program, membuang cabang
+    untuk yang tidak pernah dibuat, dan mengulang sampai tidak ada yang
+    berubah. Berlaku untuk semua paket; tidak ada yang ditulis pengguna.
+  - (b) Paket membagi fiturnya sendiri, dan aplikasi mendaftarkan yang
+    dipakai.
+- **Yang dibuat:** (a), di `lower/unbuilt.rs`, hanya untuk `wasm32-browser`
+  dan sebelum kode dibuat. Arti program tidak berubah. Konstruktor dari
+  stdlib dan dari jembatan crate (`native.hex`) selalu dianggap dibuat,
+  karena nilainya bisa datang dari Rust; kode yang diturunkan dari tipe
+  (pembaca JSON, `@deriving(From)`) menandai yang mungkin dibuatnya.
+- **Hasil** (WASM, brotli): penghitung 76,6 KB menjadi 63,6 KB, tabel 78,6
+  menjadi 65,8 KB, contoh 19 halaman (memakai hampir semua fitur) 119,5
+  menjadi 117,5 KB.
+- **Harga:** program diturunkan beberapa kali, jadi build browser lebih lama.
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D415. Runtime browser yang lebih kecil
+
+- **Konteks:** sesudah D414, runtime masih 28 dari 68 KB gzip kode
+  penghitung `Ui`. Sebagian isinya pustaka standar Rust yang besar untuk
+  pekerjaan kecil.
+- **Yang dibuat,** hanya untuk `wasm32-browser`; di native kodenya sama:
+  1. **Pencarian teks sendiri** untuk `split`, `replace`, `replaceAll`,
+     `indexOf` dan `lastIndexOf` (`wasm/decimal.rs`). `str::find` membawa
+     pencarian dua arah dan tabel Unicode untuk pesan panic-nya. Hasilnya
+     dibandingkan dengan native untuk 3.000 teks acak di test
+     `numbers_and_letters_are_those_of_native_programs`. Untuk teks yang
+     sengaja dibuat berulang (`aaaa...`) waktunya panjang teks kali panjang
+     bagian yang dicari, bukan jumlahnya.
+  2. **Daftar biasa, bukan `HashSet`,** untuk menghitung isi nilai yang
+     disimpan sekali (paling banyak 1.024 objek).
+  3. **Kunci hash tanpa SipHash.** Sama seperti Rust di target ini, asalnya
+     dua alamat memori, jadi tetap bisa ditebak. Angka acak dari browser
+     tidak dipakai: Cloudflare Workers melarangnya di luar request.
+- **Hasil** (WASM, brotli): penghitung 63,6 KB menjadi 57,6 KB.
+- **Status:** dibuat di branch `wasm`; menunggu tinjauan Damaera.
+
+## [2026-12-28] D416. JavaScript paket dalam beberapa file
+- **Konteks:** `[native] js` hanya satu file, jadi setiap program dengan
+  paket `Ui` mengunduh JavaScript untuk daftar, gestur, animasi, gulir dan
+  jaringan (21 KB brotli), juga penghitung yang tidak memakai satu pun.
+- **Opsi:**
+  - (a) `js = ["ui.js", "lists.js", ...]`, dan `hex build` hanya membawa
+    file yang fungsinya dipanggil program;
+  - (b) pengguna paket menulis bagian mana yang dipakai;
+  - (c) satu file, dengan pemangkas JavaScript di `hex build`: dependency
+    besar, dan fungsi yang dipasang ke event tidak terpangkas.
+- **Usulan:** (a). Pengguna paket tidak menulis apa pun.
+- **Yang dibuat:**
+  - File pertama diimpor crate dari `<paket>`, yang lain dari
+    `<paket>.<nama file>`. Sesudah menaut, `hex build` membaca modul yang
+    diimpor WASM; yang tidak dipanggil sudah dibuang linker. File pertama
+    ikut kalau ada file lain yang ikut. File yang ditulis build sebelumnya
+    dan tidak dipakai lagi dihapus, tetapi hanya yang bertanda `hex build`.
+  - `js` dengan satu string tetap seperti dulu: selalu ikut.
+  - Himpunan konstruktor yang dibuat (D414) sekarang tumbuh dari kosong,
+    bukan menyusut dari semua. Dulu cabang yang hanya membuat ulang apa yang
+    dicocokkannya, seperti yang menggambar `FlatList` dengan baris lain,
+    menghidupi dirinya sendiri.
+  - Perbaikan D414: `let Pola(x) = nilai else { ... }` dengan pola yang
+    mustahil gagal dikompilasi ("comes with a later milestone").
+- **Hasil (brotli, WASM dan JavaScript):** penghitung 78 -> 60 KB, tabel
+  benchmark 80 -> 62 KB, contoh 19 halaman (memakai semuanya) 133 -> 136 KB
+  karena enam file kecil dikompres sendiri-sendiri.
+- **Status:** bentuk `js = [...]` disetujui (Damaera, 2026-12-28); dibuat di
+  branch `wasm`, menunggu tinjauan
+
 ## [2026-12-26] D395. `hex build` berhenti kalau tidak ada yang berubah (melengkapi D69 dan D383)
 - **Konteks:** cache fungsi (D69) dan cache unit (D383) hanya melewati
   codegen. Build tanpa perubahan tetap mengecek, menurunkan ke IR dan menaut
@@ -13268,14 +14042,14 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D407 sampai D410 dipakai yang lain.
 - **Status:** usulan 1 dan 2 dibuat. Pengecekan paralel belum.
 
-## [2026-12-29] D418. Game engine: paket `game`, dan celah di Hex untuknya
+## [2026-12-29] D490. Game engine: paket `game`, dan celah di Hex untuknya
 - **Konteks:** D389 menyebut game engine sebagai paket sendiri yang butuh
   tiga hal dari Hex: main thread, library sistem yang ikut di-link, dan
   `bool` di jembatan Rust. Damaera meminta rencananya dimulai (2026-12-29)
   dan menegaskan engine tidak ada di repo Hex. Rencana, hasil uji dan
   alasannya di `docs/plan-game.md`.
 - **1. Main thread:** (a) `main` selalu di main thread; (b) hanya fungsi
-  dengan `#[export(main_thread)]`. **Usulan:** (b), supaya server tidak
+  dengan `#[export(main)]`. **Usulan:** (b), supaya server tidak
   berubah.
 - **2. Library sistem:** (a) otomatis dari cargo; (b) ditulis di
   `hex.toml`; (c) keduanya. **Usulan:** (a).
@@ -13294,8 +14068,9 @@ dijawab D377 (`0.1.0-pre.1`).
   D390), sesudah iOS dan Android, di branch baru dari `wasm`.
   **Usulan yang belum dijawab:** JSPI hanya diminta program yang
   memakainya.
-- **Nomor:** D412–D417 dipakai branch `wasm`; D418 belum dipakai di branch
-  atau worktree mana pun (diperiksa 2026-12-29).
+- **Nomor:** entri ini semula D418, nomor yang hari itu juga diambil `Ui` di
+  branch `wasm`. Diganti saat kedua branch digabung (D493); pesan commit
+  lama masih menyebut D418.
 - **Jawaban Damaera (2026-12-29):** butir 5 (b), butir 6 dengan iOS dan
   Android sebelum web, butir 7 (a), dan waktu butir 8. Rencananya, termasuk
   butir 1–3, diajukan sekaligus dan tidak ada yang ditolak.
@@ -13335,8 +14110,8 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D412–D460 dipakai branch lain (diperiksa 2026-12-30).
 - **Status:** diputuskan dan dibuat.
 
-## [2026-12-30] D462. iOS sebagai target build (untuk paket `game` dan `Ui`, melengkapi D418)
-- **Konteks:** Damaera meminta iOS sesudah Windows (D418). Prototipenya jalan:
+## [2026-12-30] D462. iOS sebagai target build (untuk paket `game` dan `Ui`, melengkapi D490)
+- **Konteks:** Damaera meminta iOS sesudah Windows (D490). Prototipenya jalan:
   runtime, program uji dan gambar engine benar di simulator. Hasil dan
   langkahnya di `docs/plan-game.md`, "iOS dan Android".
 - **1. Nama target:** `aarch64-ios` dan `aarch64-ios-simulator`, seperti di
@@ -13353,7 +14128,7 @@ dijawab D377 (`0.1.0-pre.1`).
   sendiri.
 - **4. `Game.quit` di iOS:** (a) tidak melakukan apa-apa; (b) menutup
   aplikasi, yang tidak dianjurkan Apple. **Usulan:** (a).
-- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
+- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D490.
 - **Jawaban Damaera (2026-12-30):** setuju, semua sesuai usulan.
 - **Target dibuat (2026-12-30):** link lewat `clang` milik Xcode, dan crate
   native memakai compiler yang sama. Runtime untuk iOS dibangun
@@ -13373,7 +14148,7 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** diputuskan, dan butir 1 sampai 4 dibuat. Dilihat sebagai
   aplikasi di simulator GitHub (2026-12-30), belum di iPhone asli.
 
-## [2026-12-31] D479. Android sebagai target build (untuk paket `game` dan `Ui`, melengkapi D462)
+## [2026-12-31] D491. Android sebagai target build (untuk paket `game` dan `Ui`, melengkapi D462)
 - **Konteks:** Damaera meminta Android sesudah iOS. Prototipenya jalan:
   program uji, gambar, dan `hills` sebagai aplikasi benar di emulator. Hasil
   dan langkahnya di `docs/plan-game.md`, "Rencana Android".
@@ -13395,7 +14170,7 @@ dijawab D377 (`0.1.0-pre.1`).
   belakang kalau game tidak menanyakannya saat itu; (b) selalu keluar; (c)
   tombol baru `Key.Back`. **Usulan:** (a): game yang sudah ada langsung
   benar.
-- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D418.
+- **5. Kapan masuk `main`:** sesudah v0.1.0, seperti D490.
 - **Jawaban Damaera (2026-12-31):** setuju, semua sesuai usulan.
 - **Target dibuat (2026-12-31):** link lewat `clang` dari NDK, yang dicari di
   `ANDROID_NDK_HOME`, lalu versi terbaru di SDK. Crate native, juga yang
@@ -13431,7 +14206,7 @@ dijawab D377 (`0.1.0-pre.1`).
   menolak stack milik task.
 - **Status:** diputuskan; butir 1 sampai 4 dibuat, butir 5 menunggu v0.1.0.
 
-## [2026-12-31] D483. Fisika paket `game` memakai Rapier (melengkapi D418)
+## [2026-12-31] D492. Fisika paket `game` memakai Rapier (melengkapi D490)
 - **Konteks:** Damaera meminta fisika sekalian, bersama cahaya, beberapa
   pemain, getar dan pemuatan di latar belakang. Contoh penulisannya di
   `docs/plan-game.md`.
@@ -13449,6 +14224,28 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Jawaban Damaera (2026-12-31):** butir 1 dan 2 sesuai usulan. Butir 3
   diambil saat membuatnya, dan disampaikan.
 - **Status:** dibuat di paket; perubahan di repo ini hanya butir 3.
+
+## [2027-01-01] D493. Satu Hex untuk `Ui` dan `game` (melengkapi D418, D462 dan D490)
+- **Konteks:** game di browser butuh target `wasm32-browser` dari branch
+  `wasm` dan jembatan untuk game dari branch `game-native`. Keduanya sempat
+  membuat target iOS dan panggilan di main thread sendiri-sendiri.
+- **Jawaban Damaera (2027-01-01):** rencana web disetujui, dengan JSPI pindah
+  ke `Online`. Kedua branch digabung di branch baru, `game-web`; branch
+  `wasm` tidak diubah.
+- **1. Main thread:** namanya `#[export(main)]`, seperti di `wasm`, supaya
+  paket `ui` tidak berubah. Cara kerjanya dari `game-native`: sejak panggilan
+  pertama main thread hanya melayani panggilan ini, jadi task yang sibuk tidak
+  menahan satu frame. Fungsi Hex yang dipanggil crate di main thread dan
+  meminta panggilan seperti itu lagi dijalankan di tempat, karena main thread
+  tidak bisa menunggu dirinya sendiri.
+- **2. Target iOS:** satu, dengan `[app]` dan `#[start]` dari D462 dan Mac
+  Catalyst untuk test dari D418. Runtime untuk iOS hanya dibuat kalau disebut.
+- **3. Versi iOS tertua:** `game` memilih iOS 15 dan `Ui` butuh 17. Sebuah
+  program mulai dari iOS 15, atau dari versi yang diminta crate-nya kalau
+  lebih baru; `hex build` membacanya dari hasil build crate itu.
+- **4. Nomor:** keputusan paket `game` yang nomornya dipakai branch lain
+  diganti: D418 menjadi D490, D479 menjadi D491, D483 menjadi D492.
+- **Status:** dibuat.
 
 ## [2026-12-30] D463. `[scripts]` di `hex.toml` dan `hex run`
 - **Konteks:** Damaera mengusulkan perintah bernama untuk sebuah proyek,

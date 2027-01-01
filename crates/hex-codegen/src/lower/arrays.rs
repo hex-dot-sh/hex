@@ -14,7 +14,6 @@ use hex_types::types::Param;
 use hex_types::{TyCon, Type};
 
 use super::{Builder, Lowerer};
-use crate::backend::element_size;
 use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Table, TableId, Ty, Value, VarId};
 
 /// How many elements a literal may have before it is made with the array
@@ -63,7 +62,7 @@ impl Builder<'_, '_> {
         }
         let values: Vec<VarId> = elements.iter().map(|e| self.expr(e)).collect();
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
-        let size = element_size(stored);
+        let size = self.cx.element_size(stored);
         let size = self.let_(U64, Value::Const(Const::Int(size.into())));
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
         let array = self.let_(
@@ -120,7 +119,7 @@ impl Builder<'_, '_> {
         });
         let table = self.let_(U64, Value::Table(id));
         let len = self.let_(U64, Value::Const(Const::Int(elements.len() as i128)));
-        let size = element_size(stored);
+        let size = self.cx.element_size(stored);
         let size = self.let_(U64, Value::Const(Const::Int(size.into())));
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
         Some(self.let_(
@@ -135,7 +134,7 @@ impl Builder<'_, '_> {
     /// [`Builder::array`].
     fn array_of_constants(&mut self, elements: &[Expr], stored: Ty) -> VarId {
         let len = self.let_(U64, Value::Const(Const::Int(elements.len() as i128)));
-        let size = element_size(stored);
+        let size = self.cx.element_size(stored);
         let size = self.let_(U64, Value::Const(Const::Int(size.into())));
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
         let array = self.let_(
@@ -156,7 +155,7 @@ impl Builder<'_, '_> {
     /// is released with the elements it has; see [`Builder::array`].
     fn array_one_by_one(&mut self, elements: &[Expr], stored: Ty) -> VarId {
         let cap = self.let_(I64, Value::Const(Const::Int(elements.len() as i128)));
-        let size = element_size(stored);
+        let size = self.cx.element_size(stored);
         let size = self.let_(U64, Value::Const(Const::Int(size.into())));
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
         let array = self.let_(
@@ -174,7 +173,7 @@ impl Builder<'_, '_> {
     /// A new array holding the objects `values`, in order.
     pub(super) fn objects(&mut self, values: Vec<VarId>) -> VarId {
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
-        let size = element_size(Ty::Obj);
+        let size = self.cx.element_size(Ty::Obj);
         let size = self.let_(U64, Value::Const(Const::Int(size.into())));
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(true)));
         let array = self.let_(

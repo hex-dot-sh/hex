@@ -17,7 +17,6 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::U64;
 use super::Builder;
-use crate::backend::element_size;
 use crate::ir::{ArithOp, CmpOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 
 /// The declarations the runtime implements: module, name, and the runtime
@@ -1139,7 +1138,7 @@ impl Builder<'_, '_> {
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
                 let element = self.cx.ty(&element, span);
-                let size = element_size(element);
+                let size = self.cx.element_size(element);
                 let size = self.let_(U64, Value::Const(Const::Int(size.into())));
                 let objects = Const::Bool(element == Ty::Obj);
                 let objects = self.let_(Ty::Bool, Value::Const(objects));
@@ -1152,7 +1151,7 @@ impl Builder<'_, '_> {
             (("Array", "copyRange"), [_, _, _]) | (("Array", "joined"), [_, _]) => {
                 let element = self.cx.element_type(ret)?;
                 let element = self.cx.ty(&element, span);
-                let size = element_size(element);
+                let size = self.cx.element_size(element);
                 let size = self.let_(U64, Value::Const(Const::Int(size.into())));
                 let objects = Const::Bool(element == Ty::Obj);
                 let objects = self.let_(Ty::Bool, Value::Const(objects));
@@ -1319,6 +1318,35 @@ impl super::Lowerer<'_> {
             ret: Ty::Unit,
             vars: vec![Ty::Obj, Ty::Obj, Ty::Unit],
             body: vec![
+                Stmt::Let(result, Value::CallClosure(closure, vec![arg])),
+                Stmt::Return(result),
+            ],
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.wrappers.insert(key, code);
+        code
+    }
+
+    /// A function of the C convention that calls the closure it gets with
+    /// the `ty` that the object it gets holds, for a closure `'a => unit`
+    /// that a crate keeps (WA9): so one call fits every type.
+    pub(super) fn field_caller(&mut self, ty: Ty) -> crate::ir::FuncId {
+        let key = format!("field caller {ty:?}");
+        if let Some(code) = self.wrappers.get(&key) {
+            return *code;
+        }
+        let (closure, object, arg, result) = (VarId(0), VarId(1), VarId(2), VarId(3));
+        let code = self.add(Function {
+            name: key.clone(),
+            export: None,
+            conv: Conv::C,
+            params: vec![closure, object],
+            ret: Ty::Unit,
+            vars: vec![Ty::Obj, Ty::Obj, ty, Ty::Unit],
+            body: vec![
+                Stmt::Let(arg, Value::Field(object, 0)),
                 Stmt::Let(result, Value::CallClosure(closure, vec![arg])),
                 Stmt::Return(result),
             ],

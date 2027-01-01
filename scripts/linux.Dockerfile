@@ -39,4 +39,15 @@ RUN arch=$(uname -m) \
     && zig version
 RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 
+# Programs for the browser (D390): Rust's target for their runtime, and
+# Node, which runs them in the tests.
+RUN rustup target add wasm32-unknown-unknown
+ARG NODE_VERSION=24.14.0
+RUN case $(uname -m) in x86_64) arch=x64 ;; *) arch=arm64 ;; esac \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.gz" \
+        | tar -xz -C /usr/local --strip-components=1 \
+        --exclude='*.md' --exclude=LICENSE \
+    && node --version
+ENV HEX_REQUIRE_WASM=1
+
 WORKDIR /src

@@ -1,6 +1,7 @@
 //! Snapshot tests for lowering to the IR (T35).
 
-use hex_codegen::lower;
+use hex_codegen::ir::Width;
+use hex_codegen::{lower, lower_release_for};
 use hex_syntax::{parse, SourceFile};
 use hex_types::{check, resolve_program, NoFiles};
 
@@ -760,4 +761,61 @@ fn derives_written_in_hex_leave_no_reflection() {
     let written = functions(hand, "Main.Encode[user].encode");
     let body = |text: &str| text.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(body(&derived), body(&written), "{derived}\n\n{written}");
+}
+
+/// The IR of `text` for a machine with 32-bit addresses and one with
+/// 64-bit ones, as `--release` lowers it.
+fn both_widths(text: &str) -> [hex_codegen::ir::Program; 2] {
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
+    let errors: Vec<_> = (parsed.diagnostics.iter())
+        .chain(&res.diagnostics)
+        .chain(&checked.diagnostics)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    [Width::W32, Width::W64].map(|width| {
+        lower_release_for(&file, &parsed.module, &res, &checked, width).expect("lowers")
+    })
+}
+
+#[test]
+fn arrays_store_objects_as_wide_as_an_address() {
+    // Only how much room an object takes in an array differs: a number
+    // takes the same with either width (D390).
+    let [narrow, wide] = both_widths(
+        "let words = (s: string) => [s, \"b\"]\n\
+         let ints = (n: int) => [n, 2]\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(words(\"a\")->Array.join(\",\"))\n  \
+         Console.log(Int.toString(ints(1)->Array.length))\n  Ok()\n}\n",
+    );
+    assert_eq!((narrow.width, wide.width), (Width::W32, Width::W64));
+    let (narrow, wide) = (narrow.to_string(), wide.to_string());
+    let changed: Vec<(&str, &str)> = (narrow.lines().zip(wide.lines()))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (a.trim(), b.trim()))
+        .collect();
+    assert_eq!(narrow.lines().count(), wide.lines().count());
+    assert!(!changed.is_empty(), "{narrow}");
+    for (a, b) in changed {
+        assert!(
+            a.ends_with(": u64 = 4") && b.ends_with(": u64 = 8"),
+            "{a}\n{b}"
+        );
+    }
+}
+
+#[test]
+fn short_strings_fit_in_an_address() {
+    for (width, longest) in [(Width::W32, "abc"), (Width::W64, "abcdefg")] {
+        assert_eq!(width.inline_word(b""), Some(1));
+        let word = width.inline_word(longest.as_bytes()).expect("it fits");
+        let bytes = word.to_le_bytes();
+        assert_eq!(usize::from(bytes[0]), longest.len() * 2 + 1);
+        assert_eq!(&bytes[1..=longest.len()], longest.as_bytes());
+        assert!(bytes[width.bytes() as usize..].iter().all(|b| *b == 0));
+        assert_eq!(width.inline_word(format!("{longest}h").as_bytes()), None);
+    }
 }

@@ -808,14 +808,15 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata`, `windows-console` | How the binary is built: `tzdata = true` adds the time zone database (Standard library, section 4); `windows-console = false` makes a program for Windows open no console window, as a game wants (D403) |
+| `[browser]` | `<member> = "<folder>"` | The programs for the browser that are built with this one ("Programs in the browser", below) |
 | `[app]` | `id`, `name`, `icon`, `orientation`, `files` | What the program is on a phone (below, D462) |
 | `[scripts]` | `name = "command"` | Commands that `hex run` runs by name (below) |
 | `[registry]` | `path` or `url` | A registry other than the default |
-| `[native]` | `crate` | Native code from Rust (below) |
+| `[native]` | `crate`, `js`, `memory` | Native code from Rust, and what it needs in the browser (below) |
 
 With `windows-console = false`, what the program prints, and the message of a panic, is seen only where its output is redirected, as in `game.exe > log.txt`. The line changes nothing on other systems, and only the program's own `hex.toml` is read for it, not a dependency's.
 
-A phone opens only apps, so for one `hex build` makes an app of a package with `[app]`, with the program, its files and its icon in it: for iOS a folder such as `Hills.app` (D462), and for Android a file such as `Hills.apk` (D479). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
+A phone opens only apps, so for one `hex build` makes an app of a package with `[app]`, with the program, its files and its icon in it: for iOS a folder such as `Hills.app` (D462), and for Android a file such as `Hills.apk` (D491). Without `[app]` it writes the program alone, as for other systems, which do not read the section.
 
 ```toml
 [app]
@@ -826,7 +827,7 @@ orientation = "landscape"      # or "portrait"; turns with the phone if left out
 files = ["images", "sounds"]   # files and folders the program reads
 ```
 
-Only `id` must be there. The files keep their place, so `images/hero.png` is that in the app too; what begins with a dot is left out. The version is that of `[package]`; iOS is told it without what follows a `-`. Only the program's own `[app]` is read, not a dependency's.
+Only `id` must be there. The files keep their place, so `images/hero.png` is that in the app too; what begins with a dot is left out. The version is that of `[package]`; iOS is told it without what follows a `-`. The app opens on iOS 15 or newer, or from the version that a native crate in it was compiled for, if that is newer (D493). Only the program's own `[app]` is read, not a dependency's.
 
 On Android:
 
@@ -941,24 +942,114 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `Option<T>` | `option<T>` |
 | `Result<T, E>` | `result<T, E>` |
 | `i32`, `u8`, `f64` and other numbers | `i32`, `u8`, `float` and other numbers |
+| `bool` | `bool` |
+| `()`, as a result | `unit` |
+| `Callback<T>`, as a parameter | `T => unit` |
 | `#[record] struct` | Record |
 | `#[variant] enum` | Variant |
 | `#[opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
 
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
-- **`#[export(main_thread)]`** is for a call that must be made on the main thread of the program, such as opening a window, reading its events or drawing. The Hex task waits, and may go on afterwards on any worker. The main thread is a worker like the others until the first such call; from then on it makes only these calls, one at a time in the order they come, and another thread runs tasks in its place, so a busy task never holds up a frame. A program that makes no such call is not affected (D418).
+- **`#[export(main)]`** is for a call that must be made on the main thread of the program, such as opening a window, reading its events or drawing. The Hex task waits, and may go on afterwards on any worker. The main thread is a worker like the others until the first such call; from then on it makes only these calls, one at a time in the order they come, and another thread runs tasks in its place, so a busy task never holds up a frame. A call may last, as the loop of a window does: the next one waits for it, and other tasks go on. A program that makes no such call is not affected. In the browser there is one thread, and it is as `#[export]` (D490).
 - **`#[start]`** is for a crate that opens the window of an app on a phone, where the system calls the app and not the other way round. The function under it runs first and hands the program to the system: `fn start(argc: c_int, argv: *mut *mut c_char, program: hex_ffi::Program) -> c_int`, which calls `program(argc, argv)` once the app has started. `main` then runs as everywhere else. Only one crate of a program can have it, and for other systems it is left out (D462).
   - On iOS it runs on the main thread.
-  - On Android the crate brings the Java that the system opens, in its folder `android/`, with one class `Main`, an activity, in the folders of its Java package, as `android/com/example/Main.java` (D479). The program is the library `main` (`System.loadLibrary("main")`), and the Java makes it begin by calling its C function `hex_start_app(argc, argv)`, through a function of the crate or as SDL does, on a thread that may wait. The Java is compiled for Java 11, against Android's own classes alone.
+  - On Android the crate brings the Java that the system opens, in its folder `android/`, with one class `Main`, an activity, in the folders of its Java package, as `android/com/example/Main.java` (D491). The program is the library `main` (`System.loadLibrary("main")`), and the Java makes it begin by calling its C function `hex_start_app(argc, argv)`, through a function of the crate or as SDL does, on a thread that may wait. The Java is compiled for Java 11, against Android's own classes alone.
 - **Panics** in Rust are caught at the boundary and become ordinary Hex panics.
 - **Copies:** strings and arrays are copied across the boundary; `Bytes` crosses without a copy.
 - **`hex-ffi`:** the crate names it by version (`hex-ffi = "0.0.1"` in `Cargo.toml`; its version is its own, not that of `hex`), and `hex build` gives cargo the copy that goes with the compiler, so a package from a registry builds wherever it is unpacked.
 - **Locked versions:** `hex publish` puts the crate's `Cargo.lock` in the archive and refuses a native package without one; a package from a registry is built with `cargo --locked`, so everyone builds the versions its author built (D119). The program's own crate and path dependencies are not locked this way.
-- **System libraries:** the libraries and frameworks that the crate or its dependencies link (`cargo:rustc-link-lib`, `#[link]`) are linked into the program too, from where their build scripts say they are. `hex build` asks cargo for the list, so nothing is written in `hex.toml`; a prebuilt library carries its list in `link.txt` beside it, without the folders of the machine that built it (D418).
-- **C and C++:** a crate may build C and C++ with `cc` or with CMake, as the crate of SDL does. For another target `hex build` gives both their compilers, from `zig`, and CMake a toolchain file, so nothing has to be set up; no header or library of this computer is found by it (D418). For iOS the compilers are those of Xcode (D462), and for Android those of its NDK (D479).
-- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target` for Linux and macOS, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
+- **System libraries:** the libraries and frameworks that the crate or its dependencies link (`cargo:rustc-link-lib`, `#[link]`) are linked into the program too, from where their build scripts say they are. `hex build` asks cargo for the list, so nothing is written in `hex.toml`; a prebuilt library carries its list in `link.txt` beside it, without the folders of the machine that built it (D490).
+- **C and C++:** a crate may build C and C++ with `cc` or with CMake, as the crate of SDL does. For another target `hex build` gives both their compilers, from `zig`, and CMake a toolchain file, so nothing has to be set up; no header or library of this computer is found by it (D490). For iOS the compilers are those of Xcode (D462), and for Android those of its NDK (D491).
+- **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): those of `hex build --target` for Linux and macOS, and `wasm32-browser`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
+- **Functions of Hex:** a `Callback<T>` is a Hex function that Rust keeps and calls later. `listener.call(value)` calls it, as often as wanted; Rust owns it, and dropping it releases the function and what it captured.
+
+  ```rust
+  #[export]
+  pub fn on_event(listener: Callback<String>) {   // onEvent: (string => unit) => unit
+      LISTENER.set(Some(listener));
+  }
+  ```
+
+  - It has one parameter, of any type that crosses the boundary; a `#[record]` or `#[variant]` carries more. It gives nothing back.
+  - Rust may store the function, so it cannot change a `let mut` variable (section 5).
+  - In the browser it is called at any time, on the page's main thread. In other programs only while a task is inside an export of the crate, on that task's thread; anywhere else, and in an `#[export(blocking)]` or `#[export(main)]`, `call` panics. The task stays on its thread until `call` returns: when the function waits, the thread waits, and another worker takes over its tasks.
+  - A panic of the function passes through `call`, and leaves the export as a Hex panic. In the browser it ends the program.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
+
+### Programs in the browser
+
+`hex build --release --target wasm32-browser` builds a program for the browser: `<name>.wasm`, and `<name>.js`, a module that starts it (D390, D394).
+
+```html
+<script type="module">
+  import { start } from "./app.js";
+  await start();
+</script>
+```
+
+- **`main`** runs once, with an empty array of arguments. The program stays when `main` returns `Ok()`, with its top-level values, so that events can call it. An `Error` is written to the console, and ends the program.
+- **`start()`** is done when `main` returned `Ok()`. It fails, as a rejected promise, when the program cannot be loaded, when `main` gives an `Error`, and when it panics. The two files stay beside each other. `<name>.js` has no comments and few spaces, and every line is where it was (D413).
+- **`Console` and `Log`** write to the browser's console. `Time`, `Date`, time zones, and `randomBytes`, `randomInt` and `uuid` of `Crypto` ask the browser; the zones are those of its `Intl`. The case of letters beyond ASCII (`String.toUpperCase`, `toLowerCase`) is the browser's too, which may know another version of Unicode.
+- **Panics** end the whole program: the message goes to the console, and what the page shows stays as it is. Later events do nothing. A stack overflow does the same. The place in the message leaves out the folders above the package, as everyone can read the program: `shop/src/main.hex:12:3`.
+- **Not available:** `Task`, `Channel`, and what needs files, processes or sockets (`Fs`, `File`, `Process`, `Env`, `Flag`, `Net`, `Dgram`, `Dns`, `Tls`, `Http`, `Postgres`, `Sqlite`). Not there yet: `Regex`, `Toml`, `Markdown`, `Compress`, `Jwt`, and the hashes, signatures and encryption of `Crypto`. A program that reaches one of them does not build:
+
+  ```
+  error: `Task.spawn` is not available in the browser
+    --> src/main.hex:12:3
+     = help: do the work in the page, and take its result as an event
+  ```
+
+- **Browsers:** those with WebAssembly tail calls: Chrome 112, Firefox 121, Safari 18.2 and later.
+- **Without `--release`** the build is an error: only the LLVM backend writes WebAssembly.
+- **With a server** (D396). A server and its program for the browser are two members of a workspace, and the server's `hex.toml` names the other, with a folder in its own package:
+
+  ```toml
+  [browser]
+  app = "public"
+  ```
+
+  `hex build` of the server then first builds the member `app` for the browser, with `--release` whatever the server is built with, and puts its files in `public/`, which is made when it is not there. Beside each is a copy in brotli (`app.wasm.br`, D413), which `Http.static` sends to a browser that takes it; `hex dev` makes none. A file that is the same is not written again, and one that `hex build` did not write is kept, with an error. The server may serve the folder, or hold the files with `Fs.embedBytes`. `hex build` in the root builds `app` only this way, not for the machine; `-p app` builds it as asked. `hex dev` of the server builds it again when a file of its own changed. `[browser]` of a dependency is not read, and `hex test` builds nothing for the browser.
+- **Linking** is done by `zig`, as for a Linux target, or else by the linker of an installed Rust. The runtime for the browser comes with `hex`.
+
+#### JavaScript of a package
+
+A crate built for the browser may call JavaScript that its package brings:
+
+```toml
+[native]
+crate = "native"
+js = "native/ui.js"   # copied beside the program as <name>.ui.js, and loaded with it
+```
+
+```js
+// `program.memory` is the program's memory; `program.exports` has the
+// functions of the crate.
+export default (program) => ({
+  apply(address, length) { /* ... */ },
+});
+```
+
+```rust
+#[link(wasm_import_module = "ui")]   // the name of the Hex package
+extern "C" {
+    fn apply(address: *const u8, length: usize);
+}
+
+#[no_mangle]
+pub extern "C" fn ui_event(length: usize) { /* ... */ }   // program.exports.ui_event(5)
+```
+
+- **From JavaScript to Rust:** the crate's `#[no_mangle]` functions whose names start with the crate's name and `_`, such as `ui_event`. They exist once the program is loaded. After the program ended with a panic or an `Error`, calling one does nothing.
+- **`js`** is one ES module inside the package; other targets do not read it. `hex publish` puts it in the archive.
+- **Several files** (D416), for a package of which most programs use only a part:
+
+  ```toml
+  js = ["native/ui.js", "native/lists.js"]
+  ```
+
+  Each file has functions of its own: the crate imports those of the first from `ui`, the name of the package, and those of the others from that name and the file's, `ui.lists`. `hex build` copies and loads only the files with a function that the program calls, as `<name>.ui.js` and `<name>.ui.lists.js`, and the first also when another one is there. What the program does not call is left out by the linker, so whoever uses the package writes nothing for this. The default function of each file after the first is given, after `program`, what that of the first returned, for what they share. Two files cannot have the same name.
+- **`memory = "128 MB"`** is the most memory that a program with the package can have, from `1 MB` to `4096 MB`; without it that is 4 GB. It is for a package whose programs run where there is less, or where a program costs more to start the more it may grow. The smallest of all packages counts, and other targets do not read it. A program that needs more stops with `panic: out of memory`.
 
 ## 14. Design choices
 

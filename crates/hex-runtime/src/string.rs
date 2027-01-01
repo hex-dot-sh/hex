@@ -31,7 +31,7 @@ use std::sync::atomic::Ordering;
 pub const STRING_DATA: usize = HEADER_SIZE + 8;
 
 /// The most bytes of a string held in its value (D131).
-pub const INLINE_MAX: usize = 7;
+pub const INLINE_MAX: usize = std::mem::size_of::<usize>() - 1;
 
 // The text of a short string is read from the bytes of its value, the
 // lowest first.
@@ -155,6 +155,13 @@ pub fn string_of(text: &[u8]) -> *mut Header {
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
+/// The bytes of all of `parts`: added in 64 bits, as the same string many
+/// times may be more than 32-bit addresses hold.
+unsafe fn lengths(parts: &[*const Header]) -> usize {
+    let total = parts.iter().map(|p| bytes(p).len() as u64).sum();
+    crate::object::in_memory(total)
+}
+
 /// The strings `parts` one after the other, in one new string of the size
 /// they make (T91).
 ///
@@ -162,7 +169,7 @@ pub fn string_of(text: &[u8]) -> *mut Header {
 ///
 /// Each part must be a live string.
 pub unsafe fn joined(parts: &[*const Header]) -> *mut Header {
-    let total = parts.iter().map(|p| bytes(p).len()).sum();
+    let total = lengths(parts);
     build(total, |mut at| {
         for part in parts {
             let part = bytes(part);
@@ -266,8 +273,8 @@ pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
 /// `a`, handed over, followed by the strings `parts`, which are borrowed
 /// and none of which is `a`.
 unsafe fn appended(a: *mut Header, parts: &[*const Header]) -> *mut Header {
-    let extra: usize = parts.iter().map(|p| bytes(p).len()).sum();
-    if is_inline(a) && bytes(&a).len() + extra <= INLINE_MAX {
+    let extra = lengths(parts);
+    if is_inline(a) && bytes(&a).len() as u64 + extra as u64 <= INLINE_MAX as u64 {
         // Still short: no object.
         let mut all = [0u8; INLINE_MAX];
         let mut len = 0;
@@ -397,8 +404,36 @@ pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8]
     &buffer[at..]
 }
 
+/// The text of a float as `Show` writes it (D6): in the browser, where the
+/// page writes the digits.
+#[cfg(target_family = "wasm")]
+pub(crate) fn with_float_text<R>(x: impl Shown, then: impl FnOnce(&[u8]) -> R) -> R {
+    then(x.shown().as_bytes())
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) trait Shown {
+    fn shown(self) -> String;
+}
+
+#[cfg(target_family = "wasm")]
+impl Shown for f64 {
+    fn shown(self) -> String {
+        crate::decimal::shown(self)
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Shown for f32 {
+    /// A page knows only `f64`, whose shortest digits are others.
+    fn shown(self) -> String {
+        crate::show::float_text(format!("{self:?}"))
+    }
+}
+
 /// The text of a float as `Show` writes it (D6), without a string on the
 /// way for the usual lengths.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn with_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
     use std::fmt::Write;
     struct Short([u8; 40], usize);
@@ -547,7 +582,7 @@ pub unsafe extern "C" fn hex_string_split(
             .map(|c| string(c.encode_utf8(&mut [0; 4])))
             .collect()
     } else {
-        whole.split(sep).map(string).collect()
+        crate::decimal::split(whole, sep).map(string).collect()
     };
     crate::array::of_objects(&parts)
 }
@@ -705,11 +740,7 @@ pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const
     if let [byte] = part.as_bytes() {
         return memchr::memchr(*byte, whole.as_bytes()).map_or(-1, |at| at as i64);
     }
-    // Longer: `memmem`, which looks for the rarest bytes of the part with
-    // vector instructions. It finds the same place as `find`: the first
-    // one, and the empty part at 0. A valid UTF-8 part found in valid
-    // UTF-8 starts at a character boundary (T254).
-    memchr::memmem::find(whole.as_bytes(), part.as_bytes()).map_or(-1, |at| at as i64)
+    crate::decimal::find(whole, part).map_or(-1, |at| at as i64)
 }
 
 /// The byte offset of the last `part` in `object`, or -1.
@@ -722,7 +753,7 @@ pub unsafe extern "C" fn hex_string_last_index_of(
     object: *const Header,
     part: *const Header,
 ) -> i64 {
-    text(&object).rfind(text(&part)).map_or(-1, |at| at as i64)
+    crate::decimal::find_last(text(&object), text(&part)).map_or(-1, |at| at as i64)
 }
 
 /// `object` with the first `pattern` replaced by `with`, taken as it is
@@ -737,7 +768,12 @@ pub unsafe extern "C" fn hex_string_replace(
     pattern: *const Header,
     with: *const Header,
 ) -> *mut Header {
-    string(&text(&object).replacen(text(&pattern), text(&with), 1))
+    string(&crate::decimal::replace(
+        text(&object),
+        text(&pattern),
+        text(&with),
+        false,
+    ))
 }
 
 /// `object` with every `pattern` replaced by `with`; an empty pattern
@@ -756,7 +792,8 @@ pub unsafe extern "C" fn hex_string_replace_all(
     if !pattern.is_empty() && with.len() <= pattern.len() {
         // No longer than `object`, which is in memory already; and
         // `str::replace` has a fast path for one byte in place of another.
-        return string(&whole.replace(pattern, std::str::from_utf8_unchecked(with)));
+        let with = std::str::from_utf8_unchecked(with);
+        return string(&crate::decimal::replace(whole, pattern, with, true));
     }
     // A longer result can be far larger than the strings it comes from,
     // and the `String` of `str::replace` aborts the process when it cannot
@@ -767,7 +804,7 @@ pub unsafe extern "C" fn hex_string_replace_all(
     let mut out = Vec::new();
     put(&mut out, &[], whole.len().saturating_add(with.len()));
     let mut last = 0;
-    for (start, _) in whole.match_indices(pattern) {
+    for start in crate::decimal::places(whole, pattern) {
         put(&mut out, &whole.as_bytes()[last..start], with.len());
         out.extend_from_slice(with);
         last = start + pattern.len();
@@ -793,7 +830,7 @@ fn put(out: &mut Vec<u8>, part: &[u8], more: usize) {
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header {
-    string(&text(&object).to_uppercase())
+    string(&crate::decimal::upper(text(&object)))
 }
 
 /// `String.toLowerCase`, with a final sigma as `ς`.
@@ -803,7 +840,7 @@ pub unsafe extern "C" fn hex_string_upper(object: *const Header) -> *mut Header 
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_lower(object: *const Header) -> *mut Header {
-    string(&text(&object).to_lowercase())
+    string(&crate::decimal::lower(text(&object)))
 }
 
 /// `object` `count` times; the caller checked that `count` is not negative.

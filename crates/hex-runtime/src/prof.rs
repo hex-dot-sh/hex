@@ -387,7 +387,7 @@ struct Registers {
     lr: Option<usize>,
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
 unsafe fn registers(context: *mut c_void) -> Option<Registers> {
     let mcontext = (*(context as *const libc::ucontext_t)).uc_mcontext;
     if mcontext.is_null() {
@@ -402,7 +402,7 @@ unsafe fn registers(context: *mut c_void) -> Option<Registers> {
     })
 }
 
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[cfg(all(target_vendor = "apple", target_arch = "x86_64"))]
 unsafe fn registers(context: *mut c_void) -> Option<Registers> {
     let mcontext = (*(context as *const libc::ucontext_t)).uc_mcontext;
     if mcontext.is_null() {
@@ -441,7 +441,7 @@ unsafe fn registers(context: *mut c_void) -> Option<Registers> {
 
 #[cfg(not(any(
     all(
-        target_os = "macos",
+        target_vendor = "apple",
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
     all(

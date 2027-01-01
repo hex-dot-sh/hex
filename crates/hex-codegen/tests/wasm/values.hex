@@ -1,0 +1,48 @@
+// Every kind of value, and what the runtime does with it.
+type color = Red | Green(int) | Blue({name: string, dark: bool})
+
+@deriving(Json)
+type item = {id: int, title: string, done: bool, score: float}
+
+let show = (c: color): string =>
+  switch c {
+  | Red => "red"
+  | Green(n) => `green ${n}`
+  | Blue({name, dark}) => `${name} ${dark}`
+  }
+
+let power = (base: i128, n: int): i128 => {
+  let mut result = 1i128
+  for _ in 0 to n - 1 { result = result * base }
+  result
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = Array.length(args)
+  // Text of three bytes or fewer is its own address; longer is an object.
+  let words = ["", "a", "abc", "abcd", "a longer word", "é", "😀"]
+  Console.log(words->Array.map((w) => `${w}:${String.length(w)}`)->Array.join(" "))
+  let mut colors = [Red, Green(n), Blue({name: "navy", dark: true})]
+  let before = colors
+  colors[1] = Green(n + 1)
+  Console.log(`${before->Array.map(show)->Array.join(", ")} ${colors->Array.map(show)->Array.join(", ")}`)
+
+  let mut m = Map.fromEntries([("one", 1), ("two", 2), ("three", 3)])
+  m->Map.set("fourteen", 14)
+  Console.log(`${m} ${m->Map.get("three")} ${m->Map.get("nope")}`)
+
+  let big = power(-10i128, 30 + n)
+  Console.log(`${big} ${big / 7i128} ${big % 7i128} ${0.1 + 0.2} ${0.0 / 0.0}`)
+  let small = (100i8, 60000u16, 2.5f32, 'é')
+  Console.log(`${small}`)
+
+  let sorted = [5, 3, 9, 1]->Array.toSorted((a, b) => a - b)
+  Console.log(`${sorted} ${sorted->Array.slice(1, 3)} ${sorted->Array.at(-1)}`)
+
+  Console.log(`${Json.toJson({id: 1, title: "a longer title", done: true, score: 2.5})}`)
+  let parsed = Json.parse("{\"id\":7,\"title\":\"abc\",\"done\":false,\"score\":1e3}")
+  let Ok(json) = parsed else { return Ok() }
+  let back: result<item, Json.decodeError> = Json.fromJson(json)
+  Console.log(`${back}`)
+  Ok()
+}

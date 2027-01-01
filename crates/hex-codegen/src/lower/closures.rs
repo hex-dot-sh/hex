@@ -674,6 +674,7 @@ impl Builder<'_, '_> {
             .collect();
         let bare = self.cx.bare_none(&ret, expr.span).is_some();
         let ret = self.cx.ty(&ret, expr.span);
+        self.cx.builds(ctor);
         let code = self.cx.constructor_code(ctor, tag, &params, ret, bare);
         let address = self.let_(U64, Value::FuncAddr(code));
         self.construct_fields(0, vec![address])

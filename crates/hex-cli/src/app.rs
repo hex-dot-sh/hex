@@ -1,6 +1,6 @@
 //! The app that `hex build` makes of a program for a phone, from `[app]` in
 //! `hex.toml`: the folder `Hills.app` for iOS (D462), and for Android the file
-//! `Hills.apk` ([`crate::apk`], D479). It holds the program, the files it
+//! `Hills.apk` ([`crate::apk`], D491). It holds the program, the files it
 //! reads, its icon, and what the system wants to know before it starts it. A
 //! phone opens nothing else.
 
@@ -14,7 +14,7 @@ use hex_types::manifest::{AppDecl, Orientation};
 use crate::apk::{self, Apk};
 use crate::cli::io_text;
 use crate::fresh;
-use crate::native::NativeLib;
+use crate::native::Native;
 
 /// An app that a build is to make, whose files are all there.
 pub(crate) struct App<'a> {
@@ -28,6 +28,8 @@ pub(crate) struct App<'a> {
     /// Each file that goes into it: where it is there, and where it is now.
     pub(crate) files: Vec<(PathBuf, PathBuf)>,
     pub(crate) icon: Option<PathBuf>,
+    /// The oldest iOS that opens it.
+    oldest: String,
 }
 
 /// What an app has at its top besides the files of the package.
@@ -53,7 +55,7 @@ impl<'a> App<'a> {
         dir: &Path,
         program: &'a str,
         target: Target,
-        natives: &[NativeLib],
+        natives: &[Native],
         library: PathBuf,
     ) -> Result<Option<App<'a>>, String> {
         let apk = match target.os {
@@ -106,6 +108,7 @@ impl<'a> App<'a> {
             program,
             files,
             icon,
+            oldest: crate::link::oldest_ios(natives)?,
         }))
     }
 
@@ -166,7 +169,7 @@ impl<'a> App<'a> {
             }
         }
         let plist = self.made.join("Info.plist");
-        std::fs::write(&plist, info(self.decl, self.program, target))
+        std::fs::write(&plist, info(self.decl, self.program, target, &self.oldest))
             .map_err(|e| failed("write", &plist, e))?;
         // Signed by nobody, which the simulator takes.
         let mut codesign = Command::new("codesign");
@@ -316,7 +319,7 @@ fn make_icon(icon: &Path, target: Target, cache: &Path) -> Result<PathBuf, Strin
 }
 
 /// `Info.plist`: what iOS wants to know of an app.
-fn info(decl: &AppDecl, program: &str, target: Target) -> String {
+fn info(decl: &AppDecl, program: &str, target: Target, oldest: &str) -> String {
     // Of `0.1.0-pre.2` the three numbers, which is all that Apple takes.
     let version = decl.version.split(['-', '+']).next().unwrap_or_default();
     let mut out = String::from(
@@ -347,7 +350,7 @@ fn info(decl: &AppDecl, program: &str, target: Target) -> String {
         _ => "iPhoneOS",
     };
     add("CFBundleSupportedPlatforms", texts(&[platform]));
-    add("MinimumOSVersion", text(OLDEST_IOS));
+    add("MinimumOSVersion", text(oldest));
     add("LSRequiresIPhoneOS", yes());
     // The iPhone and the iPad.
     add(
@@ -422,14 +425,14 @@ mod tests {
     #[test]
     fn what_ios_is_told() {
         let phone = Target::parse("aarch64-ios").unwrap();
-        let plain = info(&decl("Hills", &[]), "hills", phone);
+        let plain = info(&decl("Hills", &[]), "hills", phone, "15.0");
         let held = AppDecl {
             icon: Some("icon.png".to_string()),
             orientation: Some(Orientation::Landscape),
             ..decl("Rock & <Roll>", &[])
         };
         let simulator = Target::parse("aarch64-ios-simulator").unwrap();
-        let held = info(&held, "rock", simulator);
+        let held = info(&held, "rock", simulator, "17.0");
         insta::assert_snapshot!(format!("{plain}\n{held}"));
     }
 

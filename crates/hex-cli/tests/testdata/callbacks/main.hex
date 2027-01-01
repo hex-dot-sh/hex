@@ -1,0 +1,50 @@
+type handler = string => unit
+
+let greeting = (word: string): handler => name => Console.log(`${word} ${name}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let words = ["hello", "a longer word, in an object"]
+  // Made in an arena, and kept after it.
+  Arena.scope(() => {
+    for word in words { Native.onRing(greeting(`${word},`)) }
+  })
+  Console.log(`${Native.ring("Ana")}`)
+  Native.everyKind(
+    x => Console.log(`${x}`),
+    x => Console.log(`${x}`),
+    x => Console.log(`${x}`),
+    e => Console.log(`${e}`),
+    all => Console.log(`${all}`),
+  )
+  // It waits inside the call: the other tasks go on, and it stays.
+  let count = Shared.make(0)
+  let (_, (a, b)) = Task.both(
+    () => Task.map(Array.fromInitializer(50, i => i), _ => {
+      Task.sleep(~ms=1)
+      Shared.update(count, n => n + 1)
+    }),
+    () => Task.both(() => Native.stays(_ => {
+      Task.sleep(~ms=5)
+      let _ = Shared.update(count, n => n + 1)
+    }, 20i64), () => Native.stays(_ => {
+      let mut n = 0
+      while n < 50000 { n = n + 1 }
+      let _ = Shared.update(count, c => c + 1)
+    }, 20i64)),
+  )
+  Console.log(`${a} ${b} ${Shared.get(count)}`)
+  let failed = Task.isolate(
+    () => Native.stays(n => if n == 3i64 { panic("three") }, 9i64),
+  )
+  Console.log(`${failed}`)
+  Console.log(`${Native.caught(_ => panic("kept in Rust"))}`)
+  Console.log(`${Task.isolate(() => Native.tooFar(_ => ()))}`)
+  let late = Task.timeout(
+    ~ms=20,
+    () => Native.stays(_ => Task.sleep(~ms=5), 1000i64),
+  )
+  Console.log(`${late}`)
+  Native.forgetAll()
+  Console.log(`${Native.ring("nobody")}`)
+  Ok()
+}

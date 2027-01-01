@@ -262,7 +262,7 @@ install_file() {
 install_folder() {
   from=$1
   name=$2
-  stage="$bindir/.$name.new.$$"
+  stage="$bindir/.${name##*/}.new.$$"
   rm -rf "$stage"
   cp -R "$from" "$stage"
   rm -rf "${bindir:?}/$name"

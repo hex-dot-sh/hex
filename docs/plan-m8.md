@@ -1,7 +1,7 @@
 # Rencana paket `Ui`: UI lintas-target dengan primitif bergaya React Native
 
-**Status: draf, belum disetujui, dan bukan lagi milestone Hex (D389,
-2026-12-25).** `Ui` menjadi paket di repo sendiri, seperti `turso` dan
+**Status: bagian web dimulai 2026-12-25 (D392); desktop dan mobile masih
+draf. Bukan lagi milestone Hex (D389, 2026-12-25).** `Ui` menjadi paket di repo sendiri, seperti `turso` dan
 `htmx`. Kalau berbeda, bagian "Perubahan 2026-12-25" menang atas teks di
 bawahnya, yang masih memakai nama M8. Ditulis 2026-11-24 atas permintaan
 Damaera, saat M6 masih berjalan dan M7 belum punya rencana. Rencana ini
@@ -11,6 +11,11 @@ dan style mengikuti cara React Native dengan tema sebagai record, tetapi
 web interaktif dan urutan target masih terbuka, dan jawabannya bisa
 mengubah fase F1, F3 dan F5. Nomor tugas dimulai dari T301 untuk memberi
 ruang pada M7; nomornya diatur ulang saat rencana disetujui.
+
+**Penampil per platform (D399, 2026-12-27):** SwiftUI di macOS dan iOS,
+Jetpack Compose di Android, Linux dan Windows diputuskan sesudah Android.
+D399 menang atas "desktop digambar sendiri", tabel library desktop dan
+mobile, serta fase F4 dan F5 di bawah. Kodenya menunggu aba-aba Damaera.
 
 Tinjauan 2026-11-25 menemukan empat masalah struktur dan sejumlah hal yang
 belum disebut; lihat "Tinjauan rencana". Semuanya harus dijawab sebelum
@@ -56,7 +61,26 @@ Sumber:
 - **Belum dijawab:** T317 meminta `hex dev` mengenal `App`;
   T305a meminta tipe `role` yang sama dengan `PageTest`; dan T319 butuh
   target iOS atau Android di compiler, yang tidak bisa ditulis paket.
-- **Waktu:** paling cepat sesudah v0.1, dan sesudah rencana ini disetujui.
+- **Waktu:** bagian yang tidak menyentuh compiler dimulai 2026-12-25
+  (D392); sisanya sesudah v0.1.
+
+### Yang sudah dibuat (D392, 2026-12-25)
+
+Di folder paket, di luar repo ini. Web dikerjakan dulu, lalu desktop, lalu
+mobile, masing-masing dengan penerimaan sendiri.
+
+| Tugas | Keadaan |
+| --- | --- |
+| T301 spec, T302 bentuk | versi pertama sebagai komentar dokumen dan README paket; belum ditinjau |
+| T303 pohon dan style | ada, tanpa daftar tervirtualisasi, breakpoint, modal, dan elemen form selain teks |
+| T304 `App` | ada, dengan `Cmd`, tanpa `Sub` |
+| T305 perbandingan pohon | ada, dengan `key` dan JSON; tanpa `lazy` |
+| T305a test pengguna | ada (`Ui.AppTest`), dengan tipe `role` sendiri |
+| T309 halaman statis | ada (`Ui.Web.page`) |
+| T310, T311 web interaktif | jalan dengan compiler prototipe di Chrome 159 dan WebKit: contoh todos 87 KB gzip. Menunggu WA3–WA9 di `docs/plan-wasm.md` |
+| Island (D393) | jalan dengan compiler prototipe: server native menulis halaman, dan WASM memakai elemen yang ada; 136 KB gzip |
+| Berikutnya | elemen lain di web; penampil desktop dan mobile (D399) menunggu aba-aba |
+| Lainnya | belum |
 
 ## Titik awal (perkiraan, saat M6 selesai)
 
@@ -133,10 +157,10 @@ Sama dengan M6, ditambah:
 
 | Keputusan | Status | Yang menunggu |
 | --- | --- | --- |
-| D172 | sebagian diputuskan | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Terbuka: web interaktif (3), HTML semantik (4), urutan target (6) |
+| D172 | diputuskan, kecuali mobile | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Web interaktif lewat WASM (3), `role` menentukan tag (4), web lalu desktop lalu mobile (6): D392 |
 | D173 | belum ditulis | rincian web interaktif menurut D172 butir 3 (T310) |
-| D174 | belum ditulis | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
-| D175 | belum ditulis | mobile: iOS dulu atau Android dulu, gambar sendiri atau campuran dengan widget platform (D172 butir 1(d)), dan cangkang tanpa FFI ke C (T318) |
+| D174 | ditunda (D399); prototipe selesai | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
+| D175 | sebagian dijawab D399 | mobile: SwiftUI di iOS dan Compose di Android (D399); yang belum: mana yang dulu, dan cangkang tanpa FFI ke C (T318) |
 | D188 | diputuskan | test tingkat pohon untuk `Ui` di M8 (T305a, T317); pustaka test web cara Phoenix di M7 (`PageTest`). Kosakata bersama diputuskan di D333 (j) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile (bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis). Tidak dibuat di M8; syarat penjaga pintunya ada di "Cara kerja", T305, T313 dan T318 |
 
@@ -221,7 +245,8 @@ masing-masing ditanyakan sebelum ditambahkan (aturan dependency besar).
   bulat, border, gambar, deretan glyph, klip) dipisah dari `vello`, supaya
   mesin gambar bisa diganti tanpa menyentuh layout dan teks. `vello` belum
   1.0 dan butuh compute shader.
-- **Bukan kandidat:** iced, egui, Slint dan GPUI (pohon, layout dan state
+- **GPUI** ikut dibandingkan untuk desktop (D393).
+- **Bukan kandidat:** iced, egui dan Slint (pohon, layout dan state
   sendiri), dan Blitz utuh (membawa Stylo, mesin CSS penuh, padahal style
   di sini nilai bertipe). Blitz dan GPUI tetap jadi rujukan cara merangkai
   `taffy`, teks dan gambar.

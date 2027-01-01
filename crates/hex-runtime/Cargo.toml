@@ -13,6 +13,16 @@ name = "hex_runtime"
 crate-type = ["rlib"]
 
 [dependencies]
+# One-byte `String.indexOf` and `includes` (T260): already here through
+# `regex`.
+memchr = "2"
+# `sqlite.rs`, `date.rs` and others are written with `#[export]`, as a
+# `[native]` crate is.
+hex-ffi = { path = "../hex-ffi" }
+
+# What a program in the browser has no use for (D390): the modules that
+# need these are not in the runtime for WebAssembly.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The allocator of heap objects and array buffers (T90, D67).
 libmimalloc-sys = { version = "0.1", default-features = false }
 # The work-stealing queues of the scheduler (T89, D66).
@@ -51,9 +61,6 @@ jiff-tzdb = "1"
 rusqlite = { version = "0.42", features = ["bundled"] }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
-# One-byte `String.indexOf` and `includes` (T260): already here through
-# `regex`.
-memchr = "2"
 # `Toml` (T158, D107): TOML 1.1, read and written by the `toml` crate,
 # keeping the order of keys.
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display", "preserve_order"] }
@@ -66,10 +73,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 # miniz_oxide backend, and brotli; both pure Rust.
 flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
-# `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
-hex-ffi = { path = "../hex-ffi" }
 
 # An app is a library that Android loads when others are there already, and
-# the allocator keeps its data for each thread as such a library must (D479).
+# the allocator keeps its data for each thread as such a library must (D491).
 [target.'cfg(target_os = "android")'.dependencies]
 libmimalloc-sys = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }

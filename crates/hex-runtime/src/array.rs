@@ -103,11 +103,11 @@ pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Head
 ///
 /// # Safety
 ///
-/// `table` must point to `len * size` bytes of elements stored as an
-/// array stores them, and any object among them must be static.
+/// `table` must be the address of `len * size` bytes of elements stored as
+/// an array stores them, and any object among them must be static.
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_from(
-    table: *const u8,
+    table: u64,
     len: u64,
     size: u64,
     objects: bool,
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn hex_array_from(
     let object = owning(len, len, size as usize, objects);
     let bytes = len as usize * size as usize;
     if bytes > 0 {
-        std::ptr::copy_nonoverlapping(table, data(object), bytes);
+        std::ptr::copy_nonoverlapping(table as usize as *const u8, data(object), bytes);
     }
     object
 }
@@ -138,9 +138,10 @@ pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Heade
     let count = len(object);
     let sep = crate::string::bytes(&sep);
     let total = (0..count)
-        .map(|i| crate::string::bytes(&object_at(object, i)).len())
-        .sum::<usize>()
-        + sep.len() * count.saturating_sub(1) as usize;
+        .map(|i| crate::string::bytes(&object_at(object, i)).len() as u64)
+        .sum::<u64>()
+        + sep.len() as u64 * count.saturating_sub(1);
+    let total = crate::object::in_memory(total);
     crate::string::build(total, |mut at| {
         for index in 0..count {
             if index > 0 {
@@ -358,7 +359,11 @@ pub unsafe extern "C" fn hex_array_remove(object: *mut Header, index: i64) {
 /// The panic message for `index` outside an array of length `len` (D7).
 #[no_mangle]
 pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
-    let text = format!("index {index} out of bounds for array of length {len}");
+    // Without `format!`, as `panic_text`.
+    let mut text = String::from("index ");
+    text.push_str(&index.to_string());
+    text.push_str(" out of bounds for array of length ");
+    text.push_str(&len.to_string());
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 

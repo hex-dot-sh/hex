@@ -264,6 +264,10 @@ fn programs_and_targets_share_a_cache() {
         let mut at = 0;
         for name in Target::ALL {
             let target = Target::parse(name).unwrap();
+            // Only LLVM writes WebAssembly (D390).
+            if target == Target::browser() {
+                continue;
+            }
             for program in &programs {
                 let mut cache = Cache::load(&path);
                 let object = object_cached_for(program, "main", &mut cache, target).unwrap();

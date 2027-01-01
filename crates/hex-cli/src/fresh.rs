@@ -24,7 +24,8 @@ use serde_json::{json, Value};
 
 use crate::android::Ndk;
 use crate::app::App;
-use crate::{link, migrations, native};
+use crate::native::{self, Native};
+use crate::{link, migrations};
 
 /// What the linker reads from the environment, besides `PATH`, and what
 /// changes the code of a build.
@@ -90,7 +91,7 @@ impl Fresh {
         target: Target,
         output: &Path,
         mounts: &Mounts,
-        natives: &[native::NativeLib],
+        natives: &[Native],
         app: Option<&App>,
     ) -> Option<Fresh> {
         let root = path.parent()?;
@@ -118,7 +119,7 @@ impl Fresh {
             (_, false) => native::in_path("zig")?,
         };
         let natives = (natives.iter())
-            .map(|lib| Some((&lib.archive, written(&lib.archive)?, &lib.flags)))
+            .map(|native| Some((&native.lib, written(&native.lib)?, &native.flags)))
             .collect::<Option<Vec<_>>>()?;
         let hex = std::env::current_exe().ok()?;
         let runtime = link::runtime_lib(target).ok()?;

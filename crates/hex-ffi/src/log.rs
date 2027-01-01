@@ -1,5 +1,5 @@
 //! What an app prints on Android, where nobody sees its output: each line
-//! goes to the system's log, as `adb logcat -s hex` shows it (D479).
+//! goes to the system's log, as `adb logcat -s hex` shows it (D491).
 
 use std::ffi::{c_char, c_int, CString};
 use std::fs::File;

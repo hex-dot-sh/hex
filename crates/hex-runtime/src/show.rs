@@ -27,6 +27,45 @@ pub(crate) fn float_text(debug: String) -> String {
     }
 }
 
+/// The same form of a finite number from its shortest digits as a page
+/// writes them, `1.25e+3` for 1250: with an exponent from 1e16 up and below
+/// 1e-4, and else in full.
+#[cfg(any(test, target_family = "wasm"))]
+pub(crate) fn shortest(sign: &str, exponential: &str) -> String {
+    let (mantissa, exponent) = exponential.split_once('e').unwrap_or((exponential, "0"));
+    let exponent: i32 = (exponent.strip_prefix('+').unwrap_or(exponent))
+        .parse()
+        .unwrap_or(0);
+    let mut out = String::from(sign);
+    if !(-4..16).contains(&exponent) {
+        out.push_str(mantissa);
+        out.push('e');
+        out.push_str(&exponent.to_string());
+        return out;
+    }
+    let digits = mantissa.bytes().filter(|b| *b != b'.').map(char::from);
+    if exponent < 0 {
+        out.push_str("0.");
+        out.extend((1..-exponent).map(|_| '0'));
+        out.extend(digits);
+        return out;
+    }
+    let point = exponent as usize + 1;
+    let mut count = 0;
+    for digit in digits {
+        if count == point {
+            out.push('.');
+        }
+        out.push(digit);
+        count += 1;
+    }
+    if count <= point {
+        out.extend((count..point).map(|_| '0'));
+        out.push_str(".0");
+    }
+    out
+}
+
 #[no_mangle]
 pub extern "C" fn hex_show_i64(n: i64) -> *mut Header {
     crate::string::string_of(crate::string::digits(n.unsigned_abs(), n < 0, &mut [0; 20]))
@@ -271,7 +310,7 @@ hex_ffi::wide_abi! {
 /// `object` must be a live buffer.
 #[no_mangle]
 pub unsafe extern "C" fn hex_buf_f64(object: *const Header, x: f64) {
-    add(object, &float_text(format!("{x:?}")));
+    add(object, &crate::decimal::shown(x));
 }
 
 /// # Safety
@@ -299,6 +338,40 @@ mod tests {
         let text = String::from_utf8(unsafe { bytes(&object) }.to_vec()).unwrap();
         unsafe { hex_dec(object) };
         text
+    }
+
+    #[test]
+    fn the_digits_of_a_page_are_written_as_rust_does() {
+        // `{:e}` is `toExponential()` but for the `+`.
+        let mut bits = 1u64;
+        let sizes = (0..700).map(|n| 1.2345 * 10f64.powi(n / 10 - 35));
+        let any = std::iter::repeat_with(|| {
+            bits = bits
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            f64::from_bits(bits).abs()
+        });
+        let edges = [
+            0.0,
+            1.0,
+            100.0,
+            1e15,
+            1e16,
+            1e-4,
+            1e-5,
+            9999999999999998.0,
+            5e-324,
+        ];
+        for x in edges.into_iter().chain(sizes).chain(any.take(5000)) {
+            if x.is_finite() {
+                let page = format!("{x:e}");
+                assert_eq!(shortest("", &page), format!("{x:?}"));
+                assert_eq!(
+                    shortest("-", &page.replace("e", "e+").replace("+-", "-")),
+                    format!("-{x:?}")
+                );
+            }
+        }
     }
 
     #[test]

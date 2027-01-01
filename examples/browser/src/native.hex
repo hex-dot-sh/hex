@@ -1,0 +1,5 @@
+// hex-native: rows
+pub type event = { target: string, value: string }
+pub let nextEvent: (event => unit) => unit
+pub let showHtml: (string, string) => unit
+pub let showText: (string, string) => unit

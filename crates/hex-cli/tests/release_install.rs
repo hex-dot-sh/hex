@@ -127,6 +127,7 @@ fn workdir(name: &str) -> PathBuf {
 }
 
 const WINDOWS_RUNTIME: &str = "runtimes/x86_64-windows/libhex_runtime.a";
+const BROWSER_RUNTIME: &str = "runtimes/wasm32-browser/libhex_runtime.a";
 
 /// A `.tar.gz` with `bin/hex`, the runtime, a file of `hex-ffi` that names
 /// the release, `VERSION` and `LICENSE-MIT`.
@@ -141,8 +142,11 @@ fn archive(dir: &Path, name: &str, hex_body: &str) -> Vec<u8> {
     std::fs::write(bin.join("hex-ffi").join(name), b"").unwrap();
     // The first release had no runtime for another target (D407).
     if name != "first" {
-        std::fs::create_dir_all(bin.join("runtimes/x86_64-windows")).unwrap();
-        std::fs::write(bin.join(WINDOWS_RUNTIME), hex_body).unwrap();
+        for runtime in [WINDOWS_RUNTIME, BROWSER_RUNTIME] {
+            let runtime = bin.join(runtime);
+            std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+            std::fs::write(runtime, hex_body).unwrap();
+        }
     }
     std::fs::write(bin.join("VERSION"), b"commit abc\ndate 2026-12-13\n").unwrap();
     std::fs::write(root.join("LICENSE-MIT"), b"license\n").unwrap();
@@ -392,6 +396,9 @@ fn release_install_installs_checks_and_replaces() {
         std::os::unix::fs::PermissionsExt::mode(&mode) & 0o111 != 0,
         "hex is not executable"
     );
+    let by_hand = home.join(".hex/bin/runtimes/x86_64-linux");
+    std::fs::create_dir_all(&by_hand).unwrap();
+    std::fs::write(by_hand.join("libhex_runtime.a"), "").unwrap();
 
     let output = run(&home, &host.base(), &["--version", "0.2.0"]);
     let (stdout, stderr) = text(&output);
@@ -406,15 +413,20 @@ fn release_install_installs_checks_and_replaces() {
         "echo hex-second\n"
     );
     assert!(ffi.join("second").exists() && !ffi.join("first").exists());
-    // D407: so is the runtime for Windows, which goes with its `hex`.
-    let windows = home.join(".hex/bin").join(WINDOWS_RUNTIME);
-    assert_eq!(
-        std::fs::read_to_string(&windows).unwrap(),
-        "echo hex-second\n"
-    );
+    // D394, D407: so are the runtimes for the browser and for Windows, which
+    // go with their `hex`.
+    let runtimes = [WINDOWS_RUNTIME, BROWSER_RUNTIME].map(|r| home.join(".hex/bin").join(r));
+    for runtime in &runtimes {
+        assert_eq!(
+            std::fs::read_to_string(runtime).unwrap(),
+            "echo hex-second\n"
+        );
+    }
     let output = run(&home, &host.base(), &["--version", "0.1.0"]);
     assert!(output.status.success(), "{:?}", text(&output));
-    assert!(!windows.exists(), "a runtime of another version is left");
+    for runtime in &runtimes {
+        assert!(!runtime.exists(), "a runtime of another version is left");
+    }
 
     let older = home_of(&host.dir, "older");
     let output = run(&older, &host.base(), &["--version", "0.1.0"]);

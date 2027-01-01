@@ -1,5 +1,5 @@
 # Programs built with `hex build --target x86_64-android`, run in an emulator
-# of Android whose memory has pages of 16 KB, as that of newer phones (D479;
+# of Android whose memory has pages of 16 KB, as that of newer phones (D491;
 # scripts/android.sh). Apart from CI. It runs when what it consists of changes,
 # and by hand:
 #

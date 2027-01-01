@@ -1,4 +1,4 @@
-//! The tools that Google has for Android (D479): the SDK, and in it the NDK,
+//! The tools that Google has for Android (D491): the SDK, and in it the NDK,
 //! whose compiler links programs for a phone and builds the C of `[native]`
 //! crates.
 
@@ -100,10 +100,7 @@ impl Ndk {
         toolchain: &Path,
     ) -> Result<(), String> {
         let key = target.rust_triple().replace('-', "_");
-        let abi = match target.arch {
-            Arch::X86_64 => "x86_64",
-            Arch::Aarch64 => "arm64-v8a",
-        };
+        let abi = abi(target);
         let text = format!(
             "set(ANDROID_ABI {abi})\n\
              set(ANDROID_PLATFORM android-{OLDEST_ANDROID})\n\
@@ -124,6 +121,15 @@ impl Ndk {
         cmd.env(format!("CXXSTDLIB_{key}"), "c++_static");
         cmd.env("ANDROID_NDK_HOME", &self.folder);
         Ok(())
+    }
+}
+
+/// Android's name for the processor of `target`.
+pub(crate) fn abi(target: Target) -> &'static str {
+    match target.arch {
+        Arch::X86_64 => "x86_64",
+        Arch::Aarch64 => "arm64-v8a",
+        Arch::Wasm32 => unreachable!("no phone has such a processor"),
     }
 }
 

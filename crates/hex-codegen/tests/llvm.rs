@@ -2,7 +2,8 @@
 //! it. They run when the `llvm` feature is on, as it is for `hex`.
 #![cfg(feature = "llvm")]
 
-use hex_codegen::lower;
+use hex_codegen::target::Target;
+use hex_codegen::{lower, lower_release_for};
 use hex_syntax::{parse, SourceFile};
 use hex_types::{check, resolve_program, NoFiles};
 
@@ -260,12 +261,45 @@ fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
     let parsed = parse(&file);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
     let checked = check(&parsed.module, &mut res);
-    let program =
-        hex_codegen::lower_release(&file, &parsed.module, &res, &checked).expect("lowers");
-    for target in hex_codegen::target::Target::ALL {
-        let goal = hex_codegen::target::Target::parse(target).expect(target);
+    for target in Target::ALL {
+        let goal = Target::parse(target).expect(target);
+        let program =
+            lower_release_for(&file, &parsed.module, &res, &checked, goal.width()).expect("lowers");
         hex_codegen::llvm::object_for(&program, "main", goal)
             .unwrap_or_else(|e| panic!("{target}: {e}"));
+    }
+}
+
+#[test]
+fn tables_of_strings_hold_addresses_of_either_width() {
+    // A string of four letters fits in an address of 64 bits and not in
+    // one of 32, where the table points to its object instead (D131).
+    let items: Vec<String> = (0..65)
+        .map(|i| ["\"abc\"", "\"abcd\"", "\"a longer word\""][i % 3].to_string())
+        .collect();
+    let text = format!(
+        "let words = () => [{}]\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+         Console.log(words()->Array.join(\",\"))\n  Ok()\n}}\n",
+        items.join(", ")
+    );
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
+    for (goal, values, objects) in [(Target::browser(), 22, 43), (Target::host(), 44, 21)] {
+        let program =
+            lower_release_for(&file, &parsed.module, &res, &checked, goal.width()).unwrap();
+        let ir = hex_codegen::llvm::ir_for(&program, "main", goal).expect("compiles");
+        let table = (ir.lines())
+            .find(|line| line.starts_with("@hx_table") && line.contains("[65 x ptr]"))
+            .unwrap_or_else(|| panic!("no table in:\n{ir}"));
+        assert_eq!(
+            table.matches("ptr inttoptr (i64 ").count(),
+            values,
+            "{table}"
+        );
+        assert_eq!(table.matches("ptr @").count(), objects, "{table}");
     }
 }
 

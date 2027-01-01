@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Programs built with `hex build --target aarch64-android` (D479), and run in
+# Programs built with `hex build --target aarch64-android` (D491), and run in
 # an emulator of Android, where they must do what they do on this computer.
 # On an Intel computer they are built for `x86_64-android`.
 #

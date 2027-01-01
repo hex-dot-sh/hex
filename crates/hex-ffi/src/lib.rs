@@ -7,17 +7,19 @@
 //! as `_`.
 //!
 //! `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, `&[u8]`,
-//! [`Bytes`], and the integer and float types cross the boundary. Strings
+//! [`Bytes`], `bool` and the integer and float types cross the boundary. Strings
 //! and arrays are copied. `&str` and `&[u8]` are borrowed, and [`Bytes`]
 //! is returned without copying its buffer.
 //! `#[record]` and `#[variant]` become Hex records and variants.
 //! `#[opaque]` is a value Hex cannot look inside; its Rust `Drop` runs
 //! when the last Hex holder is released. Rust borrows it back as `&T`.
+//! A [`Callback<T>`] parameter is a Hex function that Rust keeps and calls.
 //! Argument objects stay with the caller; the caller owns the returned
 //! object.
 //!
 //! `#[start]` is for a crate that starts the app on a phone, as SDL does.
 
+mod callback;
 #[cfg(target_os = "android")]
 mod log;
 mod value;
@@ -26,11 +28,12 @@ mod value;
 #[doc(hidden)]
 pub use log::log_output;
 
+pub use callback::Callback;
 pub use hex_ffi_macros::{export, opaque, record, start, variant};
 pub use value::{
     alloc_heap_tagged, alloc_tagged, bytes_of, drop_guarded, field_mode, guard, guard_blocking,
-    guard_main_thread, placeholder, read_field, read_ptr, release, str_of, tag_of, write_field,
-    write_ptr, Bytes, DropFn, Header, HexOpaque, HexValue,
+    guard_main, placeholder, read_field, read_ptr, release, str_of, tag_of, write_field, write_ptr,
+    Bytes, DropFn, Header, HexOpaque, HexValue, OBJECT_ELEM,
 };
 
 /// The Hex program, as `#[start]` is given it: the C `main`, with its

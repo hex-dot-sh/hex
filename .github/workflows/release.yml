@@ -103,7 +103,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
       # In Debian 11, for its old glibc (D384).
       - name: hex for Linux
         if: runner.os == 'Linux'

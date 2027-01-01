@@ -16,10 +16,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use hex_ffi::{export, opaque, variant};
+use hex_ffi::{export, opaque};
 use tz::TimeZone;
 
-const MS_PER_DAY: i64 = 86_400_000;
+use crate::calendar::{fixed_offset, is_zone_name, local_to_utc, Problem};
 
 fn zone() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();
@@ -58,23 +58,6 @@ fn offset_in(zone: &TimeZone, ms: i64) -> i64 {
         .map_or(0, |t| i64::from(t.ut_offset()) * 1000)
 }
 
-/// The UTC time of the local time `local` (both in milliseconds), as
-/// ECMAScript's `UTC(t)`: of two UTC times with that local time, the
-/// earlier; of none, because the clocks skipped it, the time with the
-/// offset from before the skip, which is later than the clocks show.
-fn local_to_utc_in(zone: &TimeZone, local: i64) -> i64 {
-    let before = offset_in(zone, local - MS_PER_DAY);
-    let after = offset_in(zone, local + MS_PER_DAY);
-    let mut found: Option<i64> = None;
-    for offset in [before, after] {
-        let utc = local - offset;
-        if offset_in(zone, utc) == offset {
-            found = Some(found.map_or(utc, |f| f.min(utc)));
-        }
-    }
-    found.unwrap_or(local - before)
-}
-
 /// `Date.utcOffset(ms)`.
 #[no_mangle]
 pub extern "C" fn hex_date_offset(ms: i64) -> i64 {
@@ -84,17 +67,7 @@ pub extern "C" fn hex_date_offset(ms: i64) -> i64 {
 /// `Date.localToUtc(local)`.
 #[no_mangle]
 pub extern "C" fn hex_date_local_to_utc(local: i64) -> i64 {
-    local_to_utc_in(zone(), local)
-}
-
-/// Why `Date.zone` refused a name (`Date.zoneError`).
-#[variant]
-#[derive(Clone, Debug, PartialEq)]
-pub enum Problem {
-    /// No zone has this name, in the database that was read.
-    UnknownZone(String),
-    /// The machine has no zone database, and the binary no copy of one.
-    NoDatabase(String),
+    local_to_utc(|ms| offset_in(zone(), ms), local)
 }
 
 /// A named zone (`Date.zone`): its name, as the database writes it, and
@@ -168,8 +141,15 @@ struct Found {
 /// in any case, from the system's database and then from the copy in the
 /// binary. The zones found are kept, by the name asked for.
 fn load(name: &str) -> Result<Found, Problem> {
-    if let Some(found) = fixed(name) {
-        return Ok(found);
+    if let Some((name, seconds)) = fixed_offset(name) {
+        let tz = match seconds {
+            0 if name == "UTC" => TimeZone::utc(),
+            _ => TimeZone::fixed(seconds).map_err(|_| Problem::UnknownZone(name.clone()))?,
+        };
+        return Ok(Found {
+            name,
+            tz: Arc::new(tz),
+        });
     }
     if !is_zone_name(name) {
         return Err(Problem::UnknownZone(name.to_string()));
@@ -255,64 +235,6 @@ fn tzif(path: &Path) -> Option<Vec<u8>> {
     data.starts_with(b"TZif").then_some(data)
 }
 
-/// Whether `name` may name a zone of the database: parts of letters,
-/// digits, `_`, `+` and `-`, each starting with a letter, and none of the
-/// database's files that are no zone. So no name reaches outside the
-/// database's directory.
-fn is_zone_name(name: &str) -> bool {
-    let first = name.split('/').next().unwrap_or("");
-    let not_zones = ["factory", "posixrules", "localtime", "posix", "right"];
-    if not_zones.iter().any(|n| first.eq_ignore_ascii_case(n)) {
-        return false;
-    }
-    name.split('/').all(|part| {
-        part.starts_with(|c: char| c.is_ascii_alphabetic())
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-'))
-    })
-}
-
-/// The zones that need no database: `UTC` and `GMT`, and an offset as
-/// `Intl` writes one, `±HH:MM`, `±HHMM` or `±HH`, up to 23:59.
-fn fixed(name: &str) -> Option<Found> {
-    let utc = ["UTC", "Etc/UTC", "GMT", "Etc/GMT"];
-    if utc.iter().any(|n| name.eq_ignore_ascii_case(n)) {
-        return Some(Found {
-            name: "UTC".to_string(),
-            tz: Arc::new(TimeZone::utc()),
-        });
-    }
-    let bytes = name.as_bytes();
-    let sign = match bytes.first() {
-        Some(b'+') => 1,
-        Some(b'-') => -1,
-        _ => return None,
-    };
-    let digits = |at: usize| -> Option<i32> {
-        let pair = bytes.get(at..at + 2)?;
-        pair.iter()
-            .all(u8::is_ascii_digit)
-            .then(|| i32::from(pair[0] - b'0') * 10 + i32::from(pair[1] - b'0'))
-    };
-    let hours = digits(1)?;
-    let minutes = match bytes.len() {
-        3 => 0,
-        5 => digits(3)?,
-        6 if bytes[3] == b':' => digits(4)?,
-        _ => return None,
-    };
-    if hours > 23 || minutes > 59 {
-        return None;
-    }
-    let seconds = sign * (hours * 3600 + minutes * 60);
-    let shown = if seconds < 0 { '-' } else { '+' };
-    Some(Found {
-        name: format!("{shown}{hours:02}:{minutes:02}"),
-        tz: Arc::new(TimeZone::fixed(seconds).ok()?),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,7 +245,7 @@ mod tests {
 
     /// Milliseconds of a UTC date and time.
     fn utc(days_since_epoch: i64, hours: i64, minutes: i64) -> i64 {
-        days_since_epoch * MS_PER_DAY + hours * 3_600_000 + minutes * 60_000
+        days_since_epoch * 86_400_000 + hours * 3_600_000 + minutes * 60_000
     }
 
     #[test]
@@ -340,13 +262,22 @@ mod tests {
         // 2024-03-10 02:30 local does not exist: it is 07:30 UTC (03:30
         // EDT), with the offset from before the skip.
         let skipped = utc(19792, 2, 30);
-        assert_eq!(local_to_utc_in(&zone, skipped), utc(19792, 7, 30));
+        assert_eq!(
+            local_to_utc(|ms| offset_in(&zone, ms), skipped),
+            utc(19792, 7, 30)
+        );
         // 2024-11-03 01:30 local happens twice: the earlier, EDT, is 05:30
         // UTC.
         let repeated = utc(20030, 1, 30);
-        assert_eq!(local_to_utc_in(&zone, repeated), utc(20030, 5, 30));
+        assert_eq!(
+            local_to_utc(|ms| offset_in(&zone, ms), repeated),
+            utc(20030, 5, 30)
+        );
         // An ordinary time.
-        assert_eq!(local_to_utc_in(&zone, utc(19737, 9, 0)), utc(19737, 14, 0));
+        assert_eq!(
+            local_to_utc(|ms| offset_in(&zone, ms), utc(19737, 9, 0)),
+            utc(19737, 14, 0)
+        );
     }
 
     #[test]
@@ -372,7 +303,7 @@ mod tests {
     fn utc_is_the_fallback() {
         let zone = TimeZone::utc();
         assert_eq!(offset_in(&zone, 0), 0);
-        assert_eq!(local_to_utc_in(&zone, 12345), 12345);
+        assert_eq!(local_to_utc(|ms| offset_in(&zone, ms), 12345), 12345);
     }
 
     /// A directory that is no zone database, for a machine without one.
@@ -389,7 +320,7 @@ mod tests {
 
     #[test]
     fn offsets_and_utc_need_no_database() {
-        for (name, shown, hours_east) in [
+        for (name, shown, minutes_east) in [
             ("UTC", "UTC", 0),
             ("utc", "UTC", 0),
             ("Etc/GMT", "UTC", 0),
@@ -400,12 +331,14 @@ mod tests {
             ("-00:00", "+00:00", 0),
             ("+23:59", "+23:59", 23 * 60 + 59),
         ] {
-            let found = fixed(name).unwrap_or_else(|| panic!("{name}"));
-            assert_eq!(found.name, shown, "{name}");
-            assert_eq!(offset_of(&found, 0), hours_east * 60_000, "{name}");
+            let (found, seconds) = fixed_offset(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!((&*found, seconds), (shown, minutes_east * 60), "{name}");
+            let zone = load(name).unwrap_or_else(|_| panic!("{name}"));
+            assert_eq!(zone.name, shown, "{name}");
+            assert_eq!(offset_of(&zone, 0), i64::from(seconds) * 1000, "{name}");
         }
         for name in ["+7", "+24:00", "+07:60", "+07:00:00", "07:00", "+07-00"] {
-            assert!(fixed(name).is_none(), "{name}");
+            assert!(fixed_offset(name).is_none(), "{name}");
         }
     }
 

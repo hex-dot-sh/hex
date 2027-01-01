@@ -240,6 +240,19 @@ fn expand_in(
                 });
                 call.push(quote!(#binding));
             }
+            Abi::Callback => {
+                // Kept before the call leaves this task's stack.
+                let ty = &*typed.ty;
+                let code = format_ident!("__hex_call{index}");
+                c_args.push(quote!(#code: u64));
+                let keep = quote! {
+                    let #binding = unsafe { <#ty>::from_abi(#name, #code) };
+                };
+                binds.push(keep.clone());
+                raw_lets.push(keep);
+                call.push(quote!(#binding));
+            }
+            Abi::Unit => unreachable!("`()` is no parameter"),
             Abi::Scalar => {
                 let ty = &*typed.ty;
                 binds.push(quote! {
@@ -254,18 +267,20 @@ fn expand_in(
         }
     }
     let (c_ret, ret_ty, ret_abi) = match &func.sig.output {
-        syn::ReturnType::Default => {
-            return Err(syn::Error::new_spanned(
-                &func.sig,
-                "write a return type Hex can hold, such as `String`, `Vec<u8>`, or `i32`",
-            ));
-        }
+        syn::ReturnType::Default => (quote!(()), None, Abi::Unit),
         syn::ReturnType::Type(_, ty) => {
             let abi = classify(ty, Place::Return)?;
-            (c_type(ty, abi), ty, abi)
+            (c_type(ty, abi), Some(ty), abi)
         }
     };
-    let wide = is_wide(ret_ty)
+    let run = match ret_abi {
+        Abi::Unit => quote!(#fn_name(#(#call),*)),
+        _ => quote! {{
+            let __hex_result = #fn_name(#(#call),*);
+            <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
+        }},
+    };
+    let wide = ret_ty.is_some_and(|ty| is_wide(ty))
         || func
             .sig
             .inputs
@@ -275,22 +290,23 @@ fn expand_in(
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
             quote!(unsafe { ::hex_ffi::placeholder() })
         }
-        Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
+        Abi::Unit => quote!(()),
+        Abi::Callback | Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
     };
-    let elsewhere = match runs {
+    // Both hand the call to a worker, and wait for it.
+    let guard = match runs {
         Runs::Here => None,
-        Runs::Blocking => Some(quote!(::hex_ffi::guard_blocking)),
-        Runs::MainThread => Some(quote!(::hex_ffi::guard_main_thread)),
+        Runs::Blocking => Some(quote!(guard_blocking)),
+        Runs::Main => Some(quote!(guard_main)),
     };
-    let body = if let Some(guard) = elsewhere {
+    let body = if let Some(guard) = guard {
         quote! {
             #(#raw_lets)*
             let mut __hex_slot = std::mem::MaybeUninit::<#c_ret>::uninit();
             let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
-            let __hex_panicked = #guard(move || {
+            let __hex_panicked = ::hex_ffi::#guard(move || {
                 #(#blocking_binds)*
-                let __hex_result = #fn_name(#(#call),*);
-                let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
+                let __hex_abi = #run;
                 unsafe { (__hex_slot_ptr as *mut #c_ret).write(__hex_abi) };
             });
             if __hex_panicked {
@@ -303,8 +319,7 @@ fn expand_in(
         quote! {
             match ::hex_ffi::guard(|| {
                 #(#binds)*
-                let __hex_result = #fn_name(#(#call),*);
-                <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
+                #run
             }) {
                 Some(value) => value,
                 None => #fallback,
@@ -345,14 +360,14 @@ fn is_wide(ty: &syn::Type) -> bool {
         .is_some_and(|seg| seg.ident == "i128" || seg.ident == "u128"))
 }
 
-/// Where an exported function runs.
+/// Where the call of an exported function runs.
 enum Runs {
     /// On the thread and the stack of the calling task.
     Here,
     /// On the stack of the worker thread, while the task waits.
     Blocking,
     /// On the main thread of the program, while the task waits.
-    MainThread,
+    Main,
 }
 
 fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<Runs> {
@@ -363,13 +378,13 @@ fn check_attr(attr: proc_macro2::TokenStream) -> syn::Result<Runs> {
         if ident == "blocking" {
             return Ok(Runs::Blocking);
         }
-        if ident == "main_thread" {
-            return Ok(Runs::MainThread);
+        if ident == "main" {
+            return Ok(Runs::Main);
         }
     }
     Err(syn::Error::new(
         Span::call_site(),
-        "write `#[export]`, `#[export(blocking)]`, or `#[export(main_thread)]`",
+        "write `#[export]`, `#[export(blocking)]` or `#[export(main)]`",
     ))
 }
 
@@ -429,6 +444,10 @@ enum Abi {
     Bytes,
     /// `&T` for an `#[opaque]` type `T`, borrowed for the call (D79).
     Borrow,
+    /// `Callback<T>`: a closure, and what calls it (WA9).
+    Callback,
+    /// `()`, only as a result.
+    Unit,
     Scalar,
 }
 
@@ -448,6 +467,8 @@ fn ty_span(ty: &syn::Type) -> Span {
 fn c_type(ty: &syn::Type, abi: Abi) -> proc_macro2::TokenStream {
     match abi {
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => quote!(*mut ::hex_ffi::Header),
+        Abi::Callback => quote!(*mut ::hex_ffi::Header),
+        Abi::Unit => quote!(()),
         Abi::Scalar => quote!(#ty),
     }
 }
@@ -457,7 +478,14 @@ fn classify(ty: &syn::Type, place: Place) -> syn::Result<Abi> {
         syn::Type::Paren(inner) => classify(&inner.elem, place),
         syn::Type::Group(inner) => classify(&inner.elem, place),
         syn::Type::Reference(refer) => classify_ref(refer, place),
-        syn::Type::Path(path) => classify_path(path),
+        syn::Type::Path(path) => classify_path(path, place),
+        syn::Type::Tuple(tuple) if tuple.elems.is_empty() => match place {
+            Place::Return => Ok(Abi::Unit),
+            Place::Param | Place::Nested => Err(syn::Error::new_spanned(
+                ty,
+                "`()` is only a result, on its own",
+            )),
+        },
         _ => Err(unsupported(ty)),
     }
 }
@@ -523,7 +551,7 @@ fn classify_ref(refer: &syn::TypeReference, place: Place) -> syn::Result<Abi> {
     }
 }
 
-fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
+fn classify_path(path: &syn::TypePath, place: Place) -> syn::Result<Abi> {
     if path.qself.is_some() {
         return Err(unsupported(path));
     }
@@ -532,7 +560,7 @@ fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
     };
     match seg.ident.to_string().as_str() {
         "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
-        | "f64" => {
+        | "f64" | "bool" => {
             no_args(seg)?;
             Ok(Abi::Scalar)
         }
@@ -563,7 +591,25 @@ fn classify_path(path: &syn::TypePath) -> syn::Result<Abi> {
             classify(err, Place::Nested)?;
             Ok(Abi::Object)
         }
-        "bool" | "char" | "isize" | "usize" => Err(unsupported(seg)),
+        // A type of the crate's own may have this name, but no arguments.
+        "Callback" if !seg.arguments.is_none() => {
+            let [inner] = one(seg, "`Callback` takes one type, such as `Callback<String>`")?;
+            if let syn::Type::Tuple(_) = strip(inner) {
+                return Err(syn::Error::new_spanned(
+                    inner,
+                    "a `Callback` has one argument; put several in a `#[record]`",
+                ));
+            }
+            classify(inner, Place::Nested)?;
+            match place {
+                Place::Param => Ok(Abi::Callback),
+                Place::Return | Place::Nested => Err(syn::Error::new_spanned(
+                    seg,
+                    "a `Callback` is only a parameter, on its own",
+                )),
+            }
+        }
+        "char" | "isize" | "usize" => Err(unsupported(seg)),
         // A `#[record]`, `#[variant]`, or `#[opaque]` type. It implements
         // `HexValue`; a missing impl is reported when this crate is compiled.
         _ => {
@@ -656,7 +702,8 @@ fn unsupported(tokens: impl quote::ToTokens) -> syn::Error {
     syn::Error::new_spanned(
         tokens,
         "this type cannot cross the bridge. Use `String`, `&str` (only as a parameter), \
-         `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number \
+         `Vec<T>`, `Option<T>`, `Result<T, E>`, `Callback<T>` (only as a parameter), `bool`, \
+         or a number \
          (`i8`, `i16`, `i32`, `i64`, `i128`, `u8`, `u16`, `u32`, `u64`, `u128`, `f32`, `f64`)",
     )
 }
@@ -725,6 +772,7 @@ mod tests {
         "#;
         let ready = "pub fn ready() -> i32 { 1 }";
         let hold = "pub fn hold() -> i64 { 1 }";
+        let listen = "pub fn listen(on: bool, each: Callback<String>) {}";
         let wide = "pub fn double(n: i128) -> i128 { n * 2 }";
         let mut out = String::new();
         for (attr, item) in [
@@ -734,7 +782,9 @@ mod tests {
             ("", nested),
             ("", ready),
             ("blocking", hold),
-            ("main_thread", hold),
+            ("", listen),
+            ("blocking", listen),
+            ("main", hold),
             ("", wide),
         ] {
             out.push_str(&expand(attr, item).unwrap());
@@ -769,14 +819,30 @@ mod tests {
         let cases = [
             ("private", "", "fn f(n: i32) -> i32 { n }"),
             ("generic", "", "pub fn f<T>(value: T) -> T { value }"),
-            ("unit", "", "pub fn f(n: i32) { let _ = n; }"),
+            ("unit argument", "", "pub fn f(n: ()) -> i32 { 1 }"),
+            ("unit inside", "", "pub fn f() -> Option<()> { None }"),
+            (
+                "callback back",
+                "",
+                "pub fn f() -> Callback<i32> { todo!() }",
+            ),
+            (
+                "callback inside",
+                "",
+                "pub fn f(all: Vec<Callback<i32>>) {}",
+            ),
+            (
+                "callback of two",
+                "",
+                "pub fn f(done: Callback<(i32, i32)>) {}",
+            ),
             ("reference", "", "pub fn f(title: &str) -> &str { title }"),
             (
                 "nested reference",
                 "",
                 "pub fn f(parts: Vec<&str>) -> i32 { 0 }",
             ),
-            ("bool", "", "pub fn f(value: bool) -> bool { value }"),
+            ("char", "", "pub fn f(value: char) -> bool { true }"),
             ("arguments", "name = \"x\"", "pub fn f(n: i32) -> i32 { n }"),
         ];
         let mut out = String::new();

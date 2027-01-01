@@ -1187,7 +1187,7 @@ fn head_of(
     }
     out.push_str(&format!(
         "date: {}\r\n",
-        crate::clock::http_date(crate::clock::hex_time_wall())
+        crate::calendar::http_date(crate::clock::hex_time_wall())
     ));
     // RFC 9110 §8.6: no length on a 204 or 304, which have no body.
     if !bodiless(status) {

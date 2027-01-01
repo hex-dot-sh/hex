@@ -421,12 +421,12 @@ impl Builder<'_, '_> {
         let mut named: Vec<DefId> = Vec::new();
         for row in &rows {
             if let Some(ctor) = ctor_of(self, row.pats[column]) {
-                if !named.contains(&ctor) {
+                if !named.contains(&ctor) && self.cx.is_possible(ctor) {
                     named.push(ctor);
                 }
             }
         }
-        let all = self.cx.constructors(&occ.ty);
+        let all = self.cx.possible_constructors(&occ.ty);
         let complete = all.iter().all(|c| named.contains(c));
         let tag = self.tag_of(occ.var, &occ.ty, occ_span());
         self.constructor_chain(&occs, &rows, column, &named, complete, tag, exits);
@@ -774,8 +774,23 @@ impl Builder<'_, '_> {
 }
 
 impl super::Lowerer<'_> {
-    /// Every constructor of the variant type `ty`, in order.
+    /// Every constructor of the variant type `ty`, in order, for code that
+    /// may build any of them, as a reader of JSON does ([`super::unbuilt`]).
     pub(super) fn constructors(&self, ty: &Type) -> Vec<DefId> {
+        let all = self.declared_constructors(ty);
+        self.built.borrow_mut().extend(&all);
+        all
+    }
+
+    /// Those of [`Self::constructors`] that a value of `ty` can have, for
+    /// code that only looks at one.
+    pub(super) fn possible_constructors(&self, ty: &Type) -> Vec<DefId> {
+        let mut all = self.declared_constructors(ty);
+        all.retain(|ctor| self.is_possible(*ctor));
+        all
+    }
+
+    fn declared_constructors(&self, ty: &Type) -> Vec<DefId> {
         match self.unfold(ty) {
             Type::Con(TyCon::Option, _) => self.prelude_ctors(&["None", "Some"]),
             Type::Con(TyCon::Result, _) => self.prelude_ctors(&["Ok", "Error"]),

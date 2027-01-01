@@ -23,7 +23,6 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::{I64, U64};
 use super::{slots, Builder, Lowerer};
-use crate::backend::element_size;
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 const I32: Ty = Ty::Int {
@@ -226,7 +225,10 @@ impl Builder<'_, '_> {
     pub(super) fn array_of(&mut self, element: &Type, values: Vec<VarId>, at: Span) -> VarId {
         let stored = self.cx.ty(element, at);
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
-        let size = self.let_(U64, Value::Const(Const::Int(element_size(stored).into())));
+        let size = self.let_(
+            U64,
+            Value::Const(Const::Int(self.cx.element_size(stored).into())),
+        );
         let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
         let array = self.let_(
             Ty::Obj,

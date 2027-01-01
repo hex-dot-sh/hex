@@ -1,0 +1,40 @@
+---
+source: crates/hex-cli/tests/browser.rs
+expression: errors
+---
+# ap = 
+error: the workspace has no member `ap`
+  --> <dir>/server/hex.toml:10:1
+   |
+10 | ap = "public/js"
+   | ^^
+   |
+   = help: did you mean `app`?
+
+hex: could not read `hex.toml` (1 error)
+
+# shop = 
+error: the workspace has no member `shop`
+  --> <dir>/server/hex.toml:10:1
+   |
+10 | shop = "public/js"
+   | ^^^^
+   |
+   = help: name a member by its `[package].name`, or add its folder to `members` in the workspace's `hex.toml`
+
+hex: could not read `hex.toml` (1 error)
+
+# server = 
+error: `server` is this package itself
+  --> <dir>/server/hex.toml:10:1
+   |
+10 | server = "public/js"
+   | ^^^^^^
+   |
+   = help: a program for the browser is a member of its own; name that one
+
+hex: could not read `hex.toml` (1 error)
+
+# alone
+hex: `[browser]` of the package `server` names members of its workspace, and it is in none
+  = help: add a `hex.toml` in a folder above, with `[workspace]` and `members`, that lists this package and `app`

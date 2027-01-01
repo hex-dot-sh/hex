@@ -22,6 +22,7 @@ mod key;
 #[cfg(feature = "llvm")]
 pub mod llvm;
 pub mod lower;
+pub mod merge;
 pub mod once;
 pub mod parts;
 pub mod rc;
@@ -31,4 +32,4 @@ pub mod threads;
 pub mod unique;
 pub mod units;
 
-pub use lower::{lower, lower_release, lower_tests, lower_tests_with};
+pub use lower::{lower, lower_release, lower_release_for, lower_tests, lower_tests_with};

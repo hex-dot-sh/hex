@@ -11,30 +11,70 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hex_types::loader::DepRoot;
-use hex_types::manifest;
+use hex_types::manifest::{self, module_stem, NativeJs};
 use hex_types::native::{self, MARKER};
 
 use crate::cli;
-use hex_codegen::target::Target;
+use hex_codegen::target::{Os, Target};
 
-/// A native crate, ready to be linked.
-#[derive(Debug)]
-pub(crate) struct NativeLib {
+/// What a package with `[native]` gives to the programs that use it.
+pub(crate) struct Native {
     /// The folder of the crate.
     pub(crate) folder: PathBuf,
-    pub(crate) archive: PathBuf,
+    /// The static library to link.
+    pub(crate) lib: PathBuf,
     /// For the linker: the system libraries and frameworks the crate and
     /// what it depends on ask for, and where to look for them.
     pub(crate) flags: Vec<String>,
+    /// The functions of the crate that JavaScript calls (WA9): those it
+    /// writes with `#[no_mangle]`, named `<crate>_...`.
+    pub(crate) entries: Vec<String>,
+    /// The package's own JavaScript, for a program in the browser.
+    pub(crate) scripts: Vec<Script>,
+    /// `[native] memory`, in MB.
+    pub(crate) memory: Option<u32>,
 }
 
-/// What to link, one per native crate that built.
+/// A native crate that is built: [`Native::lib`] and [`Native::flags`].
+struct Built {
+    lib: PathBuf,
+    flags: Vec<String>,
+}
+
+/// A file of `[native] js` of a package.
+pub(crate) struct Script {
+    pub(crate) package: String,
+    /// What its functions are imported from: `ui` for the first, and
+    /// `ui.lists` for `lists.js` after it (D416).
+    pub(crate) module: String,
+    pub(crate) path: PathBuf,
+    /// It is of a list, of which a program has only what it calls.
+    pub(crate) listed: bool,
+}
+
+/// The files that `js` of the package `package`, which is in `dir`, names.
+fn scripts_of(package: &str, dir: &Path, js: Option<&NativeJs>) -> Vec<Script> {
+    let files = js.iter().flat_map(|js| js.files()).enumerate();
+    files
+        .map(|(i, file)| Script {
+            package: package.to_string(),
+            module: match i {
+                0 => package.to_string(),
+                _ => format!("{package}.{}", module_stem(file)),
+            },
+            path: dir.join(file),
+            listed: matches!(js, Some(NativeJs::List(_))),
+        })
+        .collect()
+}
+
+/// What to link and to load, of each native crate that built.
 pub(crate) fn prepare(
     package_dir: &Path,
     deps: &[DepRoot],
     release: bool,
     target: Target,
-) -> Result<Vec<NativeLib>, String> {
+) -> Result<Vec<Native>, String> {
     let mut libs = Vec::new();
     libs.extend(prepare_one(package_dir, release, target)?);
     for dep in deps {
@@ -65,13 +105,17 @@ struct NativeCrate {
     dir: PathBuf,
     manifest: PathBuf,
     bindings: String,
+    entries: Vec<String>,
+    scripts: Vec<Script>,
+    memory: Option<u32>,
 }
 
 impl NativeCrate {
     /// The crate of the package in `package_dir`, if it has one; without
     /// one, bindings written before are removed.
     fn read(package_dir: &Path) -> Result<Option<NativeCrate>, String> {
-        let Some(spec) = read_spec(package_dir)? else {
+        let parsed = read_manifest(package_dir)?;
+        let Some((spec, parsed)) = parsed.and_then(|m| Some((m.native.clone()?, m))) else {
             clear_generated(package_dir);
             return Ok(None);
         };
@@ -84,11 +128,16 @@ impl NativeCrate {
             ));
         }
         let symbol = native::package_symbol(&cargo_package_name(&manifest)?);
-        let bindings = bindings(&symbol, &scan_crate(&dir)?);
+        let scanned = scan_crate(&dir)?;
+        let mut entries = scanned.entries.clone();
+        entries.retain(|name| name.starts_with(&format!("{symbol}_")));
         Ok(Some(NativeCrate {
             dir,
             manifest,
-            bindings,
+            bindings: bindings(&symbol, &scanned),
+            entries,
+            scripts: scripts_of(&parsed.name, package_dir, parsed.native_js.as_ref()),
+            memory: parsed.native_memory,
         }))
     }
 
@@ -111,6 +160,21 @@ pub(crate) fn crate_dirs(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
     dirs
 }
 
+/// The JavaScript that the package and its dependencies bring to a browser,
+/// for `hex dev` to watch.
+pub(crate) fn scripts(package_dir: &Path, deps: &[DepRoot]) -> Vec<PathBuf> {
+    let dirs = deps.iter().filter_map(|dep| dep.src.parent());
+    (std::iter::once(package_dir).chain(dirs))
+        .filter_map(|dir| Some((dir, read_manifest(dir).ok()??.native_js?)))
+        .flat_map(|(dir, js)| {
+            js.files()
+                .iter()
+                .map(|file| dir.join(file))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 fn crate_dir(package_dir: &Path) -> Option<PathBuf> {
     let spec = read_spec(package_dir).ok().flatten()?;
     Some(package_dir.join(spec))
@@ -120,13 +184,21 @@ fn prepare_one(
     package_dir: &Path,
     release: bool,
     target: Target,
-) -> Result<Option<NativeLib>, String> {
+) -> Result<Option<Native>, String> {
     let Some(found) = NativeCrate::read(package_dir)? else {
         return Ok(None);
     };
     let crate_dir = &found.dir;
-    let lib = match prebuilt(crate_dir, target) {
-        Ok(lib) => lib,
+    let missing = found.scripts.iter().find(|script| !script.path.is_file());
+    if let (Os::Browser, Some(script)) = (target.os, missing) {
+        return Err(format!(
+            "`js` in `[native]` of the package `{}` names `{}`, which is no file",
+            script.package,
+            script.path.display()
+        ));
+    }
+    let built = match prebuilt(crate_dir, target) {
+        Ok(built) => built,
         Err(why) if in_path("cargo").is_none() => {
             return Err(format!(
                 "the native crate `{}` {why}, and `cargo` is not installed to build it \
@@ -154,7 +226,14 @@ fn prepare_one(
         }
     };
     found.write(package_dir)?;
-    Ok(Some(lib))
+    Ok(Some(Native {
+        folder: found.dir,
+        lib: built.lib,
+        flags: built.flags,
+        entries: found.entries,
+        scripts: found.scripts,
+        memory: found.memory,
+    }))
 }
 
 /// Where a native crate keeps its prebuilt libraries (D89, D128):
@@ -167,7 +246,7 @@ const PREBUILT_FLAGS: &str = "link.txt";
 
 /// The prebuilt library of the crate in `crate_dir` for `target`, when it
 /// has one built by this `hex`; otherwise why not.
-fn prebuilt(crate_dir: &Path, target: Target) -> Result<NativeLib, String> {
+fn prebuilt(crate_dir: &Path, target: Target) -> Result<Built, String> {
     let dir = crate_dir.join(PREBUILT);
     let name = target.prebuilt_name();
     let Ok(info) = std::fs::read_to_string(dir.join("hex.toml")) else {
@@ -188,9 +267,8 @@ fn prebuilt(crate_dir: &Path, target: Target) -> Result<NativeLib, String> {
     if lib.is_file() {
         // Not there when the crate asks for no library.
         let flags = std::fs::read_to_string(dir.join(name).join(PREBUILT_FLAGS));
-        return Ok(NativeLib {
-            folder: crate_dir.to_path_buf(),
-            archive: lib,
+        return Ok(Built {
+            lib,
             flags: flags.map_or_else(|_| Vec::new(), |f| f.lines().map(String::from).collect()),
         });
     }
@@ -248,21 +326,21 @@ pub(crate) fn build_prebuilt(
         // Not with link-time optimization: that merges the crate's copy of
         // Rust's standard library into one object, whose symbols then
         // clash with the runtime's on Linux.
-        let lib = cargo_staticlib(&manifest_path, true, target, false)?;
+        let built = cargo_staticlib(&manifest_path, true, target, false)?;
         let rel = format!("{root}/{name}/lib.a");
         let dest = stage.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap_or(stage)).map_err(|e| cli::io_text(&e))?;
-        std::fs::copy(&lib.archive, &dest).map_err(|e| {
+        std::fs::copy(&built.lib, &dest).map_err(|e| {
             format!(
                 "cannot copy `{}`: {}",
-                lib.archive.display(),
+                built.lib.display(),
                 cli::io_text(&e)
             )
         })?;
         files.push(rel);
         // Where the libraries are on this machine says nothing about
         // another one.
-        let flags: Vec<&str> = lib
+        let flags: Vec<&str> = built
             .flags
             .iter()
             .map(String::as_str)
@@ -288,6 +366,10 @@ pub(crate) fn build_prebuilt(
 }
 
 fn read_spec(dir: &Path) -> Result<Option<String>, String> {
+    Ok(read_manifest(dir)?.and_then(|parsed| parsed.native))
+}
+
+pub(crate) fn read_manifest(dir: &Path) -> Result<Option<manifest::Parsed>, String> {
     let path = dir.join("hex.toml");
     if !path.is_file() {
         return Ok(None);
@@ -295,7 +377,7 @@ fn read_spec(dir: &Path) -> Result<Option<String>, String> {
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read `{}`: {}", path.display(), cli::io_text(&e)))?;
     match manifest::parse_dependency(&text) {
-        Ok(parsed) => Ok(parsed.native),
+        Ok(parsed) => Ok(Some(parsed)),
         Err(diagnostics) => Err(diagnostics
             .first()
             .map(|d| format!("`{}`: {}", path.display(), d.message))
@@ -376,6 +458,8 @@ struct Export {
 struct Scanned {
     types: Vec<String>,
     exports: Vec<Export>,
+    /// The functions with `#[no_mangle]`.
+    entries: Vec<String>,
 }
 
 fn scan_crate(dir: &Path) -> Result<Scanned, String> {
@@ -395,7 +479,9 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     }
     let known = resolve_types(&raw_types)?;
     let mut exports = Vec::new();
+    let mut entries = Vec::new();
     for (file, clean) in &texts {
+        entries.extend(scan_entries(clean));
         exports.extend(scan_exports(file, clean, &known.names)?);
     }
     let mut seen: Vec<&Export> = Vec::new();
@@ -412,7 +498,24 @@ fn scan_crate(dir: &Path) -> Result<Scanned, String> {
     Ok(Scanned {
         types: known.lines,
         exports,
+        entries,
     })
+}
+
+/// The names of the functions with `#[no_mangle]` in a Rust source.
+fn scan_entries(clean: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for token in ["#[no_mangle]", "#[unsafe(no_mangle)]"] {
+        for (at, _) in clean.match_indices(token) {
+            let header = &clean[skip_ws_and_attrs(clean, at + token.len())..];
+            let end = header.find(['(', '{', ';']).unwrap_or(header.len());
+            let words: Vec<&str> = header[..end].split_whitespace().collect();
+            if let [.., "fn", name] = words[..] {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 fn walk_rs(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -801,7 +904,7 @@ fn scan_exports(
     let mut exports = Vec::new();
     let mut offset = 0usize;
     while let Some(abs) = find_plain_export(clean, offset) {
-        let after = abs + export_at(&clean[abs..]).map_or(0, str::len);
+        let after = abs + export_at(&clean[abs..]).expect("found above").len();
         if cfg_test_on_item(clean, abs) {
             offset = after;
             continue;
@@ -809,20 +912,20 @@ fn scan_exports(
         let header = skip_ws_and_attrs(clean, after);
         let parsed = parse_fn(clean, header)
             .map_err(|message| format!("`{}`: {message}", display_at(path, clean, abs)))?;
-        let ret = hex_type_known(&parsed.ret, known).map_err(|message| {
+        let cannot = |message: String| {
             format!(
-                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
+                "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, \
+                 `Option<T>`, `Result<T, E>`, `Callback<T>` as a parameter, `bool`, or a number",
                 display_at(path, clean, parsed.name_at)
             )
-        })?;
+        };
+        let ret = match parsed.ret.as_str() {
+            "()" => "unit".to_string(),
+            ty => hex_type_known(ty, known).map_err(cannot)?,
+        };
         let mut params = Vec::new();
         for ty in &parsed.params {
-            params.push(hex_type_known(ty, known).map_err(|message| {
-                format!(
-                    "`{}` cannot cross the bridge ({message}); use `String`, `&str`, `Vec<T>`, `Option<T>`, `Result<T, E>`, or a number",
-                    display_at(path, clean, parsed.name_at)
-                )
-            })?);
+            params.push(hex_param(ty, known).map_err(cannot)?);
         }
         let hex_name = native::camel(&parsed.name);
         if hex_syntax::TokenKind::keyword(&hex_name).is_some() {
@@ -844,33 +947,29 @@ fn scan_exports(
     let mut at = 0;
     while let Some(found) = clean[at..].find("#[export(") {
         let abs = at + found;
-        let Some(form) = export_at(&clean[abs..]) else {
+        let Some(attr) = export_at(&clean[abs..]) else {
             return Err(format!(
-                "`{}`: write `#[export]`, `#[export(blocking)]`, or `#[export(main_thread)]`",
+                "`{}`: write `#[export]`, `#[export(blocking)]` or `#[export(main)]`",
                 display_at(path, clean, abs)
             ));
         };
-        at = abs + form.len();
+        at = abs + attr.len();
     }
     Ok(exports)
 }
 
-/// The forms of `#[export]`. None is a prefix of another, as each ends in
-/// its bracket.
-const EXPORTS: [&str; 3] = ["#[export]", "#[export(blocking)]", "#[export(main_thread)]"];
+/// The ways to export a function (reference §13).
+const EXPORTS: [&str; 3] = ["#[export]", "#[export(blocking)]", "#[export(main)]"];
 
-/// The form of `#[export]` that `text` starts with.
+/// The attribute `text` starts with, if it exports.
 fn export_at(text: &str) -> Option<&'static str> {
-    EXPORTS.into_iter().find(|form| text.starts_with(form))
+    EXPORTS.into_iter().find(|attr| text.starts_with(attr))
 }
 
 fn find_plain_export(text: &str, from: usize) -> Option<usize> {
     let rest = &text[from..];
-    EXPORTS
-        .iter()
-        .filter_map(|form| rest.find(form))
-        .min()
-        .map(|at| from + at)
+    let first = EXPORTS.iter().filter_map(|attr| rest.find(attr)).min();
+    first.map(|at| from + at)
 }
 
 fn display_at(path: &Path, text: &str, index: usize) -> String {
@@ -939,9 +1038,13 @@ fn parse_fn(text: &str, mut i: usize) -> Result<FnHeader, String> {
         ));
     }
     if !text[i..].starts_with("->") {
-        return Err(format!(
-            "`{name}` needs a return type, such as `-> String` or `-> i32`"
-        ));
+        return Ok(FnHeader {
+            name,
+            name_at,
+            params,
+            ret: "()".to_string(),
+            end: i,
+        });
     }
     i = skip_ws(text, i + 2);
     let ret_start = i;
@@ -985,6 +1088,17 @@ fn split_params(list: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 fn hex_type(ty: &str) -> Result<String, String> {
     hex_type_known(ty, &HashMap::new())
+}
+
+/// The Hex type of a parameter: a `Callback<T>` is a function there, and
+/// nowhere else.
+fn hex_param(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
+    match path_type(ty) {
+        ("Callback", argument) if !argument.is_empty() => {
+            Ok(format!("({} => unit)", hex_type_known(argument, known)?))
+        }
+        _ => hex_type_known(ty, known),
+    }
 }
 
 fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, String> {
@@ -1036,7 +1150,8 @@ fn hex_type_known(ty: &str, known: &HashMap<String, String>) -> Result<String, S
             let args = hex_args(2)?;
             format!("result<{}, {}>", args[0], args[1])
         }
-        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
+        "bool" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
+        | "f32"
             if args.is_empty() =>
         {
             name.to_string()
@@ -1205,7 +1320,7 @@ fn cargo_staticlib(
     release: bool,
     target: Target,
     locked: bool,
-) -> Result<NativeLib, String> {
+) -> Result<Built, String> {
     let Some(cargo) = in_path("cargo") else {
         return Err(format!(
             "cannot run `cargo` to build `{}`; install the Rust toolchain",
@@ -1277,15 +1392,14 @@ fn cargo_staticlib(
             manifest.parent().unwrap_or(manifest).display()
         ));
     }
-    let archive = staticlib_path(&stdout).ok_or_else(|| {
+    let lib = staticlib_path(&stdout).ok_or_else(|| {
         format!(
             "cargo built `{}` but did not report a static library",
             manifest.display()
         )
     })?;
-    Ok(NativeLib {
-        folder: manifest.parent().unwrap_or(manifest).to_path_buf(),
-        archive,
+    Ok(Built {
+        lib,
         flags: link_flags(&stdout),
     })
 }
@@ -1744,7 +1858,23 @@ mod tests {
         assert_eq!(hex_type("Option<i32>").unwrap(), "option<i32>");
         assert_eq!(hex_type("f64").unwrap(), "float");
         assert_eq!(hex_type("std::string::String").unwrap(), "string");
-        assert!(hex_type("bool").is_err());
+        assert_eq!(hex_type("bool").unwrap(), "bool");
+        assert!(hex_type("char").is_err());
+        let parameter = |ty| hex_param(ty, &HashMap::new());
+        assert_eq!(
+            parameter("hex_ffi::Callback<Vec<u8>>").unwrap(),
+            "(array<u8> => unit)"
+        );
+        assert!(parameter("Callback<()>").is_err());
+        assert!(hex_type("Callback<bool>").is_err());
+        assert_eq!(
+            scan_entries(
+                "#[no_mangle]\npub extern \"C\" fn ui_event(n: usize) {}\n\
+                 #[unsafe(no_mangle)]\n#[inline(never)]\nextern \"C\" fn ui_b() {}\n\
+                 fn ui_c() {}\n#[no_mangle]\nstatic UI: u8 = 0;"
+            ),
+            ["ui_event", "ui_b"]
+        );
 
         let src = r#"
             /// docs

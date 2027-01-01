@@ -220,6 +220,26 @@ fn app_section_says_what_the_app_is() {
 }
 
 #[test]
+fn browser_section_names_members_and_folders() {
+    // D396. What is wrong with the members is told only by a build.
+    let head = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[browser]\n";
+    let mut errors = String::new();
+    for (name, rest) in [
+        ("e-browser-bare", "app = public\n"),
+        (
+            "e-browser-up",
+            "app = \"../public\"\nshop = \"/srv\"\nbar = \"\"\n",
+        ),
+        ("e-browser-twice", "app = \"a\"\napp = \"b\"\n"),
+        ("e-browser-dup", "app = \"a\"\n\n[browser]\n"),
+    ] {
+        let toml = format!("{head}{rest}");
+        errors.push_str(&format!("# {name}\n{}\n", manifest_error(name, &toml)));
+    }
+    insta::assert_snapshot!(errors);
+}
+
+#[test]
 fn unknown_language_version() {
     insta::assert_snapshot!(manifest_error(
         "e-version",
@@ -415,7 +435,9 @@ fn every_problem_is_reported() {
          \"acme/postgres\" = \"2.3\"\n\
          \n\
          [native]\n\
-         extra = \"no\"\n"
+         extra = \"no\"\n\
+         js = \"../page.js\"\n\
+         memory = \"128\"\n"
     ));
 }
 
@@ -2309,7 +2331,7 @@ fn native_build_errors_name_the_crate() {
     write_native_crate(
         &app.join("native"),
         "native",
-        "use hex_ffi::export;\n\n#[export]\npub fn flag(value: bool) -> bool { value }\n",
+        "use hex_ffi::export;\n\n#[export]\npub fn flag(value: char) -> bool { true }\n",
     );
     std::fs::write(
         app.join("hex.toml"),
@@ -2325,7 +2347,7 @@ fn native_build_errors_name_the_crate() {
     let stderr = String::from_utf8_lossy(&bad.stderr);
     assert!(!bad.status.success(), "{stderr}");
     assert!(
-        stderr.contains("cannot cross the bridge") && stderr.contains("bool"),
+        stderr.contains("cannot cross the bridge (`char`)"),
         "{stderr}"
     );
 
@@ -2415,7 +2437,7 @@ fn dev_watches_the_native_crate() {
 
 #[test]
 fn a_native_crate_brings_the_libraries_it_links() {
-    // D418: a static library does not hold the libraries its crate links,
+    // D490: a static library does not hold the libraries its crate links,
     // and `hex build` asks cargo for them: one in a folder only the build
     // script knows, and on macOS a framework.
     runtime();
@@ -2688,6 +2710,86 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
 }
 
+#[test]
+fn rust_keeps_and_calls_hex_functions() {
+    // WA9: a `Callback<T>` outlives the arena its closure was made in, gets
+    // every kind of value, stays on its thread when the function waits, and
+    // carries a panic, a cancellation and a leak check through Rust.
+    runtime();
+    let root = TempDir::new("native-callback");
+    let app = root.path().join("app");
+    let lib = include_str!("testdata/callbacks/lib.rs");
+    write_native_crate(&app.join("native"), "native", lib);
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", include_str!("testdata/callbacks/main.hex"))],
+    );
+    let hex = || {
+        let mut hex = Command::new(env!("CARGO_BIN_EXE_hex"));
+        hex.arg("build")
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR");
+        hex.output().unwrap()
+    };
+    let built = hex();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let bindings = std::fs::read_to_string(app.join("src/native.hex")).unwrap();
+    for line in [
+        "pub let forgetAll: () => unit\n",
+        "pub let onRing: (string => unit) => unit\n",
+        "pub let stays: ((i64 => unit), i64) => bool\n",
+    ] {
+        assert!(bindings.contains(line), "{bindings}");
+    }
+    let elsewhere = "a `Callback` was called where no Hex task runs; call it on the thread of an \
+                     `#[export]` function, before that function returns";
+    // One worker too: another takes its place while a call waits.
+    for workers in ["1", "4"] {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .env("HEX_WORKERS", workers)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            format!(
+                "hello, Ana\na longer word, in an object, Ana\n2\n1.5\n\
+                 -170141183460469231731687303715884105728\ntrue\n\
+                 {{name: \"door\", at: 7}}\n[Some(1), None]\ntrue true 90\n\
+                 Error({{message: \"three\"}})\ntrue\n\
+                 Error({{message: \"{elsewhere}\"}})\nError(Timeout)\n0\n"
+            )
+        );
+    }
+
+    // Outside `Task.isolate` the panic is that of the program, with its
+    // place in the Hex function; and Rust may keep the function, so it
+    // cannot change a `let mut`.
+    let main = |body: &str| {
+        let text = format!(
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{body}\n  Ok()\n}}\n"
+        );
+        std::fs::write(app.join("src/main.hex"), text).unwrap();
+    };
+    main("  let _ = Native.stays(_ => panic(\"here\"), 1i64)");
+    assert!(hex().status.success());
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(ran.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "panic: here\n  at ./src/main.hex:2:29\n"
+    );
+    main("  let mut n = 0\n  Native.onRing(_ => { n = n + 1 })\n  Console.log(`${n}`)");
+    let built = hex();
+    assert!(!built.status.success());
+    insta::assert_snapshot!(String::from_utf8_lossy(&built.stderr));
+}
+
 /// A toolchain that `rustup` has here and that is not the one of this test.
 fn another_rust() -> Option<String> {
     let version = |toolchain: Option<&str>| {
@@ -2808,100 +2910,116 @@ fn a_native_crate_of_another_rust_links() {
 }
 
 #[test]
-fn main_thread_calls_are_on_the_main_thread() {
-    // D418: `#[export(main_thread)]` runs on the thread the program started
-    // on, whatever worker the task is on, while other tasks go on, and a
-    // panic there goes to the task that called.
+fn an_export_for_the_main_thread_runs_there() {
+    // D418: `#[export(main)]` runs on the main thread from every task, and
+    // the other tasks go on while it keeps that thread, as the loop of a
+    // window does: here until one of them has counted to 100.
     runtime();
-    let root = TempDir::new("native-main-thread");
+    let root = TempDir::new("native-main");
     let app = root.path().join("app");
     write_native_crate(
         &app.join("native"),
         "native",
         r#"
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 use hex_ffi::export;
 
+static COUNT: AtomicI64 = AtomicI64::new(0);
+
 #[cfg(target_os = "macos")]
-fn here() -> bool {
+fn is_main() -> bool {
     extern "C" {
         fn pthread_main_np() -> i32;
     }
     unsafe { pthread_main_np() == 1 }
 }
 
+// The main thread has the number of its process.
 #[cfg(target_os = "linux")]
-fn here() -> bool {
-    // The main thread has the number of the process.
-    std::fs::read_link("/proc/thread-self").unwrap().file_name().unwrap()
-        == std::process::id().to_string().as_str()
+fn is_main() -> bool {
+    std::fs::read_link("/proc/thread-self").is_ok_and(|path| {
+        path.file_name().and_then(|name| name.to_str()) == Some(&std::process::id().to_string())
+    })
 }
 
-#[export(main_thread)]
-pub fn frame(text: String) -> String {
-    format!("{text} {}", here())
+#[export(main)]
+pub fn here(name: &str) -> String {
+    format!("{name} {}", is_main())
 }
 
-#[export(main_thread)]
-pub fn boom() -> i32 {
-    panic!("no window")
+#[export]
+pub fn count() -> i64 {
+    COUNT.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+#[export(main)]
+pub fn show(until: i64) -> Result<i64, String> {
+    for _ in 0..20_000 {
+        if COUNT.load(Ordering::SeqCst) >= until {
+            return Ok(until);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Err("no other task ran".to_string())
+}
+
+#[export(main)]
+pub fn boom() {
+    panic!("no window");
 }
 "#,
     );
-    std::fs::create_dir_all(app.join("src")).unwrap();
-    std::fs::write(
-        app.join("hex.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("src/main.hex"),
-        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                r#"  let names = Array.fromInitializer(40, i => `${i}`)
+  let all = names->Task.map(name => Native.here(name))
+  Console.log(all == names->Array.map(name => `${name} true`))
   Task.scope(s => {
-    for _ in 1 to 8 {
-      s->Task.spawn(() => {
-        for _ in 1 to 200 {
-          if Native.frame("frame") != "frame true" {
-            Console.log("on another thread")
-          }
-          Task.sleep(~ms=0)
-        }
+    s->Task.spawn(() =>
+      for _ in 1 to 100 {
+        let _ = Native.count()
+        Task.sleep(~ms=1)
       })
-    }
+    Console.log(Native.show(100i64) == Ok(100i64))
   })
-  switch Task.isolate(() => { let _ = Native.boom() }) {
+  switch Task.isolate(() => Native.boom()) {
   | Ok(_) => Console.log("missed")
   | Error(caught) => Console.log(caught.message)
-  }
-  Console.log(Native.frame("after"))
-  Ok()
-}
-"#,
-    )
-    .unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("build")
-        .current_dir(&app)
-        .env_remove("CARGO_TARGET_DIR")
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
+  }"#,
+            ),
+        )],
     );
-    for workers in ["1", "2", "8"] {
-        let ran = Command::new(app.join("app"))
-            .env("HEX_WORKERS", workers)
-            .env("HEX_LEAK_CHECK", "1")
+    for args in [&["build"][..], &["build", "--release"][..]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
             .output()
             .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            "no window\nafter true\n",
-            "{workers} workers: {}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-        assert!(ran.status.success());
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        for workers in ["1", "2", "8"] {
+            let ran = Command::new(app.join("app"))
+                .env("HEX_LEAK_CHECK", "1")
+                .env("HEX_WORKERS", workers)
+                .output()
+                .unwrap();
+            assert!(
+                ran.status.success(),
+                "{args:?} with {workers} workers: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                "true\ntrue\nno window\n",
+                "{args:?} with {workers} workers"
+            );
+        }
     }
 }
 
@@ -4256,7 +4374,7 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         "{listed}"
     );
     assert!(listed.contains("native/prebuilt/hex.toml"), "{listed}");
-    // The libraries the crate asks for, without where they are here (D418).
+    // The libraries the crate asks for, without where they are here (D490).
     let flags = Command::new("tar")
         .arg("-xzOf")
         .arg(registry.join("test/greet/0.1.0.tar.gz"))

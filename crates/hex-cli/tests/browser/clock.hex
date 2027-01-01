@@ -1,0 +1,53 @@
+let show = (d: Date.t, name: string): unit =>
+  switch Date.toLocaleString(d, ~timeZone=name) {
+  | Ok(text) => Console.log(`${name}: ${text}`)
+  | Error(e) => Console.log(Date.message(e))
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  // Summer, winter, the hour that is there twice, before 1900, and far on.
+  // In zones whose old times every copy of the database gives alike.
+  for ms in [
+    1720000000000,
+    1704067200000,
+    1730611800000,
+    -3000000000000,
+    4102444800000,
+  ] {
+    let d = Date.fromTime(ms)
+    Console.log(
+      `${Date.toISOString(d)} ${Date.getHours(d)} ${Date.getTimezoneOffset(d)}`,
+    )
+    for name in [
+      "asia/jakarta",
+      "America/New_York",
+      "+0530",
+      "utc",
+      "Asia/Kathmandu",
+      "Europe/Paris",
+    ] { show(d, name) }
+  }
+  show(Date.fromTime(0), "Mars/Olympus")
+  // Hours that the clock skips, and that it has twice.
+  Console.log(
+    Date.toISOString(Date.local(2024, 2, ~day=10, ~hours=2, ~minutes=30)),
+  )
+  Console.log(
+    Date.toISOString(Date.local(2024, 10, ~day=3, ~hours=1, ~minutes=30)),
+  )
+  Console.log(
+    `${Duration.milliseconds(1500)} ${Date.fromString("2024-07-03T09:46:40Z")}`,
+  )
+  let start = Time.now()
+  let n = Crypto.randomInt(3, 9)
+  let now = Date.getTime(Date.make())
+  Console.log(
+    `${Time.since(start) < Duration.seconds(5)} ${now > 1735689600000}`,
+  )
+  Console.log(`${Bytes.length(Crypto.randomBytes(100000))} ${n >= 3 && n < 9}`)
+  Console.log(
+    `${String.length(Crypto.uuid())} ${Crypto.uuid() != Crypto.uuid()}`,
+  )
+  Log.info("two words", ~fields=[("a", "b c")])
+  Ok()
+}

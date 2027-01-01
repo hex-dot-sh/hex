@@ -1,4 +1,4 @@
-//! Calls on the main thread (`#[export(main_thread)]`).
+//! Calls on the main thread (`#[export(main)]`).
 //!
 //! macOS lets only the main thread of a program open windows and read their
 //! events, and a library that keeps state of a thread, as OpenGL does,
@@ -105,9 +105,9 @@ pub fn on_main_thread<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'stat
     };
     let calls = scheduler.main_calls();
     let waker = if can_park() { Waker::current() } else { None };
-    if waker.is_none() && calls.is_this_thread() {
+    if calls.is_this_thread() && (waker.is_none() || crate::task::pinned()) {
         // It would wait for itself.
-        return work();
+        return crate::blocking::blocking(work);
     }
     let reply = Arc::new(Reply {
         result: Mutex::new(None),
@@ -154,8 +154,35 @@ pub fn on_main_thread<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'stat
 /// `work` must be safe to call once with `ctx` on another thread, and `ctx`
 /// must stay alive until this function returns.
 #[no_mangle]
-pub unsafe extern "C" fn hex_on_main_thread(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) {
+pub unsafe extern "C" fn hex_on_main(work: unsafe extern "C" fn(*mut u8), ctx: *mut u8) {
     let ctx = ctx as usize;
     // SAFETY: as the caller promises.
     on_main_thread(move || unsafe { work(ctx as *mut u8) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread::current;
+
+    /// A Hex function that a crate calls holds its task to its thread, which
+    /// can be the main thread: that cannot go and serve the call then.
+    #[test]
+    fn a_task_held_to_the_main_thread_makes_its_calls_itself() {
+        let main = current().id();
+        crate::sched::run(1, move || {
+            let held = crate::task::Pinned::new();
+            assert_eq!(current().id(), main);
+            assert_eq!(on_main_thread(|| current().id()), main);
+            drop(held);
+            for _ in 0..3 {
+                assert_eq!(on_main_thread(|| current().id()), main);
+            }
+            // Held to another thread now, as the main thread has left.
+            let _held = crate::task::Pinned::new();
+            assert_ne!(current().id(), main);
+            assert_eq!(on_main_thread(|| current().id()), main);
+        })
+        .unwrap();
+    }
 }

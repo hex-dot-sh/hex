@@ -9,9 +9,10 @@
 //! module another name (`HexHttp = "hex/http"`, D138). `[build]` says what
 //! goes into the binary: `tzdata = true` adds the time zone database
 //! (T165, D107), and with `windows-console = false` a program for Windows
-//! opens no console window (D403). `[app]` says what the program is on a
-//! phone (D462). The scope `hex/` belongs to the compiler, so no dependency
-//! is in it (D136).
+//! opens no console window (D403). `[browser]` names the programs for the
+//! browser that are built with this package (D396). `[app]` says what the
+//! program is on a phone (D462). The scope `hex/` belongs to the compiler, so
+//! no dependency is in it (D136).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -123,17 +124,60 @@ pub struct Parsed {
     /// `[native] crate`, the Cargo package directory relative to this
     /// file, if the section is present (T108).
     pub native: Option<String>,
+    /// `[native] js`, the JavaScript of the package for programs in the
+    /// browser (WA9).
+    pub native_js: Option<NativeJs>,
+    /// `[native] memory`: how many MB of memory a program in the browser
+    /// can have at most (D405).
+    pub native_memory: Option<u32>,
     /// `[build] tzdata = true`: the binary carries a copy of the time zone
     /// database (T165, D107).
     pub tzdata: bool,
     /// `[build] windows-console = false`: a program for Windows opens no
     /// console window (D403).
     pub windowed: bool,
+    /// `[browser]`: the programs for the browser built with this one
+    /// (D396).
+    pub browser: Vec<BrowserDecl>,
     /// `[app]`, if the file has one (D462).
     pub app: Option<AppDecl>,
     /// `[scripts]`: the commands `hex run` runs by name, in the order of
     /// the file (D463). Empty from [`parse_dependency`].
     pub scripts: Vec<(String, String)>,
+}
+
+/// `[native] js`: files of the package, relative to its `hex.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeJs {
+    /// `"native/ui.js"`, which comes with every program.
+    One(String),
+    /// `["native/ui.js", "native/lists.js"]`: each comes with the programs
+    /// that call a function of it (D416). The first is the package's own.
+    List(Vec<String>),
+}
+
+impl NativeJs {
+    pub fn files(&self) -> &[String] {
+        match self {
+            NativeJs::One(file) => std::slice::from_ref(file),
+            NativeJs::List(files) => files,
+        }
+    }
+}
+
+/// The name of a file of `js`: `lists` of `native/lists.js`.
+pub fn module_stem(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.strip_suffix(".js").unwrap_or(name)
+}
+
+/// A `[browser]` line, `app = "public"`: the member `app` of the workspace,
+/// and the folder of this package that its program goes to (D396).
+#[derive(Clone, Debug)]
+pub struct BrowserDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub folder: String,
 }
 
 /// `[app]`: what the program is on a phone, where a program is an app
@@ -2035,6 +2079,7 @@ enum Section {
     Build,
     App,
     Scripts,
+    Browser,
     Workspace,
     WorkspaceDependencies,
     /// A section this compiler does not read. Its fields are skipped.
@@ -2058,8 +2103,14 @@ struct Parser<'a> {
     registry_url: Option<(String, Span)>,
     native_header: Option<Span>,
     native_crate: Option<(String, Span)>,
+    native_js: Option<NativeJs>,
+    native_memory: Option<u32>,
     opened_build: bool,
     tzdata: Option<bool>,
+    opened_browser: bool,
+    /// Every `[browser]` name, including lines that were rejected.
+    browser_names: Vec<String>,
+    browser: Vec<BrowserDecl>,
     windows_console: Option<bool>,
     app_header: Option<Span>,
     /// The fields of `[app]` that were written, as the error for a second
@@ -2136,8 +2187,13 @@ impl<'a> Parser<'a> {
             registry_url: None,
             native_header: None,
             native_crate: None,
+            native_js: None,
+            native_memory: None,
             opened_build: false,
             tzdata: None,
+            opened_browser: false,
+            browser_names: Vec::new(),
+            browser: Vec::new(),
             windows_console: None,
             app_header: None,
             app_keys: Vec::new(),
@@ -2184,8 +2240,11 @@ impl<'a> Parser<'a> {
                 dependencies: self.deps,
                 modules: self.modules,
                 registry,
+                native_js: self.native_js.take(),
+                native_memory: self.native_memory,
                 native,
                 tzdata: self.tzdata.unwrap_or(false),
+                browser: self.browser,
                 windowed: self.windows_console == Some(false),
                 app,
                 scripts: self.scripts,
@@ -2446,6 +2505,20 @@ impl<'a> Parser<'a> {
             self.section = Section::Skip;
             return;
         }
+        if name == "browser" {
+            if self.opened_browser {
+                self.error(
+                    "duplicate section `[browser]`",
+                    span,
+                    "keep a single `[browser]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_browser = true;
+                self.section = Section::Browser;
+            }
+            return;
+        }
         if name.starts_with("build.") {
             self.error(
                 format!("`[{name}]` is not how a build setting is written"),
@@ -2483,8 +2556,8 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]`, `[build]`, `[app]`, `[scripts]`, `[workspace]` and \
-                 `[workspace.dependencies]`",
+                 `[registry]`, `[native]`, `[build]`, `[browser]`, `[app]`, `[scripts]`, \
+                 `[workspace]` and `[workspace.dependencies]`",
             );
         }
         self.section = Section::Skip;
@@ -2533,9 +2606,21 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.section == Section::Native {
+            if key == "js" && self.peek() == Some('[') {
+                self.set_native_modules(key_span);
+                return;
+            }
             let value = self.string_value();
             self.finish_line();
             self.set_native(&key, key_span, value);
+            return;
+        }
+        if self.section == Section::Browser {
+            let value = self.string_value_or(
+                "write the folder its program goes to in double quotes, as in `\"public\"`",
+            );
+            self.finish_line();
+            self.set_browser(key, key_span, value);
             return;
         }
         if self.section == Section::Build {
@@ -3191,17 +3276,24 @@ impl<'a> Parser<'a> {
     }
 
     fn set_native(&mut self, key: &str, key_span: Span, value: Option<(String, Span)>) {
-        if key != "crate" {
+        if !matches!(key, "crate" | "js" | "memory") {
             self.error(
                 format!("unknown native field `{key}`"),
                 key_span,
-                "`[native]` has `crate`, the Cargo package directory",
+                "`[native]` has `crate`, the Cargo package directory, and for the browser `js`, \
+                 a module, and `memory`, the most that a program can have",
             );
             return;
         }
         let Some((text, span)) = value else {
             return;
         };
+        if key == "js" {
+            return self.set_native_js(key_span, text, span);
+        }
+        if key == "memory" {
+            return self.set_native_memory(key_span, &text, span);
+        }
         if text.is_empty() {
             self.error(
                 "`crate` must not be empty",
@@ -3219,6 +3311,101 @@ impl<'a> Parser<'a> {
             return;
         }
         self.native_crate = Some((text, span));
+    }
+
+    /// `js = "native/ui.js"` of `[native]`.
+    fn set_native_js(&mut self, key_span: Span, text: String, span: Span) {
+        if !self.is_module(&text, span) {
+            return;
+        }
+        self.put_native_js(key_span, NativeJs::One(text));
+    }
+
+    /// `js = ["native/ui.js", "native/lists.js"]` of `[native]` (D416).
+    fn set_native_modules(&mut self, key_span: Span) {
+        let start = self.i;
+        let Some(files) = self.string_array(
+            "files",
+            "js = [\"native/ui.js\", \"native/lists.js\"]",
+            "write each file in double quotes, as in `\"native/ui.js\"`",
+        ) else {
+            return;
+        };
+        let span = self.span_at(start);
+        self.finish_line();
+        if files.is_empty() {
+            self.error(
+                "`js` lists no file",
+                span,
+                "write the files of the package, as in `js = [\"native/ui.js\"]`, or remove \
+                 the line",
+            );
+            return;
+        }
+        let mut kept: Vec<String> = Vec::new();
+        for (text, span) in files {
+            if !self.is_module(&text, span) {
+                continue;
+            }
+            // Its name is that of its functions and of its copy.
+            if let Some(same) = kept
+                .iter()
+                .find(|file| module_stem(file) == module_stem(&text))
+            {
+                let message = format!("`{same}` and `{text}` have the same name");
+                self.error(message, span, "rename one of the files");
+                continue;
+            }
+            kept.push(text);
+        }
+        self.put_native_js(key_span, NativeJs::List(kept));
+    }
+
+    /// Whether `text` can be a file of `js`; if not, the error is reported.
+    fn is_module(&mut self, text: &str, span: Span) -> bool {
+        let inside = !text.starts_with('/') && text.split('/').all(|part| part != "..");
+        let fits = inside && text.ends_with(".js");
+        if !fits {
+            self.error(
+                format!("`js` is a JavaScript file in the package, not `{text}`"),
+                span,
+                "write its path from `hex.toml`, as in `js = \"native/ui.js\"`",
+            );
+        }
+        fits
+    }
+
+    fn put_native_js(&mut self, key_span: Span, js: NativeJs) {
+        if self.native_js.is_some() {
+            self.error("`js` is set twice", key_span, "keep a single `js` line");
+            return;
+        }
+        self.native_js = Some(js);
+    }
+
+    /// `memory = "128 MB"` of `[native]` (D405).
+    fn set_native_memory(&mut self, key_span: Span, text: &str, span: Span) {
+        let size = (text.strip_suffix(" MB"))
+            .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|n| n.parse().ok())
+            .filter(|n| (1..=4096).contains(n));
+        if size.is_none() {
+            self.error(
+                format!("`memory` is a size from `1 MB` to `4096 MB`, not `{text}`"),
+                span,
+                "write it as in `memory = \"128 MB\"`",
+            );
+            return;
+        }
+        if self.native_memory.is_some() {
+            self.error(
+                "`memory` is set twice",
+                key_span,
+                "keep a single `memory` line",
+            );
+            return;
+        }
+        self.native_memory = size;
     }
 
     /// A line of `[build]`, from its value on: `tzdata` (T165) or
@@ -3449,6 +3636,36 @@ impl<'a> Parser<'a> {
             return;
         }
         self.scripts.push((name, command));
+    }
+
+    /// `app = "public"` of `[browser]` (D396).
+    fn set_browser(&mut self, name: String, name_span: Span, value: Option<(String, Span)>) {
+        if self.browser_names.contains(&name) {
+            self.error(
+                format!("`{name}` is listed twice"),
+                name_span,
+                format!("keep a single `{name}` line in `[browser]`"),
+            );
+            return;
+        }
+        self.browser_names.push(name.clone());
+        let Some((folder, span)) = value else {
+            return;
+        };
+        let inside = !folder.starts_with('/') && folder.split('/').all(|part| part != "..");
+        if folder.is_empty() || !inside {
+            self.error(
+                format!("`{name}` needs a folder in the package, not `{folder}`"),
+                span,
+                format!("write its path from `hex.toml`, as in `{name} = \"public\"`"),
+            );
+            return;
+        }
+        self.browser.push(BrowserDecl {
+            name,
+            name_span,
+            folder,
+        });
     }
 
     fn native_decl(&mut self) -> Option<String> {

@@ -15,12 +15,13 @@ use std::rc::Rc;
 
 use hex_syntax::ast::{Let, Name, Pattern, PatternKind};
 
+use super::browser::Owner;
 use super::closures::Lazy;
 use super::{Builder, Lowerer};
 use crate::ir::{Conv, FuncId, Function, GlobalId, Stmt, Ty, Value};
 
 /// The names `pattern` binds, in order.
-fn names(pattern: &Pattern) -> Vec<&Name> {
+pub(super) fn names(pattern: &Pattern) -> Vec<&Name> {
     match &pattern.kind {
         PatternKind::Var(name) => vec![name],
         PatternKind::As { pattern, name } => {
@@ -119,6 +120,9 @@ impl<'a> Lowerer<'a> {
                 .filter_map(|name| b.cx.res.bindings.get(&name.span).copied())
                 .collect();
             b.file = bound.first().map(|id| b.cx.res.def(*id).file);
+            if let Some(file) = b.file {
+                b.cx.owned_by(Owner::Values(file), file);
+            }
             b.let_binding(binding);
             for id in bound {
                 if let (Some(&global), Some(&var)) = (b.cx.globals.get(&id), b.locals.get(&id)) {
@@ -131,6 +135,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        b.cx.owned_by_none();
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
         let (vars, body) = b.into_parts();

@@ -1,0 +1,67 @@
+// A program for the browser: a model, what it looks like, and what an event
+// makes of it.
+
+pub type row = {id: int, title: string, done: bool}
+
+pub type model = {count: int, name: string, rows: array<row>}
+
+let element = (
+  tag: string,
+  attributes: string,
+  children: array<Dom.node>,
+): Dom.node => Element(tag, attributes, children)
+
+let viewRow = (row: row): Dom.node => {
+  let class = if row.done { ` class="done"` } else { "" }
+  element(
+    "li",
+    class,
+    [
+      element("button", ` data-on="toggle:${row.id}"`, [Text("✓")]),
+      Text(row.title),
+    ],
+  )
+}
+
+let view = (model: model): Dom.node =>
+  element(
+    "main",
+    "",
+    [
+      element("h1", "", [Text(`Count: ${model.count}`)]),
+      element("button", ` id="more" data-on="more"`, [Text("+1")]),
+      element("input", ` id="name" data-on="name"`, []),
+      element("p", "", [Text(`Hello, ${model.name}!`)]),
+      element("ul", "", model.rows->Array.map(viewRow)),
+    ],
+  )
+
+let update = (model: model, event: Native.event): model =>
+  switch event.target->String.split(":") {
+  | ["more"] => {...model, count: model.count + 1}
+  | ["name"] => {...model, name: event.value}
+  | ["toggle", id] => {
+    let toggle = (row: row): row =>
+      if `${row.id}` == id { {...row, done: !row.done} } else { row }
+    {...model, rows: model.rows->Array.map(toggle)}
+  }
+  | _ => model
+  }
+
+// Each event comes with a new listener, which knows the model until then.
+let rec listen = (model: model, shown: Dom.node): unit =>
+  Native.nextEvent(event => {
+    let model = update(model, event)
+    let next = view(model)
+    Dom.show(shown, next, "")
+    listen(model, next)
+  })
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let row = (id: int): row => {id, title: `Row ${id}`, done: false}
+  let model = {count: 0, name: "world", rows: Array.fromInitializer(1000, row)}
+  let first = view(model)
+  Native.showHtml("", Dom.html(first))
+  listen(model, first)
+  Ok()
+}
