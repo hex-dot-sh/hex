@@ -12,5 +12,5 @@ alerts->Query.filter((a: row) => a.size == Small)
 
 q->Query.map(a => a.level)
   on:       q
-  Postgres: select "level" from (<inner>) as "q1" order by "#order"
-  SQLite:   select "level" from (<inner>) as "q1" order by "#order"
+  Postgres: select "level" from (<inner>) as "q1"{order| order by |0|"q1"."#order.}
+  SQLite:   select "level" from (<inner>) as "q1"{order| order by |0|"q1"."#order.}

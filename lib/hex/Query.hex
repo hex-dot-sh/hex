@@ -121,7 +121,8 @@ let tableOf: () => table<'a>
 // building (D140 point 5): as `all` runs it (0), with `limit 1` for `first`
 // (1, T180), without `returning` for `run` (2, T182), or as a select
 // inside a query built on it (3, T181), whose parameters are numbered
-// between `\u{2}` and `\u{3}`; empty for a query that writes rows.
+// between `\u{2}` and `\u{3}`; empty for a query that writes rows. It begins
+// with `\u{4}` when it has parts to fill in (`chosen` and `filled`).
 let sqlOf: (Sql.t<'d>, int, int) => string
 
 // The frames of a query built on the query `number` with `args`, which
@@ -171,6 +172,74 @@ let numbered = (text: string, offset: int): string => {
   out
 }
 
+// `text` with one of the two texts that stand between two `\u{6}`, parted by
+// `\u{7}` after the number of a parameter: the first when that one of `args`
+// is NULL (D486). One plan serves both badly: an index that finds the rows
+// with a value is of no use for `a = b or (a is null and b is null)`.
+let chosen = (text: string, args: array<Sql.value>): string => {
+  let parts = text->String.split("\u{6}")
+  let mut out = parts->Array.unsafeGet(0)
+  let mut i = 1
+  while i + 1 < Array.length(parts) {
+    let choice = parts->Array.unsafeGet(i)->String.split("\u{7}")
+    let n = Int.parse(choice->Array.unsafeGet(0))->Option.getOr(1)
+    let way = switch args->Array.get(n - 1) {
+    | Some(Sql.Null) => 1
+    | _ => 2
+    }
+    out = `${out}${choice->Array.unsafeGet(way)}${parts->Array.unsafeGet(i + 1)}`
+    i = i + 2
+  }
+  out
+}
+
+// What the query of a value gives the one built on it (T181): its text, how
+// each of its sort keys goes, and which of its leaves are UUIDs (see
+// `hex-types/src/query/sql.rs`).
+type inside = {insideText: string, insideWays: array<string>, insideUuids: string}
+
+// `text` with its parts between two `\u{4}` filled in, each of them fields
+// parted by `\u{5}`, by what the query inside it is (T181, D486).
+let filled = (text: string, inside: inside): string => {
+  let parts = text->String.split("\u{4}")
+  let mut out = parts->Array.unsafeGet(0)
+  let mut i = 1
+  while i + 1 < Array.length(parts) {
+    let fields = parts->Array.unsafeGet(i)->String.split("\u{5}")
+    let field = (n: int): string => fields->Array.get(n)->Option.getOr("")
+    let number = (n: int): int => Int.parse(field(n))->Option.getOr(0)
+    let hole = switch field(0) {
+    | "uuid" if inside.insideUuids->String.includes(`,${field(1)},`) => field(3)
+    | "uuid" => field(2)
+    | "keys" =>
+      inside.insideWays
+      ->Array.mapWithIndex((_, j) => {
+        let given = Int.toString(number(2) + j)
+        `, ${field(3)}${Int.toString(number(1) + j)}" as "#order.${given}"`
+      })
+      ->Array.join("")
+    | "order" =>
+      inside.insideWays
+      ->Array.mapWithIndex((way, j) => {
+        let lead = if j == 0 { field(1) } else { ", " }
+        `${lead}${field(3)}${Int.toString(number(2) + j)}"${way}`
+      })
+      ->Array.join("")
+    | _ => inside.insideWays->Array.map(way => `${way};`)->Array.join("")
+    }
+    out = `${out}${hole}${parts->Array.unsafeGet(i + 1)}`
+    i = i + 2
+  }
+  out
+}
+
+// `text`, one of `sqlOf`, without the mark that it has parts to fill in, and
+// with those that `args` decide.
+let marked = (text: string, args: array<Sql.value>): string => {
+  if !String.startsWith(text, "\u{4}") { return text }
+  chosen(text->String.slice(1, String.length(text))->Option.getOr(""), args)
+}
+
 // The text of `q` in the dialect of `db` for `mode`, with its parameters.
 // A query built on a query value is put together from the texts of its
 // frames (T181), each written when building: the text of each goes into
@@ -180,7 +249,7 @@ let textOf = (
   q: query<'a>,
   mode: int,
 ): result<(string, array<Sql.value>), Sql.sqlError> => {
-  let text = sqlOf(db, q.queryNumber, mode)
+  let text = marked(sqlOf(db, q.queryNumber, mode), q.queryArgs)
   if Array.length(q.queryInner) == 0 {
     return Ok((text, q.queryArgs))
   }
@@ -193,16 +262,23 @@ let textOf = (
       let hint = "run it first, and work on the rows it gives back"
       return Error(Sql.Decode(`a query that writes rows cannot start another; ${hint}`))
     }
-    texts->Array.push(numbered(inner, Array.length(args)))
+    texts->Array.push(numbered(marked(inner, f.frameArgs), Array.length(args)))
     args = Array.concat(args, f.frameArgs)
   }
-  let mut inner = ""
+  // From the innermost on, as each tells the next what it is.
+  let mut inside: inside = {insideText: "", insideWays: [], insideUuids: ","}
   let mut i = Array.length(texts) - 1
   while i >= 0 {
-    inner = texts->Array.unsafeGet(i)->String.replace("\u{1}", inner)
+    let parts = filled(texts->Array.unsafeGet(i), inside)->String.split("\u{8}")
+    let ways = parts->Array.unsafeGet(1)->String.split(";")
+    inside = {
+      insideText: parts->Array.unsafeGet(0)->String.replace("\u{1}", inside.insideText),
+      insideWays: ways->Array.slice(0, Array.length(ways) - 1),
+      insideUuids: parts->Array.unsafeGet(2),
+    }
     i = i - 1
   }
-  Ok((text->String.replace("\u{1}", inner), args))
+  Ok((filled(text, inside)->String.replace("\u{1}", inside.insideText), args))
 }
 
 
@@ -348,7 +424,7 @@ let execute = (
   mode: int,
 ): result<Sql.resultSet, Sql.sqlError> => {
   if Array.length(q.queryInner) == 0 {
-    return Sql.execute(db, sqlOf(db, q.queryNumber, mode), q.queryArgs)
+    return Sql.execute(db, marked(sqlOf(db, q.queryNumber, mode), q.queryArgs), q.queryArgs)
   }
   let (text, args) = try textOf(db, q, mode)
   Sql.execute(db, text, args)
@@ -581,9 +657,13 @@ let ofDate = (d: Date.t): Sql.value => Sql.Text(Date.toISOString(d))
 // `current_timestamp` and `datetime` write one, as `2027-01-01 03:28:14`,
 // which `Date.fromString` takes for the local time, as JS does.
 let inUtc = (text: string): string => {
-  let day = text->String.slice(4, 5) == Some("-")
-  let time = switch text->String.slice(10, 11) {
-  | Some(" ") | Some("T") if day => text->String.slice(11, String.length(text))
+  // A year has four digits, or six and a sign.
+  let signed = String.startsWith(text, "-") || String.startsWith(text, "+")
+  let year = if signed { 7 } else { 4 }
+  let day = text->String.slice(year, year + 1) == Some("-")
+  let time = switch text->String.slice(year + 6, year + 7) {
+  | Some(" ") | Some("T") | Some("t") if day =>
+    text->String.slice(year + 7, String.length(text))
   | _ => None
   }
   switch time {

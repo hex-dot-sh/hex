@@ -4474,6 +4474,126 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn postgres_runs_queries_in_steps() {
+    // Attack round 30 (D486): a query put together in steps read, numbered
+    // and sorted the whole table in each, compared a UUID as text, and a
+    // comparison with an `option` from outside, or `<` on an optional column,
+    // used no index once Postgres kept one plan for every value. The rows are
+    // those of an array (`query_cases/steps.hex`), and nothing of it reads
+    // the whole table.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-steps");
+    let app = root.path().join("app");
+    let main = r#"@deriving(Query.Table)
+@name("step_orders")
+type order = {
+  @primary @uuid id: string,
+  @references(order) buyer?: string,
+  region?: string,
+  paid?: Date.t,
+  total: int,
+}
+
+let uuid = (n: int): string => `00000000-0000-4000-8000-${Int.toString(n)->String.padStart(12, "0")}`
+
+// How many times `f` read the whole table, and how many rows it gave, the
+// last of eight times: from the sixth on, Postgres may keep one plan.
+let scans = (db: Postgres.t, what: string, f: (Postgres.t, int) => result<array<'a>, Sql.sqlError>): result<unit, Sql.sqlError> =>
+  db->Sql.transaction(tx => {
+    let count = () => {
+      let read = try tx->Sql.execute("select seq_scan from pg_stat_xact_user_tables where relname = 'step_orders'", [])
+      switch read.rows {
+      | [[Sql.Int(n)]] => Ok(n)
+      | rows => Error(Sql.Decode(`${rows}`))
+      }
+    }
+    let before = try count()
+    let mut rows = 0
+    for i in 1 to 8 { rows = Array.length(try f(tx, i * 1000)) }
+    Console.log(`${what}: ${(try count()) - before} scans, ${rows} rows`)
+    Ok()
+  })->Result.flatMap(r => r)
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
+  for line in try Steps.steps(db, true) { Console.log(line) }
+  // As `hex db generate` writes them.
+  try db->Sql.executeMultiple(`drop table if exists step_orders;
+    create table step_orders (id uuid not null primary key, buyer uuid, region text collate "C",
+      paid timestamptz(3), total bigint not null);
+    create index step_orders_buyer_idx on step_orders (buyer nulls first);
+    create index step_orders_region_idx on step_orders (region nulls first);
+    create index step_orders_paid_idx on step_orders (paid nulls first)`)
+  let _ = try db->Sql.execute(`insert into step_orders select
+    ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid,
+    case when i % 2 = 0 then ('00000000-0000-4000-8000-' || lpad((i / 10)::text, 12, '0'))::uuid end,
+    case when i % 2 = 0 then 'r' || i / 10 end,
+    case when i % 2 = 0 then timestamptz '2027-01-01' + i * interval '1 minute' end,
+    i from generate_series(1, 20000) as i`, [])
+  let _ = try db->Sql.execute("analyze step_orders", [])
+  let all = step_orders->Query.filter(o => o.total >= 0)
+  let newest = step_orders->Query.sortBy(o => o.paid, Query.Desc)
+  let some = (i: int): option<string> => Some(`r${i}`)
+  let day = (i: int): Date.t => Date.fromTime(1798761600000 + i * 60000)
+  try db->scans("newest of the rest", (tx, _) => {
+    let rest = newest->Query.filter(o => o.total >= 0)
+    tx->Query.all(rest->Query.take(20))
+  })
+  try db->scans("by the key", (tx, i) => tx->Query.all(all->Query.filter(o => o.id == uuid(i))))
+  try db->scans("by a UUID", (tx, i) => tx->Query.all(all->Query.filter(o => o.buyer == Some(uuid(i / 10)))))
+  try db->scans("after a UUID", (tx, i) => tx->Query.all(all->Query.filter(o => o.id > uuid(i + 11990))->Query.sortBy(o => o.id, Query.Asc)->Query.take(5)))
+  try db->scans("by an option", (tx, i) => tx->Query.all(all->Query.filter(o => o.region == some(i / 10))))
+  try db->scans("in a range", (tx, i) => tx->Query.all(step_orders->Query.filter(o => o.paid >= Some(day(i)) && o.paid < Some(day(i + 10)))))
+  try db->scans("before a date", (tx, i) => tx->Query.all(step_orders->Query.filter(o => o.paid != None && o.paid < Some(day(i)))->Query.sortBy(o => o.paid, Query.Desc)->Query.take(5)))
+  db->Sql.executeMultiple("drop table step_orders")
+}
+"#;
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/steps.hex", include_str!("query_cases/steps.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+1008 queries, 2890 rows
+newest of the rest: 0 scans, 20 rows
+by the key: 0 scans, 1 rows
+by a UUID: 0 scans, 5 rows
+after a UUID: 0 scans, 5 rows
+by an option: 0 scans, 5 rows
+in a range: 0 scans, 5 rows
+before a date: 0 scans, 5 rows
+"#);
+}
+
+#[test]
 fn postgres_writes_alone_run_again() {
     // Attack round 26 (D482): Postgres ended one of two writes that waited
     // for each other, and a program that ran it alone, outside a

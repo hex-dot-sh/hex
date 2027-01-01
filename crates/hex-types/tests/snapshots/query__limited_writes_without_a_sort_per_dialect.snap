@@ -22,17 +22,17 @@ jobs->Query.filter(j => j.owner == None)->Query.take(1)->Query.update(j => {...j
   run:      update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "owner" is null limit 1)
 
 jobs->Query.filter(j => j.owner == Some(by))->Query.take(1)->Query.update(j => {...j, tries: 1})
-  params:   Some(by)
-  Postgres: update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where "owner" = $1::text or ("owner" is null and $1::text is null) limit 1 for no key update) select "k1" from "chosen") returning "id", "token", "failed", "owner", "status", floor(extract(epoch from "run_at") * 1000)::bigint, "tries"
-  run:      update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where "owner" = $1::text or ("owner" is null and $1::text is null) limit 1 for no key update) select "k1" from "chosen")
-  SQLite:   update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "owner" is ?1 limit 1) returning "id", "token", "failed", "owner", "status", "run_at", "tries"
-  run:      update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "owner" is ?1 limit 1)
+  params:   by
+  Postgres: update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where "owner" = $1::text limit 1 for no key update) select "k1" from "chosen") returning "id", "token", "failed", "owner", "status", floor(extract(epoch from "run_at") * 1000)::bigint, "tries"
+  run:      update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where "owner" = $1::text limit 1 for no key update) select "k1" from "chosen")
+  SQLite:   update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "owner" = ?1 limit 1) returning "id", "token", "failed", "owner", "status", "run_at", "tries"
+  run:      update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "owner" = ?1 limit 1)
 
 jobs->Query.filter(j => !j.failed)->Query.take(1)->Query.update(j => {...j, tries: 1})
   Postgres: update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where not "failed" limit 1 for no key update) select "k1" from "chosen") returning "id", "token", "failed", "owner", "status", floor(extract(epoch from "run_at") * 1000)::bigint, "tries"
   run:      update "jobs" set "tries" = 1 where "id" in (with "chosen" ("k1") as materialized (select "id" from "jobs" where not "failed" limit 1 for no key update) select "k1" from "chosen")
-  SQLite:   update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where not "failed" limit 1) returning "id", "token", "failed", "owner", "status", "run_at", "tries"
-  run:      update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where not "failed" limit 1)
+  SQLite:   update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "failed" = 0 limit 1) returning "id", "token", "failed", "owner", "status", "run_at", "tries"
+  run:      update "jobs" set "tries" = 1 where "id" in (select "id" from "jobs" where "failed" = 0 limit 1)
 
 jobs->Query.filter(j => j.token > after)->Query.skip(5)->Query.delete
   params:   after

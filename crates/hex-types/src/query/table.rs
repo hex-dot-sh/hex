@@ -979,8 +979,12 @@ fn primary_keys(fields: &[Field], cx: &mut Cx) {
 
 /// The primary key of a table: its column, kind and field type, when it
 /// has exactly one that can be a column. A key that is a reference is what
-/// the key it refers to is.
-fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
+/// the key it refers to is, also when that is the key of the table the derive
+/// runs on, whose fields are `own`.
+fn key_of(
+    fields: &[Field],
+    own: Option<&[Field]>,
+) -> Option<(String, ColumnKind, TypeShape, String)> {
     let mut keys = fields
         .iter()
         .filter(|f| f.attrs.iter().any(|a| a.name == "primary"));
@@ -995,12 +999,17 @@ fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
             ("uuid", _) if kind == ColumnKind::String => kind = ColumnKind::Uuid,
             ("column", [Value::String(column)]) if !column.is_empty() => name = column.clone(),
             ("references", [Value::Type(target)]) => {
-                if let Target::Derives(other) = &target.target {
-                    if let ShapeBody::Record(fields) = &other.body {
-                        if let Some((_, referred, ..)) = key_of(fields) {
-                            kind = referred;
-                        }
-                    }
+                let referred = match &target.target {
+                    Target::Derives(other) => match &other.body {
+                        ShapeBody::Record(fields) => key_of(fields, own),
+                        _ => None,
+                    },
+                    // Once: two keys may refer to each other.
+                    Target::Itself => own.and_then(|fields| key_of(fields, None)),
+                    _ => None,
+                };
+                if let Some((_, referred, ..)) = referred {
+                    kind = referred;
                 }
             }
             _ => {}
@@ -1109,7 +1118,11 @@ fn reference(
         }
         Target::Unread => return,
     };
-    let Some((key, kind, ty, key_field)) = key_of(fields) else {
+    let own = match &shape.body {
+        ShapeBody::Record(fields) => Some(fields.as_slice()),
+        _ => None,
+    };
+    let Some((key, kind, ty, key_field)) = key_of(fields, own) else {
         cx.report(
             Report::new(
                 at,

@@ -1,0 +1,103 @@
+// Queries put together in steps (T181, D486), on any database, each beside
+// the same on an array: filters with an `option` from outside that is `None`
+// or not, ranges on an optional column, UUIDs, sorts and limits before and
+// after one another. `steps` gives the same lines on SQLite (`e2e.rs`) and on
+// PostgreSQL (`package.rs`, through `scripts/postgres.sh`).
+
+@deriving(Query.Table)
+@name("steps_tickets")
+type ticket = {
+  @primary @uuid id: string,
+  team?: string,
+  @references(ticket) owner?: string,
+  due?: int,
+  urgent: bool,
+  rank: int,
+}
+
+type short = {id: string, owner?: string, late: bool}
+
+let uuid = (n: int): string => `00000000-0000-4000-8000-${Int.toString(n)->String.padStart(12, "0")}`
+
+let tickets: array<ticket> = Array.fromInitializer(40, i => {
+  id: uuid((i * 7) % 40),
+  team: ?if i % 3 == 0 { None } else { Some(`t${i % 4}`) },
+  owner: ?if i % 4 == 0 { None } else { Some(uuid(i % 5)) },
+  due: ?if i % 5 == 0 { None } else { Some((i * 11) % 30) },
+  urgent: i % 2 == 0,
+  rank: i % 6,
+})
+
+// Each step is a query of its own, when `on` holds.
+let step = (q: Query.query<ticket>, on: bool, f: Query.query<ticket> => Query.query<ticket>): Query.query<ticket> =>
+  if on { f(q) } else { q }
+
+pub let steps = (db: Sql.t<'d>, postgres: bool): result<array<string>, Sql.sqlError> => {
+  let key = if postgres { "uuid" } else { "text" }
+  let truth = if postgres { "boolean" } else { "integer" }
+  let _ = try db->Sql.execute("drop table if exists steps_tickets", [])
+  let _ = try db->Sql.execute(`create table steps_tickets (id ${key} not null primary key, team text${if postgres { " collate \"C\"" } else { "" }},
+    owner ${key}, due bigint, urgent ${truth} not null, rank bigint not null)`, [])
+  for t in tickets {
+    let _ = try db->Query.run(Query.insert(steps_tickets, {
+      id: t.id, team: ?t.team, owner: ?t.owner, due: ?t.due, urgent: t.urgent, rank: t.rank,
+    }))
+  }
+  let mut lines = []
+  let mut asked = 0
+  let mut rows = 0
+  for team in [None, Some("t1"), Some("none")] {
+    for owner in [None, Some(uuid(1)), Some("no uuid")] {
+      for due in [None, Some(12)] {
+        for shape in 0 to 7 {
+          let (one, two, three) = (shape % 2 == 1, shape / 2 % 2 == 1, shape / 4 == 1)
+          let q = steps_tickets
+            ->step(one, q => q->Query.filter(t => t.team == team))
+            ->step(two, q => q->Query.sortBy(t => t.id, Query.Desc))
+            ->step(three, q => q->Query.filter(t => t.owner == owner || t.urgent))
+          let all = tickets
+            ->Array.filter(t => (!one || t.team == team) && (!three || t.owner == owner || t.urgent))
+            ->Array.toSorted((a, b) => if two { compare(b.id, a.id) } else { compare(a.id, b.id) })
+          // Sorted here when it is not yet, and limited, and gone on with.
+          let q = q->step(!two, q => q->Query.sortBy(t => t.id, Query.Asc))
+          let limited = q->Query.skip(1)->Query.take(12)
+          let some = all->Array.slice(1, 13)
+          let ranged = limited->Query.filter(t => t.due >= due && t.due != None && t.due < Some(25))
+          let inRange = some->Array.filter(t => t.due >= due && t.due != None && t.due < Some(25))
+          let last = ranged->Query.sortBy(t => t.rank, Query.Desc)->Query.take(4)
+          let best = inRange
+            ->Array.toSorted((a, b) => if a.rank != b.rank { compare(b.rank, a.rank) } else if two { compare(b.id, a.id) } else { compare(a.id, b.id) })
+            ->Array.slice(0, 4)
+          let mapped: Query.query<short> = last->Query.map(t => {id: t.id, owner: ?t.owner, late: t.due <= Some(9)})
+          let named = best->Array.map(t => {id: t.id, owner: ?t.owner, late: t.due <= Some(9)})
+          let mine = mapped->Query.filter(s => s.owner == owner || !s.late)
+          let own = named->Array.filter((s: short) => s.owner == owner || !s.late)
+          let byId = q->Query.filter(t => t.id == uuid(7) || t.id > uuid(30))->Query.count
+          let found = all->Array.filter(t => t.id == uuid(7) || t.id > uuid(30))->Array.length
+          let what = `${team} ${owner} ${due} ${shape}`
+          let same = (name: string, got: result<array<'a>, Sql.sqlError>, want: array<'a>): option<string> where 'a: Eq, 'a: Show =>
+            if got == Ok(want) { None } else { Some(`${name}, ${what}: ${got}, not ${want}`) }
+          for wrong in [
+            same("all", db->Query.all(q), all),
+            same("limited", db->Query.all(limited), some),
+            same("ranged", db->Query.all(ranged), inRange),
+            same("last", db->Query.all(last), best),
+            same("mapped", db->Query.all(mapped), named),
+            same("mine", db->Query.all(mine), own),
+            same("count", db->Query.all(byId), [found]),
+          ] {
+            asked = asked + 1
+            switch wrong {
+            | Some(line) => lines->Array.push(line)
+            | None => ()
+            }
+          }
+          rows = rows + Array.length(all) + Array.length(own)
+        }
+      }
+    }
+  }
+  lines->Array.push(`${asked} queries, ${rows} rows`)
+  let _ = try db->Sql.execute("drop table steps_tickets", [])
+  Ok(lines)
+}

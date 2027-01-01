@@ -77,29 +77,33 @@ pub enum From {
     Select(Box<Select>, String),
     /// The query of a value the program built (T181), with the name it is
     /// given: its text is put in when the query runs ([`super::sql`]).
-    /// Its columns are named by the paths of the row's leaves, and
-    /// [`RANK`] numbers its rows in its order.
-    Value(String),
+    /// Its columns are named by the paths of the row's leaves, and it gives
+    /// its sort keys too ([`Expr::ValueKeys`]).
+    Value {
+        name: String,
+        /// The columns that are strings, each with the index of its leaf:
+        /// the query may have a UUID there (see [`super::sql`]).
+        texts: Vec<(String, usize)>,
+    },
 }
 
 impl From {
     /// The name the columns of `from` are written with beside a join.
     pub fn name(&self) -> &str {
         match self {
-            From::Table(name) | From::Select(_, name) | From::Value(name) => name,
+            From::Table(name) | From::Select(_, name) | From::Value { name, .. } => name,
         }
     }
 }
 
-/// The column that numbers the rows of a query inside another in its order
-/// (T181): `row_number()` over its sort, or 0 when it has none. No field has
-/// a `#` in its name, so no column of a row has this one.
-pub const RANK: &str = "#order";
+/// What the names of the sort keys of a select inside another begin with. No
+/// field has a `#` in its name, so no column of a row has one of these.
+pub const SORT_KEY: &str = "#order.";
 
 /// The name of the `i`th sort key of a select inside another, one of its
 /// [`Select::hidden`] columns.
 pub fn sort_key(i: usize) -> String {
-    format!("{RANK}.{i}")
+    format!("{SORT_KEY}{i}")
 }
 
 /// The longest name Postgres keeps, in bytes; it cuts a longer one.
@@ -255,6 +259,22 @@ pub struct Kind {
     pub base: Base,
     /// `option`: NULL is `None`.
     pub nullable: bool,
+    /// An `option` that is written as `Some(...)`, so it is never NULL.
+    pub there: bool,
+}
+
+impl Kind {
+    pub fn new(base: Base, nullable: bool) -> Kind {
+        Kind {
+            base,
+            nullable,
+            there: false,
+        }
+    }
+
+    pub fn may_be_null(&self) -> bool {
+        self.nullable && !self.there
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -302,11 +322,22 @@ pub enum Expr {
     Unary(UnaryOp, Box<Expr>),
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     /// `==` (or `!=`, when `negated`) where NULL equals NULL, as `None`
-    /// equals `None` in Hex.
+    /// equals `None` in Hex. `both` when each of them may be NULL.
     Same {
         negated: bool,
         a: Box<Expr>,
         b: Box<Expr>,
+        both: bool,
+    },
+    /// `<`, `<=`, `>` or `>=`, where NULL is below any value, as `None` is in
+    /// Hex: `a_null` and `b_null` when `a` and `b` may be NULL, one of them
+    /// at least.
+    Ordered {
+        op: BinaryOp,
+        a: Box<Expr>,
+        b: Box<Expr>,
+        a_null: bool,
+        b_null: bool,
     },
     /// `is null` (or `is not null`).
     IsNull {
@@ -326,6 +357,10 @@ pub enum Expr {
         value: Box<Expr>,
         constructors: Vec<String>,
     },
+    /// The sort keys of the query of a value ([`From::Value`]), as many as it
+    /// has when it runs, last in the sort of the query around it: the columns
+    /// of [`sort_key`] from this one on.
+    ValueKeys(usize),
     /// `count(*)`.
     CountAll,
     /// A number that is never below zero: `take` and `skip` of a
@@ -367,6 +402,7 @@ impl Expr {
             | Expr::Joined { .. }
             | Expr::Literal(_)
             | Expr::Null
+            | Expr::ValueKeys(_)
             | Expr::CountAll => {}
             Expr::Unary(_, value)
             | Expr::IsNull { value, .. }
@@ -375,7 +411,7 @@ impl Expr {
             | Expr::AsUuid(value)
             | Expr::ToUuid(value)
             | Expr::Rank { value, .. } => value.each_param(f),
-            Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => {
+            Expr::Binary(_, a, b) | Expr::Same { a, b, .. } | Expr::Ordered { a, b, .. } => {
                 a.each_param(f);
                 b.each_param(f);
             }

@@ -160,12 +160,28 @@ fn queries(text: &str) -> String {
     queries_with(text, false)
 }
 
-/// The holes of a text put together when the query runs (T181), shown.
+/// The holes of a text put together when the query runs (T181), shown: what
+/// the query inside it decides as `{uuid|3|no|yes}`, and what a parameter
+/// that may be NULL does as `[1|null|some]`.
 fn shown_holes(text: &str) -> String {
-    use hex_types::query::sql::{INNER, PARAM_END, PARAM_START};
+    use hex_types::query::sql::{CHOICE, FIELD, HOLE, INNER, OR, PARAM_END, PARAM_START, PART};
+    let text = text.strip_prefix(HOLE).unwrap_or(text);
+    let paired = |text: &str, mark: char, open: &str, close: &str| {
+        let mut out = String::new();
+        for (i, part) in text.split(mark).enumerate() {
+            if i > 0 {
+                out.push_str(if i % 2 == 1 { open } else { close });
+            }
+            out.push_str(part);
+        }
+        out
+    };
+    let text = paired(&paired(text, HOLE, "{", "}"), CHOICE, "[", "]");
     text.replace(INNER, "<inner>")
         .replace(PARAM_START, "<")
         .replace(PARAM_END, ">")
+        .replace([FIELD, OR], "|")
+        .replace(PART, " # ")
 }
 
 /// [`queries`], with the query value each is built on and, when `inner`,
@@ -881,31 +897,31 @@ let ids = rows->Query.filter(r => r.id->String.toLowerCase < "a")
     ), @r##"
 rows->Query.map(r => (r.f, 0.5, -0.5, 3, -9223372036854775807, "a", true))
   Postgres: select "f", 0.5::double precision, (-0.5)::double precision, 3::bigint, (-9223372036854775807)::bigint, 'a', true from "rows"
-  inside:   select "f" as "0", 0.5::double precision as "1", (-0.5)::double precision as "2", 3::bigint as "3", (-9223372036854775807)::bigint as "4", 'a'::text collate "C" as "5", true as "6", 0 as "#order" from "rows"
+  inside:   select "f" as "0", 0.5::double precision as "1", (-0.5)::double precision as "2", 3::bigint as "3", (-9223372036854775807)::bigint as "4", 'a'::text collate "C" as "5", true as "6" from "rows" #  # ,
   SQLite:   select "f", 0.5, -0.5, 3, -9223372036854775807, 'a', 1 from "rows"
-  inside:   select "f" as "0", 0.5 as "1", -0.5 as "2", 3 as "3", -9223372036854775807 as "4", 'a' as "5", 1 as "6", 0 as "#order" from "rows"
+  inside:   select "f" as "0", 0.5 as "1", -0.5 as "2", 3 as "3", -9223372036854775807 as "4", 'a' as "5", 1 as "6" from "rows" #  # ,
 
 rows
   ->Query.map((r): made => {n: r.n, rate: 0.1, big: 3000000, less: -1.5, name: "B", given, gone: None})
   ->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5 && m.name < "a" && m.given < "a")
   params:   given
   Postgres: select "n", 0.1::double precision, 3000000::bigint, (-1.5)::double precision, 'B', $1::text, null from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($1::text collate "C" < 'a')
-  inside:   select "n", 0.1::double precision as "rate", 3000000::bigint as "big", (-1.5)::double precision as "less", 'B'::text collate "C" as "name", $<1>::text collate "C" as "given", null::bigint as "gone", 0 as "#order" from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($<1>::text collate "C" < 'a')
+  inside:   select "n", 0.1::double precision as "rate", 3000000::bigint as "big", (-1.5)::double precision as "less", 'B'::text collate "C" as "name", $<1>::text collate "C" as "given", null::bigint as "gone" from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($<1>::text collate "C" < 'a') #  # ,
   SQLite:   select "n", 0.1, 3000000, -1.5, 'B', ?1, null from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?1 < 'a')
-  inside:   select "n", 0.1 as "rate", 3000000 as "big", -1.5 as "less", 'B' as "name", ?<1> as "given", null as "gone", 0 as "#order" from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?<1> < 'a')
+  inside:   select "n", 0.1 as "rate", 3000000 as "big", -1.5 as "less", 'B' as "name", ?<1> as "given", null as "gone" from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?<1> < 'a') #  # ,
 
 rows->Query.filter(r => 0.1 + 0.2 != 0.3 && r.f * 2.0 > 1.0 && "B" < given && r.s < "a")
   params:   0.1 + 0.2 != 0.3, "B" < given
   Postgres: select "id", "f", "n", "s" from "rows" where (($1::boolean and (("f" * 2.0) > 1.0)) and $2::boolean) and ("s" < 'a')
-  inside:   select "id"::text collate "C" as "id", "f", "n", "s", 0 as "#order" from "rows" where (($<1>::boolean and (("f" * 2.0) > 1.0)) and $<2>::boolean) and ("s" < 'a')
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", "id" as "#uuid.0" from "rows" where (($<1>::boolean and (("f" * 2.0) > 1.0)) and $<2>::boolean) and ("s" < 'a') #  # ,0,
   SQLite:   select "id", "f", "n", "s" from "rows" where ((?1 and (("f" * 2.0) > 1.0)) and ?2) and ("s" < 'a')
-  inside:   select "id", "f", "n", "s", 0 as "#order" from "rows" where ((?<1> and (("f" * 2.0) > 1.0)) and ?<2>) and ("s" < 'a')
+  inside:   select "id", "f", "n", "s" from "rows" where ((?<1> and (("f" * 2.0) > 1.0)) and ?<2>) and ("s" < 'a') #  # ,
 
 rows->Query.filter(r => r.id->String.toLowerCase < "a")
   Postgres: select "id", "f", "n", "s" from "rows" where lower("id"::text collate "C") collate "C" < 'a'
-  inside:   select "id"::text collate "C" as "id", "f", "n", "s", 0 as "#order" from "rows" where lower("id"::text collate "C") collate "C" < 'a'
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", "id" as "#uuid.0" from "rows" where lower("id"::text collate "C") collate "C" < 'a' #  # ,0,
   SQLite:   select "id", "f", "n", "s" from "rows" where lower("id") < 'a'
-  inside:   select "id", "f", "n", "s", 0 as "#order" from "rows" where lower("id") < 'a'
+  inside:   select "id", "f", "n", "s" from "rows" where lower("id") < 'a' #  # ,
 "##);
 }
 
@@ -937,56 +953,56 @@ let f = rows->Query.map((r): made => {id: r.id, ended: ?None, stage: Some(1)})->
     ), @r##"
 rows->Query.filter(r => r.boss == some)
   params:   some
-  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where "boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end or ("boss" is null and $1::text is null)
-  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", 0 as "#order" from "rows" where "boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end or ("boss" is null and $<1>::text is null)
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where [1|("boss" is null) and ($1::text is null)|"boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end]
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where [1|("boss" is null) and ($<1>::text is null)|"boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end] #  # ,0,1,
   SQLite:   select "id", "boss", "s", "at" from "rows" where "boss" is ?1
-  inside:   select "id", "boss", "s", "at", 0 as "#order" from "rows" where "boss" is ?<1>
+  inside:   select "id", "boss", "s", "at" from "rows" where "boss" is ?<1> #  # ,
 
 rows->Query.map(r => r.boss == some)
   params:   some
   Postgres: select "boss" is not distinct from case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end and ($1::text is null or $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') from "rows"
-  inside:   select "boss" is not distinct from case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and ($<1>::text is null or $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') as "value", 0 as "#order" from "rows"
+  inside:   select "boss" is not distinct from case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and ($<1>::text is null or $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') as "value" from "rows" #  # ,
   SQLite:   select "boss" is ?1 from "rows"
-  inside:   select "boss" is ?<1> as "value", 0 as "#order" from "rows"
+  inside:   select "boss" is ?<1> as "value" from "rows" #  # ,
 
 rows->Query.filter(r => r.id == text && (r.s == "a" || r.id == text))
   params:   text, text
   Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ("id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) and (("s" = 'a') or ("id" = case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end))
-  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", 0 as "#order" from "rows" where ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end) and (("s" = 'a') or ("id" = case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end))
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end) and (("s" = 'a') or ("id" = case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end)) #  # ,0,1,
   SQLite:   select "id", "boss", "s", "at" from "rows" where ("id" = ?1) and (("s" = 'a') or ("id" = ?2))
-  inside:   select "id", "boss", "s", "at", 0 as "#order" from "rows" where ("id" = ?<1>) and (("s" = 'a') or ("id" = ?<2>))
+  inside:   select "id", "boss", "s", "at" from "rows" where ("id" = ?<1>) and (("s" = 'a') or ("id" = ?<2>)) #  # ,
 
 rows->Query.filter(r => !(r.id == text) && r.id != text && r.id < text)
   params:   text, text, text
   Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ((not ("id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end and $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) and ("id" <> case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or not ($2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) and (($3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and "id" < case when $3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $3::text::uuid end) or (not ($3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') and "id"::text collate "C" < $3::text))
-  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", 0 as "#order" from "rows" where ((not ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) and ("id" <> case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) and (($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and "id" < case when $<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<3>::text::uuid end) or (not ($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') and "id"::text collate "C" < $<3>::text))
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ((not ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) and ("id" <> case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) and (($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and "id" < case when $<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<3>::text::uuid end) or (not ($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') and "id"::text collate "C" < $<3>::text)) #  # ,0,1,
   SQLite:   select "id", "boss", "s", "at" from "rows" where ((not ("id" = ?1)) and ("id" <> ?2)) and ("id" < ?3)
-  inside:   select "id", "boss", "s", "at", 0 as "#order" from "rows" where ((not ("id" = ?<1>)) and ("id" <> ?<2>)) and ("id" < ?<3>)
+  inside:   select "id", "boss", "s", "at" from "rows" where ((not ("id" = ?<1>)) and ("id" <> ?<2>)) and ("id" < ?<3>) #  # ,
 
 rows->Query.filter(r => r.boss == some || r.boss != some || r.id == r.s)
   params:   some, some
-  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where (("boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end or ("boss" is null and $1::text is null)) or ("boss" is distinct from case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or ($2::text is not null and not ($2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s")
-  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", 0 as "#order" from "rows" where (("boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end or ("boss" is null and $<1>::text is null)) or ("boss" is distinct from case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or ($<2>::text is not null and not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s")
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where (([1|("boss" is null) and ($1::text is null)|"boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end]) or ("boss" is distinct from case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or ($2::text is not null and not ($2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s")
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where (([1|("boss" is null) and ($<1>::text is null)|"boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end]) or ("boss" is distinct from case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or ($<2>::text is not null and not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s") #  # ,0,1,
   SQLite:   select "id", "boss", "s", "at" from "rows" where (("boss" is ?1) or ("boss" is not ?2)) or ("id" = "s")
-  inside:   select "id", "boss", "s", "at", 0 as "#order" from "rows" where (("boss" is ?<1>) or ("boss" is not ?<2>)) or ("id" = "s")
+  inside:   select "id", "boss", "s", "at" from "rows" where (("boss" is ?<1>) or ("boss" is not ?<2>)) or ("id" = "s") #  # ,
 
 rows->Query.filter(r => r.id == "abc" || r.id == "0ab00000-0000-4000-8000-000000000001")
   Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ("id"::text collate "C" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
-  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", 0 as "#order" from "rows" where ("id"::text collate "C" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ("id"::text collate "C" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001') #  # ,0,1,
   SQLite:   select "id", "boss", "s", "at" from "rows" where ("id" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
-  inside:   select "id", "boss", "s", "at", 0 as "#order" from "rows" where ("id" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
+  inside:   select "id", "boss", "s", "at" from "rows" where ("id" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001') #  # ,
 
 rows->Query.map(r => (r.s, rows->Query.find(o => o.id == r.s)))
   Postgres: select "rows"."s", "j1"."id", "j1"."id", "j1"."boss", "j1"."s", floor(extract(epoch from "j1"."at") * 1000)::bigint from "rows" left join "rows" as "j1" on "j1"."id" = case when "rows"."s" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then "rows"."s"::uuid end
-  inside:   select "rows"."s" as "0", "j1"."id"::text collate "C" as "1?", "j1"."id"::text collate "C" as "1.id", "j1"."boss"::text collate "C" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at", 0 as "#order" from "rows" left join "rows" as "j1" on "j1"."id" = case when "rows"."s" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then "rows"."s"::uuid end
+  inside:   select "rows"."s" as "0", "j1"."id"::text collate "C" as "1?", "j1"."id"::text collate "C" as "1.id", "j1"."boss"::text collate "C" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at", "j1"."id" as "#uuid.2", "j1"."boss" as "#uuid.3" from "rows" left join "rows" as "j1" on "j1"."id" = case when "rows"."s" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then "rows"."s"::uuid end #  # ,2,3,
   SQLite:   select "rows"."s", "j1"."id", "j1"."id", "j1"."boss", "j1"."s", "j1"."at" from "rows" left join "rows" as "j1" on "j1"."id" = "rows"."s"
-  inside:   select "rows"."s" as "0", "j1"."id" as "1?", "j1"."id" as "1.id", "j1"."boss" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at", 0 as "#order" from "rows" left join "rows" as "j1" on "j1"."id" = "rows"."s"
+  inside:   select "rows"."s" as "0", "j1"."id" as "1?", "j1"."id" as "1.id", "j1"."boss" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at" from "rows" left join "rows" as "j1" on "j1"."id" = "rows"."s" #  # ,
 
 rows->Query.map((r): made => {id: r.id, ended: ?None, stage: Some(1)})->Query.sortBy(m => m.stage != None, Query.Asc)
   Postgres: select "id", floor(extract(epoch from null::timestamptz) * 1000)::bigint, 1::bigint from "rows" order by (1 is not null)
-  inside:   select "id"::text collate "C" as "id", null::timestamptz as "ended", 1::bigint as "stage", row_number() over (order by (1 is not null)) as "#order" from "rows" order by (1 is not null)
+  inside:   select "id"::text collate "C" as "id", null::timestamptz as "ended", 1::bigint as "stage", (1 is not null) as "#order.0", "id" as "#uuid.0" from "rows" # ; # ,0,
   SQLite:   select "id", null, 1 from "rows" order by (1 is not null) + 0
-  inside:   select "id", null as "ended", 1 as "stage", row_number() over (order by (1 is not null) + 0) as "#order" from "rows" order by (1 is not null) + 0
+  inside:   select "id", null as "ended", 1 as "stage", (1 is not null) + 0 as "#order.0" from "rows" # ; # ,
 "##);
 }
 
@@ -1165,4 +1181,63 @@ let b: found = alerts->Query.filter((a: row) => a.size == Small)
 let c = (q: found) => q->Query.map(a => a.level)
 "#;
     insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn optional_columns_bound_an_index() {
+    // D486: where a filter chooses rows, a comparison with an optional column
+    // is the plain one, which an index serves, beside `is null` only where
+    // `None` may be chosen: not with a `Some`, nor when another filter has
+    // the column as not `None`. With an `option` from outside, one of two
+    // texts is run. As a value it is never NULL, as before. SQLite uses an
+    // index for a `bool` only when it is compared.
+    let program = r#"
+@deriving(Query.Table)
+@name("bills")
+type bill = {@primary id: int, paid?: int, owner?: string, sent: bool}
+
+let inRange = (from: int, until: int) => bills->Query.filter(b => b.paid >= Some(from) && b.paid < Some(until))
+let twoFilters = (until: int) => bills->Query.filter(b => b.paid != None)->Query.filter(b => b.paid <= Some(until))
+let below = (until: int) => bills->Query.filter(b => b.paid < Some(until))
+let given = (from: option<int>, until: option<int>, owner: option<string>) =>
+  bills->Query.filter(b => b.paid > from && until >= b.paid && b.owner == owner)
+let between = (a: option<int>, b: option<int>) => bills->Query.filter(_ => a < b)
+let twoColumns = bills->Query.filter(b => b.paid < Some(b.id) || Some(b.id) <= b.paid)
+let notBelow = (until: int) => bills->Query.filter(b => !(b.paid < Some(until)))
+let asValue = (until: int) => bills->Query.map(b => (b.id, b.paid < Some(until)))
+let unsent = bills->Query.filter(b => !b.sent && (b.sent || b.id > 3))
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn limited_writes_sorted_after_the_limit() {
+    // D486: the key goes at the end of each sort, and only there. In the
+    // first limit, which sorts nothing, it had Postgres walk the whole table
+    // in the order of the key when its statistics were old (D485).
+    let program = r#"
+@deriving(Query.Table)
+@name("jobs")
+type job = {@primary id: int, state: string, prio: int}
+
+let urgent = jobs->Query.filter(j => j.state == "new")->Query.take(100)->Query.sortBy(j => j.prio, Query.Desc)->Query.take(5)->Query.update(j => {...j, state: "run"})
+let sorted = jobs->Query.take(5)->Query.sortBy(j => j.prio, Query.Asc)->Query.delete
+let twice = jobs->Query.sortBy(j => j.state, Query.Desc)->Query.take(9)->Query.sortBy(j => j.prio, Query.Asc)->Query.take(3)->Query.delete
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn a_reference_in_a_cycle_through_a_key_has_its_type() {
+    // D486: `shown` was `text`, as the key it refers to is a reference back
+    // to the table of `shown`, and Postgres refused the migration.
+    let program = r#"
+@deriving(Query.Table)
+@name("accounts")
+type account = {@primary @uuid id: string, @references(profile) shown?: string}
+@deriving(Query.Table)
+@name("profiles")
+type profile = {@primary @references(account) accountId: string}
+"#;
+    insta::assert_snapshot!(ddl(program, &Postgres));
 }

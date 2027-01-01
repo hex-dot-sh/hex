@@ -15095,3 +15095,32 @@ dijawab D377 (`0.1.0-pre.1`).
      pekerja lain yang kebetulan mengambilnya. Ditemukan CI (Linux x86-64), di
      test yang dibuat untuk D484 nomor 1. Istirahatnya sekarang di modul
      sendiri (`rest.rs`) dengan model loom.
+- **Database:**
+  2. Query yang disusun bertahap (`let mut q = orders`, lalu `if` yang
+     menambah `filter`) tidak lagi membaca, menomori dan mengurutkan seluruh
+     tabel di setiap langkah: 0,5 sampai 1,5 detik di 1 juta baris, sekarang
+     0,1 sampai 0,3 ms, sama dengan satu rantai. Sebuah langkah memberikan
+     kolom urutannya kepada langkah berikutnya, bukan `row_number()` (D183),
+     dan hanya mengurutkan sendiri kalau ada `take` atau `skip`. Jumlah kolom
+     urutan dan kolom mana yang UUID baru diketahui saat program berjalan,
+     jadi teks SQL-nya punya bagian yang diisi `Query.textOf`.
+  3. UUID di query seperti itu dibandingkan sebagai UUID, bukan teks, jadi
+     index dan kunci utamanya terpakai (28 menjadi 0,2 ms).
+  4. Di filter, `<`, `<=`, `>`, `>=` dan `==` pada kolom opsional ditulis sebagai
+     perbandingan biasa kalau `None` tidak mungkin terpilih: di seberangnya ada
+     `Some(...)`, atau filter lain sudah mengecualikan `None`. Untuk `option`
+     dari luar, program memilih satu dari dua teks menurut isinya: dengan satu
+     teks untuk keduanya, Postgres tidak memakai index lagi sesudah eksekusi
+     keenam (sampai 1 detik di 3 juta baris). Sebagai nilai, bukan filter,
+     bentuknya tetap yang lama.
+  5. Tulisan dengan `sortBy` sesudah `take` tidak diberi urutan kunci di `take`
+     pertamanya, yang tidak punya `sortBy`. D485 nomor 3 hanya melihat urutan
+     yang terluar: 0,6 detik per pengambilan di 1 juta baris dan 5 detik di
+     3 juta dengan statistik lama, sekarang 35 ms.
+  6. SQLite: kolom `bool` sebagai syarat ditulis `"sent" = 0`, karena SQLite
+     hanya memakai index untuk perbandingan (43 menjadi 0,02 ms).
+  7. Dua tabel yang saling mengacu, salah satunya lewat kuncinya: kedua acuan
+     bertipe sama dengan kuncinya. Dulu satu di antaranya `text`, dan Postgres
+     menolak migrasinya.
+  8. SQLite: teks tanggal dengan `t` kecil atau tahun negatif tanpa zona juga
+     dibaca sebagai UTC.

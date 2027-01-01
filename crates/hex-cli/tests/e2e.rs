@@ -21486,7 +21486,8 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
   try db->Sql.executeMultiple(`create table notes (id integer primary key, at text not null);
     insert into notes values (1, datetime('2027-01-01 03:28:14')), (2, '2027-01-01 03:28'),
       (3, '2027-01-01T03:28:14.250'), (4, '2027-01-01'), (5, '2027-01-01T03:28:14.250Z'),
-      (6, '2027-01-01 03:28:14+07:00'), (7, '2027-01-01 03:28:14-05:00')`)
+      (6, '2027-01-01 03:28:14+07:00'), (7, '2027-01-01 03:28:14-05:00'),
+      (9, '2027-01-01t03:28:14'), (10, '-000044-03-15 03:28:14')`)
   for n in try db->Query.all(notes->Query.sortBy(n => n.id, Query.Asc)) {
     Console.log(`${n.id} ${n.at}`)
   }
@@ -21507,6 +21508,8 @@ pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
 5 2027-01-01T03:28:14.250Z
 6 2026-12-31T20:28:14.000Z
 7 2027-01-01T08:28:14.000Z
+9 2027-01-01T03:28:14.000Z
+10 -000044-03-15T03:28:14.000Z
 Error(column at holds "soon", which is not a date)
 "#);
 }
@@ -25806,6 +25809,26 @@ fn queries_join_and_are_built_while_running() {
         build_and_run(&dir, "app.hex"),
         include_str!("query_cases/joins.expected")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_in_steps_give_what_arrays_give() {
+    // Attack round 30 (D486): each step of a query read and sorted the whole
+    // table, as it numbered the rows of the one before. Now a step has the
+    // sort keys and the UUIDs of the one before, and a choice by whether a
+    // parameter is NULL. `postgres_runs_queries_in_steps` runs the same on
+    // PostgreSQL.
+    let dir = workdir("querysteps");
+    std::fs::write(dir.join("steps.hex"), include_str!("query_cases/steps.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Steps.steps(db, false) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "1008 queries, 2890 rows\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

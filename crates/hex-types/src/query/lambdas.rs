@@ -21,8 +21,8 @@
 //!   when a required column references that key, so one always is.
 //! - A chain may start from a query the program built, a value (T181):
 //!   that query is a select inside this one, put in when it runs, whose
-//!   columns are named by the paths of its row and numbered in its order
-//!   ([`RANK`]).
+//!   columns are named by the paths of its row, with its sort keys beside
+//!   them ([`Expr::ValueKeys`]).
 //! - A value from outside the lambdas is a parameter, never text in the
 //!   SQL; a literal is written in the SQL.
 //! - Hex's meaning is kept: `==` on an `option` holds for two `None`s,
@@ -229,14 +229,21 @@ impl Cx<'_> {
         self.source = Some(node.id);
         self.names += 1;
         let row = row.map_leaves(&mut |path, _| Expr::Column(path.to_string()));
+        let texts = (row.leaves().into_iter().enumerate())
+            .filter(|(_, (_, _, kind))| kind.base == Base::String)
+            .map(|(i, (name, _, _))| (name, i))
+            .collect();
         Ok(Select {
-            from: From::Value(format!("q{}", self.names)),
+            from: From::Value {
+                name: format!("q{}", self.names),
+                texts,
+            },
             joins: Vec::new(),
             row,
             hidden: Vec::new(),
             filters: Vec::new(),
             order: vec![Order {
-                expr: Expr::Column(RANK.to_string()),
+                expr: Expr::ValueKeys(0),
                 desc: false,
                 nullable: false,
                 bytes: false,
@@ -276,10 +283,7 @@ impl Cx<'_> {
             }
             Layout::Option(inner) => Row::Optional {
                 present: Expr::Null,
-                kind: Kind {
-                    base: Base::Int,
-                    nullable: true,
-                },
+                kind: Kind::new(Base::Int, true),
                 row: Box::new(self.layout_row(node, inner)?),
             },
         })
@@ -394,10 +398,7 @@ impl Cx<'_> {
             }),
             _ => false,
         };
-        let kind = Kind {
-            base: base_of(&column.kind),
-            nullable: false,
-        };
+        let kind = Kind::new(base_of(&column.kind), false);
         let present = Expr::Joined {
             alias: alias.clone(),
             column: key,
@@ -568,7 +569,10 @@ impl Cx<'_> {
                 let alias = sort_key(i);
                 hidden.push((o.expr.clone(), alias.clone()));
                 Order {
-                    expr: Expr::Column(alias),
+                    expr: match o.expr {
+                        Expr::ValueKeys(_) => Expr::ValueKeys(i),
+                        _ => Expr::Column(alias),
+                    },
                     ..o.clone()
                 }
             })
@@ -881,6 +885,7 @@ impl Cx<'_> {
                 Kind {
                     base: Base::Bool,
                     nullable: false,
+                    ..
                 },
             ) => Ok(expr),
             _ => Err(self.report(Report::new(
@@ -958,6 +963,7 @@ impl Cx<'_> {
                         expr,
                         Kind {
                             nullable: true,
+                            there: true,
                             ..kind
                         },
                     )),
@@ -1052,12 +1058,7 @@ impl Cx<'_> {
             // put together when it runs (T181) is a parameter instead, and
             // so is one with the character that ends the text of a query.
             lambda::Literal::String(s)
-                if s.contains([
-                    '\0',
-                    super::sql::INNER,
-                    super::sql::PARAM_START,
-                    super::sql::PARAM_END,
-                ]) =>
+                if s.contains(|c| c == '\0' || super::sql::HOLES.contains(&c)) =>
             {
                 self.param(node, Base::String)
             }
@@ -1175,11 +1176,12 @@ impl Cx<'_> {
                     negated,
                     value: Box::new(value),
                 }
-            } else if ak.nullable || bk.nullable {
+            } else if ak.may_be_null() || bk.may_be_null() {
                 Expr::Same {
                     negated,
                     a: Box::new(a),
                     b: Box::new(b),
+                    both: ak.may_be_null() && bk.may_be_null(),
                 }
             } else {
                 let op = if negated { BinaryOp::Ne } else { BinaryOp::Eq };
@@ -1253,10 +1255,7 @@ impl Cx<'_> {
             });
         }
         let kind = if func == Func::Lower {
-            Kind {
-                base: Base::String,
-                nullable: false,
-            }
+            Kind::new(Base::String, false)
         } else {
             bool_kind()
         };
@@ -1329,7 +1328,9 @@ fn mentions(expr: &Expr, alias: &str) -> bool {
 fn reads(expr: &Expr, is: &dyn Fn(&Expr) -> bool) -> bool {
     match expr {
         Expr::Joined { .. } | Expr::Column(_) => is(expr),
-        Expr::Param(..) | Expr::Literal(_) | Expr::Null | Expr::CountAll => false,
+        Expr::Param(..) | Expr::Literal(_) | Expr::Null | Expr::ValueKeys(_) | Expr::CountAll => {
+            false
+        }
         Expr::Unary(_, e)
         | Expr::IsNull { value: e, .. }
         | Expr::AtLeastZero(e)
@@ -1337,7 +1338,9 @@ fn reads(expr: &Expr, is: &dyn Fn(&Expr) -> bool) -> bool {
         | Expr::AsUuid(e)
         | Expr::ToUuid(e)
         | Expr::Rank { value: e, .. } => reads(e, is),
-        Expr::Binary(_, a, b) | Expr::Same { a, b, .. } => reads(a, is) || reads(b, is),
+        Expr::Binary(_, a, b) | Expr::Same { a, b, .. } | Expr::Ordered { a, b, .. } => {
+            reads(a, is) || reads(b, is)
+        }
         Expr::Func { args, .. } => args.iter().any(|a| reads(a, is)),
         // A select of its own: its columns are not those of `expr`.
         Expr::In { values, .. } => values.iter().any(|v| reads(v, is)),
@@ -1387,10 +1390,7 @@ fn is_uuid(text: &str) -> bool {
 }
 
 fn bool_kind() -> Kind {
-    Kind {
-        base: Base::Bool,
-        nullable: false,
-    }
+    Kind::new(Base::Bool, false)
 }
 
 /// Why the rows of the chain `node` are not chosen from a table by
@@ -1498,10 +1498,7 @@ pub fn table_select(table: &Table) -> Select {
         .columns
         .iter()
         .map(|c| {
-            let kind = Kind {
-                base: base_of(&c.kind),
-                nullable: c.nullable,
-            };
+            let kind = Kind::new(base_of(&c.kind), c.nullable);
             (
                 c.field.clone(),
                 Row::Leaf(Expr::Column(c.name.clone()), kind),
@@ -1548,7 +1545,7 @@ fn kind_of(ty: &TypeShape) -> Option<Kind> {
         TypeShape::Enum { constructors, .. } => Base::Enum(constructors.clone()),
         _ => return None,
     };
-    Some(Kind { base, nullable })
+    Some(Kind::new(base, nullable))
 }
 
 /// The key of a sort on `expr`, in Hex's order.
@@ -1560,7 +1557,7 @@ fn order_by(expr: Expr, kind: &Kind, desc: bool) -> Order {
     Order {
         expr,
         desc,
-        nullable: kind.nullable,
+        nullable: kind.may_be_null(),
         bytes: kind.base == Base::String,
         truth: kind.base == Base::Bool,
     }
@@ -1590,44 +1587,16 @@ fn compare(op: BinaryOp, left: Expr, lk: &Kind, right: Expr, rk: &Kind) -> Expr 
         }
         _ => (left, right),
     };
-    let plain = Expr::Binary(op, Box::new(left.clone()), Box::new(right.clone()));
-    if !lk.nullable && !rk.nullable {
-        return plain;
+    let (a, b) = (Box::new(left), Box::new(right));
+    let (a_null, b_null) = (lk.may_be_null(), rk.may_be_null());
+    if !a_null && !b_null {
+        return Expr::Binary(op, a, b);
     }
-    // `None` is below every `Some`, and the result is never NULL, so that
-    // `!` of it is what Hex gives: each part is `false` or `true`.
-    let is = |e: &Expr, nullable: bool, negated: bool| {
-        nullable.then(|| Expr::IsNull {
-            negated,
-            value: Box::new(e.clone()),
-        })
-    };
-    // `x is null` is `None` when `x` cannot be NULL (false); `x is not
-    // null` is `None` then too (true, so left out of an `and`).
-    let (a_null, a_some) = (is(&left, lk.nullable, false), is(&left, lk.nullable, true));
-    let (b_null, b_some) = (
-        is(&right, rk.nullable, false),
-        is(&right, rk.nullable, true),
-    );
-    let both = all(vec![a_some.clone(), b_some.clone(), Some(plain.clone())]);
-    let (none_part, value_part) = match op {
-        // `None < Some`, and two values compared when both are there.
-        BinaryOp::Lt => (a_null.map(|n| all(vec![Some(n), b_some])), both),
-        BinaryOp::Le => (a_null, all(vec![b_some, Some(plain)])),
-        BinaryOp::Gt => (b_null.map(|n| all(vec![Some(n), a_some])), both),
-        _ => (b_null, all(vec![a_some, Some(plain)])),
-    };
-    match none_part {
-        Some(none) => Expr::Binary(BinaryOp::Or, Box::new(none), Box::new(value_part)),
-        None => value_part,
+    Expr::Ordered {
+        op,
+        a,
+        b,
+        a_null,
+        b_null,
     }
-}
-
-/// `parts` that are there, joined by `and` (at least one is).
-fn all(parts: Vec<Option<Expr>>) -> Expr {
-    parts
-        .into_iter()
-        .flatten()
-        .reduce(|a, b| Expr::Binary(BinaryOp::And, Box::new(a), Box::new(b)))
-        .expect("a part")
 }

@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(program)
+---
+jobs->Query.filter(j => j.state == "new")->Query.take(100)->Query.sortBy(j => j.prio, Query.Desc)->Query.take(5)->Query.update(j => {...j, state: "run"})
+  Postgres: update "jobs" set "state" = 'run' where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio" from "jobs" where "state" = 'new' limit 100) as "q1" order by "prio" desc, "id" desc limit 5 for no key update) select "k1" from "chosen") returning "id", "state", "prio"
+  run:      update "jobs" set "state" = 'run' where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio" from "jobs" where "state" = 'new' limit 100) as "q1" order by "prio" desc, "id" desc limit 5 for no key update) select "k1" from "chosen")
+  SQLite:   update "jobs" set "state" = 'run' where "id" in (select "id" from (select "id", "state", "prio" from "jobs" where "state" = 'new' limit 100) as "q1" order by "prio" desc limit 5) returning "id", "state", "prio"
+  run:      update "jobs" set "state" = 'run' where "id" in (select "id" from (select "id", "state", "prio" from "jobs" where "state" = 'new' limit 100) as "q1" order by "prio" desc limit 5)
+
+jobs->Query.take(5)->Query.sortBy(j => j.prio, Query.Asc)->Query.delete
+  Postgres: delete from "jobs" where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio" from "jobs" limit 5) as "q1" order by "prio", "id" for update) select "k1" from "chosen") returning "id", "state", "prio"
+  run:      delete from "jobs" where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio" from "jobs" limit 5) as "q1" order by "prio", "id" for update) select "k1" from "chosen")
+  SQLite:   delete from "jobs" where "id" in (select "id" from (select "id", "state", "prio" from "jobs" limit 5) as "q1" order by "prio") returning "id", "state", "prio"
+  run:      delete from "jobs" where "id" in (select "id" from (select "id", "state", "prio" from "jobs" limit 5) as "q1" order by "prio")
+
+jobs->Query.sortBy(j => j.state, Query.Desc)->Query.take(9)->Query.sortBy(j => j.prio, Query.Asc)->Query.take(3)->Query.delete
+  Postgres: delete from "jobs" where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio", "state" as "#order.0" from "jobs" order by "state" collate "C" desc, "id" desc limit 9) as "q1" order by "prio", "#order.0" collate "C" desc, "id" desc limit 3 for update) select "k1" from "chosen") returning "id", "state", "prio"
+  run:      delete from "jobs" where "id" in (with "chosen" ("k1") as materialized (select "id" from (select "id", "state", "prio", "state" as "#order.0" from "jobs" order by "state" collate "C" desc, "id" desc limit 9) as "q1" order by "prio", "#order.0" collate "C" desc, "id" desc limit 3 for update) select "k1" from "chosen")
+  SQLite:   delete from "jobs" where "id" in (select "id" from (select "id", "state", "prio", "state" as "#order.0" from "jobs" order by "state" desc limit 9) as "q1" order by "prio", "#order.0" desc limit 3) returning "id", "state", "prio"
+  run:      delete from "jobs" where "id" in (select "id" from (select "id", "state", "prio", "state" as "#order.0" from "jobs" order by "state" desc limit 9) as "q1" order by "prio", "#order.0" desc limit 3)

@@ -369,10 +369,12 @@ impl Checker<'_> {
             // computed by the program: `_ => {kind: "user", limit}`.
             let row = !build.scopes.is_empty()
                 && matches!(&expr.kind, ExprKind::Record { .. } | ExprKind::Tuple(_));
-            if !matches!(&expr.kind, ExprKind::Function(_))
-                && !row
-                && !is_some_of_literal(expr, |e| self.literal(e).is_some())
-            {
+            // `Some(...)` in a lambda is never `None`, which the query is the
+            // quicker for to know (D486).
+            let some = is_some_of(expr, |e| {
+                !build.scopes.is_empty() || self.literal(e).is_some()
+            });
+            if !matches!(&expr.kind, ExprKind::Function(_)) && !row && !some {
                 return self.outer(expr, reader);
             }
         }
@@ -882,12 +884,12 @@ fn leaves(body: &Expr) -> Option<(Span, &'static str)> {
 }
 
 /// `Some(literal)`.
-fn is_some_of_literal(expr: &Expr, is_literal: impl Fn(&Expr) -> bool) -> bool {
+fn is_some_of(expr: &Expr, is: impl Fn(&Expr) -> bool) -> bool {
     match &expr.kind {
         ExprKind::Call { callee, args } => {
             matches!(&callee.kind, ExprKind::Constructor(p) if p.last().text == "Some")
                 && args.len() == 1
-                && matches!(&args[0].kind, ArgKind::Positional(v) if is_literal(v))
+                && matches!(&args[0].kind, ArgKind::Positional(v) if is(v))
         }
         _ => false,
     }

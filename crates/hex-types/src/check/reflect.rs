@@ -604,6 +604,10 @@ impl Checker<'_> {
             return Target::Itself;
         }
         let nested = !places.on_the_way.is_empty();
+        // The first of the way is the type that the derive runs on.
+        if nested && places.of_key && places.on_the_way.first() == Some(&target) {
+            return Target::Itself;
+        }
         if nested && (!places.of_key || places.on_the_way.contains(&target)) {
             return Target::Unread;
         }

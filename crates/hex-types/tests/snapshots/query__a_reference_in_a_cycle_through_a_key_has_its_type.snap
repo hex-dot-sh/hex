@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "ddl(program, &Postgres)"
+---
+-- Postgres
+create table "accounts" (
+  "id" uuid not null primary key default gen_random_uuid(),
+  "shown" uuid references "profiles" ("account_id")
+);
+create table "profiles" (
+  "account_id" uuid not null primary key references "accounts" ("id")
+);

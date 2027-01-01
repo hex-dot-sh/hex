@@ -358,7 +358,8 @@ pub struct TypeRef {
 /// What a [`TypeRef`] names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// The type the derive runs on.
+    /// The type the derive runs on, also where the key of another refers
+    /// back to it.
     Itself,
     /// Another type with the same derive, with its shape. Of the types its
     /// own attributes name only that of its key is read, and that of the

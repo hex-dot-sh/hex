@@ -93,11 +93,15 @@ pub trait Dialect {
         format!("{a} is {not}distinct from {b}")
     }
 
-    /// `a == b` as [`Dialect::same`] says, of a parameter and what it is
-    /// compared with, where NULL is as good as false: in the form with which
-    /// an index finds the rows.
-    fn finds(&self, a: &str, b: &str) -> String {
-        self.same(a, b, false)
+    /// Whether an index finds the rows with [`Dialect::same`].
+    fn same_by_index(&self) -> bool {
+        true
+    }
+
+    /// The `bool` column `quoted`, or not it, as the condition that chooses
+    /// rows, when that takes a comparison to be served by an index.
+    fn holds(&self, _quoted: &str, _truth: bool) -> Option<String> {
+        None
     }
 
     /// The column `quoted` of an index, when it may be NULL: in the order of
@@ -310,9 +314,9 @@ impl Dialect for Postgres {
         format!("${n}::{}", value_type(base))
     }
 
-    fn finds(&self, a: &str, b: &str) -> String {
+    fn same_by_index(&self) -> bool {
         // No index serves `is not distinct from` (D485).
-        format!("{a} = {b} or ({a} is null and {b} is null)")
+        false
     }
 
     fn nullable_in_index(&self, quoted: &str) -> String {
@@ -388,6 +392,10 @@ impl Dialect for Sqlite {
     fn same_name(&self, a: &str, b: &str) -> bool {
         // Also between quotes, for the letters of ASCII.
         a.eq_ignore_ascii_case(b)
+    }
+
+    fn holds(&self, quoted: &str, truth: bool) -> Option<String> {
+        Some(format!("{quoted} = {}", i32::from(truth)))
     }
 
     fn truth_order(&self, written: &str) -> String {

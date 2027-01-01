@@ -20,6 +20,6 @@ create table "users" (
 );
 
 links->Query.filter(l => l.profileId == id || l.badgeId == Some(id))
-  params:   id, Some(id)
-  Postgres: select "id", "profile_id", "badge_id" from "links" where ("profile_id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) or ("badge_id" = case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or ("badge_id" is null and $2::text is null))
-  SQLite:   select "id", "profile_id", "badge_id" from "links" where ("profile_id" = ?1) or ("badge_id" is ?2)
+  params:   id, id
+  Postgres: select "id", "profile_id", "badge_id" from "links" where ("profile_id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) or ("badge_id" = case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end)
+  SQLite:   select "id", "profile_id", "badge_id" from "links" where ("profile_id" = ?1) or ("badge_id" = ?2)
