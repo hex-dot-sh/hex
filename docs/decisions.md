@@ -15367,3 +15367,34 @@ dijawab D377 (`0.1.0-pre.1`).
   melihatnya, tidak ada yang menulisnya tanpa sengaja, dan crate seperti itu
   sama saja dengan crate yang memakai `unsafe` dengan salah.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D491. Putaran serangan 35: jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 35?
+- **Jembatan ke crate Rust:**
+  1. `#[export(blocking)]` tidak lagi mengalokasi memori di fungsi yang
+     menunggu. Compiler Rust menganggap alamat `thread_local!` tetap sama
+     selama satu fungsi, padahal task bisa dilanjutkan di thread lain. Crate
+     dengan pengalokasi sendiri yang menyimpan sesuatu per thread jadi memakai
+     milik thread lain, dan program rilis crash. Pekerjaannya sekarang ada di
+     stack task, dan yang dikerjakan sesudahnya ada di fungsi tersendiri.
+  2. Di macOS, program yang dijalankan crate (`posix_spawn`, `posix_spawnp`,
+     `fork`) bergantian dengan pipe dan socket yang dibuat runtime, lewat
+     fungsi runtime, seperti `setenv` (D473). Dulu `Process.run` dengan
+     `~stdin` kadang menunggu sampai program milik crate itu selesai (15 dari
+     13.500). Arah sebaliknya, yaitu pipe buatan crate, tidak dicegah: program
+     Rust biasa di macOS juga begitu, dan kode C boleh sengaja mewariskannya.
+  3. Komentar di `Cargo.toml` tidak lagi dibaca sebagai dependency, dan
+     `hex-ffi.workspace = true` dikenali.
+  4. `hex publish` juga menolak `hex-ffi` yang ditulis dengan `path`, crate di
+     dalam foldernya yang bergantung pada folder di luar, dan crate yang
+     menjadi anggota workspace Cargo di luar paket.
+- **Runtime:** penghitung `HEX_STATS` mengambil alamat miliknya lewat fungsi
+  tersendiri. Di loop yang menerima koneksi, alamat itu bisa milik thread lain.
+  Kode mesin runtime sudah diperiksa: tidak ada `thread_local!` lain yang
+  alamatnya disimpan melewati tempat task bisa berpindah thread.
+- **Tidak diubah:** C++ dan Objective-C dengan exception di satu program rilis
+  macOS belum bisa ditautkan (C++ memang belum didukung tanpa bantuan linker),
+  dan di bawah `hex prof` `connect` dari crate kadang gagal, karena `std` Rust
+  salah membaca panggilan yang terputus oleh sinyal.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

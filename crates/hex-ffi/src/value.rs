@@ -148,14 +148,45 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// `thread_local!`: the task waits for `work`, and may go on in another
 /// thread. So only the entry of a blocking export, which holds nothing,
 /// calls this (D490).
-pub unsafe fn guard_blocking(work: impl FnOnce() + Send + 'static) -> bool {
-    match run_blocking(work) {
-        Some(Ok(())) => false,
-        Some(Err(message)) => {
+#[inline(never)]
+pub unsafe fn guard_blocking<W: FnOnce() + Send + 'static>(work: W) -> bool {
+    unsafe extern "C" fn run<W: FnOnce()>(job: *mut u8) {
+        // SAFETY: the job below, which waits for this function.
+        let job = unsafe { &mut *job.cast::<Job<W>>() };
+        let work = job.work.take().expect("the blocking job runs once");
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        job.panicked = done.err().map(panic_message);
+    }
+    // The compiler takes the address of a `thread_local!` to be one and the
+    // same in a function, and the thread may be another after the call. An
+    // allocator may have such a thing, and its code may be put in here. So
+    // this function does nothing that allocates or frees: the job is on the
+    // stack of the task, and what comes after is another function (D491).
+    let mut job = Job {
+        work: Some(work),
+        panicked: None,
+    };
+    // SAFETY: `run` takes this job, which lives until the call is over.
+    let made = unsafe { hex_blocking(run::<W>, (&raw mut job).cast()) };
+    gave_nothing(job, made)
+}
+
+/// What [`guard_blocking`] runs, and what it said if it panicked.
+struct Job<W> {
+    work: Option<W>,
+    panicked: Option<String>,
+}
+
+/// The end of [`guard_blocking`], in the thread that goes on.
+#[inline(never)]
+fn gave_nothing<W>(job: Job<W>, made: bool) -> bool {
+    match job.panicked {
+        Some(message) => {
             fail(message);
             true
         }
-        None => true,
+        // The runtime did not make the call.
+        None => !made,
     }
 }
 
@@ -179,34 +210,6 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
         std::mem::forget(another);
     }
     message
-}
-
-/// `None` when the runtime did not make the call.
-fn run_blocking<R: Send + 'static>(
-    work: impl FnOnce() -> R + Send + 'static,
-) -> Option<Result<R, String>> {
-    // The runtime makes the call before `hex_blocking` returns, so its
-    // result is kept in the job itself.
-    let mut job = Box::new(Job {
-        work: Some(Box::new(work)),
-        result: None,
-    });
-    unsafe extern "C" fn trampoline<R: Send + 'static>(ctx: *mut u8) {
-        let job = unsafe { &mut *(ctx as *mut Job<R>) };
-        let work = job.work.take().expect("the blocking job runs once");
-        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-        job.result = Some(match value {
-            Ok(value) => Ok(value),
-            Err(payload) => Err(panic_message(payload)),
-        });
-    }
-    let made = unsafe { hex_blocking(trampoline::<R>, job.as_mut() as *mut Job<R> as *mut u8) };
-    made.then(|| job.result.take().expect("the runtime made the call"))
-}
-
-struct Job<R> {
-    work: Option<Box<dyn FnOnce() -> R + Send>>,
-    result: Option<Result<R, String>>,
 }
 
 /// Releases `object`, which the caller owns.

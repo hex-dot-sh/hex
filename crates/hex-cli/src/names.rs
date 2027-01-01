@@ -35,7 +35,10 @@
 //!   its databases there with a function of its own ([`SQLITE`]).
 //! - The environment. Rust's standard library has a lock for it, of which
 //!   each crate has one, so what sets a variable is a function of the
-//!   runtime that needs none ([`ENVIRONMENT`]).
+//!   runtime that needs none ([`SYSTEM`]).
+//! - What is open. A child that is started while another thread makes a pipe
+//!   has it too, so crates start theirs with functions of the runtime, which
+//!   makes none meanwhile ([`SYSTEM`]).
 //! - A program for macOS has at most three functions that find what to run
 //!   when a panic unwinds; Rust's is the same in every version of it
 //!   ([`PERSONALITY`]).
@@ -77,11 +80,15 @@ const RUNTIME: [&str; 13] = [
 
 /// The functions of the C library that change the environment, and those of
 /// the runtime in their place, which never free what another thread may be
-/// reading. On Windows the system has a lock of its own.
-const ENVIRONMENT: [(&str, &str); 3] = [
+/// reading; and those that start a child (D491). On Windows the system has a
+/// lock of its own, and a child has what it is given.
+const SYSTEM: [(&str, &str); 6] = [
     ("setenv", "hex_setenv"),
     ("unsetenv", "hex_unsetenv"),
     ("putenv", "hex_putenv"),
+    ("posix_spawn", "hex_posix_spawn"),
+    ("posix_spawnp", "hex_posix_spawnp"),
+    ("fork", "hex_fork"),
 ];
 
 /// What a crate that uses the runtime's SQLite calls instead, with its number
@@ -246,8 +253,8 @@ pub(crate) fn own_objects(
             let own = own.strip_suffix(b"$").unwrap_or(&own);
             return Some([before, own].concat());
         }
-        let instead = (ENVIRONMENT.iter().filter(|_| !on_windows(object)))
-            .chain(SQLITE.iter().filter(|_| sqlite));
+        let instead =
+            (SYSTEM.iter().filter(|_| !on_windows(object))).chain(SQLITE.iter().filter(|_| sqlite));
         let (_, ours) = instead.into_iter().find(|(c, _)| c.as_bytes() == plain)?;
         let ours = ours.replace('#', &number.to_string());
         Some([&name[..name.len() - plain.len()], ours.as_bytes()].concat())
@@ -1371,7 +1378,8 @@ mod tests {
              __attribute__((used, section(\"{long}plugs_for_later\"))) static int b = 2;\n\
              __attribute__((used, section(\"{long}unasked\"))) static int c = 3;\n\
              int setenv(const char *, const char *, int);\n\
-             int hex_export_a_one(void) {{ return first + later + setenv(\"A\", \"b\", 1); }}\n"
+             int fork(void);\n\
+             int hex_export_a_one(void) {{ return first + later + setenv(\"A\", \"b\", fork()); }}\n"
         );
         let library = archive_of(&[compiled("a.c", &text, &[])]);
         let own = own_objects(&library, &called_one(), 7, no_sqlite).unwrap();
@@ -1392,12 +1400,13 @@ mod tests {
                 false => ["plugs_hex7", "plugs_for_later_hex7", "unasked"],
             }
         );
-        // What asks for them, and the function that changes the environment,
-        // which is the runtime's.
+        // What asks for them, and the functions that change the environment
+        // and start a child, which are the runtime's.
         assert_eq!(
             plain_names(&own.objects),
             [match macos {
                 true => vec![
+                    "?hex_fork",
                     "?hex_setenv",
                     "?section$start$__DATA$0359c2ff_hex7",
                     "?section$start$__DATA$plugs_hex7",
@@ -1406,6 +1415,7 @@ mod tests {
                 false => vec![
                     "?__start_plugs_for_later_hex7",
                     "?__start_plugs_hex7",
+                    "?hex_fork",
                     "?hex_setenv",
                     "hex_export_a_one",
                 ],

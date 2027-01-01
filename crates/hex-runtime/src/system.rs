@@ -130,17 +130,92 @@ pub(crate) fn remember_children() {
 #[cfg(unix)]
 static STARTING: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-/// Starts a child with `start`, which returns once it runs its program. On
-/// macOS one at a time: a pipe is made first and closed on `exec` next, so
-/// another child started between the two would keep it open: that of a
-/// program that reads its stdin to the end, which would then never come.
+/// Holds [`STARTING`] to start a child. On macOS one at a time: a pipe is
+/// made first and closed on `exec` next, so another child started between the
+/// two would keep it open: that of a program that reads its stdin to the end,
+/// which would then never come.
+#[cfg(unix)]
+fn starting() -> impl Sized {
+    #[cfg(target_os = "macos")]
+    let held = STARTING.write();
+    #[cfg(not(target_os = "macos"))]
+    let held = STARTING.read();
+    held.unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts a child with `start`, which returns once it runs its program.
 #[cfg(unix)]
 pub(crate) fn start_child<T>(start: impl FnOnce() -> T) -> T {
-    #[cfg(target_os = "macos")]
-    let _held = STARTING.write().unwrap_or_else(|e| e.into_inner());
-    #[cfg(not(target_os = "macos"))]
-    let _held = STARTING.read().unwrap_or_else(|e| e.into_inner());
+    let _held = starting();
     start()
+}
+
+/// In place of the C library's `posix_spawn` in a native crate: its children
+/// are kept apart from what the runtime makes, as the runtime's own are. One
+/// that lives long kept the stdin of a `Process.run` open (D491).
+///
+/// # Safety
+///
+/// As of `posix_spawn`.
+#[cfg(unix)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_posix_spawn(
+    pid: *mut libc::pid_t,
+    program: *const libc::c_char,
+    actions: *const libc::posix_spawn_file_actions_t,
+    attributes: *const libc::posix_spawnattr_t,
+    args: *const *mut libc::c_char,
+    env: *const *mut libc::c_char,
+) -> libc::c_int {
+    // SAFETY: as the caller promises.
+    start_child(|| unsafe { libc::posix_spawn(pid, program, actions, attributes, args, env) })
+}
+
+/// In place of the C library's `posix_spawnp` in a native crate.
+///
+/// # Safety
+///
+/// As of `posix_spawnp`.
+#[cfg(unix)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_posix_spawnp(
+    pid: *mut libc::pid_t,
+    program: *const libc::c_char,
+    actions: *const libc::posix_spawn_file_actions_t,
+    attributes: *const libc::posix_spawnattr_t,
+    args: *const *mut libc::c_char,
+    env: *const *mut libc::c_char,
+) -> libc::c_int {
+    // SAFETY: as the caller promises.
+    start_child(|| unsafe { libc::posix_spawnp(pid, program, actions, attributes, args, env) })
+}
+
+/// In place of the C library's `fork` in a native crate. What the child has
+/// is of one moment, in which the runtime makes no socket and no pipe; what
+/// was made before is closed when the child runs its program.
+///
+/// # Safety
+///
+/// As of `fork`: in the child only what a signal handler may do.
+#[cfg(unix)]
+#[no_mangle]
+pub unsafe extern "C" fn hex_fork() -> libc::pid_t {
+    let held = starting();
+    // SAFETY: as the caller promises.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        // A thread that is not here may have the child's copy of the lock, or
+        // wait for it, and the child may start one of its own.
+        std::mem::forget(held);
+        // SAFETY: no other thread is in the child, and this one has no
+        // reference to what the lock guards. All in it may change.
+        unsafe {
+            (&raw const STARTING)
+                .cast_mut()
+                .write(std::sync::RwLock::new(()))
+        };
+    }
+    pid
 }
 
 /// Makes a socket with `make`. On macOS that is two steps too, and a child
@@ -744,7 +819,7 @@ fn errno_clear() {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -762,6 +837,60 @@ mod tests {
             maker
         });
         assert!(maker.join().unwrap(), "made as the child started");
+    }
+
+    /// Nor while a native crate starts one (D491).
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn no_child_of_a_crate_starts_while_a_socket_is_made() {
+        use std::ptr::{null, null_mut};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        fn spawn(in_path: bool) -> libc::pid_t {
+            let mut pid = 0;
+            // SAFETY: C strings, and arrays of them that end in a null.
+            let failed = unsafe {
+                let args = [c"true".as_ptr().cast_mut(), null_mut()];
+                let (args, env) = (args.as_ptr(), args[1..].as_ptr());
+                if in_path {
+                    hex_posix_spawnp(&mut pid, c"true".as_ptr(), null(), null(), args, env)
+                } else {
+                    let program = c"/usr/bin/true".as_ptr();
+                    hex_posix_spawn(&mut pid, program, null(), null(), args, env)
+                }
+            };
+            assert_eq!(failed, 0);
+            pid
+        }
+        fn fork() -> libc::pid_t {
+            // SAFETY: the child only starts one of its own, and ends.
+            unsafe {
+                let pid = hex_fork();
+                if pid == 0 {
+                    libc::_exit(i32::from(hex_fork() < 0));
+                }
+                pid
+            }
+        }
+        let ways: [fn() -> libc::pid_t; 3] = [|| spawn(false), || spawn(true), fork];
+        let children = make_socket(|| {
+            let children = ways.map(|start| {
+                std::thread::spawn(move || {
+                    let pid = start();
+                    STARTED.fetch_add(1, Ordering::SeqCst);
+                    pid
+                })
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(STARTED.load(Ordering::SeqCst), 0);
+            children
+        });
+        for child in children {
+            let (pid, mut status) = (child.join().unwrap(), -1);
+            // SAFETY: a child of this process, and a number of this function.
+            assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+            assert_eq!(status, 0);
+        }
     }
 
     #[test]

@@ -1987,6 +1987,16 @@ fn write_native_crate(dir: &Path, cargo_name: &str, body: &str) {
     std::fs::write(dir.join("src/lib.rs"), body).unwrap();
 }
 
+/// Has the crate of [`write_native_crate`] in `dir` name `hex-ffi` as one that
+/// is published does.
+fn name_hex_ffi_by_version(dir: &Path) {
+    let manifest = dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let by_path = format!("{{ path = \"{}\" }}", hex_ffi().display());
+    assert!(text.contains(&by_path), "{text}");
+    std::fs::write(&manifest, text.replace(&by_path, "\"0.0.1\"")).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
@@ -2238,6 +2248,7 @@ fn a_registry_package_carries_its_native_crate() {
         "tools_native",
         "use hex_ffi::export;\n\n#[export]\npub fn shout(text: String) -> String { text.to_uppercase() }\n",
     );
+    name_hex_ffi_by_version(&lib.join("native"));
     std::fs::create_dir_all(lib.join("native/target/junk")).unwrap();
     std::fs::write(lib.join("native/target/junk/big.bin"), "not published").unwrap();
     write_pkg(
@@ -2260,6 +2271,11 @@ fn a_registry_package_carries_its_native_crate() {
         .arg("generate-lockfile")
         .arg("--manifest-path")
         .arg(lib.join("native/Cargo.toml"))
+        .arg("--config")
+        .arg(format!(
+            "patch.crates-io.hex-ffi.path=\"{}\"",
+            hex_ffi().display()
+        ))
         .env_remove("CARGO_TARGET_DIR")
         .output()
         .unwrap();
@@ -3283,48 +3299,72 @@ fn a_native_crate_names_hex_ffi_as_it_is() {
 fn a_native_crate_is_published_whole_or_not_at_all() {
     // Attack round 34 (D490): a folder beside the crate that it depends on
     // was left out without a word, and a program could not build the crate.
+    // Attack round 35 (D491): so was `hex-ffi` itself, what a crate inside
+    // the folder depends on, and the workspace that the crate is in.
     let root = TempDir::new("native-whole");
     let lib = root.path().join("lib");
-    write_native_crate(&lib.join("native"), "native", "");
+    let native = lib.join("native");
+    write_native_crate(&native, "native", "");
     write_pkg(
         &lib,
         "lib",
         "\n[native]\ncrate = \"native\"\n",
         &[("src/lib.hex", "pub let one = 1\n")],
     );
-    let manifest = lib.join("native/Cargo.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    let published = |inner: &str| {
-        let inner = lib.join("native").join(inner);
-        std::fs::create_dir_all(inner.join("src")).unwrap();
-        std::fs::write(
-            inner.join("Cargo.toml"),
-            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
-        )
-        .unwrap();
-        std::fs::write(inner.join("src/lib.rs"), "").unwrap();
+    let manifest = native.join("Cargo.toml");
+    let write_crate = |dir: &Path, name: &str, more: &str| {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{more}");
+        std::fs::write(dir.join("Cargo.toml"), text).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+    };
+    let published = || {
         let out = Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(["publish", "--registry", "../reg"])
             .current_dir(&lib)
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        (out.status.success(), stderr)
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
     };
-    std::fs::write(
-        &manifest,
-        format!("{text}inner = {{ path = \"../inner\" }}\n"),
-    )
-    .unwrap();
-    let (done, stderr) = published("../inner");
+    let stderr = published();
     assert!(
-        !done && stderr.contains("depends on `inner` in") && stderr.contains("move it into"),
+        stderr.contains("depends on `hex-ffi` in")
+            && stderr.contains("write `hex-ffi = \"0.0.1\"`"),
         "{stderr}"
     );
-    std::fs::write(&manifest, format!("{text}inner = {{ path = \"inner\" }}\n")).unwrap();
-    // That one is in the package, which has no `Cargo.lock` yet.
-    let (_, stderr) = published("inner");
+    name_hex_ffi_by_version(&native);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let with = |more: &str| std::fs::write(&manifest, format!("{text}{more}")).unwrap();
+    write_crate(&lib.join("outer"), "outer", "");
+    with("outer = { path = \"../outer\" }\n");
+    let stderr = published();
+    assert!(
+        stderr.contains("depends on `outer` in") && stderr.contains("move it into"),
+        "{stderr}"
+    );
+    with("inner = { path = \"inner\" }\n");
+    let outer = "\n[dependencies]\nouter = { path = \"../../outer\" }\n";
+    write_crate(&native.join("inner"), "inner", outer);
+    let stderr = published();
+    assert!(stderr.contains("depends on `outer` in"), "{stderr}");
+    // That one is in the package, which has no `Cargo.lock` yet; and nobody
+    // who uses it needs what its tests do.
+    write_crate(
+        &native.join("inner"),
+        "inner",
+        &outer.replace("dependencies", "dev-dependencies"),
+    );
+    let stderr = published();
     assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
+    let workspace = lib.join("Cargo.toml");
+    std::fs::write(&workspace, "[workspace]\nmembers = [\"native\"]\n").unwrap();
+    let stderr = published();
+    assert!(
+        stderr.contains("is part of the Cargo workspace in")
+            && stderr.contains("write an empty `[workspace]`"),
+        "{stderr}"
+    );
 }
 
 /// A toolchain that `rustup` has here and that is not the one of this test.
@@ -4072,6 +4112,109 @@ pub fn finished() -> i64 {
         String::from_utf8_lossy(&released.stderr)
     );
     run();
+}
+
+#[test]
+fn a_blocking_call_keeps_nothing_of_its_thread() {
+    // Attack round 35 (D491): the task may go on in another thread after a
+    // blocking call. Its entry allocated before the call and freed after it,
+    // and the allocator of the crate, which has a list for each thread, was
+    // put in there by the compiler with the address of the first thread's.
+    // Two threads had one list then, and the program crashed.
+    runtime();
+    let root = TempDir::new("native-thread");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::ptr::null_mut;
+
+/// Keeps the small blocks that a thread frees for that thread.
+struct Kept;
+const SMALL: Layout = unsafe { Layout::from_size_align_unchecked(64, 16) };
+thread_local! { static FREE: Cell<*mut u8> = const { Cell::new(null_mut()) }; }
+
+unsafe impl GlobalAlloc for Kept {
+    #[inline]
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() > SMALL.size() || l.align() > SMALL.align() {
+            return System.alloc(l);
+        }
+        FREE.with(|free| {
+            let first = free.get();
+            if first.is_null() {
+                return System.alloc(SMALL);
+            }
+            free.set(*first.cast::<*mut u8>());
+            first
+        })
+    }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if l.size() > SMALL.size() || l.align() > SMALL.align() {
+            return System.dealloc(p, l);
+        }
+        FREE.with(|free| {
+            *p.cast::<*mut u8>() = free.get();
+            free.set(p);
+        })
+    }
+}
+
+#[global_allocator]
+static KEPT: Kept = Kept;
+
+/// How many of its own words are another's.
+#[hex_ffi::export(blocking)]
+pub fn words(n: i64) -> i64 {
+    if n % 8 == 0 {
+        std::thread::sleep(std::time::Duration::from_micros(300));
+    }
+    if n % 1000 == 999 {
+        panic!("{n}");
+    }
+    let all: Vec<Box<[i64; 3]>> = (0..40).map(|i| Box::new([n, i, n + i])).collect();
+    (0..40).zip(&all).filter(|(i, w)| ***w != [n, *i, n + i]).count() as i64
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let calls = Array.fromInitializer(40000, i => I64.fromInt(i))
+  let wrong = calls->Task.map(n => switch Task.isolate(() => Native.words(n)) {
+  | Ok(wrong) => wrong
+  | Error(_) => 1000000i64
+  })
+  Console.log(wrong->Array.reduce(0i64, (a, b) => a + b))
+  Ok()
+}
+"#,
+        )],
+    );
+    for args in [&["build"][..], &["build", "--release"]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        for _ in 0..3 {
+            let ran = Command::new(app.join("app")).output().unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+            let stdout = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(stdout, "40000000\n", "{args:?}");
+        }
+    }
 }
 
 #[test]

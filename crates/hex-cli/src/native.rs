@@ -346,43 +346,71 @@ fn prebuilt(found: &NativeCrate, target: Target) -> Result<PathBuf, String> {
 }
 
 /// Refuses to publish the package in `package_dir` when its `[native]` crate
-/// depends on a folder outside its own: the archive would not have it, and a
-/// program that builds the crate could not (D490).
+/// needs a folder outside its own: the archive would not have it, and a
+/// program that builds the crate could not (D490, D491).
 pub(crate) fn check_crate_is_whole(package_dir: &Path) -> Result<(), String> {
     let (Some(dir), Some(cargo)) = (crate_dir(package_dir), in_path("cargo")) else {
         return Ok(());
     };
-    // `--no-deps` looks at no other crate, and at no registry.
-    let output = Command::new(cargo)
-        .args(["metadata", "--no-deps", "--format-version=1", "--offline"])
-        .arg("--manifest-path")
-        .arg(dir.join("Cargo.toml"))
-        .output()
-        .map_err(|e| format!("cannot run `cargo`: {}", cli::io_text(&e)))?;
-    let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
-        // Cargo says what is wrong when the crate is built.
-        return Ok(());
-    };
-    let dir = dir.canonicalize().unwrap_or(dir);
-    let manifest = dir.join("Cargo.toml");
-    let packages = metadata["packages"].as_array().into_iter().flatten();
-    let own = packages.filter(|package| {
-        let path = package["manifest_path"].as_str().unwrap_or("");
-        Path::new(path).canonicalize().is_ok_and(|p| p == manifest)
-    });
-    for dep in own.flat_map(|package| package["dependencies"].as_array().into_iter().flatten()) {
-        let name = dep["name"].as_str().unwrap_or("");
-        let Some(path) = dep["path"].as_str().map(Path::new) else {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let dir = real(&dir);
+    // The crate, and those in its folder that it depends on.
+    let mut folders = vec![dir.clone()];
+    let mut next = 0;
+    while let Some(folder) = folders.get(next).cloned() {
+        next += 1;
+        // `--no-deps` looks at no other crate, and at no registry.
+        let output = Command::new(&cargo)
+            .args(["metadata", "--no-deps", "--format-version=1", "--offline"])
+            .arg("--manifest-path")
+            .arg(folder.join("Cargo.toml"))
+            .output()
+            .map_err(|e| format!("cannot run `cargo`: {}", cli::io_text(&e)))?;
+        let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+            // Cargo says what is wrong when the crate is built.
             continue;
         };
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        // `hex build` gives the crate its own copy of `hex-ffi`.
-        if name != "hex-ffi" && !path.starts_with(&dir) {
+        let root = real(Path::new(metadata["workspace_root"].as_str().unwrap_or("")));
+        if !root.starts_with(&dir) {
             return Err(format!(
-                "the native crate depends on `{name}` in `{}`, which is not in the crate's folder \
-                 and so not in the package; move it into that folder, or depend on a version of it",
-                path.display()
+                "the native crate is part of the Cargo workspace in `{}`, which is not in the \
+                 package; write an empty `[workspace]` in the crate's own `Cargo.toml`, and \
+                 `exclude` the crate in that of the workspace",
+                root.display()
             ));
+        }
+        let packages = metadata["packages"].as_array().into_iter().flatten();
+        for package in packages {
+            let path = package["manifest_path"].as_str().unwrap_or("");
+            let own = real(Path::new(path)) == folder.join("Cargo.toml");
+            for dep in package["dependencies"].as_array().into_iter().flatten() {
+                let name = dep["name"].as_str().unwrap_or("");
+                let Some(path) = dep["path"].as_str() else {
+                    continue;
+                };
+                let path = real(Path::new(path));
+                // What only the tests of a dependency need is not looked at,
+                // but for one that is in the crate's own workspace.
+                if !own || dep["kind"] == "dev" && folder != dir && root != dir {
+                    continue;
+                }
+                if path.starts_with(&dir) {
+                    if !folders.contains(&path) {
+                        folders.push(path);
+                    }
+                    continue;
+                }
+                let instead = if name == "hex-ffi" {
+                    "write `hex-ffi = \"0.0.1\"`, for which `hex build` takes its own"
+                } else {
+                    "move it into that folder, or depend on a version of it"
+                };
+                return Err(format!(
+                    "the native crate depends on `{name}` in `{}`, which is not in the crate's \
+                     folder and so not in the package; {instead}",
+                    path.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -1479,17 +1507,32 @@ fn wants_hex_ffi_by_version(manifest: &Path) -> bool {
     std::fs::read_to_string(manifest).is_ok_and(|text| names_hex_ffi_by_version(&text))
 }
 
+/// A line of a TOML file without its comment.
+fn uncommented(line: &str) -> &str {
+    let mut quote = None;
+    for (at, c) in line.char_indices() {
+        match quote {
+            None if c == '#' => return line[..at].trim(),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            Some(open) if c == open => quote = None,
+            _ => {}
+        }
+    }
+    line.trim()
+}
+
 fn names_hex_ffi_by_version(text: &str) -> bool {
     let mut section = String::new();
     let (mut named, mut by_path) = (false, false);
     for line in text.lines() {
-        let line = line.trim();
+        let line = uncommented(line);
         if line.starts_with('[') {
             section = line.to_string();
             continue;
         }
         if section == "[dependencies]" {
-            let key = line.split('=').next().unwrap_or("").trim();
+            // `hex-ffi = "0.0.1"`, and `hex-ffi.workspace = true`.
+            let key = line.split(['=', '.']).next().unwrap_or("").trim();
             if key == "hex-ffi" {
                 named = true;
                 by_path |= line.contains("path");
@@ -1507,14 +1550,14 @@ fn names_hex_ffi_by_version(text: &str) -> bool {
 fn renamed_hex_ffi(text: &str) -> Option<String> {
     let mut section = String::new();
     for line in text.lines() {
-        let line = line.trim();
+        let line = uncommented(line);
         if line.starts_with('[') {
             section = line.trim_matches(['[', ']']).to_string();
             continue;
         }
         let bare: String = line.split_whitespace().collect();
         let key = if section == "dependencies" && bare.contains("package=\"hex-ffi\"") {
-            bare.split('=').next().unwrap_or("")
+            bare.split(['=', '.']).next().unwrap_or("")
         } else if bare.starts_with("package=\"hex-ffi\"") {
             section.strip_prefix("dependencies.").unwrap_or("")
         } else {
@@ -2044,6 +2087,7 @@ mod tests {
             "[dependencies]\nffi = { package = \"hex-ffi\", version = \"0.0.1\" }",
             "[dependencies]\nffi={version=\"0.0.1\",package=\"hex-ffi\"}",
             "[dependencies.ffi]\nversion = \"0.0.1\"\npackage = \"hex-ffi\"",
+            "[dependencies] # ours\nffi.package = \"hex-ffi\" # the bridge",
         ] {
             assert_eq!(named(text).as_deref(), Some("ffi"), "{text}");
         }
@@ -2052,8 +2096,32 @@ mod tests {
             "[dependencies]\nhex-ffi = { package = \"hex-ffi\", path = \"x\" }",
             "[dependencies.hex-ffi]\npackage = \"hex-ffi\"",
             "[package.metadata.tool]\npackage = \"hex-ffi\"",
+            // Attack round 35 (D491).
+            "[dependencies]\n# ffi = { package = \"hex-ffi\" }\nhex-ffi = \"0.0.1\"",
+            "[dependencies]\nx = \"1\" # as { package = \"hex-ffi\" }",
         ] {
             assert_eq!(named(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn hex_ffi_by_version_is_found() {
+        for (text, by_version) in [
+            ("[dependencies]\nhex-ffi = \"0.0.1\"", true),
+            (
+                "[dependencies]\nhex-ffi = \"0.0.1\" # not by its path",
+                true,
+            ),
+            ("[dependencies] # all\nhex-ffi.version = \"0.0.1\"", true),
+            ("[dependencies]\nhex-ffi.workspace = true", true),
+            ("[dependencies]\nhex-ffi = { workspace = true }", true),
+            ("[dependencies.hex-ffi]\nversion = \"0.0.1\"", true),
+            ("[dependencies]\nhex-ffi = { path = \"x\" }", false),
+            ("[dependencies]\nhex-ffi.path = \"x\"", false),
+            ("[dependencies.hex-ffi]\npath = \"x\"", false),
+            ("[dependencies]\n# hex-ffi = \"0.0.1\"", false),
+        ] {
+            assert_eq!(names_hex_ffi_by_version(text), by_version, "{text}");
         }
     }
 
