@@ -93,6 +93,19 @@ pub trait Dialect {
         format!("{a} is {not}distinct from {b}")
     }
 
+    /// `a == b` as [`Dialect::same`] says, of a parameter and what it is
+    /// compared with, where NULL is as good as false: in the form with which
+    /// an index finds the rows.
+    fn finds(&self, a: &str, b: &str) -> String {
+        self.same(a, b, false)
+    }
+
+    /// The column `quoted` of an index, when it may be NULL: in the order of
+    /// `Query.sortBy`, which has `None` first.
+    fn nullable_in_index(&self, quoted: &str) -> String {
+        quoted.to_string()
+    }
+
     /// `expr` sorted by its bytes, as Hex sorts strings.
     fn bytes_order(&self, expr: &str) -> String {
         expr.to_string()
@@ -295,6 +308,17 @@ impl Dialect for Postgres {
         // Postgres cannot always tell the type of a parameter, as in
         // `$1 is null`, so each says it.
         format!("${n}::{}", value_type(base))
+    }
+
+    fn finds(&self, a: &str, b: &str) -> String {
+        // No index serves `is not distinct from` (D485).
+        format!("{a} = {b} or ({a} is null and {b} is null)")
+    }
+
+    fn nullable_in_index(&self, quoted: &str) -> String {
+        // NULL is last in Postgres, and an index serves only a sort that has
+        // it where the index does, or the reverse of both (D485).
+        format!("{quoted} nulls first")
     }
 
     fn as_uuid(&self, value: &str) -> String {
@@ -584,8 +608,9 @@ pub fn create_table_alone(dialect: &dyn Dialect, table: &Table, deferred: &[Stri
 /// The indexes and the unique keys of `table`, after its `create table`.
 pub fn table_indexes(dialect: &dyn Dialect, table: &Table) -> String {
     let mut out = String::new();
+    let nullable = |name: &str| table.columns.iter().any(|c| c.name == name && c.nullable);
     for index in &table.indexes {
-        out.push_str(&create_index(dialect, &table.name, index));
+        out.push_str(&create_index(dialect, &table.name, index, &nullable));
     }
     for key in &table.unique_keys {
         out.push_str(&create_unique_index(dialect, &table.name, key));
@@ -593,14 +618,26 @@ pub fn table_indexes(dialect: &dyn Dialect, table: &Table) -> String {
     out
 }
 
-/// `create index` for `index` of the table named `table` (T241), the same
-/// in Postgres and SQLite.
-pub fn create_index(dialect: &dyn Dialect, table: &str, index: &Index) -> String {
+/// `create index` for `index` of the table named `table` (T241), whose
+/// columns may be NULL where `nullable` says so.
+pub fn create_index(
+    dialect: &dyn Dialect,
+    table: &str,
+    index: &Index,
+    nullable: &dyn Fn(&str) -> bool,
+) -> String {
+    let column = |name: &String| {
+        let quoted = dialect.quote(name);
+        match nullable(name) {
+            true => dialect.nullable_in_index(&quoted),
+            false => quoted,
+        }
+    };
     format!(
-        "create index {} on {} {};\n",
+        "create index {} on {} ({});\n",
         dialect.quote(&index.name),
         dialect.quote(table),
-        column_list(dialect, &index.columns)
+        (index.columns.iter().map(column).collect::<Vec<_>>()).join(", ")
     )
 }
 

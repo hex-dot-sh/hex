@@ -342,14 +342,11 @@ pub enum Expr {
     /// `update` or a `delete` after `sortBy`, `take` or `skip` writes, by
     /// their key (T240, T241). The select's row is a leaf for each of
     /// `values`, in the same order. `whole` when the rows go, or get another
-    /// key, so that no other may refer to them meanwhile. `indexed` when the
-    /// select has no sort and an index can find the rows of its filters, in
-    /// whose order it then does.
+    /// key, so that no other may refer to them meanwhile.
     In {
         values: Vec<Expr>,
         select: Box<Select>,
         whole: bool,
-        indexed: bool,
     },
 }
 

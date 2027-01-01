@@ -173,6 +173,25 @@ fn indexes_added_dropped_and_changed() {
     insta::assert_snapshot!(migration(BASE, &after, &Renames::default()));
 }
 
+#[test]
+fn an_index_has_null_where_a_sort_has_it() {
+    // D485: an index of Postgres serves a sort with NULL at the same end
+    // only, and `Query.sortBy` has `None` first. So a column that may be
+    // `None` now, or may no longer, turns the indexes it is in, under their
+    // new names, but for those that are made with it.
+    let before = schema(&[(
+        "a",
+        "@index([\"x\", \"id\"]) @index([\"y\", \"id\"]) @unique([\"z\", \"id\"])",
+        "@primary id: int, x: int, y?: int, z: int, @index kept?: int, @index(\"w\") w: int",
+    )]);
+    let after = schema(&[(
+        "b",
+        "@index([\"x\", \"id\"]) @index([\"y\", \"id\"]) @unique([\"z\", \"id\"])",
+        "@primary id: int, x?: int, y: int, z: int, @index kept?: int, @index(\"v\") w?: int",
+    )]);
+    insta::assert_snapshot!(migration(&before, &after, &renamed(&[("a", "b")], &[])));
+}
+
 const CYCLE: &str = r#"@deriving(Query.Table)
 @name("users")
 type user = {

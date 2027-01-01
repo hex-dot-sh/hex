@@ -4392,6 +4392,88 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
+fn postgres_finds_options_by_their_index() {
+    // Attack round 29 (D485): `==` on an optional column was written `is not
+    // distinct from`, which no index of Postgres serves, and an index on one
+    // had NULL last, where `Query.sortBy` has `None` first: each read the
+    // whole table.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-options");
+    let main = r#"@deriving(Query.Table)
+@name("sites")
+@index(["rank", "id"])
+type site = {
+  @primary id: int,
+  @index owner?: string,
+  @uuid @index token?: string,
+  @index checked?: Date.t,
+  rank?: int,
+}
+
+// How many times `f` read the whole table, and what it gave.
+let scans = (db: Postgres.t, f: Postgres.t => result<'a, Sql.sqlError>): result<(int, 'a), Sql.sqlError> =>
+  db->Sql.transaction(tx => {
+    let count = () => {
+      let read = try tx->Sql.execute("select seq_scan from pg_stat_xact_user_tables where relname = 'sites'", [])
+      switch read.rows {
+      | [[Sql.Int(n)]] => Ok(n)
+      | rows => Error(Sql.Decode(`${rows}`))
+      }
+    }
+    let before = try count()
+    let given = try f(tx)
+    Ok(((try count()) - before, given))
+  })->Result.flatMap(r => r)
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  // As `hex db generate` writes them.
+  try db->Sql.executeMultiple(`drop table if exists sites;
+    create table sites (id bigint not null primary key, owner text collate "C", token uuid,
+      checked timestamptz(3), rank bigint);
+    create index sites_owner_idx on sites (owner nulls first);
+    create index sites_token_idx on sites (token nulls first);
+    create index sites_checked_idx on sites (checked nulls first);
+    create index sites_rank_id_idx on sites (rank nulls first, id)`)
+  let _ = try db->Sql.execute(`insert into sites select i,
+    case when i % 2 = 0 then 'o' || i end,
+    case when i % 2 = 0 then ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid end,
+    case when i % 2 = 0 then timestamptz '2027-01-01' + i * interval '1 second' end,
+    case when i % 2 = 0 then i end from generate_series(1, 20000) as i`, [])
+  let _ = try db->Sql.execute("analyze sites", [])
+  let ids = (q: Query.query<site>) => db->scans(tx => tx->Query.all(q->Query.map(s => s.id)))
+  let who = Some("o8")
+  let none: option<string> = None
+  Console.log(ids(sites->Query.filter(s => s.owner == Some("o6"))))
+  Console.log(ids(sites->Query.filter(s => s.owner == who && s.rank == Some(8))))
+  Console.log(ids(sites->Query.filter(s => s.token == Some("00000000-0000-4000-8000-000000000010"))))
+  let token = Some("00000000-0000-4000-8000-000000000012")
+  Console.log(ids(sites->Query.filter(s => s.token == token)))
+  let wrong = Some("none")
+  Console.log(ids(sites->Query.filter(s => s.token == wrong)))
+  Console.log(ids(sites->Query.filter(s => s.owner == none && s.id < 6)->Query.sortBy(s => s.id, Query.Asc)))
+  Console.log(ids(sites->Query.sortBy(s => s.checked, Query.Desc)->Query.take(2)))
+  Console.log(ids(sites->Query.sortBy(s => s.checked, Query.Asc)->Query.take(2))->Result.map(((n, got)) => (n, Array.length(got))))
+  // An index that ends with the key serves a write too, both ways.
+  Console.log(db->scans(tx => tx->Query.run(
+    sites->Query.sortBy(s => s.rank, Query.Asc)->Query.take(3)->Query.update(s => {...s, owner: "ranked"}),
+  )))
+  Console.log(db->scans(tx => tx->Query.run(
+    sites->Query.sortBy(s => s.rank, Query.Desc)->Query.take(3)->Query.update(s => {...s, owner: "ranked"}),
+  )))
+  Console.log(ids(sites->Query.filter(s => s.owner == Some("ranked"))->Query.sortBy(s => s.id, Query.Asc)))
+  db->Sql.executeMultiple("drop table sites")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_writes_alone_run_again() {
     // Attack round 26 (D482): Postgres ended one of two writes that waited
     // for each other, and a program that ran it alone, outside a
@@ -4725,7 +4807,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let url = Env.get("TEST_DB")->Option.getOr("")
   let db = try Postgres.connect(`${url}?application_name=hextest&max=4`)
   Console.log(db.dialect)
-  try db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")
+  try db->Sql.executeMultiple("drop table if exists users cascade; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png")), score: Some(1.5)}
   let made = try db->Sql.execute("insert into users (name, email, admin, avatar, score) values (:name, :email, :admin, :avatar, :score) returning id", [], ~named=userToSql(ann))
   Console.log((made.rows, made.rowsAffected, made.lastInsertRowid))

@@ -360,9 +360,9 @@ pub struct TypeRef {
 pub enum Target {
     /// The type the derive runs on.
     Itself,
-    /// Another type with the same derive, with its shape. The types its
-    /// own attributes name are only named ([`Target::Unread`]), so shapes
-    /// never nest further.
+    /// Another type with the same derive, with its shape. Of the types its
+    /// own attributes name only that of its key is read, and that of the
+    /// key's in turn; the others are only named ([`Target::Unread`]).
     Derives(Box<Shape>),
     /// A type without the derive.
     Other,

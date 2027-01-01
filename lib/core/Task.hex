@@ -36,8 +36,12 @@ let runScope: (scope => outcome<'a>) => outcome<'a>
 // or -1 when the scope has ended.
 @onTask(1)
 let spawnRaw: (scope, () => outcome<'a>) => int
-// The outcome of a task of the scope, once it has finished; `Failed` as
-// soon as any task of the scope panicked.
+// The same for a task whose outcome nobody asks for: it leaves nothing in the
+// scope, which may start such tasks without end. Gives no number, but 0.
+@onTask(1)
+let startRaw: (scope, () => outcome<'a>) => int
+// The outcome of a task that `spawnRaw` started, once it has finished;
+// `Failed` as soon as any task of the scope panicked.
 let awaitRaw: (scope, int) => outcome<'a>
 // Runs the closure on this task, cancelled after the milliseconds.
 let runTimed: (() => outcome<'a>, int) => outcome<'a>
@@ -104,7 +108,7 @@ Shared.get(seen) == 1
 */
 @onTask(1)
 pub let spawn = (s: scope, f: () => unit): unit => {
-  if spawnRaw(s, () => Done(f())) == -1 {
+  if startRaw(s, () => Done(f())) == -1 {
     panic("Task.spawn: this Task.scope has already returned")
   }
 }
@@ -206,7 +210,7 @@ pub(package) let steady = (f: () => 'a): 'a => value(runSteady(() => Done(f())))
 // When no task can start, `f` does not run.
 @onTask(0)
 pub(package) let apart = (f: () => unit): unit => {
-  let _ = spawnRaw(0, () => Done(f()))
+  let _ = startRaw(0, () => Done(f()))
 }
 
 // What `f` returns. When `f` panics, or its task is cancelled, `undo` runs

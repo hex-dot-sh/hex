@@ -1448,9 +1448,6 @@ fn chosen_by_key(table: &Table, key: &[&Column], source: Select, whole: bool) ->
         Ok([one]) => one,
         Err(several) => Row::Tuple(several),
     };
-    let limited = source.limit.is_some();
-    let plain = matches!(source.from, From::Table(_)) && source.order.is_empty();
-    let indexed = limited && plain && served_by_an_index(table, &source.filters);
     let select = Select {
         row,
         hidden: Vec::new(),
@@ -1460,40 +1457,6 @@ fn chosen_by_key(table: &Table, key: &[&Column], source: Select, whole: bool) ->
         values: key.iter().map(|c| Expr::Column(c.name.clone())).collect(),
         select: Box::new(select),
         whole,
-        indexed,
-    }
-}
-
-/// Whether an index of `table` can find the rows for which all of `filters`
-/// hold: one that begins with a column which they compare with a value. Not
-/// that of the key the writes of the table sort by ([`key_of`]).
-fn served_by_an_index(table: &Table, filters: &[Expr]) -> bool {
-    let sorted = key_of(table).and_then(|key| Some(key.first()?.name.clone()));
-    let first: Vec<&String> = (table.indexes.iter().chain(&table.unique_keys))
-        .filter_map(|index| index.columns.first())
-        .chain((table.columns.iter()).filter(|c| c.unique).map(|c| &c.name))
-        .filter(|name| Some(*name) != sorted.as_ref())
-        .collect();
-    filters.iter().any(|f| serves(f, &first))
-}
-
-/// As [`served_by_an_index`], for one filter and the first columns of the
-/// indexes.
-fn serves(filter: &Expr, first: &[&String]) -> bool {
-    let column = |e: &Expr| matches!(e, Expr::Column(name) if first.contains(&name));
-    let value = |e: &Expr| !reads(e, &|_| true);
-    match filter {
-        Expr::Binary(BinaryOp::And, a, b) => serves(a, first) || serves(b, first),
-        Expr::Binary(BinaryOp::Or, a, b) => serves(a, first) && serves(b, first),
-        Expr::Binary(op, a, b) => {
-            use BinaryOp::{Eq, Ge, Gt, Le, Lt};
-            let compares = matches!(op, Eq | Lt | Le | Gt | Ge);
-            compares && ((column(a) && value(b)) || (value(a) && column(b)))
-        }
-        Expr::IsNull { negated, value: e } => !negated && column(e),
-        // A `bool` column alone.
-        Expr::Unary(_, e) => column(e),
-        e => column(e),
     }
 }
 

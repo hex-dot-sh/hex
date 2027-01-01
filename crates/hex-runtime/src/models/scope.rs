@@ -28,10 +28,16 @@ fn scope(f: Entry) -> *mut Header {
     unsafe { hex_task_scope(closure(), code(f)) }
 }
 
-/// `Task.spawn` in the scope `id`.
+/// A task of `Task.both` in the scope `id`, whose outcome may be asked for.
 fn start(id: usize, f: Entry) -> i64 {
     // SAFETY: `f` ignores its closure.
     unsafe { hex_task_spawn(id as i64, closure(), code(f)) }
+}
+
+/// `Task.spawn` in the scope `id`.
+fn start_unasked(id: usize, f: Entry) -> i64 {
+    // SAFETY: `f` ignores its closure.
+    unsafe { hex_task_start(id as i64, closure(), code(f)) }
 }
 
 statics! {
@@ -59,7 +65,7 @@ fn no_task_is_left_by(f: Entry) {
 fn a_scope_ends_after_its_tasks() {
     unsafe extern "C" fn two(_: usize, id: usize) -> u64 {
         RUNNING.fetch_add(2, Ordering::Relaxed);
-        assert_eq!((start(id, child), start(id, child)), (0, 1));
+        assert_eq!((start(id, child), start_unasked(id, child)), (0, 0));
         done()
     }
     model(2, || run(|| no_task_is_left_by(two)));
@@ -209,12 +215,12 @@ fn a_panic_stops_the_other_tasks() {
                 spawn(move || {
                     let message = index.to_string();
                     let text = message.clone();
-                    finish(&scope, index, None, Some(Failure { message, text }));
+                    finish(&scope, Some(index), None, Some(Failure { message, text }));
                 });
             }
             spawn(move || {
                 assert!(!cancel.run(|| park_until(|| false)));
-                finish(&cancel.0, 2, None, None);
+                finish(&cancel.0, Some(2), None, None);
             });
             let mut state = scope.wait(|state| state.running == 0);
             assert!(state.failure.take().is_some());

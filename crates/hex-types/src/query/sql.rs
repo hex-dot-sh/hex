@@ -345,16 +345,27 @@ impl<'d> Writer<'d> {
                 written(*op),
                 self.condition_operand(b)?
             )),
-            _ => match self.with_uuid(expr, true)? {
-                Some(written) => Ok(written),
-                None => self.expr(expr),
+            _ => match (self.with_uuid(expr, true)?, expr) {
+                (Some(written), _) => Ok(written),
+                (None, Expr::Same { negated, a, b }) if !negated => {
+                    let (left, right) = (self.operand(a)?, self.operand(b)?);
+                    let is_param = |e: &Expr| matches!(e, Expr::Param(..));
+                    Ok(if a.is_literal() || b.is_literal() {
+                        format!("{left} = {right}")
+                    } else if is_param(a) || is_param(b) {
+                        self.d.finds(&left, &right)
+                    } else {
+                        self.d.same(&left, &right, false)
+                    })
+                }
+                _ => self.expr(expr),
             },
         }
     }
 
     fn condition_operand(&self, expr: &Expr) -> Out {
         match expr {
-            Expr::Binary(..) => Ok(format!("({})", self.condition(expr)?)),
+            Expr::Binary(..) | Expr::Same { .. } => Ok(format!("({})", self.condition(expr)?)),
             _ => self.operand(expr),
         }
     }
@@ -482,6 +493,10 @@ impl<'d> Writer<'d> {
                     pair(&as_text, written(*op), &text)
                 )
             }
+            Expr::Same { negated: false, .. } if choosing => format!(
+                "{} or ({uuid} is null and {text} is null)",
+                pair(&uuid, "=", &of_text)
+            ),
             Expr::Same { negated: false, .. } => format!(
                 "{} and ({text} is null or {is})",
                 self.d.same(&uuid, &of_text, false)
@@ -586,7 +601,6 @@ impl<'d> Writer<'d> {
                 values,
                 select,
                 whole,
-                indexed,
             } => {
                 let written = (values.iter())
                     .map(|v| self.operand(v))
@@ -599,7 +613,7 @@ impl<'d> Writer<'d> {
                 // The select's own columns, not those of the query around
                 // it: a write has no joins, so they are plain.
                 let before = self.source.replace(None);
-                let inner = if self.d.locks_chosen() && !indexed {
+                let inner = if self.d.locks_chosen() && !select.order.is_empty() {
                     self.select_key(&with_one_order(select, values))
                 } else {
                     self.select_key(select)
@@ -613,28 +627,28 @@ impl<'d> Writer<'d> {
 }
 
 /// `select`, whose sort goes on with the `keys` of the table it reads, so
-/// that it leaves no two rows equal. Without a sort they are the whole one:
-/// a scan has no order of its own, as Postgres begins that of a large table
-/// where another scan of it is, and a row that was written since is in
-/// another place (D482).
+/// that it leaves no two rows equal: two writes at once then lock the rows
+/// they both choose in one order (D482). In the direction of its last key, so
+/// that an index of the sort that ends with the key serves it both ways.
 ///
-/// Not for a limit whose filters an index serves: Postgres then may go through
-/// the whole table in the order of the key, as it takes the rows it looks for
-/// to be spread evenly over it, though the jobs that are still to be done are
-/// at its end. It finds them in the order of the index, which is one too, as
-/// long as no other write moves them; one of two that wait for each other
-/// then is run again (D483).
+/// Only for a sort of the program. A limit alone takes the rows as the
+/// database finds them: sorted by the key, Postgres may go through the whole
+/// table in the order of the key, as it takes the rows it looks for to be
+/// spread evenly over it, though the jobs that are still to be done are at
+/// its end. One of two writes that wait for each other then is run again
+/// (D485).
 fn with_one_order(select: &Select, keys: &[Expr]) -> Select {
     let mut select = select.clone();
     let mut read = &mut select;
     while let From::Select(inner, _) = &mut read.from {
         read = inner;
     }
+    let desc = read.order.last().is_some_and(|o| o.desc);
     for key in keys {
         if !read.order.iter().any(|o| o.expr == *key) {
             read.order.push(Order {
                 expr: key.clone(),
-                desc: false,
+                desc,
                 nullable: false,
                 bytes: false,
                 truth: false,

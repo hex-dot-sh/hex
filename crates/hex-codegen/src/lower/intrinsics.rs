@@ -749,13 +749,14 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_task_scope", vec![*closure, call]),
                 )
             }
-            (("Task", "spawnRaw"), [scope, closure]) => {
+            (("Task", name @ ("spawnRaw" | "startRaw")), [scope, closure]) => {
+                let symbol = match name {
+                    "spawnRaw" => "hex_task_spawn",
+                    _ => "hex_task_start",
+                };
                 let call = self.cx.closure_caller(false);
                 let call = self.let_(U64, Value::FuncAddr(call));
-                self.let_(
-                    stored,
-                    Value::Runtime("hex_task_spawn", vec![*scope, *closure, call]),
-                )
+                self.let_(stored, Value::Runtime(symbol, vec![*scope, *closure, call]))
             }
             (("Task", "awaitRaw"), [scope, index]) => self.let_(
                 Ty::Obj,

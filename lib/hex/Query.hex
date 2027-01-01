@@ -577,6 +577,22 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
 // reads into a `timestamptz(3)`.
 let ofDate = (d: Date.t): Sql.value => Sql.Text(Date.toISOString(d))
 
+// The text of a date in SQLite, in UTC when it names no zone: so SQLite's own
+// `current_timestamp` and `datetime` write one, as `2027-01-01 03:28:14`,
+// which `Date.fromString` takes for the local time, as JS does.
+let inUtc = (text: string): string => {
+  let day = text->String.slice(4, 5) == Some("-")
+  let time = switch text->String.slice(10, 11) {
+  | Some(" ") | Some("T") if day => text->String.slice(11, String.length(text))
+  | _ => None
+  }
+  switch time {
+  | Some(t) if t->String.includes(":") && !["Z", "z", "+", "-"]->Array.some(z => t->String.includes(z)) =>
+    `${text}Z`
+  | _ => text
+  }
+}
+
 // A `Date.t` from a column: the milliseconds since 1970 that Postgres
 // gives (`Dialect::read_date`), or the text SQLite stores.
 let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
@@ -585,7 +601,7 @@ let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
     Error(Sql.Decode(`column ${column} holds a time ${ms} ms from 1970, further than a date goes`))
   | Sql.Int(ms) => Ok(Date.fromTime(ms))
   | Sql.Text(text) =>
-    switch Date.fromString(text) {
+    switch Date.fromString(inUtc(text)) {
     | Some(d) => Ok(d)
     | None => Error(Sql.Decode(`column ${column} holds "${text}", which is not a date`))
     }

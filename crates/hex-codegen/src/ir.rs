@@ -582,6 +582,7 @@ pub fn object_slots(fields: &[Ty]) -> Vec<u32> {
 pub const TAKES_OVER: &[&str] = &[
     "hex_task_scope",
     "hex_task_spawn",
+    "hex_task_start",
     "hex_task_timeout",
     "hex_task_isolate",
     "hex_task_steady",

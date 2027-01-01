@@ -10,14 +10,14 @@ handles->Query.sortBy(h => h.rank, Query.Asc)->Query.take(2)->Query.delete
 
 handles->Query.filter(h => h.nick == None)->Query.skip(n)->Query.update(h => {...h, rank: 0})
   params:   n
-  Postgres: update "handles" set "rank" = 0 where "login" in (with "chosen" ("k1") as materialized (select "login" from "handles" where "nick" is null order by "login" offset greatest($1::bigint, 0) for no key update) select "k1" from "chosen") returning "nick", "login", "code", "rank"
-  run:      update "handles" set "rank" = 0 where "login" in (with "chosen" ("k1") as materialized (select "login" from "handles" where "nick" is null order by "login" offset greatest($1::bigint, 0) for no key update) select "k1" from "chosen")
+  Postgres: update "handles" set "rank" = 0 where "login" in (with "chosen" ("k1") as materialized (select "login" from "handles" where "nick" is null offset greatest($1::bigint, 0) for no key update) select "k1" from "chosen") returning "nick", "login", "code", "rank"
+  run:      update "handles" set "rank" = 0 where "login" in (with "chosen" ("k1") as materialized (select "login" from "handles" where "nick" is null offset greatest($1::bigint, 0) for no key update) select "k1" from "chosen")
   SQLite:   update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null limit -1 offset max(?1, 0)) returning "nick", "login", "code", "rank"
   run:      update "handles" set "rank" = 0 where "login" in (select "login" from "handles" where "nick" is null limit -1 offset max(?1, 0))
 
 seats->Query.sortBy(s => s.row, Query.Desc)->Query.take(10)->Query.delete
-  Postgres: delete from "seats" where ("hall", "row", "number") in (with "chosen" ("k1", "k2", "k3") as materialized (select "hall", "row", "number" from "seats" order by "row" desc, "hall", "number" limit 10 for update) select "k1", "k2", "k3" from "chosen") returning "note", "hall", "row", "number", "guest"
-  run:      delete from "seats" where ("hall", "row", "number") in (with "chosen" ("k1", "k2", "k3") as materialized (select "hall", "row", "number" from "seats" order by "row" desc, "hall", "number" limit 10 for update) select "k1", "k2", "k3" from "chosen")
+  Postgres: delete from "seats" where ("hall", "row", "number") in (with "chosen" ("k1", "k2", "k3") as materialized (select "hall", "row", "number" from "seats" order by "row" desc, "hall" desc, "number" desc limit 10 for update) select "k1", "k2", "k3" from "chosen") returning "note", "hall", "row", "number", "guest"
+  run:      delete from "seats" where ("hall", "row", "number") in (with "chosen" ("k1", "k2", "k3") as materialized (select "hall", "row", "number" from "seats" order by "row" desc, "hall" desc, "number" desc limit 10 for update) select "k1", "k2", "k3" from "chosen")
   SQLite:   delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10) returning "note", "hall", "row", "number", "guest"
   run:      delete from "seats" where ("hall", "row", "number") in (select "hall", "row", "number" from "seats" order by "row" desc limit 10)
 

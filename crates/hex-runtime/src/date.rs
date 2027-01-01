@@ -178,10 +178,14 @@ struct Found {
     tz: Arc<TimeZone>,
 }
 
+/// The zones found so far, for [`load`].
+static FOUND: OnceLock<RwLock<HashMap<String, Found>>> = OnceLock::new();
+
 /// The zone `name` names, as `Intl` reads a `timeZone` (D170): an offset
 /// such as `+07:00`, `+0700` or `+07`; `UTC` or `GMT`; or an IANA name,
 /// in any case, from the system's database and then from the copy in the
-/// binary. The zones found are kept, by the name asked for.
+/// binary. The zones found are kept, by their names in small letters: a
+/// client may ask for one in very many ways.
 fn load(name: &str) -> Result<Found, Problem> {
     if let Some(found) = fixed(name) {
         return Ok(found);
@@ -189,15 +193,15 @@ fn load(name: &str) -> Result<Found, Problem> {
     if !is_zone_name(name) {
         return Err(Problem::UnknownZone(name.to_string()));
     }
-    static FOUND: OnceLock<RwLock<HashMap<String, Found>>> = OnceLock::new();
     let cache = FOUND.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Some(found) = cache.read().ok().and_then(|c| c.get(name).cloned()) {
+    let key = name.to_ascii_lowercase();
+    if let Some(found) = cache.read().ok().and_then(|c| c.get(&key).cloned()) {
         return Ok(found);
     }
     let dirs = system_dirs();
     let found = find(name, &dirs, EMBEDDED.get().copied())?;
     if let Ok(mut cache) = cache.write() {
-        cache.insert(name.to_string(), found.clone());
+        cache.insert(key, found.clone());
     }
     Ok(found)
 }
@@ -498,6 +502,27 @@ mod tests {
             find("Mars/Olympus_Mons", &dirs, None).err(),
             Some(Problem::UnknownZone("Mars/Olympus_Mons".to_string()))
         );
+    }
+
+    #[test]
+    fn a_zone_is_kept_once_however_it_is_written() {
+        // D485: each way to write a name was kept for good, and a server takes
+        // names from its clients.
+        let kept = || {
+            let cache = FOUND.get().map(|c| c.read().unwrap());
+            let ours = |name: &&String| name.eq_ignore_ascii_case("asia/ho_chi_minh");
+            cache.map_or(0, |c| c.keys().filter(ours).count())
+        };
+        for name in ["Asia/Ho_Chi_Minh", "asia/ho_chi_minh", "ASIA/Ho_chi_MINH"] {
+            match load(name) {
+                Ok(found) => assert_eq!(found.name, "Asia/Ho_Chi_Minh"),
+                Err(_) => {
+                    eprintln!("no zone database on this machine");
+                    return;
+                }
+            }
+        }
+        assert_eq!(kept(), 1);
     }
 
     #[test]

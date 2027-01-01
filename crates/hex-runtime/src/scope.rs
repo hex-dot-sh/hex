@@ -93,8 +93,13 @@ enum Child {
 
 #[derive(Default)]
 struct State {
+    /// The tasks whose outcome the scope's task asks for. Of any other, which
+    /// a scope may start without end, nothing is kept (D485).
     children: Vec<Child>,
+    /// How many tasks have not ended, of both kinds.
     running: usize,
+    /// One of the others panicked or was cancelled.
+    cut: bool,
     /// The first panic among the children.
     failure: Option<Failure>,
     /// A child ended with neither a result nor a panic, and was not
@@ -460,7 +465,7 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
     // A task that was cut short did not do what the code after the scope
     // counts on. Without a panic it was cancelled from outside, and then so
     // is the scope's own task, or a check of its test failed.
-    let mut cut = false;
+    let mut cut = state.cut;
     for child in std::mem::take(&mut state.children) {
         match child {
             // A result no one asked for.
@@ -486,17 +491,14 @@ pub unsafe extern "C" fn hex_task_scope(closure: *mut Header, call: u64) -> *mut
     }
 }
 
-/// The number of no scope: `hex_task_spawn` then starts a task that belongs
+/// The number of no scope: [`hex_task_start`] then starts a task that belongs
 /// to none.
 const APART: i64 = 0;
 
-/// `Task.spawn`: runs `closure` through `call` on a new task of the scope
-/// `id`, and gives its number there; -1 when the scope has ended and -2
-/// when no task could start. Takes over the closure.
-///
-/// For [`APART`] the task is in no scope (`Task.apart`, D483): nothing
-/// cancels it, nobody gets what it gives or its panic, and only the end of
-/// the program waits for it.
+/// Runs `closure` through `call` on a new task of the scope `id` whose
+/// outcome [`hex_task_await`] takes, and gives its number there (`Task.both`
+/// and `Task.map`); -1 when the scope has ended and -2 when no task could
+/// start. Takes over the closure.
 ///
 /// # Safety
 ///
@@ -504,6 +506,34 @@ const APART: i64 = 0;
 /// compiler's function that calls one.
 #[no_mangle]
 pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64) -> i64 {
+    // SAFETY: as the caller says.
+    unsafe { spawn(id, closure, call, true) }
+}
+
+/// `Task.spawn`: as [`hex_task_spawn`], for a task whose outcome nobody asks
+/// for, so that it leaves nothing in the scope once it has ended. Gives 0
+/// when it started one.
+///
+/// For [`APART`] the task is in no scope (`Task.apart`, D483): nothing
+/// cancels it, nobody gets what it gives or its panic, and only the end of
+/// the program waits for it.
+///
+/// # Safety
+///
+/// As [`hex_task_spawn`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_task_start(id: i64, closure: *mut Header, call: u64) -> i64 {
+    // SAFETY: as the caller says.
+    unsafe { spawn(id, closure, call, false) }
+}
+
+/// [`hex_task_spawn`] when `asked` for its outcome, and else
+/// [`hex_task_start`].
+///
+/// # Safety
+///
+/// As those.
+unsafe fn spawn(id: i64, closure: *mut Header, call: u64, asked: bool) -> i64 {
     let scope = find(id as u64);
     if scope.is_none() && id != APART {
         // SAFETY: the closure was handed over.
@@ -549,9 +579,11 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
             unsafe { hex_dec(closure) };
             return -1;
         }
-        state.children.push(Child::Running);
         state.running += 1;
-        state.children.len() - 1
+        asked.then(|| {
+            state.children.push(Child::Running);
+            state.children.len() - 1
+        })
     };
     let work = Object(closure);
     let task_scope = scope.clone();
@@ -578,19 +610,30 @@ pub unsafe extern "C" fn hex_task_spawn(id: i64, closure: *mut Header, call: u64
         unsafe { hex_dec(closure) };
         return -2;
     }
-    index as i64
+    index.unwrap_or(0) as i64
 }
 
-/// Records how a task of `scope` ended, cancels the scope for the first
+/// Records how a task of `scope` ended, the one numbered `index` or one whose
+/// outcome nobody asks for, cancels the scope for the first
 /// panic, and wakes the scope's task. `outcome` is `None` and `failure` is
 /// too for a task that was cancelled, and for one whose test's check
 /// failed, which cancels the scope as a panic does.
-fn finish(scope: &Scope, index: usize, outcome: Option<u64>, failure: Option<Failure>) {
+fn finish(scope: &Scope, index: Option<usize>, outcome: Option<u64>, failure: Option<Failure>) {
+    if let (None, Some(object)) = (index, outcome) {
+        // Before the lock, as what the object holds may take locks of its own
+        // as it goes.
+        // SAFETY: what the task's closure gave, which nothing else holds.
+        unsafe { hex_dec(object as *mut Header) };
+    }
     let mut state = scope.lock();
-    state.children[index] = match outcome {
-        Some(object) => Child::Done(Object(object as *mut Header)),
-        None => Child::Failed,
-    };
+    match (index, outcome) {
+        (Some(index), Some(object)) => {
+            state.children[index] = Child::Done(Object(object as *mut Header));
+        }
+        (Some(index), None) => state.children[index] = Child::Failed,
+        (None, Some(_)) => {}
+        (None, None) => state.cut = true,
+    }
     state.running -= 1;
     let ends = outcome.is_none() && (failure.is_some() || !scope.is_cancelled());
     if ends && failure.is_none() {
@@ -837,6 +880,50 @@ mod tests {
         assert_eq!(live_objects(), live);
     }
 
+    unsafe extern "C" fn gives(closure: usize, _: usize) -> u64 {
+        // SAFETY: the closure is handed over with the call.
+        unsafe { hex_dec(closure as *mut Header) };
+        crate::string::string_of(b"what it gives") as u64
+    }
+
+    unsafe extern "C" fn starts(closure: usize, id: usize) -> u64 {
+        // SAFETY: the closure is handed over with the call.
+        unsafe { hex_dec(closure as *mut Header) };
+        let scope = find(id as u64).expect("an open scope");
+        let gives = gives as *const () as usize as u64;
+        for _ in 0..1000 {
+            let closure = crate::string::string_of(b"a closure");
+            // SAFETY: an object handed over, and the code it is for.
+            assert_eq!(unsafe { hex_task_start(id as i64, closure, gives) }, 0);
+        }
+        assert!(scope.wait(|state| state.running == 0).children.is_empty());
+        let closure = crate::string::string_of(b"a closure");
+        // SAFETY: an object handed over, and the code it is for.
+        assert_eq!(unsafe { hex_task_spawn(id as i64, closure, gives) }, 0);
+        // SAFETY: the scope's own task, once.
+        unsafe { hex_dec(hex_task_await(id as i64, 0)) };
+        crate::string::string_of(b"what the scope gives") as u64
+    }
+
+    #[test]
+    fn a_scope_keeps_nothing_of_the_tasks_that_ended() {
+        // D485: 16 bytes of each stayed until the scope ended, so a program
+        // that starts a task for each message, in a scope that lives as long
+        // as the program, grew without end.
+        let _lock = test_lock();
+        let live = live_objects();
+        crate::sched::run(1, move || {
+            let closure = crate::string::string_of(b"a closure");
+            // SAFETY: an object handed over, and the code it is for.
+            let outcome = unsafe { hex_task_scope(closure, starts as *const () as usize as u64) };
+            assert_ne!(outcome, failed());
+            // SAFETY: what the closure gave.
+            unsafe { hex_dec(outcome) };
+        })
+        .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
     static APART_RAN: AtomicU64 = AtomicU64::new(0);
 
     unsafe extern "C" fn rests(closure: usize, _: usize) -> u64 {
@@ -860,7 +947,7 @@ mod tests {
                 let closure = crate::string::string_of(b"a closure");
                 // SAFETY: an object handed over, and the code it is for.
                 let spawned =
-                    unsafe { hex_task_spawn(APART, closure, rests as *const () as usize as u64) };
+                    unsafe { hex_task_start(APART, closure, rests as *const () as usize as u64) };
                 assert_eq!(spawned, 0);
                 assert_eq!(scope.lock().running, 0);
             });

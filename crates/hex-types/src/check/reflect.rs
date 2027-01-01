@@ -29,10 +29,17 @@ struct Places {
     reported: HashSet<Owner>,
     /// The type the derive runs on, which an attribute may name.
     itself: Option<DefId>,
-    /// Building the shape of a type an attribute names: its own derive
-    /// reports, and the types its attributes name are not read.
-    nested: bool,
+    /// The types on the way to this one, when it is one an attribute names:
+    /// its own derive reports.
+    on_the_way: Vec<DefId>,
+    /// Reading the attributes of a field that is a key ([`KEY`]).
+    of_key: bool,
 }
+
+/// The attribute of a field by which the rows of its type are named. What
+/// it is may be told by the type that the field names in turn, as a key
+/// that is a reference.
+const KEY: &str = "primary";
 
 impl Places {
     /// Whether `at` is a place whose attributes were already reported.
@@ -463,6 +470,8 @@ impl Checker<'_> {
         ok: &mut bool,
     ) -> Vec<Attr> {
         let mut out = Vec::new();
+        places.of_key = matches!(owner, Owner::Field(..))
+            && (decorators.iter()).any(|d| self.res.attribute(d) == Some((derive, KEY)));
         for decorator in decorators {
             let Some((of, name)) = self.res.attribute(decorator) else {
                 continue;
@@ -591,26 +600,32 @@ impl Checker<'_> {
     /// What an attribute of `derive` that names the type `target` reads of
     /// it: the shape of its own derive's attributes, if it has `derive`.
     fn target(&mut self, target: DefId, derive: Derive, places: &Places) -> Target {
-        if places.nested {
-            return Target::Unread;
-        }
         if places.itself == Some(target) {
             return Target::Itself;
         }
+        let nested = !places.on_the_way.is_empty();
+        if nested && (!places.of_key || places.on_the_way.contains(&target)) {
+            return Target::Unread;
+        }
+        let mut on_the_way = places.on_the_way.clone();
+        on_the_way.extend(places.itself);
+        on_the_way.push(target);
         // A table declared below, in the same file (D186).
         let declared = self.early.len();
         let found = self.declared_or_later(target);
-        let read = self.target_shape(target, found, derive);
+        let read = self.target_shape(target, found, derive, on_the_way);
         self.undeclare(declared);
         read
     }
 
-    /// [`Checker::target`] of the type `target`, as `found` declares it.
+    /// [`Checker::target`] of the type `target`, as `found` declares it, the
+    /// last of the types `on_the_way`.
     fn target_shape(
         &mut self,
         target: DefId,
         found: Option<(TypeDef, Vec<Decorator>)>,
         derive: Derive,
+        on_the_way: Vec<DefId>,
     ) -> Target {
         let Some((def, decorators)) = found else {
             return Target::Other;
@@ -626,7 +641,7 @@ impl Checker<'_> {
         // Its own derive reported what is wrong with it.
         let reported = self.out.diagnostics.len();
         let mut nested = Places {
-            nested: true,
+            on_the_way,
             ..Places::default()
         };
         let shape = self.shape_of(target, &def, &decorators, derive, &mut nested);

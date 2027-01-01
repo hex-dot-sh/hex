@@ -60,8 +60,12 @@ let levelName = (l: level): string =>
 
 /** Makes the table on `db` and fills it with `rows`. */
 pub let fill = (db: Sql.t<'d>, rows: array<person>): result<unit, Sql.sqlError> => {
-  let (int, bool) = if db.dialect == "postgres" { ("bigint", "boolean") } else { ("integer", "integer") }
-  try db->Sql.executeMultiple("drop table if exists people")
+  let (int, bool, others) = if db.dialect == "postgres" {
+    ("bigint", "boolean", "cascade")
+  } else {
+    ("integer", "integer", "")
+  }
+  try db->Sql.executeMultiple(`drop table if exists people ${others}`)
   try db->Sql.executeMultiple(
     `create table people (id ${int} primary key, name text not null, age ${int} not null, active ${bool} not null, nick text, bonus ${int}, level text not null)`,
   )

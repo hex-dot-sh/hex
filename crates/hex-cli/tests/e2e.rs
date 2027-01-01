@@ -21472,6 +21472,46 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_date_that_sqlite_wrote_is_in_utc() {
+    // Attack round 29 (D485): `current_timestamp` and `datetime` of SQLite
+    // write UTC and do not say so, and the text was read as the local time.
+    let run = run_with_env(
+        "sqliteutc",
+        r#"@deriving(Query.Table)
+@name("notes")
+type note = {@primary id: int, at: Date.t}
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple(`create table notes (id integer primary key, at text not null);
+    insert into notes values (1, datetime('2027-01-01 03:28:14')), (2, '2027-01-01 03:28'),
+      (3, '2027-01-01T03:28:14.250'), (4, '2027-01-01'), (5, '2027-01-01T03:28:14.250Z'),
+      (6, '2027-01-01 03:28:14+07:00'), (7, '2027-01-01 03:28:14-05:00')`)
+  for n in try db->Query.all(notes->Query.sortBy(n => n.id, Query.Asc)) {
+    Console.log(`${n.id} ${n.at}`)
+  }
+  let _ = try db->Sql.execute("insert into notes values (8, 'soon')", [])
+  Console.log(db->Query.first(notes->Query.filter(n => n.id == 8)))
+  Ok()
+}
+"#,
+        &[],
+        &[("TZ", "America/New_York")],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+1 2027-01-01T03:28:14.000Z
+2 2027-01-01T03:28:00.000Z
+3 2027-01-01T03:28:14.250Z
+4 2027-01-01T00:00:00.000Z
+5 2027-01-01T03:28:14.250Z
+6 2026-12-31T20:28:14.000Z
+7 2027-01-01T08:28:14.000Z
+Error(column at holds "soon", which is not a date)
+"#);
+}
+
+#[test]
 fn sqlite_gives_each_placeholder_its_own_value() {
     // Attack round 24 (D480): SQLite counts `:name` and `?` together, so the
     // value for a `?` after a name went to the name, and `?` was NULL: an

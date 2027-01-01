@@ -978,7 +978,8 @@ fn primary_keys(fields: &[Field], cx: &mut Cx) {
 }
 
 /// The primary key of a table: its column, kind and field type, when it
-/// has exactly one that can be a column.
+/// has exactly one that can be a column. A key that is a reference is what
+/// the key it refers to is.
 fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
     let mut keys = fields
         .iter()
@@ -993,6 +994,15 @@ fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
         match (attr.name.as_str(), attr.args.as_slice()) {
             ("uuid", _) if kind == ColumnKind::String => kind = ColumnKind::Uuid,
             ("column", [Value::String(column)]) if !column.is_empty() => name = column.clone(),
+            ("references", [Value::Type(target)]) => {
+                if let Target::Derives(other) = &target.target {
+                    if let ShapeBody::Record(fields) = &other.body {
+                        if let Some((_, referred, ..)) = key_of(fields) {
+                            kind = referred;
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }

@@ -15035,3 +15035,51 @@ dijawab D377 (`0.1.0-pre.1`).
     dilayani tanpa urutan.
   - Mencari alamat sebuah nama tidak bisa dipotong batas waktu.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D485. Putaran serangan 29: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 29?
+  Semuanya celah lama, kecuali sebagian nomor 3, yang datang dari D484 nomor 5.
+- **Runtime:**
+  1. Sebuah `Task.scope` tidak menyimpan apa pun dari task `Task.spawn` yang
+     sudah selesai. Dulu 16 sampai 32 byte per task tinggal sampai scope-nya
+     berakhir: program yang memulai satu task per pesan di satu scope tumbuh
+     terus (428 MB sesudah 10 juta task, sekarang 9,5 MB). Hanya task
+     `Task.both` dan `Task.map`, yang hasilnya ditanyakan, yang dicatat.
+  2. Zona waktu disimpan sekali, apa pun huruf besar kecilnya. Dulu setiap cara
+     menulis sebuah nama disimpan selamanya, sekitar 1,6 KB, dan nama itu bisa
+     datang dari klien server.
+- **Database (Postgres):**
+  3. Tulisan sesudah `take` atau `skip` tanpa `sortBy` tidak lagi diberi urutan
+     menurut kunci: SQL-nya seperti yang diminta program, sejalan dengan batas
+     D484. Dengan statistik yang sudah lama, urutan itu membuat Postgres
+     menyusuri seluruh tabel: 600 sampai 770 ms per pengambilan di 1 juta
+     baris dan 4,9 detik di 3 juta; sekarang 40 ms, sama dengan SQL buatan
+     tangan. Akibatnya, pekerja yang berebut baris yang sama bisa saling
+     menunggu satu detik lalu diulang; kalau perlu, program mengurutkan
+     menurut kunci.
+  4. Dengan `sortBy`, urutan kunci di belakangnya tetap ada: tanpa itu enam
+     pekerja yang berebut 300 baris hanya mendapat 40 giliran dalam 5 detik,
+     dengan itu 62.000. Arahnya sekarang mengikuti kolom terakhir, jadi index
+     yang berakhir dengan kunci melayaninya ke dua arah.
+  5. `==` pada kolom opsional ditulis `a = b or (a is null and b is null)` di
+     dalam filter, bukan `is not distinct from`, yang tidak dilayani index mana
+     pun; dengan nilai yang ditulis langsung cukup `a = b`. Index berisi kolom
+     opsional dibuat dengan `nulls first`, urutan `Query.sortBy`. Di 1 juta
+     baris `==` turun dari 173 ms menjadi 0,1 ms, dan antrean "yang paling lama
+     tidak diperiksa" naik dari 40 menjadi 7.000 pengambilan per detik.
+     Migrasi yang membuat sebuah kolom opsional, atau tidak lagi, membuat ulang
+     index-nya.
+  6. Acuan ke kunci yang sendirinya sebuah acuan ke UUID bertipe `uuid`. Dulu
+     `text`, lalu migrasinya ditolak Postgres.
+- **Database (SQLite):**
+  7. Tanggal tanpa zona di sebuah kolom teks dibaca sebagai UTC, seperti yang
+     ditulis `current_timestamp` dan `datetime` SQLite, bukan waktu setempat.
+  8. Baris yang lebih dulu dihapus oleh `Cascade` dari `delete` itu sendiri tidak
+     ada di hasilnya: begitu SQLite sendiri. Ditulis di spec, tidak diubah.
+- **Batas yang diketahui:** index pada kolom opsional yang dibuat versi
+  sebelumnya tidak dibuat ulang oleh `hex db generate`; `drop index` lalu
+  `create index` dengan `nulls first` di sebuah file migrasi memperbaikinya.
+- **Ditemukan di samping itu:** `scripts/postgres.sh` sekarang menjalankan semua
+  test yang namanya diawali `postgres_`, jadi test baru tidak bisa terlewat.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

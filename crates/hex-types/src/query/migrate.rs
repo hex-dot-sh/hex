@@ -844,15 +844,16 @@ impl Writer<'_> {
         self.out.push(format!("{statement};\n"));
     }
 
-    fn create_index(&mut self, table: &str, index: &SnapIndex) {
+    fn create_index(&mut self, table: &SnapTable, index: &SnapIndex) {
+        let nullable = |name: &str| table.column(name).is_some_and(|c| c.nullable);
         let i = Index {
             name: index.name.clone(),
             columns: index.columns.clone(),
         };
         let text = if index.unique {
-            dialect::create_unique_index(self.d, table, &i)
+            dialect::create_unique_index(self.d, &table.name, &i)
         } else {
-            dialect::create_index(self.d, table, &i)
+            dialect::create_index(self.d, &table.name, &i, &nullable)
         };
         self.out.push(text);
     }
@@ -1019,7 +1020,7 @@ impl Writer<'_> {
                 }
             }
             for index in &t.indexes {
-                self.create_index(&t.name, index);
+                self.create_index(t, index);
             }
         }
         later
@@ -1095,8 +1096,19 @@ impl Writer<'_> {
             self.add_reference(&table, &c);
         }
         for t in &diff.changed {
+            // An index has a column that may be NULL now, or may no longer,
+            // in another order.
+            for index in t.new.indexes.iter().filter(|i| !i.unique) {
+                let turned = (t.altered.iter()).any(|(old, new)| {
+                    old.nullable != new.nullable && index.columns.contains(&new.name)
+                });
+                if turned && !t.created_indexes.contains(index) {
+                    self.drop_index(&index.name);
+                    self.create_index(&t.new, index);
+                }
+            }
             for index in &t.created_indexes {
-                self.create_index(&t.new.name, index);
+                self.create_index(&t.new, index);
             }
         }
     }
@@ -1216,11 +1228,11 @@ impl Writer<'_> {
             }
             for (_, to) in &t.renamed_indexes {
                 if let Some(index) = t.new.indexes.iter().find(|i| &i.name == to) {
-                    self.create_index(&t.new.name, index);
+                    self.create_index(&t.new, index);
                 }
             }
             for index in &t.created_indexes {
-                self.create_index(&t.new.name, index);
+                self.create_index(&t.new, index);
             }
         }
     }
@@ -1273,7 +1285,7 @@ impl Writer<'_> {
             self.q(name)
         ));
         for index in &t.new.indexes {
-            self.create_index(name, index);
+            self.create_index(&t.new, index);
         }
     }
 }

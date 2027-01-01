@@ -58,7 +58,7 @@ pub const ON_THE_SPOT: &[(&str, usize)] = &[
     // this task's stack; `enter` comes back when it returned or unwound, and
     // the caller the compiler made has released it by then. Only then does
     // `scope` wait for the tasks of the scope, which got closures of their
-    // own from `hex_task_spawn`.
+    // own from `hex_task_spawn` and `hex_task_start`.
     ("hex_task_scope", 0),
     ("hex_task_isolate", 0),
     ("hex_task_steady", 0),
