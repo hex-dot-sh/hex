@@ -15593,3 +15593,17 @@ dijawab D377 (`0.1.0-pre.1`).
      test (putaran 40). Dulu statusnya mengikuti `exit`, jadi `exit(0)`
      dianggap semua test lolos.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D499. Putaran serangan 40: profiler di macOS
+
+- **Pertanyaan:** `hex prof` mengirim sinyal ke setiap thread yang menjalankan
+  task. Di macOS, sinyal ke thread yang sedang menunggu `pthread_rwlock`
+  membuat sistem kehilangan hitungan: tidak ada yang memegang kuncinya, dan
+  semua menunggu selamanya (program C tanpa Hex juga begitu). aws-lc memakai
+  kunci itu untuk angka acak pertama setiap thread, jadi program dengan TLS
+  atau `Crypto.P256` bisa berhenti selamanya di bawah `hex prof`.
+- **Keputusan:** di macOS profiler tidak memakai sinyal. Thread sampler
+  menahan satu thread sebentar (`thread_suspend`), membaca register dan
+  stack-nya, lalu melepaskannya. Selama itu sampler tidak mengambil kunci apa
+  pun. Di Linux tetap `SIGPROF`. Hasil dan biayanya sama dengan yang lama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -412,7 +412,9 @@ pub(crate) fn path_of(url: &str) -> Result<String, Failure> {
     };
     let rest = rest.split('#').next().unwrap_or("");
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    if path.is_empty() {
+    // SQLite ends the name in a URI at `%00`, and gives each connection a
+    // database of its own when it has none.
+    if path.is_empty() || !query.is_empty() && path.starts_with("%00") {
         return Err(Failure {
             code: String::new(),
             message: format!(
@@ -1440,7 +1442,9 @@ mod tests {
         assert_eq!(path("file://localhost/tmp/a.db"), "/tmp/a.db");
         assert_eq!(path("sqlite::memory:"), ":memory:");
         assert_eq!(path("file:data/x.db?mode=ro"), "file:data/x.db?mode=ro");
-        assert!(path_of("sqlite:").is_err());
+        for nameless in ["sqlite:", "file:?cache=shared", "sqlite:%00?cache=shared"] {
+            assert!(path_of(nameless).is_err(), "{nameless}");
+        }
     }
 
     #[test]

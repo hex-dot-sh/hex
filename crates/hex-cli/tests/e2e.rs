@@ -22298,6 +22298,45 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_profiled_program_gets_its_locks() {
+    // Attack round 40 (D499): on macOS the signal that samples a thread made
+    // the system lose the threads that wait for a lock of aws-lc, which each
+    // thread takes for its first random bytes. Half of the runs never ended.
+    let dir = workdir("prof_locks");
+    let file = dir.join("prof_locks.hex");
+    let source = r#"pub let main = (_: array<string>): result<unit, string> => {
+  let sizes = Array.fromInitializer(40, i => i)->Task.map(i => {
+    let mut x = i
+    for k in 1 to 20000 { x = (x * 31 + k) % 1000003 }
+    let key = Crypto.P256.keyPair()
+    (x - x) + Bytes.length(Crypto.P256.publicKeyBytes(key.publicKey))
+  })
+  Console.log(`${Array.length(sizes)} ${sizes->Array.every(size => size == 65)}`)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    for _ in 0..12 {
+        let mut child = Command::new(dir.join("prof_locks"))
+            .env("HEX_PROF", dir.join("locks.prof"))
+            .env("HEX_PROF_HZ", "10000")
+            .env("HEX_WORKERS", "11")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ended = eventually(|| child.try_wait().unwrap().is_some());
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
+        assert!(ended, "it waits for good");
+        assert_eq!(text(&output).0, "40 true\n");
+    }
+    let profile = std::fs::read_to_string(dir.join("locks.prof")).unwrap();
+    assert!(profile.contains("\ncpu "), "{profile}");
+}
+
+#[test]
 fn hex_prof_shows_the_hot_function_first() {
     // T139 (overview, D125): `hex prof` builds and runs the program, writes
     // a pprof profile, and prints where the time went, where the heap was
