@@ -12,6 +12,8 @@
 
 use std::ptr;
 use std::slice;
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What the runtime calls when an object's count reaches zero, when the
@@ -104,6 +106,48 @@ fn in_child() -> bool {
     std::process::id() != PROGRAM.load(Ordering::Relaxed)
 }
 
+/// Whether `fork` made this process of the program. [`in_child`] asks the
+/// system on Linux, which takes longer than a whole call of the crate.
+#[cfg(unix)]
+static CHILD: AtomicBool = AtomicBool::new(false);
+
+/// After code of the crate, and before its result becomes a value of Hex.
+///
+/// Code that makes a child with `fork` comes back in the child as well if
+/// nothing ends it there, as when a program that is not there gives a panic,
+/// or a `?` its error. The child would go on as a second program with one
+/// thread: do over what the program does, a row in a database as well, and
+/// then wait for the others for good. So it ends here, as a panic ends a
+/// program (D495). It does nothing of Hex before that, which may want a lock
+/// that a thread has which is not in the child.
+#[inline]
+pub fn came_back(panicked: bool) {
+    #[cfg(unix)]
+    if CHILD.load(Ordering::Relaxed) {
+        end_child(panicked);
+    }
+    #[cfg(not(unix))]
+    let _ = panicked;
+}
+
+#[cfg(unix)]
+#[cold]
+#[inline(never)]
+fn end_child(panicked: bool) -> ! {
+    extern "C" {
+        fn write(fd: std::ffi::c_int, bytes: *const std::ffi::c_void, len: usize) -> isize;
+    }
+    // What a panic says Rust has written.
+    if !panicked {
+        let text = "panic: a child of `fork` came back to Hex; \
+                    it has to run another program, or to end\n";
+        // SAFETY: the bytes of a text. Not through the standard library, whose
+        // lock a thread may have that is not in the child.
+        unsafe { write(2, text.as_ptr().cast(), text.len()) };
+    }
+    std::process::exit(101)
+}
+
 /// Lets a child of `fork` that the crate starts on this thread end by `exit`.
 ///
 /// On macOS that runs the destructors of thread-locals, and the last of Rust
@@ -170,6 +214,21 @@ fn write_out_at_end() {
         // SAFETY: a function of the C library that runs `write_out`, which
         // does not unwind, when the program ends.
         unsafe { atexit(write_out) };
+        #[cfg(unix)]
+        {
+            extern "C" {
+                fn pthread_atfork(
+                    before: Option<extern "C" fn()>,
+                    parent: Option<extern "C" fn()>,
+                    child: Option<extern "C" fn()>,
+                ) -> std::ffi::c_int;
+            }
+            extern "C" fn this_is_a_child() {
+                CHILD.store(true, Ordering::Relaxed);
+            }
+            // SAFETY: a function of the C library, for one that sets a flag.
+            unsafe { pthread_atfork(None, None, Some(this_is_a_child)) };
+        }
     });
 }
 
@@ -180,6 +239,7 @@ pub fn guard<R>(work: impl FnOnce() -> R) -> Option<R> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
         Ok(value) => Some(value),
         Err(payload) => {
+            came_back(true);
             fail(panic_message(payload));
             None
         }
@@ -205,6 +265,9 @@ pub unsafe fn guard_blocking<W: FnOnce() + Send + 'static>(work: W) -> bool {
         hold_thread();
         let work = job.work.take().expect("the blocking job runs once");
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        if done.is_err() {
+            came_back(true);
+        }
         job.panicked = done.err().map(panic_message);
     }
     // The compiler takes the address of a `thread_local!` to be one and the
@@ -540,7 +603,9 @@ pub unsafe trait HexOpaque: Sized + Send + Sync {
 /// the runtime, which releases objects from C; it ends the program as a
 /// panic in `main` does (status 101).
 pub fn drop_guarded<T>(value: Box<T>, type_name: &str) {
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value)));
+    came_back(done.is_err());
+    if let Err(payload) = done {
         let message = panic_message(payload);
         let message = format!("{message} (in the `Drop` of `{type_name}`)");
         // SAFETY: the bytes of a string that lives until the program ends.

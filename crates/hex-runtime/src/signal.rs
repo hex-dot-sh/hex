@@ -25,13 +25,40 @@ pub fn install() {
 #[cfg(unix)]
 static PIPE: AtomicI32 = AtomicI32::new(-1);
 
+/// The process that reads the pipe.
+#[cfg(unix)]
+static PROGRAM: AtomicI32 = AtomicI32::new(0);
+
 #[cfg(unix)]
 extern "C" fn on_signal(signal: libc::c_int) {
+    // SAFETY: only asks for a number.
+    if unsafe { libc::getpid() } != PROGRAM.load(Ordering::Relaxed) {
+        return in_child(signal);
+    }
     let fd = PIPE.load(Ordering::Relaxed);
     if fd >= 0 {
         let byte = signal as u8;
         // SAFETY: `write` is async-signal-safe, on a pipe this module owns.
         unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
+    }
+}
+
+/// The signal came to a child that a native crate made with `fork`, which has
+/// a copy of the handler and the very pipe of the program: the program would
+/// shut its servers down, and the child would live on. So the signal does in
+/// the child what it does by default (D495). A handler that the crate has put
+/// in the place of this one, and that calls it, decides for itself.
+#[cfg(unix)]
+fn in_child(signal: libc::c_int) {
+    // SAFETY: plain calls that a handler may make. The signal is held back
+    // until this one returns, and then ends the child.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        let asked = libc::sigaction(signal, std::ptr::null(), &mut now);
+        if asked == 0 && now.sa_sigaction == on_signal as *const () as usize {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
     }
 }
 
@@ -51,6 +78,8 @@ pub fn install() {
             }
         }
         PIPE.store(fds[1], Ordering::Relaxed);
+        // SAFETY: only asks for a number.
+        PROGRAM.store(unsafe { libc::getpid() }, Ordering::Relaxed);
         let reader = fds[0];
         let started = std::thread::Builder::new()
             .name("hex-signals".to_string())
@@ -126,6 +155,16 @@ impl Alternate {
         usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
     }
 
+    /// Whether this thread has a stack for handlers already.
+    fn is_there() -> bool {
+        // SAFETY: only asks what the thread has.
+        unsafe {
+            let mut has: libc::stack_t = std::mem::zeroed();
+            libc::sigaltstack(std::ptr::null(), &mut has);
+            has.ss_flags & libc::SS_DISABLE == 0
+        }
+    }
+
     fn of(region: *mut libc::c_void, flags: libc::c_int) -> libc::stack_t {
         libc::stack_t {
             ss_sp: region.wrapping_byte_add(Alternate::page()),
@@ -134,11 +173,14 @@ impl Alternate {
         }
     }
 
-    /// For this thread. None where something else has a handler for faults,
-    /// as Rust's own programs and tests do.
+    /// For this thread. Where something else has a handler for faults, only if
+    /// the thread has no such stack, which Rust's own programs and tests give
+    /// it: a crate may have set a handler before `main`, which could say
+    /// nothing of an overflow without one (D495).
     pub(crate) fn new() -> Option<Alternate> {
         static HANDLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !HANDLED.get_or_init(|| handle_fault(libc::SIGSEGV) & handle_fault(libc::SIGBUS)) {
+        let handled = || handle_fault(libc::SIGSEGV) & handle_fault(libc::SIGBUS);
+        if !HANDLED.get_or_init(handled) && Alternate::is_there() {
             return None;
         }
         // SAFETY: new memory of this size, whose first page is taken back.
@@ -271,4 +313,38 @@ extern "C" fn on_fault(
     // returns, and then does what it does without a handler.
     // SAFETY: back to the default action.
     unsafe { libc::signal(signal, libc::SIG_DFL) };
+}
+
+#[cfg(all(test, unix, not(feature = "asan"), not(feature = "loom")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handler_that_was_there_first_has_a_stack_on_every_thread() {
+        // Attack round 37 (D495). A test has the handler of Rust for faults,
+        // as a program has that of a crate that sets one before `main`. Rust
+        // gives the threads that it starts a stack for it, and nobody those
+        // of the C library.
+        extern "C" fn thread(_: *mut libc::c_void) -> *mut libc::c_void {
+            assert!(!Alternate::is_there());
+            let stack = Alternate::new();
+            assert!(stack.is_some() && Alternate::is_there());
+            drop(stack);
+            assert!(!Alternate::is_there());
+            std::ptr::null_mut()
+        }
+        std::thread::spawn(|| assert!(Alternate::is_there() && Alternate::new().is_none()))
+            .join()
+            .unwrap();
+        // SAFETY: a thread that takes and gives nothing, and is waited for.
+        unsafe {
+            let mut id = std::mem::zeroed();
+            let none = std::ptr::null_mut();
+            assert_eq!(
+                libc::pthread_create(&mut id, std::ptr::null(), thread, none),
+                0
+            );
+            assert_eq!(libc::pthread_join(id, std::ptr::null_mut()), 0);
+        }
+    }
 }

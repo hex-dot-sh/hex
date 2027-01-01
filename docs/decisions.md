@@ -15474,3 +15474,33 @@ dijawab D377 (`0.1.0-pre.1`).
      diikuti tanda itu (393 dari 500), karena ia melepas channel-nya lebih
      dulu. Koneksinya memang tetap diputus.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D495. Putaran serangan 37: jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 37
+  di jembatan ke crate?
+- **Keputusan:**
+  1. Anak dari `fork` yang kembali ke Hex, lewat panic, `?` atau `return`,
+     berakhir di situ dengan status 101. Dulu `hex-ffi` menangkap panic itu
+     juga di anak, sehingga anak berjalan terus sebagai program Hex kedua:
+     baris database tertulis 2, 4, lalu 8 kali, dan induknya menunggu tanpa
+     akhir. Anak yang kembali tanpa panic menulis ke stderr apa yang salah.
+     Akibatnya sebuah crate tidak bisa menjadikan program itu daemon (`fork`,
+     induk berakhir, anak lanjut). Dulu pun itu tidak jalan: di macOS anaknya
+     panic begitu menunggu apa pun (`the io poll failed`), dan thread lain tidak
+     ikut tersalin.
+  2. SIGTERM dan SIGINT untuk anak seperti itu mengakhiri anaknya. Dulu
+     penangan sinyal di anak menulis ke pipe milik induk, jadi server induklah
+     yang berhenti, dan Ctrl-C di terminal memutus permintaan yang sedang
+     berjalan karena sinyalnya terhitung dua kali.
+  3. Anak yang lama dimulai menahan yang lain satu detik saja, sekali. Setelah
+     itu gilirannya dianggap selesai bagi semua. Dulu setiap yang menunggu
+     mulai menghitung detiknya sendiri, jadi server menerima satu koneksi per
+     detik dan `Process.run` bisa menunggu sampai anak itu selesai dimulai.
+     `fork` di dalam penangan sinyal tidak lagi menunggu thread-nya sendiri:
+     yang paling lama turun dari 17–26 detik menjadi 12 ms.
+  4. Crate yang memasang penangan SIGSEGV sebelum `main` sekarang juga punya
+     stack cadangan di setiap thread, sehingga laporannya sempat tertulis saat
+     stack habis.
+  5. `hex_ffi = { package = "hex-ffi" }` di `Cargo.toml` diterima.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

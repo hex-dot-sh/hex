@@ -226,7 +226,9 @@ pub fn flush_at_exit() {
 /// that failed.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 pub(crate) fn last_words(bytes: &[u8]) {
-    for _ in 0..50 {
+    // In a child of `fork` that is the program's to write.
+    let looks = if crate::system::is_copy() { 0 } else { 50 };
+    for _ in 0..looks {
         let mut out = match STDOUT.try_lock() {
             Ok(out) => out,
             Err(TryLockError::Poisoned(out)) => out.into_inner(),

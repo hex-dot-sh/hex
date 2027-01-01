@@ -7,18 +7,21 @@
 //! - Work waits for one turn of the other side, not for all that wait there:
 //!   a server takes its next connection between two children, however many a
 //!   crate starts at once (D493).
-//! - It waits only as long as the other side goes on. A child may take long
-//!   to start, and even wait for something that the program does next, such
-//!   as a `posix_spawn` that opens a named pipe; or a signal handler of a
-//!   crate starts one on the thread that is making a socket. After [`LIMIT`]
-//!   without a turn that ends, work goes ahead. What a start copies from the
-//!   program it has copied long before (D493).
+//! - A turn holds up others for at most [`LIMIT`]. A child may take long to
+//!   start, and even wait for something that the program does next, such as a
+//!   `posix_spawn` that opens a named pipe. Then the turn is over for everyone
+//!   else, those that come later too, though its work goes on (D495). What a
+//!   start copies from the program it has copied long before.
+//!
+//! The handler of a signal may come in the middle of all this, and a crate's
+//! may start a child, on the thread that is making a socket: that waits for
+//! nothing, as it would wait for its own thread.
 
 use std::time::{Duration, Instant};
 
 use crate::sync::{now, Condvar, Mutex, MutexGuard};
 
-/// How long work waits while nothing on the other side ends.
+/// How long a turn holds up the work of others.
 const LIMIT: Duration = Duration::from_secs(1);
 
 pub(crate) struct Apart {
@@ -28,21 +31,50 @@ pub(crate) struct Apart {
 }
 
 struct State {
-    /// How many work alone: one, and more only after [`LIMIT`].
-    alone: u32,
+    /// Whether a turn alone goes on.
+    alone: bool,
+    /// How many turns together go on.
     together: u32,
+    /// Since when nobody has come in: the turns are over [`LIMIT`] later.
+    since: Option<Instant>,
     /// How many wait to work alone.
     next_alone: u32,
-    /// How many wait to work together, and go in as the turn ends.
+    /// Whether work that comes to be done together waits for one of those.
+    after_alone: bool,
+    /// How many wait to work together, and go in as the turn alone ends.
     next_together: u32,
     /// How many turns alone have ended.
     turns: u64,
+    /// How often since then the turns together were over before their work.
+    late: u32,
 }
 
 /// Work on one side, until this is dropped.
-pub(crate) struct Turn<'a> {
-    apart: &'a Apart,
-    alone: bool,
+pub(crate) struct Turn<'a>(Option<(&'a Apart, Of)>);
+
+/// Sets whether this thread waits for a turn or has one, and gives whether it
+/// did. Never put into a function that lets a task wait, which may go on in
+/// another thread.
+#[cfg(not(feature = "loom"))]
+#[inline(never)]
+fn inside(is: bool) -> bool {
+    use std::cell::Cell;
+    thread_local!(static INSIDE: Cell<bool> = const { Cell::new(false) });
+    INSIDE.replace(is)
+}
+
+/// The threads of a model are one to the system, and have no signals.
+#[cfg(feature = "loom")]
+fn inside(_: bool) -> bool {
+    false
+}
+
+/// Which turn it is: one that is over already has nothing to end.
+enum Of {
+    /// `turns` while it goes on.
+    Alone(u64),
+    /// `turns` and `late` while it goes on.
+    Together(u64, u32),
 }
 
 impl Apart {
@@ -68,106 +100,129 @@ impl Apart {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Waits for `condvar` until [`LIMIT`] after `since`; `None` when that is
-    /// over.
+    /// Waits for `condvar`, but no longer than the turns that go on may take.
     fn wait<'a>(
         &'a self,
         condvar: &Condvar,
-        state: MutexGuard<'a, State>,
-        since: Instant,
-    ) -> Result<MutexGuard<'a, State>, MutexGuard<'a, State>> {
-        let Some(left) = LIMIT.checked_sub(now().duration_since(since)) else {
-            return Err(state);
-        };
+        mut state: MutexGuard<'a, State>,
+    ) -> MutexGuard<'a, State> {
+        let gone = (state.since).map_or(LIMIT, |since| now().duration_since(since));
+        if gone >= LIMIT {
+            self.all_are_over(&mut state);
+            return state;
+        }
         // In a model for as long as it takes: one that nobody wakes is a
         // mistake there.
         #[cfg(feature = "loom")]
-        let (state, _) = (condvar.wait(state).unwrap(), left);
+        let state = condvar.wait(state).unwrap();
         #[cfg(not(feature = "loom"))]
-        let (state, _) = (condvar.wait_timeout(state, left)).unwrap_or_else(|e| e.into_inner());
-        Ok(state)
+        let (state, _) =
+            (condvar.wait_timeout(state, LIMIT - gone)).unwrap_or_else(|e| e.into_inner());
+        state
+    }
+
+    /// Ends the turns that go on for everyone but their own work.
+    fn all_are_over(&self, state: &mut State) {
+        if state.together > 0 {
+            state.together = 0;
+            state.late += 1;
+            state.since = Some(now());
+            self.call_alone(state);
+        } else {
+            self.end_alone(state);
+            // Whoever waits to work alone may not come either, as the thread
+            // runs the handler of a signal.
+            state.after_alone = false;
+        }
+    }
+
+    fn end_alone(&self, state: &mut State) {
+        state.alone = false;
+        state.turns += 1;
+        state.late = 0;
+        state.together = std::mem::take(&mut state.next_together);
+        state.after_alone = state.next_alone > 0;
+        state.since = Some(now());
+        if state.together > 0 {
+            self.together.notify_all();
+        }
+        self.call_alone(state);
+    }
+
+    /// Has the next work alone begin if nothing goes on.
+    fn call_alone(&self, state: &State) {
+        if !state.alone && state.together == 0 && state.next_alone > 0 {
+            self.alone.notify_one();
+        }
     }
 
     /// Before work that nothing else may go on beside.
     pub(crate) fn alone(&self) -> Turn<'_> {
+        if inside(true) {
+            return Turn(None);
+        }
         let mut state = self.state();
         state.next_alone += 1;
-        let (mut turns, mut since) = (state.turns, now());
-        while state.alone > 0 || state.together > 0 {
-            if state.turns != turns {
-                (turns, since) = (state.turns, now());
-            }
-            state = match self.wait(&self.alone, state, since) {
-                Ok(state) => state,
-                Err(late) => {
-                    state = late;
-                    break;
-                }
-            };
+        while state.alone || state.together > 0 {
+            state.after_alone = true;
+            state = self.wait(&self.alone, state);
         }
         state.next_alone -= 1;
-        state.alone += 1;
-        Turn {
-            apart: self,
-            alone: true,
-        }
+        state.alone = true;
+        state.since = Some(now());
+        Turn(Some((self, Of::Alone(state.turns))))
     }
 
     /// Before work that goes on beside other work of its kind.
     pub(crate) fn together(&self) -> Turn<'_> {
-        let turn = Turn {
-            apart: self,
-            alone: false,
-        };
+        if inside(true) {
+            return Turn(None);
+        }
         let mut state = self.state();
-        if state.alone == 0 && state.next_alone == 0 {
+        if !state.alone && !state.after_alone {
             state.together += 1;
-            return turn;
+            state.since = Some(now());
+            return Turn(Some((self, Of::Together(state.turns, state.late))));
         }
         state.next_together += 1;
-        let (turns, since) = (state.turns, now());
+        let turns = state.turns;
         // The turn that ends counts this one in.
         while state.turns == turns {
-            state = match self.wait(&self.together, state, since) {
-                Ok(state) => state,
-                Err(mut late) => {
-                    late.next_together -= 1;
-                    late.together += 1;
-                    break;
-                }
-            };
+            state = self.wait(&self.together, state);
         }
-        turn
+        Turn(Some((self, Of::Together(turns + 1, 0))))
     }
 }
 
 impl State {
     const NONE: State = State {
-        alone: 0,
+        alone: false,
         together: 0,
+        since: None,
         next_alone: 0,
+        after_alone: false,
         next_together: 0,
         turns: 0,
+        late: 0,
     };
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        let mut state = self.apart.state();
-        if self.alone {
-            state.alone -= 1;
-            state.turns += 1;
-            let waited = std::mem::take(&mut state.next_together);
-            state.together += waited;
-            if waited > 0 {
-                self.apart.together.notify_all();
+        let Some((apart, of)) = &self.0 else {
+            return;
+        };
+        let mut state = apart.state();
+        match *of {
+            Of::Alone(turns) if turns == state.turns => apart.end_alone(&mut state),
+            Of::Together(turns, late) if (turns, late) == (state.turns, state.late) => {
+                state.together -= 1;
+                apart.call_alone(&state);
             }
-        } else {
-            state.together -= 1;
+            _ => {}
         }
-        if state.alone == 0 && state.together == 0 && state.next_alone > 0 {
-            self.apart.alone.notify_one();
-        }
+        drop(state);
+        inside(false);
     }
 }
 
@@ -181,7 +236,6 @@ mod tests {
 
     #[test]
     fn work_goes_ahead_when_the_other_side_stands_still() {
-        // As a handler of a signal does on the thread that it interrupts.
         for alone in [true, false] {
             let apart = Apart::new();
             let other = |alone| {
@@ -193,14 +247,60 @@ mod tests {
             };
             let held = other(!alone);
             let start = now();
-            let mine = other(alone);
+            std::thread::scope(|scope| scope.spawn(|| drop(other(alone))).join().unwrap());
             assert!(start.elapsed() >= LIMIT);
-            drop((mine, held));
+            drop(held);
             let start = now();
             drop(other(true));
             drop(other(false));
             assert!(start.elapsed() < LIMIT);
         }
+    }
+
+    #[test]
+    fn a_turn_that_lasts_holds_up_the_others_once() {
+        // Attack round 37 (D495): a server took one connection a second while
+        // a child took long to start, and children waited a second each.
+        for alone in [true, false] {
+            let apart = Apart::new();
+            let held = if alone {
+                apart.alone()
+            } else {
+                apart.together()
+            };
+            let start = now();
+            std::thread::scope(|scope| {
+                for _ in 0..6 {
+                    scope.spawn(|| (0..3).for_each(|_| drop(apart.alone())));
+                    scope.spawn(|| (0..3).for_each(|_| drop(apart.together())));
+                }
+            });
+            let took = start.elapsed();
+            assert!(took >= LIMIT && took < LIMIT * 2, "{took:?}");
+            drop(held);
+            let state = apart.state();
+            assert!(!state.alone);
+            assert_eq!(state.together, 0);
+        }
+    }
+
+    #[test]
+    fn work_in_the_handler_of_a_signal_does_not_wait_for_its_own_thread() {
+        let apart = Apart::new();
+        let start = now();
+        for alone in [true, false] {
+            let held = if alone {
+                apart.alone()
+            } else {
+                apart.together()
+            };
+            drop(apart.alone());
+            drop(apart.together());
+            assert!(inside(true));
+            drop(held);
+        }
+        assert!(start.elapsed() < LIMIT);
+        assert!(!inside(false));
     }
 
     #[test]

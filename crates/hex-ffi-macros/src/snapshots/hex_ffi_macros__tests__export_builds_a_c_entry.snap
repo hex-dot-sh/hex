@@ -26,6 +26,7 @@ pub unsafe extern "C" fn hex_export_native_slugify(
     match ::hex_ffi::guard(|| {
         let __hex_arg0 = unsafe { <String as ::hex_ffi::HexValue>::from_abi(__hex_in0) };
         let __hex_result = slugify(__hex_arg0);
+        ::hex_ffi::came_back(false);
         <String as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
@@ -72,6 +73,7 @@ pub unsafe extern "C" fn hex_export_native_resizeImage(
         let __hex_arg0 = unsafe { <Vec<u8> as ::hex_ffi::HexValue>::from_abi(__hex_in0) };
         let __hex_arg1 = unsafe { <u32 as ::hex_ffi::HexValue>::from_abi(__hex_in1) };
         let __hex_result = resize_image(__hex_arg0, __hex_arg1);
+        ::hex_ffi::came_back(false);
         <Result<Vec<u8>, String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
@@ -95,6 +97,7 @@ pub unsafe extern "C" fn hex_export_native_lenOf(__hex_in0: *mut ::hex_ffi::Head
     match ::hex_ffi::guard(|| {
         let __hex_arg0: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&__hex_in0) };
         let __hex_result = len_of(__hex_arg0);
+        ::hex_ffi::came_back(false);
         <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
@@ -133,6 +136,7 @@ pub unsafe extern "C" fn hex_export_native_first(
         let __hex_arg0 =
             unsafe { <Option<Vec<String>> as ::hex_ffi::HexValue>::from_abi(__hex_in0) };
         let __hex_result = first(__hex_arg0);
+        ::hex_ffi::came_back(false);
         <Option<String> as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
@@ -155,6 +159,7 @@ pub unsafe extern "C" fn hex_export_native_ready() -> i32 {
     ::hex_ffi::ready();
     match ::hex_ffi::guard(|| {
         let __hex_result = ready();
+        ::hex_ffi::came_back(false);
         <i32 as ::hex_ffi::HexValue>::into_abi(__hex_result)
     }) {
         ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
@@ -180,6 +185,7 @@ pub unsafe extern "C" fn hex_export_native_hold() -> i64 {
         ::hex_ffi::rt::MaybeUninit::as_mut_ptr(&mut __hex_slot) as ::hex_ffi::rt::usize;
     let __hex_work = move || {
         let __hex_result = hold();
+        ::hex_ffi::came_back(false);
         let __hex_abi = <i64 as ::hex_ffi::HexValue>::into_abi(__hex_result);
         unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut i64, __hex_abi) };
     };
@@ -194,4 +200,4 @@ pub unsafe extern "C" fn hex_export_native_hold() -> i64 {
 pub fn double(n: i128) -> i128 {
     n * 2
 }
-::hex_ffi::wide_abi! { # [doc = r" # Safety"] # [doc = r""] # [doc = r" Object arguments are live Hex values and stay owned by the caller."] # [doc = r" The caller owns the returned object."] # [no_mangle] pub unsafe extern "C" fn hex_export_native_double (__hex_in0 : i128) -> i128 { const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; :: hex_ffi :: ready () ; match :: hex_ffi :: guard (|| { let __hex_arg0 = unsafe { < i128 as :: hex_ffi :: HexValue > :: from_abi (__hex_in0) } ; let __hex_result = double (__hex_arg0) ; < i128 as :: hex_ffi :: HexValue > :: into_abi (__hex_result) }) { :: hex_ffi :: rt :: Option :: Some (__hex_abi) => __hex_abi , :: hex_ffi :: rt :: Option :: None => unsafe { :: hex_ffi :: rt :: zeroed () } , } } }
+::hex_ffi::wide_abi! { # [doc = r" # Safety"] # [doc = r""] # [doc = r" Object arguments are live Hex values and stay owned by the caller."] # [doc = r" The caller owns the returned object."] # [no_mangle] pub unsafe extern "C" fn hex_export_native_double (__hex_in0 : i128) -> i128 { const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; const _ : () = if < i128 as :: hex_ffi :: HexValue > :: SHAPE != :: hex_ffi :: shape ("i128" , & []) { :: hex_ffi :: rt :: panic ! ("a name in this type stands for another type here, by a `type` or a `use`, and Hex reads types by name: write the type's own name, of a type of this crate") ; } ; :: hex_ffi :: ready () ; match :: hex_ffi :: guard (|| { let __hex_arg0 = unsafe { < i128 as :: hex_ffi :: HexValue > :: from_abi (__hex_in0) } ; let __hex_result = double (__hex_arg0) ; :: hex_ffi :: came_back (false) ; < i128 as :: hex_ffi :: HexValue > :: into_abi (__hex_result) }) { :: hex_ffi :: rt :: Option :: Some (__hex_abi) => __hex_abi , :: hex_ffi :: rt :: Option :: None => unsafe { :: hex_ffi :: rt :: zeroed () } , } } }

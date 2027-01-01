@@ -1515,11 +1515,16 @@ fn cargo_toml(text: &str) -> Result<toml::Table, toml::de::Error> {
     text.trim_start_matches('\u{feff}').parse()
 }
 
+/// Whether the code finds `hex-ffi` by this name for it, which it has as
+/// `hex_ffi` either way.
+fn is_hex_ffi(name: &str) -> bool {
+    name.replace('-', "_") == "hex_ffi"
+}
+
 fn names_hex_ffi_by_version(text: &str) -> bool {
-    let tables = dependencies(text);
-    let mut named = tables.iter().filter_map(|table| table.get("hex-ffi"));
-    let by_path = |dep: &toml::Value| dep.get("path").is_some();
-    named.clone().next().is_some() && !named.any(by_path)
+    let all = dependencies(text).into_iter().flatten();
+    let named: Vec<_> = all.filter(|(name, _)| is_hex_ffi(name)).collect();
+    !named.is_empty() && !named.iter().any(|(_, dep)| dep.get("path").is_some())
 }
 
 /// The other name that the crate of `manifest` gives `hex-ffi`, as in
@@ -1527,7 +1532,7 @@ fn names_hex_ffi_by_version(text: &str) -> bool {
 fn renamed_hex_ffi(text: &str) -> Option<String> {
     let all = dependencies(text).into_iter().flatten();
     let is_it = |dep: &toml::Value| dep.get("package").and_then(|p| p.as_str()) == Some("hex-ffi");
-    let mut named = all.filter(|(name, dep)| name != "hex-ffi" && is_it(dep));
+    let mut named = all.filter(|(name, dep)| !is_hex_ffi(name) && is_it(dep));
     named.next().map(|(name, _)| name)
 }
 
@@ -2073,6 +2078,7 @@ mod tests {
             "[dependencies]\nhex-ffi = \"0.0.1\"\nffi = \"1\"",
             "[dependencies]\nhex-ffi = { package = \"hex-ffi\", path = \"x\" }",
             "[dependencies.hex-ffi]\npackage = \"hex-ffi\"",
+            "[dependencies]\nhex_ffi = { package = \"hex-ffi\", version = \"0.0.1\" }",
             "[package.metadata.tool]\npackage = \"hex-ffi\"",
             // Attack round 35 (D491).
             "[dependencies]\n# ffi = { package = \"hex-ffi\" }\nhex-ffi = \"0.0.1\"",
@@ -2091,6 +2097,14 @@ mod tests {
                 true,
             ),
             ("[dependencies] # all\nhex-ffi.version = \"0.0.1\"", true),
+            (
+                "[dependencies]\nhex_ffi = { package = \"hex-ffi\", version = \"0.0.1\" }",
+                true,
+            ),
+            (
+                "[dependencies]\nhex_ffi = { package = \"hex-ffi\", path = \"../x\" }",
+                false,
+            ),
             ("[dependencies]\nhex-ffi.workspace = true", true),
             ("[dependencies]\nhex-ffi = { workspace = true }", true),
             ("[dependencies.hex-ffi]\nversion = \"0.0.1\"", true),

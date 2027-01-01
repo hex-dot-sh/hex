@@ -311,6 +311,7 @@ fn expand_in(
             let __hex_work = move || {
                 #(#blocking_binds)*
                 let __hex_result = #fn_name(#(#call),*);
+                ::hex_ffi::came_back(false);
                 let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
                 unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut #c_ret, __hex_abi) };
             };
@@ -326,6 +327,7 @@ fn expand_in(
             match ::hex_ffi::guard(|| {
                 #(#binds)*
                 let __hex_result = #fn_name(#(#call),*);
+                ::hex_ffi::came_back(false);
                 <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
             }) {
                 ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,

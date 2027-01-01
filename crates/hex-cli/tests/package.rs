@@ -4245,6 +4245,153 @@ pub fn sets(n: i64) -> i64 {{
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_child_that_a_crate_forks_is_no_second_program() {
+    // Attack round 37 (D495). A child that came back, with a panic or the
+    // error of a `?`, went on in Hex: each row was written twice and the child
+    // never ended. And SIGTERM for a child had the program shut its server
+    // down, as the handler of the child wrote to the pipe of the program.
+    runtime();
+    let root = TempDir::new("native-second");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::ffi::c_int;
+extern "C" {
+    fn fork() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}
+
+/// How a child ends that does what `how` says: its status, the signal that
+/// ended it below 0, or -100 when it did not end.
+fn run(how: &str) -> Result<i64, String> {
+    let mut status = 0;
+    let pid = unsafe { fork() };
+    if pid == 0 {
+        match how {
+            "panics" => panic!("no such program"),
+            "fails" => std::fs::read("/no/such/file").map_err(|e| e.to_string())?,
+            "returns" => return Ok(0),
+            _ => loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            },
+        };
+    }
+    if let Some(signal) = how.strip_prefix("signal ") {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        unsafe { kill(pid, signal.parse().unwrap()) };
+    }
+    for _ in 0..10_000 {
+        if unsafe { waitpid(pid, &mut status, 1) } == pid {
+            let signal = i64::from(status & 127);
+            return Ok(if signal == 0 { i64::from(status >> 8) } else { -signal });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    unsafe {
+        kill(pid, 9);
+        waitpid(pid, &mut status, 0);
+    }
+    Ok(-100)
+}
+
+#[hex_ffi::export(blocking)]
+pub fn waits(how: String) -> Result<i64, String> {
+    run(&how)
+}
+
+#[hex_ffi::export]
+pub fn at_once(how: String) -> Result<i64, String> {
+    run(&how)
+}
+
+#[hex_ffi::opaque]
+pub struct Last {
+    how: String,
+}
+
+#[hex_ffi::export]
+pub fn last(how: String) -> Last {
+    Last { how }
+}
+
+impl Drop for Last {
+    fn drop(&mut self) {
+        let status = run(&self.how);
+        eprintln!("dropped: {status:?}");
+    }
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"let drops = (how: string): unit => { let _ = Native.last(how) }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(arg => Int.parse(arg))->Option.getOr(0)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => Ok(Http.text("served")))
+  let ends = Task.isolate(() => Task.scope(s => {
+    Task.spawn(s, () => {
+      let _ = Http.serve(app, ~port)
+      Console.log("the server has ended")
+    })
+    let ask = () => Http.fetch(`http://127.0.0.1:${port}/`)->Result.map(r => Http.Response.text(r))
+    for _ in 1 to 200 { if Result.isError(ask()) { Task.sleep(~ms=20) } }
+    for how in ["panics", "fails", "returns", "signal 15", "signal 2"] {
+      Console.log(`${how}: ${Native.waits(how)} ${Native.atOnce(how)} ${ask()}`)
+    }
+    drops("returns")
+    Console.log(`after the drop: ${ask()}`)
+    panic("the end")
+  }))
+  Console.log(`${ends->Result.mapError(p => p.message)}`)
+  Ok()
+}
+"#,
+        )],
+    );
+    let run = || {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port().to_string();
+        drop(free);
+        let out = (Command::new(app.join("app")).arg(port).output()).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout), @r#"
+            panics: Ok(101) Ok(101) Ok("served")
+            fails: Ok(101) Ok(101) Ok("served")
+            returns: Ok(101) Ok(101) Ok("served")
+            signal 15: Ok(-15) Ok(-15) Ok("served")
+            signal 2: Ok(-2) Ok(-2) Ok("served")
+            after the drop: Ok("served")
+            Error("the end")
+            "#);
+        }
+        let said = String::from_utf8_lossy(&out.stderr);
+        let came_back = "panic: a child of `fork` came back to Hex; \
+                         it has to run another program, or to end\n";
+        assert_eq!(said.matches(came_back).count(), 5, "{said}");
+        assert!(said.contains("dropped: Ok(101)\n"), "{said}");
+    };
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    run();
+    #[cfg(feature = "llvm")]
+    {
+        let (code, _, stderr) = hex_in(app, &["build", "--release"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        run();
+    }
+}
+
 #[test]
 fn a_blocking_call_keeps_nothing_of_its_thread() {
     // Attack round 35 (D491): the task may go on in another thread after a
