@@ -14639,6 +14639,7 @@ let answer = (asked: bytes, stream: bool): bytes => {
   let kind = Bytes.unsafeGet(asked, end + 2)
   let first = Bytes.slice(asked, 13, 13 + Bytes.unsafeGet(asked, 12))->Bytes.toString->Result.getOr("")
   let rows = switch kind {
+  | 1 if first == "short" => ["01020304", "0506"]
   | 1 => ["01020304", "05060708"]
   | 28 => ["20010db8000000000000000000000001"]
   | 15 => ["000a026d78c00c", "0014036d7832c00c"]
@@ -14712,6 +14713,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Console.log(Dns.resolveTxt("empty.test", ~servers)->shown)
     Console.log(Dns.resolveMx("broken.test", ~servers=[`127.0.0.1:${port}`])->shown)
     Console.log(Dns.resolve4("a b.test", ~servers)->shown)
+    // Attack round 34 (D490): an address of two bytes was one of four.
+    Console.log(Dns.resolve4("short.test", ~servers)->shown)
     Console.log(Dns.resolve4("last.test", ~servers)->shown)
   })
   Console.log(Dns.getServers()->Array.length > 0)
@@ -14734,6 +14737,7 @@ queryA ENOTFOUND none.test
 queryTxt ENODATA empty.test
 queryMx ESERVFAIL broken.test
 queryA EBADNAME a b.test
+queryA EBADRESP short.test
 [\"1.2.3.4\", \"5.6.7.8\"]
 true
 "

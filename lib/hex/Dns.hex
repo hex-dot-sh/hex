@@ -292,7 +292,15 @@ let readAnswer = (
     let start = after + 10
     if start + size > Bytes.length(msg) { return None }
     // An alias (CNAME) comes before the records of the name it stands for.
-    if itsKind == kind { found->Array.push((start, start + size)) }
+    if itsKind == kind {
+      let whole = switch kind {
+      | 1 => size == 4
+      | 28 => size == 16
+      | _ => true
+      }
+      if !whole { return Some(Failure("EBADRESP")) }
+      found->Array.push((start, start + size))
+    }
     at = start + size
   }
   Some(

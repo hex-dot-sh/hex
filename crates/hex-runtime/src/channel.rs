@@ -616,7 +616,12 @@ fn take(channel: &Channel) -> Option<u64> {
         // Values that are kept may still go to this task, when one they
         // are kept for is cancelled.
         if state.senders == 0 && state.items.is_empty() {
-            set_status(CLOSED);
+            drop(state);
+            // The senders of a task that is cancelled with this one go as it
+            // unwinds. That is not the end of what it had to send, which the
+            // code after this would take for all of it (D490).
+            let cut = crate::scope::cancelled();
+            set_status(if cut { CANCELLED } else { CLOSED });
             return None;
         }
         let waiting = state.takers.join(before.as_deref());
@@ -752,6 +757,34 @@ mod tests {
                 assert!(hex_channel_send_word(tx, 3));
             });
             hex_dec(tx);
+        })
+        .unwrap();
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_cancelled_task_is_not_told_that_its_channel_ended() {
+        // Attack round 34 (D490): a time limit ended a task that sent and
+        // the one that received, and the second kept what it had as if that
+        // was all. What is there is still given (D438).
+        let _lock = test_lock();
+        let live = live_objects();
+        crate::sched::run(1, || unsafe {
+            let tx = hex_channel_open(2, false);
+            let rx = hex_channel_receiver(tx);
+            assert!(!hex_channel_send_word(tx, 7));
+            hex_dec(tx);
+            let scope = crate::scope::Cancel::default();
+            scope.run(|| {
+                scope.cancel();
+                assert_eq!(hex_channel_take_word(rx), 7);
+                assert_eq!(hex_channel_status(), GOT);
+                hex_channel_take_word(rx);
+                assert_eq!(hex_channel_status(), CANCELLED);
+            });
+            hex_channel_take_word(rx);
+            assert_eq!(hex_channel_status(), CLOSED);
+            hex_dec(rx);
         })
         .unwrap();
         assert_eq!(live_objects(), live);

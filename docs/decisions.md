@@ -15338,6 +15338,16 @@ dijawab D377 (`0.1.0-pre.1`).
   4. `hex publish` menolak crate yang bergantung pada folder di luar foldernya
      sendiri. Dulu folder itu ditinggalkan tanpa pesan, dan program yang
      memakai paketnya tidak bisa membangun crate-nya.
+- **Runtime:**
+  1. Task yang dibatalkan tidak diberi tahu lagi bahwa channel-nya habis.
+     Dulu batas waktu yang mengakhiri pengirim dan penerima sekaligus membuat
+     penerima menyimpan sebagian data seolah-olah itu semuanya, sebab pengirim
+     dilepas lebih dulu. Task yang panic tetap melepas pengirimnya sebelum
+     scope-nya dibatalkan, dan itu tertulis di reference. Alternatif: penerima
+     menunggu sampai scope-nya batal kalau pengirim terakhir dilepas oleh
+     panic; belum dibuat, karena menambah keadaan di setiap channel.
+  2. `Dns.resolve4` dan `resolve6` menolak alamat yang panjangnya salah
+     (`EBADRESP`), seperti Node. Dulu byte sesudahnya ikut terbaca.
 - **Tidak dicegah:** crate yang menaruh modulnya sendiri di tempat `hex_ffi`
   (`extern crate self as hex_ffi`) memalsukan jembatannya. Makro tidak bisa
   melihatnya, tidak ada yang menulisnya tanpa sengaja, dan crate seperti itu
