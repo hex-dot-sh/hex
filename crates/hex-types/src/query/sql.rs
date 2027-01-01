@@ -405,10 +405,7 @@ impl<'d> Writer<'d> {
             }
             Action::Delete => format!("delete from {table}"),
         };
-        sql.push_str(&match &write.by_key {
-            Some(rows) if self.d.locks_chosen() => self.filters(std::slice::from_ref(rows))?,
-            _ => self.filters(&write.filters)?,
-        });
+        sql.push_str(&self.filters(&write.filters)?);
         if let Some(row) = &write.returning {
             let mut columns = Vec::new();
             for (_, expr, kind) in row.leaves() {
@@ -621,7 +618,7 @@ impl<'d> Writer<'d> {
 /// where another scan of it is, and a row that was written since is in
 /// another place (D482).
 ///
-/// Not for a limit whose filters have an index: Postgres then may go through
+/// Not for a limit whose filters an index serves: Postgres then may go through
 /// the whole table in the order of the key, as it takes the rows it looks for
 /// to be spread evenly over it, though the jobs that are still to be done are
 /// at its end. It finds them in the order of the index, which is one too, as

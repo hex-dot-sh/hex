@@ -575,54 +575,43 @@ let moved = (guest: string) =>
 }
 
 #[test]
-fn writes_of_many_rows_per_dialect() {
-    // D483: on Postgres, an `update` by filters alone locks its rows in the
-    // order of their key, so that two at once wait for each other instead of
-    // each holding what the other needs. Not one that finds one row by a
-    // key of the table, whole, nor in a table without a key; and a write that
-    // changes a key locks the row for that. Before a `take` without a sort,
-    // the rows are sorted too, unless the filters name a column with an
-    // index, in whose order Postgres finds them.
+fn limited_writes_by_an_index_per_dialect() {
+    // D483, D484: on Postgres, the rows that a write after a `take` without
+    // a sort chooses are sorted by the key, so that two at once lock them in
+    // one order; but not when an index finds the rows of its filters, as
+    // Postgres might go through the whole table in the order of the key. An
+    // index that begins with a column finds them when the filters compare
+    // that column with a value, not when they only read it. An `update` by
+    // filters alone is written as it is.
     let program = r#"
 @deriving(Query.Table)
 @name("jobs")
 @index(["status", "runAt"])
-@unique(["queue", "slot"])
 type job = {
   @primary @autoIncrement id: int,
   @unique token: string,
-  queue: string,
-  slot: int,
+  @index failed: bool,
+  @index owner?: string,
   status: string,
   runAt: Date.t,
   tries: int,
 }
 
-@deriving(Query.Table)
-@name("logs")
-type log = {line: string, seen: bool}
-
-@deriving(Query.Table)
-@name("seats")
-@unique(["hall", "row"])
-type seat = {hall: string, row: int, guest: string}
-
-let many = (queue: string) => jobs->Query.filter(j => j.queue == queue)->Query.update(j => {...j, tries: 0})
-let byId = (id: int) => jobs->Query.filter(j => j.id == id)->Query.update(j => {...j, tries: 0})
-let byIdAndMore = (id: int) =>
-  jobs->Query.filter(j => j.id == id && j.tries < 3)->Query.update(j => {...j, tries: j.tries + 1})
-let byToken = (token: string) => jobs->Query.filter(j => token == j.token)->Query.update(j => {...j, tries: 0})
-let bySlot = (queue: string) =>
-  jobs->Query.filter(j => j.queue == queue)->Query.filter(j => j.slot == 3)->Query.update(j => {...j, tries: 0})
-let eitherId = (id: int) => jobs->Query.filter(j => j.id == id || j.tries > 9)->Query.update(j => {...j, tries: 0})
-let ownId = jobs->Query.filter(j => j.id == j.tries)->Query.update(j => {...j, tries: 0})
-let moved = jobs->Query.filter(j => j.slot > 9)->Query.update(j => {...j, slot: j.slot - 10})
-let noKey = logs->Query.filter(l => !l.seen)->Query.update(l => {...l, seen: true})
-let twoColumns = seats->Query.filter(s => s.hall == "A")->Query.update(s => {...s, guest: ""})
 let claimed = (now: Date.t) =>
-  jobs->Query.filter(j => j.status == "new" && j.runAt <= now)->Query.take(5)->Query.update(j => {...j, status: "taken"})
-let retried = jobs->Query.filter(j => j.tries > 3)->Query.take(5)->Query.update(j => {...j, status: "dead"})
+  jobs->Query.filter(j => j.status == "new" && j.runAt <= now)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let either = jobs->Query.filter(j => j.status == "new" || "old" == j.status)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let free = jobs->Query.filter(j => j.owner == None)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let owned = (by: string) => jobs->Query.filter(j => j.owner == Some(by))->Query.take(1)->Query.update(j => {...j, tries: 1})
+let fine = jobs->Query.filter(j => !j.failed)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let byToken = (after: string) => jobs->Query.filter(j => j.token > after)->Query.skip(5)->Query.delete
+
+let notDone = jobs->Query.filter(j => j.status != "done")->Query.take(5)->Query.update(j => {...j, tries: 1})
+let orTries = jobs->Query.filter(j => j.status == "new" || j.tries > 3)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let ofTwo = jobs->Query.filter(j => j.status == j.token)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let second = (now: Date.t) => jobs->Query.filter(j => j.runAt <= now)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let retried = jobs->Query.filter(j => j.tries > 3)->Query.take(5)->Query.update(j => {...j, tries: 0})
 let after = (id: int) => jobs->Query.filter(j => j.id > id)->Query.take(5)->Query.delete
+let all = jobs->Query.filter(j => j.status == "new")->Query.update(j => {...j, tries: 0})
 "#;
     insta::assert_snapshot!(queries(program));
 }

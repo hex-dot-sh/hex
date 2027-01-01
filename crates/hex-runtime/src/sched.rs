@@ -30,7 +30,10 @@
 //! given away again, behind all others, whenever the first of them took long,
 //! and some never ran (D483). So a task is moved once at most before it runs.
 //!
-//! A turn ends as the task's budget does, or its time ([`crate::task`]).
+//! A turn ends as the task's budget does, or its time ([`crate::task`]): the
+//! budget is a moment, so beside tasks that run for longer at a time, such as
+//! those that hash passwords, a turn goes on for half as long as theirs, up to
+//! [`TURN`] (D484).
 //! The task looks at the clock only between two pieces of its budget, and a
 //! round of its loop may be a call that goes over a long text: so the
 //! monitor, below, takes the budget of each task that runs for longer than
@@ -312,6 +315,9 @@ struct Order {
     /// How many tasks in a row it has taken from its slot, and since when.
     in_a_row: u32,
     row_since: u64,
+    /// How long the tasks that took the worker's time lately ran at a time, in
+    /// nanoseconds ([`Order::turn`]).
+    step: u64,
     /// Whether the last task of the lanes `Woken` and `New` came from the
     /// shared queue: the next one does not, if its own deque has one.
     was_shared: [bool; 2],
@@ -325,6 +331,7 @@ impl Order {
             last: None,
             in_a_row: 0,
             row_since: 0,
+            step: 0,
             was_shared: [false; 2],
         }
     }
@@ -334,8 +341,24 @@ impl Order {
         if let Some((lane, since)) = self.last.take() {
             // No more than two turns: a task may be in one call for
             // seconds, for which the others of its lane do not pay.
-            self.ran[lane as usize] += now.saturating_sub(since).min(2 * TURN);
+            let took = now.saturating_sub(since).min(2 * TURN);
+            self.ran[lane as usize] += took;
+            // By time and not by tasks: a thousand quick ones between two
+            // that take long do not make these wait for less.
+            let (before, after) = (self.step as u128, took as u128);
+            let all = (2 * TURN) as u128;
+            self.step = ((before * all + after * after) / (all + after)) as u64;
         }
+    }
+
+    /// How long the next task may run though its rounds are spent: half of
+    /// what the others take, as it waits for all of them before it goes on.
+    /// So a loop of 4 ms beside tasks that hash passwords does not wait for a
+    /// hash of each of them, a hundred times over (D484); and when all only
+    /// compute, turns get shorter again, and who is woken has not long to
+    /// wait.
+    fn turn(&self) -> u64 {
+        self.step / 2
     }
 
     /// The lanes in the order to look at them.
@@ -414,11 +437,7 @@ impl Shared {
     /// Counts a task just queued, and wakes a sleeping worker if any.
     fn queued_one(&self) {
         self.queued.fetch_add(1, Ordering::SeqCst);
-        #[cfg(not(feature = "loom"))]
-        if self.resting.load(Ordering::SeqCst) {
-            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
-            self.look_now.notify_one();
-        }
+        self.end_rest();
         if self.sleepers.load(Ordering::SeqCst) > 0 {
             // Under the mutex, so a worker between counting itself and
             // waiting is waiting by the time this notifies.
@@ -427,6 +446,15 @@ impl Shared {
         } else if self.stuck.load(Ordering::Relaxed) > 0 {
             // No worker is idle, and some are in calls that last: the
             // monitor may have a spare run this task.
+            let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
+            self.look_now.notify_one();
+        }
+    }
+
+    /// Has the monitor look again, if it rests.
+    fn end_rest(&self) {
+        #[cfg(not(feature = "loom"))]
+        if self.resting.load(Ordering::SeqCst) {
             let _guard = self.look.lock().unwrap_or_else(|e| e.into_inner());
             self.look_now.notify_one();
         }
@@ -912,6 +940,9 @@ fn wake_here(runtime: *const Shared, task: *mut Task) -> bool {
         if !old.is_null() {
             shared.push_behind(&deques.woken, old);
         }
+        // Nobody else knows of the one in the slot, and the running task may
+        // go on for long: the monitor then gives it to another worker.
+        shared.end_rest();
         true
     })
 }
@@ -1032,7 +1063,7 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
         };
         // SAFETY: a queued task is runnable, and only this worker took it.
         let mut left = unsafe {
-            begin_turn(task, now);
+            begin_turn(task, now, order.turn());
             slot.run(task)
         };
         // A blocking call the task switched back for: made here, on this

@@ -26,11 +26,6 @@ pub struct Write {
     pub action: Action,
     /// The rows `update` and `delete` write: all must hold.
     pub filters: Vec<Expr>,
-    /// The same rows by their key, [`Expr::In`], for an `update` that may
-    /// change more than one: two of them that run at once lock their rows one
-    /// after the other, so a database where others write meanwhile is told
-    /// the order (D483).
-    pub by_key: Option<Expr>,
     /// The rows written, given back as the table's row (`returning`); none
     /// for `Query.run`, which only counts them.
     pub returning: Option<Row>,
@@ -348,8 +343,8 @@ pub enum Expr {
     /// their key (T240, T241). The select's row is a leaf for each of
     /// `values`, in the same order. `whole` when the rows go, or get another
     /// key, so that no other may refer to them meanwhile. `indexed` when the
-    /// select has no sort and its filters name a column with an index, in
-    /// whose order it finds them.
+    /// select has no sort and an index can find the rows of its filters, in
+    /// whose order it then does.
     In {
         values: Vec<Expr>,
         select: Box<Select>,
@@ -428,9 +423,7 @@ impl Query {
                     Action::Update(sets) => sets.iter_mut().for_each(|(_, e)| e.each_param(f)),
                     Action::Delete => {}
                 }
-                (write.filters.iter_mut())
-                    .chain(&mut write.by_key)
-                    .for_each(|e| e.each_param(f));
+                write.filters.iter_mut().for_each(|e| e.each_param(f));
                 if let Some(row) = &mut write.returning {
                     row.each_param(f);
                 }

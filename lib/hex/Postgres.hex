@@ -1359,8 +1359,10 @@ module Connection = {
     }
   }
 
-  // How often a write runs again that Postgres ended in a conflict.
-  let again = 5
+  // How often a write runs again that Postgres ended in a conflict, and the
+  // longest pause before the first of them, in milliseconds.
+  let again = 10
+  let pause = 20
 
   /**
   Runs `sql` with `args` for `$1`, `$2` and so on.
@@ -1406,9 +1408,13 @@ module Connection = {
       }
     }
     let mut left = if outside && Named.writes(sql) { again } else { 0 }
+    let mut wait = pause
     let mut answer = run()
     while left > 0 && lost(answer) {
+      // Not all that lost at the same moment.
+      Task.sleep(~ms=Crypto.randomInt(0, wait))
       left = left - 1
+      wait = Math.min(wait * 2, 500)
       answer = run()
     }
     answer

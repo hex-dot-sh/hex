@@ -1,7 +1,0 @@
----
-source: crates/hex-cli/tests/package.rs
-expression: out
----
-Ok(Ok([[Int(500)]]))
-Ok(500)
-[[Int(61), Int(499)], [Int(71), Int(1)]]

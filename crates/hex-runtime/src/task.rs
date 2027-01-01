@@ -80,7 +80,8 @@ pub const STACK_CHECK: usize = STACK_FLOOR + RED_ZONE;
 
 /// The function entries and loop rounds a task runs before it lets others
 /// run (D30), like reductions in BEAM. Fewer when they take longer than
-/// [`TURN`] ([`Turn`]).
+/// [`TURN`], more beside tasks that run for longer than that takes
+/// ([`Turn`]).
 pub const BUDGET: i64 = 20_000;
 
 /// The same of a task's first turn, as nothing is known yet of how long its
@@ -118,6 +119,11 @@ pub(crate) struct Turn {
     had: i64,
     /// When that was ([`ticks`]); 0 before its first turn.
     pub(crate) since: u64,
+    /// How long the turn may go on, in nanoseconds, though its rounds are
+    /// spent: a task waits for the next one until each of the others has had
+    /// one, so beside tasks with long steps, turns of a few microseconds
+    /// would have it wait again and again for little (D484).
+    at_least: u64,
     /// The task lets others run as its budget is spent, so it goes behind
     /// those that were woken meanwhile ([`crate::sched`]).
     pub(crate) spent: bool,
@@ -136,6 +142,7 @@ impl Turn {
             piece: FIRST_BUDGET,
             had: FIRST_TURN,
             since: 0,
+            at_least: 0,
             spent: false,
             ran: 0,
             goes_on: false,
@@ -167,7 +174,11 @@ impl Turn {
         }
         let took = self.took(now);
         self.left += budget;
-        if self.left <= 0 || took >= TURN {
+        if self.left <= 0 && took < self.at_least {
+            self.rounds = self.after(self.had - self.left, took);
+            self.had += self.rounds - self.left;
+            self.left = self.rounds;
+        } else if self.left <= 0 || took >= TURN {
             self.rounds = self.after(self.had - self.left, took);
             self.left = self.rounds;
             self.had = self.rounds;
@@ -1190,12 +1201,13 @@ pub(crate) fn leave_budget(budget: i64) {
 }
 
 /// A worker takes `task` up at the time `now`: its turn begins, or goes on
-/// after a wait.
+/// after a wait. It may last for `at_least`, no more than [`TURN`], however
+/// quick its rounds are.
 ///
 /// # Safety
 ///
 /// No other thread runs `task`.
-pub(crate) unsafe fn begin_turn(task: *mut Task, now: u64) {
+pub(crate) unsafe fn begin_turn(task: *mut Task, now: u64, at_least: u64) {
     // SAFETY: as the caller promises.
     unsafe {
         let task = &mut *task;
@@ -1203,6 +1215,7 @@ pub(crate) unsafe fn begin_turn(task: *mut Task, now: u64) {
             task.turn.ran = 0;
         }
         task.turn.since = now;
+        task.turn.at_least = at_least;
         task.turn.had = task.turn.left + (*task.stack.header()).budget.load(Ordering::Relaxed);
     }
 }
@@ -1394,6 +1407,16 @@ mod tests {
         let budget = turn.more(-1, 1 + 80 * TURN);
         assert!(turn.spent);
         assert_eq!(budget, 100);
+        // Beside tasks with long steps it goes on for a while.
+        (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, 1, BUDGET);
+        turn.at_least = TURN / 2;
+        assert_eq!(turn.more(-1, quick), PIECE);
+        assert!(!turn.spent);
+        assert_eq!((turn.left, turn.had), (BUDGET - PIECE, 2 * BUDGET));
+        turn.left = 1;
+        assert_eq!(turn.more(-1, 1 + TURN / 2), PIECE);
+        assert!(turn.spent);
+        turn.at_least = 0;
         // What the runtime counted beyond the budget is paid from the rest.
         (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, BUDGET - PIECE, BUDGET);
         assert_eq!(turn.more(PIECE - BUDGET + 10, quick), 10);

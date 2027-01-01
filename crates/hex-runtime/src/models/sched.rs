@@ -307,8 +307,14 @@ fn tasks_whose_turn_is_over_run_on() {
                 let ends = ends.clone();
                 spawn(move || {
                     for _ in 0..2 {
-                        crate::task::leave_budget(-crate::task::BUDGET);
-                        assert!(crate::task::give_way());
+                        // The time goes on by half a turn at each look, so
+                        // the turn is over soon, if not at once (D484).
+                        loop {
+                            crate::task::leave_budget(-crate::task::BUDGET);
+                            if crate::task::give_way() {
+                                break;
+                            }
+                        }
                     }
                     assert!(ends.fetch_add(1, Ordering::Relaxed) < 2);
                 })

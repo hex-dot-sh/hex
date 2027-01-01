@@ -80,23 +80,41 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(content)
 }
 
-/// Copies the file at `from` to `to`, as `std::fs::copy`.
+/// Copies the file at `from` to `to`, as `std::fs::copy`. That one closes
+/// the two files itself, though SQLite may have opened one of them since it
+/// began, also when it had none open then (D484).
+#[cfg(unix)]
 pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    if unix::watched() {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut read = File::open(from)?;
-        let meta = read.metadata()?;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        options.mode(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()));
-        let mut written = File::writing(options.open(to)?);
-        io::copy(&mut *read, &mut *written)?;
-        if written.metadata()?.is_file() {
-            written.set_permissions(meta.permissions())?;
-        }
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let read = File::open(from)?;
+    let meta = read.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the source path is neither a regular file nor a symlink to a regular file",
+        ));
+    }
+    #[cfg(target_vendor = "apple")]
+    if unix::cloned(&read, to)? {
         return Ok(());
     }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    options.mode(meta.permissions().mode());
+    let written = File::writing(options.open(to)?);
+    if written.metadata()?.is_file() {
+        written.set_permissions(meta.permissions())?;
+    }
+    #[cfg(target_vendor = "apple")]
+    unix::copied(&read, &written)?;
+    #[cfg(not(target_vendor = "apple"))]
+    io::copy(&mut &*read, &mut &*written)?;
+    Ok(())
+}
+
+/// Copies the file at `from` to `to`.
+#[cfg(windows)]
+pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::copy(from, to).map(|_| ())
 }
 
@@ -124,7 +142,7 @@ pub(crate) mod unix {
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
     /// A file, whatever its names: its device and its number there.
@@ -161,13 +179,56 @@ pub(crate) mod unix {
         ALL.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(super) fn watched() -> bool {
+    fn watched() -> bool {
         WATCHED.load(Ordering::Acquire)
     }
 
-    /// From now on SQLite opens and closes its files here.
+    /// How many files are being closed that were looked at before [`watch`].
+    static CLOSING: AtomicUsize = AtomicUsize::new(0);
+
+    /// From now on SQLite opens and closes its files here. It has opened none
+    /// yet, and none that it opens next is being closed as this returns.
     pub(crate) fn watch() {
-        WATCHED.store(true, Ordering::Release);
+        WATCHED.store(true, Ordering::SeqCst);
+        // Each that is counted from here on sees the line above.
+        while CLOSING.load(Ordering::SeqCst) > 0 {
+            std::thread::yield_now();
+        }
+    }
+
+    /// Makes `to` a clone of `read`, which shares its blocks until one of the
+    /// two is written, if the file system can and there is no file yet.
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn cloned(read: &File, to: &Path) -> std::io::Result<bool> {
+        use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+        let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: an open file and a path that ends with a NUL.
+        if unsafe { libc::fclonefileat(read.as_raw_fd(), libc::AT_FDCWD, to.as_ptr(), 0) } == 0 {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::ENOTSUP | libc::EEXIST | libc::EXDEV) => Ok(false),
+            _ => Err(error),
+        }
+    }
+
+    /// Copies what is in `read` to `written`, both at their start, and what
+    /// else the system keeps for a file.
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn copied(read: &File, written: &File) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let what = if written.metadata()?.is_file() {
+            libc::COPYFILE_ACL | libc::COPYFILE_STAT | libc::COPYFILE_XATTR | libc::COPYFILE_DATA
+        } else {
+            libc::COPYFILE_DATA
+        };
+        let (read, written) = (read.as_raw_fd(), written.as_raw_fd());
+        // SAFETY: two open files, and no state to keep.
+        match unsafe { libc::fcopyfile(read, written, std::ptr::null_mut(), what) } {
+            0.. => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
     }
 
     fn id(meta: &Metadata) -> Option<Id> {
@@ -212,9 +273,13 @@ pub(crate) mod unix {
 
     /// Closes `file`, or keeps it while SQLite has the same file open.
     pub(super) fn close(file: File, reads: bool) {
-        if !watched() {
-            return drop(file);
+        CLOSING.fetch_add(1, Ordering::SeqCst);
+        if !WATCHED.load(Ordering::SeqCst) {
+            drop(file);
+            CLOSING.fetch_sub(1, Ordering::SeqCst);
+            return;
         }
+        CLOSING.fetch_sub(1, Ordering::SeqCst);
         let mut all = all();
         let all = &mut *all;
         let theirs = match file.metadata().ok().as_ref().and_then(id) {
@@ -248,6 +313,12 @@ pub(crate) mod unix {
         let mut file = super::File::reading(file);
         file.seek(SeekFrom::Start(0)).ok()?;
         Some(file)
+    }
+
+    /// As before the program first used SQLite, for a test.
+    #[cfg(test)]
+    pub(super) fn not_yet_watched() {
+        WATCHED.store(false, Ordering::SeqCst);
     }
 
     #[cfg(test)]
@@ -284,8 +355,53 @@ mod tests {
         }
     }
 
+    /// Held by the tests that look at what SQLite has open.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_copy_that_began_before_the_database_was_opened_leaves_its_locks() {
+        // Attack round 28 (D484): a copy looked once whether the program uses
+        // SQLite, as it began, and closed the file under a transaction that
+        // had begun since. Here it goes to a pipe, so it ends when the test
+        // has it do so.
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        crate::sqlite_lock::install();
+        let dir = std::env::temp_dir().join(format!("hex-held-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, pipe) = (dir.join("a.db"), dir.join("pipe"));
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("create table t (n integer)").unwrap();
+        db.close().unwrap();
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        // SAFETY: a path that ends with a NUL.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        unix::not_yet_watched();
+        let copies = {
+            let (path, pipe) = (path.clone(), pipe.clone());
+            std::thread::spawn(move || copy(&path, &pipe))
+        };
+        // It waits for a reader of the pipe with the database open.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        crate::sqlite_lock::watch_files();
+        // Also when another test was first.
+        unix::watch();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("begin immediate; insert into t values (1)")
+            .unwrap();
+        assert!(std::fs::read(&pipe)
+            .unwrap()
+            .starts_with(b"SQLite format 3\0"));
+        copies.join().unwrap().unwrap();
+        assert_ne!(others_may_write(&path), Some(true));
+        db.execute_batch("commit").unwrap();
+        db.close().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn reading_a_database_leaves_its_locks() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         crate::sqlite_lock::install();
         crate::sqlite_lock::watch_files();
         let dir = std::env::temp_dir().join(format!("hex-held-{}", std::process::id()));
@@ -306,6 +422,11 @@ mod tests {
             read(&path).unwrap()
         );
         assert_eq!(unix::kept_now(&path), 1);
+        // Over one that is there, which the system cannot clone (D484).
+        copy(&path, &dir.join("copy.db")).unwrap();
+        assert_eq!(unix::kept_now(&path), 1);
+        assert!(copy(&dir, &dir.join("none")).is_err());
+        assert!(!dir.join("none").exists());
         {
             let one = File::open(&path).unwrap();
             let _two = File::open(&path).unwrap();

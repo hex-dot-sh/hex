@@ -558,10 +558,10 @@ fn woken_tasks_with_long_steps_each_have_their_turn() {
     // once, and while the first was in a long step all the others were put
     // behind those that had been woken since, again and again: of 50 tasks
     // some ran once in a minute, and others 64 times.
-    let counts: Vec<_> = (0..20).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let counts: Vec<_> = (0..50).map(|_| Arc::new(AtomicUsize::new(0))).collect();
     let all = counts.clone();
-    run(1, move || {
-        let end = Instant::now() + Duration::from_secs(3);
+    run(2, move || {
+        let end = Instant::now() + Duration::from_secs(4);
         for count in &all {
             let count = count.clone();
             spawn(move || {
@@ -575,10 +575,87 @@ fn woken_tasks_with_long_steps_each_have_their_turn() {
         }
     })
     .unwrap();
-    // About 5 times each.
+    // About 6 times each, on a machine that has time for it.
     let counts: Vec<_> = (counts.iter().map(|n| n.load(Ordering::Relaxed))).collect();
-    let (fewest, most) = (counts.iter().min(), counts.iter().max());
-    assert!(most <= fewest.map(|n| n + 2).as_ref(), "{counts:?}");
+    let (fewest, most) = (counts.iter().min().unwrap(), counts.iter().max().unwrap());
+    assert!(2 * fewest >= *most, "{counts:?}");
+}
+
+#[test]
+fn a_short_computation_does_not_wait_again_and_again_for_long_steps() {
+    // Attack round 28 (D484): a turn was over after some microseconds of
+    // computing, and the next came when each of the other tasks had had one:
+    // a loop of 4 ms beside ten that hash passwords took 20 s, and beside
+    // more of them a server never answered.
+    for new in [false, true] {
+        let took = Arc::new(AtomicU64::new(0));
+        let out = took.clone();
+        run(1, move || {
+            let over = Arc::new(AtomicBool::new(false));
+            for _ in 0..10 {
+                let over = over.clone();
+                spawn(move || {
+                    while !over.load(Ordering::Relaxed) {
+                        hex_runtime::reactor::sleep(Duration::from_millis(1));
+                        busy(Duration::from_millis(30));
+                    }
+                })
+                .unwrap();
+            }
+            hex_runtime::reactor::sleep(Duration::from_millis(400));
+            let compute = move || {
+                if !new {
+                    hex_runtime::reactor::sleep(Duration::from_millis(1));
+                }
+                let start = Instant::now();
+                for _ in 0..100 {
+                    spend();
+                    hex_preempt();
+                    busy(Duration::from_micros(40));
+                    if start.elapsed() > Duration::from_secs(5) {
+                        break;
+                    }
+                }
+                out.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+                over.store(true, Ordering::Relaxed);
+            };
+            spawn(compute).unwrap();
+        })
+        .unwrap();
+        // One or two rounds of the others, of 300 ms each.
+        let took = took.load(Ordering::Relaxed);
+        assert!(took < 2000, "a new task: {new}; it took {took} ms");
+    }
+}
+
+#[test]
+fn a_task_woken_after_a_pause_goes_to_a_free_worker() {
+    // Attack round 28 (D484): the monitor, which gives the task in the slot
+    // of a worker to another when the worker is busy for long, rests while
+    // nothing runs, and did not hear of this one for up to a second.
+    let waited = Arc::new(AtomicU64::new(u64::MAX));
+    let out = waited.clone();
+    run(4, move || {
+        let (waker, since) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
+        let (mine, woken) = (waker.clone(), since.clone());
+        spawn(move || {
+            *mine.lock().unwrap() = Waker::current();
+            while woken.lock().unwrap().is_none() {
+                park();
+            }
+            let since: Instant = woken.lock().unwrap().unwrap();
+            out.store(since.elapsed().as_millis() as u64, Ordering::Relaxed);
+        })
+        .unwrap();
+        // Longer than it takes the monitor to rest.
+        hex_runtime::reactor::sleep(Duration::from_millis(1500));
+        *since.lock().unwrap() = Some(Instant::now());
+        waker.lock().unwrap().take().unwrap().wake();
+        busy(Duration::from_millis(900));
+    })
+    .unwrap();
+    let waited = waited.load(Ordering::Relaxed);
+    assert!(waited < 500, "it waited {waited} ms");
 }
 
 #[test]

@@ -4353,49 +4353,38 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
 }
 
 #[test]
-fn postgres_updates_lock_in_one_order() {
-    // Attack round 27 (D483): an `update` of many rows locked them as it
-    // found them, so of two that ran at once each could hold a row that the
-    // other waited for. Here the last row in the table is the first by its
-    // key: while the `update` waits for it, it holds no other.
+fn postgres_updates_miss_no_row_whose_key_changes() {
+    // Attack round 28 (D484): an `update` by filters was written as one of
+    // the rows that a select had found by their key, and passed over each
+    // that had got another key by the time it was free.
     let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
         eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
         return;
     };
     runtime();
-    let root = TempDir::new("postgres-order");
+    let root = TempDir::new("postgres-renamed");
     let main = r#"@deriving(Query.Table)
-@name("ordered")
+@name("renamed")
 type item = {@primary id: int, kind: string, n: int}
 
 pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   let db = try Postgres.connect(args->Array.unsafeGet(0))
-  try db->Sql.executeMultiple(`drop table if exists ordered;
-    create table ordered (id bigint primary key, kind text collate "C" not null, n bigint not null);
-    insert into ordered select 501 - i, 'a', 0 from generate_series(1, 500) as i`)
-  let add = ordered->Query.filter(r => r.kind == "a")->Query.update(r => {...r, n: r.n + 1})
+  try db->Sql.executeMultiple(`drop table if exists renamed;
+    create table renamed (id bigint primary key, kind text collate "C" not null, n bigint not null);
+    insert into renamed select i, 'a', 0 from generate_series(1, 50) as i`)
+  let add = renamed->Query.filter(r => r.kind == "a")->Query.update(r => {...r, n: r.n + 1})
   Task.scope(s => {
     let held = db->Sql.transaction(tx => {
-      let _ = try tx->Sql.execute("update ordered set n = 10 where id = 1", [])
+      let _ = try tx->Sql.execute("update renamed set id = id + 1000 where id <= 20", [])
       s->Task.spawn(() => Console.log(db->Query.run(add)))
       Task.sleep(~ms=300)
-      let free = try tx->Sql.execute("select count(*) from (select from ordered for update skip locked) as free", [])
-      Ok(free.rows)
+      Ok()
     })
     Console.log(held)
   })
-  // All of them at once, each from what the one before it left.
-  Task.scope(s => for _ in 1 to 6 {
-    s->Task.spawn(() => for _ in 1 to 10 {
-      switch db->Query.run(add) {
-      | Ok(500) => ()
-      | other => Console.log(other)
-      }
-    })
-  })
-  let sums = try db->Sql.execute("select n, count(*) from ordered group by n order by n", [])
+  let sums = try db->Sql.execute("select n, count(*) from renamed group by n order by n", [])
   Console.log(sums.rows)
-  db->Sql.executeMultiple("drop table ordered")
+  db->Sql.executeMultiple("drop table renamed")
 }
 "#;
     let out = run_app_with(root.path(), main, &[], &[url]);

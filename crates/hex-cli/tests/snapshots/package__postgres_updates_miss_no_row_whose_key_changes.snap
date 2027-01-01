@@ -1,0 +1,7 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: out
+---
+Ok(Ok())
+Ok(50)
+[[Int(1), Int(50)]]

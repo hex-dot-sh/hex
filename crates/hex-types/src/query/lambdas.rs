@@ -712,7 +712,6 @@ impl Cx<'_> {
             table: table.name.clone(),
             action: Action::Insert(columns),
             filters: Vec::new(),
-            by_key: None,
             returning: Some(table_select(table).row),
         }))
     }
@@ -754,12 +753,8 @@ impl Cx<'_> {
             Action::Update(sets) => sets.iter().any(|(name, _)| is_in_a_key(table, name)),
             _ => true,
         };
-        let (filters, by_key) = if plain {
-            let many =
-                matches!(action, Action::Update(_)) && !finds_one_row(table, &source.filters);
-            let by_key = (key_of(table).filter(|_| many))
-                .map(|key| chosen_by_key(table, &key, source.clone(), whole));
-            (source.filters, by_key)
+        let filters = if plain {
+            source.filters
         } else {
             let Some(key) = key_of(table) else {
                 return Err(self.report(
@@ -782,13 +777,12 @@ impl Cx<'_> {
                     ),
                 ));
             };
-            (vec![chosen_by_key(table, &key, source, whole)], None)
+            vec![chosen_by_key(table, &key, source, whole)]
         };
         Ok(Query::Write(Write {
             table: table.name.clone(),
             action,
             filters,
-            by_key,
             returning: Some(rows),
         }))
     }
@@ -1456,7 +1450,7 @@ fn chosen_by_key(table: &Table, key: &[&Column], source: Select, whole: bool) ->
     };
     let limited = source.limit.is_some();
     let plain = matches!(source.from, From::Table(_)) && source.order.is_empty();
-    let indexed = limited && plain && names_an_index(table, &source.filters);
+    let indexed = limited && plain && served_by_an_index(table, &source.filters);
     let select = Select {
         row,
         hidden: Vec::new(),
@@ -1470,44 +1464,37 @@ fn chosen_by_key(table: &Table, key: &[&Column], source: Select, whole: bool) ->
     }
 }
 
-/// Whether `filters`, all of which hold, leave one row of `table` at most: a
-/// key of it equals a value that is the same for every row.
-fn finds_one_row(table: &Table, filters: &[Expr]) -> bool {
-    fn equal<'e>(expr: &'e Expr, found: &mut Vec<&'e str>) {
-        match expr {
-            Expr::Binary(BinaryOp::And, a, b) => {
-                equal(a, found);
-                equal(b, found);
-            }
-            Expr::Binary(BinaryOp::Eq, a, b) => match (&**a, &**b) {
-                (Expr::Column(name), value) | (value, Expr::Column(name))
-                    if matches!(value, Expr::Param(..)) || value.is_literal() =>
-                {
-                    found.push(name);
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    filters.iter().for_each(|f| equal(f, &mut found));
-    let has = |name: &String| found.contains(&name.as_str());
-    (table.columns.iter()).any(|c| (c.primary || c.unique) && has(&c.name))
-        || table.unique_keys.iter().any(|k| k.columns.iter().all(has))
+/// Whether an index of `table` can find the rows for which all of `filters`
+/// hold: one that begins with a column which they compare with a value. Not
+/// that of the key the writes of the table sort by ([`key_of`]).
+fn served_by_an_index(table: &Table, filters: &[Expr]) -> bool {
+    let sorted = key_of(table).and_then(|key| Some(key.first()?.name.clone()));
+    let first: Vec<&String> = (table.indexes.iter().chain(&table.unique_keys))
+        .filter_map(|index| index.columns.first())
+        .chain((table.columns.iter()).filter(|c| c.unique).map(|c| &c.name))
+        .filter(|name| Some(*name) != sorted.as_ref())
+        .collect();
+    filters.iter().any(|f| serves(f, &first))
 }
 
-/// Whether `filters` name a column that an index of `table` begins with, other
-/// than that of the key its writes sort by ([`key_of`]).
-fn names_an_index(table: &Table, filters: &[Expr]) -> bool {
-    let sorted = key_of(table).and_then(|key| Some(key.first()?.name.clone()));
-    let first = (table.indexes.iter().chain(&table.unique_keys))
-        .filter_map(|index| index.columns.first())
-        .chain((table.columns.iter()).filter(|c| c.unique).map(|c| &c.name));
-    (first.filter(|name| Some(*name) != sorted.as_ref())).any(|name| {
-        let named = |e: &Expr| matches!(e, Expr::Column(c) if c == name);
-        filters.iter().any(|f| reads(f, &named))
-    })
+/// As [`served_by_an_index`], for one filter and the first columns of the
+/// indexes.
+fn serves(filter: &Expr, first: &[&String]) -> bool {
+    let column = |e: &Expr| matches!(e, Expr::Column(name) if first.contains(&name));
+    let value = |e: &Expr| !reads(e, &|_| true);
+    match filter {
+        Expr::Binary(BinaryOp::And, a, b) => serves(a, first) || serves(b, first),
+        Expr::Binary(BinaryOp::Or, a, b) => serves(a, first) && serves(b, first),
+        Expr::Binary(op, a, b) => {
+            use BinaryOp::{Eq, Ge, Gt, Le, Lt};
+            let compares = matches!(op, Eq | Lt | Le | Gt | Ge);
+            compares && ((column(a) && value(b)) || (value(a) && column(b)))
+        }
+        Expr::IsNull { negated, value: e } => !negated && column(e),
+        // A `bool` column alone.
+        Expr::Unary(_, e) => column(e),
+        e => column(e),
+    }
 }
 
 /// Whether the column `name` of `table` is one, or one of those, that finds

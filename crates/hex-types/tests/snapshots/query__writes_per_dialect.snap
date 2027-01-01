@@ -31,15 +31,15 @@ users->Query.filter(u => u.id == id)->Query.update(u => {...u, name, status: Del
   run:      update "users" set "name" = ?2, "status" = 'Deleted' where "id" = ?1
 
 posts->Query.filter(p => p.likes < 10)->Query.update(p => {...p, likes: p.likes + 1, seenAt: ?None})
-  Postgres: update "posts" set "likes" = "likes" + 1, "seen_at" = null where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" where "likes" < 10 order by "id" for no key update) select "k1" from "chosen") returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
-  run:      update "posts" set "likes" = "likes" + 1, "seen_at" = null where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" where "likes" < 10 order by "id" for no key update) select "k1" from "chosen")
+  Postgres: update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10 returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10
   SQLite:   update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10 returning "id", "author", "title", "likes", "seen_at"
   run:      update "posts" set "likes" = "likes" + 1, "seen_at" = null where "likes" < 10
 
 posts->Query.filter(p => p.author == from)->Query.update(p => {...p, author: target, seenAt: at})
   params:   from, target, at
-  Postgres: update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end order by "id" for no key update) select "k1" from "chosen") returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
-  run:      update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end order by "id" for no key update) select "k1" from "chosen")
+  Postgres: update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "author" = $2::uuid, "seen_at" = $3::timestamptz where "author" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end
   SQLite:   update "posts" set "author" = ?2, "seen_at" = ?3 where "author" = ?1 returning "id", "author", "title", "likes", "seen_at"
   run:      update "posts" set "author" = ?2, "seen_at" = ?3 where "author" = ?1
 
@@ -52,8 +52,8 @@ users->Query.filter(u => u.id == fresh.id)->Query.update(_ => fresh)
 
 posts->Query.update(p => {...fresh, id: p.id})
   params:   fresh.author, fresh.title, fresh.likes, fresh.seenAt
-  Postgres: update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" order by "id" for no key update) select "k1" from "chosen") returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
-  run:      update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz where "id" in (with "chosen" ("k1") as materialized (select "id" from "posts" order by "id" for no key update) select "k1" from "chosen")
+  Postgres: update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz returning "id", "author", "title", "likes", floor(extract(epoch from "seen_at") * 1000)::bigint
+  run:      update "posts" set "author" = $1::uuid, "title" = $2::text, "likes" = $3::bigint, "seen_at" = $4::timestamptz
   SQLite:   update "posts" set "author" = ?1, "title" = ?2, "likes" = ?3, "seen_at" = ?4 returning "id", "author", "title", "likes", "seen_at"
   run:      update "posts" set "author" = ?1, "title" = ?2, "likes" = ?3, "seen_at" = ?4
 

@@ -73,7 +73,7 @@ cargo test -p hex-cli --test package postgres_conflicts -- --nocapture
 cargo test -p hex-cli --test package postgres_answers -- --nocapture
 # What the attack rounds on the driver found: statements kept after a table
 # changed, and ended with their task, and writes that wait for each other
-# (D480 to D483).
+# (D480 to D484).
 cargo test -p hex-cli --test package postgres_statements -- --nocapture
 cargo test -p hex-cli --test package postgres_writes -- --nocapture
 cargo test -p hex-cli --test package postgres_updates -- --nocapture

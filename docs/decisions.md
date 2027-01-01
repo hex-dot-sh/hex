@@ -14968,12 +14968,9 @@ dijawab D377 (`0.1.0-pre.1`).
      dari D482 membuat Postgres membaca seluruh tabel menurut kunci: di
      tabel berisi banyak job yang sudah selesai, hanya 297 pengecekan antrean
      yang jalan dalam 4 detik, sekarang 163.266.
-  4. `update` dengan filter saja, yang bisa mengubah lebih dari satu baris,
-     mengunci barisnya menurut kunci tabel. Dua `update` besar yang jalan
-     bersamaan dulu saling menunggu, dihentikan Postgres, dan diulang: sampai
-     20 detik. Sekarang mereka bergantian, paling lama 0,6 detik. `update`
-     yang mencari satu baris lewat kunci tidak berubah, begitu juga tabel
-     tanpa kunci dan `delete` tanpa `take`, yang untuk itu butuh hak `update`.
+  4. **Dicabut oleh D484, belum pernah dirilis.** `update` dengan filter saja,
+     yang bisa mengubah lebih dari satu baris, mengunci barisnya menurut kunci
+     tabel, supaya dua `update` besar yang jalan bersamaan bergantian.
   5. Pernyataan yang dihentikan (`Task.timeout`, atau task-nya dibatalkan)
      dibatalkan juga di server, lewat permintaan batal milik Postgres, sebelum
      tempatnya di pool dibuka lagi. Dulu server tetap menjalankannya: ia
@@ -14984,13 +14981,57 @@ dijawab D377 (`0.1.0-pre.1`).
   satu, sehingga test Postgres dari D480 sampai D482 belum pernah jalan di CI.
   Sekarang ikut.
 - **Batas yang diketahui:**
-  - `update` yang mengubah banyak baris lebih lambat di Postgres: 6 sampai
-    60 persen untuk 75.000 baris, 45 sampai 70 persen untuk 300.000. Yang
-    kecil 0,087 ms, dulu 0,077 ms.
   - Tulisan dengan `take` yang barisnya ditemukan lewat index, sementara yang
     lain mengubah kolom index itu, sesekali bisa saling menunggu satu detik
     lalu diulang.
-  - `update` banyak baris lewat view butuh view yang barisnya bisa dikunci.
   - Kalau server tidak bisa dihubungi, tempat koneksi yang dihentikan baru
     bebas sesudah 5 detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D484. Putaran serangan 28: runtime dan database
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 28?
+  Empat dari enam celah database berasal dari D483 nomor 3 dan 4.
+- **Runtime:**
+  1. Panjang giliran sebuah task mengikuti langkah task lain di worker yang
+     sama: setengah dari lamanya mereka jalan sekali jalan, paling lama 10 ms.
+     Dulu satu giliran komputasi hanya sekitar 0,07 ms, lalu menunggu satu
+     langkah penuh semua task lain. Loop 4 ms di samping sepuluh task yang
+     menghitung hash kata sandi selesai dalam 19,5 detik, sekarang 4 ms; task
+     baru 47 detik, sekarang 0,8 detik; halaman web di samping login tidak
+     pernah terjawab, sekarang 0,8 detik. Kalau semua task hanya berhitung,
+     gilirannya tetap pendek, jadi yang dibangunkan tidak menunggu lebih lama.
+  2. `Fs.copy` selalu membuka dan menutup filenya lewat bagian yang tahu file
+     mana yang dipakai SQLite. Dulu ia melihat itu sekali, di awal. Penyalinan
+     yang mulai sebelum `Sqlite.connect` pertama dan selesai di tengah
+     transaksi melepas kunci program, dan tulisan program lain hilang.
+  3. Task yang dibangunkan sesudah program menganggur sebentar tidak lagi
+     menunggu sampai satu detik di belakang langkah panjang yang
+     membangunkannya kalau ada worker lain yang bebas.
+- **Database (Postgres):**
+  4. `update` dengan filter saja kembali menjadi `update` biasa. Bentuk dari
+     D483 melewatkan baris yang kuncinya diganti pada saat itu, tanpa `Error`;
+     bertabrakan dengan `delete`, yang tidak memakai urutan itu; dan membaca
+     seluruh tabel kalau statistiknya sudah lama.
+  5. Urutan menurut kunci pada tulisan sesudah `take` hanya dilepas kalau
+     filternya membandingkan kolom pertama sebuah index dengan sebuah nilai
+     (`==`, `<`, `<=`, `>`, `>=`, `== None`, atau kolom `bool` itu sendiri).
+     Dulu cukup menyebut kolomnya, juga dengan `!=`, yang tidak bisa dilayani
+     index.
+  6. Tulisan di luar transaksi yang dihentikan karena konflik diulang sampai
+     sepuluh kali, dulu lima, masing-masing sesudah jeda acak yang makin
+     panjang. Di tiga percobaan dengan enam task yang terus mengubah baris
+     yang sama, `Error` turun dari sembilan menjadi nol.
+- **Batas yang diambil:** Hex menulis SQL yang diminta program, dan tidak
+  mencoba membuat Postgres bebas deadlock. Tulisan banyak baris yang terus
+  bertabrakan saling menunggu di Postgres, seperti di semua driver lain:
+  Postgres menghentikan salah satunya sesudah satu detik, lalu driver
+  mengulangnya. Tidak ada yang hilang. Itu ditulis di spec, dan putaran
+  berikutnya tidak menghitungnya sebagai celah.
+- **Batas yang diketahui:**
+  - Baris yang kuncinya diganti pihak lain saat sebuah tulisan sesudah `take`
+    menunggunya dilewati, dan tidak ada di hasilnya.
+  - Panggilan file dan SQLite yang menunggu satu dari 16 thread pembantu
+    dilayani tanpa urutan.
+  - Mencari alamat sebuah nama tidak bisa dipotong batas waktu.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
