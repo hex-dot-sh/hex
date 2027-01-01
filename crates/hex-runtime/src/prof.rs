@@ -180,7 +180,7 @@ pub fn start(path: String) {
     crate::unwind::load_code();
     let hz = hz_of(std::env::var("HEX_PROF_HZ").ok().as_deref());
     let profile = Profile {
-        path,
+        path: crate::system::whole_path(&path),
         hz,
         started: Instant::now(),
         sampler: Mutex::new(None),
@@ -324,7 +324,7 @@ struct Leaving(&'static Slot);
 impl Drop for Leaving {
     fn drop(&mut self) {
         // Nobody is there who would stop signalling.
-        if crate::system::is_copy() {
+        if crate::system::is_copy_already() {
             return;
         }
         self.0.base.store(0, Ordering::Relaxed);

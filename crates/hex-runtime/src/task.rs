@@ -303,7 +303,7 @@ struct Kept(usize);
 impl Drop for Kept {
     fn drop(&mut self) {
         // The copy ends, and its memory with it.
-        if crate::system::is_copy() {
+        if crate::system::is_copy_already() {
             return;
         }
         // SAFETY: as below; what is mapped there next is not a stack.

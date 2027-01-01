@@ -362,7 +362,10 @@ fn options() -> Options {
                 }
             }
             "-package" => options.package = args.next().unwrap_or_default(),
-            "-coverprofile" => options.coverprofile = args.next(),
+            "-coverprofile" => {
+                let file = args.next();
+                options.coverprofile = file.map(|file| crate::system::whole_path(&file));
+            }
             "-verify" => {
                 options.verify = match args.next().as_deref() {
                     Some("json") => VERIFY_JSON,

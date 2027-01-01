@@ -25220,6 +25220,40 @@ fn postgres_connects_as_its_url_says() {
 }
 
 #[test]
+fn a_fixed_clock_does_not_hold_up_a_limit_of_the_library() {
+    // Attack round 37 (D497): a test's fixed clock stands still, and the
+    // library's own limits for a name server and for Postgres, which are
+    // about the network, counted on it: a silent server was waited for for
+    // good. `Task.timeout` itself still goes by the fixed clock.
+    let run = run(
+        "fixedlimits",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let quiet = try Net.listen(~host="127.0.0.1", ~port=0)
+  let port = Net.Server.address(quiet).port
+  let out = Time.withFixed(Time.now(), () => {
+    let fixed = Time.now()
+    let answer =
+      Postgres.connect(`postgres://u:p@127.0.0.1:${port}/d?connect_timeout=1`)->Result.map(_ => ())
+    Console.log(Duration.toMilliseconds(Time.since(fixed)) < 1000)
+    answer
+  })
+  Console.log(`${out}`->String.replace(`${port}`, "PORT"))
+  let _ = Net.Server.address(quiet)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "true\nError(cannot connect to 127.0.0.1:PORT: no answer within connect_timeout=1)\n"
+        )
+    );
+}
+
+#[test]
 fn a_pool_goes_round() {
     // D451: a job that uses the pool again and again was always quicker
     // than the tasks that waited for it, so they had their connection when

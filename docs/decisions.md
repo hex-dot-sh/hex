@@ -15504,3 +15504,49 @@ dijawab D377 (`0.1.0-pre.1`).
      stack habis.
   5. `hex_ffi = { package = "hex-ffi" }` di `Cargo.toml` diterima.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D496. Putaran serangan 38: jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 38
+  di jembatan ke crate?
+- **Keputusan:**
+  1. SIGTERM atau SIGINT yang sampai di anak dari `fork` sebelum anak itu
+     keluar dari `fork` juga mengakhiri anak itu (D495 belum menutup saat ini).
+     Di macOS `getpid` masih memberi nomor induk di situ dan `raise` gagal,
+     jadi runtime menanyakan nomornya ke sistem dan memakai `kill`. Dulu server
+     induk ikut berhenti, atau sinyalnya hilang, kira-kira sekali dalam 2.000
+     anak yang langsung dihentikan.
+  2. Database SQLite dengan nama relatif tetap file yang sama selama
+     terbuka. Dulu setiap koneksi baru mencari namanya lagi, jadi setelah
+     sebuah crate mengganti folder kerja, sebagian baris masuk ke file lain
+     dengan nama yang sama. Profil dari `hex prof` dan `hex test
+     -coverprofile` juga ditulis ke folder awal. `Http.static` masih mencari
+     foldernya di setiap permintaan; itu milik library, sesudah merge.
+  3. Anak yang kembali ke Hex berakhir dengan `_exit`, sehingga output crate
+     yang belum tertulis tidak lagi keluar dua kali.
+  4. Program yang dimulai `Process` tidak mewarisi sinyal yang diblokir di
+     thread itu, seperti di Node. Dulu `Process.kill` tidak berpengaruh kalau
+     sebuah crate memblokir SIGTERM.
+  5. `file:b?mode=memory` tanpa `cache=shared` adalah satu database untuk
+     semua task, seperti `:memory:`. Dulu setiap koneksi punya database kosong
+     sendiri.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D497. Putaran serangan 37: runtime
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 37
+  di runtime?
+- **Keputusan:**
+  1. Server yang berhenti, atau yang dipotong `Task.timeout`, tidak menunggu
+     klien yang membaca sedikit demi sedikit. Sesudah `grace_time` (10 detik),
+     klien HTTP/1.0 yang jawabannya terpotong paling lama mendapat setengah
+     detik lagi, lalu koneksinya diputus. Sejak D494 satu klien lambat bisa
+     menahan program sampai beberapa menit sesudah `Http.serve` selesai.
+  2. Di dalam `Time.withFixed`, `Dns` dan `Postgres` menunggu jawaban dari
+     jaringan menurut jam yang sebenarnya. Dulu batas waktunya dihitung dengan
+     jam yang dibekukan, jadi server yang diam ditunggu selamanya.
+     `Task.timeout` milik program tetap mengikuti jam yang dibekukan (D165).
+  3. Batas waktu juga sampai ke pernyataan SQLite yang menunggu kunci program
+     lain: ia berhenti dalam 0,1 detik sesudah dibatalkan, dulu sampai 10
+     detik. Tanpa pembatalan, lamanya menunggu tetap lima detik.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

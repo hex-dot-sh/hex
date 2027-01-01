@@ -159,7 +159,20 @@ Task.timeout(~ms=10, () => Task.sleep(~ms=2000)) == Error(Timeout)
 */
 @onTask(0)
 pub let timeout = (~ms: int, f: () => 'a): result<'a, taskError> =>
-  switch runTimed(() => Done(f()), ms) {
+  switch runTimed(() => Done(f()), if ms < 0 { 0 } else { ms }) {
+  | Done(v) => Ok(v)
+  | TimedOut => Error(Timeout)
+  | Failed => rethrow()
+  }
+
+// `timeout` by the real clock, also inside `Time.withFixed`: for what comes
+// over the network, which that clock does not stop.
+@onTask(0)
+pub(package) let realTimeout = (
+  ~ms: int,
+  f: () => 'a,
+): result<'a, taskError> =>
+  switch runTimed(() => Done(f()), if ms < 0 { -1 } else { -1 - ms }) {
   | Done(v) => Ok(v)
   | TimedOut => Error(Timeout)
   | Failed => rethrow()

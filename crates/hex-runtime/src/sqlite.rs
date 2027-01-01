@@ -22,7 +22,7 @@
 //! takes no lock, and runs on the connection whose statements and pages
 //! this thread used before.
 
-use std::cell::{Cell, UnsafeCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -36,6 +36,7 @@ use rusqlite::{ffi, Connection, OpenFlags};
 
 use crate::blocking::blocking;
 use crate::gate::{Line, Waited};
+use crate::scope::Cancel;
 
 /// A value of a column or an argument. `Sql.Bool` is sent as `Int`, since
 /// SQLite stores booleans as 0 and 1.
@@ -86,7 +87,10 @@ thread_local! {
 }
 
 struct Shared {
+    /// The name as the program gave it, for messages.
     path: String,
+    /// The same file for each connection ([`file_of`]).
+    file: String,
     flags: OpenFlags,
     /// As many as the connections it may open.
     slots: Vec<Slot>,
@@ -390,6 +394,113 @@ pub(crate) fn path_of(url: &str) -> Result<String, Failure> {
     }
 }
 
+thread_local! {
+    /// The scope of the task that this thread runs a statement for.
+    static ASKER: RefCell<Option<Cancel>> = const { RefCell::new(None) };
+}
+
+/// While it lives, this thread runs a statement for the task of a scope.
+struct Asker(Option<Cancel>);
+
+impl Asker {
+    /// Never put into a function that lets a task wait, which may go on in
+    /// another thread; nor is `drop`.
+    #[inline(never)]
+    fn new(is: Option<Cancel>) -> Asker {
+        Asker(ASKER.replace(is))
+    }
+}
+
+impl Drop for Asker {
+    #[inline(never)]
+    fn drop(&mut self) {
+        ASKER.set(self.0.take());
+    }
+}
+
+/// [`blocking`] for a statement, which stops waiting for the lock of another
+/// program when the task is cancelled, as by a `Task.timeout` (D497). Not for
+/// the end of a transaction, which is made also then.
+fn asking<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let scope = Cancel::running();
+    blocking(move || {
+        let _asker = Asker::new(scope);
+        work()
+    })
+}
+
+/// SQLite's busy handler, called when another program has the file's lock,
+/// and after `looks` calls: whether to look again. It waits as that of
+/// `sqlite3_busy_timeout` does, for five seconds in all.
+fn look_again(looks: i32) -> bool {
+    const PAUSES: [u64; 12] = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
+    const MOST: u64 = 5_000;
+    // After 60 the five seconds are over.
+    let looks = usize::try_from(looks).unwrap_or(0).min(100);
+    let pause = |look: usize| PAUSES[look.min(PAUSES.len() - 1)];
+    let waited = (0..looks).map(pause).sum::<u64>();
+    let cancelled = || ASKER.with_borrow(|scope| scope.as_ref().is_some_and(Cancel::is_cancelled));
+    if waited >= MOST || cancelled() {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(pause(looks).min(MOST - waited)));
+    !cancelled()
+}
+
+/// What each connection opens for `path`, which [`path_of`] gave: the whole
+/// name of the file. SQLite finds it when a connection is opened, which may be
+/// long after the first one, and a native crate may have the program work in
+/// another folder by then: one database was two files (D496).
+fn file_of(path: &str) -> String {
+    let Some(rest) = path.strip_prefix("file:") else {
+        return match path {
+            ":memory:" => path.to_string(),
+            _ => crate::system::whole_path(path),
+        };
+    };
+    let name = rest.split(['?', '#']).next().unwrap_or("");
+    // Windows has names of another form in a URI.
+    if name.is_empty() || name.starts_with('/') || in_memory(path) || cfg!(windows) {
+        return path.to_string();
+    }
+    let Ok(folder) = std::env::current_dir() else {
+        return path.to_string();
+    };
+    let mut whole = String::from("file:");
+    for byte in folder.as_os_str().as_encoded_bytes() {
+        match byte {
+            b'%' | b'?' | b'#' | 0x80.. => whole.push_str(&format!("%{byte:02X}")),
+            _ => whole.push(char::from(*byte)),
+        }
+    }
+    if !whole.ends_with('/') {
+        whole.push('/');
+    }
+    whole + rest
+}
+
+/// The name and what is asked of the URI `path`.
+fn parts_of(path: &str) -> (&str, impl Fn(&str) -> bool + '_) {
+    let uri = path.strip_prefix("file:").unwrap_or(path);
+    let (name, query) = uri.split_once('?').unwrap_or((uri, ""));
+    (name, move |asked| {
+        query.split('&').any(|part| part == asked)
+    })
+}
+
+/// Whether the URI `path` is a database in memory.
+fn in_memory(path: &str) -> bool {
+    let (name, asks) = parts_of(path);
+    name == ":memory:" || asks("mode=memory") || asks("vfs=memdb")
+}
+
+/// Whether `path` is a database in memory that each connection would have for
+/// itself: one that is not shared by its name.
+fn is_one_connections(path: &str) -> bool {
+    let (name, asks) = parts_of(path);
+    in_memory(path) && !asks("cache=shared") && !(asks("vfs=memdb") && name.starts_with('/'))
+}
+
 fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     #[cfg(unix)]
     {
@@ -398,21 +509,19 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     }
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.
-    let connection = Connection::open_with_flags(&shared.path, shared.flags).map_err(|e| {
+    let mut connection = Connection::open_with_flags(&shared.file, shared.flags).map_err(|e| {
         let f = failure(e);
         let path = &shared.path;
         let message = f
             .message
-            .strip_suffix(&format!(": {path}"))
+            .strip_suffix(&format!(": {}", shared.file))
             .unwrap_or(&f.message);
         Failure {
             code: String::new(),
             message: format!("cannot open {path}: {message} ({})", f.code),
         }
     })?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .map_err(failure)?;
+    connection.busy_handler(Some(look_again)).map_err(failure)?;
     // SQLite checks foreign keys only on a connection that asks, so that
     // `references` and `on delete` hold as they do in Postgres (D181).
     connection
@@ -635,7 +744,7 @@ fn run(mut lent: Lent, turn: Option<Writing>, asked: Asked) -> Ran {
         // Reading takes SQLite's shared lock, and so does preparing, which
         // reads the schema on a new connection. While other connections
         // write one after another, SQLite's busy handler can find the file
-        // locked each time it looks, until `busy_timeout` ends: a connection
+        // locked each time it looks, until its time ends: a connection
         // opened while tasks wrote got SQLITE_BUSY so. Such a read waits for
         // the turn to write, when no write of this database holds the file,
         // and runs again; it has changed nothing yet.
@@ -660,7 +769,7 @@ fn run_outside(
     }
     // A write takes the write lock first. Otherwise it starts as a reader,
     // and SQLite refuses the reader's upgrade at once while another
-    // connection writes, without waiting for `busy_timeout`: with tasks
+    // connection writes, without asking the busy handler: with tasks
     // writing one file, some got SQLITE_BUSY.
     let _turn = match held {
         true => None,
@@ -876,12 +985,11 @@ fn run_prepared(
 #[export(blocking)]
 pub fn sqlite_open(url: String) -> Result<Database, Failure> {
     let path = path_of(&url)?;
-    let memory = path == ":memory:";
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_CREATE
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let most = if memory {
+    let most = if is_one_connections(&path) {
         1
     } else {
         std::thread::available_parallelism()
@@ -890,6 +998,7 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
             .clamp(2, 8)
     };
     let mut shared = Shared {
+        file: file_of(&path),
         path,
         flags,
         slots: (0..most)
@@ -930,7 +1039,7 @@ pub fn sqlite_execute(
     let mut turn = None;
     loop {
         let lent = Lent::wait(&db.shared)?;
-        asked = match blocking(move || run(lent, turn, asked)) {
+        asked = match asking(move || run(lent, turn, asked)) {
             Some(Ran::Done(answer)) => return answer,
             Some(Ran::NeedsTurn(asked)) => asked,
             None => return Err(cancelled()),
@@ -944,7 +1053,7 @@ pub fn sqlite_execute(
 pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
     let turn = Writing::wait(&db.shared)?;
     let mut lent = Lent::wait(&db.shared)?;
-    blocking(move || {
+    asking(move || {
         let done =
             (lent.connection()).and_then(|c| alone(c, c.execute_batch(&sql).map_err(failure)));
         drop(lent);
@@ -977,7 +1086,7 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
         lent: Lent::wait(&db.shared)?,
         _writing: writing,
     };
-    blocking(move || {
+    asking(move || {
         let start = match migration {
             true => "PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE",
             false => "BEGIN IMMEDIATE",
@@ -1170,6 +1279,111 @@ mod tests {
         assert_eq!(path("sqlite::memory:"), ":memory:");
         assert_eq!(path("file:data/x.db?mode=ro"), "file:data/x.db?mode=ro");
         assert!(path_of("sqlite:").is_err());
+    }
+
+    #[test]
+    fn a_file_has_its_whole_name() {
+        // Attack round 38 (D496): the connections of one database that were
+        // opened after a native crate had gone to another folder were to
+        // another file there.
+        for memory in [
+            ":memory:",
+            "file::memory:?cache=shared",
+            "file:a?mode=memory",
+            "file:/a?vfs=memdb",
+            "file:/tmp/a.db?mode=ro",
+        ] {
+            assert_eq!(file_of(memory), memory);
+        }
+        #[cfg(unix)]
+        {
+            let folder = std::env::current_dir().unwrap();
+            let folder = folder.to_str().unwrap();
+            assert_eq!(file_of("app.db"), format!("{folder}/app.db"));
+            assert_eq!(file_of("/tmp/a.db"), "/tmp/a.db");
+            let whole = file_of("file:data/x%20y.db?mode=ro");
+            let end = "/data/x%20y.db?mode=ro";
+            assert!(
+                whole.starts_with("file:/") && whole.ends_with(end),
+                "{whole}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_database_in_memory_is_one_for_all_its_connections() {
+        // Attack round 38 (D496): only `:memory:` by itself was.
+        for url in [
+            "sqlite::memory:",
+            "file::memory:?a=1",
+            "file:b?mode=memory",
+            "file:/b?mode=memory",
+            "file:b?vfs=memdb",
+            "file:b?mode=memory&cache=shared",
+            "file:/hex-test-b?vfs=memdb",
+        ] {
+            let db = sqlite_open(url.into()).unwrap_or_else(|f| panic!("{}", f.message));
+            let made = "create table t (n integer)".to_string();
+            sqlite_execute_multiple(&db, made).unwrap_or_else(|f| panic!("{}", f.message));
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        for _ in 0..20 {
+                            let insert = "insert into t values (1)".to_string();
+                            sqlite_execute_multiple(&db, insert)
+                                .unwrap_or_else(|f| panic!("{url}: {}", f.message));
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_cancelled_task_does_not_wait_for_another_programs_lock() {
+        // Attack round 37 (D497): a time limit of 100 ms came after 10 s, as
+        // nothing reached SQLite while it waited.
+        let folder = std::env::temp_dir().join(format!("hex-test-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.db");
+        let other = Connection::open(&file).unwrap();
+        let script = "create table t (n); begin exclusive";
+        other.execute_batch(script).unwrap();
+        let url = format!("sqlite:{}", file.display());
+        let times = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let out = times.clone();
+        let ended = crate::sched::run(2, move || {
+            let db = sqlite_open(url).unwrap_or_else(|f| panic!("{}", f.message));
+            let (select, insert) = ("select * from t", "insert into t values (1)");
+            for sql in [select, insert] {
+                let start = std::time::Instant::now();
+                let scope = Cancel::default();
+                let limit = {
+                    let scope = scope.clone();
+                    crate::reactor::after(Duration::from_millis(100), move || scope.cancel())
+                };
+                let sql = sql.to_string();
+                let none = || (Vec::new(), Vec::new(), Vec::new());
+                let (args, names, named) = none();
+                let answer = scope.run(|| sqlite_execute(&db, sql, args, names, named));
+                limit.stop();
+                assert!(answer.is_err());
+                out.lock().unwrap().push(start.elapsed());
+            }
+        });
+        drop(other);
+        let _ = std::fs::remove_dir_all(&folder);
+        ended.unwrap();
+        let took = times.lock().unwrap();
+        assert_eq!(took.len(), 2);
+        assert!(took.iter().all(|t| *t < Duration::from_secs(2)), "{took:?}");
+    }
+
+    #[test]
+    fn it_looks_again_for_five_seconds() {
+        assert!(look_again(0) && look_again(1));
+        // 1 + 2 + 5 + 10 + 15 + 20 + 3 * 25 + 2 * 50, and 48 times 100.
+        assert!(!look_again(60) && !look_again(i32::MAX - 1));
     }
 
     #[test]

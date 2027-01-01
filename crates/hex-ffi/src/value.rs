@@ -103,7 +103,23 @@ static PROGRAM: AtomicU32 = AtomicU32::new(0);
 /// Whether this process is a child that `fork` made of the program, and runs
 /// no program of its own yet.
 fn in_child() -> bool {
-    std::process::id() != PROGRAM.load(Ordering::Relaxed)
+    process_id() != PROGRAM.load(Ordering::Relaxed)
+}
+
+/// The number of this process, from the system itself: that of the standard
+/// library is the program's in a child on macOS that has not left `fork`
+/// yet, where the handler of a signal may call `exit` (D496).
+fn process_id() -> u32 {
+    #[cfg(target_vendor = "apple")]
+    {
+        extern "C" {
+            fn syscall(number: std::ffi::c_int, ...) -> std::ffi::c_int;
+        }
+        // SAFETY: `SYS_getpid`, which only gives a number.
+        unsafe { syscall(20) as u32 }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    std::process::id()
 }
 
 /// Whether `fork` made this process of the program. [`in_child`] asks the
@@ -136,6 +152,7 @@ pub fn came_back(panicked: bool) {
 fn end_child(panicked: bool) -> ! {
     extern "C" {
         fn write(fd: std::ffi::c_int, bytes: *const std::ffi::c_void, len: usize) -> isize;
+        fn _exit(status: std::ffi::c_int) -> !;
     }
     // What a panic says Rust has written.
     if !panicked {
@@ -145,7 +162,10 @@ fn end_child(panicked: bool) -> ! {
         // lock a thread may have that is not in the child.
         unsafe { write(2, text.as_ptr().cast(), text.len()) };
     }
-    std::process::exit(101)
+    // Not by `exit`, which writes the output of the crate that waits: that is
+    // the program's to write (D496).
+    // SAFETY: a function of the system that ends this process.
+    unsafe { _exit(101) }
 }
 
 /// Lets a child of `fork` that the crate starts on this thread end by `exit`.
@@ -210,7 +230,7 @@ fn write_out_at_end() {
         }
     }
     ONCE.call_once(|| {
-        PROGRAM.store(std::process::id(), Ordering::Relaxed);
+        PROGRAM.store(process_id(), Ordering::Relaxed);
         // SAFETY: a function of the C library that runs `write_out`, which
         // does not unwind, when the program ends.
         unsafe { atexit(write_out) };

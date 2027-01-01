@@ -1007,9 +1007,10 @@ impl Conn {
     /// at times forgets a reset that leaves while bytes are still on their
     /// way, and the client would wait for good (D492).
     fn break_off(mut self, work: &Cancel) {
-        work.run(|| self.wait_until_sent(Duration::from_secs(5)));
+        const MOMENT: Duration = Duration::from_millis(500);
+        work.run(|| self.wait_until_sent(Duration::from_secs(5), Duration::MAX));
         if work.is_cancelled() {
-            self.wait_until_sent(Duration::from_millis(500));
+            self.wait_until_sent(MOMENT, MOMENT);
         }
         if let Some(stream) = &self.stream {
             crate::system::reset_when_closed(stream);
@@ -1017,24 +1018,32 @@ impl Conn {
     }
 
     /// Waits until the client has all that it was sent, or took nothing for
-    /// `time`. One that is gone takes nothing, and the system then drops what
-    /// it was sent; one that has only ended its own side reads on (D494).
-    fn wait_until_sent(&mut self, time: Duration) {
+    /// `quiet`, for `time` in all, and until this work is cancelled. One that
+    /// is gone takes nothing, and the system then drops what it was sent; one
+    /// that has only ended its own side reads on (D494).
+    fn wait_until_sent(&mut self, quiet: Duration, time: Duration) {
         let mut open = true;
-        let (mut left, mut since) = (usize::MAX, Instant::now());
+        let start = Instant::now();
+        let (mut left, mut since) = (usize::MAX, start);
         let mut pause = Duration::from_micros(200);
         loop {
             let unsent = self.stream.as_ref().map_or(0, crate::system::unsent);
             if unsent < left {
                 (left, since) = (unsent, Instant::now());
             }
-            if unsent == 0 || since.elapsed() >= time {
+            if unsent == 0 || since.elapsed() >= quiet || start.elapsed() >= time {
                 return;
             }
+            // The server may have stopped, and then waits for nobody who
+            // takes the answer little by little (D497).
             if open {
-                open = self.drain(pause, pause);
-            } else {
-                crate::reactor::sleep(pause);
+                match self.drain_for(pause, pause) {
+                    Stop::TimedOut => {}
+                    Stop::Cancelled => return,
+                    Stop::Closed | Stop::Failed => open = false,
+                }
+            } else if crate::reactor::sleep_unless_cancelled(pause, true) {
+                return;
             }
             pause = (pause * 2).min(Duration::from_millis(50));
         }
@@ -1043,12 +1052,17 @@ impl Conn {
     /// Reads and drops what comes, until nothing did for `quiet`, or for
     /// `time`; gives whether the client is there still.
     fn drain(&mut self, quiet: Duration, time: Duration) -> bool {
+        self.drain_for(quiet, time) == Stop::TimedOut
+    }
+
+    /// [`Conn::drain`], with what ended it.
+    fn drain_for(&mut self, quiet: Duration, time: Duration) -> Stop {
         let end = Instant::now() + time;
         loop {
             self.buf.clear();
             let quiet = Instant::now() + quiet;
             if let Err(stop) = self.fill(quiet.min(end)) {
-                return matches!(stop, Stop::TimedOut);
+                return stop;
             }
         }
     }

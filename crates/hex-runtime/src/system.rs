@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
 use mio::net::{TcpListener, TcpStream};
@@ -55,6 +55,15 @@ pub(crate) fn nobody_reads_output() {
     };
 }
 
+/// `path` from the root, for a file that is opened later: a native crate may
+/// have the program work in another folder by then (D496). As it is if the
+/// folder is not there any more.
+pub(crate) fn whole_path(path: &str) -> String {
+    let whole = std::path::absolute(path).ok();
+    let whole = whole.and_then(|whole| whole.into_os_string().into_string().ok());
+    whole.unwrap_or_else(|| path.to_string())
+}
+
 /// Before the program writes to `file`, which it opened by its name: that may
 /// be a pipe, whose reader may go, and then a write is `EPIPE` too. A program
 /// that has only files still ends when it prints to a pipe that is closed, as
@@ -70,6 +79,7 @@ pub(crate) fn will_write(file: &std::fs::File) {
 /// program opens anything.
 #[cfg(unix)]
 pub(crate) fn prepare() {
+    know_program();
     // For a `fork` that does not go through `hex_fork`, as in `forkpty`.
     // SAFETY: the function only sets a flag.
     unsafe { libc::pthread_atfork(None, None, Some(this_is_a_copy)) };
@@ -158,9 +168,47 @@ static COPY: AtomicBool = AtomicBool::new(false);
 /// the runtime does at the end of the program and of a thread is not for it:
 /// locks may be held for good by a thread that is not there, and the output
 /// that waits is written by the program itself (D493).
+#[cfg(unix)]
 pub(crate) fn is_copy() -> bool {
+    COPY.load(Ordering::Relaxed)
+}
+
+/// The program's number: 0 until something has asked [`know_program`].
+#[cfg(unix)]
+static PROGRAM: AtomicI32 = AtomicI32::new(0);
+
+/// Keeps the number of this process, which is the program.
+#[cfg(unix)]
+pub(crate) fn know_program() {
+    PROGRAM.store(process_id(), Ordering::Relaxed);
+}
+
+/// The number of this process, from the system itself. `getpid` of macOS
+/// gives one that the C library keeps, and in a child that is the program's
+/// until the child has left `fork`: a signal may come before that (D496).
+#[cfg(unix)]
+pub(crate) fn process_id() -> libc::pid_t {
+    #[cfg(target_vendor = "apple")]
+    let id = {
+        /// `SYS_getpid` of the system, which the crate `libc` does not name.
+        const GETPID: libc::c_int = 20;
+        // SAFETY: only asks for a number.
+        unsafe { libc::syscall(GETPID) }
+    };
+    #[cfg(not(target_vendor = "apple"))]
+    // SAFETY: only asks for a number.
+    let id = unsafe { libc::getpid() };
+    id
+}
+
+/// As [`is_copy`], and true from the first moment of the copy, in which the
+/// handler of a signal may run. It asks the system.
+pub(crate) fn is_copy_already() -> bool {
     #[cfg(unix)]
-    return COPY.load(Ordering::Relaxed);
+    {
+        let program = PROGRAM.load(Ordering::Relaxed);
+        is_copy() || program != 0 && program != process_id()
+    }
     #[cfg(not(unix))]
     false
 }

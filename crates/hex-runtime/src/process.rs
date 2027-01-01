@@ -445,6 +445,30 @@ mod tests {
     }
 
     #[test]
+    fn a_program_starts_with_no_signal_blocked() {
+        // Attack round 38 (D496): a native crate may have blocked some on the
+        // thread, and `kill` did nothing to what it started from there.
+        std::thread::spawn(|| {
+            // SAFETY: of this thread, which ends with the test.
+            let blocked = |change| unsafe {
+                let (mut signals, mut before) = (std::mem::zeroed(), std::mem::zeroed());
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGTERM);
+                libc::pthread_sigmask(change, &signals, &mut before);
+                libc::sigismember(&before, libc::SIGTERM) == 1
+            };
+            assert!(!blocked(libc::SIG_BLOCK));
+            let sleep = spawn("sleep", &["30"]).unwrap();
+            assert!(blocked(libc::SIG_BLOCK), "it stays so for the thread");
+            assert_eq!(process_kill(&sleep, 0), 1);
+            let done = process_wait(&sleep, b"").unwrap();
+            assert_eq!(done.signal.as_deref(), Some("SIGTERM"));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn cwd_and_env_are_the_childs() {
         let names = vec!["HEX_A".to_string(), "PATH".to_string()];
         let values = vec!["1".to_string(), std::env::var("PATH").unwrap()];

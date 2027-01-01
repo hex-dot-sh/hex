@@ -25,14 +25,9 @@ pub fn install() {
 #[cfg(unix)]
 static PIPE: AtomicI32 = AtomicI32::new(-1);
 
-/// The process that reads the pipe.
-#[cfg(unix)]
-static PROGRAM: AtomicI32 = AtomicI32::new(0);
-
 #[cfg(unix)]
 extern "C" fn on_signal(signal: libc::c_int) {
-    // SAFETY: only asks for a number.
-    if unsafe { libc::getpid() } != PROGRAM.load(Ordering::Relaxed) {
+    if crate::system::is_copy_already() {
         return in_child(signal);
     }
     let fd = PIPE.load(Ordering::Relaxed);
@@ -48,6 +43,9 @@ extern "C" fn on_signal(signal: libc::c_int) {
 /// shut its servers down, and the child would live on. So the signal does in
 /// the child what it does by default (D495). A handler that the crate has put
 /// in the place of this one, and that calls it, decides for itself.
+///
+/// The child may not have left `fork` yet. `raise` fails there on macOS, as
+/// it means the thread by a name that only the program has (D496).
 #[cfg(unix)]
 fn in_child(signal: libc::c_int) {
     // SAFETY: plain calls that a handler may make. The signal is held back
@@ -57,7 +55,7 @@ fn in_child(signal: libc::c_int) {
         let asked = libc::sigaction(signal, std::ptr::null(), &mut now);
         if asked == 0 && now.sa_sigaction == on_signal as *const () as usize {
             libc::signal(signal, libc::SIG_DFL);
-            libc::raise(signal);
+            libc::kill(crate::system::process_id(), signal);
         }
     }
 }
@@ -78,8 +76,7 @@ pub fn install() {
             }
         }
         PIPE.store(fds[1], Ordering::Relaxed);
-        // SAFETY: only asks for a number.
-        PROGRAM.store(unsafe { libc::getpid() }, Ordering::Relaxed);
+        crate::system::know_program();
         let reader = fds[0];
         let started = std::thread::Builder::new()
             .name("hex-signals".to_string())

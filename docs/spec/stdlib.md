@@ -750,7 +750,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Http.withMock(routes, f)` | Outgoing HTTP | Canned responses per URL, plus a log of requests made; none has a body for `HEAD`, or with 204 or 304 |
 | `Http.test(app, req)` | A running server | Calls a router directly with no socket; requests from `Http.Request.get`, `post`, `put`, `patch`, `delete`, `query`, `options` and `head`. As from the server, an answer to `HEAD`, a 204 and a 304 have no body, and an answer that cannot be sent (a status not from 200 to 599, a line break in a header) is a 500 |
 | `Process.withMock(programs, f)` | Subprocesses | Canned output and exit codes per program, plus a log of the processes started |
-| `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand with `Time.advance`; a sleep lets its time pass at once, and `Task.timeout` keeps to that clock (D165) |
+| `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand with `Time.advance`; a sleep lets its time pass at once, and `Task.timeout` keeps to that clock (D165). `Dns` and `Postgres` wait for an answer from the network by the real clock |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables, in place of the real ones |
 | `Log.collect(f)` | Log output | The result plus every log entry, as `Log.entry` (level, message, fields) |
 | `Crypto.withSeed(n, f)` | Secure random | Repeatable random values, but for the keys and signatures of `Crypto.P256`, which always come from the system (D370) |

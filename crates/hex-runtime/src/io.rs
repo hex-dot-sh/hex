@@ -188,7 +188,7 @@ pub fn flush_stdout() {
 /// way than the end of `main`: a native crate may call `exit`.
 pub fn flush_at_exit() {
     extern "C" fn flush() {
-        if crate::system::is_copy() {
+        if crate::system::is_copy_already() {
             return;
         }
         ENDING.store(true, Ordering::Relaxed);
@@ -227,7 +227,11 @@ pub fn flush_at_exit() {
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 pub(crate) fn last_words(bytes: &[u8]) {
     // In a child of `fork` that is the program's to write.
-    let looks = if crate::system::is_copy() { 0 } else { 50 };
+    let looks = if crate::system::is_copy_already() {
+        0
+    } else {
+        50
+    };
     for _ in 0..looks {
         let mut out = match STDOUT.try_lock() {
             Ok(out) => out,

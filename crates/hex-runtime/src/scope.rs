@@ -294,6 +294,11 @@ impl Cancel {
         Cancel(Scope::new(current()))
     }
 
+    /// The running code's own scope, for work that another thread does for it.
+    pub(crate) fn running() -> Option<Cancel> {
+        current().map(Cancel)
+    }
+
     /// A new scope inside this one, as [`Cancel::inside`]: one
     /// connection's wait for a request (R10).
     pub fn child(&self) -> Cancel {
@@ -713,9 +718,12 @@ pub unsafe extern "C" fn hex_task_timeout(closure: *mut Header, call: u64, ms: i
     };
     crate::sched::watch_here();
     // Under `Time.withFixed` the time is up when the frozen clock gets
-    // there, never by the real one (D165).
-    let ms = ms.max(0) as u64;
-    let alarm = match crate::clock::fixed() {
+    // there, never by the real one (D165). That one is meant by a time below
+    // 0, by -1 less than it: what comes over the network keeps to it, and a
+    // server that says nothing was waited for without an end (D497).
+    let real = ms < 0;
+    let ms = if real { -1 - ms } else { ms } as u64;
+    let alarm = match crate::clock::fixed().filter(|_| !real) {
         Some(clock) => Alarm::Fixed(clock.after(ms.saturating_mul(1_000_000), Box::new(fire))),
         None => Alarm::Real(crate::reactor::after(Duration::from_millis(ms), fire)),
     };

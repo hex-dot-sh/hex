@@ -354,12 +354,19 @@ impl Real {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Any `pre_exec` makes std use `fork` and `exec` instead of
-        // `posix_spawn` (see the module's notes).
-        // SAFETY: the closure does nothing, so it is safe between `fork` and
+        // `posix_spawn` (see the module's notes). This one has the program
+        // start with no signal blocked, as Node does: a native crate may have
+        // blocked some on this thread, and `kill` would do nothing (D496).
+        // SAFETY: the closure makes calls that may be made between `fork` and
         // `exec`.
         #[cfg(not(target_os = "macos"))]
         unsafe {
-            command.pre_exec(|| Ok(()));
+            command.pre_exec(|| {
+                let mut none = std::mem::zeroed();
+                libc::sigemptyset(&mut none);
+                libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+                Ok(())
+            });
         }
         if !cwd.is_empty() {
             // Checked first: the system says `ENOENT` for a missing folder as
@@ -385,7 +392,7 @@ impl Real {
             command.env_clear();
             command.envs(env);
         }
-        let started = crate::system::start_child(|| command.spawn());
+        let started = crate::system::start_child(|| with_signals(|| command.spawn()));
         let mut child = match started {
             Ok(child) => child,
             Err(e) => {
@@ -663,6 +670,38 @@ impl Real {
             signal,
         })
     }
+}
+
+/// Runs `start` with no signal blocked on this thread, which a program that
+/// `posix_spawn` starts has from it (see [`Real::spawn`]). One that waits
+/// already to be let through stays blocked: it is for who blocked it.
+#[cfg(target_os = "macos")]
+fn with_signals<T>(start: impl FnOnce() -> T) -> T {
+    let (mut blocked, mut waiting): (libc::sigset_t, libc::sigset_t) = (0, 0);
+    // SAFETY: these only read what this thread has.
+    unsafe {
+        libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut blocked);
+        if blocked != 0 {
+            libc::sigpending(&mut waiting);
+        }
+    }
+    let set = |signals: libc::sigset_t| {
+        // SAFETY: what this thread had, or less.
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &signals, std::ptr::null_mut()) };
+    };
+    if blocked != 0 {
+        set(blocked & waiting);
+    }
+    let started = start();
+    if blocked != 0 {
+        set(blocked);
+    }
+    started
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_signals<T>(start: impl FnOnce() -> T) -> T {
+    start()
 }
 
 /// The file to start for `program`, so that std has no reason to `fork`

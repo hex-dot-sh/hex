@@ -448,7 +448,7 @@ let query = (
   let mut wait = firstWait
   for _ in 1 to rounds {
     for (host, port) in addresses {
-      let answered = Task.timeout(~ms=wait, () =>
+      let answered = Task.realTimeout(~ms=wait, () =>
         switch askDatagram(asked, host, port, name, kind) {
         | Some(Truncated) => askStream(asked, host, port, name, kind)
         | other => other

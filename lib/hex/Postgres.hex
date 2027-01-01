@@ -1068,7 +1068,8 @@ module Connection = {
   /** Opens a connection and signs in, all of it within `connect_timeout`. */
   pub let connect = (c: Config.t): result<t, Sql.sqlError> => {
     let Some(wait) = c.connectTimeout else { return signIn(c) }
-    switch Task.timeout(~ms=Duration.nanoseconds(wait) / 1_000_000, () => signIn(c)) {
+    let ms = Duration.nanoseconds(wait) / 1_000_000
+    switch Task.realTimeout(~ms, () => signIn(c)) {
     | Ok(signed) => signed
     | Error(Timeout) =>
       Error(
@@ -1100,7 +1101,7 @@ module Connection = {
   until it has passed that on: it closes the stream then.
   */
   pub let cancel = (conn: t): unit => {
-    let _ = Task.timeout(~ms=patience, () =>
+    let _ = Task.realTimeout(~ms=patience, () =>
       switch opened(conn.server, conn.address) {
       | Ok((_, stream)) => {
         let _ = Wire.write(stream, Wire.cancelRequest(conn.key))

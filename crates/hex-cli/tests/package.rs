@@ -4251,7 +4251,10 @@ fn a_child_that_a_crate_forks_is_no_second_program() {
     // Attack round 37 (D495). A child that came back, with a panic or the
     // error of a `?`, went on in Hex: each row was written twice and the child
     // never ended. And SIGTERM for a child had the program shut its server
-    // down, as the handler of the child wrote to the pipe of the program.
+    // down, as the handler of the child wrote to the pipe of the program. That
+    // also came to be when the signal was there before the child had left
+    // `fork`, and a child wrote what the crate had printed without a line
+    // break once more (attack round 38, D496).
     runtime();
     let root = TempDir::new("native-second");
     let app = root.path();
@@ -4264,12 +4267,16 @@ extern "C" {
     fn fork() -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
     fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
 }
 
 /// How a child ends that does what `how` says: its status, the signal that
 /// ended it below 0, or -100 when it did not end.
 fn run(how: &str) -> Result<i64, String> {
     let mut status = 0;
+    if how == "returns" {
+        print!("[once]");
+    }
     let pid = unsafe { fork() };
     if pid == 0 {
         match how {
@@ -4307,6 +4314,24 @@ pub fn waits(how: String) -> Result<i64, String> {
 #[hex_ffi::export]
 pub fn at_once(how: String) -> Result<i64, String> {
     run(&how)
+}
+
+/// How many of `n` children do not end by SIGTERM, each sent at once.
+#[hex_ffi::export(blocking)]
+pub fn newborn(n: i64) -> i64 {
+    let ends = (0..n).map(|_| unsafe {
+        let pid = fork();
+        if pid == 0 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            _exit(0);
+        }
+        assert!(pid > 0);
+        kill(pid, 15);
+        let mut status = 0;
+        waitpid(pid, &mut status, 0);
+        status & 127
+    });
+    ends.filter(|signal| *signal != 15).count() as i64
 }
 
 #[hex_ffi::opaque]
@@ -4348,6 +4373,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     for how in ["panics", "fails", "returns", "signal 15", "signal 2"] {
       Console.log(`${how}: ${Native.waits(how)} ${Native.atOnce(how)} ${ask()}`)
     }
+    Console.log(`newborn: ${Native.newborn(400i64)} ${ask()}`)
     drops("returns")
     Console.log(`after the drop: ${ask()}`)
     panic("the end")
@@ -4364,13 +4390,17 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         drop(free);
         let out = (Command::new(app.join("app")).arg(port).output()).unwrap();
         assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said.matches("[once]").count(), 3, "{said}");
+        let said = said.replace("[once]", "");
         insta::allow_duplicates! {
-            insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout), @r#"
+            insta::assert_snapshot!(said, @r#"
             panics: Ok(101) Ok(101) Ok("served")
             fails: Ok(101) Ok(101) Ok("served")
             returns: Ok(101) Ok(101) Ok("served")
             signal 15: Ok(-15) Ok(-15) Ok("served")
             signal 2: Ok(-2) Ok(-2) Ok("served")
+            newborn: 0 Ok("served")
             after the drop: Ok("served")
             Error("the end")
             "#);
@@ -4390,6 +4420,62 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         assert_eq!(code, Some(0), "{stderr}");
         run();
     }
+}
+
+#[test]
+fn a_database_stays_where_it_was_opened() {
+    // Attack round 38 (D496): a crate had the program work in another folder,
+    // and the connections that the database opened after that made a file of
+    // the same name there. Half of the rows went into it.
+    runtime();
+    let root = TempDir::new("native-folder");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "#[hex_ffi::export]\npub fn go_to(folder: String) -> i32 {\n    \
+         std::env::set_current_dir(folder).unwrap();\n    0\n}\n",
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  for url in ["sqlite:app.db", "file:app.db?cache=private"] {
+    let db = try Sqlite.connect(url)
+    try Sql.executeMultiple(db, "create table if not exists t (n integer)")
+    let _ = Native.goTo("other")
+    let failed = Array.fromInitializer(200, i => i)
+      ->Task.map(i => Sql.execute(db, "insert into t values (?)", [Sql.Int(i)]))
+      ->Array.filter(r => Result.isError(r))
+    let counts = Array.fromInitializer(20, i => i)
+      ->Task.map(_ => Sql.execute(db, "select count(*) from t", [])->Result.map(r => r.rows))
+    Console.log(`${Array.length(failed)} ${counts->Array.every(c => c == counts->Array.at(0)->Option.getOr(Ok([])))}`)
+    Console.log(`${counts->Array.at(0)}`)
+    let _ = Native.goTo("..")
+  }
+  Ok()
+}
+"#,
+        )],
+    );
+    std::fs::create_dir(app.join("other")).unwrap();
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    let out = Command::new(app.join("app"))
+        .current_dir(app)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!app.join("other/app.db").exists());
+    insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout), @r"
+    0 true
+    Some(Ok([[Int(200)]]))
+    0 true
+    Some(Ok([[Int(400)]]))
+    ");
 }
 
 #[test]
