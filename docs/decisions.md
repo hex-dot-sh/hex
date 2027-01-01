@@ -15422,3 +15422,51 @@ dijawab D377 (`0.1.0-pre.1`).
      Teks alamat (`::ffff:192.0.2.1`), alamat yang diterima `reverse`, dan
      tanda `\` di nama yang aneh sama dengan Node: 16.000 jawaban acak sama.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D493. Putaran serangan 36: jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 36
+  di jembatan ke crate?
+- **Keputusan:**
+  1. Anak dari `fork` di kode C atau Rust boleh berakhir dengan `exit`, seperti
+     di semua buku C (`fork`, `exec`, lalu `exit(127)` kalau programnya tidak
+     ada). Dulu kode penutup milik runtime dan `hex-ffi` ikut berjalan di anak
+     itu, padahal hanya satu thread yang tersalin: 60 % anak mati oleh sinyal 5
+     di macOS (akibat perbaikan D491), dan sampai 0,6 % menggantung (lama).
+     Sekarang runtime tahu bahwa ia salinan dan tidak melakukan apa-apa,
+     `setenv` di anak memakai kuncinya sendiri, dan output yang belum tertulis
+     tidak lagi ditulis dua kali.
+  2. Di macOS anak itu juga mati (sinyal 9) kalau thread-nya pernah menunggu
+     di dua crate, karena pustaka standar Rust tiap crate membuang semaphore
+     yang tidak ikut tersalin. Tiap crate sekarang menahan pegangan thread-nya,
+     sekitar 1 ns per panggilan. Ini ditemukan saat memperbaiki, bukan oleh
+     penyerang.
+  3. Kunci yang memisahkan "anak sedang dimulai" dari "socket sedang dibuat"
+     ditulis sendiri (`apart.rs`, dengan tiga model loom). Sebuah koneksi baru
+     menunggu satu anak, bukan seluruh antrean (median 53 menjadi 4 ms saat
+     1.500 program dimulai sekaligus), dan tidak ada yang menunggu lebih dari
+     satu detik tanpa kemajuan. Jadi `posix_spawn` yang membuka FIFO, dan
+     `fork` di dalam penangan sinyal, tidak lagi menggantung program.
+  4. Stack cadangan untuk penangan sinyal menjadi 256 KB dengan halaman
+     penjaga. Dulu 64 KB di heap tanpa penjaga, jadi penangan milik crate yang
+     memakai lebih menulis ke memori orang lain.
+  5. `Cargo.toml` dibaca dengan crate `toml`, yang sudah ada di pohon
+     dependency lewat runtime, bukan baris demi baris: 10 dari 25 cara menulis
+     yang benar dulu ditolak. `hex publish` juga menolak `[patch]` ke folder di
+     luar crate, dan kegagalan `build.rs` tidak lagi tertutup oleh peringatan.
+- **Tidak diubah:** anak dari `fork` yang terus bekerja dengan thread baru dan
+  `std::env`. POSIX melarangnya, dan di program Rust biasa pun itu bisa
+  menggantung.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D494. Putaran serangan 36: runtime
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 36
+  di runtime?
+- **Keputusan:**
+  1. Klien HTTP/1.0 yang sudah menutup sisi kirimnya sendiri tidak lagi
+     dianggap pergi. Sebelum memutus koneksi yang stream-nya terpotong (D492),
+     server juga menunggu klien itu menerima semuanya. Dulu ia langsung
+     diputus, dan di macOS bisa kehilangan potongan terakhir atau kabar bahwa
+     jawabannya terpotong.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

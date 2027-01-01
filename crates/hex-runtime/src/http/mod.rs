@@ -1017,8 +1017,10 @@ impl Conn {
     }
 
     /// Waits until the client has all that it was sent, or took nothing for
-    /// `time`, or is gone.
+    /// `time`. One that is gone takes nothing, and the system then drops what
+    /// it was sent; one that has only ended its own side reads on (D494).
     fn wait_until_sent(&mut self, time: Duration) {
+        let mut open = true;
         let (mut left, mut since) = (usize::MAX, Instant::now());
         let mut pause = Duration::from_micros(200);
         loop {
@@ -1026,8 +1028,13 @@ impl Conn {
             if unsent < left {
                 (left, since) = (unsent, Instant::now());
             }
-            if unsent == 0 || since.elapsed() >= time || !self.drain(pause, pause) {
+            if unsent == 0 || since.elapsed() >= time {
                 return;
+            }
+            if open {
+                open = self.drain(pause, pause);
+            } else {
+                crate::reactor::sleep(pause);
             }
             pause = (pause * 2).min(Duration::from_millis(50));
         }
