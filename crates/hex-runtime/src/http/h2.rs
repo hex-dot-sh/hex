@@ -1308,13 +1308,17 @@ impl Client {
     /// without an end. One that stops asks here whether its last answer has
     /// arrived, and waited five seconds for what nobody read (D498).
     pub(super) fn look_while_idle(&self) {
+        self.look_with(Self::FEW);
+    }
+
+    fn look_with(&self, reads: usize) {
         let Ok(mut driver) = self.driver.try_lock() else {
             return;
         };
         if driver.in_flight > 0 || driver.running {
             return;
         }
-        self.reads.store(Self::FEW, Ordering::Relaxed);
+        self.reads.store(reads, Ordering::Relaxed);
         let mut cx = Context::from_waker(std::task::Waker::noop());
         // A panic in there would end the thread, and every wait with it.
         let look = std::panic::AssertUnwindSafe(|| self.look(&mut driver, &mut cx));
@@ -1990,7 +1994,8 @@ mod tests {
     fn a_look_at_an_idle_connection_ends() {
         // D498: it is the reactor's thread that looks, which every other task
         // waits for, and a server may send without an end. Here it has sent
-        // more than one look reads.
+        // more than one look of two reads takes, and no more than the system
+        // keeps for a socket on Linux, 128 KB.
         use std::os::fd::AsFd;
         let mut config = crate::tls::server_config(KEY, CERT, "").unwrap();
         config.alpn_protocols = vec![b"h2".to_vec()];
@@ -2005,7 +2010,7 @@ mod tests {
             // Empty settings, and then one `PING` after the other, answers to
             // one the client never sent: it says nothing to them.
             let ping = [&[0, 0, 8, 6, 1, 0, 0, 0, 0][..], &[1; 8]].concat();
-            let sent = [&[0, 0, 0, 4, 0, 0, 0, 0, 0][..], &ping.repeat(12_000)].concat();
+            let sent = [&[0, 0, 0, 4, 0, 0, 0, 0, 0][..], &ping.repeat(4_000)].concat();
             for part in sent.chunks(16_000) {
                 tls.writer().write_all(part).unwrap();
                 while tls.wants_write() {
@@ -2026,13 +2031,13 @@ mod tests {
             };
             let client = Client::start(stream, registration, tls, None, "test").unwrap();
             let start = Instant::now();
-            while waits() < 200_000 {
+            while waits() < 68_000 {
                 assert!(start.elapsed() < Duration::from_secs(10), "{}", waits());
                 std::thread::sleep(Duration::from_millis(5));
             }
             let before = waits();
             // On a thread that runs no task, as the reactor's.
-            std::thread::scope(|s| _ = s.spawn(|| client.look_while_idle()));
+            std::thread::scope(|s| _ = s.spawn(|| client.look_with(2)));
             let after = waits();
             assert!(after < before && after > 0, "{before} to {after}");
             assert!(!client.is_dead());
