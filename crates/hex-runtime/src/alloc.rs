@@ -276,6 +276,8 @@ mod given_back {
     use super::*;
     use std::time::{Duration, Instant};
 
+    const NAME: &str = "alloc::given_back::what_other_threads_free_goes_back_once_a_worker_rests";
+
     /// The memory of this program, as the system counts it.
     fn footprint() -> u64 {
         // SAFETY: a plain C struct of numbers, for which all zeros is a value.
@@ -293,6 +295,19 @@ mod given_back {
     fn what_other_threads_free_goes_back_once_a_worker_rests() {
         // Attack round 31 (D487): a server kept it until the same worker
         // allocated in the same size again.
+        // The memory of the process is measured: alone in one of its own, as
+        // the tests beside it take and give back some too.
+        const ALONE: &str = "HEX_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(said.contains("1 passed"), "{said}{output:?}");
+            return;
+        }
         const MB: u64 = 1 << 20;
         struct Buffers(Vec<*mut u8>);
         // SAFETY: nothing else has them.

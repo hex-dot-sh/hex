@@ -44,8 +44,8 @@ impl<W: Write> Buffered<W> {
     }
 
     fn flush(&mut self) {
-        // Output that cannot be written (a closed pipe) is dropped, as
-        // there is nowhere to report it.
+        // Output that cannot be written (a full disk, or the log of a server
+        // that nobody reads) is dropped, as there is nowhere to report it.
         let _ = self.out.write_all(&self.bytes);
         let _ = self.out.flush();
         self.bytes.clear();
@@ -63,11 +63,39 @@ impl Write for Stdout {
         let piece = &bytes[..bytes.len().min(BUFFER)];
         let taken = writing(|| patiently(1, || std::io::stdout().lock().write(piece)));
         TAKEN.fetch_add(1, Ordering::Relaxed);
-        taken
+        taken.inspect_err(unread)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         writing(|| patiently(1, || std::io::stdout().lock().flush()))
+    }
+}
+
+/// How many servers the program has.
+static SERVERS: AtomicUsize = AtomicUsize::new(0);
+
+/// A server of the program, until this is dropped. Who reads its log may end
+/// before it does: it goes on then, without that.
+pub(crate) struct Serves(());
+
+impl Serves {
+    pub(crate) fn new() -> Serves {
+        SERVERS.fetch_add(1, Ordering::Relaxed);
+        Serves(())
+    }
+}
+
+impl Drop for Serves {
+    fn drop(&mut self) {
+        SERVERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// After a write of output that failed: ends the program if nobody reads it
+/// any more, as others end there, unless it is a server (D488).
+fn unread(error: &std::io::Error) {
+    if error.kind() == ErrorKind::BrokenPipe && SERVERS.load(Ordering::Relaxed) == 0 {
+        crate::system::nobody_reads_output();
     }
 }
 
@@ -206,7 +234,7 @@ pub fn flush_at_exit() {
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 pub(crate) fn last_words(bytes: &[u8]) {
     for _ in 0..50 {
-        let out = match STDOUT.try_lock() {
+        let mut out = match STDOUT.try_lock() {
             Ok(out) => out,
             Err(TryLockError::Poisoned(out)) => out.into_inner(),
             // Another thread writes: a moment.
@@ -216,6 +244,8 @@ pub(crate) fn last_words(bytes: &[u8]) {
             }
         };
         crate::system::write_all(1, &out.bytes);
+        // Another thread may fail before this one has ended the program.
+        out.bytes.clear();
         break;
     }
     crate::system::write_all(2, bytes);
@@ -228,7 +258,7 @@ pub fn write_stderr(bytes: &[u8]) {
     struct Stderr;
     impl Write for Stderr {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            patiently(2, || std::io::stderr().write(bytes))
+            patiently(2, || std::io::stderr().write(bytes)).inspect_err(unread)
         }
 
         fn flush(&mut self) -> std::io::Result<()> {

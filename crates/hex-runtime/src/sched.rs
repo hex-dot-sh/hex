@@ -788,6 +788,7 @@ impl Shared {
             };
             let started = !self.no_threads.load(Ordering::Relaxed)
                 && Builder::new()
+                    .stack_size(STACK)
                     .name(format!("hex-spare-{index}"))
                     .spawn(move || work(&shared, take(&given), index))
                     .is_ok();
@@ -1014,6 +1015,16 @@ pub(crate) fn settle_yielded(task: &Task) {
     );
 }
 
+/// The stack of a worker's thread, on which blocking calls run: as large as
+/// that of the main thread, which is a worker too, so that how deep a call
+/// may go is not a matter of chance (D488). Loom's threads count in words, and
+/// each run of a model makes them anew: its own default.
+const STACK: usize = if cfg!(feature = "loom") {
+    0x1000
+} else {
+    8 << 20
+};
+
 /// How often a worker without work gives back memory that others freed, in
 /// nanoseconds.
 #[cfg(not(any(feature = "asan", feature = "loom")))]
@@ -1177,6 +1188,7 @@ pub fn run(workers: usize, main: impl FnOnce() + Send + 'static) -> io::Result<(
             let shared = shared.clone();
             // A `Worker` is `Send`: each thread takes its own.
             Builder::new()
+                .stack_size(STACK)
                 .name(format!("hex-worker-{i}"))
                 .spawn(move || work(&shared, deques, i))
         })

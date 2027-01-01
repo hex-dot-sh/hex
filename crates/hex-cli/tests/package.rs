@@ -2014,6 +2014,10 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
          let last = () => switch args {\n    \
            | [] => Native.deep(1000i64)\n    \
            | [\"nested\"] => Native.nested(5i64) + Native.nested(1000i64)\n    \
+           | [\"many\", depth] => {\n      \
+               let depth = if depth == \"150\" { 150i64 } else { 1000i64 }\n      \
+               Array.fromInitializer(8, _ => depth)->Task.map(Native.nested)\n        \
+                 ->Array.reduce(0i64, (a, b) => a + b)\n    }\n    \
            | _ => Native.wild(16i64)\n  }\n  \
          Task.scope(s => s->Task.spawn(() => Console.log(last())))\n  \
          Ok()\n}\n",
@@ -2039,6 +2043,17 @@ fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
 panic: stack overflow
   a blocking call needs more than the whole stack of its thread, so this ends the program and not only its task
 "#);
+    // What was printed comes out once, also when several fail together. And
+    // each thread has as much room as the first, so what fits once fits
+    // always: some had 2 MB and one 8 (attack round 32, D488).
+    for _ in 0..12 {
+        let many = run(&["many", "1000"]);
+        assert_eq!(many.status.code(), Some(101), "{many:?}");
+        assert_eq!(String::from_utf8_lossy(&many.stdout), "15\n");
+        let fits = run(&["many", "150"]);
+        assert_eq!(fits.status.code(), Some(0), "{fits:?}");
+        assert_eq!(String::from_utf8_lossy(&fits.stdout), "15\n90600\n");
+    }
     let wild = run(&["wild"]);
     let signal = wild.status.signal();
     assert!(

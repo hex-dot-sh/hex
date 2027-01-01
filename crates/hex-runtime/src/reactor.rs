@@ -36,6 +36,9 @@ struct Ready {
     writer: Option<Waker>,
     /// A timer will say that it is writable ([`Registration::writable_soon`]).
     soon: bool,
+    /// How long that timer took, in milliseconds, since the system itself
+    /// last said so.
+    pause: u8,
 }
 
 /// The action an [`after`] timer runs on the reactor thread.
@@ -227,6 +230,7 @@ fn round(poll: &mut Poll, events: &mut Events) {
             }
             if event.is_writable() || event.is_write_closed() || event.is_error() {
                 ready.writable = true;
+                ready.pause = 0;
                 writer = ready.writer.take();
             }
             for waker in [reader, writer].into_iter().flatten() {
@@ -602,14 +606,21 @@ impl Registration {
     }
 
     /// Reports the source as writable after a moment, for a write that
-    /// failed for a reason of which no event tells that it is over.
+    /// failed for a reason of which no event tells that it is over: after a
+    /// millisecond, and then twice as long each time up to 32. With many that
+    /// wait, a try of each every millisecond took a core and more (D488).
     pub(crate) fn writable_soon(&self) {
-        if std::mem::replace(&mut lock(&self.ready).soon, true) {
-            return;
-        }
+        let pause = {
+            let mut ready = lock(&self.ready);
+            if std::mem::replace(&mut ready.soon, true) {
+                return;
+            }
+            ready.pause = (ready.pause * 2).clamp(1, 32);
+            Duration::from_millis(ready.pause.into())
+        };
         let ready = self.ready.clone();
         // Left running: it holds no task, only who waits by then.
-        let _alarm = after(Duration::from_millis(1), move || {
+        let _alarm = after(pause, move || {
             // Woken under the lock, as for an event.
             let mut ready = lock(&ready);
             ready.soon = false;

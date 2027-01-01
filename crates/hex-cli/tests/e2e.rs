@@ -9549,6 +9549,105 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// Runs `program` with `args` and reads one line of what it prints, then
+/// nothing any more, as `head -1` does, and of its errors nothing at all:
+/// gives the program, which has nobody to print to.
+fn with_no_reader(program: &Path, args: &[&str]) -> std::process::Child {
+    use std::io::Read;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let mut out = child.stdout.take().unwrap();
+    let mut byte = [0];
+    while out.read_exact(&mut byte).is_ok() && byte != *b"\n" {}
+    child
+}
+
+#[test]
+fn a_program_ends_once_nobody_reads_what_it_prints() {
+    // Attack round 32 (D488): `prog | head` ran on for good once the program
+    // had started another one, asked a server or called a native crate, as
+    // the signal that ends others there was ignored from then on.
+    let dir = workdir("unread");
+    let file = dir.join("unread.hex");
+    std::fs::write(
+        &file,
+        r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args->Array.at(0) {
+  | Some("child") => Console.log(Process.run("no such program", [])->Result.isError)
+  | Some("fetch") => Console.log(Http.fetch("http://127.0.0.1:1/")->Result.isError)
+  | _ => Console.log(true)
+  }
+  let mut n = 0
+  while n >= 0 {
+    n = (n + 1) % 1000
+    if args->Array.at(1) == Some("error") { Console.error(`${n}`) } else { Console.log(n) }
+  }
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    for args in [&["none"][..], &["child"], &["fetch"], &["child", "error"]] {
+        let mut child = with_no_reader(&dir.join("unread"), args);
+        let ended = eventually(|| child.try_wait().unwrap().is_some());
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        assert!(ended, "{args:?} runs on");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(13), "{args:?}: {status:?}");
+        }
+        #[cfg(windows)]
+        assert_eq!(status.code(), Some(1), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_goes_on_when_nobody_reads_its_log() {
+    // D488: who reads the log of a server may end before it does.
+    let dir = workdir("unreadlog");
+    let file = dir.join("unreadlog.hex");
+    std::fs::write(
+        &file,
+        r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => {
+    Console.log("asked")
+    Console.error("asked")
+    Ok(Http.text("here"))
+  })
+  Console.log("serving")
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let child = with_no_reader(&dir.join("unreadlog"), &[&port.to_string()]);
+    let served = Served::wait(child, port, dir);
+    for _ in 0..3 {
+        let answer = served.get("GET", "/");
+        assert!(answer.ends_with("\n\nhere"), "{answer}");
+        // Longer than output is held back.
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    assert_eq!(served.stop().status, 0);
+}
+
 /// A port no one listens on now, for a server under test.
 /// A port that nothing uses, and that no other test of this run was given:
 /// one that is free again may be another test's in a moment.

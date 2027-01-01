@@ -228,6 +228,8 @@ pub struct Server {
     local: Option<SocketAddr>,
     /// Held by the task that accepts, see [`accept_in_turn`].
     turn: Turn,
+    /// While it listens.
+    _serves: Option<crate::io::Serves>,
 }
 
 impl Drop for Server {
@@ -323,6 +325,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
             listener: None,
             local: None,
             turn: Turn::default(),
+            _serves: None,
         }))
     };
     let Ok(port) = u16::try_from(port) else {
@@ -362,6 +365,7 @@ pub fn hex_net_listen(host: &str, port: i64) -> Own<Holding<Server>> {
         registration: Some(registration),
         listener: Some(listener),
         turn: Turn::default(),
+        _serves: Some(crate::io::Serves::new()),
     }))
 }
 
@@ -417,6 +421,10 @@ fn accept_one(
 #[derive(Default)]
 struct Turn {
     gate: Gate,
+    /// When the server was last known to listen. Kept from one call to the
+    /// next, and for all the tasks: a program that accepts with a limit
+    /// shorter than the time between two looks never looked (D488).
+    looked: Mutex<Option<Instant>>,
     /// Why the server listens no more.
     gone: OnceLock<String>,
 }
@@ -469,10 +477,14 @@ fn accept_in_turn<T>(
         match accepted {
             Ok(accepted) => return Ok(Some(accepted)),
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                match wait_for(registration, true, crate::system::look_again()) {
-                    Wait::Ready => {}
-                    Wait::Cancelled => return Err(Ended::Cancelled),
-                    Wait::TimedOut => listens().map_err(|e| gone(e.to_string()))?,
+                let looked = || turn.looked.lock().unwrap_or_else(|e| e.into_inner());
+                let look = crate::system::look_again()
+                    .map(|every| *looked().get_or_insert_with(Instant::now) + every);
+                if look.is_some_and(|at| at <= Instant::now()) {
+                    listens().map_err(|e| gone(e.to_string()))?;
+                    *looked() = Some(Instant::now());
+                } else if wait_for(registration, true, look) == Wait::Cancelled {
+                    return Err(Ended::Cancelled);
                 }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
@@ -1295,6 +1307,42 @@ mod tests {
         })
         .unwrap();
         assert_eq!(asked.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn accepting_with_a_short_limit_learns_that_the_server_is_gone() {
+        // Attack round 32 (D488): each call started the time until it looks
+        // anew, and none took that long.
+        let _lock = crate::object::test_lock();
+        crate::sched::run(1, || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut listener = TcpListener::from_std(listener);
+            let registration = register(&mut listener, Interest::READABLE).unwrap();
+            let turn = Turn::default();
+            let every = crate::system::look_again().unwrap();
+            let mut limits = 0;
+            let why = loop {
+                let limit = Cancel::default();
+                let over = limit.clone();
+                crate::sched::spawn(move || {
+                    crate::reactor::sleep(every / 4);
+                    over.cancel();
+                })
+                .unwrap();
+                let accept = || listener.accept().map(drop);
+                let closed = || Err(io::Error::other("closed"));
+                match limit.run(|| accept_in_turn(&turn, &registration, accept, closed)) {
+                    Err(Ended::Cancelled) => limits += 1,
+                    ended => break ended,
+                }
+                assert!(limits < 40, "it never looked");
+            };
+            assert_eq!(why, Err(Ended::Gone("closed".to_string())));
+            assert!(limits > 1, "{limits}");
+        })
+        .unwrap();
     }
 
     /// A connection still being opened when the grace time ends, such as a

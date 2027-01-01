@@ -2,11 +2,18 @@
 //! safe form of, for the server and `Net` (D422).
 
 use std::io::{self, Read, Write};
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use mio::net::{TcpListener, TcpStream};
 
 use crate::reactor::Registration;
+
+/// Whether a closed pipe ended the program before [`ignore_sigpipe`]: not
+/// if the one that started it ignores that signal, as systemd does.
+#[cfg(unix)]
+static PIPE_ENDS: AtomicBool = AtomicBool::new(false);
 
 /// Writing to a socket the peer closed must give `EPIPE`, not end the
 /// program, as in Node. Windows has no such signal.
@@ -14,11 +21,38 @@ pub(crate) fn ignore_sigpipe() {
     #[cfg(unix)]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        // SAFETY: setting a signal's disposition to ignore.
-        ONCE.call_once(|| unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        ONCE.call_once(|| {
+            // SAFETY: setting a signal's disposition to ignore.
+            let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            PIPE_ENDS.store(before == libc::SIG_DFL, Ordering::Relaxed);
         });
     }
+}
+
+/// Ends the program, as nobody reads what it prints any more: `prog | head`
+/// ran on for nobody, and for good if it had no end of its own, once the
+/// signal that ends other programs there was ignored for its sockets and
+/// pipes (D488). With that signal, as a program in Go does.
+pub(crate) fn nobody_reads_output() {
+    #[cfg(unix)]
+    if PIPE_ENDS.load(Ordering::Relaxed) {
+        // SAFETY: plain calls of the C library, on a set of signals made by
+        // it; the signal is of this thread, and ends the program.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            let mut pipe = std::mem::MaybeUninit::uninit();
+            libc::sigemptyset(pipe.as_mut_ptr());
+            libc::sigaddset(pipe.as_mut_ptr(), libc::SIGPIPE);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, pipe.as_ptr(), std::ptr::null_mut());
+            libc::raise(libc::SIGPIPE);
+        }
+    }
+    // At once, as by the signal: there is nothing left to write.
+    #[cfg(windows)]
+    // SAFETY: it does not return, and runs no other code.
+    unsafe {
+        libc::_exit(1)
+    };
 }
 
 /// Before the program writes to `file`, which it opened by its name: that may
@@ -146,11 +180,11 @@ pub(crate) fn listens_no_more(e: &io::Error) -> bool {
     e.raw_os_error().is_some_and(|code| gone.contains(&code))
 }
 
-/// When a server that waits for a connection asks whether it still listens
-/// ([`still_listens`]); `None` where nothing takes that from it.
-pub(crate) fn look_again() -> Option<Instant> {
+/// How often a server that waits for a connection asks whether it still
+/// listens ([`still_listens`]); `None` where nothing takes that from it.
+pub(crate) fn look_again() -> Option<Duration> {
     let apple = cfg!(all(target_vendor = "apple", not(feature = "loom")));
-    apple.then(|| Instant::now() + Duration::from_secs(5))
+    apple.then(|| Duration::from_millis(if cfg!(test) { 100 } else { 5_000 }))
 }
 
 /// Fails when the system has closed `listener`. macOS does that to the
@@ -196,16 +230,14 @@ pub(crate) struct Patient<'a>(pub &'a TcpStream, pub &'a Registration);
 
 impl Patient<'_> {
     fn later(&self, done: io::Result<usize>) -> io::Result<usize> {
-        #[cfg(target_vendor = "apple")]
-        {
-            let short = |e: &io::Error| e.raw_os_error() == Some(libc::ENOBUFS);
-            if done.as_ref().is_err_and(short) {
-                self.1.writable_soon();
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            done
+        // Others have that error only for a socket that has no room itself.
+        let short = |e: &io::Error| {
+            cfg!(target_vendor = "apple") && e.raw_os_error() == Some(libc::ENOBUFS)
+        };
+        if done.as_ref().is_err_and(short) {
+            self.1.writable_soon();
+            return Err(io::ErrorKind::WouldBlock.into());
         }
-        #[cfg(not(target_vendor = "apple"))]
         done
     }
 

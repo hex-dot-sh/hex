@@ -14,7 +14,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::pem::PemObject;
@@ -288,6 +288,24 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
         .clone()
 }
 
+/// The time of day, for the certificates. That of `rustls` panics when it is
+/// before 1970, as on a machine whose clock was never set, and ended the
+/// program; here no certificate is valid yet by then (D488).
+#[derive(Debug)]
+struct Clock;
+
+impl Clock {
+    fn at(now: SystemTime) -> UnixTime {
+        UnixTime::since_unix_epoch(now.duration_since(UNIX_EPOCH).unwrap_or_default())
+    }
+}
+
+impl rustls::time_provider::TimeProvider for Clock {
+    fn current_time(&self) -> Option<UnixTime> {
+        Some(Clock::at(SystemTime::now()))
+    }
+}
+
 static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
 
 /// The system's root certificates, read once, as a blocking call; also for
@@ -400,7 +418,7 @@ pub(crate) fn client_config(
     alpn: Vec<Vec<u8>>,
     reject: bool,
 ) -> Result<ClientConfig, String> {
-    let builder = ClientConfig::builder_with_provider(provider())
+    let builder = ClientConfig::builder_with_details(provider(), Arc::new(Clock))
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
     let mut config = if !reject {
@@ -768,7 +786,7 @@ pub(crate) fn server_config(key: &str, cert: &str, ca: &str) -> Result<ServerCon
     }
     let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
         .map_err(|e| format!("~key is not a PEM private key: {e}"))?;
-    ServerConfig::builder_with_provider(provider())
+    ServerConfig::builder_with_details(provider(), Arc::new(Clock))
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .with_no_client_auth()
@@ -808,7 +826,7 @@ fn fallback() -> ServerConfig {
             None
         }
     }
-    ServerConfig::builder_with_provider(provider())
+    ServerConfig::builder_with_details(provider(), Arc::new(Clock))
         .with_safe_default_protocol_versions()
         .expect("the default protocol versions")
         .with_no_client_auth()
@@ -1226,6 +1244,15 @@ mod tests {
             }
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_clock_before_1970_is_a_time_like_others() {
+        use std::time::Duration;
+        let day = Duration::from_secs(86_400);
+        assert_eq!(Clock::at(UNIX_EPOCH + day).as_secs(), 86_400);
+        assert_eq!(Clock::at(UNIX_EPOCH).as_secs(), 0);
+        assert_eq!(Clock::at(UNIX_EPOCH - day).as_secs(), 0);
     }
 
     #[test]

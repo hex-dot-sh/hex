@@ -15231,3 +15231,53 @@ dijawab D377 (`0.1.0-pre.1`).
      teksnya: 1,0 menjadi 0,1 detik untuk 171.000 baris, sama dengan satu
      rantai.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D488. Putaran serangan 32: runtime dan jembatan ke crate Rust
+
+- **Pertanyaan:** apa yang harus terjadi pada celah yang ditemukan putaran 32?
+- **Runtime:**
+  1. Jabat tangan TLS di `Http.serve(~tls)` menunggu dua arah. Kalau satu
+     penulisannya tertunda karena sistem kehabisan memori jaringan (D487),
+     tidak ada yang menunggu untuk mencobanya lagi, dan koneksinya ditutup
+     sesudah 10 detik tanpa jawaban. Sekarang dicoba lagi seperti penulisan
+     lain.
+  2. Penulisan yang tertunda itu dicoba lagi sesudah 1 ms, lalu dua kali lebih
+     lama setiap kali, paling lama 32 ms. Dulu setiap 1 ms, sehingga 200
+     koneksi yang menunggu memakai dua sampai tiga core.
+  3. Server yang menerima koneksi dengan batas waktu di bawah 5 detik
+     (`Task.timeout` di sekitar `Net.Server.accept`) juga tahu kalau macOS
+     menutup soketnya: waktunya dihitung per server, bukan per panggilan.
+  4. Jam sebelum 1970 tidak lagi mengakhiri program pada koneksi TLS
+     berikutnya: sertifikatnya dianggap belum berlaku.
+- **Jembatan ke crate Rust:**
+  1. Program yang keluarannya tidak dibaca lagi (`prog | head`) berhenti saat
+     mencetak, oleh SIGPIPE, seperti program lain. Perbaikan D487 mengabaikan
+     sinyal itu sejak crate pertama dipanggil, jadi program yang mencetak terus
+     berjalan selamanya dengan satu core penuh; sesudah `Process.run` atau
+     `Http.fetch` sudah begitu sejak lama. Aturannya seperti di Go: penulisan ke
+     soket dan pipa lain memberi error, penulisan ke stdout atau stderr yang
+     ditinggalkan mengakhiri program. Di Windows, yang tidak punya sinyal itu,
+     statusnya 1.
+     Kecualinya program yang sedang menjalankan server: ia tetap melayani tanpa
+     log, seperti selama ini. Begitu juga kalau induknya mengabaikan SIGPIPE,
+     seperti systemd. Alternatif: server juga berhenti, seperti di Go dan Node;
+     ditolak, karena pembaca log yang mati akan ikut mematikan server.
+  2. **Hanya ditulis di spec:** crate yang membuka file database SQLite yang
+     sedang dibuka program (`std::fs::read` untuk checksum atau salinan)
+     melepas kunci SQLite di seluruh proses, dan kalau program lain menulis ke
+     file yang sama saat itu, tulisan salah satunya hilang. Ini aturan kunci
+     POSIX yang juga berlaku untuk program Rust dengan rusqlite. `Fs` sudah
+     menjaganya (D479); untuk crate, jalannya `Fs.readBytes` lalu memberi
+     `Bytes`-nya ke crate. Alternatif: mengganti `open` dan `close` setiap
+     crate dengan milik runtime; belum dipilih, karena menyentuh setiap soket
+     dan berkas di semua crate (fork, handler sinyal, file yang ditahan
+     terbuka) untuk kejadian yang butuh dua program yang menulis bersamaan.
+  3. Panggilan `#[export(blocking)]` punya stack 8 MB di setiap thread. Dulu 2
+     atau 8 MB, tergantung worker mana yang menjalankannya, jadi rekursi 3
+     sampai 7 MB kadang berhasil dan kadang mengakhiri program.
+  4. Yang sudah dicetak keluar sekali, juga kalau dua task kehabisan stack
+     bersamaan.
+- **Belum dibuat:** crate yang butuh library sistem selain Security dan
+  CoreFoundation (zlib, IOKit, C++ dengan pustaka standarnya) tidak bisa
+  ditautkan di macOS. Perbaikannya sudah ada di branch `game-native` (D418).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

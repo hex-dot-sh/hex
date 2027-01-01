@@ -423,6 +423,7 @@ pub struct Server {
     listener: TcpListener,
     state: Arc<State>,
     tls: Option<Arc<rustls::ServerConfig>>,
+    _serves: crate::io::Serves,
 }
 
 /// Stops a server from another task or thread.
@@ -534,6 +535,7 @@ fn server_on(listener: TcpListener) -> io::Result<Server> {
         listener,
         state,
         tls: None,
+        _serves: crate::io::Serves::new(),
     })
 }
 
@@ -606,8 +608,8 @@ impl Server {
                     start(stream, slot);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    let again = crate::system::look_again();
-                    let until = again.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+                    let every = crate::system::look_again();
+                    let until = Instant::now() + every.unwrap_or(Duration::from_secs(3600));
                     match registration.wait_readable_until(until) {
                         Wait::Ready => {}
                         Wait::Cancelled => break,
@@ -773,8 +775,19 @@ impl Conn {
         if let Some(tls) = self.tls.as_mut() {
             loop {
                 go_on(deadline)?;
+                let stream = Patient(stream, &self.registration);
                 let step = with_read_buffer(|chunk| {
-                    let step = crate::tls::read(tls, Patient(stream, &self.registration), chunk);
+                    // Nothing else writes yet, so this waits for both ways.
+                    // A write of the handshake that had to wait was nobody's,
+                    // and the client waited for it until the connection's
+                    // time was over (D488).
+                    if tls.is_handshaking() {
+                        return match crate::tls::handshake(tls, stream) {
+                            crate::tls::Step::Ready(_) => crate::tls::Step::Again,
+                            step => step,
+                        };
+                    }
+                    let step = crate::tls::read(tls, stream, chunk);
                     if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -1560,6 +1573,59 @@ mod tests {
             }
         })
         .unwrap();
+    }
+
+    /// Attack round 32 (D488): the server's part of the handshake is written
+    /// again once the system has network memory. Nobody waited for that, and
+    /// the connection was closed after ten seconds.
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_handshake_goes_on_once_there_is_network_memory() {
+        use crate::tls::{client_config, server_config};
+        const CA: &str = include_str!("../../../hex-cli/tests/tls/ca.pem");
+        const CERT: &str = include_str!("../../../hex-cli/tests/tls/server.pem");
+        const KEY: &str = include_str!("../../../hex-cli/tests/tls/server-key.pem");
+        let _lock = crate::object::test_lock();
+        let (say, hear) = std::sync::mpsc::channel();
+        crate::sched::run(1, move || {
+            let server = bind(0).unwrap();
+            let server = server.with_tls(&server_config(KEY, CERT, "").unwrap());
+            let (port, stop) = (server.port(), server.shutdown_handle());
+            let config = Arc::new(client_config(CA, Vec::new(), true).unwrap());
+            std::thread::spawn(move || {
+                let asked = || -> io::Result<(Duration, String)> {
+                    let socket = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                    socket.set_read_timeout(Some(Duration::from_secs(20)))?;
+                    let here = socket.local_addr()?.port();
+                    let short = crate::system::no_memory::to(here);
+                    let given = std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(50));
+                        drop(short);
+                    });
+                    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+                    let client = rustls::ClientConnection::new(config, name).unwrap();
+                    let mut stream = rustls::StreamOwned::new(client, socket);
+                    let from = Instant::now();
+                    stream.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")?;
+                    let mut answer = String::new();
+                    stream.read_to_string(&mut answer)?;
+                    given.join().unwrap();
+                    Ok((from.elapsed(), answer))
+                };
+                let _ = say.send(asked().map_err(|e| e.to_string()));
+                stop.shutdown();
+            });
+            let handler: Handler = Arc::new(|_| Response {
+                status: 200,
+                headers: Vec::new(),
+                body: b"hi".to_vec(),
+            });
+            server.serve(Limits::default(), handler).unwrap();
+        })
+        .unwrap();
+        let (took, answer) = hear.recv().unwrap().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]
