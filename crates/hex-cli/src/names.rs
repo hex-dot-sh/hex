@@ -129,6 +129,16 @@ const NEW: [(&[u8], &str); 4] = [
     (b"_Zda", "operator delete[]"),
 ];
 
+/// What those that a library may have in place of the standard's take after
+/// their first argument: others are functions of its own (D505).
+const NEW_TAKES: [&[u8]; 4] = [
+    b"St11align_val_t",
+    b"RKSt9nothrow_t",
+    // Apple's and LLVM's.
+    b"St19__type_descriptor_t",
+    b"12__hot_cold_t",
+];
+
 /// The function that finds what to run when a panic unwinds (D379). In an
 /// object for macOS it gives way to the runtime's, which does the same.
 const PERSONALITY: &[u8] = b"rust_eh_personality";
@@ -136,8 +146,21 @@ const PERSONALITY: &[u8] = b"rust_eh_personality";
 /// The function `name`, as C has it, as people know it, if it is the whole
 /// program's also when a library defines it.
 fn shared(name: &[u8]) -> Option<&'static str> {
-    let new = || (NEW.iter()).find(|(new, _)| name.starts_with(new));
-    (MALLOC.iter().find(|m| m.as_bytes() == name).copied()).or_else(|| new().map(|(_, new)| *new))
+    let new = |(new, shown): &(&[u8], &'static str)| {
+        let takes = name.strip_prefix(*new)?;
+        // The size, which a `delete` may have after the address.
+        let size = |takes: &[u8]| matches!(takes.first(), Some(b'm' | b'j' | b'y'));
+        let mut takes = match takes.strip_prefix(b"Pv") {
+            Some(takes) if shown.contains("delete") => &takes[usize::from(size(takes))..],
+            None if shown.contains("new") && size(takes) => &takes[1..],
+            _ => return None,
+        };
+        while let Some(rest) = NEW_TAKES.iter().find_map(|one| takes.strip_prefix(*one)) {
+            takes = rest;
+        }
+        takes.is_empty().then_some(*shown)
+    };
+    (MALLOC.iter().find(|m| m.as_bytes() == name).copied()).or_else(|| NEW.iter().find_map(new))
 }
 
 /// The names of the native functions that the objects `program` call.
@@ -1268,6 +1291,36 @@ mod tests {
         assert!(none.objects.is_empty() && none.shared.is_empty());
         assert_eq!(own.shared, BTreeSet::from(["malloc", "operator new"]));
         assert!(own_objects(b"no archive", &called, 0, no_sqlite).is_err());
+    }
+
+    #[test]
+    fn an_operator_new_of_a_librarys_own_is_not_the_programs() {
+        // Attack round 46: two crates that each had `operator new(size_t,
+        // Arena&)` were refused, as if each had the one of the standard.
+        for (name, shown) in [
+            ("_Znwm", "operator new"),
+            ("_ZnwmRKSt9nothrow_t", "operator new"),
+            ("_ZnamSt11align_val_tRKSt9nothrow_t", "operator new[]"),
+            ("_ZnwmSt19__type_descriptor_t", "operator new"),
+            ("_ZdlPv", "operator delete"),
+            ("_ZdlPvm", "operator delete"),
+            ("_ZdaPvmSt11align_val_t", "operator delete[]"),
+            ("_ZdlPvRKSt9nothrow_t", "operator delete"),
+        ] {
+            assert_eq!(shared(name.as_bytes()), Some(shown), "{name}");
+        }
+        let own = [
+            "_ZnwmR5Arena",
+            "_ZnamPKci",
+            "_ZnwmPv",
+            "_ZdlPvR5Arena",
+            "_ZdlPvS_",
+            "_Znw",
+            "_ZdlPvmm",
+        ];
+        for name in own {
+            assert_eq!(shared(name.as_bytes()), None, "{name}");
+        }
     }
 
     #[test]

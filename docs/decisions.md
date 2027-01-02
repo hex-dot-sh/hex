@@ -15780,3 +15780,45 @@ dijawab D377 (`0.1.0-pre.1`).
   sebuah program blok milik file program lain, jadi ini dianggap cacat driver
   FAT di macOS (belum terbukti).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D505. Putaran serangan 46: folder yang ditukar di tengah jalan, file SQLite yang dipotong, dan disk yang hilang lalu kembali
+
+- **Pertanyaan:** tiga keadaan langka di SQLite, satu dari penyerang jembatan
+  dan dua dari penyerang runtime:
+  1. Runtime memeriksa dulu apakah sebuah database masih di tempatnya, lalu
+     SQLite membuka jurnalnya dengan nama. Kalau folder dua database ditukar
+     program lain tepat di antaranya, keduanya memakai jurnal yang sama: baris
+     hilang atau masuk ke database lain, tanpa error.
+  2. Database dengan log (`journal_mode = wal`) membaca file `-shm` lewat
+     memori. Kalau file itu dipotong (`Fs.writeText`, `Fs.copy`, atau `cp`
+     cadangan ke atas database yang sedang dipakai) atau disknya dicabut,
+     sistem menghentikan program dengan SIGBUS, tanpa pesan.
+  3. Disk yang hilang lalu kembali mendapat nomor yang sama di macOS. SQLite
+     mengira file yang baru adalah file yang masih dibukanya di disk lama, jadi
+     merasa sudah memegang kuncinya. Program lain menulis pada saat yang sama,
+     dan baris hilang.
+- **Keputusan:**
+  1. Jurnal, log, dan file `-shm` dibuka dan dihapus lewat folder yang dipegang
+     runtime: database diperiksa ada di folder itu, dan file di sampingnya
+     dibuka di folder yang sama, tidak dengan nama lengkapnya lagi. Kalau
+     database tidak ada di sana, hasilnya error yang sudah ada
+     (`SQLITE_READONLY_DBMOVED`). Ada tidaknya jurnal dilihat di antara dua
+     pemeriksaan.
+  2. Program berakhir dengan pesan yang menyebut sebabnya dan status 101,
+     seperti stack overflow (D428). Runtime mencatat bagian memori mana yang
+     dipakai SQLite untuk file; SIGBUS di tempat lain tetap seperti semula.
+  3. File yang nomornya sama dengan nomor file di disk yang sudah hilang diberi
+     nomor buatan, seperti di FAT (D504). Koneksi yang disknya hilang dianggap
+     databasenya sudah pindah.
+  4. Hanya bentuk `operator new` dan `operator delete` dari standar C++ (dan
+     bentuk tambahan Apple dan LLVM) yang dianggap milik seluruh program. Dua
+     crate yang masing-masing punya `operator new(size_t, Arena&)` tidak ditolak
+     lagi.
+- **Pilihan lain untuk poin 2:** mengganti halaman yang hilang dengan halaman
+  kosong dan menjadikan koneksinya error, supaya program jalan terus. Tidak
+  diambil: SQLite sedang membaca di sana, dan indeks log yang kosong di tengah
+  jalan bisa membuatnya menulis hal yang salah. Selama database dan lognya
+  sendiri utuh, yang sudah tersimpan dibaca lagi saat program mulai berikutnya.
+- **Biaya:** pembacaan pendek dari database tanpa log naik dari 6,7 menjadi 7,9
+  mikrodetik. Dengan log tidak berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

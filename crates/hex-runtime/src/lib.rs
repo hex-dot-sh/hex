@@ -96,6 +96,9 @@ pub mod http;
 pub mod io;
 pub mod json;
 pub mod log;
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "the functions with which SQLite maps files")]
+mod mapped;
 pub mod markdown;
 pub mod net;
 #[allow(unsafe_code, reason = "the layout of a `Json.t`")]

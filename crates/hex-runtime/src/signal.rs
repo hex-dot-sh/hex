@@ -281,6 +281,20 @@ fn handle_fault(signal: libc::c_int) -> bool {
     }
 }
 
+/// Ends the program with a message, for the handler of a fault.
+#[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
+fn ends(message: &[u8]) -> ! {
+    static ENDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // Another thread may run into the same a moment later: it is said once.
+    while ENDS.swap(true, Ordering::SeqCst) {
+        // SAFETY: waits for a signal.
+        unsafe { libc::pause() };
+    }
+    crate::io::last_words(message);
+    // SAFETY: ends the process, without what may wait for this thread.
+    unsafe { libc::_exit(crate::panic::PANIC_STATUS) }
+}
+
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
 extern "C" fn on_fault(
     signal: libc::c_int,
@@ -290,21 +304,25 @@ extern "C" fn on_fault(
     // SAFETY: the kernel gives the handler the signal's own `info`.
     let address = unsafe { (*info).si_addr() } as usize;
     if crate::task::in_guard(address) {
-        crate::io::last_words(
+        ends(
             b"panic: stack overflow\n  a function called here needs more than 64 KB of stack, \
               so this ends the program and not only its task\n",
         );
-        // SAFETY: ends the process, without what may wait for this thread.
-        unsafe { libc::_exit(crate::panic::PANIC_STATUS) };
     }
     let (from, to) = OWN_GUARD.with(std::cell::Cell::get);
     if (from..to).contains(&address) {
-        crate::io::last_words(
+        ends(
             b"panic: stack overflow\n  a blocking call needs more than the whole stack of its \
               thread, so this ends the program and not only its task\n",
         );
-        // SAFETY: as above.
-        unsafe { libc::_exit(crate::panic::PANIC_STATUS) };
+    }
+    if signal == libc::SIGBUS && crate::mapped::has(address) {
+        ends(
+            b"panic: a file of a SQLite database was cut while the program used it, or its disk \
+              is gone\n  SQLite has the file with the end `-shm` in memory, and with \
+              `pragma mmap_size` the database too, so this ends the program and not only its \
+              task\n",
+        );
     }
     // Any other fault is a bug: the instruction runs again when this
     // returns, and then does what it does without a handler.

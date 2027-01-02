@@ -21278,6 +21278,45 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn a_cut_file_that_sqlite_has_in_memory_ends_the_program_with_a_message() {
+    // Attack round 46: that was a bus error with nothing said. The file may
+    // be cut by the program itself, or by who copies a backup over it (D505).
+    let dir = workdir("sqlcut");
+    let args = [dir.to_str().unwrap()];
+    for (cut, pragma) in [("-shm", "journal_mode = wal"), ("", "mmap_size = 1000000")] {
+        let run = run(
+            "sqlcut",
+            &format!(
+                r##"pub let main = (args: array<string>): result<unit, Error.t> => {{
+  let file = `${{args->Array.at(0)->Option.getOr(".")}}/a.db`
+  for end in ["", "-wal", "-shm"] {{ let _ = Fs.remove(`${{file}}${{end}}`) }}
+  let db = try Sqlite.connect(`sqlite:${{file}}`)
+  try db->Sql.executeMultiple("pragma {pragma}; create table t (n text)")
+  let _ = try db->Sql.execute("insert into t values (?)", [Sql.Text("a"->String.repeat(50000))])
+  Console.log("cut")
+  try Fs.writeText(`${{file}}{cut}`, "")
+  let _ = Task.isolate(() => db->Sql.execute("select count(n || n) from t", []))
+  Console.log("went on")
+  Ok()
+}}
+"##
+            ),
+            &args,
+        );
+        assert_eq!(run.status, 101, "{cut}: {}", run.stderr);
+        assert_eq!(run.stdout, "cut\n", "{cut}");
+        assert_eq!(
+            run.stderr,
+            "panic: a file of a SQLite database was cut while the program used it, or its \
+             disk is gone\n  SQLite has the file with the end `-shm` in memory, and with \
+             `pragma mmap_size` the database too, so this ends the program and not only its \
+             task\n",
+            "{cut}"
+        );
+    }
+}
+
+#[test]
 fn a_cancelled_task_that_undoes_something_takes_a_free_lock() {
     // `Shared.modify` stopped in a cancelled task also where it undoes what
     // the task did, so the driver of a database never got to end the

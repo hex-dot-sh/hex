@@ -23,6 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 use rusqlite::ffi::{self, sqlite3_file, sqlite3_filename, sqlite3_io_methods, sqlite3_vfs};
 
 use crate::held::unix::{self as held, What};
+use crate::mapped;
 
 type Open = unsafe extern "C" fn(
     *mut sqlite3_vfs,
@@ -99,6 +100,26 @@ pub(crate) fn watch() {
                 type Looks = unsafe extern "C" fn(c_int, *mut libc::stat) -> c_int;
                 let look = std::mem::transmute::<Looks, Any>(held::fstat);
                 set(system, c"fstat".as_ptr(), Some(look));
+                type Maps = unsafe extern "C" fn(
+                    *mut c_void,
+                    usize,
+                    c_int,
+                    c_int,
+                    c_int,
+                    libc::off_t,
+                ) -> *mut c_void;
+                let map = std::mem::transmute::<Maps, Any>(mapped::mmap);
+                set(system, c"mmap".as_ptr(), Some(map));
+                type Unmaps = unsafe extern "C" fn(*mut c_void, usize) -> c_int;
+                let unmap = std::mem::transmute::<Unmaps, Any>(mapped::munmap);
+                set(system, c"munmap".as_ptr(), Some(unmap));
+                #[cfg(target_os = "linux")]
+                {
+                    type Remaps =
+                        unsafe extern "C" fn(*mut c_void, usize, usize, c_int) -> *mut c_void;
+                    let remap = std::mem::transmute::<Remaps, Any>(mapped::mremap);
+                    set(system, c"mremap".as_ptr(), Some(remap));
+                }
                 #[cfg(target_vendor = "apple")]
                 {
                     type Finds = unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int;
@@ -214,16 +235,17 @@ fn descriptor(file: *mut sqlite3_file) -> Option<c_int> {
     held::looked_at(|| unsafe { size(file, &mut bytes) })
 }
 
-/// Whether `name` is of the journal or the log of an open database whose file
-/// has another name now, or none. `changes` says whether the file is deleted
-/// or written.
+/// The open database whose journal or log has `name`: one that is where it was,
+/// if there are two. `changes` says whether the file is deleted or written.
+/// Whether the database is there is seen when the file is opened or deleted,
+/// in the same folder (D505).
 ///
 /// Where SQLite has the name tells of which one. A file system of a crate may
 /// have names of its own for the same files; only if `changes` they are known
 /// by their text. SQLite reads such a name without one too: of the journals
 /// that a transaction over several databases left, when it opens one of them
 /// (D503).
-fn is_astray(name: *const c_char, changes: bool) -> bool {
+fn whose(name: *const c_char, changes: bool) -> Option<Place> {
     let of = {
         let all = all();
         let at = |file: &c_int| Some(all.files.get(file)?.at.clone());
@@ -241,7 +263,8 @@ fn is_astray(name: *const c_char, changes: bool) -> bool {
         };
         of
     };
-    !of.is_empty() && of.iter().all(Place::has_moved)
+    let there = || of.iter().find(|at| !at.has_moved());
+    of.get(1).and_then(|_| there()).or(of.first()).cloned()
 }
 
 /// Whether what SQLite has at `at` is the name of `database` with `end`.
@@ -279,17 +302,19 @@ unsafe extern "C" fn open_beside(
         _ => None,
     };
     let changes = flags & ffi::SQLITE_OPEN_READONLY == 0;
-    if what == Some(What::Log) && is_astray(name, changes) {
+    let is_log = what == Some(What::Log);
+    let database = is_log.then(|| whose(name, changes)?.file).flatten();
+    // What has a name that nobody takes away again is not remembered.
+    let what = what.filter(|what| *what != What::Log || is_known(name));
+    // SAFETY: SQLite's own arguments, for its own function.
+    let (code, has_moved) = held::opening(what, database, || unsafe {
+        (theirs().open)(system, name, file, flags, opened)
+    });
+    if has_moved {
         // SAFETY: room for a file, which SQLite then knows is not open.
         unsafe { (*file).pMethods = std::ptr::null() };
         return MOVED;
     }
-    // What has a name that nobody takes away again is not remembered.
-    let what = what.filter(|what| *what != What::Log || is_known(name));
-    // SAFETY: SQLite's own arguments, for its own function.
-    let code = held::opening(what, || unsafe {
-        (theirs().open)(system, name, file, flags, opened)
-    });
     if code == ffi::SQLITE_OK && what == Some(What::Database) && !name.is_null() {
         // SAFETY: open now, and this is the name of a database, beside which
         // SQLite has the two others.
@@ -458,7 +483,12 @@ unsafe extern "C" fn share(
             // that it may not write, also when the file is back.
             return ffi::SQLITE_CANTOPEN;
         }
-        let code = held::opening(Some(What::Shared), || map(file, region, size, extend, at));
+        let beside = first.as_ref().and_then(|at| at.file);
+        let map = || map(file, region, size, extend, at);
+        let (code, has_moved) = held::opening(Some(What::Shared), beside, map);
+        if has_moved {
+            return ffi::SQLITE_CANTOPEN;
+        }
         if first.is_some() && code == ffi::SQLITE_OK {
             has_shared(file, true);
         }
@@ -488,12 +518,12 @@ unsafe extern "C" fn delete_beside(
     name: *const c_char,
     sync: c_int,
 ) -> c_int {
-    // What it had open itself is emptied in place of it.
-    if is_astray(name, true) && !held::has_left(name) {
-        return MOVED;
-    }
     // SAFETY: SQLite's own arguments, for its own function.
-    unsafe { (theirs().delete)(system, name, sync) }
+    let delete = || unsafe { (theirs().delete)(system, name, sync) };
+    match held::only_beside(whose(name, true).and_then(|at| at.file), delete) {
+        (_, true) => MOVED,
+        (code, false) => code,
+    }
 }
 
 /// `xAccess` for SQLite. Each time it reads a database without a log, it
@@ -508,11 +538,19 @@ unsafe extern "C" fn look_beside(
 ) -> c_int {
     let is_log = |beside: &Beside| beside.log;
     let is_log = all().beside.get(&name.addr()).is_some_and(is_log);
-    if !is_log && is_astray(name, false) {
+    let database = (!is_log).then(|| whose(name, false)).flatten();
+    let has_moved = || database.as_ref().is_some_and(Place::has_moved);
+    if has_moved() {
         return MOVED;
     }
     // SAFETY: as in `delete_beside`.
-    unsafe { (theirs().access)(system, name, flags, is_there) }
+    let code = unsafe { (theirs().access)(system, name, flags, is_there) };
+    // Its folder may have got another name just now: then that was the journal
+    // of another one, or none was there (D505).
+    if has_moved() {
+        return MOVED;
+    }
+    code
 }
 
 #[cfg(test)]
@@ -581,6 +619,12 @@ mod tests {
             rusqlite::Error::SqliteFailure(error, _) => error.extended_code,
             e => panic!("{e}"),
         })
+    }
+
+    /// Whether `name` is of the journal or the log of an open database that
+    /// is not beside it.
+    fn is_astray(name: &CStr, changes: bool) -> bool {
+        whose(name.as_ptr(), changes).is_some_and(|at| at.has_moved())
     }
 
     fn is_whole(db: &Connection) {
@@ -748,6 +792,120 @@ mod tests {
         assert!(!shares(&db));
     }
 
+    #[test]
+    fn a_folder_that_moves_at_the_last_moment_keeps_its_journal() {
+        // Attack round 46: two folders were swapped between the look at where
+        // a database is and the opening of its journal or its log, whose name
+        // was that of the other one's then. Rows were lost in both, or in the
+        // wrong one.
+        for mode in ["delete", "wal"] {
+            let folders = Folders::new("swap");
+            std::fs::create_dir(folders.at("next")).unwrap();
+            let paths = ["app", "next"].map(|folder| folders.at(folder).join("a.db"));
+            for path in &paths {
+                drop(database(path, mode));
+            }
+            let swap = {
+                let [app, next, between] = ["app", "next", "between"].map(|at| folders.at(at));
+                move || {
+                    std::fs::rename(&app, &between).unwrap();
+                    std::fs::rename(&next, &app).unwrap();
+                    std::fs::rename(&between, &next).unwrap();
+                }
+            };
+            let (mut told, mut swaps) = ([vec![1], vec![1]], 0);
+            // The first looks also open the log and its memory.
+            for turn in 0..64 {
+                let dbs = paths.each_ref().map(|path| database_at(path));
+                for (i, n) in [(0, 2 * turn), (1, 2 * turn), (0, 2 * turn + 1)] {
+                    // The other one is in a transaction, with a journal.
+                    let other = &dbs[1 - i];
+                    (other.execute_batch("begin; update t set more = zeroblob(9000)")).unwrap();
+                    // At another of the looks each time.
+                    let (swap_now, mut left) = (swap.clone(), turn % 8);
+                    let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+                    let was = swapped.clone();
+                    held::does_between(Some(Box::new(move || {
+                        if left == 0 {
+                            swap_now();
+                            was.set(true);
+                        }
+                        left -= 1;
+                    })));
+                    let n = 10 + n;
+                    if (dbs[i].execute("insert into t values (?, null)", [n])).is_ok() {
+                        told[i].push(n);
+                    }
+                    held::does_between(None);
+                    if swapped.get() {
+                        swaps += 1;
+                        swap();
+                    }
+                    other.execute_batch("rollback").unwrap();
+                }
+            }
+            assert!(swaps > 10, "{mode}: {swaps}");
+            for (path, told) in paths.iter().zip(told) {
+                let db = database_at(path);
+                is_whole(&db);
+                let mut asks = db.prepare("select n from t order by n").unwrap();
+                let has = asks.query_map([], |row| row.get(0)).unwrap();
+                let has: Vec<i64> = has.map(Result::unwrap).collect();
+                assert_eq!(has, told, "{mode}");
+                assert!(told.len() > 20, "{mode}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_disk_that_came_back_has_other_files_with_the_same_numbers() {
+        // Attack round 46: SQLite knew a file by its number, and took the one
+        // that is there now for the one that it has open on the disk that is
+        // gone. It thought that it had locks on it, and another program wrote
+        // at the same time.
+        for (mode, writes) in [("delete", true), ("delete", false), ("wal", true)] {
+            let folders = Folders::new("gone");
+            let path = folders.at("app/a.db");
+            let old = database(&path, mode);
+            let holds = "begin immediate; insert into t values (2, null)";
+            old.execute_batch(if writes { holds } else { "begin immediate" })
+                .unwrap();
+            for end in ["", "-wal", "-shm", "-journal"] {
+                let file = folders.at(&format!("app/a.db{end}"));
+                if file.exists() {
+                    held::loses_the_disk_of(&file);
+                }
+            }
+            let new = database_at(&path);
+            new.execute_batch(holds).unwrap();
+            // A further one has the same file as the last one.
+            let further = database_at(&path);
+            further.busy_timeout(std::time::Duration::ZERO).unwrap();
+            assert!(further.execute_batch(holds).is_err(), "{mode}");
+            assert_eq!(rows(&further, "t"), Ok(1), "{mode}");
+            // What the lost one does is nothing to them.
+            let beside = folders.at(if mode == "wal" {
+                "app/a.db-wal"
+            } else {
+                "app/a.db-journal"
+            });
+            let before = std::fs::read(&beside).unwrap();
+            assert!(old
+                .execute_batch("insert into t values (3, null); commit")
+                .is_err());
+            drop(old);
+            assert_eq!(std::fs::read(&beside).unwrap(), before, "{mode}");
+            assert!(further.execute_batch(holds).is_err(), "{mode}");
+            new.execute_batch("commit").unwrap();
+            assert_eq!(rows(&further, "t"), Ok(2), "{mode}");
+            drop((new, further));
+            let db = database_at(&path);
+            is_whole(&db);
+            assert_eq!(rows(&db, "t"), Ok(2), "{mode}");
+        }
+    }
+
     fn with_system(path: &Path, system: &str) -> rusqlite::Result<Connection> {
         Connection::open(format!("file:{}?vfs={system}", path.display()))
     }
@@ -856,18 +1014,18 @@ mod tests {
             std::ffi::CString::new(path).unwrap()
         };
         let (journal, log) = (name("-journal"), name("-wal"));
-        assert!(!is_astray(journal.as_ptr(), true));
+        assert!(!is_astray(&journal, true));
         let other = folders.replaced("delete");
         // Two have this name here now, and one of them is there.
-        assert!(!is_astray(journal.as_ptr(), true));
+        assert!(!is_astray(&journal, true));
         other.execute_batch("commit").unwrap();
         drop(other);
-        assert!(is_astray(journal.as_ptr(), true) && is_astray(log.as_ptr(), true));
-        assert!(!is_astray(name("").as_ptr(), true));
+        assert!(is_astray(&journal, true) && is_astray(&log, true));
+        assert!(!is_astray(&name(""), true));
         // It may be read: see the next test.
-        assert!(!is_astray(journal.as_ptr(), false));
+        assert!(!is_astray(&journal, false));
         drop(db);
-        assert!(!is_astray(journal.as_ptr(), true));
+        assert!(!is_astray(&journal, true));
     }
 
     /// A file system as a crate makes it: SQLite's own, with some functions in
