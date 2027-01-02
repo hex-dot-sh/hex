@@ -718,7 +718,11 @@ pub(crate) mod unix {
     #[cfg(all(test, target_vendor = "apple"))]
     pub(super) fn told_up_to(path: &Path) {
         let id = id(&std::fs::metadata(path).unwrap()).unwrap();
-        all().told = id.1 - 1;
+        // macOS 15 says for a while the number that the file had when it was
+        // empty, which is above those too.
+        if id.1 < TOLD {
+            all().told = id.1 - 1;
+        }
     }
 
     /// As if the file at `path`, which SQLite has open, were on FAT and had got
