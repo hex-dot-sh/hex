@@ -100,6 +100,7 @@ pub mod markdown;
 pub mod net;
 #[allow(unsafe_code, reason = "the layout of a `Json.t`")]
 mod node;
+pub mod note;
 pub mod num;
 #[allow(
     unsafe_code,
@@ -139,7 +140,10 @@ pub mod signal;
 )]
 pub mod sqlite;
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "replaces SQLite's functions for file locks")]
+#[allow(unsafe_code, reason = "replaces SQLite's functions for its files")]
+mod sqlite_files;
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "replaces SQLite's functions for locks")]
 mod sqlite_lock;
 #[allow(unsafe_code, reason = "functions of SQLite for native crates")]
 pub mod sqlite_shared;

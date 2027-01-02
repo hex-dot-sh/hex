@@ -201,6 +201,45 @@ fn is_native(extension: &std::ffi::OsStr) -> bool {
     ALL.iter().any(|one| extension == *one)
 }
 
+/// What is in the sources of native crates, as a hash of each.
+type Contents = BTreeMap<PathBuf, u64>;
+
+/// The contents of those of `files` that a `build.rs` may write.
+fn contents(files: &Snapshot) -> Contents {
+    let native = files.keys().filter(|path| is_of_crate(path));
+    native
+        .filter_map(|path| Some((path.clone(), content(path)?)))
+        .collect()
+}
+
+fn is_of_crate(path: &Path) -> bool {
+    path.extension().is_some_and(is_native)
+}
+
+fn content(path: &Path) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    std::fs::read(path).ok()?.hash(&mut hash);
+    Some(hash.finish())
+}
+
+/// Whether `now` differs from `seen` only by sources of native crates that
+/// were written again with what was in them before the last build: a
+/// `build.rs` that makes a header does so at each build, and each was a
+/// change for the next one, without an end (D500).
+fn is_written_again(seen: &Snapshot, now: &Snapshot, before: &Contents) -> bool {
+    seen.keys().eq(now.keys())
+        && (now
+            .iter()
+            .filter(|(path, state)| seen.get(*path) != Some(state)))
+        .all(|(path, _)| {
+            is_of_crate(path)
+                && before
+                    .get(path)
+                    .is_some_and(|was| content(path) == Some(*was))
+        })
+}
+
 /// The event stream that tells pages to reload (T178, D196): a server on a
 /// port of its own on `127.0.0.1`, kept for as long as `hex dev` runs, so
 /// a page stays connected while the program is rebuilt and restarted.
@@ -404,6 +443,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
     loop {
         let start = SystemTime::now();
+        let before = contents(&seen);
         dev.restart();
         // The program may read other files than the one before it.
         let dropped = std::mem::replace(&mut embedded, crate::embeds::wanted());
@@ -413,8 +453,9 @@ pub fn run(args: &[String]) -> ExitCode {
             std::thread::sleep(POLL);
             dev.check_exit();
             let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
-            if now != seen {
-                seen = now;
+            let is_change = now != seen && !is_written_again(&seen, &now, &before);
+            seen = now;
+            if is_change {
                 break;
             }
         }
@@ -579,6 +620,38 @@ mod tests {
             snapshot_dev(std::slice::from_ref(&dir), &[], &[], false),
             beside
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_source_written_again_as_it_was_is_no_change() {
+        // Attack round 41: a `build.rs` that makes a header had `hex dev`
+        // build without an end.
+        let dir = std::env::temp_dir().join(format!("hex-dev-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(name);
+        for name in ["lib.rs", "made.h", "Native.hex"] {
+            std::fs::write(file(name), "1").unwrap();
+        }
+        let seen = || snapshot_dev(&[], std::slice::from_ref(&dir), &[], true);
+        let (first, before) = (seen(), contents(&seen()));
+        assert_eq!(before.len(), 2);
+        let again = |name: &str, text: &str| {
+            std::fs::write(file(name), text).unwrap();
+            let later = SystemTime::now() + Duration::from_secs(5);
+            let written = std::fs::File::options().append(true).open(file(name));
+            written.unwrap().set_modified(later).unwrap();
+            let now = seen();
+            assert_ne!(now, first);
+            is_written_again(&first, &now, &before)
+        };
+        assert!(again("made.h", "1"));
+        assert!(!again("made.h", "2"));
+        assert!(again("made.h", "1"));
+        assert!(!again("Native.hex", "1"));
+        std::fs::remove_file(file("lib.rs")).unwrap();
+        assert!(!is_written_again(&first, &seen(), &before));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

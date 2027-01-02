@@ -475,12 +475,6 @@ pub(crate) fn at_exit(work: extern "C" fn()) {
     unsafe { atexit(work) };
 }
 
-/// Ends the program without what else runs at its end.
-pub(crate) fn end_now(status: i32) -> ! {
-    // SAFETY: a function of the C library.
-    unsafe { libc::_exit(status) }
-}
-
 /// Writes `bytes` to the descriptor `fd`, as far as it takes them; a signal
 /// handler may call it.
 #[cfg(all(unix, not(feature = "asan"), not(feature = "loom")))]
@@ -894,13 +888,19 @@ pub(crate) fn interface(index: u32) -> String {
 /// Sets `errno` to 0: `readdir` gives a null at the end and for an error.
 #[cfg(unix)]
 fn errno_clear() {
+    set_errno(0);
+}
+
+/// Sets `errno`, for C code that looks at it after a function of the runtime.
+#[cfg(unix)]
+pub(crate) fn set_errno(code: std::ffi::c_int) {
     // SAFETY: the calling thread's own `errno`.
     unsafe {
         #[cfg(target_os = "macos")]
         let errno = libc::__error();
         #[cfg(not(target_os = "macos"))]
         let errno = libc::__errno_location();
-        *errno = 0;
+        *errno = code;
     }
 }
 

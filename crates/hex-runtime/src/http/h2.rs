@@ -1786,7 +1786,8 @@ mod tests {
                 crate::tls::Step::Wait(readable) => {
                     crate::net::wait_for(registration, readable, None);
                 }
-                _ => panic!("the TLS handshake failed"),
+                crate::tls::Step::End => panic!("the TLS handshake: the server closed"),
+                crate::tls::Step::Failed(why) => panic!("the TLS handshake failed: {why:?}"),
             }
         }
     }

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::Opt;
+use hex_runtime::note::Note;
 use hex_syntax::{parse, Diagnostic, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, resolve_program, resolve_tests_with, DirLoader, Modules, PackageLoader};
@@ -353,22 +354,71 @@ fn run_here(args: &[String]) -> ExitCode {
     if let Some(fuzztime) = &fuzztime {
         command.arg("-fuzztime").arg(fuzztime);
     }
-    let status = command.status();
+    let ended = run_program(command, temp.path(), "run the tests");
     let _ = std::fs::remove_file(&binary);
-    match status {
-        Ok(status) => match status.code() {
-            Some(0) => ExitCode::SUCCESS,
-            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
-            // It said nothing itself: a fault, or somebody stopped it.
-            None => {
-                eprintln!("hex: the test program did not end by itself: {status}");
-                ExitCode::from(FAILED)
-            }
-        },
+    ended
+}
+
+/// Runs a test program, which has `temp` for its note, and gives the status
+/// of `hex`. What the program ended with is that of its tests only when they
+/// were done (D500).
+pub(crate) fn run_program(mut command: Command, temp: &Path, what: &str) -> ExitCode {
+    let note = temp.join("note");
+    let status = match command.arg("-note").arg(&note).status() {
+        Ok(status) => status,
         Err(e) => {
-            eprintln!("hex: cannot run the tests: {}", cli::io_text(&e));
-            ExitCode::from(FAILED)
+            eprintln!("hex: cannot {what}: {}", cli::io_text(&e));
+            return ExitCode::from(FAILED);
         }
+    };
+    let said = hex_runtime::note::read(&note);
+    let _ = std::fs::remove_file(&note);
+    let is_done = said == Some(Note::Done);
+    match status.code() {
+        Some(0) if is_done => return ExitCode::SUCCESS,
+        Some(0) => eprintln!(
+            "hex: the test program ended before its tests were done; a native crate may have called `exit`"
+        ),
+        // It said itself why: a test that failed, or a panic.
+        Some(_) if is_done => {}
+        Some(code) => {
+            eprintln!("hex: the test program ended with status {code} before its tests were done")
+        }
+        // It said nothing itself: a fault, or somebody stopped it.
+        None => eprintln!("hex: the test program did not end by itself: {status}"),
+    }
+    if let Some(Note::Fuzzed { folder, input }) = said.filter(|_| !was_stopped(status)) {
+        let (path, kept) = hex_runtime::fuzz::keep(&folder, &input);
+        let values: Vec<&str> = input.lines().skip(1).collect();
+        eprintln!("    input: {}", values.join(", "));
+        match kept {
+            Ok(()) => eprintln!(
+                "    kept as {}; `hex test` runs it from now on",
+                path.display()
+            ),
+            Err(e) => eprintln!("    cannot keep it as {}: {e}", path.display()),
+        }
+    }
+    let code = status.code().filter(|code| *code != 0);
+    ExitCode::from(code.map_or(FAILED, |code| u8::try_from(code).unwrap_or(FAILED)))
+}
+
+/// Whether somebody stopped the program, rather than what it ran.
+fn was_stopped(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // Those of a fault are SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGBUS and
+        // SIGSEGV; the number of SIGBUS is not the same everywhere.
+        const FAULTS: [i32; 7] = [4, 5, 6, 7, 8, 10, 11];
+        status
+            .signal()
+            .is_some_and(|signal| !FAULTS.contains(&signal))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        false
     }
 }
 
@@ -473,14 +523,7 @@ fn select<'a>(
 /// Whether `text` is a `-benchtime`: a count such as `100x`, or a positive
 /// number with `ns`, `us`, `ms`, `s` or `m`, as the runner reads it.
 fn is_benchtime(text: &str) -> bool {
-    if let Some(count) = text.strip_suffix('x') {
-        return count.parse::<u64>().is_ok_and(|n| n > 0);
-    }
-    ["ns", "us", "ms", "s", "m"].iter().any(|unit| {
-        text.strip_suffix(unit)
-            .and_then(|n| n.parse::<f64>().ok())
-            .is_some_and(|n| n > 0.0 && n.is_finite())
-    })
+    hex_runtime::bench::parse_benchtime(text).is_some()
 }
 
 fn usage(message: &str) -> ExitCode {

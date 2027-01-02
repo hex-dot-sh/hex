@@ -362,6 +362,7 @@ fn options() -> Options {
                 }
             }
             "-package" => options.package = args.next().unwrap_or_default(),
+            "-note" => crate::note::begin(&args.next().unwrap_or_default()),
             "-coverprofile" => {
                 let file = args.next();
                 options.coverprofile = file.map(|file| (crate::system::whole_path(&file), file));
@@ -396,26 +397,9 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 /// status, 0 when every test passed.
 #[abi]
 pub fn hex_test_main() -> i32 {
-    RUNNING.store(true, Ordering::Release);
-    crate::system::at_exit(ended_by_exit);
     let status = run_tests();
-    RUNNING.store(false, Ordering::Release);
+    crate::note::done();
     status
-}
-
-/// Whether the tests run.
-static RUNNING: AtomicBool = AtomicBool::new(false);
-
-/// When a native crate calls `exit`, as a parser of arguments does after
-/// `--help`, in the middle of the tests: their results are not known, and
-/// with status 0 a check of them passed.
-extern "C" fn ended_by_exit() {
-    if !RUNNING.load(Ordering::Acquire) || crate::system::is_copy_already() {
-        return;
-    }
-    eprintln!("hex test: a test, or what it called, ended the program with `exit`");
-    crate::io::flush_ending();
-    crate::system::end_now(1);
 }
 
 fn run_tests() -> i32 {
@@ -814,9 +798,14 @@ fn fuzz_loop(
     let started = Instant::now();
     let mut shown = Instant::now();
     let mut runs: u64 = 0;
-    let fails = |input: &str| {
+    #[cfg(unix)]
+    let starter = std::os::unix::process::parent_id();
+    let folder = target.corpus_dir();
+    let fails = |values: &[String]| {
+        // For when a native crate ends the program with this one.
+        crate::note::fuzzes(&folder, &inputs::corpus_file(values));
         let trial = Case::new(target.name.clone());
-        run_input(&trial, target, input, true);
+        run_input(&trial, target, &inputs::input_text(values), true);
         trial.failed()
     };
     loop {
@@ -828,12 +817,12 @@ fn fuzz_loop(
         let mut source = Source::random(Rng::new(rng.draw()));
         let values = inputs::generate(schema, &mut source);
         runs += 1;
-        if fails(&inputs::input_text(&values)) {
+        if fails(&values) {
             let best = inputs::shrink(
                 schema,
                 source.used(),
                 std::time::Duration::from_secs(30),
-                &mut |input: &str| fails(input),
+                &mut |values: &[String]| fails(values),
             );
             let values = inputs::generate(schema, &mut Source::replay(best));
             run_input(case, target, &inputs::input_text(&values), true);
@@ -841,9 +830,7 @@ fn fuzz_loop(
                 case.fail(["the input that failed passes when run again".to_string()]);
             }
             let file = inputs::corpus_file(&values);
-            let path = target.corpus_dir().join(inputs::corpus_name(&file));
-            let saved = std::fs::create_dir_all(target.corpus_dir())
-                .and_then(|()| std::fs::write(&path, &file));
+            let (path, saved) = inputs::keep(&folder, &file);
             let mut lines = vec![format!(
                 "input after {runs} runs, shrunk: {}",
                 values.join(", ")
@@ -857,6 +844,12 @@ fn fuzz_loop(
         }
         if shown.elapsed() >= std::time::Duration::from_secs(3) {
             shown = Instant::now();
+            // `hex test` was ended, and nobody reads on: without a time this
+            // would go on for good.
+            #[cfg(unix)]
+            if std::os::unix::process::parent_id() != starter {
+                std::process::exit(1);
+            }
             let seconds = started.elapsed().as_secs_f64();
             eprintln!(
                 "fuzz: {seconds:.0}s, {runs} runs ({:.0}/s)",

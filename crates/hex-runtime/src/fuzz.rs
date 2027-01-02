@@ -18,6 +18,7 @@
 //! ","
 //! ```
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The type of a value to generate.
@@ -691,7 +692,7 @@ pub fn shrink(
     schema: &Schema,
     choices: Vec<u64>,
     budget: Duration,
-    fails: &mut dyn FnMut(&str) -> bool,
+    fails: &mut dyn FnMut(&[String]) -> bool,
 ) -> Vec<u64> {
     let started = Instant::now();
     let mut best = choices;
@@ -699,7 +700,7 @@ pub fn shrink(
         let mut source = Source::replay(candidate);
         let values = generate(schema, &mut source);
         let used = source.used();
-        if !simpler(&used, best) || !fails(&input_text(&values)) {
+        if !simpler(&used, best) || !fails(&values) {
             return false;
         }
         *best = used;
@@ -791,6 +792,13 @@ pub fn shrink(
             return best;
         }
     }
+}
+
+/// Writes the corpus file `text` in `folder`; gives its path.
+pub fn keep(folder: &Path, text: &str) -> (PathBuf, std::io::Result<()>) {
+    let path = folder.join(corpus_name(text));
+    let kept = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, text));
+    (path, kept)
 }
 
 /// The file name of a corpus file: 16 hex digits of the SHA-256 of its
@@ -942,8 +950,8 @@ mod tests {
         // Fails when the string holds an `x` and the array a number above
         // 100: the simplest is "x" and [101].
         let schema = Schema::parse(WORDS).unwrap();
-        let fails = &mut |input: &str| {
-            let json: Json = sonic_rs::from_str(input).unwrap();
+        let fails = &mut |values: &[String]| {
+            let json: Json = sonic_rs::from_str(&input_text(values)).unwrap();
             use sonic_rs::{JsonContainerTrait, JsonValueTrait};
             let s = json[0].as_str().unwrap().to_string();
             let big = json[1]
@@ -957,7 +965,7 @@ mod tests {
         let found = loop {
             let mut source = Source::random(Rng::new(rng.draw()));
             let values = generate(&schema, &mut source);
-            if fails(&input_text(&values)) {
+            if fails(&values) {
                 break source.used();
             }
         };

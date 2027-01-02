@@ -74,7 +74,7 @@ struct Slot {
     taken: AtomicBool,
     /// The connection, while no call has it out; `None` before the slot
     /// is first used, and after `close`.
-    connection: UnsafeCell<Option<Opened>>,
+    connection: UnsafeCell<Option<Connection>>,
 }
 
 // SAFETY: `connection` is read and written only by the one call that set
@@ -170,7 +170,7 @@ fn take_turn(shared: &Shared) -> Option<()> {
 struct Lent {
     shared: Arc<Shared>,
     index: usize,
-    connection: Option<Opened>,
+    connection: Option<Connection>,
 }
 
 impl Lent {
@@ -212,49 +212,17 @@ impl Lent {
         }
     }
 
-    /// The connection, opened when the slot is first used. Not for a
-    /// transaction that has begun, which goes on in its file.
-    fn connection(&mut self) -> Result<&mut Opened, Failure> {
-        match &self.connection {
-            // Kept: it may have its name again later.
-            Some(connection) if connection.is_astray() => return Err(moved(&self.shared)),
-            Some(_) => {}
-            None => self.connection = Some(another_connection(&self.shared)?),
-        }
-        self.of_transaction()
-    }
-
-    /// The connection of a transaction that has begun.
-    fn of_transaction(&mut self) -> Result<&mut Opened, Failure> {
-        let connection = self.connection.as_mut().ok_or_else(ended)?;
+    /// The connection, opened when the slot is first used.
+    fn connection(&mut self) -> Result<&mut Connection, Failure> {
+        let connection = match &mut self.connection {
+            Some(connection) => connection,
+            none => none.insert(another_connection(&self.shared)?),
+        };
         // Set for each call: after it gave up once, SQLite would not ask it
         // again before the next statement has run, and refused a script at
         // once that came after a transaction that was cut (D498).
         connection.busy_handler(Some(look_again)).map_err(failure)?;
         Ok(connection)
-    }
-
-    /// Ends its transaction with `end`. SQLite then removes the journal by
-    /// its name, which may be that of another database by now, whose own
-    /// transaction nothing could take back any more (D498). If the file was
-    /// moved, SQLite is told to keep the journal, and empties it through the
-    /// file it has open; the connection would keep the lock of the database
-    /// too, so it is not used again.
-    fn end<T>(&mut self, end: impl FnOnce(&mut Opened) -> T) -> Result<T, Failure> {
-        let connection = self.of_transaction()?;
-        let astray = connection.is_astray();
-        if astray {
-            // The transaction has to end also when this fails.
-            let _ = connection.execute_batch("PRAGMA locking_mode = EXCLUSIVE");
-        }
-        let ended = end(connection);
-        if astray {
-            // Nor does it remove the journal now when the connection closes;
-            // while the transaction ran, this could not be changed.
-            let _ = connection.execute_batch("PRAGMA journal_mode = TRUNCATE");
-            self.connection = None;
-        }
-        Ok(ended)
     }
 }
 
@@ -313,12 +281,12 @@ impl Drop for Transaction {
     fn drop(&mut self) {
         let held = self.held.get_mut().map(Option::take);
         if let Ok(Some(mut held)) = held {
-            let _ = held.lent.end(|connection| {
+            if let Ok(connection) = held.lent.connection() {
                 let _ = connection.execute_batch("ROLLBACK");
                 if self.migration {
                     let _ = connection.execute_batch(KEYS_ON);
                 }
-            });
+            }
         }
     }
 }
@@ -336,6 +304,15 @@ fn closed() -> Failure {
 
 fn failure(e: rusqlite::Error) -> Failure {
     match e {
+        // SQLite speaks of a readonly database then.
+        rusqlite::Error::SqliteFailure(error, _)
+            if error.extended_code == ffi::SQLITE_READONLY_DBMOVED =>
+        {
+            Failure {
+                code: code_name(error.extended_code),
+                message: MOVED.to_string(),
+            }
+        }
         rusqlite::Error::SqliteFailure(error, message) => Failure {
             code: code_name(error.extended_code),
             message: message.unwrap_or_else(|| error.to_string()),
@@ -561,65 +538,6 @@ impl Place {
     }
 }
 
-/// A connection of a database.
-struct Opened {
-    connection: Connection,
-    /// What [`log_of`] gives before the connection has a log open.
-    no_log: usize,
-}
-
-impl std::ops::Deref for Opened {
-    type Target = Connection;
-
-    fn deref(&self) -> &Connection {
-        &self.connection
-    }
-}
-
-impl std::ops::DerefMut for Opened {
-    fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.connection
-    }
-}
-
-impl Opened {
-    /// Whether the file has another name now, and SQLite still looks for
-    /// others beside it by the old one: for the log of `journal_mode=wal`
-    /// when it first needs it, and for the journal of another mode each time.
-    /// Rows that it wrote there were lost (D498). Once the log is open, the
-    /// connection has all its files.
-    fn is_astray(&self) -> bool {
-        log_of(&self.connection) == self.no_log && has_moved(&self.connection)
-    }
-}
-
-/// Which file `connection` has for its journal, or for its log once that is
-/// open: an address, only to compare.
-fn log_of(connection: &Connection) -> usize {
-    let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
-    let asks = ffi::SQLITE_FCNTL_JOURNAL_POINTER;
-    // SAFETY: the connection is open, and this thread has it; SQLite writes
-    // one pointer.
-    unsafe {
-        let file = (&raw mut file).cast();
-        ffi::sqlite3_file_control(connection.handle(), c"main".as_ptr(), asks, file);
-    }
-    file.addr()
-}
-
-/// Whether the file that `connection` has open has another name now, or
-/// none. SQLite does not say it on Windows, where an open file stays.
-fn has_moved(connection: &Connection) -> bool {
-    let mut moved: std::ffi::c_int = 0;
-    let asks = ffi::SQLITE_FCNTL_HAS_MOVED;
-    // SAFETY: as in `log_of`; SQLite writes one number.
-    unsafe {
-        let moved = (&raw mut moved).cast();
-        ffi::sqlite3_file_control(connection.handle(), c"main".as_ptr(), asks, moved);
-    }
-    moved != 0
-}
-
 /// Whether the database in memory that `first` has open, which was `path` to
 /// open, is there for its other connections by its name.
 fn is_shared(first: &Connection, path: &str) -> bool {
@@ -632,7 +550,7 @@ fn is_shared(first: &Connection, path: &str) -> bool {
 }
 
 /// A further connection to the database of `shared`.
-fn another_connection(shared: &Shared) -> Result<Opened, Failure> {
+fn another_connection(shared: &Shared) -> Result<Connection, Failure> {
     let Some(place) = &shared.place else {
         return open_connection(&shared.path, &shared.path);
     };
@@ -648,18 +566,19 @@ fn another_connection(shared: &Shared) -> Result<Opened, Failure> {
     }
 }
 
+/// Why a connection cannot look for what stands beside its database
+/// (`sqlite_files`).
+const MOVED: &str = "the database was moved, replaced or deleted while the program had it open";
+
 fn moved(shared: &Shared) -> Failure {
     Failure {
         code: String::new(),
-        message: format!(
-            "cannot use {}: the file was moved or replaced while the program had it open",
-            shared.path
-        ),
+        message: format!("cannot open {} again: {MOVED}", shared.path),
     }
 }
 
 /// Opens `file`, which is `path` in messages.
-fn open_connection(file: &str, path: &str) -> Result<Opened, Failure> {
+fn open_connection(file: &str, path: &str) -> Result<Connection, Failure> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_CREATE
         | OpenFlags::SQLITE_OPEN_URI
@@ -667,7 +586,7 @@ fn open_connection(file: &str, path: &str) -> Result<Opened, Failure> {
     #[cfg(unix)]
     {
         crate::sqlite_lock::install();
-        crate::sqlite_lock::watch_files();
+        crate::sqlite_files::watch();
     }
     // Not reaching the file is a failure to connect, with no code of its
     // own; SQLite's code goes in the message.
@@ -682,7 +601,6 @@ fn open_connection(file: &str, path: &str) -> Result<Opened, Failure> {
             message: format!("cannot open {path}: {message} ({})", f.code),
         }
     })?;
-    let no_log = log_of(&connection);
     connection.busy_handler(Some(look_again)).map_err(failure)?;
     // SQLite checks foreign keys only on a connection that asks, so that
     // `references` and `on delete` hold as they do in Postgres (D181).
@@ -714,7 +632,7 @@ fn open_connection(file: &str, path: &str) -> Result<Opened, Failure> {
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
     connection.set_prepared_statement_cache_capacity(256);
-    Ok(Opened { connection, no_log })
+    Ok(connection)
 }
 
 /// Takes a free slot, this thread's last one first. Not inlined: a task may
@@ -1316,7 +1234,7 @@ fn within<T>(
     f: impl FnOnce(&Connection) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
-    let connection = held.as_mut().ok_or_else(ended)?.lent.of_transaction()?;
+    let connection = held.as_mut().ok_or_else(ended)?.lent.connection()?;
     // What runs after a `commit`, or after a failure for which SQLite rolled
     // all of it back (a full disk, `or rollback`), would run outside the
     // transaction and be kept (D430), or in another one, which is told as
@@ -1373,7 +1291,7 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     let mut held = taken.ok_or_else(ended)?;
     // Before what is done here.
     let kept = tx.end.kept.load(Ordering::Relaxed);
-    let done = held.lent.end(|connection| finish(tx, connection, commit))?;
+    let done = finish(tx, held.lent.connection()?, commit);
     drop(held);
     if commit == 0 && kept {
         return Err(Failure {
@@ -1482,7 +1400,7 @@ mod tests {
                     std::fs::write(name("other.db"), "").unwrap();
                 }
                 let message = another_connection(&db.shared).err().unwrap().message;
-                assert!(message.contains("was moved or replaced"), "{message}");
+                assert!(message.contains("was moved, replaced"), "{message}");
                 assert_eq!(std::path::Path::new(&name("other.db")).exists(), there);
             }
         }

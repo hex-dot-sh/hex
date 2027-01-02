@@ -713,7 +713,8 @@ fn parse_types(path: &Path, clean: &str) -> Result<Vec<RawType>, String> {
         let after = at + token.len();
         let header = skip_ws_and_attrs(clean, after);
         let parsed = match kind {
-            TypeAttr::Record | TypeAttr::Opaque => parse_struct(clean, header),
+            TypeAttr::Record => parse_struct(clean, header, true),
+            TypeAttr::Opaque => parse_struct(clean, header, false),
             TypeAttr::Variant => parse_enum(clean, header),
         }
         .and_then(|ty| check_type_name(ty.name()).map(|()| ty))
@@ -762,7 +763,8 @@ fn find_type_attr(text: &str, from: usize) -> Option<(TypeAttr, usize, &'static 
     best.map(|(_, kind, abs, token)| (kind, abs, token))
 }
 
-fn parse_struct(text: &str, mut i: usize) -> Result<RawType, String> {
+/// `named` says whether Hex names its fields.
+fn parse_struct(text: &str, mut i: usize, named: bool) -> Result<RawType, String> {
     i = expect_pub(text, i)?;
     if !word_at(text, i, "struct") {
         return Err("put `#[record]` or `#[opaque]` on a `struct`".to_string());
@@ -781,7 +783,7 @@ fn parse_struct(text: &str, mut i: usize) -> Result<RawType, String> {
             "`{name}` needs named fields, as in `struct {name} {{ x: f64 }}`"
         ));
     }
-    let (fields, _) = parse_named_fields(text, i)?;
+    let (fields, _) = parse_named_fields(text, i, named)?;
     if fields.is_empty() {
         return Err(format!("`{name}` needs at least one field"));
     }
@@ -871,13 +873,20 @@ fn parse_case(part: &str) -> Result<RawCase, String> {
         return Ok(RawCase::Tuple(name.to_string(), types));
     }
     if rest.starts_with('{') {
-        let (fields, _) = parse_named_fields(rest, 0)?;
+        let (fields, _) = parse_named_fields(rest, 0, true)?;
         return Ok(RawCase::Fields(name.to_string(), fields));
     }
     Err(format!("cannot read case `{name}`"))
 }
 
-fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>, usize), String> {
+/// The fields between `{` at `open` and its `}`. Those that are not `named`
+/// in Hex, of an `#[opaque]` struct, may have any name and be seen by any
+/// part of the crate.
+fn parse_named_fields(
+    text: &str,
+    open: usize,
+    named: bool,
+) -> Result<(Vec<(String, String)>, usize), String> {
     let end = close_at(text, open, '{', '}')?;
     let mut fields = Vec::new();
     for part in split_top(&text[open + 1..end], ',') {
@@ -886,16 +895,22 @@ fn parse_named_fields(text: &str, open: usize) -> Result<(Vec<(String, String)>,
             continue;
         }
         if word_at(part, 0, "pub") {
-            let rest = part["pub".len()..].trim_start();
-            if rest.starts_with('(') {
-                return Err("mark the field `pub` or leave it private".to_string());
+            part = part["pub".len()..].trim_start();
+            if part.starts_with('(') {
+                if named {
+                    return Err("mark the field `pub` or leave it private".to_string());
+                }
+                part = part[close_at(part, 0, '(', ')')? + 1..].trim_start();
             }
-            part = rest;
         }
         let Some((name, ty)) = split_once_top(part, ':') else {
             return Err(format!("`{part}` needs a type, as in `x: f64`"));
         };
         let name = name.trim();
+        if !named {
+            fields.push((name.to_string(), ty.trim().to_string()));
+            continue;
+        }
         only_ascii(name)?;
         if name.is_empty()
             || !name
@@ -2418,6 +2433,15 @@ pub struct User { pub name: String, #[allow(dead_code)] #[doc = "years"] pub age
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_field_that_hex_does_not_see_has_any_name() {
+        // Attack round 41.
+        let fields = "länge: i64, pub(crate) to: Vec<(u8, u8)>, pub Groß: String";
+        let of = |mark: &str| scan(&format!("#[{mark}]\npub struct Halter {{ {fields} }}"));
+        assert!(of("opaque").unwrap().contains("pub opaque type halter"));
+        assert!(of("record").unwrap_err().contains("`länge` has letters"));
     }
 
     #[test]

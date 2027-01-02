@@ -4523,7 +4523,8 @@ pub fn move_away() -> i32 {
 fn tests_that_a_crate_ends_have_not_passed() {
     // Attack round 40: a crate that calls `exit(0)` in a test, as a parser of
     // arguments does after `--help`, ended the run with status 0 and no word,
-    // also when other tests had failed.
+    // also when other tests had failed. In round 41 it still did by `_exit`,
+    // and the input with which a crate ended the program was lost.
     runtime();
     let root = TempDir::new("native-test-exit");
     let app = root.path();
@@ -4534,6 +4535,25 @@ fn tests_that_a_crate_ends_have_not_passed() {
 #[hex_ffi::export]
 pub fn leave(status: i32) -> i32 {
     std::process::exit(status)
+}
+
+#[hex_ffi::export]
+pub fn quit(text: &str, status: i32) -> i64 {
+    extern "C" {
+        fn _exit(status: i32) -> !;
+    }
+    if text.len() > 4 {
+        unsafe { _exit(status) }
+    }
+    2
+}
+
+#[hex_ffi::export]
+pub fn fall(text: &str) -> i64 {
+    if text.len() > 4 {
+        std::process::abort()
+    }
+    2
 }
 "#,
     );
@@ -4549,16 +4569,95 @@ pub fn leave(status: i32) -> i32 {
             (
                 "src/a.test.hex",
                 "let testLeave = () => Test.equal(Native.leave(0i32), 1i32)\n\
-                 let testBad = () => Test.equal(1, 2)\n",
+                 let testQuit = () => Test.equal(Native.quit(\"longer\", 0i32), 2i64)\n\
+                 let testFive = () => Test.equal(Native.leave(5i32), 1i32)\n\
+                 let testBad = () => Test.equal(1, 2)\n\
+                 let testGood = () => Test.equal(1, 1)\n\
+                 let fuzzQuit = (s: string) => Test.equal(Native.quit(s, 0i32), 2i64)\n\
+                 let fuzzFall = (s: string) => Test.equal(Native.fall(s), 2i64)\n\
+                 let fuzzGood = (s: string) => Test.equal(s, s)\n",
             ),
         ],
     );
-    let (status, _, stderr) = hex_in(app, &["test"]);
-    assert_eq!(status, Some(1), "{stderr}");
-    assert!(stderr.contains("ended the program with `exit`"), "{stderr}");
-    let (status, _, stderr) = hex_in(app, &["test", "-run", "Bad"]);
-    assert_eq!(status, Some(1), "{stderr}");
-    assert!(!stderr.contains("`exit`"), "{stderr}");
+    let early = "ended before its tests were done";
+    for test in ["Leave", "Quit"] {
+        let (status, _, stderr) = hex_in(app, &["test", "-run", test]);
+        assert_eq!(status, Some(1), "{test}: {stderr}");
+        assert!(stderr.contains(early), "{test}: {stderr}");
+    }
+    let (status, _, stderr) = hex_in(app, &["test", "-run", "Five"]);
+    assert_eq!(status, Some(5), "{stderr}");
+    assert!(stderr.contains("with status 5 before"), "{stderr}");
+    for (test, ended) in [("Bad", 1), ("Good", 0)] {
+        let (status, _, stderr) = hex_in(app, &["test", "-run", test]);
+        assert_eq!(status, Some(ended), "{test}: {stderr}");
+        assert!(!stderr.contains("before"), "{test}: {stderr}");
+    }
+    for target in ["fuzzQuit", "fuzzFall", "fuzzGood"] {
+        let args = [
+            "test",
+            "-run",
+            target,
+            "-fuzz",
+            target,
+            "-fuzztime",
+            "5000x",
+        ];
+        let (status, _, stderr) = hex_in(app, &args);
+        let kept = std::fs::read_dir(app.join("src/testdata/fuzz").join(target));
+        if target == "fuzzGood" {
+            assert_eq!(status, Some(0), "{target}: {stderr}");
+            assert!(kept.is_err());
+            continue;
+        }
+        assert_eq!(status, Some(1), "{target}: {stderr}");
+        assert!(stderr.contains("kept as "), "{target}: {stderr}");
+        assert_eq!(kept.unwrap().count(), 1, "{target}");
+        // The input runs as a test from now on.
+        let (status, _, stderr) = hex_in(app, &["test", "-run", target]);
+        assert_eq!(status, Some(1), "{target}: {stderr}");
+    }
+}
+
+#[test]
+fn a_contract_has_the_types_of_a_crate_that_was_not_built_yet() {
+    // Attack round 41: `hex api` did not know `Native` before a first build,
+    // and read the old types after a change.
+    runtime();
+    let root = TempDir::new("native-api");
+    let app = root.path();
+    let crate_of = |field: &str| {
+        let point = format!(
+            "#[hex_ffi::record]\npub struct Point {{ pub x: f64, pub {field}: String }}\n\
+             #[hex_ffi::export]\npub fn at(p: Point) -> f64 {{ p.x }}\n"
+        );
+        write_native_crate(&app.join("native"), "native", &point);
+    };
+    crate_of("label");
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[
+            (
+                "src/Routes.hex",
+                "@deriving(Http.Route)\npub type t = | @Http.Route.get(\"/points\") List\n",
+            ),
+            (
+                "src/Api.hex",
+                "@deriving(Json, Http.Schema)\n\
+                 pub type point = {...Native.point, tag: string}\n\
+                 @deriving(Http.Contract)\n@routes(Routes.t)\n\
+                 pub type t = {list: array<point>}\n",
+            ),
+        ],
+    );
+    for field in ["label", "other"] {
+        crate_of(field);
+        let (status, stdout, stderr) = hex_in(app, &["api", "openapi"]);
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(stdout.contains(&format!("\"{field}\"")), "{stdout}");
+    }
 }
 
 #[test]

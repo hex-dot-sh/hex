@@ -15562,12 +15562,7 @@ dijawab D377 (`0.1.0-pre.1`).
      koneksi pertama. Kalau file itu sudah dipindah atau diganti file lain,
      panggilan yang butuh koneksi baru adalah error, bukan baris yang masuk ke
      file lain. Koneksi dan transaksi yang sudah membuka filenya terus
-     bekerja di file itu. Koneksi yang belum membuka file log-nya
-     (`journal_mode=wal`), dan setiap koneksi tanpa `wal`, dicek sebelum
-     dipakai, sebab SQLite mencari file di sebelah database dengan nama
-     lama. Transaksi yang filenya dipindah selesai di file itu, juga
-     `commit`-nya, dan jurnalnya dikosongkan, bukan dihapus dengan nama lama
-     (putaran 40: yang terhapus jurnal database lain).
+     bekerja di file itu. Cara menjaganya diganti oleh D500.
      Yang sempat dibuat, yaitu membuka koneksi baru dengan nama baru file
      itu, dibatalkan di putaran 40: SQLite menyimpan nama koneksi pertama
      untuk yang dipakai bersama, dan dengan dua nama ia menghapus file milik
@@ -15592,6 +15587,7 @@ dijawab D377 (`0.1.0-pre.1`).
   6. `hex test` gagal dengan pesan kalau crate Rust memanggil `exit` di tengah
      test (putaran 40). Dulu statusnya mengikuti `exit`, jadi `exit(0)`
      dianggap semua test lolos.
+     Caranya diganti oleh D500.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
 
 ## D499. Putaran serangan 40: profiler di macOS
@@ -15606,4 +15602,41 @@ dijawab D377 (`0.1.0-pre.1`).
   menahan satu thread sebentar (`thread_suspend`), membaca register dan
   stack-nya, lalu melepaskannya. Selama itu sampler tidak mengambil kunci apa
   pun. Di Linux tetap `SIGPROF`. Hasil dan biayanya sama dengan yang lama.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D500. Putaran serangan 41: file di sebelah database SQLite
+
+- **Pertanyaan:** tiga putaran berturut-turut (39, 40, 41) menemukan baris yang
+  hilang kalau folder database SQLite ditukar saat program jalan, setiap kali
+  di tempat yang belum diperiksa: koneksi tambahan, `commit`, database yang
+  di-`attach`, `pragma journal_mode`, folder yang menjadi link. Di mana
+  pemeriksaannya harus berada?
+- **Keputusan:**
+  1. Di bawah SQLite, bukan di setiap panggilan. SQLite mencari jurnal
+     (`-journal`) dan log (`-wal`, `-shm`) lewat nama database waktu dibuka.
+     Runtime berdiri di antara SQLite dan file (`sqlite_files.rs`): kalau
+     database dari koneksi itu sudah berpindah nama, file di sebelah nama lama
+     tidak dicari dan tidak dibuka. Panggilannya error,
+     `SQLITE_READONLY_DBMOVED`, kode SQLite sendiri untuk hal ini.
+  2. SQLite hanya menghapus file yang tadinya ia buka sendiri (`held.rs`).
+     Kalau nama itu sekarang milik file lain, file yang tadinya dibuka
+     dikosongkan; jurnal kosong sama artinya dengan tidak ada jurnal.
+  3. Ini berlaku untuk setiap database di satu koneksi, termasuk yang
+     di-`attach`, dan untuk koneksi milik crate Rust sesudah program memakai
+     `Sqlite` atau crate itu memakai SQLite milik program.
+  4. Kalau nama lama kembali ke file itu, koneksinya jalan lagi.
+  5. `hex test` menganggap test lolos hanya kalau program test sendiri bilang
+     semua test selesai, lewat file catatan (`note.rs`). Status 0 dari crate
+     yang memanggil `exit`, juga `_exit` atau beberapa `exit` sekaligus, tidak
+     cukup. File yang sama menyimpan input fuzz yang sedang jalan, jadi input
+     yang membuat program mati tersimpan di `testdata/fuzz`, tanpa disusutkan.
+  6. `hex dev` tidak membangun ulang untuk file crate yang ditulis lagi dengan
+     isi yang sama, seperti header buatan `build.rs`.
+  7. `hex test -fuzz` yang dihentikan dengan SIGTERM tidak meninggalkan
+     program test yang jalan terus.
+  8. Di `Fs.withMemory`, `bin/../conf/app.toml` adalah file `conf/app.toml`,
+     seperti di disk. Dulu `..` dibiarkan dan menjadi file lain (D162 tidak
+     menyebutnya).
+- **Di luar jaminan:** folder yang ditukar tepat selama satu pernyataan
+  berjalan, seperti di SQLite sendiri.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -229,15 +229,22 @@ impl Memory {
 }
 
 /// `path` as the memory file system names it, tidied without the disk
-/// (D162): no `.` parts, doubled `/` or `/` at the end. The root is `""`,
-/// or `"/"` for absolute paths. `..` is kept as it is.
+/// (D162): no `.` parts, doubled `/` or `/` at the end, and `..` takes the
+/// part before it away, whether that is there or not: there are no links here
+/// that it could mean (D500). The root is `""`, or `"/"` for absolute paths.
 pub(crate) fn key(path: &str) -> String {
-    let parts: Vec<&str> = path
-        .split('/')
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
+    let is_whole = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => _ = parts.pop(),
+            ".." if is_whole => {}
+            part => parts.push(part),
+        }
+    }
     let joined = parts.join("/");
-    if path.starts_with('/') {
+    if is_whole {
         format!("/{joined}")
     } else {
         joined
@@ -397,6 +404,25 @@ pub fn hex_fs_memory_texts(memory: &Arc<Memory>) -> Own<Array<Text>> {
 mod tests {
     use super::*;
     use crate::object::{live_objects, test_lock};
+
+    #[test]
+    fn a_path_in_memory_is_that_of_its_file() {
+        for (path, name) in [
+            ("a/b", "a/b"),
+            ("./a//b/", "a/b"),
+            ("bin/../a/b", "a/b"),
+            ("bin/x/../../a/./b", "a/b"),
+            ("../a/../b", "../b"),
+            ("../../a", "../../a"),
+            ("a/..", ""),
+            ("/a/../b", "/b"),
+            ("/../b", "/b"),
+            ("/a/..", "/"),
+            ("a/...", "a/..."),
+        ] {
+            assert_eq!(key(path), name, "{path}");
+        }
+    }
 
     #[test]
     fn reads_writes_and_reports() {

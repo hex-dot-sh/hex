@@ -12,6 +12,12 @@
 //! same file takes that one, so there are never more of them than there were
 //! readers at once.
 //!
+//! Here too SQLite deletes only files that it had open itself (D500). It
+//! closes the journal or the log of a database first and then deletes what
+//! has that name, which is a file of another database by then if the folder
+//! was replaced. Such a file is emptied in place of it: an empty journal says
+//! the same as none.
+//!
 //! Other systems lock by the open file, and nothing of this is needed.
 
 use std::io;
@@ -135,11 +141,13 @@ pub(crate) use unix::kept;
 
 #[cfg(unix)]
 pub(crate) mod unix {
+    use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::ffi::{c_char, c_int};
+    use std::ffi::{c_char, c_int, CStr, CString, OsStr};
     use std::fs::{File, Metadata};
     use std::io::{Seek, SeekFrom};
     use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -151,10 +159,16 @@ pub(crate) mod unix {
     #[derive(Default)]
     struct Watched {
         /// SQLite's descriptors.
-        open: HashMap<c_int, Id>,
+        open: HashMap<c_int, Opened>,
         files: HashMap<Id, Theirs>,
         /// How many files there are to be read again, in all of `files`.
         spare: usize,
+    }
+
+    struct Opened {
+        id: Id,
+        /// Its name, if it is one that stands beside a database.
+        beside: Option<CString>,
     }
 
     /// A file that SQLite has open.
@@ -235,8 +249,95 @@ pub(crate) mod unix {
         meta.is_file().then(|| (meta.dev(), meta.ino()))
     }
 
+    /// The file that has `name` now.
+    fn id_at(name: &CStr) -> Option<Id> {
+        let name = OsStr::from_bytes(name.to_bytes());
+        id(&std::fs::metadata(name).ok()?)
+    }
+
+    /// The memory that connections with a log share is in this one.
+    const SHARED: &[u8] = b"-shm";
+
+    /// What SQLite adds to the name of a database for its journal and its log.
+    const LOGS: [&[u8]; 2] = [b"-journal", b"-wal"];
+
+    fn is_beside(name: &CStr) -> bool {
+        let name = name.to_bytes();
+        name.ends_with(SHARED) || LOGS.iter().any(|end| name.ends_with(end))
+    }
+
+    thread_local! {
+        /// The journal or the log that SQLite closed last on this thread. It
+        /// comes back at once to delete it, if it wants that.
+        static LEFT: RefCell<Option<Left>> = const { RefCell::new(None) };
+        /// The name that SQLite deletes of a file it has open still, and
+        /// closes next.
+        static LEAVES: RefCell<Option<CString>> = const { RefCell::new(None) };
+    }
+
+    struct Left {
+        /// Open still if another file, or none, had its name when it was
+        /// closed, until SQLite opens, closes or deletes another.
+        file: Option<File>,
+        id: Id,
+        name: CString,
+    }
+
+    /// Nothing once the thread is at its end.
+    fn left() -> Option<Left> {
+        LEFT.try_with(RefCell::take).ok().flatten()
+    }
+
+    /// Whether this is the name of what SQLite closed last on this thread.
+    pub(crate) fn has_left(name: *const c_char) -> bool {
+        // SAFETY: a name that SQLite gives.
+        let name = unsafe { CStr::from_ptr(name) };
+        let is = |left: &RefCell<Option<Left>>| {
+            (left.borrow().as_ref()).is_some_and(|left| *left.name == *name)
+        };
+        LEFT.try_with(is).unwrap_or(false)
+    }
+
+    /// `unlink` for SQLite.
+    pub(crate) unsafe extern "C" fn unlink(path: *const c_char) -> c_int {
+        // SAFETY: a path that ends with a NUL.
+        let name = unsafe { CStr::from_ptr(path) };
+        if name.to_bytes().ends_with(SHARED) {
+            let is_open =
+                (all().open.values()).any(|theirs| theirs.beside.as_deref() == Some(name));
+            // By the name that the first of its connections had for it: that
+            // may be of another one's by now, and which one SQLite means is
+            // seen when it closes it, which it does next.
+            if is_open && LEAVES.try_with(|to| to.replace(Some(name.into()))).is_ok() {
+                return 0;
+            }
+        }
+        if let Some(left) = left().filter(|left| *left.name == *name) {
+            if id_at(name) != Some(left.id) {
+                // Before it is told as done: a journal that is there after a
+                // loss of power takes back what was told as kept.
+                let emptied = match &left.file {
+                    Some(file) => file.set_len(0).and_then(|()| file.sync_all()),
+                    // Its name went this very moment.
+                    None => Err(std::io::Error::from_raw_os_error(libc::EIO)),
+                };
+                drop(left);
+                return match emptied {
+                    Ok(()) => 0,
+                    Err(e) => {
+                        crate::system::set_errno(e.raw_os_error().unwrap_or(libc::EIO));
+                        -1
+                    }
+                };
+            }
+        }
+        // SAFETY: as above.
+        unsafe { libc::unlink(path) }
+    }
+
     /// `open` for SQLite.
     pub(crate) unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: c_int) -> c_int {
+        drop(left());
         // SAFETY: SQLite's own arguments, as `open` takes them.
         let fd = unsafe { libc::open(path, flags, mode as libc::c_uint) };
         if fd < 0 {
@@ -246,8 +347,11 @@ pub(crate) mod unix {
         let file = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
         // Before SQLite has the descriptor, and so before it takes a lock.
         if let Some(id) = file.metadata().ok().as_ref().and_then(id) {
+            // SAFETY: the path that `open` took.
+            let name = unsafe { CStr::from_ptr(path) };
+            let beside = is_beside(name).then(|| name.into());
             let mut all = all();
-            all.open.insert(fd, id);
+            all.open.insert(fd, Opened { id, beside });
             all.files.entry(id).or_default().times += 1;
         }
         fd
@@ -255,8 +359,34 @@ pub(crate) mod unix {
 
     /// `close` for SQLite, which has no lock left on the file then.
     pub(crate) unsafe extern "C" fn close_theirs(fd: c_int) -> c_int {
+        drop(left());
+        let beside = {
+            let mut all = all();
+            let theirs = all.open.get_mut(&fd);
+            theirs.and_then(|theirs| Some((theirs.id, theirs.beside.take()?)))
+        };
+        let mut left = None;
+        if let Some((id, name)) = beside {
+            if name.to_bytes().ends_with(SHARED) {
+                let deletes = LEAVES.try_with(RefCell::take).ok().flatten();
+                if let Some(name) = deletes.filter(|name| id_at(name) == Some(id)) {
+                    // SAFETY: a path that ends with a NUL.
+                    unsafe { libc::unlink(name.as_ptr()) };
+                }
+            } else {
+                let has_its_name = id_at(&name) == Some(id);
+                left = Some((
+                    has_its_name,
+                    Left {
+                        file: None,
+                        id,
+                        name,
+                    },
+                ));
+            }
+        }
         let mut all = all();
-        if let Some(id) = all.open.remove(&fd) {
+        if let Some(Opened { id, .. }) = all.open.remove(&fd) {
             let last = all.files.get_mut(&id).is_some_and(|theirs| {
                 theirs.times -= 1;
                 theirs.times == 0
@@ -265,6 +395,18 @@ pub(crate) mod unix {
                 // Closes them, before SQLite may open the file again.
                 let done = all.files.remove(&id).unwrap_or_default();
                 all.spare -= done.read.len();
+            }
+        }
+        if let Some((has_its_name, mut left)) = left {
+            if !has_its_name {
+                // SAFETY: the descriptor that SQLite gives away here. It has
+                // no locks on a journal or a log.
+                left.file = Some(unsafe { File::from_raw_fd(fd) });
+            }
+            // At the end of the thread this closes it.
+            let _ = LEFT.try_with(|to| to.replace(Some(left)));
+            if !has_its_name {
+                return 0;
             }
         }
         // SAFETY: SQLite's own descriptor. Last, for its `errno`.
@@ -383,7 +525,7 @@ mod tests {
         };
         // It waits for a reader of the pipe with the database open.
         std::thread::sleep(std::time::Duration::from_millis(100));
-        crate::sqlite_lock::watch_files();
+        crate::sqlite_files::watch();
         // Also when another test was first.
         unix::watch();
         let db = Connection::open(&path).unwrap();
@@ -403,7 +545,7 @@ mod tests {
     fn reading_a_database_leaves_its_locks() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         crate::sqlite_lock::install();
-        crate::sqlite_lock::watch_files();
+        crate::sqlite_files::watch();
         let dir = std::env::temp_dir().join(format!("hex-held-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

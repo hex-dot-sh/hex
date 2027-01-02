@@ -171,7 +171,7 @@ let database = (db: Native.database): t => {
 /**
 `connect(url)` opens the SQLite database at `url`, creating its file: `sqlite:app.db`, `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one in memory, as Turso's client takes them. Each connection checks foreign keys (`pragma foreign_keys = on`), so `references` and `on delete` hold as in Postgres (D181).
 
-Close the database before its file is moved or replaced by another one. Calls are errors after that, except those that have the file open still, which go on in it (D498).
+Close the database before its file is moved or replaced by another one. After that a call is an error (`SQLITE_READONLY_DBMOVED`) when it has to look for a file beside the database, and goes on in what it has open otherwise (D500).
 
 ## Examples
 

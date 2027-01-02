@@ -33,7 +33,8 @@ pub fn parse_benchtime(text: &str) -> Option<BenchTime> {
         return count
             .parse::<u64>()
             .ok()
-            .filter(|n| *n > 0)
+            // `Bench.loop` counts in an `int`.
+            .filter(|n| *n > 0 && i64::try_from(*n).is_ok())
             .map(BenchTime::Count);
     }
     let units = [

@@ -48,7 +48,7 @@ fn files_of(n: usize) -> *const c_char {
     /// The name of each crate's copy.
     static COPIES: [OnceLock<Option<CString>>; CRATES] = [const { OnceLock::new() }; CRATES];
     #[cfg(unix)]
-    crate::sqlite_lock::watch_files();
+    crate::sqlite_files::watch();
     // SAFETY: SQLite has a list of its file systems, which stay there.
     let system = unsafe { ffi::sqlite3_vfs_find(ptr::null()) };
     if system.is_null() {

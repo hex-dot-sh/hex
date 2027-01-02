@@ -113,7 +113,7 @@ let misplaced = (paths: array<string>): option<(string, string)> => {
 /**
 `withMemory(files, f)` runs `f` with `files`, path to text, as the file system of this task and the tasks it starts: every function of `Fs` and `File` but `embedText` and `embedBytes` uses them instead of the disk, and no other task sees them. It returns what `f` returns and the files as `f` left them.
 
-They act as files on the disk do, with the same errors, but for this: a file is written though the folder of its path is not there, and a folder that was not made with `mkdir` is there for as long as something is in it. A write that would make an open file larger than 1 GiB is an error, as one that is too large for the disk. Panics when `files` has a path inside another one, which cannot be a file and a folder.
+They act as files on the disk do, with the same errors, but for this: a file is written though the folder of its path is not there, a folder that was not made with `mkdir` is there for as long as something is in it, and `bin/..` in a path is the folder that `bin` would be in, also when there is no `bin`. A write that would make an open file larger than 1 GiB is an error, as one that is too large for the disk. Panics when `files` has a path inside another one, which cannot be a file and a folder.
 
 ## Examples
 

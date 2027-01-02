@@ -57,6 +57,7 @@ pub(crate) enum Step {
     Failed(Problem),
 }
 
+#[derive(Debug)]
 pub(crate) enum Problem {
     Io(io::Error),
     Tls(rustls::Error),

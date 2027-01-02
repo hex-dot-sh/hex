@@ -65,34 +65,6 @@ pub(crate) fn install() {
     });
 }
 
-/// Has SQLite open and close its files where the runtime sees it
-/// ([`crate::held`]); call it before a database is opened. Not in
-/// [`install`]: this makes SQLite ready, after which a crate can no longer
-/// set it up with `sqlite3_config`.
-pub(crate) fn watch_files() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        use crate::held::unix::{close_theirs, open, watch};
-        type Any = unsafe extern "C" fn();
-        type Open = unsafe extern "C" fn(*const std::ffi::c_char, c_int, c_int) -> c_int;
-        type Close = unsafe extern "C" fn(c_int) -> c_int;
-        // SAFETY: SQLite's file system for Unix, which stays, takes other
-        // functions in place of the system's by name, and calls each as what
-        // it is: these have the types of its own. No file is open yet.
-        unsafe {
-            let system = ffi::sqlite3_vfs_find(c"unix".as_ptr());
-            let set = system.as_ref().and_then(|system| system.xSetSystemCall);
-            if let Some(set) = set {
-                watch();
-                let open = std::mem::transmute::<Open, Any>(open);
-                set(system, c"open".as_ptr(), Some(open));
-                let close = std::mem::transmute::<Close, Any>(close_theirs);
-                set(system, c"close".as_ptr(), Some(close));
-            }
-        }
-    });
-}
-
 unsafe extern "C" fn nothing() -> c_int {
     ffi::SQLITE_OK
 }
