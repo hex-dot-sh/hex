@@ -15926,3 +15926,43 @@ dijawab D377 (`0.1.0-pre.1`).
   hanya selama databasenya masih di folder itu. Satu kali sudah cukup di semua
   percobaan (sampai 8 thread, 20.000 putaran).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D509. Putaran serangan 49: transaksi atas dua database yang foldernya hilang, dan hash `Map`
+
+- **Pertanyaan:** putaran ini tidak menemukan crash, kesalahan memori, nilai
+  yang salah tipe, hang, atau data hilang. Yang ditemukan:
+  1. File yang mengikat jurnal beberapa database (D507 poin 1) bisa hilang
+     bersama foldernya, misalnya saat folder seorang pelanggan dihapus di
+     tengah `commit` atas databasenya dan database bersama. D507 menjawab
+     error selama program berjalan: database bersama tidak bisa dibaca lagi
+     sampai program dimulai ulang, juga sesudah `Sqlite.connect` lagi. Satu
+     `fsync` folder yang gagal sesudah file itu dihapus berakibat sama.
+  2. `commit` atas dua database yang tidak pindah ditolak kalau jurnal yang
+     terakhir dilihat di thread itu milik database ketiga yang pindah.
+  3. Hash `Map` dan `HashSet` memakai kunci acak per proses (D49) hanya
+     sebagai nilai awal, dan pengali yang tetap. Kunci yang dipilih penyerang
+     tetap berkumpul, apa pun kunci acaknya: 65.536 angka butuh 335 langkah
+     per sisipan (terburuk 1.500; kunci acak 1,5), dan satu dari empat
+     pasangan perubahan pada teks memberi hash 64 bit yang persis sama.
+- **Keputusan:**
+  1. Runtime memegang file pengikat yang dibuat program ini sampai SQLite
+     menghapusnya. Kalau saat itu file tersebut tidak ada di tempatnya,
+     runtime mengosongkannya lewat pegangan itu; untuk SQLite file kosong sama
+     dengan tidak ada. Jadi `commit` berhasil di semua database, juga yang
+     foldernya pindah (transaksi yang sedang jalan selesai di file yang sudah
+     terbuka, D498), dan tetap begitu kalau foldernya kembali. Kalau `commit`
+     gagal sebelum itu, setiap database mengambil kembali bagiannya: untuk
+     SQLite filenya dijawab "ada" walau tidak ditemukan. File itu dihitung
+     sudah dihapus juga kalau hanya `fsync` foldernya yang gagal; transaksinya
+     lalu ada di semua database walau dijawab error, seperti di SQLite
+     sendiri. Pilihan lain, selalu mengambil kembali, meninggalkan setengah
+     transaksi kalau salah satu databasenya memakai `wal`: yang itu menyimpan
+     bagiannya lebih dulu.
+  2. Jurnal yang dilihat hanya dihitung kalau isinya memang menyebut file
+     pengikat itu.
+  3. Hash memakai tiga kunci acak: nilai awal, pengali tiap bagian, dan
+     pengali terakhir. Setiap langkah mengambil kedua paruh hasil kali 128 bit.
+     Untuk keluarga kunci yang sama paling banyak 1,54 langkah per sisipan.
+     `Map<int, ...>` sama cepatnya; kunci teks 120 huruf sekitar sepertiga lebih
+     cepat.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

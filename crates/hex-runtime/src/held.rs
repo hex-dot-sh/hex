@@ -157,7 +157,7 @@ pub(crate) mod unix {
     use std::io::{Seek, SeekFrom};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{FileExt, MetadataExt};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -228,6 +228,8 @@ pub(crate) mod unix {
         /// The name of the file that it did not get to write, and why: unless
         /// it may only read the file.
         static SHORT: Cell<Option<(usize, c_int)>> = const { Cell::new(None) };
+        /// The descriptor of the file that it gets now, whatever has the name.
+        static GIVEN: Cell<Option<c_int>> = const { Cell::new(None) };
     }
 
     /// The descriptor that SQLite looks at in `call`.
@@ -239,15 +241,31 @@ pub(crate) mod unix {
         LOOKED.take()
     }
 
-    /// Where SQLite has the name of the journal that it looked at just now, if
-    /// that is what it looked at last on this thread: as it does before it
-    /// reads in one which transaction that is of.
-    pub(crate) fn journal_looked_at() -> Option<usize> {
+    /// Where SQLite has the name of the journal that it reads now, if that is of
+    /// the transaction over several databases whose file has `name`. It asked
+    /// how large the journal is just before, on this thread; but it may ask for
+    /// such a file without a journal too, and then it looked at any other one
+    /// last (D509).
+    pub(crate) fn journal_that_names(name: &CStr) -> Option<usize> {
         let fd = LOOKED.get()?;
         let all = all();
         let file = all.open.get(&fd)?;
         let is_journal = matches!(file.what, Some(What::Log | What::Journal));
-        is_journal.then_some(file.beside).flatten()
+        let beside = is_journal.then_some(file.beside).flatten()?;
+        // SAFETY: SQLite has it open: it closes no file without `ALL`. Nor is
+        // it closed here.
+        let journal = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+        // The name, how long that is, a sum, and eight bytes that are the same
+        // in each journal.
+        let name = name.to_bytes();
+        let mut end = vec![0; name.len() + 16];
+        let from = journal
+            .metadata()
+            .ok()?
+            .len()
+            .checked_sub(end.len() as u64)?;
+        journal.read_exact_at(&mut end, from).ok()?;
+        end.starts_with(name).then_some(beside)
     }
 
     /// A file that SQLite has open, to ask later whether a name is still its.
@@ -326,17 +344,36 @@ pub(crate) mod unix {
     }
 
     /// `call`, in which SQLite opens a file that is `what`. With `beside` only
-    /// if it stands beside that database; also says whether it did not.
+    /// if it stands beside that database; also says whether it did not. It gets
+    /// `given` instead, if there is one.
     pub(crate) fn opening<T>(
         what: Option<What>,
         beside: Option<Mark>,
+        given: Option<&File>,
         call: impl FnOnce() -> T,
     ) -> (T, bool) {
-        let before = OPENS.replace(what);
+        let given = given.map(|file| file.as_raw_fd());
+        let before = (OPENS.replace(what), GIVEN.replace(given));
         SHORT.set(None);
         let done = only_beside(beside, call);
-        OPENS.set(before);
+        OPENS.set(before.0);
+        GIVEN.set(before.1);
         done
+    }
+
+    /// Another descriptor of a file that is open: none of the standard streams,
+    /// and not for the programs that this one starts.
+    fn duplicate(fd: c_int) -> c_int {
+        // SAFETY: it makes a new one, or says that there is no such file.
+        unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) }
+    }
+
+    /// The file that SQLite has open as `fd`, to keep when it closes that.
+    /// Never one with locks: they go when any descriptor of it is closed.
+    pub(crate) fn again(fd: c_int) -> Option<File> {
+        let fd = duplicate(fd);
+        // SAFETY: a new descriptor, which is only this file's.
+        (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
     }
 
     /// Whether SQLite took a file that it had open to read, in the [`opening`]
@@ -788,9 +825,10 @@ pub(crate) mod unix {
         // the standard streams.
         let fd = unsafe {
             let file = CStr::from_ptr(path);
-            match BESIDE.get().filter(|_| file != c"/dev/null") {
-                Some(database) => open_beside(database, file, flags, mode),
-                None => libc::open(path, flags, mode as libc::c_uint),
+            match (GIVEN.get(), BESIDE.get().filter(|_| file != c"/dev/null")) {
+                (Some(fd), _) => duplicate(fd),
+                (None, Some(database)) => open_beside(database, file, flags, mode),
+                (None, None) => libc::open(path, flags, mode as libc::c_uint),
             }
         };
         if fd < 0 {
