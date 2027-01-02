@@ -210,6 +210,8 @@ pub(crate) mod unix {
         Database,
         /// A journal or a log, on which there is never a lock.
         Log,
+        /// A journal that somebody left, as [`What::Log`].
+        Journal,
         /// The memory that connections with a log share.
         Shared,
     }
@@ -650,12 +652,16 @@ pub(crate) mod unix {
     }
 
     /// What SQLite closed is open still: it may get another name until it is to
-    /// be deleted, and is emptied then.
-    struct Left(File);
+    /// be deleted, and is emptied then, if it is of a transaction that ended.
+    struct Left {
+        file: File,
+        /// Whether it was there before the transaction.
+        was_there: bool,
+    }
 
     impl Left {
         fn is(&self, found: Option<Id>) -> bool {
-            found.is_some() && found == self.0.metadata().ok().as_ref().and_then(id)
+            found.is_some() && found == self.file.metadata().ok().as_ref().and_then(id)
         }
     }
 
@@ -700,7 +706,13 @@ pub(crate) mod unix {
         if left.is_none() && database.is_some_and(|database| !folder.has(database)) {
             return refuse();
         }
-        if let Some(Left(file)) = left.filter(|left| !left.is(found)) {
+        if let Some(Left { file, was_there }) = left.filter(|left| !left.is(found)) {
+            // It takes back what a program left that was killed, and may do
+            // so again: SQLite may have found wrongly that there is nothing to
+            // take back (D506).
+            if was_there {
+                return refuse();
+            }
             // Before it is told as done: a journal that is there after a loss
             // of power takes back what was told as kept.
             let emptied = file.set_len(0).and_then(|()| file.sync_all());
@@ -862,14 +874,16 @@ pub(crate) mod unix {
             }
         }
         if let Some(Opened {
-            what: Some(What::Log),
+            what: Some(what @ (What::Log | What::Journal)),
             beside: Some(at),
             ..
         }) = closed
         {
             // SAFETY: the descriptor that SQLite gives away here. It has no
             // locks on it, as it is a journal or a log.
-            let left = Left(unsafe { File::from_raw_fd(fd) });
+            let file = unsafe { File::from_raw_fd(fd) };
+            let was_there = what == What::Journal;
+            let left = Left { file, was_there };
             all.left.insert(at, left);
             return 0;
         }
@@ -934,7 +948,7 @@ pub(crate) mod unix {
     }
 
     #[cfg(test)]
-    fn between() {
+    pub(crate) fn between() {
         // A connection may be closed when the thread has ended.
         let _ = BETWEEN.try_with(|does| {
             if let Some(does) = does.borrow_mut().as_mut() {

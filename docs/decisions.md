@@ -15825,8 +15825,7 @@ dijawab D377 (`0.1.0-pre.1`).
 
 ## D506. Putaran serangan 47: gzip yang jahat, koneksi SQLite yang tinggal bisa membaca, dan nama di sertifikat
 
-- **Pertanyaan:** lima temuan penyerang runtime, satu dari penyerang jembatan,
-  dan satu test yang kadang gagal di CI:
+- **Pertanyaan:** temuan dua penyerang, dan satu test yang kadang gagal di CI:
   1. Kepala gzip dengan nama yang panjang dibaca dengan waktu kuadrat: isi
      1 MB butuh 142 detik, dan 64 MB kira-kira seminggu. `Http.fetch`
      membukanya sendiri, dan batas waktunya (`~timeout`) tidak berlaku saat isi
@@ -15837,12 +15836,19 @@ dijawab D377 (`0.1.0-pre.1`).
   3. `Tls.Socket.getPeerCertificate` memberi nama yang tidak ada di
      sertifikat, kalau salah satu namanya berisi baris baru atau koma.
   4. Pembacaan pendek dari database tanpa log oleh banyak tugas menjadi dua
-     sampai empat kali lebih lambat sejak D505.
+     sampai empat kali lebih lambat sejak D505, dan makin lambat kalau ribuan
+     database terbuka.
   5. `Compress.gunzip` tidak memeriksa checksum kepala gzip, `Fs.readDir` gagal
      untuk `/dev/fd`, dan `hex publish` menyarankan `hex build` untuk library,
      yang tidak bisa dibangun begitu.
   6. Di `hex dev`, halaman yang terhubung tepat sebelum programnya dicatat
      sudah jalan disuruh memuat ulang sekali lagi.
+  7. Sebuah program dimatikan di tengah `commit` atas dua database. Kalau saat
+     program berikutnya membuka salah satunya foldernya dipindah lalu
+     dikembalikan, SQLite tidak menemukan file yang mengikat kedua jurnal dan
+     mengira transaksinya sudah selesai. Runtime lalu mengosongkan jurnalnya
+     (D500 poin 2), dan separuh transaksi tinggal di database itu. SQLite
+     sendiri membiarkan jurnalnya.
 - **Keputusan:**
   1. Kepala gzip dibaca sekali jalan, dan checksumnya diperiksa seperti di
      Node. `Http.fetch` membuka isi per 64 KB dan memberi `TimedOut` begitu
@@ -15860,7 +15866,13 @@ dijawab D377 (`0.1.0-pre.1`).
      menyarankan `hex test` untuk paket tanpa `src/main.hex`.
   6. Halaman disuruh memuat ulang hanya kalau programnya lebih lama daripada
      yang sedang jalan.
+  7. Jurnal yang ditinggalkan program lain tidak pernah dikosongkan: kalau tidak
+     ada lagi di tempatnya, panggilannya error, dan jurnalnya dipakai saat
+     database dibuka lagi. File pengikat (`...-mj...`) dicari hanya selama
+     database yang membuatnya masih di tempatnya. Transaksi yang sedang jalan
+     tetap bisa selesai di file yang dipindah (D498).
 - **Biaya:** pembacaan pendek dari database tanpa log masih sekitar 20 % lebih
   lambat daripada sebelum D505 (satu panggilan `stat` lebih), dengan satu
-  maupun banyak thread. Dengan log tidak berubah.
+  maupun banyak thread, berapa pun database yang terbuka. Dengan log tidak
+  berubah.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
