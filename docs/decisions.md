@@ -16033,7 +16033,7 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
   Damaera
 
-## [2027-01-02] D521. Alokator objek kecil sendiri, dan worker yang mencari kerja
+## [2027-01-02] D521. Alokator objek kecil sendiri, dan worker yang dibangunkan satu per satu
 - **Konteks:** seribu binary trees paralel memakai sekitar 800 MB, karena
   semua task yang siap maju sedikit demi sedikit bersama dan semuanya
   memegang pohonnya. Alokasi objek kecil lewat mimalloc adalah bagian
@@ -16043,10 +16043,15 @@ dijawab D377 (`0.1.0-pre.1`).
     dan alokasi Rust tetap lewat mimalloc.
   - Fungsi yang tidak memanggil apa pun tidak lagi ikut menghitung giliran;
     pemanggilnya dan loop-nya tetap menghitung.
-  - Satu worker mencari kerja 20 mikrodetik sebelum tidur. Selama ada yang
-    mencari, task baru tidak membangunkan worker lain lewat kernel; yang
-    menemukan task membangunkan worker berikutnya kalau masih ada antrean,
-    seperti Go dan tokio.
+  - Beberapa task yang dibuat beruntun membangunkan satu worker, bukan satu
+    worker per task; yang menemukan task membangunkan worker berikutnya
+    kalau masih ada antrean, seperti Go dan tokio. Task yang dibangunkan dari
+    luar worker, misalnya oleh jaringan, tidak menunggu rantai itu: setiap
+    task membangunkan worker sendiri.
+  - Worker yang menganggur langsung tidur. Percobaan pertama mencari kerja
+    dulu selama 20 mikrodetik; di Linux dengan 4 core itu merebut CPU dari
+    Postgres di mesin yang sama, dan query per detik turun separuh (CI,
+    2027-01-02). Tanpa itu sejuta task kecil tetap sama cepat.
   - Stack task yang selesai dikembalikan ke sistem hanya kalau task-nya
     memakai lebih dari 64 KB teratas. Satu juta task kecil: CPU turun sekitar
     tiga kali.

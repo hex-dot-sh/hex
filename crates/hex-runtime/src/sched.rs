@@ -52,12 +52,14 @@
 //! that other workers see.
 //!
 //! Queueing and taking need no lock (T89). A worker with nothing to do
-//! first searches for [`SEARCH`], unless another one does, and then sleeps
-//! on a condition variable. A push wakes a sleeper only when no worker
-//! searches, and the woken one searches in turn: so many tasks queued one
-//! after the other wake one worker, not one each. The worker that stops
-//! searching because it found a task wakes the next one when more wait, as
-//! in Go and tokio.
+//! sleeps on a condition variable. It does not look again for a while first:
+//! that takes the core from who will give it something to do, such as a
+//! database on the same machine (D521). A push wakes a sleeper only when no
+//! worker searches, which a woken one does until it has a task: so many
+//! tasks queued one after the other wake one worker, not one each. The
+//! worker that stops searching because it found a task wakes the next one
+//! when more wait, as in Go and tokio. What a thread that is no worker
+//! wakes does not wait for that ([`Shared::inject_from_afar`]).
 //!
 //! No wake is lost: a push counts in `queued`, then looks at `searching`
 //! and `sleepers`; a searcher that gives up counts itself out of
@@ -112,11 +114,6 @@ const LONG: usize = 64;
 /// The most spare workers, and so the most long blocking calls in
 /// progress before a new call waits its turn.
 const CALLS: usize = if cfg!(feature = "loom") { 1 } else { 16 };
-
-/// How long a worker with nothing to do looks for a task before it sleeps, in
-/// nanoseconds: about what it costs to put a thread to sleep and wake it
-/// again.
-const SEARCH: u64 = 20_000;
 
 /// How long the monitor sleeps between two looks at first and after it
 /// put a spare to work, and at most, once it has had nothing to do for a
@@ -265,8 +262,7 @@ pub(crate) struct Shared {
     sleepers: AtomicUsize,
     /// Tasks not finished; [`run`] ends at zero.
     live: AtomicUsize,
-    /// Workers that look for a task, and the one a push has just woken to
-    /// do so.
+    /// Workers that a push has woken and that have found no task yet.
     searching: AtomicUsize,
     /// How many of `sleepers` a push has woken that have not run yet.
     sleep: Mutex<usize>,
@@ -471,6 +467,11 @@ impl Shared {
         if begins.is_err() {
             return;
         }
+        self.wake_searching();
+    }
+
+    /// Wakes a sleeping worker, if any, that `searching` counts already.
+    fn wake_searching(&self) {
         // Under the mutex, so a worker between counting itself and waiting
         // is waiting by the time this notifies.
         let mut woken = self.sleep.lock().unwrap_or_else(|e| e.into_inner());
@@ -496,39 +497,29 @@ impl Shared {
         }
     }
 
-    /// Whether a task was queued while this worker, which has nothing to
-    /// do, looked for one a little while. It is counted in `searching`
-    /// then, and already if it is `counted`.
-    fn search(&self, counted: bool) -> bool {
-        let (none, one) = (0, 1);
-        if !counted
-            && self
-                .searching
-                .compare_exchange(none, one, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-        {
-            return false;
-        }
-        let start = ticks();
-        while !self.stop.load(Ordering::Relaxed) {
-            if self.queued.load(Ordering::SeqCst) > 0 {
-                return true;
-            }
-            // A model only looks: time stands still in it.
-            if cfg!(feature = "loom") || ticks().saturating_sub(start) > SEARCH {
-                break;
-            }
-            for _ in 0..16 {
-                crate::sync::spin_loop();
-            }
-        }
-        self.searching.fetch_sub(1, Ordering::SeqCst);
-        false
-    }
-
     fn inject(&self, task: *mut Task) {
         self.injector.push(Queued(task));
         self.queued_one();
+    }
+
+    /// Queues a task that a thread which is no worker woke, such as the
+    /// reactor: each has a worker of its own look for it. One that wakes the
+    /// next would have the last of a few answers from a network wait for as
+    /// many wakes, one after the other, while other programs use the cores.
+    fn inject_from_afar(&self, task: *mut Task) {
+        self.injector.push(Queued(task));
+        // Zero when a worker took it before it was counted, or one of another
+        // thread, which then counts that one and looks here after.
+        let queued = (self.queued.fetch_add(1, Ordering::SeqCst)).wrapping_add(1);
+        self.looks.end_rest();
+        if self.sleepers.load(Ordering::SeqCst) == 0 {
+            if self.stuck.load(Ordering::Relaxed) > 0 {
+                self.looks.look_now();
+            }
+        } else if queued > self.searching.load(Ordering::SeqCst) {
+            self.searching.fetch_add(1, Ordering::SeqCst);
+            self.wake_searching();
+        }
     }
 
     /// Puts `task`, which was woken or let others run, behind those of
@@ -1094,7 +1085,7 @@ pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
     // SAFETY: as the caller promises; `run` keeps the scheduler alive while
     // tasks live.
     let shared = unsafe { &*runtime };
-    shared.inject(task);
+    shared.inject_from_afar(task);
 }
 
 /// For a task that switched back to park: gives whether it is parked now.
@@ -1149,11 +1140,10 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
     let outer = LOCAL.with(|local| local.replace(Some((Arc::as_ptr(shared), deques, index))));
     let mut order = Order::new();
     let slot = &shared.slots[index];
-    // Since this worker last had a task: whether it found none, whether it
-    // is counted in `searching`, and whether it has slept unwoken.
+    // Since this worker last had a task: whether it found none, and whether
+    // it is counted in `searching`.
     let mut idle = false;
     let mut searching = false;
-    let mut rested = false;
     // The blocking calls this worker has made.
     let mut calls = 0u64;
     // When it last gave back memory.
@@ -1176,13 +1166,10 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
                 collected = now;
                 crate::alloc::collect();
             }
-            // One that slept a while and was not woken does not search.
-            if (searching || !rested) && shared.search(searching) {
-                searching = true;
-            } else {
-                searching = shared.sleep();
-                rested = !searching;
+            if std::mem::take(&mut searching) {
+                shared.searching.fetch_sub(1, Ordering::SeqCst);
             }
+            searching = shared.sleep();
             // It may go round while a task is between a queue and its count.
             // One worker at a time in a model: two would let each other run,
             // and never the thread that has the task.
@@ -1195,7 +1182,6 @@ fn work(shared: &Arc<Shared>, deques: Deques, index: usize) {
         };
         if std::mem::take(&mut idle) {
             shared.stop_searching(std::mem::take(&mut searching));
-            rested = false;
         }
         // SAFETY: a queued task is runnable, and only this worker took it.
         let mut left = unsafe {

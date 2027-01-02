@@ -85,6 +85,12 @@ load 14 sampai 28:
 
   Yang terburuk didominasi mesin yang sibuk: tanpa task lain pun 13 ms.
 
+**Di Linux** (arm64, 4 core, VM di mesin yang sama), dibanding `main`:
+query Postgres 3–5% lebih sedikit, `/plaintext` dengan 64
+koneksi 264–286 lawan 258–278 ribu, dan sejuta task kecil sekitar 0,8 lawan
+4,5 detik. Ini sesudah worker yang menganggur tidak lagi berputar mencari
+kerja, yang di CI membuat Postgres separuh lebih lambat.
+
 **HTTP.** Permintaan per detik terlalu berderau untuk dibandingkan. Instruksi
 per permintaan stabil: `/plaintext` 64 → 53 ribu, `/json` 63 → 51 ribu,
 `/update` 89 → 67 ribu (Blood: 29 ribu untuk dua yang pertama). CPU per
