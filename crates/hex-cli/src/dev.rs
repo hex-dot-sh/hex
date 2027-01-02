@@ -351,7 +351,19 @@ fn page_connected(mut stream: TcpStream, state: &Mutex<ReloadState>) {
         let _ = stream.write_all(b"data: reload\n\n");
     }
     let _ = stream.set_read_timeout(None);
+    // Each page that was left had its descriptor until the next change, and at
+    // some 250 of them the files could not be read any more (D510).
+    state.pages.retain(|(_, page)| is_open(page));
     state.pages.push((build, stream));
+}
+
+/// Whether the browser still has the page of `stream`, which sends nothing after
+/// its request.
+fn is_open(stream: &TcpStream) -> bool {
+    let waits = |e: std::io::Error| e.kind() == std::io::ErrorKind::WouldBlock;
+    stream.set_nonblocking(true).is_ok()
+        && stream.peek(&mut [0]).map_or_else(waits, |n| n > 0)
+        && stream.set_nonblocking(false).is_ok()
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -653,6 +665,22 @@ mod tests {
         reload.started(3);
         told(&mut early);
         told(&mut page(2));
+    }
+
+    #[test]
+    fn a_page_that_was_left_is_not_kept() {
+        // Attack round 50: each had its descriptor until the next change, and at
+        // some 250 of them no change was seen any more.
+        let reload = Reload::start().unwrap();
+        for _ in 0..50 {
+            let mut page = TcpStream::connect(("127.0.0.1", reload.port)).unwrap();
+            page.write_all(b"GET /events?build=1 HTTP/1.1\r\nhost: x\r\n\r\n")
+                .unwrap();
+            page.read_exact(&mut vec![0; EVENTS_HEAD.len()]).unwrap();
+        }
+        // The last ones may not be over yet.
+        let pages = lock(&reload.state).pages.len();
+        assert!(pages < 10, "{pages}");
     }
 
     #[test]

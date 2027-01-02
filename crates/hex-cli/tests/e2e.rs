@@ -14565,6 +14565,14 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   try b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")
   let (msg, from) = try a->Dgram.receive
   Console.log(`${try msg->Bytes.toString} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
+  // Attack round 50 (D510): one for IPv4 got `::1`, and nothing came.
+  let named = Dgram.createSocket(Dgram.Udp4)
+  try named->Dgram.bind(~port=0, ~address="localhost")
+  try b->Dgram.send(Bytes.fromString("there"), ~port=named->Dgram.address.port, ~address="localhost")
+  let (msg, from) = try named->Dgram.receive
+  Console.log(`${try msg->Bytes.toString} ${named->Dgram.address.family} ${from.family}`)
+  let other = Dgram.createSocket(Dgram.Udp4)
+  Console.log(other->Dgram.bind(~port=0, ~address="::1")->Result.isError)
   switch a->Dgram.bind(~port=0) {
   | Ok() => Console.log("bound twice")
   | Error(e) => Console.log(Net.code(e))
@@ -14601,6 +14609,8 @@ true
 ENOTFOUND getaddrinfo ENOTFOUND no such host
 0
 ping 127.0.0.1 4 4 true
+there 4 4
+true
 ERR_SOCKET_ALREADY_BOUND
 read ETIMEDOUT 127.0.0.1:PORT
 Error(Timeout)
@@ -14685,6 +14695,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let port = tcp->Net.Server.address.port
   let udp = Dgram.createSocket(Dgram.Udp4)
   try udp->Dgram.bind(~port, ~address="127.0.0.1")
+  // Attack round 50 (D510): the answer of another address with the same port
+  // was taken. macOS has no second one here.
+  let other = Dgram.createSocket(Dgram.Udp4)
+  let _ = other->Dgram.bind(~port, ~address="127.0.0.2")
   let absent = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address.port
   let servers = [`127.0.0.1:${absent}`, `127.0.0.1:${port}`]
   let _ = Task.scope(s => {
@@ -14692,7 +14706,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
       while true {
         switch udp->Dgram.receive {
         | Ok((asked, from)) => {
-          let _ = udp->Dgram.send(answer(asked, false), ~port=from.port, ~address=from.address)
+          let said = answer(asked, false)
+          if Bytes.slice(asked, 13, 18) == Bytes.fromString("other") {
+            if other->Dgram.address.port == port {
+              let mut false_ = said
+              false_->Bytes.writeUInt8(Bytes.length(said) - 1, 9)
+              let _ = other->Dgram.send(false_, ~port=from.port, ~address=from.address)
+            }
+            Task.sleep(~ms=50)
+          }
+          let _ = udp->Dgram.send(said, ~port=from.port, ~address=from.address)
           if Bytes.slice(asked, 13, 17) == Bytes.fromString("last") { break }
         }
         | Error(_) => break
@@ -14737,6 +14760,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     for ip in ["::ffff:192.0.2.1", "fe80::1%en0", "1:::2", "1:2:3:4:5:6:7::8", "01.2.3.4"] {
       Console.log(Dns.reverse(ip, ~servers)->shown)
     }
+    Console.log(Dns.resolve4("other.test", ~servers)->shown)
     Console.log(Dns.resolve4("last.test", ~servers)->shown)
   })
   Console.log(Dns.getServers()->Array.length > 0)
@@ -14772,6 +14796,7 @@ queryA EBADRESP fewer.test
 getHostByAddr EINVAL 1:::2
 getHostByAddr EINVAL 1:2:3:4:5:6:7::8
 getHostByAddr EINVAL 01.2.3.4
+[\"1.2.3.4\", \"5.6.7.8\"]
 [\"1.2.3.4\", \"5.6.7.8\"]
 true
 "

@@ -116,9 +116,12 @@ pub fn hex_hash_f32(value: f32) -> i64 {
 }
 
 /// Mixes `next` into `acc`. The sign bit is left for [`hex_hash_finish`].
+///
+/// Turned, as both may be the hash of the same number: of a constructor and of
+/// its first field. They took each other away, whatever the keys were (D510).
 #[abi]
 pub fn hex_hash_mix(acc: i64, next: i64) -> i64 {
-    keys().mix(acc as u64, next as u64) as i64
+    keys().mix((acc as u64).rotate_left(23), next as u64) as i64
 }
 
 #[abi]
@@ -208,6 +211,26 @@ mod tests {
             }
         }
         assert_eq!(hashes.len(), strings);
+    }
+
+    #[test]
+    fn a_constructor_and_its_field_do_not_take_each_other_away() {
+        // Attack round 50: `Ok(0)` and `Error(1)` had the hash 0, whatever the
+        // keys were, as both parts were the hash of one number. Of an array of
+        // such values each form had the same one.
+        let of = |tag: i64, field: i64| hex_hash_mix(hex_hash_i64(tag), hex_hash_i64(field));
+        let mut hashes = std::collections::HashSet::new();
+        for forms in 0..1_u32 << 12 {
+            let items = (0..12).map(|i| i64::from(forms >> i & 1)).map(|i| of(i, i));
+            hashes.insert(items.fold(hex_hash_i64(12), hex_hash_mix));
+        }
+        for tag in 0..64 {
+            for field in 0..64 {
+                hashes.insert(of(tag, field));
+            }
+        }
+        assert_eq!(hashes.len(), (1 << 12) + 64 * 64);
+        assert!(!hashes.contains(&0));
     }
 
     #[test]

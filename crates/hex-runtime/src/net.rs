@@ -1056,10 +1056,12 @@ pub fn hex_dgram_bind(socket: &Arc<Datagram>, host: &str, port: i64) {
     let addr = if host.is_empty() {
         socket.any(port)
     } else {
-        let Some(addrs) = resolve(host, port, None) else {
+        // Attack round 50 (D510): a socket for IPv4 bound to `localhost` got
+        // the address for IPv6, and nothing that was sent to it came.
+        let Some(addr) = socket.target(host, port) else {
             return;
         };
-        addrs[0]
+        addr
     };
     if socket.bind(addr, "bind").is_some() {
         // It waits for what others send, as a server does.

@@ -154,6 +154,7 @@ pub(crate) mod unix {
     use std::collections::HashMap;
     use std::ffi::{c_char, c_int, CStr, CString, OsStr};
     use std::fs::{File, Metadata};
+    use std::hash::Hasher;
     use std::io::{Seek, SeekFrom};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
@@ -173,6 +174,9 @@ pub(crate) mod unix {
         /// where it has their names. Until their connection is closed.
         left: HashMap<usize, Left>,
         files: HashMap<Id, Theirs>,
+        /// The files of transactions over several databases that SQLite made here
+        /// and has not deleted, by what [`place_of`] gives for their names.
+        ties: HashMap<u64, Tie>,
         /// How many files there are to be read again, in all of `files`.
         spare: usize,
         /// How many of `open` have a number made up for SQLite.
@@ -228,8 +232,6 @@ pub(crate) mod unix {
         /// The name of the file that it did not get to write, and why: unless
         /// it may only read the file.
         static SHORT: Cell<Option<(usize, c_int)>> = const { Cell::new(None) };
-        /// The descriptor of the file that it gets now, whatever has the name.
-        static GIVEN: Cell<Option<c_int>> = const { Cell::new(None) };
     }
 
     /// The descriptor that SQLite looks at in `call`.
@@ -249,23 +251,230 @@ pub(crate) mod unix {
     pub(crate) fn journal_that_names(name: &CStr) -> Option<usize> {
         let fd = LOOKED.get()?;
         let all = all();
-        let file = all.open.get(&fd)?;
-        let is_journal = matches!(file.what, Some(What::Log | What::Journal));
-        let beside = is_journal.then_some(file.beside).flatten()?;
-        // SAFETY: SQLite has it open: it closes no file without `ALL`. Nor is
-        // it closed here.
-        let journal = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
-        // The name, how long that is, a sum, and eight bytes that are the same
-        // in each journal.
+        let file = all.open.get(&fd).filter(|file| file.is_journal())?;
+        (tie_of(&borrowed(fd)).as_deref() == Some(name)).then_some(file.beside)?
+    }
+
+    /// The file with which SQLite ends a transaction over several databases:
+    /// each journal ends with its name, and once it is deleted they are of a
+    /// transaction that all have in their files.
+    struct Tie {
+        name: Box<CStr>,
+        /// The file itself, once SQLite has closed it.
+        file: Option<File>,
+        /// Whether the transaction failed, and a journal may have the name still.
+        has_failed: bool,
+    }
+
+    impl Tie {
+        /// Takes the name off the journals of `tied` that have it, and deletes
+        /// the file then. Whether nothing is left to do: not if the disk does
+        /// not take that, and `closing` is not one of them.
+        fn is_over(&mut self, tied: &[(c_int, CString)], closing: Option<c_int>) -> bool {
+            if !self.has_failed {
+                return false;
+            }
+            let (mut is_over, mut is_needed) = (true, false);
+            for (fd, _) in tied.iter().filter(|(_, of)| **of == *self.name) {
+                match untie(&borrowed(*fd), &self.name) {
+                    Ok(is_on_disk) => is_needed |= !is_on_disk,
+                    Err(_) => {
+                        is_needed = true;
+                        is_over &= closing == Some(*fd);
+                    }
+                }
+            }
+            if !is_needed {
+                self.delete();
+            }
+            is_over
+        }
+
+        /// Deletes the file, also in a folder that moved. It may fail: nobody
+        /// needs the file any more.
+        fn delete(&self) {
+            let Some(file) = &self.file else { return };
+            let is = file.metadata().ok().as_ref().and_then(id);
+            let delete = |name: &CStr| {
+                let folder = Folder::of(name);
+                // SAFETY: a folder that is open, and a name that ends with a NUL.
+                is.is_some()
+                    && folder.look(&folder.file) == is
+                    && unsafe { libc::unlinkat(folder.at(), folder.file.as_ptr(), 0) } == 0
+            };
+            let _ = delete(&self.name) || name_now(file).is_some_and(|name| delete(&name));
+        }
+    }
+
+    /// The name that the system has for `file` now, if it says.
+    fn name_now(file: &File) -> Option<CString> {
+        #[cfg(target_vendor = "apple")]
+        {
+            let mut name = [0_u8; libc::PATH_MAX as usize];
+            // SAFETY: an open file, and as much room as the system asks for.
+            let code = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, name.as_mut_ptr()) };
+            let name = (code == 0).then(|| CStr::from_bytes_until_nul(&name).ok())??;
+            Some(name.into())
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+            let name = std::fs::read_link(link).ok()?;
+            CString::new(name.into_os_string().into_encoded_bytes()).ok()
+        }
+    }
+
+    /// What a journal has at its end that is of such a transaction: the name,
+    /// how long that is, a sum, and these. Before the name stands a number.
+    const MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+
+    /// The name of the file that `journal` is tied to.
+    fn tie_of(journal: &File) -> Option<CString> {
+        let size = journal.metadata().ok()?.len();
+        let mut end = [0; 16];
+        let at = size.checked_sub(16)?;
+        journal.read_exact_at(&mut end, at).ok()?;
+        let long = u32::from_be_bytes([end[0], end[1], end[2], end[3]]);
+        // No system has longer ones.
+        if end[8..] != MAGIC || long > 1 << 16 {
+            return None;
+        }
+        let mut name = vec![0; long as usize];
+        let at = at.checked_sub(u64::from(long))?;
+        journal.read_exact_at(&mut name, at).ok()?;
+        CString::new(name).ok()
+    }
+
+    /// Takes `name` off `journal`, which SQLite then plays back whether that
+    /// file is there or not. Also says whether that is on the disk.
+    fn untie(journal: &File, name: &CStr) -> std::io::Result<bool> {
+        let size = journal.metadata()?.len();
+        let long = 20 + name.to_bytes().len() as u64;
+        journal.set_len(size.saturating_sub(long))?;
+        Ok(journal.sync_all().is_ok())
+    }
+
+    /// The file that SQLite has open as `fd`, which this does not close. Only
+    /// with `ALL` held, without which SQLite closes none.
+    fn borrowed(fd: c_int) -> std::mem::ManuallyDrop<File> {
+        // SAFETY: open, as above, and not closed here.
+        std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) })
+    }
+
+    impl Opened {
+        fn is_journal(&self) -> bool {
+            matches!(self.what, Some(What::Log | What::Journal))
+        }
+    }
+
+    impl Watched {
+        /// Takes the names of transactions that failed off their journals, and
+        /// lets go of them. `closing` is a file that SQLite closes now.
+        fn unties(&mut self, closing: Option<c_int>) {
+            if !self.ties.values().any(|tie| tie.has_failed) {
+                return;
+            }
+            let journals = self.open.iter().filter(|(_, file)| file.is_journal());
+            let tied = journals.filter_map(|(fd, _)| Some((*fd, tie_of(&borrowed(*fd))?)));
+            let tied: Vec<_> = tied.collect();
+            self.ties.retain(|_, tie| !tie.is_over(&tied, closing));
+        }
+    }
+
+    thread_local! {
+        /// The file that SQLite made on this thread to end a transaction over
+        /// several databases with, as long as it has that open.
+        static MADE: Cell<Option<(c_int, u64)>> = const { Cell::new(None) };
+        /// That file, when SQLite has closed it, and deletes it next.
+        static ENDS: Cell<Option<u64>> = const { Cell::new(None) };
+        /// That of the last one that failed.
+        static FAILED: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// Where [`Watched::ties`] has the file with `name`, if that may be one:
+    /// `app.db-mj012345978` beside `app.db`.
+    fn place_of(name: &CStr) -> Option<u64> {
         let name = name.to_bytes();
-        let mut end = vec![0; name.len() + 16];
-        let from = journal
-            .metadata()
-            .ok()?
-            .len()
-            .checked_sub(end.len() as u64)?;
-        journal.read_exact_at(&mut end, from).ok()?;
-        end.starts_with(name).then_some(beside)
+        let is_one = name.len() > 12 && name[name.len() - 12..].starts_with(b"-mj");
+        is_one.then(|| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            hasher.write(name);
+            hasher.finish()
+        })
+    }
+
+    /// SQLite made `name` as `fd` to end a transaction over several databases.
+    pub(crate) fn ties(name: &CStr, fd: c_int) {
+        gives_up();
+        let Some(at) = place_of(name) else { return };
+        let tie = Tie {
+            name: name.into(),
+            file: None,
+            has_failed: false,
+        };
+        all().ties.insert(at, tie);
+        MADE.set(Some((fd, at)));
+    }
+
+    /// SQLite does something else on this thread than to delete the file that
+    /// was to end its transaction over several databases: that failed, and each
+    /// of them takes its part back next. It does so from here on whatever
+    /// becomes of that file, its folder and the program. SQLite itself deletes
+    /// the file after the first one if it does not find the journals of the
+    /// others, as in a folder that moved; then the next one who opened such a
+    /// database took its journal for one of a transaction that was kept (D510).
+    pub(crate) fn gives_up() {
+        let Some(at) = ENDS.take() else { return };
+        FAILED.set(Some(at));
+        let mut all = all();
+        if let Some(tie) = all.ties.get_mut(&at) {
+            tie.has_failed = true;
+        }
+        all.unties(None);
+    }
+
+    /// Whether `name` is of a transaction over several databases that failed,
+    /// and that this thread takes back.
+    pub(crate) fn has_failed(name: &CStr) -> bool {
+        FAILED.get().is_some_and(|at| place_of(name) == Some(at))
+    }
+
+    /// Whether `name` is of a transaction over several databases that began
+    /// here and did not come to its end.
+    pub(crate) fn is_tie(name: &CStr) -> bool {
+        has_failed(name) || place_of(name).is_some_and(|at| all().ties.contains_key(&at))
+    }
+
+    /// SQLite asked to delete `name`, which `is_deleted` or not there: if this
+    /// ends a transaction over several databases, all of them have it in their
+    /// files. It ends all the same when the file is not there, as its folder is
+    /// elsewhere or gone: an empty one is none for SQLite, also when the folder
+    /// is back (D509). Whether that is done.
+    pub(crate) fn ends(name: &CStr, is_deleted: bool) -> bool {
+        let Some(at) = ENDS.get().filter(|at| place_of(name) == Some(*at)) else {
+            return is_deleted;
+        };
+        let Some(tie) = all().ties.remove(&at) else {
+            return is_deleted;
+        };
+        let empty = |file: &File| file.set_len(0).and_then(|()| file.sync_all()).is_ok();
+        let is_emptied = !is_deleted && tie.file.as_ref().is_some_and(empty);
+        if is_emptied {
+            tie.delete();
+        }
+        let is_done = is_deleted || is_emptied;
+        if is_done {
+            ENDS.set(None);
+        } else {
+            all().ties.insert(at, tie);
+        }
+        is_done
+    }
+
+    /// Whether a transaction over databases in `folder` has no end yet.
+    #[cfg(test)]
+    pub(crate) fn has_ties(folder: &[u8]) -> bool {
+        (all().ties.values()).any(|tie| tie.name.to_bytes().starts_with(folder))
     }
 
     /// A file that SQLite has open, to ask later whether a name is still its.
@@ -344,36 +553,17 @@ pub(crate) mod unix {
     }
 
     /// `call`, in which SQLite opens a file that is `what`. With `beside` only
-    /// if it stands beside that database; also says whether it did not. It gets
-    /// `given` instead, if there is one.
+    /// if it stands beside that database; also says whether it did not.
     pub(crate) fn opening<T>(
         what: Option<What>,
         beside: Option<Mark>,
-        given: Option<&File>,
         call: impl FnOnce() -> T,
     ) -> (T, bool) {
-        let given = given.map(|file| file.as_raw_fd());
-        let before = (OPENS.replace(what), GIVEN.replace(given));
+        let before = OPENS.replace(what);
         SHORT.set(None);
         let done = only_beside(beside, call);
-        OPENS.set(before.0);
-        GIVEN.set(before.1);
+        OPENS.set(before);
         done
-    }
-
-    /// Another descriptor of a file that is open: none of the standard streams,
-    /// and not for the programs that this one starts.
-    fn duplicate(fd: c_int) -> c_int {
-        // SAFETY: it makes a new one, or says that there is no such file.
-        unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) }
-    }
-
-    /// The file that SQLite has open as `fd`, to keep when it closes that.
-    /// Never one with locks: they go when any descriptor of it is closed.
-    pub(crate) fn again(fd: c_int) -> Option<File> {
-        let fd = duplicate(fd);
-        // SAFETY: a new descriptor, which is only this file's.
-        (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
     }
 
     /// Whether SQLite took a file that it had open to read, in the [`opening`]
@@ -825,10 +1015,9 @@ pub(crate) mod unix {
         // the standard streams.
         let fd = unsafe {
             let file = CStr::from_ptr(path);
-            match (GIVEN.get(), BESIDE.get().filter(|_| file != c"/dev/null")) {
-                (Some(fd), _) => duplicate(fd),
-                (None, Some(database)) => open_beside(database, file, flags, mode),
-                (None, None) => libc::open(path, flags, mode as libc::c_uint),
+            match BESIDE.get().filter(|_| file != c"/dev/null") {
+                Some(database) => open_beside(database, file, flags, mode),
+                None => libc::open(path, flags, mode as libc::c_uint),
             }
         };
         if fd < 0 {
@@ -874,6 +1063,8 @@ pub(crate) mod unix {
     /// `fstat` for SQLite.
     pub(crate) unsafe extern "C" fn fstat(fd: c_int, to: *mut libc::stat) -> c_int {
         LOOKED.set(Some(fd));
+        // How large the first journal is, which it is about to play back.
+        gives_up();
         // SAFETY: SQLite's own arguments, and what the system wrote there.
         unsafe {
             let code = libc::fstat(fd, to);
@@ -927,6 +1118,7 @@ pub(crate) mod unix {
     pub(crate) unsafe extern "C" fn close_theirs(fd: c_int) -> c_int {
         let mut all = all();
         all.look_again();
+        all.unties(Some(fd));
         let closed = all.open.remove(&fd);
         if let Some(Opened { id, told, .. }) = closed {
             all.made_up -= usize::from(told.is_some());
@@ -948,6 +1140,15 @@ pub(crate) mod unix {
             let left = Left { file, was_there };
             all.left.insert(at, left);
             return 0;
+        }
+        if let Some((_, at)) = MADE.get().filter(|(made, _)| *made == fd) {
+            MADE.set(None);
+            if let Some(tie) = all.ties.get_mut(&at) {
+                // SAFETY: as above.
+                tie.file = Some(unsafe { File::from_raw_fd(fd) });
+                ENDS.set(Some(at));
+                return 0;
+            }
         }
         // SAFETY: SQLite's own descriptor. Last, for its `errno`, and with the
         // lock held: the next file that is opened may have the same one.

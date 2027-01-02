@@ -18,7 +18,6 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
-use std::fs::File;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 
 use rusqlite::ffi::{self, sqlite3_file, sqlite3_filename, sqlite3_io_methods, sqlite3_vfs};
@@ -207,10 +206,6 @@ struct All {
     /// them: it has both as long as it has the file open, and gives these very
     /// texts to the functions here.
     beside: HashMap<usize, Beside>,
-    /// The files of transactions over several databases that SQLite made here
-    /// and has not deleted, by their names: these did not come to their end.
-    /// Without the file if there was no descriptor left for it.
-    ties: HashMap<Box<CStr>, Option<Arc<File>>>,
     /// SQLite's own functions for a database, each time with what that gets
     /// here: the same, but for four of them.
     tables: Vec<(&'static sqlite3_io_methods, &'static sqlite3_io_methods)>,
@@ -325,17 +320,6 @@ fn is_known(name: *const c_char) -> bool {
     all().beside.contains_key(&name.addr())
 }
 
-/// The file with `name` if that is of a transaction over several databases that
-/// began here and did not come to its end, as in `All::ties`.
-fn tie(name: *const c_char) -> Option<Option<Arc<File>>> {
-    let ties = &all().ties;
-    if ties.is_empty() {
-        return None;
-    }
-    // SAFETY: a name that SQLite gives.
-    ties.get(unsafe { CStr::from_ptr(name) }).cloned()
-}
-
 fn theirs() -> &'static Theirs {
     THEIRS.get().expect("set before the functions here are")
 }
@@ -361,13 +345,19 @@ unsafe extern "C" fn open_beside(
     let database = database.flatten();
     // What has a name that nobody takes away again is not remembered.
     let what = what.filter(|what| !is_log(what) || is_known(name));
-    // After it took back a transaction over several databases it reads which ones
-    // that is of, and deletes the file when it was the last of them (D509).
-    let reads_tie = !changes && flags & ffi::SQLITE_OPEN_SUPER_JOURNAL != 0;
-    let tie = reads_tie.then(|| tie(name)).flatten().flatten();
+    let is_super = flags & ffi::SQLITE_OPEN_SUPER_JOURNAL != 0;
+    // A journal in memory, as that of the connection's own tables, has the name
+    // still of the file of a transaction that failed: that names no others.
+    // SAFETY: a name that SQLite gives.
+    let is_of_failed = is_super && !changes && held::has_failed(unsafe { CStr::from_ptr(name) });
+    let at = if is_of_failed {
+        c"/dev/null".as_ptr()
+    } else {
+        name
+    };
     // SAFETY: SQLite's own arguments, for its own function.
-    let (code, has_moved) = held::opening(what, database, tie.as_deref(), || unsafe {
-        (theirs().open)(system, name, file, flags, opened)
+    let (code, has_moved) = held::opening(what, database, || unsafe {
+        (theirs().open)(system, at, file, flags, opened)
     });
     if has_moved {
         // SAFETY: room for a file, which SQLite then knows is not open.
@@ -386,11 +376,12 @@ unsafe extern "C" fn open_beside(
         }
         return ffi::SQLITE_CANTOPEN;
     }
-    if code == ffi::SQLITE_OK && flags & ffi::SQLITE_OPEN_SUPER_JOURNAL != 0 && changes {
+    if code == ffi::SQLITE_OK && is_super && changes {
         // SAFETY: the name of a file that SQLite has just opened.
         let name = unsafe { CStr::from_ptr(name) };
-        let made = descriptor(file).and_then(held::again).map(Arc::new);
-        all().ties.insert(name.into(), made);
+        if let Some(fd) = descriptor(file) {
+            held::ties(name, fd);
+        }
         #[cfg(test)]
         held::between();
     }
@@ -496,6 +487,7 @@ unsafe extern "C" fn close_main(file: *mut sqlite3_file) -> c_int {
     let theirs = match closed {
         Some((main, free)) => {
             held::forget(&free);
+            held::gives_up();
             Some(main.theirs)
         }
         None => by_table(file),
@@ -564,7 +556,7 @@ unsafe extern "C" fn share(
         }
         let beside = first.as_ref().and_then(|at| at.file);
         let map = || map(file, region, size, extend, at);
-        let (code, has_moved) = held::opening(Some(What::Shared), beside, None, map);
+        let (code, has_moved) = held::opening(Some(What::Shared), beside, map);
         if has_moved {
             return ffi::SQLITE_CANTOPEN;
         }
@@ -597,30 +589,25 @@ unsafe extern "C" fn delete_beside(
     name: *const c_char,
     sync: c_int,
 ) -> c_int {
+    // SAFETY: a name that SQLite gives.
+    let text = unsafe { CStr::from_ptr(name) };
+    // It would do so after the first journal that it played back.
+    if held::has_failed(text) {
+        return ffi::SQLITE_OK;
+    }
     // SAFETY: SQLite's own arguments, for its own function.
     let delete = || unsafe { (theirs().delete)(system, name, sync) };
     let (code, has_moved) = held::only_beside(whose(name, true).and_then(|at| at.file), delete);
     if has_moved {
         return MOVED;
     }
-    let Some(tie) = tie(name) else {
-        return code;
-    };
-    // With this file a transaction over several databases ends, which all of
-    // them have in their files then. If its folder is elsewhere or gone, it
-    // ends all the same: an empty one is none for SQLite, also when the folder
-    // is back (D509).
-    let empty = |file: Arc<File>| file.set_len(0).and_then(|()| file.sync_all()).is_ok();
-    let code = match code {
-        ffi::SQLITE_IOERR_DELETE_NOENT if tie.is_some_and(empty) => ffi::SQLITE_OK,
-        code => code,
-    };
     // Also if the folder could not be written to the disk after it.
-    if matches!(code, ffi::SQLITE_OK | ffi::SQLITE_IOERR_DIR_FSYNC) {
-        // SAFETY: as above.
-        all().ties.remove(unsafe { CStr::from_ptr(name) });
+    let is_deleted = matches!(code, ffi::SQLITE_OK | ffi::SQLITE_IOERR_DIR_FSYNC);
+    let was_there = code != ffi::SQLITE_IOERR_DELETE_NOENT;
+    match (is_deleted || !was_there) && held::ends(text, is_deleted) {
+        true if !was_there => ffi::SQLITE_OK,
+        _ => code,
     }
-    code
 }
 
 /// `xAccess` for SQLite. Each time it reads a database without a log, it
@@ -629,8 +616,8 @@ unsafe extern "C" fn delete_beside(
 /// looks for a log right after that, and then opens it or deletes it.
 ///
 /// The file of a transaction over several databases that began here is there
-/// until SQLite itself has deleted it: when that cannot end, each of them takes
-/// it back. It may be gone with its folder, and SQLite would take that for the
+/// until SQLite itself has deleted it: when that failed, each of them takes it
+/// back. It may be gone with its folder, and SQLite would take that for the
 /// end, and leave half of it in one of them (D507, D509).
 unsafe extern "C" fn look_beside(
     system: *mut sqlite3_vfs,
@@ -638,7 +625,8 @@ unsafe extern "C" fn look_beside(
     flags: c_int,
     is_there: *mut c_int,
 ) -> c_int {
-    if tie(name).is_some() {
+    // SAFETY: a name that SQLite gives.
+    if held::is_tie(unsafe { CStr::from_ptr(name) }) {
         // SAFETY: SQLite's own room for the answer.
         unsafe { *is_there = 1 };
         return ffi::SQLITE_OK;
@@ -697,8 +685,7 @@ mod tests {
 
         /// Whether a transaction over several databases here has no end yet.
         fn has_ties(&self) -> bool {
-            let ties = &all().ties;
-            (ties.keys()).any(|name| name.to_bytes().starts_with(self.bytes()))
+            held::has_ties(self.bytes())
         }
 
         /// Gives `app` another name, and has a new one in its place whose
@@ -1132,6 +1119,128 @@ mod tests {
             }
         }
         assert!(failed > 0);
+    }
+
+    thread_local! {
+        /// How many writes of SQLite the disk has room for.
+        static ROOM: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    type Write = unsafe extern "C" fn(c_int, *const c_void, usize, libc::off_t) -> isize;
+    static WRITE: OnceLock<Write> = OnceLock::new();
+
+    unsafe extern "C" fn write(
+        fd: c_int,
+        from: *const c_void,
+        size: usize,
+        at: libc::off_t,
+    ) -> isize {
+        let room = ROOM.get();
+        ROOM.set(room.map(|left| left.saturating_sub(1)));
+        if room == Some(0) {
+            crate::system::set_errno(libc::ENOSPC);
+            return -1;
+        }
+        // SAFETY: SQLite's own arguments, for its own function.
+        unsafe { WRITE.get().unwrap()(fd, from, size, at) }
+    }
+
+    #[test]
+    fn a_full_disk_leaves_databases_in_folders_that_moved() {
+        // Attack round 50: a transaction over two databases failed on a full
+        // disk after the folder of the second one got another name. SQLite did
+        // not find the journal of that one any more, and deleted the file that
+        // the journals name before the second database was taken back: it stayed
+        // as it was, and was no database any more. And the file was held for as
+        // long as the program ran when no journal had its name yet.
+        let folders = Folders::new("full");
+        // SAFETY: as in `watch`; what it does is the same for other threads.
+        unsafe {
+            type Any = unsafe extern "C" fn();
+            let system = ffi::sqlite3_vfs_find(SYSTEMS[0].as_ptr());
+            let name = c"pwrite".as_ptr();
+            let own = (*system).xGetSystemCall.unwrap()(system, name).unwrap();
+            WRITE.set(std::mem::transmute::<Any, Write>(own)).unwrap();
+            let ours = std::mem::transmute::<Write, Any>(write);
+            (*system).xSetSystemCall.unwrap()(system, name, Some(ours));
+        }
+        let n = |db: &Connection, of: &str| -> i64 {
+            let all = format!("select min(n) * (min(n) = max(n)) from {of}");
+            (db.query_row(&all, [], |row| row.get(0))).unwrap_or_else(|e| panic!("{of}: {e}"))
+        };
+        for moves in ["", "app", "z"] {
+            for mode in ["delete", "truncate", "persist"] {
+                let mut failed = 0;
+                for room in 0.. {
+                    for folder in ["app", "z", "old"] {
+                        let _ = std::fs::remove_dir_all(folders.at(folder));
+                    }
+                    std::fs::create_dir(folders.at("app")).unwrap();
+                    std::fs::create_dir(folders.at("z")).unwrap();
+                    let paths = ["app/a.db", "z/z.db"];
+                    for path in paths {
+                        let db = database(&folders.at(path), mode);
+                        let more = "with recursive c (n) as (select 1 union all
+                                    select n + 1 from c where n < 10)
+                                    insert into t select 1, randomblob(3000) from c";
+                        db.execute_batch(more).unwrap();
+                    }
+                    let db = database_at(&folders.at(paths[0]));
+                    db.execute("attach ? as z", [folders.at(paths[1]).to_str()])
+                        .unwrap();
+                    db.execute_batch(&format!(
+                        "pragma main.journal_mode = {mode}; pragma z.journal_mode = {mode};
+                         pragma temp.cache_size = 5; create temp table own as select * from z.t;
+                         begin; update own set n = 2, more = randomblob(3000);
+                         update main.t set n = 2, more = randomblob(3000);
+                         update z.t set n = 2, more = randomblob(3000)"
+                    ))
+                    .unwrap();
+                    // When the file is made that ends the transaction.
+                    let (from, to, ties) = (folders.at(moves), folders.at("old"), folders.bytes());
+                    let ties = ties.to_vec();
+                    held::does_between(Some(Box::new(move || {
+                        if !moves.is_empty() && held::has_ties(&ties) && !to.exists() {
+                            std::fs::rename(&from, &to).unwrap();
+                        }
+                    })));
+                    ROOM.set(Some(room));
+                    let done = db.execute_batch("commit");
+                    let left = ROOM.take();
+                    held::does_between(None);
+                    if !db.is_autocommit() {
+                        db.execute_batch("rollback").unwrap();
+                    }
+                    let what = format!("{moves} moved, {mode}, {room} writes: {done:?}");
+                    let want = if done.is_ok() { 2 } else { 1 };
+                    let has_moved = folders.at("old").exists();
+                    assert_eq!(has_moved, !moves.is_empty(), "{what}");
+                    assert_eq!(n(&db, "own"), want, "{what}");
+                    assert!(!folders.has_ties(), "{what}");
+                    drop(db);
+                    for path in paths {
+                        let now = match path.strip_prefix(moves) {
+                            Some(name) if !moves.is_empty() => format!("old{name}"),
+                            _ => path.to_owned(),
+                        };
+                        let db = database_at(&folders.at(&now));
+                        is_whole(&db);
+                        assert_eq!(n(&db, "t"), want, "{now}: {what}");
+                        let beside = folders.at(&now);
+                        for file in std::fs::read_dir(beside.parent().unwrap()).unwrap() {
+                            let file = file.unwrap().file_name().into_string().unwrap();
+                            assert!(!file.contains("-mj"), "{file}: {what}");
+                        }
+                    }
+                    failed += usize::from(done.is_err());
+                    if left > Some(0) {
+                        done.unwrap();
+                        break;
+                    }
+                }
+                assert!(failed > 15, "{failed}");
+            }
+        }
     }
 
     #[test]

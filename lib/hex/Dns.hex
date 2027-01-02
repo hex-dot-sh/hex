@@ -352,6 +352,90 @@ let readAnswer = (
   )
 }
 
+// The four numbers of the IPv4 address `text`, or `None` when it is none.
+let parts4 = (text: string): option<array<int>> => {
+  let parts = text->String.split(".")
+  let mut numbers = []
+  for part in parts {
+    let digits = part->String.split("")
+    if !(digits->Array.every(d => "0123456789"->String.includes(d))) {
+      return None
+    }
+    // `01` is no number of an address, as some read it in base 8.
+    if String.length(part) > 1 && part->String.startsWith("0") { return None }
+    let n = Int.parse(part) ?? return None
+    if n > 255 { return None }
+    numbers->Array.push(n)
+  }
+  if Array.length(numbers) == 4 { Some(numbers) } else { None }
+}
+
+// The name whose PTR records are the names of `ip`, or `None` when `ip` is
+// no address.
+let reverseName = (ip: string): option<string> =>
+  if ip->String.includes(":") {
+    // Without the zone of a link-local address: `fe80::1%en0`.
+    let text = ip->String.split("%")->Array.at(0) ?? ""
+    // The last two groups may be written as an IPv4 address.
+    let groups = (half: string, isLast: bool): option<array<string>> => {
+      if half == "" { return Some([]) }
+      let written = half->String.split(":")
+      let count = Array.length(written)
+      let mut all = []
+      for (i, group) in written->Array.entries {
+        if isLast && i == count - 1 && group->String.includes(".") {
+          let four = parts4(group) ?? return None
+          let hex = four
+          ->Array.map(n => Int.toString(n, ~radix=16)->String.padStart(2, "0"))
+          ->Array.join("")
+          all->Array.push(hex->String.slice(0, 4) ?? "")
+          all->Array.push(hex->String.slice(4, 8) ?? "")
+        } else {
+          let length = String.length(group)
+          if length == 0 || length > 4 { return None }
+          all->Array.push(group->String.toLowerCase->String.padStart(4, "0"))
+        }
+      }
+      Some(all)
+    }
+    let all = switch text->String.split("::") {
+    | [one] => groups(one, true) ?? return None
+    | [front, back] => {
+      let mut all = groups(front, false) ?? return None
+      let after = groups(back, true) ?? return None
+      let missing = 8 - Array.length(all) - Array.length(after)
+      if missing < 1 { return None }
+      for _ in 1 to missing { all->Array.push("0000") }
+      Array.concat(all, after)
+    }
+    | _ => return None
+    }
+    if Array.length(all) != 8 { return None }
+    let digits = all->Array.join("")->String.split("")
+    if digits->Array.every(d => "0123456789abcdef"->String.includes(d)) {
+      Some(`${digits->Array.toReversed->Array.join(".")}.ip6.arpa`)
+    } else {
+      None
+    }
+  } else {
+    let parts = parts4(ip) ?? return None
+    let names = parts->Array.toReversed->Array.map(n => Int.toString(n))
+    Some(`${names->Array.join(".")}.in-addr.arpa`)
+  }
+
+// Whether what comes from `address` may be of the server at `host`. Another
+// program may have the same port at another address. A name, and the address
+// of this machine without one, say nothing of where an answer comes from.
+let mayBeOf = (address: string, host: string): bool =>
+  switch reverseName(host) {
+  | Some(name) =>
+    reverseName(address) == Some(name)
+      || name->String.split(".")->Array.every(part => part == "0" || {
+        ["in-addr", "ip6", "arpa"]->Array.includes(part)
+      })
+  | None => true
+  }
+
 // Asks one server over UDP: the first answer to this question, however many
 // other datagrams come before it.
 let askDatagram = (
@@ -374,7 +458,7 @@ let askDatagram = (
   while true {
     switch socket->Dgram.receive {
     | Ok((msg, from)) =>
-      if from.port == port {
+      if from.port == port && mayBeOf(from.address, host) {
         switch readAnswer(msg, asked, name, kind) {
         | Some(a) => return Some(a)
         | None => ()
@@ -603,77 +687,6 @@ pub let resolveTxt = (
     pieces
   }))
 }
-
-// The four numbers of the IPv4 address `text`, or `None` when it is none.
-let parts4 = (text: string): option<array<int>> => {
-  let parts = text->String.split(".")
-  let mut numbers = []
-  for part in parts {
-    let digits = part->String.split("")
-    if !(digits->Array.every(d => "0123456789"->String.includes(d))) {
-      return None
-    }
-    // `01` is no number of an address, as some read it in base 8.
-    if String.length(part) > 1 && part->String.startsWith("0") { return None }
-    let n = Int.parse(part) ?? return None
-    if n > 255 { return None }
-    numbers->Array.push(n)
-  }
-  if Array.length(numbers) == 4 { Some(numbers) } else { None }
-}
-
-// The name whose PTR records are the names of `ip`, or `None` when `ip` is
-// no address.
-let reverseName = (ip: string): option<string> =>
-  if ip->String.includes(":") {
-    // Without the zone of a link-local address: `fe80::1%en0`.
-    let text = ip->String.split("%")->Array.at(0) ?? ""
-    // The last two groups may be written as an IPv4 address.
-    let groups = (half: string, isLast: bool): option<array<string>> => {
-      if half == "" { return Some([]) }
-      let written = half->String.split(":")
-      let count = Array.length(written)
-      let mut all = []
-      for (i, group) in written->Array.entries {
-        if isLast && i == count - 1 && group->String.includes(".") {
-          let four = parts4(group) ?? return None
-          let hex = four
-          ->Array.map(n => Int.toString(n, ~radix=16)->String.padStart(2, "0"))
-          ->Array.join("")
-          all->Array.push(hex->String.slice(0, 4) ?? "")
-          all->Array.push(hex->String.slice(4, 8) ?? "")
-        } else {
-          let length = String.length(group)
-          if length == 0 || length > 4 { return None }
-          all->Array.push(group->String.toLowerCase->String.padStart(4, "0"))
-        }
-      }
-      Some(all)
-    }
-    let all = switch text->String.split("::") {
-    | [one] => groups(one, true) ?? return None
-    | [front, back] => {
-      let mut all = groups(front, false) ?? return None
-      let after = groups(back, true) ?? return None
-      let missing = 8 - Array.length(all) - Array.length(after)
-      if missing < 1 { return None }
-      for _ in 1 to missing { all->Array.push("0000") }
-      Array.concat(all, after)
-    }
-    | _ => return None
-    }
-    if Array.length(all) != 8 { return None }
-    let digits = all->Array.join("")->String.split("")
-    if digits->Array.every(d => "0123456789abcdef"->String.includes(d)) {
-      Some(`${digits->Array.toReversed->Array.join(".")}.ip6.arpa`)
-    } else {
-      None
-    }
-  } else {
-    let parts = parts4(ip) ?? return None
-    let names = parts->Array.toReversed->Array.map(n => Int.toString(n))
-    Some(`${names->Array.join(".")}.in-addr.arpa`)
-  }
 
 /**
 `reverse(ip, ~servers=?)` returns the names of the address `ip` (its PTR records), as Node's `dns.reverse`, except that it does not read `/etc/hosts`. An address without a name, and any failure to find it, is an error with the code `ENOTFOUND`.

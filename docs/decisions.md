@@ -15966,3 +15966,44 @@ dijawab D377 (`0.1.0-pre.1`).
      `Map<int, ...>` sama cepatnya; kunci teks 120 huruf sekitar sepertiga lebih
      cepat.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D510. Putaran serangan 50: `commit` atas beberapa database yang gagal di disk penuh, dan hash konstruktor
+
+- **Pertanyaan:** yang ditemukan:
+  1. `commit` atas dua database gagal karena disk penuh sesudah folder
+     database yang kedua berganti nama: database kedua itu rusak ("malformed")
+     atau menyimpan setengah transaksi. SQLite tidak menemukan jurnalnya di nama
+     lama, menganggap tidak ada lagi yang butuh file pengikat (D507, D509), dan
+     menghapusnya sebelum database kedua mengambil kembali bagiannya. SQLite
+     sendiri juga begitu, tetapi D509 menjanjikan lebih.
+  2. File pengikat itu tetap dipegang selama program berjalan kalau disk penuh
+     sebelum satu jurnal pun menyebut namanya: satu descriptor per `commit` yang
+     gagal. Baru sejak D509.
+  3. `Ok(0)` dan `Error(1)`, atau `true` dan `2` di JSON, punya hash 0, apa pun
+     kunci acaknya. `Set` berisi array nilai seperti itu dari JSON 3,8 MB
+     butuh satu menit. Juga baru sejak D509.
+  4. `hex dev` memegang satu descriptor untuk setiap halaman yang sudah
+     ditutup, sampai perubahan berikutnya; sesudah sekitar 250 halaman perubahan
+     tidak terlihat lagi.
+  5. Soket `Dgram.Udp4` yang diikat ke `"localhost"` mendapat `::1`, dan yang
+     dikirim kepadanya tidak pernah sampai. `Dns.resolve4` menerima jawaban dari
+     alamat lain daripada server yang ditanya, asal portnya sama.
+- **Keputusan:**
+  1. Begitu sebuah `commit` atas beberapa database gagal, runtime menghapus nama
+     file pengikat dari semua jurnalnya, baru kemudian file itu sendiri. Setiap
+     database lalu mengambil kembali bagiannya tanpa bergantung pada yang lain,
+     pada foldernya, atau pada program ini: juga kalau program dihentikan di
+     tengahnya dan program lain yang melanjutkan. Kalau disk menolak perubahan
+     itu, file pengikatnya dibiarkan, seperti di SQLite.
+  2. File pengikat dilepas dan dihapus pada saat yang sama, juga di folder yang
+     pindah: file `app.db-mj...` tidak tertinggal lagi. SQLite sendiri
+     meninggalkannya.
+  3. Bagian yang sudah dihitung diputar dulu sebelum bagian berikutnya masuk,
+     jadi dua bagian yang sama tidak saling menghapus.
+  4. Halaman yang sudah ditutup dilepas saat halaman berikutnya datang.
+  5. Nama dicari di keluarga alamat soketnya, seperti saat mengirim; alamat
+     dari keluarga lain adalah error. Jawaban DNS hanya diterima dari alamat yang
+     ditanya, kecuali server diberikan dengan nama atau sebagai `0.0.0.0`.
+  6. Diterima: `commit` atas dua database sekitar 10% (0,06 ms) lebih lama sejak
+     D509, karena file pengikatnya masih dipegang saat dihapus.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
