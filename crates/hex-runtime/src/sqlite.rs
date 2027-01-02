@@ -16,6 +16,11 @@
 //! takes no lock, and runs on the connection whose statements and pages
 //! this thread used before. Only a call that finds every slot taken waits
 //! on a condition variable.
+//!
+//! Writes take turns, and all run on the connection of the first slot
+//! while it is free: a write on another connection makes SQLite throw away
+//! every page this one holds. A write takes its turn before a connection,
+//! so the ones that wait leave the connections to the calls that read.
 
 use std::cell::{Cell, UnsafeCell};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -89,6 +94,21 @@ struct Shared {
     /// polls with growing sleeps and let some wait past its timeout.
     writing: Mutex<bool>,
     written: Condvar,
+    /// Calls that hold the turn to write or wait for it: meanwhile a call
+    /// that reads leaves the first slot to them.
+    writers: AtomicUsize,
+    /// Whether a connection once came back inside a transaction, which a
+    /// program began with `BEGIN` as a statement of its own. Its next
+    /// statements belong on that connection, so from then on a write runs
+    /// on the slot its thread had last, as a read does.
+    by_hand: AtomicBool,
+}
+
+impl Shared {
+    /// Whether the first slot is the one that writes.
+    fn has_writer(&self) -> bool {
+        self.slots.len() > 1 && !self.by_hand.load(Ordering::SeqCst)
+    }
 }
 
 /// How long a write waits for the others before it fails with
@@ -97,6 +117,15 @@ struct Shared {
 const WRITE_WAIT: Duration = Duration::from_secs(30);
 
 fn take_writer(shared: &Shared) -> Result<(), Failure> {
+    shared.writers.fetch_add(1, Ordering::Relaxed);
+    let taken = wait_to_write(shared);
+    if taken.is_err() {
+        shared.writers.fetch_sub(1, Ordering::Relaxed);
+    }
+    taken
+}
+
+fn wait_to_write(shared: &Shared) -> Result<(), Failure> {
     let mut writing = shared.writing.lock().unwrap_or_else(|e| e.into_inner());
     let start = std::time::Instant::now();
     while *writing {
@@ -122,6 +151,7 @@ fn take_writer(shared: &Shared) -> Result<(), Failure> {
 }
 
 fn free_writer(shared: &Shared) {
+    shared.writers.fetch_sub(1, Ordering::Relaxed);
     *shared.writing.lock().unwrap_or_else(|e| e.into_inner()) = false;
     shared.written.notify_one();
 }
@@ -291,25 +321,29 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     Ok(connection)
 }
 
-/// Takes a free slot, this thread's last one first.
+/// Takes a free slot, this thread's last one first, and the one that
+/// writes last of all while a call writes.
 fn take_slot(shared: &Shared) -> Option<usize> {
     let count = shared.slots.len();
     let start = LAST.with(Cell::get) % count;
-    for step in 0..count {
-        let index = (start + step) % count;
-        let slot = &shared.slots[index].taken;
-        // Looked at before it is written: a taken slot's cache line stays
-        // with the thread that has it.
-        if !slot.load(Ordering::Relaxed)
-            && slot
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-        {
-            LAST.with(|last| last.set(index));
-            return Some(index);
-        }
-    }
-    None
+    let spared = shared.has_writer() && shared.writers.load(Ordering::Relaxed) > 0;
+    let found = (0..count)
+        .map(|step| (start + step) % count)
+        .filter(|index| !(spared && *index == 0))
+        .find(|index| try_slot(shared, *index))
+        .or_else(|| (spared && try_slot(shared, 0)).then_some(0))?;
+    LAST.with(|last| last.set(found));
+    Some(found)
+}
+
+fn try_slot(shared: &Shared, index: usize) -> bool {
+    let slot = &shared.slots[index].taken;
+    // Looked at before it is written: a taken slot's cache line stays
+    // with the thread that has it.
+    !slot.load(Ordering::Relaxed)
+        && slot
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
 }
 
 fn free_slot(shared: &Shared, index: usize) {
@@ -349,6 +383,39 @@ fn lend(shared: &Shared) -> Result<(usize, Connection), Failure> {
             index
         }
     };
+    connection_of(shared, index)
+}
+
+/// The turn to write, and a connection and its slot to write on.
+fn lend_writer(shared: &Shared) -> Result<(usize, Connection), Failure> {
+    if shared.slots.len() == 1 {
+        // A transaction keeps the only connection: a write waits for that
+        // one as a read does, for as long as the transaction goes on.
+        let (slot, connection) = lend(shared)?;
+        return match take_writer(shared) {
+            Ok(()) => Ok((slot, connection)),
+            Err(f) => {
+                give_back(shared, slot, connection);
+                Err(f)
+            }
+        };
+    }
+    // The turn first. No call waits for it with a slot in hand, so the one
+    // that has it gets a slot.
+    take_writer(shared)?;
+    let lent = match shared.has_writer() && try_slot(shared, 0) {
+        true => connection_of(shared, 0),
+        false => lend(shared),
+    };
+    if lent.is_err() {
+        free_writer(shared);
+    }
+    lent
+}
+
+/// The connection of a slot this call took, opened on the slot's first
+/// use; the slot is free again when there is none.
+fn connection_of(shared: &Shared, index: usize) -> Result<(usize, Connection), Failure> {
     if shared.closed.load(Ordering::SeqCst) {
         free_slot(shared, index);
         return Err(closed());
@@ -370,6 +437,10 @@ fn lend(shared: &Shared) -> Result<(usize, Connection), Failure> {
 }
 
 fn give_back(shared: &Shared, index: usize, connection: Connection) {
+    if !connection.is_autocommit() {
+        shared.by_hand.store(true, Ordering::SeqCst);
+        LAST.with(|last| last.set(index));
+    }
     if shared.closed.load(Ordering::SeqCst) {
         drop(connection);
     } else {
@@ -424,6 +495,18 @@ fn read(value: ValueRef<'_>) -> Value {
 /// Whether `sql` starts with `INSERT` or `REPLACE`, after spaces and
 /// comments.
 pub(crate) fn inserts(sql: &str) -> bool {
+    starts_with(sql, &["insert", "replace"])
+}
+
+/// Whether `sql` is sure to write, from its first word. Others may too,
+/// such as `WITH ... INSERT`: SQLite tells once one is prepared.
+fn writes(sql: &str) -> bool {
+    starts_with(sql, &["insert", "update", "delete", "replace"])
+}
+
+/// Whether the first word of `sql`, after spaces and comments, is one of
+/// `words`.
+fn starts_with(sql: &str, words: &[&str]) -> bool {
     let mut rest = sql.trim_start();
     loop {
         if let Some(after) = rest.strip_prefix("--") {
@@ -435,11 +518,12 @@ pub(crate) fn inserts(sql: &str) -> bool {
         }
         rest = rest.trim_start();
     }
-    let word: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .collect();
-    word.eq_ignore_ascii_case("insert") || word.eq_ignore_ascii_case("replace")
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    words
+        .iter()
+        .any(|word| rest[..end].eq_ignore_ascii_case(word))
 }
 
 /// `1 argument`, `2 arguments`; `1 was`, `2 were`.
@@ -451,100 +535,105 @@ pub(crate) fn counted(n: usize, word: &str) -> String {
     }
 }
 
-/// Runs a statement; `shared` is the database's, unless the statement is
-/// part of a transaction, which already holds the turn to write.
+/// Runs a statement outside a transaction.
 fn run(
-    shared: Option<&Shared>,
-    connection: &Connection,
-    sql: &str,
-    args: Vec<Value>,
-    names: Vec<String>,
-    named: Vec<Value>,
-) -> Result<Answer, Failure> {
-    let Some(shared) = shared else {
-        let mut statement = cached(connection, sql)?;
-        return run_prepared(connection, &mut statement, sql, &args, &names, &named);
-    };
-    // Reading takes SQLite's shared lock, and so does preparing, which
-    // reads the schema on a new connection. While other connections write
-    // one after another, SQLite's busy handler can find the file locked
-    // each time it looks, until `busy_timeout` ends: a connection opened
-    // while tasks wrote got SQLITE_BUSY so. Such a read waits for the turn
-    // to write, when no write of this database holds the file, and runs
-    // again; it has changed nothing yet.
-    match run_outside(shared, connection, sql, &args, &names, &named, false) {
-        Err(Stopped::Reading(f)) if f.code == "SQLITE_BUSY" => {
-            take_writer(shared)?;
-            let answer = run_outside(shared, connection, sql, &args, &names, &named, true);
-            free_writer(shared);
-            answer.map_err(Stopped::failure)
-        }
-        answer => answer.map_err(Stopped::failure),
-    }
-}
-
-/// Where a statement outside a transaction failed: while reading, before
-/// it wrote anything, or while writing.
-enum Stopped {
-    Reading(Failure),
-    Writing(Failure),
-}
-
-impl Stopped {
-    fn failure(self) -> Failure {
-        match self {
-            Stopped::Reading(f) | Stopped::Writing(f) => f,
-        }
-    }
-}
-
-/// Runs a statement outside a transaction; `held` says whether this call
-/// holds the turn to write already.
-fn run_outside(
     shared: &Shared,
+    sql: &str,
+    args: &[Value],
+    names: &[String],
+    named: &[Value],
+) -> Result<Answer, Failure> {
+    if !(shared.has_writer() && writes(sql)) {
+        let (slot, connection) = lend(shared)?;
+        let answer = run_reading(&connection, sql, args, names, named);
+        give_back(shared, slot, connection);
+        if let Some(answer) = answer {
+            return answer;
+        }
+    }
+    let (slot, connection) = lend_writer(shared)?;
+    let answer = run_writing(&connection, sql, args, names, named);
+    give_back(shared, slot, connection);
+    free_writer(shared);
+    answer
+}
+
+/// Runs a statement without the turn to write, or gives `None` when it
+/// needs the turn; it has changed nothing then.
+///
+/// Reading takes SQLite's shared lock, and so does preparing, which reads
+/// the schema on a new connection. While other connections write one after
+/// another, SQLite's busy handler can find the file locked each time it
+/// looks, until `busy_timeout` ends: a connection opened while tasks wrote
+/// got SQLITE_BUSY so. Such a read waits for the turn to write, when no
+/// write of this database holds the file, and runs again.
+fn run_reading(
     connection: &Connection,
     sql: &str,
     args: &[Value],
     names: &[String],
     named: &[Value],
-    held: bool,
-) -> Result<Answer, Stopped> {
+) -> Option<Result<Answer, Failure>> {
+    let busy = |f: &Failure| f.code == "SQLITE_BUSY";
     // Prepared once per connection and kept: the same text is parsed and
     // checked against the schema only the first time it runs here.
-    let mut statement = cached(connection, sql).map_err(Stopped::Reading)?;
-    if statement.readonly() {
-        return run_prepared(connection, &mut statement, sql, args, names, named)
-            .map_err(Stopped::Reading);
+    let mut statement = match cached(connection, sql) {
+        Ok(statement) => statement,
+        Err(f) if busy(&f) => return None,
+        Err(f) => return Some(Err(f)),
+    };
+    // A program's own `BEGIN` has the connection in a transaction.
+    if !statement.readonly() && !connection.is_autocommit() {
+        return Some(run_prepared(
+            connection,
+            &mut statement,
+            sql,
+            args,
+            names,
+            named,
+        ));
     }
-    // A write takes the write lock first. Otherwise it starts as a reader,
-    // and SQLite refuses the reader's upgrade at once while another
-    // connection writes, without waiting for `busy_timeout`: with tasks
-    // writing one file, some got SQLITE_BUSY.
-    if !connection.is_autocommit() {
-        return run_prepared(connection, &mut statement, sql, args, names, named)
-            .map_err(Stopped::Writing);
+    if !statement.readonly() {
+        return None;
     }
-    if !held {
-        take_writer(shared).map_err(Stopped::Writing)?;
+    match run_prepared(connection, &mut statement, sql, args, names, named) {
+        Err(f) if busy(&f) => None,
+        answer => Some(answer),
     }
-    let answer = connection
-        .execute_batch("BEGIN IMMEDIATE")
-        .map_err(failure)
-        .and_then(|()| {
-            let answer = run_prepared(connection, &mut statement, sql, args, names, named);
-            let ended = match answer {
-                Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
-                Err(_) => Ok(()),
-            };
-            if answer.is_err() || ended.is_err() {
-                let _ = connection.execute_batch("ROLLBACK");
-            }
-            ended.and(answer)
-        });
-    if !held {
-        free_writer(shared);
+}
+
+/// Runs a statement in this call's turn to write. A write takes the write
+/// lock first. Otherwise it starts as a reader, and SQLite refuses the
+/// reader's upgrade at once while another connection writes, without
+/// waiting for `busy_timeout`: with tasks writing one file, some got
+/// SQLITE_BUSY.
+fn run_writing(
+    connection: &Connection,
+    sql: &str,
+    args: &[Value],
+    names: &[String],
+    named: &[Value],
+) -> Result<Answer, Failure> {
+    let mut statement = cached(connection, sql)?;
+    if statement.readonly() || !connection.is_autocommit() {
+        return run_prepared(connection, &mut statement, sql, args, names, named);
     }
-    answer.map_err(Stopped::Writing)
+    control(connection, "BEGIN IMMEDIATE")?;
+    let answer = run_prepared(connection, &mut statement, sql, args, names, named);
+    let ended = match answer {
+        Ok(_) => control(connection, "COMMIT"),
+        Err(_) => Ok(()),
+    };
+    if answer.is_err() || ended.is_err() {
+        let _ = connection.execute_batch("ROLLBACK");
+    }
+    ended.and(answer)
+}
+
+/// Runs `BEGIN IMMEDIATE` or `COMMIT`, prepared once per connection.
+fn control(connection: &Connection, sql: &str) -> Result<(), Failure> {
+    cached(connection, sql)?.raw_execute().map_err(failure)?;
+    Ok(())
 }
 
 /// The statement for `sql` on `connection`, taken from its cache when this
@@ -658,6 +747,8 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
         returned: Condvar::new(),
         writing: Mutex::new(false),
         written: Condvar::new(),
+        writers: AtomicUsize::new(0),
+        by_hand: AtomicBool::new(false),
     };
     // The first connection is opened now, so a bad path fails here.
     let first = open_connection(&shared)?;
@@ -677,22 +768,16 @@ pub fn sqlite_execute(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
-    let (slot, connection) = lend(&db.shared)?;
-    let answer = run(Some(&db.shared), &connection, &sql, args, names, named);
-    give_back(&db.shared, slot, connection);
-    answer
+    run(&db.shared, &sql, &args, &names, &named)
 }
 
 /// Runs statements separated by `;`, with no arguments.
 #[export(blocking)]
 pub fn sqlite_execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
-    let (slot, connection) = lend(&db.shared)?;
-    let done = take_writer(&db.shared).and_then(|()| {
-        let done = connection.execute_batch(&sql).map_err(failure);
-        free_writer(&db.shared);
-        done
-    });
+    let (slot, connection) = lend_writer(&db.shared)?;
+    let done = connection.execute_batch(&sql).map_err(failure);
     give_back(&db.shared, slot, connection);
+    free_writer(&db.shared);
     done.map(|()| 0)
 }
 
@@ -714,11 +799,7 @@ pub fn sqlite_begin_migration(db: &Database) -> Result<Transaction, Failure> {
 }
 
 fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
-    let (slot, connection) = lend(&db.shared)?;
-    if let Err(f) = take_writer(&db.shared) {
-        give_back(&db.shared, slot, connection);
-        return Err(f);
-    }
+    let (slot, connection) = lend_writer(&db.shared)?;
     let start = match migration {
         true => "PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE",
         false => "BEGIN IMMEDIATE",
@@ -780,7 +861,8 @@ pub fn sqlite_tx_execute(
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
     within(tx, |connection| {
-        run(None, connection, &sql, args, names, named)
+        let mut statement = cached(connection, &sql)?;
+        run_prepared(connection, &mut statement, &sql, &args, &names, &named)
     })
 }
 
@@ -953,5 +1035,110 @@ mod tests {
         assert!(inserts("  -- note\n /* x */ REPLACE INTO t VALUES (1)"));
         assert!(!inserts("update t set a = 1"));
         assert!(!inserts("insertion"));
+        assert!(writes("/* x */ Update t set a = 1"));
+        assert!(!writes(
+            "with x as (select 1) insert into t select * from x"
+        ));
+        assert!(!writes(""));
+    }
+
+    struct File(Database, std::path::PathBuf);
+
+    impl File {
+        /// A database in a file of its own, with the table `t`.
+        fn new(name: &str) -> File {
+            let at = std::env::temp_dir().join(format!("hex-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&at);
+            std::fs::create_dir(&at).expect("a folder");
+            let url = format!("sqlite:{}", at.join("a.db").display());
+            let db = sqlite_open(url).unwrap_or_else(|f| panic!("{}", f.message));
+            let file = File(db, at);
+            file.all("PRAGMA journal_mode = WAL; CREATE TABLE t (n INTEGER)");
+            file
+        }
+
+        fn all(&self, sql: &str) {
+            sqlite_execute_multiple(&self.0, sql.into())
+                .unwrap_or_else(|f| panic!("{sql}: {} {}", f.code, f.message));
+        }
+
+        /// Runs a statement, and gives the first value of its first row.
+        fn ran(&self, sql: &str) -> Option<i64> {
+            let answer = sqlite_execute(&self.0, sql.into(), vec![], vec![], vec![])
+                .unwrap_or_else(|f| panic!("{sql}: {} {}", f.code, f.message));
+            match answer.rows.first().map(|row| row.as_slice()) {
+                Some([Value::Int(n)]) => Some(*n),
+                _ => None,
+            }
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            sqlite_close(&self.0);
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    #[test]
+    fn a_transaction_begun_by_hand_keeps_its_connection() {
+        let db = File::new("by-hand");
+        // This thread had another connection last, not the one that writes.
+        LAST.with(|last| last.set(2));
+        for begin in ["BEGIN", "BEGIN IMMEDIATE"] {
+            db.all("DELETE FROM t");
+            LAST.with(|last| last.set(2));
+            db.ran("SELECT count(*) FROM t");
+            db.all(begin);
+            db.ran("INSERT INTO t VALUES (1)");
+            assert_eq!(db.ran("SELECT count(*) FROM t"), Some(1));
+            db.ran("ROLLBACK");
+            assert_eq!(db.ran("SELECT count(*) FROM t"), Some(0));
+        }
+        let db = File::new("by-hand-statement");
+        LAST.with(|last| last.set(2));
+        db.ran("BEGIN");
+        db.ran("INSERT INTO t VALUES (1)");
+        db.ran("ROLLBACK");
+        assert_eq!(db.ran("SELECT count(*) FROM t"), Some(0));
+    }
+
+    #[test]
+    fn what_one_call_sets_the_next_write_sees() {
+        let db = File::new("one-writer");
+        db.all("CREATE TEMP TABLE mine (n INTEGER)");
+        db.ran("INSERT INTO mine VALUES (7)");
+        // One call at a time: reads are on that connection too.
+        assert_eq!(db.ran("SELECT n FROM mine"), Some(7));
+    }
+
+    #[test]
+    fn writes_take_turns_while_others_read_and_begin() {
+        let db = File::new("turns");
+        db.ran("INSERT INTO t VALUES (0)");
+        std::thread::scope(|s| {
+            for _ in 0..12 {
+                s.spawn(|| {
+                    for _ in 0..100 {
+                        db.ran("UPDATE t SET n = n + 1");
+                        assert!(db.ran("SELECT n FROM t").is_some());
+                        // Found to write only once it is prepared.
+                        db.ran("WITH one AS (SELECT 1 AS n) UPDATE t SET n = t.n + one.n FROM one");
+                    }
+                });
+            }
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..50 {
+                        let tx = sqlite_begin(&db.0).unwrap_or_else(|f| panic!("{}", f.message));
+                        sqlite_tx_execute_multiple(&tx, "UPDATE t SET n = n + 1".into())
+                            .unwrap_or_else(|f| panic!("{}", f.message));
+                        sqlite_finish(&tx, 1).unwrap_or_else(|f| panic!("{}", f.message));
+                    }
+                });
+            }
+        });
+        assert_eq!(db.ran("SELECT n FROM t"), Some(12 * 200 + 4 * 50));
+        assert_eq!(db.0.shared.writers.load(Ordering::SeqCst), 0);
     }
 }
