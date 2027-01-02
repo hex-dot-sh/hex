@@ -1,0 +1,34 @@
+// JSON into records and back: the file is read once, then decoded into
+// `array<user>` and printed, the given number of times. The file is that of
+// bench/json (`gen-json`). `programs/typed.blood` is the same program.
+
+@deriving(Json)
+type address = {city: string, zip: string, geo: array<float>}
+
+@deriving(Json)
+type user = {
+  id: int,
+  name: string,
+  score: float,
+  active: bool,
+  tags: array<string>,
+  address: address,
+  note: option<string>,
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let path = args->Array.get(0)->Option.getOr("data.json")
+  let rounds =
+    args->Array.get(1)->Option.getOr("20")->Int.parse->Option.getOr(20)
+  let text = try Fs.readText(path)->Error.context(`reading ${path}`)
+  let mut printed = 0
+  for _ in 1 to rounds {
+    let users: array<user> =
+      try (try Json.parse(text)->Error.context("parsing"))
+      ->Json.fromJson
+      ->Error.context("decoding")
+    printed = printed + String.length(users->Json.toJson->Json.print)
+  }
+  Console.log(printed)
+  Ok()
+}

@@ -1,0 +1,100 @@
+/// Arrays of records, as bench/records/hex/records.hex: one part per run.
+namespace hexbench.records
+
+@derive(Copy)
+pub struct Point { id: i64, x: i64, y: i64, key: i64 }
+
+pub struct User { id: i64, name: str, score: i64 }
+
+fn make(i: i64, n: i64) -> Point {
+    Point { id: i, x: i * 3 % 1000, y: i * 7 % 1000, key: i * 7919 % n }
+}
+
+fn points(n: i64) -> Vec<Point> {
+    let xs: Vec<Point> = []
+    for i in 0..n { xs.push(make(i, n)) }
+    xs
+}
+
+fn build(n: i64, rounds: i64) -> i64 {
+    let total: i64 = 0
+    for i in 0..rounds {
+        let xs = points(n)
+        total += xs.len().to_i64() + xs[n.to_u64() - 1].x
+    }
+    total
+}
+
+fn read(n: i64, rounds: i64) -> i64 {
+    let xs = points(n)
+    let total: i64 = 0
+    for i in 0..rounds {
+        for p in xs { total += p.x }
+    }
+    total
+}
+
+fn update(n: i64, rounds: i64) -> i64 {
+    let xs = points(n)
+    for i in 0..rounds {
+        for p in mut xs { p.y = (p.y + p.x) % 1000 }
+    }
+    let total: i64 = 0
+    for p in xs { total += p.y }
+    total
+}
+
+fn mapfilter(n: i64, rounds: i64) -> i64 {
+    let xs = points(n)
+    let total: i64 = 0
+    for round in 1..=rounds {
+        let ys = xs.map { p => Point { x: p.x + round, ..p } }.filter { p => p.x % 2 == 0 }
+        total += ys.len().to_i64() + ys[0].x
+    }
+    total
+}
+
+fn sort(n: i64, rounds: i64) -> i64 {
+    let xs = points(n)
+    let total: i64 = 0
+    let len = n.to_u64()
+    for i in 0..rounds {
+        let ys = xs.clone()
+        ys.sort_by { (a: Point, b: Point) -> Ordering => a.key.cmp(b.key) }
+        total += ys[0].id + ys[len / 2].id + ys[len - 1].id
+    }
+    total
+}
+
+fn strings(n: i64, rounds: i64) -> i64 {
+    let xs: Vec<User> = []
+    for i in 0..n { xs.push(User { id: i, name: "user number ${i}", score: 0 }) }
+    let total: i64 = 0
+    for round in 1..=rounds {
+        let ys = xs.map { u => User { id: u.id, name: u.name.clone(), score: u.score + round } }
+        for u in ys { total += u.name.len().to_i64() + u.score % 7 }
+    }
+    total
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let part = std.sys.Env.arg(0) ?? "read"
+        let n = hexbench.number(1, 100000)
+        let rounds = hexbench.number(2, 10)
+        let total = match part {
+            "build" => build(n, rounds),
+            "read" => read(n, rounds),
+            "update" => update(n, rounds),
+            "mapfilter" => mapfilter(n, rounds),
+            "sort" => sort(n, rounds),
+            "strings" => strings(n, rounds),
+            _ => {
+                std.sys.Stdio.eprintln("unknown part ${part}")
+                return 1
+            }
+        }
+        std.sys.Stdio.write_out("${total}\n")?
+        0
+    }
+}

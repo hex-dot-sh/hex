@@ -1,0 +1,17 @@
+/// JSON parse and print, as bench/json/hex/parse_print.hex: the file is read
+/// once, then parsed into a tree of values and printed compactly.
+namespace hexbench.json
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let path = std.sys.Env.arg(0) ?? "data.json"
+        let rounds = hexbench.number(1, 20)
+        let text = std.sys.Fs.read_text(path)?
+        let printed: u64 = 0
+        for i in 0..rounds {
+            let value = std.json.Value.parse(text)?
+            printed += value.encode().len()
+        }
+        std.sys.Stdio.write_out("${printed}\n")?
+    }
+}

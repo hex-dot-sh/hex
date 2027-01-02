@@ -1,0 +1,50 @@
+/// Hash maps, as the same modes of bench/micro/map/main.hex.
+namespace hexbench.map
+
+fn int_lookup(n: i64) -> i64 {
+    let m: Map<i64, i64> = Map.new()
+    for i in 0..n { m.insert(i * 7, i) }
+    let total: i64 = 0
+    for round in 0..5i64 {
+        for i in 0..n {
+            if m.get_view(i * 7 + round % 2) is .Some(v) { total += v % 3 } else { total += 1 }
+        }
+    }
+    total
+}
+
+fn counter_update(n: i64) -> i64 {
+    let m: Map<i64, i64> = Map.new()
+    for i in 0..n {
+        let _ = m.update_or_insert(i * 7919 % 1000, { => 1i64 }, { mut c => c += 1 })
+    }
+    (m.lookup(7) ?? 0) + m.len().to_i64()
+}
+
+fn str_lookup(n: i64) -> i64 {
+    let keys: Vec<str> = []
+    for i in 0..n { keys.push("key-${i * 31}") }
+    let m: Map<str, i64> = Map.new()
+    for i in 0..n { m.insert(keys[i.to_u64()].clone(), i) }
+    let total: i64 = 0
+    for round in 0..5i64 {
+        for k in keys {
+            if m.get_view(k) is .Some(v) { total += v % 3 } else { total += 1 }
+        }
+    }
+    total
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let mode = std.sys.Env.arg(0) ?? "intLookup"
+        let n = hexbench.number(1, 1000)
+        let total = match mode {
+            "intLookup" => int_lookup(n),
+            "counterUpdate" => counter_update(n),
+            "strLookup" => str_lookup(n),
+            _ => -1,
+        }
+        std.sys.Stdio.write_out("${total}\n")?
+    }
+}

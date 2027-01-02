@@ -1,0 +1,27 @@
+/// The hand-written loop of bench/iter/hex/chain.hex. Blood has no lazy
+/// adapters (`map`, `filter`, `enumerate`, `skip`) over a range, so there is
+/// no row for the chain.
+namespace hexbench.iter
+
+pub fn by_loop(n: i64) -> i64 {
+    let acc: i64 = 0
+    let i: i64 = 0
+    for k in 1..=n {
+        let x = k * 3 + 1
+        if x % 2 == 0 {
+            if i >= 10 { acc += x % 1000 + i }
+            i += 1
+        }
+    }
+    acc
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = hexbench.number(1, 1000)
+        let rounds = hexbench.number(2, 1)
+        let total: i64 = 0
+        for round in 1..=rounds { total += by_loop(n + round) }
+        std.sys.Stdio.write_out("${total}\n")?
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "hexbench"
+    version: "0.1.0"
+    entry: "hexbench.trees.main"
+}

@@ -1,0 +1,83 @@
+/// Tasks, as bench/blood/hex/tasks.hex. `PoolTasks` is a pool of threads,
+/// as many as there are cores.
+namespace hexbench.tasks
+
+fn work(i: i64) -> i64 { (i * 31 + 7) % 1000 }
+
+fn forks(n: i64) -> i64 needs { std.tasks.Tasks } {
+    let total: i64 = 0
+    for batch in 0..n / 1000 {
+        total += scope {
+            let jobs: Vec<std.tasks.Task<i64, std.tasks.NoError>> = Vec.with_capacity(1000)
+            for i in 0..1000i64 {
+                let job: std.tasks.Task<i64, std.tasks.NoError> = fork { work(batch + i) }
+                jobs.push_linear(move job)
+            }
+            let sum: i64 = 0
+            for job in move jobs { sum += job.join_ok() }
+            sum
+        }
+    }
+    total
+}
+
+fn ponger(pings: std.sync.Channel<i64>, pongs: std.sync.Channel<i64>) {
+    loop {
+        let x = pings.recv() ?? break
+        let _ = pongs.send(x + 1)
+    }
+}
+
+fn pinger(n: i64, pings: std.sync.Channel<i64>, pongs: std.sync.Channel<i64>) -> i64 {
+    let acc: i64 = 0
+    for i in 0..n {
+        let _ = pings.send(i)
+        acc += (pongs.recv() ?? 0) % 3
+    }
+    pings.close()
+    acc
+}
+
+fn pingpong(n: i64) -> i64 needs { std.tasks.Tasks } {
+    let pings = std.sync.Channel.new<i64>(1)
+    let pongs = std.sync.Channel.new<i64>(1)
+    let total = scope {
+        let back: std.tasks.Task<(), std.tasks.NoError> = fork { ponger(pings, pongs) }
+        let there: std.tasks.Task<i64, std.tasks.NoError> = fork { pinger(n, pings, pongs) }
+        let _ = std.tasks.Task.join(move back)
+        there.join_ok()
+    }
+    pings.release()
+    pongs.release()
+    total
+}
+
+fn sum(xs: Vec<i64>) -> i64 { xs.fold(0i64) { acc, x => acc + x } }
+
+fn sleepers(n: i64) -> i64 needs { std.tasks.Tasks } {
+    let ids: Vec<i64> = Vec.from_fn(n.to_u64()) { i => i.to_i64() }
+    sum(std.tasks.par_map(ids) { i =>
+        std.tasks.sleep(std.time.millis(10)) ?? ()
+        work(i)
+    })
+}
+
+fn trees(n: i64) -> i64 needs { std.tasks.Tasks } {
+    let depths: Vec<i64> = Vec.filled(n.to_u64(), 16i64)
+    sum(std.tasks.par_map_dynamic(depths, 1) { depth => hexbench.trees.count(hexbench.trees.make(depth)) })
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let mode = std.sys.Env.arg(0) ?? "forks"
+        let n = hexbench.number(1, 1000)
+        let total = match mode {
+            "forks" => forks(n),
+            "pingpong" => pingpong(n),
+            "sleepers" => sleepers(n),
+            "trees" => trees(n),
+            _ => -1,
+        }
+        std.sys.Stdio.write_out("${total}\n")?
+    }
+}

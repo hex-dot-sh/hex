@@ -1,0 +1,39 @@
+/// Binary trees, as bench/trees/hex/trees.hex: the same shape, a `Leaf` case
+/// and a `Node` case, and the same output.
+namespace hexbench.trees
+
+pub enum Tree { Leaf, Node { left: Tree, right: Tree } }
+
+pub fn make(depth: i64) -> Tree {
+    if depth == 0 {
+        Tree.Node { left: Tree.Leaf, right: Tree.Leaf }
+    } else {
+        Tree.Node { left: make(depth - 1), right: make(depth - 1) }
+    }
+}
+
+pub fn count(t: Tree) -> i64 {
+    match t {
+        .Leaf => 0,
+        .Node { left, right } => 1 + count(left) + count(right),
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = hexbench.number(0, 18)
+        let max_depth = if n < 6 { 6 } else { n }
+        let stretch = max_depth + 1
+        std.sys.Stdio.write_out("stretch tree of depth ${stretch}\t check: ${count(make(stretch))}\n")?
+        let long = make(max_depth)
+        let depth: i64 = 4
+        while depth <= max_depth {
+            let iterations: i64 = 1i64 << (max_depth - depth + 4)
+            let total: i64 = 0
+            for i in 0..iterations { total += count(make(depth)) }
+            std.sys.Stdio.write_out("${iterations}\t trees of depth ${depth}\t check: ${total}\n")?
+            depth += 2
+        }
+        std.sys.Stdio.write_out("long lived tree of depth ${max_depth}\t check: ${count(long)}\n")?
+    }
+}

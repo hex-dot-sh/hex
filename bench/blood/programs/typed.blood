@@ -1,0 +1,31 @@
+/// JSON into records and back, as bench/blood/hex/typed_json.hex.
+namespace hexbench.typed
+
+@derive(std.Json)
+pub struct Address { city: str, zip: str, geo: Vec<f64> }
+
+@derive(std.Json)
+pub struct User {
+    id: i64,
+    name: str,
+    score: f64,
+    active: bool,
+    tags: Vec<str>,
+    address: Address,
+    @std.Json(omit_empty)
+    note: Option<str>,
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let path = std.sys.Env.arg(0) ?? "data.json"
+        let rounds = hexbench.number(1, 20)
+        let text = std.sys.Fs.read_text(path)?
+        let printed: u64 = 0
+        for i in 0..rounds {
+            let users = std.json.decode<Vec<User>>(text)?
+            printed += std.json.encode(users).len()
+        }
+        std.sys.Stdio.write_out("${printed}\n")?
+    }
+}

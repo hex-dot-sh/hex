@@ -1,0 +1,80 @@
+// Tasks: `tasks <mode> <n>`. `programs/tasks.blood` is the same program.
+//
+//   forks     n small tasks, 1000 at a time, and the sum of their values
+//   pingpong  n messages there and back between two tasks
+//   sleepers  n tasks that each wait 10 ms, all at once
+//   trees     n trees of depth 16 built and counted, in parallel
+
+type rec tree = Leaf | Node(tree, tree)
+
+let rec make = (depth: int): tree =>
+  if depth == 0 {
+    Node(Leaf, Leaf)
+  } else {
+    Node(make(depth - 1), make(depth - 1))
+  }
+
+let rec count = (t: tree): int =>
+  switch t {
+  | Leaf => 0
+  | Node(left, right) => 1 + count(left) + count(right)
+  }
+
+let work = (i: int): int => (i * 31 + 7) % 1000
+
+let forks = (n: int): int => {
+  let ids = Array.fromInitializer(1000, i => i)
+  let mut total = 0
+  for batch in 0 to n / 1000 - 1 {
+    total =
+      total
+        + ids
+        ->Task.map(i => work(batch + i))
+        ->Array.reduce(0, (acc, x) => acc + x)
+  }
+  total
+}
+
+let pingpong = (n: int): int => {
+  let (pingTx, pingRx) = Channel.bounded(1)
+  let (pongTx, pongRx) = Channel.bounded(1)
+  let (_, total) = Task.both(
+    () => for x in pingRx { pongTx->Channel.send(x + 1) },
+    () => {
+      let mut acc = 0
+      for i in 0 to n - 1 {
+        pingTx->Channel.send(i)
+        acc = acc + pongRx->Channel.receive->Option.getOr(0) % 3
+      }
+      acc
+    },
+  )
+  total
+}
+
+let sleepers = (n: int): int =>
+  Array.fromInitializer(n, i => i)
+  ->Task.map(i => {
+    Task.sleep(~ms=10)
+    work(i)
+  })
+  ->Array.reduce(0, (acc, x) => acc + x)
+
+let trees = (n: int): int =>
+  Array.fromInitializer(n, _ => 16)
+  ->Task.map(depth => count(make(depth)))
+  ->Array.reduce(0, (acc, x) => acc + x)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("forks")
+  let n =
+    args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  Console.log(switch mode {
+  | "forks" => forks(n)
+  | "pingpong" => pingpong(n)
+  | "sleepers" => sleepers(n)
+  | "trees" => trees(n)
+  | _ => -1
+  })
+  Ok()
+}

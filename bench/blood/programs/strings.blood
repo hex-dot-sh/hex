@@ -1,0 +1,48 @@
+/// Strings, as the same modes of bench/micro/str/main.hex.
+namespace hexbench.strings
+
+fn interp(n: i64) -> i64 {
+    let total: i64 = 0
+    for i in 0..n {
+        let s = "user-${i}:${i * 2}"
+        total += s.len().to_i64()
+    }
+    total
+}
+
+fn split(n: i64) -> i64 {
+    let xs: Vec<str> = []
+    for i in 0..n { xs.push("item${i}") }
+    let text = std.text.join(xs, ",")
+    let total: i64 = 0
+    for i in 0..10i64 { total += text.split(",").len().to_i64() }
+    total
+}
+
+fn build(n: i64) -> i64 {
+    let acc: str = ""
+    for i in 0..n { acc.push("row ${i};") }
+    acc.len().to_i64()
+}
+
+fn replace(n: i64) -> i64 {
+    let text = "a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p"
+    let total: i64 = 0
+    for i in 0..n { total += text.replace("-", "+").len().to_i64() }
+    total
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let mode = std.sys.Env.arg(0) ?? "interp"
+        let n = hexbench.number(1, 1000)
+        let total = match mode {
+            "interp" => interp(n),
+            "split" => split(n),
+            "build" => build(n),
+            "replace" => replace(n),
+            _ => -1,
+        }
+        std.sys.Stdio.write_out("${total}\n")?
+    }
+}

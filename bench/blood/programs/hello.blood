@@ -1,0 +1,6 @@
+/// The cost of starting a program, and the size of the smallest one.
+namespace hexbench.hello
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("hello\n")?
+}

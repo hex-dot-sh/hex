@@ -1,0 +1,154 @@
+// A JSON API and SQLite (docs/bench/blood.md), as bench/blood/api in Blood.
+//
+//   bench-api serve <port> <db>   the routes below
+//   bench-api <test> <n> <db>     one test without HTTP, prints a checksum
+//
+// The table `items` is made by bench/blood/api.py.
+
+@deriving(Json, Sql)
+type item = {id: int, name: string, qty: int, price: float, note: string}
+
+@deriving(Json)
+type draft = {name: string, qty: int, price: float, note: string}
+
+@deriving(Json)
+type sum = {count: int, total: int}
+
+let page = "SELECT id, name, qty, price, note FROM items WHERE id > ? ORDER BY id LIMIT 100"
+let one = "SELECT id, name, qty, price, note FROM items WHERE id = ?"
+let add = "INSERT INTO log(name, qty, price, note) VALUES(?, ?, ?, ?) RETURNING id, name, qty, price, note"
+let scan = "SELECT count(*), sum(qty) FROM items WHERE note LIKE '%7 on%'"
+
+let items = (
+  db: Sqlite.t,
+  sql: string,
+  args: array<Sql.value>,
+): result<array<item>, Sql.sqlError> =>
+  (try db->Sql.execute(sql, args))->Sql.rows
+
+let added = (d: draft): array<Sql.value> => [
+  Sql.Text(d.name),
+  Sql.Int(d.qty),
+  Sql.Float(d.price),
+  Sql.Text(d.note),
+]
+
+let failed = (e: Sql.sqlError): Http.httpError => panic(Sql.message(e))
+
+let serve = (db: Sqlite.t, port: int): result<unit, Error.t> => {
+  // The answer of /list: 100 records in memory, written on each request.
+  let kept = try items(db, page, [Sql.Int(4000)])
+  let app =
+    Http.router()
+    ->Http.get("/list", _ => Ok(Http.json(kept)))
+    ->Http.post("/sum", req => {
+      let given: array<item> =
+        try (try req->Http.Request.json)
+        ->Json.fromJson
+        ->Result.mapError(e => Http.InvalidJson(`${e}`))
+      let total = given->Array.reduce(0, (n, i) => n + i.qty)
+      Ok(Http.json({count: given->Array.length, total}))
+    })
+    ->Http.get("/db/items/:id", req => {
+      let id = req->Http.param("id")->Int.parse->Option.getOr(0)
+      let found = try items(db, one, [Sql.Int(id)])->Result.mapError(failed)
+      switch found->Array.at(0) {
+      | Some(item) => Ok(Http.json(item))
+      | None => Ok(Http.text("no such item", ~status=404))
+      }
+    })
+    ->Http.get("/db/page/:after", req => {
+      let after = req->Http.param("after")->Int.parse->Option.getOr(0)
+      let found = try items(db, page, [Sql.Int(after)])->Result.mapError(failed)
+      Ok(Http.json(found))
+    })
+    ->Http.post("/db/items", req => {
+      let given: draft =
+        try (try req->Http.Request.json)
+        ->Json.fromJson
+        ->Result.mapError(e => Http.InvalidJson(`${e}`))
+      let made = try items(db, add, added(given))->Result.mapError(failed)
+      switch made->Array.at(0) {
+      | Some(item) => Ok(Http.json(item))
+      | None => panic("nothing was added")
+      }
+    })
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+
+let draft = (i: int): draft => {
+  name: `item ${i}`,
+  qty: i % 1000,
+  price: Int.toFloat(i % 500) + 0.25,
+  note: `row ${i} of the log, kept as it came`,
+}
+
+let insert = (db: Sql.t<'d>, n: int): result<unit, Sql.sqlError> => {
+  for i in 1 to n {
+    let _ = try db
+    ->Sql.execute(
+      "INSERT INTO log(name, qty, price, note) VALUES(?, ?, ?, ?)",
+      added(draft(i)),
+    )
+  }
+  Ok()
+}
+
+let logged = (db: Sqlite.t): result<int, Sql.sqlError> => {
+  let rs = try db->Sql.execute("SELECT sum(qty) + count(*) FROM log", [])
+  switch rs.rows->Array.at(0)->Option.flatMap(r => r->Array.at(0)) {
+  | Some(Sql.Int(n)) => Ok(n)
+  | _ => panic("no sum")
+  }
+}
+
+let test = (db: Sqlite.t, name: string, n: int): result<int, Sql.sqlError> => {
+  let mut total = 0
+  switch name {
+  | "point" =>
+    for i in 1 to n {
+      let found = try items(db, one, [Sql.Int(1 + i * 7919 % 10000)])
+      for item in found { total = total + item.qty + String.length(item.note) }
+    }
+  | "page" =>
+    for i in 1 to n {
+      let found = try items(db, page, [Sql.Int(i * 7919 % 9900)])
+      for item in found { total = total + item.qty + String.length(item.note) }
+    }
+  | "scan" =>
+    for _ in 1 to n {
+      let rs = try db->Sql.execute(scan, [])
+      switch rs.rows->Array.at(0)->Option.flatMap(r => r->Array.at(1)) {
+      | Some(Sql.Int(s)) => total = total + s
+      | _ => panic("no sum")
+      }
+    }
+  | "insert_tx" => {
+    try try db->Sql.transaction(tx => insert(tx, n))
+    total = try logged(db)
+  }
+  | "insert_each" => {
+    try insert(db, n)
+    total = try logged(db)
+  }
+  | _ => panic(`no test ${name}`)
+  }
+  Ok(total)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let arg = (i: int): string => args->Array.at(i)->Option.getOr("")
+  let n = arg(1)->Int.parse->Option.getOr(0)
+  let db = try Sqlite.connect(`sqlite:${arg(2)}`)->Error.context("opening")
+  try db
+  ->Sql.executeMultiple(
+    `PRAGMA synchronous = ${Env.get("SYNC")->Option.getOr("NORMAL")}`,
+  )
+  if arg(0) == "serve" {
+    try serve(db, n)
+  } else {
+    Console.log(try test(db, arg(0), n))
+  }
+  Ok()
+}

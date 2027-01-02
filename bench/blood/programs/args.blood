@@ -1,0 +1,8 @@
+/// Command-line arguments shared by the programs.
+namespace hexbench
+
+/// Argument `at` as a number, or `otherwise` when it is missing or not one.
+pub fn number(at: u64, otherwise: i64) -> i64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(at) ?? return otherwise
+    std.num.parse_i64(text) ?? otherwise
+}
