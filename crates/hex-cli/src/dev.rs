@@ -245,9 +245,10 @@ fn is_written_again(seen: &Snapshot, now: &Snapshot, before: &Contents) -> bool 
 /// a page stays connected while the program is rebuilt and restarted.
 ///
 /// A page connects to `/events?build=N`, with the number of the program
-/// that sent it. When `N` is not the number of the program running now,
-/// the page is told to `reload` at once (it connected late); otherwise it
-/// is kept, and told so when the next program is started.
+/// that sent it. When a later program is running now, the page is told to
+/// `reload` at once (it connected late); otherwise it is kept, and told so
+/// when the next program is started. The page of a program that has just
+/// been started may be here before that is known.
 pub struct Reload {
     port: u16,
     state: Arc<Mutex<ReloadState>>,
@@ -257,8 +258,8 @@ pub struct Reload {
 struct ReloadState {
     /// The number of the program started last, 0 before the first.
     build: u64,
-    /// The pages waiting for the next program.
-    pages: Vec<TcpStream>,
+    /// The pages waiting for the next program, each with the number of its own.
+    pages: Vec<(u64, TcpStream)>,
 }
 
 /// What a connection to the event stream is answered with.
@@ -297,9 +298,8 @@ impl Reload {
     pub fn started(&self, build: u64) {
         let mut state = lock(&self.state);
         state.build = build;
-        state
-            .pages
-            .retain_mut(|page| page.write_all(b"data: reload\n\n").is_ok());
+        (state.pages)
+            .retain_mut(|(of, page)| *of >= build || page.write_all(b"data: reload\n\n").is_ok());
     }
 }
 
@@ -346,11 +346,12 @@ fn page_connected(mut stream: TcpStream, state: &Mutex<ReloadState>) {
     if stream.write_all(EVENTS_HEAD.as_bytes()).is_err() {
         return;
     }
-    if build != Some(state.build) {
+    let build = build.unwrap_or(0);
+    if build < state.build {
         let _ = stream.write_all(b"data: reload\n\n");
     }
     let _ = stream.set_read_timeout(None);
-    state.pages.push(stream);
+    state.pages.push((build, stream));
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -621,6 +622,37 @@ mod tests {
             beside
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_of_the_program_that_starts_now_is_not_reloaded() {
+        // It may ask before `hex dev` knows that its program has started.
+        let reload = Reload::start().unwrap();
+        let page = |build: u64| {
+            let mut page = TcpStream::connect(("127.0.0.1", reload.port)).unwrap();
+            let ask = format!("GET /events?build={build} HTTP/1.1\r\nhost: x\r\n\r\n");
+            page.write_all(ask.as_bytes()).unwrap();
+            let mut head = vec![0; EVENTS_HEAD.len()];
+            page.read_exact(&mut head).unwrap();
+            assert_eq!(head, EVENTS_HEAD.as_bytes());
+            page
+        };
+        let told = |page: &mut TcpStream| {
+            let mut said = [0; 14];
+            page.read_exact(&mut said).unwrap();
+            assert_eq!(&said, b"data: reload\n\n");
+        };
+        reload.started(1);
+        let (mut before, mut early) = (page(1), page(2));
+        reload.started(2);
+        told(&mut before);
+        early.set_nonblocking(true).unwrap();
+        let none = early.read(&mut [0; 1]).unwrap_err();
+        assert_eq!(none.kind(), std::io::ErrorKind::WouldBlock);
+        early.set_nonblocking(false).unwrap();
+        reload.started(3);
+        told(&mut early);
+        told(&mut page(2));
     }
 
     #[test]

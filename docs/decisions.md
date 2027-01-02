@@ -15822,3 +15822,45 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Biaya:** pembacaan pendek dari database tanpa log naik dari 6,7 menjadi 7,9
   mikrodetik. Dengan log tidak berubah.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D506. Putaran serangan 47: gzip yang jahat, koneksi SQLite yang tinggal bisa membaca, dan nama di sertifikat
+
+- **Pertanyaan:** lima temuan penyerang runtime, satu dari penyerang jembatan,
+  dan satu test yang kadang gagal di CI:
+  1. Kepala gzip dengan nama yang panjang dibaca dengan waktu kuadrat: isi
+     1 MB butuh 142 detik, dan 64 MB kira-kira seminggu. `Http.fetch`
+     membukanya sendiri, dan batas waktunya (`~timeout`) tidak berlaku saat isi
+     dibuka. Satu jawaban server jahat cukup untuk menahan sebuah tugas.
+  2. Kalau program kehabisan deskriptor sesaat, SQLite membuka databasenya lagi
+     hanya untuk membaca, dan koneksi itu tetap di pool. Sesudahnya sebagian
+     tulisan ditolak (`SQLITE_READONLY`) sampai program dimulai lagi.
+  3. `Tls.Socket.getPeerCertificate` memberi nama yang tidak ada di
+     sertifikat, kalau salah satu namanya berisi baris baru atau koma.
+  4. Pembacaan pendek dari database tanpa log oleh banyak tugas menjadi dua
+     sampai empat kali lebih lambat sejak D505.
+  5. `Compress.gunzip` tidak memeriksa checksum kepala gzip, `Fs.readDir` gagal
+     untuk `/dev/fd`, dan `hex publish` menyarankan `hex build` untuk library,
+     yang tidak bisa dibangun begitu.
+  6. Di `hex dev`, halaman yang terhubung tepat sebelum programnya dicatat
+     sudah jalan disuruh memuat ulang sekali lagi.
+- **Keputusan:**
+  1. Kepala gzip dibaca sekali jalan, dan checksumnya diperiksa seperti di
+     Node. `Http.fetch` membuka isi per 64 KB dan memberi `TimedOut` begitu
+     batas waktunya lewat.
+  2. SQLite hanya boleh membuka file untuk dibaca saja kalau sebabnya izin
+     (`EACCES`, `EPERM`, `EROFS`). Untuk sebab lain pembukaannya gagal dengan
+     error, dan dicoba lagi pada permintaan berikutnya.
+  3. Nama dari sertifikat dikirim ke Hex sebagai bagian-bagian, tidak sebagai
+     satu teks; `subjectAltName` diberi kutip seperti di Node
+     (CVE-2021-44532).
+  4. Letak database dilihat tanpa kunci bersama, dan dengan satu panggilan
+     sistem per pembacaan untuk file yang nomornya asli.
+  5. `Fs.readDir` memuat deskriptor yang sudah tertutup sebagai bukan folder,
+     dan melewati file yang hilang selama folder dibaca. `hex publish`
+     menyarankan `hex test` untuk paket tanpa `src/main.hex`.
+  6. Halaman disuruh memuat ulang hanya kalau programnya lebih lama daripada
+     yang sedang jalan.
+- **Biaya:** pembacaan pendek dari database tanpa log masih sekitar 20 % lebih
+  lambat daripada sebelum D505 (satu panggilan `stat` lebih), dengan satu
+  maupun banyak thread. Dengan log tidak berubah.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

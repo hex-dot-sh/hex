@@ -7338,7 +7338,7 @@ fn native_crates_from_a_registry_build_locked() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("the native crate `native` has no `Cargo.lock`"),
+        stderr.contains("the native crate `native` has no `Cargo.lock`; run `hex test` once"),
         "{stderr}"
     );
     // Built once as path dependencies, which writes each crate's lock.

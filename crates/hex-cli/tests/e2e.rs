@@ -21533,6 +21533,52 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn fetch_opens_a_body_no_longer_than_its_time_limit() {
+    // Attack round 47: the limit held until the body was there, and opening
+    // it could take hours. Two million members of gzip with nothing in them
+    // take some seconds.
+    let port = free_port().to_string();
+    let run = run_with_env(
+        "fetchopens",
+        r##"let times = (b: bytes, n: int): bytes =>
+  Bytes.concat(Array.fromInitializer(n, _ => b))
+
+let peer = (socket: Net.socket): result<unit, string> => {
+  let _ = socket->Net.Socket.read
+  let body = Compress.gzip(Bytes.alloc(0))->times(1000)->times(2000)
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${Bytes.length(body)}`,
+    "content-encoding: gzip",
+    "",
+    "",
+  ]
+  let _ = socket->Net.Socket.write(head->Array.join("\u{d}\n")->Bytes.fromString)
+  let _ = socket->Net.Socket.write(body)
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  // The panic stops the server beside it.
+  let ended = Task.isolate(() => Task.both(() => Net.serve(peer, ~port), () => {
+    Task.sleep(~ms=100)
+    let url = `http://127.0.0.1:${port}/`
+    let got = Http.fetch(url, ~timeout=Duration.milliseconds(1500))
+    panic(`${got->Result.map(res => Bytes.length(res->Http.Response.bytes))}`)
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port],
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"Error({message: "Error(TimedOut)"})"#);
+}
+
+#[test]
 fn fetch_reads_no_answer_that_came_too_early() {
     // An answer that filled a TLS record left the one sent after it in
     // `rustls`, and the next request got it.

@@ -1962,9 +1962,13 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
         // With its `Cargo.lock`, so everyone builds the versions the
         // author built and tested (D119, R14).
         if !package.join(native).join("Cargo.lock").is_file() {
+            let run = match package.join("src/main.hex").is_file() {
+                true => "`hex build` once",
+                false => "`hex test` once, with at least one test",
+            };
             return Err(format!(
-                "the native crate `{native}` has no `Cargo.lock`; run `hex build` once, which \
-                 writes it, then publish"
+                "the native crate `{native}` has no `Cargo.lock`; run {run}, which writes it, \
+                 then publish"
             ));
         }
         dirs.push(native.to_string());

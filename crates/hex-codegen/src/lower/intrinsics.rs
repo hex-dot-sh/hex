@@ -369,6 +369,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Tls", "alpnRaw", "hex_tls_alpn"),
     ("Tls", "certificateRaw", "hex_tls_peer_certificate"),
     ("Tls", "certificateField", "hex_tls_certificate_field"),
+    ("Tls", "certificateName", "hex_tls_certificate_name"),
     ("Tls", "contextRaw", "hex_tls_context"),
     ("Tls", "accepted", "hex_tls_accept"),
     ("Tls", "chosen", "hex_tls_chosen"),

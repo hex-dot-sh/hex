@@ -1917,29 +1917,35 @@ let codingsOf = (h: headers): array<string> => {
 let opens = (name: string): bool =>
   name == "gzip" || name == "x-gzip" || name == "deflate" || name == "br"
 
-// `data` opened as `name` says, up to `limit` bytes; `deflate` is zlib's, and
-// raw deflate when that is not it, as undici reads the servers that send it
-// so.
+// `data` opened as `name` says, up to `limit` bytes, or `None` once `goesOn`
+// says no; `deflate` is zlib's, and raw deflate when that is not it, as undici
+// reads the servers that send it so.
 let openedAs = (
   name: string,
   data: bytes,
   limit: int,
-): result<bytes, Compress.compressError> =>
+  goesOn: () => bool,
+): option<result<bytes, Compress.compressError>> => {
+  let undo = (d: Compress.Decompressor.t) => Compress.undoWhile(d, data, goesOn)
   switch name {
-  | "br" => Compress.brotliDecompress(data, ~maxOutputLength=limit)
+  | "br" => undo(Compress.createBrotliDecompress(~maxOutputLength=limit))
   | "deflate" =>
-    switch Compress.inflate(data, ~maxOutputLength=limit) {
-    | Error(Compress.InvalidData(_) as first) =>
-      Compress.inflateRaw(data, ~maxOutputLength=limit)->Result.mapError(second =>
-        switch second {
-        | Compress.TooLarge(_) => second
-        | _ => first
-        }
+    switch undo(Compress.createInflate(~maxOutputLength=limit)) {
+    | Some(Error(Compress.InvalidData(_) as first)) =>
+      undo(Compress.createInflateRaw(~maxOutputLength=limit))
+      ->Option.map(raw =>
+        raw->Result.mapError(second =>
+          switch second {
+          | Compress.TooLarge(_) => second
+          | _ => first
+          }
+        )
       )
     | opened => opened
     }
-  | _ => Compress.gunzip(data, ~maxOutputLength=limit)
+  | _ => undo(Compress.createGunzip(~maxOutputLength=limit))
   }
+}
 
 // The most encodings `fetch` undoes, one in the other: a few bytes may name
 // thousands. As many as undici takes.
@@ -1950,7 +1956,9 @@ let mostCodings = 5
 // no body, or with an encoding `fetch` does not open, is as it came; a body
 // that is not what its encoding says is an error. The headers stay as the
 // server sent them, `content-encoding` and `content-length` included.
-let opened = (res: response): result<response, httpError> => {
+let opened = (res: response, deadline: int): result<response, httpError> => {
+  let inTime = () =>
+    deadline == 0 || deadlineRaw(Duration.milliseconds(1)) <= deadline
   let names = codingsOf(res.headers)
   let n = Array.length(names)
   if n == 0 || !names->Array.every(opens) { return Ok(res) }
@@ -1968,9 +1976,10 @@ let opened = (res: response): result<response, httpError> => {
   }
   for i in 0 to n - 1 {
     let name = names->Array.unsafeGet(n - 1 - i)
-    data = switch openedAs(name, data, bodyLimit()) {
-    | Ok(d) => d
-    | Error(e) =>
+    data = switch openedAs(name, data, bodyLimit(), inTime) {
+    | None => return Error(TimedOut)
+    | Some(Ok(d)) => d
+    | Some(Error(e)) =>
       return Error(
         InvalidResponse(
           `the body of ${res.url} is not valid ${name}: ${Compress.message(e)}`,
@@ -2032,7 +2041,7 @@ pub let fetch = (
     0,
     url,
   )
-  if opening { opened(res) } else { Ok(res) }
+  if opening { opened(res, deadline) } else { Ok(res) }
 }
 
 // `Http.withMock` (T125, D100): the runtime's mock, and how `mockRun`

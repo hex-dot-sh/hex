@@ -28,7 +28,8 @@ use crate::net::{
 };
 use crate::reactor::{may_go_on, Wait};
 use crate::system::Patient;
-use crate::value::{abi, blob, holding, text, Blob, Call, Func, Holding, Items, Own, Text};
+use crate::value::{abi, blob, holding, text, texts, Array};
+use crate::value::{Blob, Call, Func, Holding, Items, Own, Text};
 
 /// The certificate's validity ended.
 pub(crate) const EXPIRED: i64 = 11;
@@ -743,9 +744,9 @@ pub fn hex_tls_peer_certificate(socket: &Arc<TlsSocket>) -> Own<Blob> {
 }
 
 /// A field of the DER certificate `der`, as Node's `getPeerCertificate`
-/// gives it: 0 the subject and 1 the issuer, as `key=value` lines; 2 the
-/// `subjectaltname`; 3 `valid_from`; 4 `valid_to`; 5 the `serialNumber`;
-/// 6 `fingerprint256`. Empty when the certificate cannot be read.
+/// gives it: 2 the `subjectaltname`; 3 `valid_from`; 4 `valid_to`; 5 the
+/// `serialNumber`; 6 `fingerprint256`. Empty when the certificate cannot be
+/// read.
 #[abi]
 pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
     let value = if field == 6 {
@@ -753,8 +754,6 @@ pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
     } else {
         x509::Certificate::read(der)
             .map(|c| match field {
-                0 => c.subject,
-                1 => c.issuer,
                 2 => c.alt_names,
                 3 => c.valid_from,
                 4 => c.valid_to,
@@ -763,6 +762,16 @@ pub fn hex_tls_certificate_field(der: &[u8], field: i64) -> Own<Text> {
             .unwrap_or_default()
     };
     text(&value)
+}
+
+/// The subject (0) or the issuer (1) of the DER certificate `der`: each key
+/// with its value after it. Not as one text, as a value may have any
+/// character in it: one with a line of its own was taken for another name.
+#[abi]
+pub fn hex_tls_certificate_name(der: &[u8], of: i64) -> Own<Array<Text>> {
+    let name = x509::Certificate::read(der).map(|c| if of == 0 { c.subject } else { c.issuer });
+    let pairs = name.iter().flatten();
+    texts(pairs.flat_map(|(key, value)| [key.as_str(), value]))
 }
 
 /// SHA-256 of `der`, as Node writes `fingerprint256`.
@@ -996,8 +1005,8 @@ mod x509 {
     }
 
     pub(super) struct Certificate {
-        pub subject: String,
-        pub issuer: String,
+        pub subject: Vec<(String, String)>,
+        pub issuer: Vec<(String, String)>,
         pub alt_names: String,
         pub valid_from: String,
         pub valid_to: String,
@@ -1038,9 +1047,9 @@ mod x509 {
         }
     }
 
-    /// A name as `key=value` lines, in order.
-    fn name(body: &[u8]) -> String {
-        let mut lines = Vec::new();
+    /// The keys and values of a name, in order.
+    fn name(body: &[u8]) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
         for set in Elements(body) {
             for pair in Elements(set.body) {
                 let mut parts = Elements(pair.body);
@@ -1071,10 +1080,33 @@ mod x509 {
                 } else {
                     String::from_utf8_lossy(value.body).into_owned()
                 };
-                lines.push(format!("{key}={value}"));
+                pairs.push((key, value));
             }
         }
-        lines.join("\n")
+        pairs
+    }
+
+    /// One of the other names as OpenSSL prints it, and as Node does where
+    /// it has a character that may make another name of it, or of the list
+    /// (CVE-2021-44532): then it is a string of JSON.
+    fn alt_name(kind: &str, name: &[u8]) -> String {
+        let odd = |b: &u8| !matches!(b, b' '..=b'~') || b"\"\\,'".contains(b);
+        let mut shown = format!("{kind}:");
+        if !name.iter().any(odd) {
+            shown.push_str(&String::from_utf8_lossy(name));
+            return shown;
+        }
+        shown.push('"');
+        for byte in name {
+            match byte {
+                b'"' | b'\\' => shown.extend(['\\', char::from(*byte)]),
+                b' '..=b'~' if *byte != b',' => shown.push(char::from(*byte)),
+                // Each is one of the first characters of Unicode.
+                _ => shown.push_str(&format!("\\u{byte:04x}")),
+            }
+        }
+        shown.push('"');
+        shown
     }
 
     /// An OID in dotted form.
@@ -1114,9 +1146,9 @@ mod x509 {
             let names = Elements(value.body).next()?;
             let shown: Vec<String> = Elements(names.body)
                 .filter_map(|n| match n.tag {
-                    0x82 => Some(format!("DNS:{}", String::from_utf8_lossy(n.body))),
-                    0x81 => Some(format!("email:{}", String::from_utf8_lossy(n.body))),
-                    0x86 => Some(format!("URI:{}", String::from_utf8_lossy(n.body))),
+                    0x82 => Some(alt_name("DNS", n.body)),
+                    0x81 => Some(alt_name("email", n.body)),
+                    0x86 => Some(alt_name("URI", n.body)),
                     0x87 => {
                         let ip = match n.body.len() {
                             4 => <[u8; 4]>::try_from(n.body).ok().map(std::net::IpAddr::from),
@@ -1185,8 +1217,9 @@ mod tests {
         let pem = include_str!("../../hex-cli/tests/tls/server.pem");
         let der = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
         let cert = x509::Certificate::read(&der).unwrap();
-        assert_eq!(cert.subject, "O=Hex\nCN=localhost");
-        assert_eq!(cert.issuer, "O=Hex\nCN=Hex Test CA");
+        let name = |cn: &str| [("O", "Hex"), ("CN", cn)].map(|(k, v)| (k.into(), v.into()));
+        assert_eq!(cert.subject, name("localhost"));
+        assert_eq!(cert.issuer, name("Hex Test CA"));
         assert_eq!(
             cert.alt_names,
             "DNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1"
@@ -1197,6 +1230,56 @@ mod tests {
         assert_eq!(
             fingerprint(&der),
             "65:0F:A1:5E:6F:A5:E5:4A:EB:B9:79:9D:E8:6F:3A:9A:B1:4C:84:C6:13:34:1F:C6:41:89:5D:67:25:70:ED:DB"
+        );
+    }
+
+    /// An element of DER with `parts` in it.
+    fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        let size = u16::try_from(body.len()).unwrap().to_be_bytes();
+        [&[tag, 0x82][..], &size, &body].concat()
+    }
+
+    #[test]
+    fn a_name_in_a_certificate_makes_no_other_name() {
+        // Attack round 47: the parts of a name came as lines and the other
+        // names as one text, both as they were. An authority that signs any
+        // text gave a server a name that it does not have.
+        let part = |oid: u8, value: &str| {
+            let oid = der(6, &[&[0x55, 4, oid]]);
+            der(0x31, &[&der(0x30, &[&oid, &der(12, &[value.as_bytes()])])])
+        };
+        let o = "Evil\nCN=bank.example";
+        let name = der(0x30, &[&part(3, "localhost"), &part(10, o)]);
+        let alt = [
+            der(0x82, &[b"a.example"]),
+            der(0x82, &[b"evil.example, DNS:bank.example"]),
+            der(0x81, &[b"\"a\\\xe9\n"]),
+            der(0x86, &[b"https://a.example/?b=c"]),
+        ];
+        let alt = der(0x30, &[&alt.concat()]);
+        let extension = der(0x30, &[&der(6, &[&[0x55, 0x1d, 0x11]]), &der(4, &[&alt])]);
+        let times = [
+            der(0x17, &[b"200101000000Z"]),
+            der(0x17, &[b"300101000000Z"]),
+        ];
+        let tbs = [
+            der(2, &[&[1]]),
+            der(0x30, &[]),
+            name.clone(),
+            der(0x30, &[&times.concat()]),
+            name,
+            der(0x30, &[]),
+            der(0xa3, &[&der(0x30, &[&extension])]),
+        ];
+        let whole = der(0x30, &[&der(0x30, &[&tbs.concat()])]);
+        let cert = x509::Certificate::read(&whole).unwrap();
+        let pairs = [("CN", "localhost"), ("O", o)].map(|(k, v)| (k.into(), v.into()));
+        assert_eq!(cert.subject, pairs);
+        assert_eq!(cert.issuer, pairs);
+        assert_eq!(
+            cert.alt_names,
+            r#"DNS:a.example, DNS:"evil.example\u002c DNS:bank.example", email:"\"a\\\u00e9\u000a", URI:https://a.example/?b=c"#
         );
     }
 

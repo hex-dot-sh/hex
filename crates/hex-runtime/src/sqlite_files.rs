@@ -315,6 +315,18 @@ unsafe extern "C" fn open_beside(
         unsafe { (*file).pMethods = std::ptr::null() };
         return MOVED;
     }
+    if code == ffi::SQLITE_OK && held::only_reads() {
+        // SAFETY: a file that SQLite has opened here; it then knows that it
+        // is not open.
+        unsafe {
+            let methods = std::mem::replace(&mut (*file).pMethods, std::ptr::null());
+            if let Some(close) = methods.as_ref().and_then(|methods| methods.xClose) {
+                close(file);
+            }
+            (*file).pMethods = std::ptr::null();
+        }
+        return ffi::SQLITE_CANTOPEN;
+    }
     if code == ffi::SQLITE_OK && what == Some(What::Database) && !name.is_null() {
         // SAFETY: open now, and this is the name of a database, beside which
         // SQLite has the two others.
@@ -539,7 +551,9 @@ unsafe extern "C" fn look_beside(
     let is_log = |beside: &Beside| beside.log;
     let is_log = all().beside.get(&name.addr()).is_some_and(is_log);
     let database = (!is_log).then(|| whose(name, false)).flatten();
-    let has_moved = || database.as_ref().is_some_and(Place::has_moved);
+    // A connection whose disk is gone gets no lock, and does not come here.
+    let place = database.as_ref().and_then(|at| Some((at, at.file?)));
+    let has_moved = || place.is_some_and(|(at, file)| !file.may_have(&at.name));
     if has_moved() {
         return MOVED;
     }
@@ -790,6 +804,47 @@ mod tests {
         assert!(shares(&db));
         db.execute_batch("pragma journal_mode = delete").unwrap();
         assert!(!shares(&db));
+    }
+
+    #[test]
+    fn a_connection_that_was_short_of_a_descriptor_writes_later() {
+        // Attack round 47: SQLite opened the file again only to read, and a
+        // server refused writes at random until it was started again.
+        for mode in ["wal", "delete"] {
+            let mut opens = 0;
+            loop {
+                let folders = Folders::new("short");
+                let path = folders.at("app/a.db");
+                drop(database(&path, mode));
+                held::fails_after(Some(opens));
+                let mut db = Connection::open(&path);
+                let write = |db: &Connection| db.execute("insert into t values (2, null)", []);
+                let first = db.as_ref().map(write);
+                if !held::fails_after(None) {
+                    assert!(opens > 1 && matches!(first, Ok(Ok(1))));
+                    break;
+                }
+                if db.is_err() {
+                    db = Connection::open(&path);
+                }
+                assert_eq!(write(&db.unwrap()), Ok(1), "{mode}, file {opens}");
+                opens += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_may_only_be_read_is_opened_to_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let folders = Folders::new("reads");
+        let path = folders.at("app/a.db");
+        drop(database(&path, "delete"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        // SAFETY: only asks who runs this, as root may write anything.
+        let is_root = unsafe { libc::geteuid() } == 0;
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(rows(&db, "t"), Ok(1));
+        assert_eq!(db.is_readonly("main"), Ok(!is_root));
     }
 
     #[test]

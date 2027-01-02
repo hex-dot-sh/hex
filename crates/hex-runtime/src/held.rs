@@ -223,6 +223,9 @@ pub(crate) mod unix {
         static BESIDE: Cell<Option<Mark>> = const { Cell::new(None) };
         /// Whether it was not let, as the database was not there any more.
         static REFUSED: Cell<bool> = const { Cell::new(false) };
+        /// The name of the file that it did not get to write, and why: unless
+        /// it may only read the file.
+        static SHORT: Cell<Option<(usize, c_int)>> = const { Cell::new(None) };
     }
 
     /// The descriptor that SQLite looks at in `call`.
@@ -235,11 +238,13 @@ pub(crate) mod unix {
     }
 
     /// A file that SQLite has open, to ask later whether a name is still its.
-    #[derive(Clone, Copy, PartialEq)]
+    #[derive(Clone, Copy)]
     pub(crate) struct Mark {
         id: Id,
         /// As in [`Opened`].
         told: Option<u64>,
+        /// The descriptor of the connection that asks, if that is known.
+        fd: Option<c_int>,
     }
 
     impl Mark {
@@ -247,19 +252,31 @@ pub(crate) mod unix {
         pub(crate) fn of(name: &CStr) -> Option<Mark> {
             let id = id_at(name)?;
             let told = all().told_for(id);
-            Some(Mark { id, told })
+            let fd = None;
+            Some(Mark { id, told, fd })
         }
 
         /// That of the file that SQLite has open as `fd`.
         pub(crate) fn open_as(fd: c_int) -> Option<Mark> {
             let all = all();
             let Opened { id, told, .. } = *all.open.get(&fd)?;
-            Some(Mark { id, told })
+            let fd = Some(fd);
+            Some(Mark { id, told, fd })
         }
 
         /// Whether `name` is that of the file now.
         pub(crate) fn has(self, name: &CStr) -> bool {
             self.is(|| id_at(name))
+        }
+
+        /// As [`Mark::has`], but for a file whose disk is gone: then the name
+        /// may be that of another one with its number. It asks the system
+        /// once, as it is asked for each short read.
+        pub(crate) fn may_have(self, name: &CStr) -> bool {
+            match self.told {
+                None => id_at(name) == Some(self.id),
+                Some(_) => self.has(name),
+            }
         }
 
         /// Whether this is the file that `found` finds.
@@ -279,6 +296,11 @@ pub(crate) mod unix {
 
         /// Its number, or none if its disk is gone.
         fn now(self) -> Option<Id> {
+            // Without the lock, as many tasks ask at once. Should another
+            // thread have closed the descriptor just now, this says no.
+            if self.told.is_none() && self.fd.and_then(look) == Some(self.id) {
+                return Some(self.id);
+            }
             let all = all();
             let is = |file: &Opened| {
                 file.told == self.told && (self.told.is_some() || file.id == self.id)
@@ -298,9 +320,16 @@ pub(crate) mod unix {
         call: impl FnOnce() -> T,
     ) -> (T, bool) {
         let before = OPENS.replace(what);
+        SHORT.set(None);
         let done = only_beside(beside, call);
         OPENS.set(before);
         done
+    }
+
+    /// Whether SQLite took a file that it had open to read, in the [`opening`]
+    /// before, for the one that it did not get to write.
+    pub(crate) fn only_reads() -> bool {
+        SHORT.take().is_some()
     }
 
     /// `call`, in which SQLite deletes a file, as [`opening`].
@@ -690,8 +719,34 @@ pub(crate) mod unix {
         unsafe { libc::unlinkat(folder.at(), folder.file.as_ptr(), 0) }
     }
 
-    /// `open` for SQLite.
+    /// `open` for SQLite. It tries again only to read whatever the reason was,
+    /// and keeps what it gets: a program that had no descriptor left for a
+    /// moment could not write to its database any more (D506). It reads only
+    /// where that is all the program may do.
     pub(crate) unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: c_int) -> c_int {
+        let reads = flags & libc::O_ACCMODE == libc::O_RDONLY;
+        let again = SHORT.take().filter(|(of, _)| reads && *of == path.addr());
+        if let Some((_, why)) = again {
+            crate::system::set_errno(why);
+            return -1;
+        }
+        // SAFETY: the same arguments.
+        let fd = unsafe { open_any(path, flags, mode) };
+        if fd < 0 && !reads {
+            let why = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            let only_reads = [libc::EACCES, libc::EPERM, libc::EROFS, libc::EISDIR];
+            SHORT.set((!only_reads.contains(&why)).then_some((path.addr(), why)));
+        }
+        fd
+    }
+
+    /// As [`open`], but for what SQLite does next.
+    unsafe fn open_any(path: *const c_char, flags: c_int, mode: c_int) -> c_int {
+        #[cfg(test)]
+        if fails() {
+            crate::system::set_errno(libc::EMFILE);
+            return -1;
+        }
         // SAFETY: SQLite's own arguments, as `open` takes them. It opens one
         // file that is not beside the database when it got a descriptor of
         // the standard streams.
@@ -868,6 +923,7 @@ pub(crate) mod unix {
     thread_local! {
         static BETWEEN: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
             const { std::cell::RefCell::new(None) };
+        static FAILS: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
     /// Has `does` run on this thread, for a test, each time between a look at
@@ -885,6 +941,21 @@ pub(crate) mod unix {
                 does();
             }
         });
+    }
+
+    /// How many files SQLite may open on this thread, for a test, until there
+    /// is no descriptor for one of them; none to end that. Says whether there
+    /// was one without.
+    #[cfg(test)]
+    pub(crate) fn fails_after(times: Option<usize>) -> bool {
+        FAILS.replace(times).is_none()
+    }
+
+    #[cfg(test)]
+    fn fails() -> bool {
+        let left = FAILS.get();
+        FAILS.set(left.and_then(|left| left.checked_sub(1)));
+        left == Some(0)
     }
 
     /// As if the disk of the file at `path` were gone for those that have it
@@ -928,6 +999,13 @@ pub(crate) mod unix {
         for file in all.open.values_mut().filter(|file| file.id == id) {
             all.made_up += usize::from(file.told.is_none());
             (file.id, file.told) = (before, Some(u64::MAX));
+        }
+    }
+
+    #[cfg(test)]
+    impl PartialEq for Mark {
+        fn eq(&self, other: &Mark) -> bool {
+            (self.id, self.told) == (other.id, other.told)
         }
     }
 

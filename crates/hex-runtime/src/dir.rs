@@ -127,10 +127,19 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
         let mut entries = Vec::new();
         for entry in past_links(|| std::fs::read_dir(dir)).map_err(at(dir))? {
             let entry = entry.map_err(at(dir))?;
-            let kind = entry.file_type().map_err(at(&entry.path()))?;
+            let is_dir = match entry.file_type() {
+                Ok(kind) => kind.is_dir(),
+                // Some systems of files do not say what it is, and it is gone
+                // by the time that they are asked.
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                // `/dev/fd` names descriptors that are closed by now.
+                #[cfg(unix)]
+                Err(e) if e.raw_os_error() == Some(libc::EBADF) => false,
+                Err(e) => return Err(at(&entry.path())(e)),
+            };
             entries.push(Entry {
                 name: entry.file_name().to_string_lossy().into_owned(),
-                dir: i64::from(kind.is_dir()),
+                dir: i64::from(is_dir),
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -768,6 +777,14 @@ mod tests {
 
     fn names(entries: &[Entry]) -> Vec<(&str, i64)> {
         entries.iter().map(|e| (e.name.as_str(), e.dir)).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_descriptors_is_listed() {
+        // Attack round 47: one of them was closed when it was looked at.
+        let names = fs_read_dir("/dev/fd").unwrap();
+        assert!(names.iter().any(|entry| entry.name == "1"), "{names:?}");
     }
 
     #[test]

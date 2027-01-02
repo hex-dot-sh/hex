@@ -243,8 +243,8 @@ unsafe impl Send for Decoder {}
 
 /// Where gzip reading is.
 enum Member {
-    /// The header's bytes so far (empty between members).
-    Header(Vec<u8>),
+    /// The header so far (not begun between members).
+    Header(Header),
     Body(Box<Inflater>, Crc),
     /// The trailer's bytes so far, and the member's checksum and length.
     Trailer(Vec<u8>, u32, u32),
@@ -262,7 +262,7 @@ pub fn decompress_new(format: i64, limit: i64) -> Decompressor {
 fn decompressor(format: i64, limit: i64) -> Decompressor {
     let format = match format {
         GZIP => Format::Gzip {
-            member: Member::Header(Vec::new()),
+            member: Member::Header(Header::new()),
             any: false,
         },
         DEFLATE => Format::Deflate {
@@ -401,7 +401,7 @@ impl Format {
     fn finished(&self) -> bool {
         match self {
             Format::Gzip { member, any } => match member {
-                Member::Header(bytes) => *any && bytes.is_empty(),
+                Member::Header(header) => *any && !header.has_begun(),
                 Member::Done => true,
                 _ => false,
             },
@@ -583,15 +583,14 @@ fn gunzip(
     while !input.is_empty() {
         match member {
             Member::Done => return Ok(()),
-            Member::Header(bytes) => {
-                if bytes.is_empty() && *any && input[0] == 0 {
+            Member::Header(header) => {
+                if !header.has_begun() && *any && input[0] == 0 {
                     *member = Member::Done;
                     return Ok(());
                 }
-                // The header is short: take it a byte at a time.
-                bytes.push(input[0]);
-                input = &input[1..];
-                if let Some(()) = gzip_header_end(bytes)? {
+                let used = header.read(input)?;
+                input = &input[used..];
+                if header.part == Part::Whole {
                     *member = Member::Body(Box::new(Inflater::new(false)), Crc::new());
                 }
             }
@@ -618,7 +617,7 @@ fn gunzip(
                         return Err(invalid("incorrect length check"));
                     }
                     *any = true;
-                    *member = Member::Header(Vec::new());
+                    *member = Member::Header(Header::new());
                 }
             }
         }
@@ -626,45 +625,115 @@ fn gunzip(
     Ok(())
 }
 
-/// Whether `header` is a whole gzip header (`Some`), not yet (`None`), or
-/// none at all.
-fn gzip_header_end(header: &[u8]) -> Result<Option<()>, Problem> {
-    let n = header.len();
-    if n >= 1 && header[0] != 0x1f || n >= 2 && header[1] != 0x8b {
-        return Err(invalid("incorrect header check"));
-    }
-    if n >= 3 && header[2] != 8 {
-        return Err(invalid("unknown compression method"));
-    }
-    if n >= 4 && header[3] & 0xe0 != 0 {
-        return Err(invalid("unknown header flags set"));
-    }
-    if n < 10 {
-        return Ok(None);
-    }
-    let flags = header[3];
-    let mut at = 10;
-    if flags & 4 != 0 {
-        let Some(len) = header.get(at..at + 2) else {
-            return Ok(None);
-        };
-        at += 2 + usize::from(u16::from_le_bytes([len[0], len[1]]));
-        if n < at {
-            return Ok(None);
+/// A gzip header as it comes, whose name and comment may be of any length
+/// (RFC 1952).
+struct Header {
+    part: Part,
+    /// The bytes so far of a part that has a few.
+    few: Vec<u8>,
+    flags: u8,
+    crc: Crc,
+}
+
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Part {
+    /// The ten bytes that each header has.
+    First,
+    ExtraSize,
+    /// How many bytes of it are still to come.
+    Extra(usize),
+    Name,
+    Comment,
+    /// The checksum of the header itself.
+    Check,
+    Whole,
+}
+
+impl Header {
+    fn new() -> Header {
+        Header {
+            part: Part::First,
+            few: Vec::new(),
+            flags: 0,
+            crc: Crc::new(),
         }
     }
-    for bit in [8, 16] {
-        if flags & bit != 0 {
-            match header[at.min(n)..].iter().position(|&b| b == 0) {
-                Some(zero) => at += zero + 1,
-                None => return Ok(None),
+
+    fn has_begun(&self) -> bool {
+        self.part != Part::First || !self.few.is_empty()
+    }
+
+    /// Reads what `input` has of the header: gives how many bytes that is.
+    fn read(&mut self, input: &[u8]) -> Result<usize, Problem> {
+        let mut used = 0;
+        while used < input.len() && self.part != Part::Whole {
+            let rest = &input[used..];
+            let (part, mut ends) = (self.part, false);
+            let size = match part {
+                Part::First => {
+                    self.few.push(rest[0]);
+                    match *self.few {
+                        [b] if b != 0x1f => return Err(invalid("incorrect header check")),
+                        [_, b] if b != 0x8b => return Err(invalid("incorrect header check")),
+                        [_, _, b] if b != 8 => return Err(invalid("unknown compression method")),
+                        [_, _, _, b] if b & 0xe0 != 0 => {
+                            return Err(invalid("unknown header flags set"))
+                        }
+                        [_, _, _, flags] => self.flags = flags,
+                        _ => ends = self.few.len() == 10,
+                    }
+                    1
+                }
+                Part::ExtraSize | Part::Check => {
+                    self.few.push(rest[0]);
+                    ends = self.few.len() == 2;
+                    1
+                }
+                Part::Extra(left) => {
+                    let size = left.min(rest.len());
+                    self.part = Part::Extra(left - size);
+                    ends = size == left;
+                    size
+                }
+                Part::Name | Part::Comment => {
+                    let zero = memchr::memchr(0, rest);
+                    ends = zero.is_some();
+                    zero.map_or(rest.len(), |zero| zero + 1)
+                }
+                Part::Whole => 0,
+            };
+            if part != Part::Check {
+                self.crc.update(&rest[..size]);
+            }
+            used += size;
+            if ends {
+                let few = std::mem::take(&mut self.few);
+                self.part = self.after(part, &few)?;
             }
         }
+        Ok(used)
     }
-    if flags & 2 != 0 {
-        at += 2;
+
+    /// The part that comes after `part`, of which `few` are the bytes.
+    fn after(&self, part: Part, few: &[u8]) -> Result<Part, Problem> {
+        let number = || usize::from(u16::from_le_bytes([few[0], few[1]]));
+        match part {
+            Part::ExtraSize if number() > 0 => return Ok(Part::Extra(number())),
+            Part::Check if number() != (self.crc.sum() & 0xffff) as usize => {
+                return Err(invalid("header crc mismatch"))
+            }
+            _ => {}
+        }
+        let parts = [
+            (4, Part::ExtraSize),
+            (8, Part::Name),
+            (16, Part::Comment),
+            (2, Part::Check),
+        ];
+        // `Extra` comes after `ExtraSize` and before `Name`.
+        let next = (parts.into_iter()).find(|(flag, next)| self.flags & flag != 0 && *next > part);
+        Ok(next.map_or(Part::Whole, |(_, next)| next))
     }
-    Ok((n >= at).then_some(()))
 }
 
 /// Decompresses brotli `input` into `sink`; gives whether the stream
@@ -738,6 +807,53 @@ mod tests {
             }
             assert_eq!(back(format, &all(format, 6, b""), -1).unwrap(), b"");
         }
+    }
+
+    #[test]
+    fn a_gzip_header_may_be_long_and_have_a_checksum() {
+        // Attack round 47: the end of a name was looked for from its start
+        // with each byte, so one of a megabyte took minutes.
+        let body = &all(GZIP, 6, b"hello")[10..];
+        let header = |flags: u8, rest: &[u8]| {
+            let mut header = vec![0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 3];
+            header.extend_from_slice(rest);
+            header
+        };
+        let checked = |mut header: Vec<u8>, off: u16| {
+            let mut crc = Crc::new();
+            crc.update(&header);
+            header.extend_from_slice(&(crc.sum() as u16 ^ off).to_le_bytes());
+            header
+        };
+        let long = [vec![b'a'; 20_000_000], vec![0]].concat();
+        let right = [
+            header(8, &long),
+            header(16, b"a comment\0"),
+            header(4, &[3, 0, b'a', 0, b'b']),
+            header(4, &[0, 0]),
+            checked(header(2, b""), 0),
+            checked(header(4 + 8 + 16 + 2, b"\x02\0\0\0name\0\0"), 0),
+        ];
+        let started = std::time::Instant::now();
+        for header in &right {
+            let whole = [header, body].concat();
+            assert_eq!(back(GZIP, &whole, -1).unwrap(), b"hello");
+            if whole.len() < 100 {
+                let d = decompress_new(GZIP, -1);
+                let bytes = whole.iter().map(|byte| decompress_write(&d, &[*byte], 0));
+                let out: Vec<u8> = bytes.flat_map(|out| Vec::from(out.unwrap())).collect();
+                assert_eq!(out, b"hello");
+                assert!(decompress_write(&d, b"", 1).is_ok());
+                // And where it stops early.
+                for end in 0..header.len() {
+                    let cut = back(GZIP, &whole[..end], -1);
+                    assert_eq!(cut, Err(Problem::UnexpectedEnd), "{end}");
+                }
+            }
+        }
+        assert!(started.elapsed().as_secs() < 20);
+        let wrong = [checked(header(2 + 8, b"name\0"), 1), body.to_vec()].concat();
+        assert_eq!(back(GZIP, &wrong, -1), Err(invalid("header crc mismatch")));
     }
 
     #[test]
@@ -1027,7 +1143,9 @@ mod tests {
         let mut data = vec![0x1f, 0x8b, 8, 4 | 8 | 16 | 2, 0, 0, 0, 0, 0, 3];
         data.extend_from_slice(&[3, 0, b'a', b'b', b'c']);
         data.extend_from_slice(b"file.txt\0a comment\0");
-        data.extend_from_slice(&[0xaa, 0xbb]);
+        let mut head = Crc::new();
+        head.update(&data);
+        data.extend_from_slice(&(head.sum() as u16).to_le_bytes());
         data.extend_from_slice(&body);
         data.extend_from_slice(&crc.sum().to_le_bytes());
         data.extend_from_slice(&crc.amount().to_le_bytes());

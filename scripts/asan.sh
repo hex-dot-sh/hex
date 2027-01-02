@@ -143,6 +143,8 @@ finished-task-stack use-after-poison"
 #   another way each time with the sanitizer;
 # - one that measures memory, of which freed blocks stay a while;
 # - one that limits how long a build takes;
+# - one that reads a file in memory that was cut: the sanitizer's own handler
+#   of faults is there instead of the runtime's;
 # - three that look for what is not in a program: on Linux the sanitizer
 #   keeps a table of all data, and so the linker all data.
 skipped=(
@@ -152,6 +154,7 @@ skipped=(
     --skip queries_are_written_for_the_dialect_of_the_database
     --skip a_thousand_event_streams
     --skip a_long_literal_of_constants_builds_in_seconds
+    --skip a_cut_file_that_sqlite_has_in_memory_ends_the_program_with_a_message
     --skip tzdata_puts_the_database_in_the_binary_only_with_the_key
     --skip a_server_without_compress_has_no_encoders
     --skip markdown_is_left_out_of_programs_that_do_not_name_it
