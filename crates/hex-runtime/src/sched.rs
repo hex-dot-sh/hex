@@ -1063,6 +1063,23 @@ pub(crate) fn others_run() -> bool {
     }
 }
 
+/// Whether no task waits for a worker, so the running one may as well go on:
+/// queued, it would only wake a worker that has nothing to do, which takes
+/// it or finds nothing, again at the end of each of its turns.
+#[inline(never)]
+pub(crate) fn none_waits() -> bool {
+    LOCAL.with(|local| {
+        let local = local.borrow();
+        let Some((shared, _, index)) = local.as_ref() else {
+            return false;
+        };
+        // SAFETY: a worker's scheduler lives while the worker runs.
+        let shared = unsafe { &**shared };
+        shared.queued.load(Ordering::SeqCst) == 0
+            && shared.slots[*index].next.load(Ordering::SeqCst).is_null()
+    })
+}
+
 /// Queues a woken task again (see [`crate::task::Waker`]), from any
 /// thread: in the slot of the worker that woke it, if a worker of its
 /// scheduler did, or else in the injector.

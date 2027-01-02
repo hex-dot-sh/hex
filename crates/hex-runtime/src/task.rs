@@ -166,15 +166,16 @@ impl Turn {
     }
 
     /// What the header had is spent, down to `budget`, below zero: gives
-    /// what it has from now on. The turn is over if `spent` says so then.
-    fn more(&mut self, budget: i64, now: u64) -> i64 {
+    /// what it has from now on. The turn is over if `spent` says so then; not
+    /// for its rounds while the task is `alone`, as nobody waits for its end.
+    fn more(&mut self, budget: i64, now: u64, alone: impl FnOnce() -> bool) -> i64 {
         if RESTLESS {
             self.spent = true;
             return 0;
         }
         let took = self.took(now);
         self.left += budget;
-        if self.left <= 0 && took < self.at_least {
+        if self.left <= 0 && (took < self.at_least || (took < TURN && alone())) {
             self.rounds = self.after(self.had - self.left, took);
             self.had += self.rounds - self.left;
             self.left = self.rounds;
@@ -1325,7 +1326,11 @@ fn take_turns(header: *mut TaskHeader) -> bool {
         let turn = &mut (*running.task).turn;
         let budget = &(*header).budget;
         // As the monitor may just now take it, no more than is there.
-        let more = turn.more(budget.load(Ordering::Relaxed), now);
+        let more = turn.more(
+            budget.load(Ordering::Relaxed),
+            now,
+            crate::sched::none_waits,
+        );
         budget.store(more, Ordering::Relaxed);
         turn.spent
     };
@@ -1459,38 +1464,48 @@ mod tests {
     #[test]
     fn a_turn_ends_when_its_budget_or_its_time_does() {
         let mut turn = Turn::first();
-        let first: Vec<i64> = (0..4).map(|_| turn.more(0, 1)).collect();
+        let first: Vec<i64> = (0..4).map(|_| turn.more(0, 1, || false)).collect();
         assert_eq!(first, [128, 256, 512, 1024]);
         turn.piece = PIECE;
         (turn.rounds, turn.left) = (BUDGET, BUDGET - PIECE);
         (turn.had, turn.since) = (BUDGET, 1);
         let quick = 1 + TURN / 10;
         for left in [3, 2, 1, 0] {
-            assert_eq!(turn.more(-1, quick), PIECE - i64::from(left == 0) * 4);
+            assert_eq!(
+                turn.more(-1, quick, || false),
+                PIECE - i64::from(left == 0) * 4
+            );
             assert!(!turn.spent);
         }
-        assert_eq!(turn.more(-1, quick), PIECE);
+        assert_eq!(turn.more(-1, quick, || false), PIECE);
         assert!(turn.spent);
         // Quick rounds, then slow ones: at the next look the turn is over.
         (turn.spent, turn.had) = (false, BUDGET);
-        assert_eq!(turn.more(-1, quick), PIECE);
+        assert_eq!(turn.more(-1, quick, || false), PIECE);
         assert!(!turn.spent);
-        let budget = turn.more(-1, 1 + 80 * TURN);
+        let budget = turn.more(-1, 1 + 80 * TURN, || false);
         assert!(turn.spent);
         assert_eq!(budget, 100);
         // Beside tasks with long steps it goes on for a while.
         (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, 1, BUDGET);
         turn.at_least = TURN / 2;
-        assert_eq!(turn.more(-1, quick), PIECE);
+        assert_eq!(turn.more(-1, quick, || false), PIECE);
         assert!(!turn.spent);
         assert_eq!((turn.left, turn.had), (BUDGET - PIECE, 2 * BUDGET));
         turn.left = 1;
-        assert_eq!(turn.more(-1, 1 + TURN / 2), PIECE);
+        assert_eq!(turn.more(-1, 1 + TURN / 2, || false), PIECE);
         assert!(turn.spent);
         turn.at_least = 0;
         // What the runtime counted beyond the budget is paid from the rest.
         (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, BUDGET - PIECE, BUDGET);
-        assert_eq!(turn.more(PIECE - BUDGET + 10, quick), 10);
+        assert_eq!(turn.more(PIECE - BUDGET + 10, quick, || false), 10);
         assert!(!turn.spent);
+        // Alone, it goes on until its time is over.
+        (turn.spent, turn.rounds, turn.left, turn.had) = (false, BUDGET, 1, BUDGET);
+        turn.more(-1, quick, || true);
+        assert!(!turn.spent);
+        turn.left = 1;
+        turn.more(-1, 1 + TURN, || true);
+        assert!(turn.spent);
     }
 }

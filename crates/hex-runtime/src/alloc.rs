@@ -28,19 +28,19 @@ mod system {
     /// What `malloc` aligns to, on the 64-bit machines Hex runs on.
     const MALLOC_ALIGN: usize = 16;
 
-    pub unsafe fn mi_malloc(size: usize) -> *mut c_void {
+    pub unsafe extern "C" fn mi_malloc(size: usize) -> *mut c_void {
         libc::malloc(size)
     }
 
-    pub unsafe fn mi_zalloc(size: usize) -> *mut c_void {
+    pub unsafe extern "C" fn mi_zalloc(size: usize) -> *mut c_void {
         libc::calloc(1, size)
     }
 
-    pub unsafe fn mi_free(memory: *mut c_void) {
+    pub unsafe extern "C" fn mi_free(memory: *mut c_void) {
         libc::free(memory)
     }
 
-    pub unsafe fn mi_malloc_aligned(size: usize, align: usize) -> *mut c_void {
+    pub unsafe extern "C" fn mi_malloc_aligned(size: usize, align: usize) -> *mut c_void {
         if align <= MALLOC_ALIGN {
             return libc::malloc(size);
         }
@@ -51,7 +51,7 @@ mod system {
         }
     }
 
-    pub unsafe fn mi_zalloc_aligned(size: usize, align: usize) -> *mut c_void {
+    pub unsafe extern "C" fn mi_zalloc_aligned(size: usize, align: usize) -> *mut c_void {
         if align <= MALLOC_ALIGN {
             return libc::calloc(1, size);
         }
@@ -62,7 +62,7 @@ mod system {
         memory
     }
 
-    pub unsafe fn mi_realloc_aligned(
+    pub unsafe extern "C" fn mi_realloc_aligned(
         memory: *mut c_void,
         size: usize,
         align: usize,

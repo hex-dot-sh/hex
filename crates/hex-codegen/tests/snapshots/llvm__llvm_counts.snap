@@ -6,7 +6,7 @@ expression: "excerpt(twice, \"next:\", \"inc.done:\")"
   %1 = ptrtoint ptr %0 to i64
   %2 = or i64 %1, 2097151
   %3 = inttoptr i64 %2 to ptr
-  %header = getelementptr i8, ptr %3, i64 -63
+  %header = getelementptr i8, ptr %3, i64 -127
   %budget = load i64, ptr %header, align 8
   %4 = sub i64 %budget, 1
   store i64 %4, ptr %header, align 8

@@ -13,7 +13,7 @@ trees.hex.immortal	0	count
 json.hex.allocated	3100087	count
 json.hex.bytes	162714577	count
 json.hex.freed	3100087	count
-json.hex.inc	23	count
+json.hex.inc	63	count
 json.hex.dec	3100110	count
 json.hex.atomic_inc	0	count
 json.hex.atomic_dec	0	count

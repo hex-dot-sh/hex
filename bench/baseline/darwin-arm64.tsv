@@ -19,7 +19,7 @@ json.rust.mimalloc.ms	78.5	ms
 json.hex.allocated	3100087	count
 json.hex.bytes	162714665	count
 json.hex.freed	3100087	count
-json.hex.inc	23	count
+json.hex.inc	63	count
 json.hex.dec	3100110	count
 json.hex.atomic_inc	0	count
 json.hex.atomic_dec	0	count
